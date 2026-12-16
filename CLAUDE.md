@@ -5,6 +5,12 @@
 - Khi người dùng chốt quyết định mới, đổi hướng, hoặc xong một phase: sửa file này và commit cùng code.
 - Không ghi mật khẩu, token, email hay IP vào đây. Repo nằm trên GitHub.
 
+## Luật chơi
+
+Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, chợ, thị trấn, phím) nằm ở `docs/GAME_RULES.md` và được nạp tự động qua dòng dưới. Đổi luật trong code thì sửa file đó cùng lúc.
+
+@docs/GAME_RULES.md
+
 ## Mục tiêu và người dùng
 
 - Game sinh tồn nhiều người chơi trên trình duyệt, cho đồng nghiệp trong công ty chơi cùng. Host trên máy này hoặc một VPS. Đồ họa không quan trọng, chơi được và dễ vào là chính.
