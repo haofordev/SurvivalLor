@@ -1,0 +1,73 @@
+/**
+ * Core shared types.
+ *
+ * World units are tiles: 1 unit = 1 tile.
+ * An entity on tile (x, y) covers [x, x+1) × [y, y+1); its center is (x + 0.5, y + 0.5).
+ * Players and monsters have float positions (their center), in the same units.
+ */
+
+export const Terrain = { Grass: 0, Water: 1, Sand: 2, Forest: 3 } as const;
+export type Terrain = (typeof Terrain)[keyof typeof Terrain];
+
+export type NodeKind = 'tree' | 'rock' | 'bush';
+export type MonsterKind = 'zombie' | 'wolf' | 'brute' | 'guardian';
+export type StationType = 'workbench' | 'campfire';
+
+export type BuildingType =
+  | 'core'
+  | 'floor_wood'
+  | 'wall_wood'
+  | 'door_wood'
+  | 'wall_stone'
+  | 'chest'
+  | 'campfire'
+  | 'torch'
+  | 'workbench'
+  | 'bed'
+  | 'spikes'
+  | 'tower';
+
+export type ItemId =
+  | 'wood'
+  | 'stone'
+  | 'fiber'
+  | 'coin'
+  | 'ancient_shard'
+  | 'berries'
+  | 'raw_meat'
+  | 'cooked_meat'
+  | 'bandage'
+  | 'stone_axe'
+  | 'stone_pickaxe'
+  | 'spear'
+  | 'stone_sword'
+  | 'guardian_sword';
+
+export type TalentId =
+  | 'lumberjack'
+  | 'miner'
+  | 'forager'
+  | 'strength'
+  | 'agility'
+  | 'toughness'
+  | 'vitality'
+  | 'iron_stomach'
+  | 'endurance'
+  | 'regeneration'
+  | 'carpenter'
+  | 'architect'
+  | 'engineer';
+
+/** Learned rank per talent; missing = 0. */
+export type TalentRanks = Partial<Record<TalentId, number>>;
+
+export type ChatChannel = 'all' | 'trade' | 'town';
+
+export interface Slot {
+  item: ItemId;
+  qty: number;
+}
+
+export type Inventory = (Slot | null)[];
+
+export type Cost = Partial<Record<ItemId, number>>;

@@ -1,0 +1,626 @@
+/** Player state, vitals, and handlers for basic player gameplay messages. */
+import {
+  CHAT_MAX_LEN,
+  HIT_RANGE,
+  HIT_STAMINA_COST,
+  HOTBAR_SIZE,
+  INV_SIZE,
+  ITEMS,
+  MAX_HUNGER,
+  MAX_LEVEL,
+  NODES,
+  PLAYER_RADIUS,
+  PLAYER_SPEED,
+  RECIPES,
+  STATION_NAMES,
+  STATION_RANGE,
+  BUILDINGS,
+  TALENTS,
+  XP_REWARDS,
+  addItem,
+  canAfford,
+  circleBlocked,
+  circleHitsTile,
+  emptyInventory,
+  gatherPowerWith,
+  hitCooldown,
+  hitDamage,
+  removeCost,
+  talentEffects,
+  talentPointsForLevel,
+  talentPointsSpent,
+  tileBlocked,
+  xpToNext,
+  type ChatChannel,
+  type Inventory,
+  type ItemId,
+  type PlayerState,
+  type SelfState,
+  type StationType,
+  type TalentEffects,
+  type TalentRanks,
+} from '../../shared/index';
+import { damageMonster, damagePlayer } from './combat';
+import type { Game, Session } from './game';
+import { log } from './log';
+import { monsterRadius } from './monsters';
+import { hasKey, idNumber, isInt, isNum, round1, round2, sanitizeSlots } from './util';
+import { nodeState, type Building, type World } from './world';
+import { giveXp } from './xp';
+
+const BASE_HUNGER_PER_SEC = MAX_HUNGER / (12 * 60);
+const STARVE_DPS = 1;
+const REGEN_PER_SEC = 0.5;
+const REGEN_DELAY_SEC = 5;
+const STAMINA_PER_SEC = 15;
+const STAMINA_DELAY_SEC = 1;
+const HIT_TOLERANCE_MS = 50;
+const CHAT_INTERVAL_MS = 500;
+const NICK_INTERVAL_MS = 5000;
+const lastNickAt = new WeakMap<Session, number>();
+const REGROW_RETRY_SEC = 30;
+
+export interface Player {
+  readonly id: string;
+  readonly key: string;
+  name: string;
+  /** Nickname if set, else the username (kept in step with the account; not saved with the world). */
+  display: string;
+  isAdmin: boolean;
+  x: number;
+  y: number;
+  a: number;
+  hp: number;
+  hunger: number;
+  stamina: number;
+  inv: Inventory;
+  sel: number;
+  dead: boolean;
+  swing: number;
+  level: number;
+  /** XP inside the current level. */
+  xp: number;
+  talents: TalentRanks;
+  /** talentEffects(talents), cached. */
+  eff: TalentEffects;
+  /** Sim seconds spent in the world during the current night (night-survival XP). */
+  nightOnline: number;
+  /** performance.now() of the last accepted `pos`. */
+  lastPosAt: number;
+  /** performance.now() of the last accepted hit (cooldown). */
+  lastHitAt: number;
+  /** simTime of the last hit (stamina regen). */
+  lastHitSim: number;
+  /** simTime of the last damage taken (hp regen). */
+  lastDamageSim: number;
+  lastStaminaToastAt: number;
+}
+
+export interface PlayerSave {
+  name: string;
+  x: number;
+  y: number;
+  hp: number;
+  hunger: number;
+  stamina: number;
+  inv: Inventory;
+  sel: number;
+  dead: boolean;
+  level: number;
+  xp: number;
+  talents: TalentRanks;
+}
+
+let nextPlayerSeq = 1;
+
+export function createPlayer(key: string, name: string, x: number, y: number): Player {
+  const eff = talentEffects({});
+  return {
+    id: `p${nextPlayerSeq++}`,
+    key,
+    name,
+    display: name,
+    isAdmin: false,
+    x,
+    y,
+    a: 0,
+    hp: eff.maxHp,
+    hunger: MAX_HUNGER,
+    stamina: eff.maxStamina,
+    inv: emptyInventory(INV_SIZE),
+    sel: 0,
+    dead: false,
+    swing: 0,
+    level: 1,
+    xp: 0,
+    talents: {},
+    eff,
+    nightOnline: 0,
+    lastPosAt: 0,
+    lastHitAt: -1e9,
+    lastHitSim: -1e9,
+    lastDamageSim: -1e9,
+    lastStaminaToastAt: -1e9,
+  };
+}
+
+function sanitizeTalents(raw: unknown): TalentRanks {
+  const out: TalentRanks = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [id, rank] of Object.entries(raw as Record<string, unknown>)) {
+    if (hasKey(TALENTS, id) && isInt(rank) && rank > 0) out[id] = Math.min(rank, TALENTS[id].maxRank);
+  }
+  return out;
+}
+
+/** Replaces talents, refreshes cached effects and clamps hp / stamina to the new maximums. */
+export function setTalents(p: Player, talents: TalentRanks): void {
+  p.talents = talents;
+  p.eff = talentEffects(talents);
+  p.hp = Math.min(p.hp, p.eff.maxHp);
+  p.stamina = Math.min(p.stamina, p.eff.maxStamina);
+}
+
+/** Loads a saved player (v1 saves have no level / xp / talents: they start at level 1). */
+export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: World): Player {
+  const name = typeof raw.name === 'string' && raw.name ? raw.name : key;
+  const inBounds = isNum(raw.x) && isNum(raw.y) && raw.x > 0 && raw.y > 0 && raw.x < world.w && raw.y < world.h;
+  const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y);
+  p.level = isInt(raw.level) ? Math.max(1, Math.min(MAX_LEVEL, raw.level)) : 1;
+  p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
+  let talents = sanitizeTalents(raw.talents);
+  if (talentPointsSpent(talents) > talentPointsForLevel(p.level)) talents = {}; // corrupt: refund everything
+  setTalents(p, talents);
+  const clampStat = (v: unknown, max: number, fallback: number) => (isNum(v) ? Math.max(0, Math.min(max, v)) : fallback);
+  p.dead = raw.dead === true;
+  p.hp = p.dead ? 0 : clampStat(raw.hp, p.eff.maxHp, p.eff.maxHp);
+  if (p.hp <= 0 && !p.dead) p.hp = 1;
+  p.hunger = clampStat(raw.hunger, MAX_HUNGER, MAX_HUNGER);
+  p.stamina = clampStat(raw.stamina, p.eff.maxStamina, p.eff.maxStamina);
+  p.inv = sanitizeSlots(raw.inv, INV_SIZE);
+  p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
+  return p;
+}
+
+export function playerToSave(p: Player): PlayerSave {
+  return {
+    name: p.name,
+    x: round2(p.x),
+    y: round2(p.y),
+    hp: round2(p.hp),
+    hunger: round2(p.hunger),
+    stamina: round2(p.stamina),
+    inv: p.inv,
+    sel: p.sel,
+    dead: p.dead,
+    level: p.level,
+    xp: p.xp,
+    talents: p.talents,
+  };
+}
+
+export function heldItem(p: Player): ItemId | null {
+  return p.inv[p.sel]?.item ?? null;
+}
+
+export function talentPoints(p: Player): number {
+  return Math.max(0, talentPointsForLevel(p.level) - talentPointsSpent(p.talents));
+}
+
+export function publicState(p: Player, townName: string | null): PlayerState {
+  return {
+    id: p.id,
+    name: p.name,
+    x: round2(p.x),
+    y: round2(p.y),
+    a: round2(p.a),
+    hp: round1(p.hp),
+    maxHp: p.eff.maxHp,
+    dead: p.dead,
+    held: heldItem(p),
+    swing: p.swing,
+    admin: p.isAdmin,
+    level: p.level,
+    town: townName,
+    ...(p.display !== p.name ? { nick: p.display } : {}),
+  };
+}
+
+export function selfState(p: Player, base: { coreId: string | null; coreLevel: number; townId: string | null }): SelfState {
+  return {
+    id: p.id,
+    hp: round1(p.hp),
+    maxHp: p.eff.maxHp,
+    hunger: round1(p.hunger),
+    stamina: round1(p.stamina),
+    maxStamina: p.eff.maxStamina,
+    inv: p.inv,
+    sel: p.sel,
+    dead: p.dead,
+    level: p.level,
+    xp: p.xp,
+    xpNext: xpToNext(p.level),
+    talents: p.talents,
+    talentPoints: talentPoints(p),
+    coreId: base.coreId,
+    coreLevel: base.coreLevel,
+    townId: base.townId,
+  };
+}
+
+// ---------------------------------------------------------------- Placement helpers
+
+export function spotFree(world: World, x: number, y: number): boolean {
+  return !circleBlocked(world, x, y, PLAYER_RADIUS, false);
+}
+
+/** Nearest free tile center to (x, y), searching rings outward. */
+export function findFreeSpot(world: World, x: number, y: number, maxR = 40, radius = PLAYER_RADIUS, forMonster = false): { x: number; y: number } | null {
+  const cx = Math.floor(x);
+  const cy = Math.floor(y);
+  for (let r = 0; r <= maxR; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const px = cx + dx + 0.5;
+        const py = cy + dy + 0.5;
+        if (world.inBounds(cx + dx, cy + dy) && !circleBlocked(world, px, py, radius, forMonster)) return { x: px, y: py };
+      }
+    }
+  }
+  return null;
+}
+
+/** A random free tile near the world spawn (so respawning players don't stack). */
+export function worldSpawnPoint(world: World): { x: number; y: number } {
+  const options: { x: number; y: number }[] = [];
+  for (let dy = -3; dy <= 3; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      if (dx * dx + dy * dy > 9) continue;
+      const x = Math.floor(world.spawn.x) + dx + 0.5;
+      const y = Math.floor(world.spawn.y) + dy + 0.5;
+      if (spotFree(world, x, y)) options.push({ x, y });
+    }
+  }
+  if (options.length) return options[Math.floor(Math.random() * options.length)];
+  return findFreeSpot(world, world.spawn.x, world.spawn.y) ?? { ...world.spawn };
+}
+
+/** The player's most recently built bed that still exists. */
+function latestBed(world: World, key: string): Building | undefined {
+  let best: Building | undefined;
+  let bestN = -1;
+  for (const b of world.byType('bed')) {
+    if (b.ownerKey !== key) continue;
+    const n = idNumber(b.id);
+    if (n > bestN) {
+      bestN = n;
+      best = b;
+    }
+  }
+  return best;
+}
+
+/** Moves a player out of anything solid (used when entering the world). */
+export function ensureValidPosition(world: World, p: Player): void {
+  const ok = p.x > 0 && p.y > 0 && p.x < world.w && p.y < world.h && spotFree(world, p.x, p.y);
+  if (ok) return;
+  const spot = findFreeSpot(world, p.x, p.y) ?? worldSpawnPoint(world);
+  p.x = spot.x;
+  p.y = spot.y;
+}
+
+/** Is any in-world player or monster overlapping the tile? */
+export function tileHasEntity(game: Game, tx: number, ty: number, players: boolean, monsters: boolean): boolean {
+  if (players) {
+    for (const p of game.worldPlayers()) if (circleHitsTile(p.x, p.y, PLAYER_RADIUS, tx, ty)) return true;
+  }
+  if (monsters) {
+    for (const m of game.monsters.values()) if (circleHitsTile(m.x, m.y, monsterRadius(m.kind), tx, ty)) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- Vitals + regrowth
+
+export function updateVitals(game: Game, dt: number): void {
+  const now = game.world.simTime;
+  for (const p of game.worldPlayers()) {
+    if (p.dead) continue;
+    const eff = p.eff;
+    p.hunger = Math.max(0, p.hunger - BASE_HUNGER_PER_SEC * eff.hungerMult * dt);
+    if (p.hunger <= 0) {
+      damagePlayer(game, p, STARVE_DPS * dt, { fx: false });
+      if (p.dead) continue;
+    }
+    if (p.hunger > 50 && now - p.lastDamageSim >= REGEN_DELAY_SEC) p.hp = Math.min(eff.maxHp, p.hp + REGEN_PER_SEC * eff.regenMult * dt);
+    if (now - p.lastHitSim >= STAMINA_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + STAMINA_PER_SEC * eff.staminaRegenMult * dt);
+  }
+}
+
+/** Brings back depleted nodes whose timer ran out (retrying later if the tile is occupied). */
+export function processRegrowth(game: Game): void {
+  const world = game.world;
+  if (!world.regrow.length) return;
+  const now = world.simTime;
+  const keep = [];
+  for (const r of world.regrow) {
+    if (r.at > now) {
+      keep.push(r);
+      continue;
+    }
+    if (world.nodeObjAt(r.x, r.y) || world.buildingObjAt(r.x, r.y) || tileHasEntity(game, r.x, r.y, true, true)) {
+      r.at = now + REGROW_RETRY_SEC;
+      keep.push(r);
+      continue;
+    }
+    const node = world.addNode(r.kind, r.x, r.y, undefined, r.id);
+    game.broadcastWorld({ t: 'node', node: nodeState(node) });
+  }
+  world.regrow = keep;
+}
+
+// ---------------------------------------------------------------- Message handlers
+
+type Msg = Record<string, unknown>;
+
+/** True if the straight path between two points passes through a player-blocking tile. */
+function pathCrossesSolid(world: World, x0: number, y0: number, x1: number, y1: number): boolean {
+  const d = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.ceil(d / 0.2);
+  for (let i = 1; i < steps; i++) {
+    const f = i / steps;
+    if (tileBlocked(world, Math.floor(x0 + (x1 - x0) * f), Math.floor(y0 + (y1 - y0) * f), false)) return true;
+  }
+  return false;
+}
+
+export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
+  const { x, y, a } = m;
+  if (!isNum(x) || !isNum(y)) return;
+  if (isNum(a)) p.a = a;
+  const world = game.world;
+  if (p.dead) {
+    if (Math.abs(x - p.x) > 0.01 || Math.abs(y - p.y) > 0.01) game.send(s, { t: 'correct', x: p.x, y: p.y });
+    return;
+  }
+  const now = performance.now();
+  const elapsed = Math.min(1, Math.max(0, (now - p.lastPosAt) / 1000));
+  const moved = Math.hypot(x - p.x, y - p.y);
+  const ok =
+    x > 0 &&
+    y > 0 &&
+    x < world.w &&
+    y < world.h &&
+    moved <= PLAYER_SPEED * elapsed * 1.25 + 0.25 &&
+    !circleBlocked(world, x, y, PLAYER_RADIUS, false) &&
+    !pathCrossesSolid(world, p.x, p.y, x, y);
+  if (!ok) {
+    // If the last accepted spot itself became solid, move the player out instead of trapping them.
+    if (!spotFree(world, p.x, p.y)) {
+      ensureValidPosition(world, p);
+      p.lastPosAt = now;
+    }
+    game.send(s, { t: 'correct', x: p.x, y: p.y });
+    return;
+  }
+  p.x = x;
+  p.y = y;
+  p.lastPosAt = now;
+}
+
+function spendStamina(game: Game, s: Session, p: Player, now: number): boolean {
+  if (p.stamina < HIT_STAMINA_COST) {
+    if (now - p.lastStaminaToastAt > 1500) {
+      p.lastStaminaToastAt = now;
+      game.toast(s, 'Hết thể lực', 'error');
+    }
+    return false;
+  }
+  p.stamina -= HIT_STAMINA_COST;
+  p.lastHitAt = now;
+  p.lastHitSim = game.world.simTime;
+  p.swing++;
+  return true;
+}
+
+export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
+  if (p.dead || typeof m.id !== 'string') return;
+  const now = performance.now();
+  const held = heldItem(p);
+  if (now - p.lastHitAt < hitCooldown(held, p.eff) * 1000 - HIT_TOLERANCE_MS) return;
+  const world = game.world;
+
+  if (m.id.startsWith('n')) {
+    const node = world.nodes.get(m.id);
+    if (!node) return;
+    const cx = node.x + 0.5;
+    const cy = node.y + 0.5;
+    if (Math.hypot(cx - p.x, cy - p.y) > HIT_RANGE + 0.5) return;
+    if (!spendStamina(game, s, p, now)) return;
+    p.a = Math.atan2(cy - p.y, cx - p.x);
+    const def = NODES[node.kind];
+    const dmg = Math.min(gatherPowerWith(held, node.kind, p.eff), node.hp);
+    const parts: string[] = [];
+    let units = 0;
+    let overflow = false;
+    for (const drop of def.drops) {
+      const qty = Math.floor(dmg * drop.perPower);
+      if (qty <= 0) continue;
+      const got = qty - addItem(p.inv, drop.item, qty);
+      if (got > 0) parts.push(`+${got} ${ITEMS[drop.item].icon}`);
+      if (got < qty) overflow = true;
+      units += got;
+    }
+    const xp = units * XP_REWARDS.gatherPerUnit;
+    if (xp > 0) parts.push(`· +${xp} XP`);
+    if (parts.length) game.send(s, { t: 'fx', kind: 'text', x: cx, y: cy, text: parts.join(' ') });
+    if (overflow) game.toast(s, 'Túi đồ đã đầy', 'error');
+    node.hp -= dmg;
+    if (node.hp <= 0) {
+      world.removeNode(node);
+      world.regrow.push({ id: node.id, kind: node.kind, x: node.x, y: node.y, at: world.simTime + def.respawnSec });
+      game.broadcastWorld({ t: 'nodeGone', id: node.id });
+    } else {
+      game.broadcastWorld({ t: 'node', node: nodeState(node) });
+    }
+    giveXp(game, p, xp);
+    return;
+  }
+
+  if (m.id.startsWith('m')) {
+    const mon = game.monsters.get(m.id);
+    if (!mon) return;
+    if (Math.hypot(mon.x - p.x, mon.y - p.y) > HIT_RANGE + monsterRadius(mon.kind)) return;
+    if (!spendStamina(game, s, p, now)) return;
+    p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
+    damageMonster(game, mon, hitDamage(held, p.eff), { player: p, session: s });
+  }
+}
+
+function nearStation(world: World, p: Player, station: StationType): boolean {
+  for (const b of world.buildingsNear(p.x, p.y, STATION_RANGE + 1)) {
+    if (BUILDINGS[b.type].station === station && Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= STATION_RANGE) return true;
+  }
+  return false;
+}
+
+export function cloneInventory(inv: Inventory): Inventory {
+  return inv.map((s) => (s ? { ...s } : null));
+}
+
+export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
+  const recipe = RECIPES.find((r) => r.id === m.recipe);
+  if (!recipe || p.dead) return;
+  if (recipe.station && !nearStation(game.world, p, recipe.station)) {
+    game.toast(s, `Cần đứng gần ${STATION_NAMES[recipe.station]}`, 'error');
+    return;
+  }
+  if (!canAfford(p.inv, recipe.cost)) {
+    game.toast(s, 'Thiếu nguyên liệu', 'error');
+    return;
+  }
+  // Simulate on a copy: paying the cost may free the slot the output needs.
+  const next = cloneInventory(p.inv);
+  removeCost(next, recipe.cost);
+  if (addItem(next, recipe.out, recipe.qty) > 0) {
+    game.toast(s, 'Túi đồ đã đầy', 'error');
+    return;
+  }
+  p.inv.splice(0, p.inv.length, ...next);
+  const name = ITEMS[recipe.out].name;
+  game.toast(s, recipe.qty > 1 ? `Đã chế tạo: ${name} ×${recipe.qty}` : `Đã chế tạo: ${name}`);
+  game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${XP_REWARDS.craft} XP` });
+  giveXp(game, p, XP_REWARDS.craft);
+}
+
+export function handleSelect(p: Player, m: Msg): void {
+  if (isInt(m.slot) && m.slot >= 0 && m.slot < HOTBAR_SIZE) p.sel = m.slot;
+}
+
+export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
+  if (!isInt(m.slot) || m.slot < 0 || m.slot >= INV_SIZE || p.dead) return;
+  const slot = p.inv[m.slot];
+  if (!slot) return;
+  const def = ITEMS[slot.item];
+  if (!def.food && !def.heal) {
+    game.toast(s, 'Không thể dùng vật phẩm này', 'error');
+    return;
+  }
+  const hunger = def.food ? Math.min(def.food, MAX_HUNGER - p.hunger) : 0;
+  const heal = def.heal ? Math.min(def.heal, p.eff.maxHp - p.hp) : 0;
+  if (hunger <= 0.01 && heal <= 0.01) {
+    game.toast(s, def.kind === 'medical' ? 'Máu đã đầy' : 'Bạn đã no rồi', 'error');
+    return;
+  }
+  p.hunger += Math.max(0, hunger);
+  p.hp += Math.max(0, heal);
+  slot.qty -= 1;
+  if (slot.qty <= 0) p.inv[m.slot] = null;
+  if (heal >= 1) game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(heal) });
+}
+
+export function handleSwap(p: Player, m: Msg): void {
+  const { from, to } = m;
+  if (!isInt(from) || !isInt(to) || from === to) return;
+  if (from < 0 || to < 0 || from >= INV_SIZE || to >= INV_SIZE) return;
+  const a = p.inv[from];
+  const b = p.inv[to];
+  if (!a && !b) return;
+  if (a && b && a.item === b.item) {
+    const max = ITEMS[a.item].maxStack;
+    const move = Math.min(a.qty, max - b.qty);
+    if (move > 0) {
+      b.qty += move;
+      a.qty -= move;
+      if (a.qty <= 0) p.inv[from] = null;
+      return;
+    }
+  }
+  p.inv[from] = b;
+  p.inv[to] = a;
+}
+
+export function handleChat(game: Game, s: Session, m: Msg): void {
+  if (typeof m.text !== 'string') return;
+  const channel: ChatChannel = m.channel === 'trade' || m.channel === 'town' ? m.channel : 'all';
+  // eslint-disable-next-line no-control-regex
+  const text = m.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, CHAT_MAX_LEN).trim();
+  if (!text) return;
+  const now = Date.now();
+  if (now - s.lastChatAt < CHAT_INTERVAL_MS) {
+    game.toast(s, 'Bạn gửi tin nhắn quá nhanh', 'error');
+    return;
+  }
+  // "/nick <biệt danh>" sets your own nickname; "/nick" alone clears it. Never broadcast as chat.
+  const nickCmd = /^\/nick(?:\s+(.*))?$/i.exec(text);
+  if (nickCmd) {
+    const last = lastNickAt.get(s) ?? 0;
+    if (now - last < NICK_INTERVAL_MS) {
+      game.toast(s, 'Đợi vài giây rồi hãy đổi biệt danh tiếp', 'error');
+      return;
+    }
+    lastNickAt.set(s, now);
+    s.lastChatAt = now;
+    void game.setNick(s, s.name, nickCmd[1] ?? '');
+    return;
+  }
+  if (channel === 'town') {
+    const town = game.towns.townOf(s.key);
+    if (!town) {
+      game.toast(s, 'Bạn chưa ở trong thị trấn nào', 'error');
+      return;
+    }
+    s.lastChatAt = now;
+    game.sendToKeys(town.members, { t: 'chat', from: s.display, text, channel: 'town' });
+    return;
+  }
+  s.lastChatAt = now;
+  game.broadcastAll(channel === 'all' ? { t: 'chat', from: s.display, text } : { t: 'chat', from: s.display, text, channel });
+}
+
+export function handleRespawn(game: Game, s: Session, p: Player): void {
+  if (!p.dead) return;
+  const world = game.world;
+  // Newest bed, then own core, then the world spawn.
+  let spot: { x: number; y: number } | null = null;
+  const bed = latestBed(world, p.key);
+  if (bed) {
+    const bx = bed.x + 0.5;
+    const by = bed.y + 0.5;
+    spot = spotFree(world, bx, by) ? { x: bx, y: by } : findFreeSpot(world, bx, by, 6);
+  }
+  const core = world.coreOf(p.key);
+  if (!spot && core) spot = findFreeSpot(world, core.x + 0.5, core.y + 0.5, 6);
+  spot ??= worldSpawnPoint(world);
+  p.x = spot.x;
+  p.y = spot.y;
+  p.dead = false;
+  p.hp = p.eff.maxHp;
+  p.hunger = Math.max(p.hunger, 50);
+  p.stamina = p.eff.maxStamina;
+  p.lastDamageSim = world.simTime;
+  p.lastPosAt = performance.now();
+  game.send(s, { t: 'correct', x: p.x, y: p.y });
+  log(`${p.name} respawned${bed ? ' at bed' : core ? ' at core' : ''}`);
+}

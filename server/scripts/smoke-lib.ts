@@ -1,0 +1,454 @@
+/**
+ * Helpers for the end-to-end smoke test (scripts/smoke.ts): server process control,
+ * HTTP / WS clients that track their own position and a live collision world,
+ * path finding and walking in server-valid steps, and PASS / FAIL step reporting.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import {
+  HIT_RANGE,
+  PLAYER_RADIUS,
+  PLAYER_SPEED,
+  circleHitsTile,
+  moveCircle,
+  tileBlocked,
+  type AuthResponse,
+  type BuildingState,
+  type BuildingType,
+  type C2S,
+  type CollisionWorld,
+  type NodeKind,
+  type NodeState,
+  type S2C,
+  type SelfState,
+  type Terrain,
+} from '../../shared/index';
+
+export const SERVER_DIR = fileURLToPath(new URL('..', import.meta.url));
+export const PORT = 3999;
+export const BASE = `http://127.0.0.1:${PORT}`;
+export const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
+export const ADMIN_PASSWORD = 'smoketest';
+
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function assert(cond: unknown, message: string): asserts cond {
+  if (!cond) throw new Error(message);
+}
+
+// ---------------------------------------------------------------- Server process
+
+let child: ChildProcess | null = null;
+let serverLog: string[] = [];
+
+export function serverLogLines(): readonly string[] {
+  return serverLog;
+}
+
+function tsxLoader(): string {
+  try {
+    return import.meta.resolve('tsx');
+  } catch {
+    return 'tsx';
+  }
+}
+
+export async function startServer(dataDir: string): Promise<void> {
+  serverLog = [];
+  // Run node with the tsx loader directly (one process), so killing it never leaves an orphan behind.
+  const proc = spawn(process.execPath, ['--import', tsxLoader(), 'src/index.ts'], {
+    cwd: SERVER_DIR,
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, ADMIN_PASSWORD },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  child = proc;
+  const onData = (buf: Buffer) => {
+    for (const line of buf.toString('utf8').split(/\r?\n/)) if (line.trim()) serverLog.push(line);
+  };
+  proc.stdout?.on('data', onData);
+  proc.stderr?.on('data', onData);
+
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) throw new Error(`server exited early with code ${proc.exitCode}`);
+    try {
+      const res = await fetch(`${BASE}/`);
+      await res.text();
+      return;
+    } catch {
+      await sleep(200);
+    }
+  }
+  throw new Error('server did not start within 30 s');
+}
+
+export async function stopServer(): Promise<void> {
+  const proc = child;
+  child = null;
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()));
+  proc.kill();
+  await Promise.race([exited, sleep(5000)]);
+  if (proc.exitCode === null && proc.signalCode === null) {
+    proc.kill('SIGKILL');
+    await Promise.race([exited, sleep(2000)]);
+  }
+}
+
+process.on('exit', () => {
+  try {
+    child?.kill();
+  } catch {
+    /* ignore */
+  }
+});
+
+export async function waitForLog(pattern: RegExp, timeout = 5000): Promise<string> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const line = serverLog.find((l) => pattern.test(l));
+    if (line) return line;
+    await sleep(50);
+  }
+  throw new Error(`server log never matched ${pattern}`);
+}
+
+// ---------------------------------------------------------------- HTTP
+
+export async function post(pathname: string, body: unknown): Promise<AuthResponse> {
+  const res = await fetch(BASE + pathname, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return (await res.json()) as AuthResponse;
+}
+
+export async function login(username: string, password: string): Promise<string> {
+  const r = await post('/api/login', { username, password });
+  assert(r.ok, `login ${username} failed: ${r.ok ? '' : r.error}`);
+  return r.token;
+}
+
+/** Admin creates an account over its socket (no self-registration), then the new user logs in. */
+export async function createAccount(admin: Client, username: string, password: string, nick?: string): Promise<string> {
+  const mark = admin.mark();
+  admin.send({ t: 'admin', cmd: 'createAccount', username, password, ...(nick ? { nick } : {}) });
+  const t = await admin.waitFor('toast', (m) => m.text.includes(username) || m.level === 'error', { since: mark });
+  assert(t.level !== 'error', `createAccount ${username} failed: ${t.text}`);
+  return login(username, password);
+}
+
+// ---------------------------------------------------------------- Live world (what a client knows)
+
+export type Msg<K extends S2C['t']> = Extract<S2C, { t: K }>;
+
+/** Collision world built from `welcome` and kept current from node / building messages. */
+export class LiveWorld implements CollisionWorld {
+  readonly w: number;
+  readonly h: number;
+  private readonly terrain: string;
+  readonly nodes = new Map<number, NodeState>();
+  readonly buildings = new Map<string, BuildingState>();
+  private readonly bGrid = new Map<number, BuildingState>();
+
+  constructor(wel: Msg<'welcome'>) {
+    this.w = wel.w;
+    this.h = wel.h;
+    this.terrain = wel.terrain;
+    for (const n of wel.nodes) this.nodes.set(n.y * this.w + n.x, n);
+    for (const b of wel.buildings) this.setBuilding(b);
+  }
+
+  terrainAt(x: number, y: number): Terrain {
+    return Number(this.terrain[y * this.w + x]) as Terrain;
+  }
+
+  nodeAt(x: number, y: number): NodeKind | null {
+    return this.nodes.get(y * this.w + x)?.kind ?? null;
+  }
+
+  buildingAt(x: number, y: number): BuildingType | null {
+    return this.bGrid.get(y * this.w + x)?.type ?? null;
+  }
+
+  nodeById(id: string): NodeState | undefined {
+    for (const n of this.nodes.values()) if (n.id === id) return n;
+    return undefined;
+  }
+
+  private setBuilding(b: BuildingState): void {
+    const old = this.buildings.get(b.id);
+    if (old) this.bGrid.delete(old.y * this.w + old.x);
+    this.buildings.set(b.id, b);
+    this.bGrid.set(b.y * this.w + b.x, b);
+  }
+
+  apply(m: S2C): void {
+    if (m.t === 'node') this.nodes.set(m.node.y * this.w + m.node.x, m.node);
+    else if (m.t === 'nodeGone') {
+      for (const [k, n] of this.nodes) if (n.id === m.id) this.nodes.delete(k);
+    } else if (m.t === 'building') this.setBuilding(m.b);
+    else if (m.t === 'buildingGone') {
+      const b = this.buildings.get(m.id);
+      if (b) {
+        this.buildings.delete(m.id);
+        this.bGrid.delete(b.y * this.w + b.x);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- WS client
+
+export class Client {
+  readonly msgs: S2C[] = [];
+  me: SelfState | null = null;
+  /** Own position as last sent (or as corrected / spawned by the server). */
+  pos = { x: 0, y: 0 };
+  world: LiveWorld | null = null;
+  lastSnap: Msg<'snap'> | null = null;
+  closeInfo: { code: number; reason: string } | null = null;
+  private waiters: ((m: S2C) => boolean)[] = [];
+  private closeWaiters: (() => void)[] = [];
+
+  private constructor(
+    readonly ws: WebSocket,
+    readonly label: string,
+  ) {
+    ws.on('message', (data) => {
+      let msg: S2C;
+      try {
+        msg = JSON.parse(String(data)) as S2C;
+      } catch {
+        return;
+      }
+      if (msg.t === 'welcome') {
+        this.me = msg.me;
+        this.pos = { x: msg.x, y: msg.y };
+        this.world = new LiveWorld(msg);
+      } else if (msg.t === 'snap') {
+        this.me = msg.me;
+        this.lastSnap = msg;
+      } else if (msg.t === 'correct') this.pos = { x: msg.x, y: msg.y };
+      else this.world?.apply(msg);
+      this.msgs.push(msg);
+      this.waiters = this.waiters.filter((w) => !w(msg));
+    });
+    ws.on('close', (code, reason) => {
+      this.closeInfo = { code, reason: reason.toString() };
+      for (const w of this.closeWaiters) w();
+    });
+    ws.on('error', () => undefined);
+  }
+
+  static open(token: string, label = ''): Promise<Client> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`);
+      const c = new Client(ws, label);
+      ws.once('open', () => resolve(c));
+      ws.once('error', reject);
+    });
+  }
+
+  send(msg: C2S): void {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  mark(): number {
+    return this.msgs.length;
+  }
+
+  /** First message (from `since` on) matching `pred`, waiting for it if needed. */
+  waitMatch(pred: (m: S2C) => boolean, opts: { since?: number; timeout?: number; what?: string } = {}): Promise<S2C> {
+    for (let i = opts.since ?? 0; i < this.msgs.length; i++) {
+      if (pred(this.msgs[i])) return Promise.resolve(this.msgs[i]);
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = (m: S2C) => {
+        if (!pred(m)) return false;
+        clearTimeout(timer);
+        resolve(m);
+        return true;
+      };
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((w) => w !== waiter);
+        reject(new Error(`${this.label ? `${this.label}: ` : ''}timed out waiting for ${opts.what ?? 'message'}`));
+      }, opts.timeout ?? 5000);
+      this.waiters.push(waiter);
+    });
+  }
+
+  waitFor<K extends S2C['t']>(
+    t: K,
+    pred: (m: Msg<K>) => boolean = () => true,
+    opts: { since?: number; timeout?: number } = {},
+  ): Promise<Msg<K>> {
+    return this.waitMatch((m) => m.t === t && pred(m as Msg<K>), { ...opts, what: `'${t}'` }) as Promise<Msg<K>>;
+  }
+
+  /** Next snapshot whose own state satisfies `pred`. */
+  waitMe(pred: (me: SelfState) => boolean, opts: { since?: number; timeout?: number } = {}): Promise<SelfState> {
+    return this.waitFor('snap', (s) => pred(s.me), { since: opts.since ?? this.mark(), timeout: opts.timeout }).then((s) => s.me);
+  }
+
+  waitClose(timeout = 5000): Promise<{ code: number; reason: string }> {
+    if (this.closeInfo) return Promise.resolve(this.closeInfo);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out waiting for close')), timeout);
+      this.closeWaiters.push(() => {
+        clearTimeout(timer);
+        resolve(this.closeInfo!);
+      });
+    });
+  }
+
+  close(): void {
+    try {
+      this.ws.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Steps
+
+export class StepFailed extends Error {}
+let failures = 0;
+
+export function failureCount(): number {
+  return failures;
+}
+
+export function countFailure(): void {
+  failures++;
+}
+
+export async function step(name: string, fn: () => Promise<string | void>): Promise<void> {
+  try {
+    const note = await fn();
+    console.log(`PASS  ${name}${note ? `  (${note})` : ''}`);
+  } catch (err) {
+    failures++;
+    console.log(`FAIL  ${name}: ${(err as Error).message}`);
+    throw new StepFailed();
+  }
+}
+
+// ---------------------------------------------------------------- Paths and walking
+
+/** Collision world rebuilt from the welcome message, the way a client would. */
+export function collisionFromWelcome(wel: Msg<'welcome'>): { cw: CollisionWorld; nodeGrid: Map<number, NodeState> } {
+  const lw = new LiveWorld(wel);
+  return { cw: lw, nodeGrid: lw.nodes };
+}
+
+/** A node of one of `kinds` that can be hit from tile (tx, ty), if any. */
+export function nodeInReach(nodeGrid: Map<number, NodeState>, w: number, tx: number, ty: number, kinds?: NodeKind[], minHp = 1): NodeState | null {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const n = nodeGrid.get((ty + dy) * w + tx + dx);
+      if (!n || n.hp < minHp || (kinds && !kinds.includes(n.kind))) continue;
+      if (Math.hypot(n.x - tx, n.y - ty) <= HIT_RANGE + 0.5 - 0.2) return n;
+    }
+  }
+  return null;
+}
+
+/** BFS (4-neighbour) over walkable tiles from (x, y) to the nearest tile where `goal` holds. Returns tile centers. */
+export function planPath(cw: CollisionWorld, x: number, y: number, goal: (tx: number, ty: number) => boolean): { x: number; y: number }[] | null {
+  const { w, h } = cw;
+  const start = Math.floor(y) * w + Math.floor(x);
+  const prev = new Int32Array(w * h).fill(-2);
+  prev[start] = -1;
+  const queue = [start];
+  for (let qi = 0; qi < queue.length; qi++) {
+    const cur = queue[qi];
+    const cx = cur % w;
+    const cy = (cur - cx) / w;
+    if (goal(cx, cy)) {
+      const path: { x: number; y: number }[] = [];
+      for (let i = cur; i !== -1; i = prev[i]) path.unshift({ x: (i % w) + 0.5, y: Math.floor(i / w) + 0.5 });
+      return path;
+    }
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const ni = ny * w + nx;
+      if (prev[ni] !== -2 || tileBlocked(cw, nx, ny, false)) continue;
+      prev[ni] = cur;
+      queue.push(ni);
+    }
+  }
+  return null;
+}
+
+/** BFS to the nearest tile from which some node is within hit range. */
+export function planPathToNode(
+  cw: CollisionWorld,
+  nodeGrid: Map<number, NodeState>,
+  x: number,
+  y: number,
+  kinds?: NodeKind[],
+  minHp = 1,
+): { path: { x: number; y: number }[]; node: NodeState } | null {
+  let node: NodeState | null = null;
+  const path = planPath(cw, x, y, (tx, ty) => (node = nodeInReach(nodeGrid, cw.w, tx, ty, kinds, minHp)) !== null);
+  return path && node ? { path, node } : null;
+}
+
+/** Walks along tile centers with server-valid pos messages. Returns the number of pos messages sent. */
+export async function walkPath(c: Client, path: { x: number; y: number }[]): Promise<number> {
+  const cw = c.world;
+  assert(cw, 'client has no world');
+  const mark = c.mark();
+  let { x, y } = c.pos;
+  const stepLen = PLAYER_SPEED * 0.07 * 0.9;
+  let sent = 0;
+  for (const wp of path) {
+    for (let guard = 0; guard < 200; guard++) {
+      const d = Math.hypot(wp.x - x, wp.y - y);
+      if (d < 0.01) break;
+      const s = Math.min(stepLen, d);
+      const r = moveCircle(cw, x, y, ((wp.x - x) / d) * s, ((wp.y - y) / d) * s, PLAYER_RADIUS, false);
+      assert(r.x !== x || r.y !== y, `${c.label}: stuck while walking at ${x.toFixed(2)},${y.toFixed(2)}`);
+      x = r.x;
+      y = r.y;
+      c.send({ t: 'pos', x, y, a: 0 });
+      c.pos = { x, y };
+      sent++;
+      await sleep(70);
+    }
+  }
+  await sleep(150);
+  const corrections = c.msgs.slice(mark).filter((m) => m.t === 'correct');
+  assert(corrections.length === 0, `${c.label}: server corrected ${corrections.length} walking steps`);
+  return sent;
+}
+
+/** Walks to the nearest walkable tile whose center is within `r` of (px, py). */
+export async function walkNear(c: Client, px: number, py: number, r: number): Promise<number> {
+  assert(c.world, 'client has no world');
+  if (Math.hypot(c.pos.x - px, c.pos.y - py) <= r) return 0;
+  const path = planPath(c.world, c.pos.x, c.pos.y, (tx, ty) => Math.hypot(tx + 0.5 - px, ty + 0.5 - py) <= r);
+  assert(path, `${c.label}: no path to ${px.toFixed(1)},${py.toFixed(1)}`);
+  return walkPath(c, path);
+}
+
+/** Whether some known player (by tracked position) overlaps tile (tx, ty). */
+export function tileOccupied(clients: Iterable<Client>, tx: number, ty: number, margin = 0.15): boolean {
+  for (const c of clients) {
+    if (c.closeInfo || !c.world) continue;
+    if (circleHitsTile(c.pos.x, c.pos.y, PLAYER_RADIUS + margin, tx, ty)) return true;
+  }
+  return false;
+}

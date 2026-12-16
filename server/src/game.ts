@@ -1,0 +1,759 @@
+/**
+ * Game orchestration: connected sessions, world open / close, admin commands,
+ * the simulation loop (only while open), snapshots, and saving.
+ * Feature logic lives in its own module (players, buildings, chests, towns, market, xp,
+ * monsters, boss, bloodmoon, towers); this file wires them together.
+ */
+import type { WebSocket } from 'ws';
+import {
+  CloseCode,
+  SNAPSHOT_HZ,
+  TICK_HZ,
+  VIEW_RANGE,
+  addItem,
+  isNight,
+  type BannerKind,
+  type ChatChannel,
+  type S2C,
+  type SelfState,
+  type TimeState,
+} from '../../shared/index';
+import { displayName, type Account, type Accounts } from './auth';
+import { BloodMoon } from './bloodmoon';
+import { BossSystem } from './boss';
+import { effectiveCoreLevel, handleBuild, handleCoreUpgrade, handleDemolish } from './buildings';
+import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
+import { PATHS, type GameConfig } from './config';
+import { log, logError } from './log';
+import { Market } from './market';
+import { MonsterSystem, monsterState, type Monster } from './monsters';
+import { serializeWorld, type WorldExtras } from './persist';
+import {
+  createPlayer,
+  ensureValidPosition,
+  handleChat,
+  handleCraft,
+  handleHit,
+  handlePos,
+  handleRespawn,
+  handleSelect,
+  handleSwap,
+  handleUse,
+  processRegrowth,
+  publicState,
+  selfState,
+  updateVitals,
+  worldSpawnPoint,
+  type Player,
+} from './players';
+import { writeBackup, writeFileAtomic } from './store';
+import { updateTowers } from './towers';
+import { TownSystem } from './towns';
+import { isInt, isItemId, itemLabel } from './util';
+import { buildingState, nodeState, type Building, type World } from './world';
+import { handleTalent, handleTalentReset, rewardNightSurvivors } from './xp';
+
+export interface Session {
+  readonly ws: WebSocket;
+  /** Account key (lower-case username). */
+  readonly key: string;
+  /** Username, original casing (identity: owners, towns, market, admin commands). */
+  readonly name: string;
+  /** What others see: nickname if set, else the username. */
+  display: string;
+  readonly isAdmin: boolean;
+  inWorld: boolean;
+  player: Player | null;
+  /** Id of the chest whose window this player has open (gets `container` pushes). */
+  openChest: string | null;
+  msgWindowStart: number;
+  msgCount: number;
+  lastChatAt: number;
+}
+
+const SYSTEM_NAME = 'Hệ thống';
+const AUTOSAVE_SEC = 60;
+const BACKUP_SEC = 600;
+const KEEP_BACKUPS = 10;
+const AUTO_CLOSE_MS = 15_000;
+const SNAPSHOT_EVERY_TICKS = Math.max(1, Math.round(TICK_HZ / SNAPSHOT_HZ));
+const GIVE_MAX_QTY = 999;
+
+export interface GameOptions {
+  world: World;
+  players: Map<string, Player>;
+  /** Saved state of towns / market / boss / blood moon (missing for new or v1 worlds). */
+  extras?: WorldExtras;
+  cfg: GameConfig;
+  accounts: Accounts;
+  saveConfig: () => Promise<void>;
+}
+
+export class Game {
+  readonly world: World;
+  readonly players: Map<string, Player>;
+  readonly monsters = new Map<string, Monster>();
+  readonly sessions = new Map<string, Session>();
+  readonly cfg: GameConfig;
+  readonly accounts: Accounts;
+  readonly mobs: MonsterSystem;
+  readonly towns: TownSystem;
+  readonly market: Market;
+  readonly blood: BloodMoon;
+  readonly boss: BossSystem;
+  open = false;
+  private readonly saveConfig: () => Promise<void>;
+  private timers: NodeJS.Timeout[] = [];
+  private lastStep = performance.now();
+  private tickCount = 0;
+  private regrowAcc = 0;
+  private autosaveAcc = 0;
+  private backupAcc = 0;
+  private adminGoneSince: number | null = null;
+
+  constructor(opts: GameOptions) {
+    this.world = opts.world;
+    this.players = opts.players;
+    this.cfg = opts.cfg;
+    this.saveConfig = opts.saveConfig;
+    this.accounts = opts.accounts;
+    this.mobs = new MonsterSystem(this);
+    this.towns = new TownSystem(this);
+    this.market = new Market(this);
+    this.blood = new BloodMoon(this);
+    this.boss = new BossSystem(this);
+    const ex = opts.extras ?? {};
+    const loadPart = (name: string, fn: () => void): void => {
+      try {
+        fn();
+      } catch (err) {
+        logError(`Could not load saved ${name}, starting empty:`, err);
+      }
+    };
+    loadPart('towns', () => this.towns.load(ex.towns));
+    loadPart('market', () => this.market.load(ex.market));
+    loadPart('boss', () => this.boss.load(ex.boss));
+    loadPart('blood moon', () => this.blood.load(ex.bloodMoon));
+    this.boss.setup();
+  }
+
+  get dayFraction(): number {
+    return this.cfg.daySeconds / (this.cfg.daySeconds + this.cfg.nightSeconds);
+  }
+
+  get adminOnline(): boolean {
+    for (const s of this.sessions.values()) if (s.isAdmin) return true;
+    return false;
+  }
+
+  /** Players currently in the open world (connected). */
+  worldPlayers(): Player[] {
+    const list: Player[] = [];
+    for (const s of this.sessions.values()) if (s.inWorld && s.player) list.push(s.player);
+    return list;
+  }
+
+  /** Connected session of an account key (lower-case username), if online. */
+  sessionOf(key: string): Session | undefined {
+    return this.sessions.get(key);
+  }
+
+  start(): void {
+    this.lastStep = performance.now();
+    this.timers.push(setInterval(() => this.safeStep(), 1000 / TICK_HZ));
+    this.timers.push(setInterval(() => this.checkAutoClose(), 1000));
+  }
+
+  stop(): void {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+  }
+
+  // ---------------------------------------------------------------- Sending
+
+  send(s: Session, msg: S2C): void {
+    if (s.ws.readyState === 1) s.ws.send(JSON.stringify(msg));
+  }
+
+  broadcastAll(msg: S2C): void {
+    const data = JSON.stringify(msg);
+    for (const s of this.sessions.values()) if (s.ws.readyState === 1) s.ws.send(data);
+  }
+
+  /** To everyone currently in the world. */
+  broadcastWorld(msg: S2C): void {
+    const data = JSON.stringify(msg);
+    for (const s of this.sessions.values()) if (s.inWorld && s.ws.readyState === 1) s.ws.send(data);
+  }
+
+  /** To in-world players within VIEW_RANGE of (x, y). */
+  sendNear(x: number, y: number, msg: S2C): void {
+    let data: string | null = null;
+    for (const s of this.sessions.values()) {
+      const p = s.player;
+      if (!s.inWorld || !p || s.ws.readyState !== 1) continue;
+      if (Math.hypot(p.x - x, p.y - y) > VIEW_RANGE) continue;
+      data ??= JSON.stringify(msg);
+      s.ws.send(data);
+    }
+  }
+
+  /** To the online sessions of these account keys. */
+  sendToKeys(keys: Iterable<string>, msg: S2C): void {
+    let data: string | null = null;
+    for (const key of keys) {
+      const s = this.sessions.get(key);
+      if (!s || s.ws.readyState !== 1) continue;
+      data ??= JSON.stringify(msg);
+      s.ws.send(data);
+    }
+  }
+
+  toast(s: Session, text: string, level: 'info' | 'error' = 'info'): void {
+    this.send(s, { t: 'toast', text, level });
+  }
+
+  banner(s: Session, kind: BannerKind, text: string, sub?: string): void {
+    this.send(s, { t: 'banner', kind, text, ...(sub ? { sub } : {}) });
+  }
+
+  /** Banner to everyone in the world. */
+  bannerAll(kind: BannerKind, text: string, sub?: string): void {
+    this.broadcastWorld({ t: 'banner', kind, text, ...(sub ? { sub } : {}) });
+  }
+
+  /** System chat line to everyone connected ('all' when no channel is given). */
+  systemChat(text: string, channel?: ChatChannel): void {
+    this.broadcastAll({ t: 'chat', from: SYSTEM_NAME, text, system: true, ...(channel ? { channel } : {}) });
+  }
+
+  /** Building state as sent to clients (cores carry their owner's town id). */
+  bState(b: Building) {
+    return buildingState(b, b.type === 'core' ? this.towns.townIdOf(b.ownerKey) : null);
+  }
+
+  broadcastBuilding(b: Building): void {
+    this.broadcastWorld({ t: 'building', b: this.bState(b) });
+  }
+
+  selfStateFor(p: Player): SelfState {
+    return selfState(p, {
+      coreId: this.world.coreOf(p.key)?.id ?? null,
+      coreLevel: effectiveCoreLevel(this, p.key),
+      townId: this.towns.townIdOf(p.key),
+    });
+  }
+
+  private statusFor(s: Session): S2C {
+    return {
+      t: 'status',
+      username: s.name,
+      isAdmin: s.isAdmin,
+      open: this.open,
+      adminOnline: this.adminOnline,
+      online: this.sessions.size,
+      ...(s.isAdmin ? { autoClose: this.cfg.autoClose } : {}),
+    };
+  }
+
+  broadcastStatus(): void {
+    for (const s of this.sessions.values()) this.send(s, this.statusFor(s));
+  }
+
+  timeState(): TimeState {
+    return { day: this.world.day, t: Math.round(this.world.t * 1e5) / 1e5, bloodMoon: this.blood.isBloodDay(this.world.day) };
+  }
+
+  // ---------------------------------------------------------------- Connections
+
+  connect(ws: WebSocket, account: Account): Session {
+    const key = account.username.toLowerCase();
+    const old = this.sessions.get(key);
+    if (old) {
+      this.sessions.delete(key);
+      old.inWorld = false;
+      old.openChest = null;
+      this.send(old, { t: 'kicked', reason: 'Tài khoản đã đăng nhập ở nơi khác' });
+      closeSocket(old.ws, CloseCode.Replaced, 'replaced');
+    }
+    const s: Session = {
+      ws,
+      key,
+      name: account.username,
+      display: displayName(account),
+      isAdmin: account.isAdmin,
+      inWorld: false,
+      player: null,
+      openChest: null,
+      msgWindowStart: 0,
+      msgCount: 0,
+      lastChatAt: 0,
+    };
+    this.sessions.set(key, s);
+    if (s.isAdmin) this.adminGoneSince = null;
+    log(`${s.name}${s.isAdmin ? ' (admin)' : ''} ${old ? 'reconnected (replaced old tab)' : 'connected'} - ${this.sessions.size} online`);
+    this.broadcastStatus();
+    if (this.open) this.enterWorld(s);
+    if (!old) this.systemChat(`${s.display} đã vào game`);
+    return s;
+  }
+
+  disconnect(s: Session): void {
+    if (this.sessions.get(s.key) !== s) return; // already replaced or kicked
+    this.sessions.delete(s.key);
+    s.inWorld = false;
+    s.openChest = null;
+    log(`${s.name} left - ${this.sessions.size} online`);
+    this.broadcastStatus();
+    this.systemChat(`${s.display} đã rời game`);
+  }
+
+  private kick(target: Session, reason: string): void {
+    this.send(target, { t: 'kicked', reason });
+    closeSocket(target.ws, CloseCode.Kicked, 'kicked');
+    this.disconnect(target);
+  }
+
+  /** Closes every socket (server shutdown). */
+  closeAll(): void {
+    for (const s of this.sessions.values()) closeSocket(s.ws, 1001, 'server shutting down');
+    this.sessions.clear();
+  }
+
+  private getOrCreatePlayer(s: Session): Player {
+    let p = this.players.get(s.key);
+    if (!p) {
+      const spot = worldSpawnPoint(this.world);
+      p = createPlayer(s.key, s.name, spot.x, spot.y);
+      this.players.set(s.key, p);
+      log(`New player ${s.name} spawned`);
+    }
+    p.name = s.name;
+    p.display = s.display;
+    p.isAdmin = s.isAdmin;
+    return p;
+  }
+
+  private enterWorld(s: Session): void {
+    const p = this.getOrCreatePlayer(s);
+    ensureValidPosition(this.world, p);
+    p.lastPosAt = performance.now();
+    s.player = p;
+    s.inWorld = true;
+    s.openChest = null;
+    this.send(s, {
+      t: 'welcome',
+      you: p.id,
+      w: this.world.w,
+      h: this.world.h,
+      terrain: this.world.terrainString,
+      dayFraction: this.dayFraction,
+      time: this.timeState(),
+      x: p.x,
+      y: p.y,
+      nodes: [...this.world.nodes.values()].map(nodeState),
+      buildings: [...this.world.buildings.values()].map((b) => this.bState(b)),
+      me: this.selfStateFor(p),
+      landmarks: [this.boss.landmark()],
+      town: this.towns.infoFor(p.key),
+    });
+  }
+
+  // ---------------------------------------------------------------- Open / close
+
+  openWorld(by: string): void {
+    if (this.open) return;
+    this.open = true;
+    this.lastStep = performance.now();
+    this.adminGoneSince = null;
+    log(`World OPENED by ${by} (day ${this.world.day})`);
+    this.boss.onOpen();
+    this.broadcastStatus();
+    for (const s of this.sessions.values()) this.enterWorld(s);
+    this.systemChat('Thế giới đã mở');
+  }
+
+  async closeWorld(by: string): Promise<boolean> {
+    if (!this.open) return true;
+    this.open = false;
+    for (const s of this.sessions.values()) {
+      s.inWorld = false;
+      s.openChest = null;
+    }
+    log(`World CLOSED by ${by}`);
+    this.broadcastStatus();
+    this.systemChat('Thế giới đã đóng');
+    return this.save(true, 'close');
+  }
+
+  private checkAutoClose(): void {
+    if (!this.open || !this.cfg.autoClose || this.adminOnline) {
+      this.adminGoneSince = null;
+      return;
+    }
+    const now = Date.now();
+    if (this.adminGoneSince === null) this.adminGoneSince = now;
+    else if (now - this.adminGoneSince >= AUTO_CLOSE_MS) {
+      this.adminGoneSince = null;
+      void this.closeWorld('autoClose (admin offline 15 s)');
+    }
+  }
+
+  // ---------------------------------------------------------------- Messages
+
+  handleMessage(s: Session, m: Record<string, unknown>): void {
+    switch (m.t) {
+      case 'ping':
+        this.send(s, { t: 'pong', n: typeof m.n === 'number' && Number.isFinite(m.n) ? m.n : 0 });
+        return;
+      case 'chat':
+        handleChat(this, s, m);
+        return;
+      case 'admin':
+        this.handleAdmin(s, m);
+        return;
+    }
+    const p = s.player;
+    if (!this.open || !s.inWorld || !p) return;
+    switch (m.t) {
+      case 'pos':
+        return handlePos(this, s, p, m);
+      case 'hit':
+        return handleHit(this, s, p, m);
+      case 'craft':
+        return handleCraft(this, s, p, m);
+      case 'build':
+        return handleBuild(this, s, p, m);
+      case 'demolish':
+        return handleDemolish(this, s, p, m);
+      case 'select':
+        return handleSelect(p, m);
+      case 'use':
+        return handleUse(this, s, p, m);
+      case 'swap':
+        return handleSwap(p, m);
+      case 'respawn':
+        return handleRespawn(this, s, p);
+      // Chests
+      case 'chestOpen':
+        return handleChestOpen(this, s, p, m);
+      case 'chestClose':
+        return handleChestClose(s);
+      case 'chestPut':
+        return handleChestPut(this, s, p, m);
+      case 'chestTake':
+        return handleChestTake(this, s, p, m);
+      // Progression
+      case 'coreUpgrade':
+        return handleCoreUpgrade(this, s, p);
+      case 'talent':
+        return handleTalent(this, s, p, m);
+      case 'talentReset':
+        return handleTalentReset(this, s, p);
+      // Market
+      case 'market':
+        return this.market.handleList(s);
+      case 'marketPost':
+        return this.market.handlePost(s, p, m);
+      case 'marketBuy':
+        return this.market.handleBuy(s, p, m);
+      case 'marketCancel':
+        return this.market.handleCancel(s, p, m);
+      case 'marketClaim':
+        return this.market.handleClaim(s, p, m);
+      // Towns
+      case 'townCreate':
+        return this.towns.handleCreate(s, p, m);
+      case 'townInvite':
+        return this.towns.handleInvite(s, p, m);
+      case 'townAccept':
+        return this.towns.handleAccept(s, p, m);
+      case 'townDecline':
+        return this.towns.handleDecline(s, p, m);
+      case 'townLeave':
+        return this.towns.handleLeave(s, p);
+      case 'townKick':
+        return this.towns.handleKick(s, p, m);
+    }
+  }
+
+  private handleAdmin(s: Session, m: Record<string, unknown>): void {
+    if (!s.isAdmin) {
+      this.toast(s, 'Bạn không có quyền quản trị', 'error');
+      return;
+    }
+    switch (m.cmd) {
+      case 'open':
+        this.openWorld(s.name);
+        return;
+      case 'close':
+        void this.closeWorld(s.name);
+        return;
+      case 'save':
+        void this.save(true, `admin ${s.name}`).then((ok) =>
+          this.toast(s, ok ? 'Đã lưu thế giới' : 'Lưu thất bại, xem log máy chủ', ok ? 'info' : 'error'),
+        );
+        return;
+      case 'kick': {
+        const name = typeof m.name === 'string' ? m.name.trim() : '';
+        const target = this.sessions.get(name.toLowerCase());
+        if (!target) {
+          this.toast(s, `Không tìm thấy người chơi đang online: ${name}`, 'error');
+          return;
+        }
+        if (target === s) {
+          this.toast(s, 'Không thể tự kick chính mình', 'error');
+          return;
+        }
+        log(`${target.name} kicked by ${s.name}`);
+        this.kick(target, 'Bạn đã bị quản trị viên mời ra khỏi game');
+        this.toast(s, `Đã kick ${target.name}`);
+        return;
+      }
+      case 'autoClose': {
+        if (typeof m.value !== 'boolean') return;
+        this.cfg.autoClose = m.value;
+        this.adminGoneSince = null;
+        this.saveConfig().catch((err) => logError('Saving config.json failed:', err));
+        log(`autoClose ${m.value ? 'enabled' : 'disabled'} by ${s.name}`);
+        this.broadcastStatus();
+        this.toast(s, m.value ? 'Tự động đóng thế giới khi admin rời: BẬT' : 'Tự động đóng thế giới khi admin rời: TẮT');
+        return;
+      }
+      case 'setTime': {
+        const w = this.world;
+        if (m.value === 'day') {
+          if (isNight(w.t, this.dayFraction)) {
+            const prevDay = w.day;
+            w.day++;
+            w.t = 0;
+            this.onDawn(prevDay);
+          } else w.t = 0;
+          this.toast(s, 'Đã chuyển sang ban ngày');
+        } else if (m.value === 'night') {
+          w.t = this.dayFraction;
+          this.toast(s, 'Đã chuyển sang ban đêm');
+        } else return;
+        log(`Time set to ${m.value} by ${s.name} (day ${w.day})`);
+        if (this.open) this.sendSnapshots();
+        return;
+      }
+      case 'bloodMoon': {
+        if (!this.open) {
+          this.toast(s, 'Thế giới chưa mở', 'error');
+          return;
+        }
+        this.blood.forceTonight();
+        log(`Blood Moon forced by ${s.name} (day ${this.world.day})`);
+        this.toast(s, 'Đã kích hoạt Đêm trăng máu tối nay');
+        this.sendSnapshots();
+        return;
+      }
+      case 'spawnBoss': {
+        if (!this.open) {
+          this.toast(s, 'Thế giới chưa mở', 'error');
+          return;
+        }
+        this.boss.forceSpawn();
+        log(`World boss (re)spawned by ${s.name}`);
+        this.toast(s, 'Đã triệu hồi Hộ vệ cổ đại');
+        return;
+      }
+      case 'give': {
+        const name = typeof m.name === 'string' ? m.name.trim() : '';
+        const target = this.sessions.get(name.toLowerCase());
+        if (!target) {
+          this.toast(s, `Không tìm thấy người chơi đang online: ${name}`, 'error');
+          return;
+        }
+        if (!isItemId(m.item)) {
+          this.toast(s, 'Vật phẩm không hợp lệ', 'error');
+          return;
+        }
+        if (!isInt(m.qty) || m.qty < 1 || m.qty > GIVE_MAX_QTY) {
+          this.toast(s, `Số lượng phải từ 1 đến ${GIVE_MAX_QTY}`, 'error');
+          return;
+        }
+        const p = target.player ?? this.getOrCreatePlayer(target);
+        const given = m.qty - addItem(p.inv, m.item, m.qty);
+        if (given <= 0) {
+          this.toast(s, `Túi đồ của ${target.name} đã đầy`, 'error');
+          return;
+        }
+        const label = itemLabel(m.item, given);
+        log(`Admin ${s.name} gave ${given} ${m.item} to ${target.name}`);
+        this.toast(s, `Đã tặng ${label} cho ${target.name}${given < m.qty ? ` (túi đầy, ${m.qty - given} không vừa)` : ''}`);
+        if (target !== s) this.toast(target, `Quản trị viên đã tặng bạn ${label}`);
+        return;
+      }
+      case 'createAccount': {
+        const username = typeof m.username === 'string' ? m.username.trim() : '';
+        const password = typeof m.password === 'string' ? m.password : '';
+        const nick = typeof m.nick === 'string' ? m.nick : '';
+        void this.accounts.createAccount(username, password, nick).then((r) => {
+          if (!r.ok) {
+            this.toast(s, r.error, 'error');
+            return;
+          }
+          log(`Admin ${s.name} created account ${r.account.username}${r.account.nick ? ` (${r.account.nick})` : ''} - ${this.accounts.count} total`);
+          this.toast(s, `Đã tạo tài khoản ${r.account.username}${r.account.nick ? ` — biệt danh "${r.account.nick}"` : ''}`);
+        });
+        return;
+      }
+      case 'setNick': {
+        const name = typeof m.name === 'string' ? m.name.trim() : '';
+        const nick = typeof m.nick === 'string' ? m.nick : '';
+        void this.setNick(s, name, nick);
+        return;
+      }
+      case 'setPassword': {
+        const name = typeof m.name === 'string' ? m.name.trim() : '';
+        const password = typeof m.password === 'string' ? m.password : '';
+        void this.accounts.resetPassword(name, password).then((r) => {
+          if (!r.ok) {
+            this.toast(s, r.error, 'error');
+            return;
+          }
+          log(`Admin ${s.name} reset the password of ${r.account.username}`);
+          this.toast(s, `Đã đặt lại mật khẩu cho ${r.account.username}`);
+        });
+        return;
+      }
+    }
+  }
+
+  /**
+   * Sets ('' clears) the nickname of account `name`, on behalf of session `by`
+   * (the player themself via "/nick", or the admin). Applies at once to the online session and player.
+   */
+  async setNick(by: Session, name: string, nickRaw: string): Promise<void> {
+    const r = await this.accounts.setNick(name, nickRaw);
+    if (!r.ok) {
+      this.toast(by, r.error, 'error');
+      return;
+    }
+    const key = r.account.username.toLowerCase();
+    const display = displayName(r.account);
+    const target = this.sessions.get(key);
+    if (target) {
+      const before = target.display;
+      target.display = display;
+      if (target.player) target.player.display = display;
+      if (before !== display) this.systemChat(`${before} giờ có biệt danh: ${display}`);
+    } else {
+      const p = this.players.get(key);
+      if (p) p.display = display;
+    }
+    log(`Nickname of ${r.account.username} set to "${r.account.nick ?? ''}" by ${by.name}`);
+    this.toast(by, r.account.nick ? `Biệt danh của ${r.account.username}: ${r.account.nick}` : `Đã xóa biệt danh của ${r.account.username}`);
+  }
+
+  // ---------------------------------------------------------------- Simulation
+
+  private safeStep(): void {
+    try {
+      this.step();
+    } catch (err) {
+      logError('Tick failed:', err);
+    }
+  }
+
+  /** The night of `prevDay` just ended. */
+  private onDawn(prevDay: number): void {
+    log(`Day ${this.world.day} begins`);
+    rewardNightSurvivors(this, this.cfg.nightSeconds);
+    this.blood.onDawn(prevDay);
+  }
+
+  private step(): void {
+    const now = performance.now();
+    const rawDt = (now - this.lastStep) / 1000;
+    this.lastStep = now;
+    if (!this.open) return;
+    const dt = Math.min(Math.max(rawDt, 0), 0.25);
+    if (dt <= 0) return;
+
+    const w = this.world;
+    w.simTime += dt;
+    if (isNight(w.t, this.dayFraction)) for (const p of this.worldPlayers()) p.nightOnline += dt;
+    w.t += dt / (this.cfg.daySeconds + this.cfg.nightSeconds);
+    while (w.t >= 1) {
+      w.t -= 1;
+      const prevDay = w.day;
+      w.day++;
+      this.onDawn(prevDay);
+    }
+
+    updateVitals(this, dt);
+    this.regrowAcc += dt;
+    if (this.regrowAcc >= 0.5) {
+      this.regrowAcc = 0;
+      processRegrowth(this);
+    }
+    this.blood.update();
+    this.boss.update();
+    this.mobs.update(dt);
+    updateTowers(this);
+
+    if (++this.tickCount % SNAPSHOT_EVERY_TICKS === 0) {
+      this.sendSnapshots();
+      checkChestViewers(this);
+    }
+
+    this.autosaveAcc += dt;
+    this.backupAcc += dt;
+    if (this.backupAcc >= BACKUP_SEC) {
+      this.backupAcc = 0;
+      this.autosaveAcc = 0;
+      void this.save(true, 'autosave');
+    } else if (this.autosaveAcc >= AUTOSAVE_SEC) {
+      this.autosaveAcc = 0;
+      void this.save(false, 'autosave');
+    }
+  }
+
+  private sendSnapshots(): void {
+    const entries: { s: Session; p: Player; st: ReturnType<typeof publicState> }[] = [];
+    for (const s of this.sessions.values()) {
+      const p = s.player;
+      if (s.inWorld && p && s.ws.readyState === 1) entries.push({ s, p, st: publicState(p, this.towns.townOf(p.key)?.name ?? null) });
+    }
+    if (!entries.length) return;
+    const mons = [...this.monsters.values()].map((m) => ({ m, st: monsterState(m) }));
+    const time = this.timeState();
+    for (const e of entries) {
+      const players = entries.filter((o) => o === e || Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) <= VIEW_RANGE).map((o) => o.st);
+      const monsters = mons.filter((o) => Math.hypot(o.m.x - e.p.x, o.m.y - e.p.y) <= VIEW_RANGE).map((o) => o.st);
+      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p) });
+    }
+  }
+
+  // ---------------------------------------------------------------- Persistence
+
+  /** Saves world.json (and a backup if asked). Returns false on failure (already logged). */
+  async save(backup: boolean, reason: string): Promise<boolean> {
+    try {
+      const data = serializeWorld(this);
+      await writeFileAtomic(PATHS.world, data);
+      let extra = '';
+      if (backup) extra = `, backup ${await writeBackup(PATHS.backups, data, KEEP_BACKUPS)}`;
+      log(`World saved (${reason}, ${Math.round(data.length / 1024)} KB${extra})`);
+      return true;
+    } catch (err) {
+      logError(`World save failed (${reason}):`, err);
+      return false;
+    }
+  }
+}
+
+function closeSocket(ws: WebSocket, code: number, reason: string): void {
+  try {
+    ws.close(code, reason);
+  } catch {
+    /* ignore */
+  }
+  // Don't wait forever for a close handshake from a dead client.
+  setTimeout(() => {
+    if (ws.readyState !== 3) ws.terminate();
+  }, 3000).unref();
+}

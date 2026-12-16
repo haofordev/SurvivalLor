@@ -1,0 +1,78 @@
+/** Paths, environment, and the editable config.json (day length, seed, Blood Moon...). */
+import { randomInt } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_BLOOD_MOON_EVERY, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS } from '../../shared/index';
+import { readJsonSync, writeFileAtomic } from './store';
+
+export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+function parsePort(v: string | undefined, fallback: number): number {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : fallback;
+}
+
+export const PORT = parsePort(process.env.PORT, 3000);
+export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(REPO_ROOT, 'data'));
+export const CLIENT_DIST = path.join(REPO_ROOT, 'client', 'dist');
+
+export const PATHS = {
+  accounts: path.join(DATA_DIR, 'accounts.json'),
+  config: path.join(DATA_DIR, 'config.json'),
+  world: path.join(DATA_DIR, 'world.json'),
+  backups: path.join(DATA_DIR, 'backups'),
+  adminPassword: path.join(DATA_DIR, 'admin-password.txt'),
+};
+
+/** Lowercase letters and digits without look-alikes (no l/1, o/0). */
+export const PASSWORD_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
+
+export function randomString(len: number, alphabet: string): string {
+  let s = '';
+  for (let i = 0; i < len; i++) s += alphabet[randomInt(alphabet.length)];
+  return s;
+}
+
+export interface GameConfig {
+  /** Close the world automatically when no admin is connected for 15 s. */
+  autoClose: boolean;
+  daySeconds: number;
+  nightSeconds: number;
+  /** Map seed, used only when a new world is generated. */
+  seed: number;
+  /** Every Nth day has a Blood Moon night (day % N === 0). 0 = never (admin can still force one). */
+  bloodMoonEvery: number;
+}
+
+/** Loads config.json, filling in anything missing. `changed` = must be written back. */
+export function loadGameConfig(): { cfg: GameConfig; changed: boolean } {
+  let raw: Partial<Record<keyof GameConfig, unknown>>;
+  try {
+    raw = readJsonSync<Partial<Record<keyof GameConfig, unknown>>>(PATHS.config) ?? {};
+  } catch (err) {
+    throw new Error(`Cannot read ${PATHS.config}: ${(err as Error).message}. Fix or delete the file.`);
+  }
+  let changed = false;
+  const pick = <T>(ok: boolean, value: T, fallback: () => T): T => {
+    if (ok) return value;
+    changed = true;
+    return fallback();
+  };
+  const isSeconds = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 10;
+  const cfg: GameConfig = {
+    autoClose: pick(typeof raw.autoClose === 'boolean', raw.autoClose as boolean, () => false),
+    daySeconds: pick(isSeconds(raw.daySeconds), raw.daySeconds as number, () => DEFAULT_DAY_SECONDS),
+    nightSeconds: pick(isSeconds(raw.nightSeconds), raw.nightSeconds as number, () => DEFAULT_NIGHT_SECONDS),
+    seed: pick(Number.isInteger(raw.seed), raw.seed as number, () => randomInt(1, 2 ** 31 - 1)),
+    bloodMoonEvery: pick(
+      Number.isInteger(raw.bloodMoonEvery) && (raw.bloodMoonEvery as number) >= 0,
+      raw.bloodMoonEvery as number,
+      () => DEFAULT_BLOOD_MOON_EVERY,
+    ),
+  };
+  return { cfg, changed };
+}
+
+export function saveGameConfig(cfg: GameConfig): Promise<void> {
+  return writeFileAtomic(PATHS.config, JSON.stringify(cfg, null, 2) + '\n');
+}

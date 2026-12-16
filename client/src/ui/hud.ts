@@ -1,0 +1,330 @@
+/**
+ * Always-visible HUD: stat bars + level/XP, hotbar, clock / online / ping, side menu, mode bar,
+ * Blood Moon badge, boss bar, town invite cards, death overlay, hurt vignette.
+ */
+import { HOTBAR_SIZE } from '../../../shared/index';
+import type { Inventory } from '../../../shared/index';
+import { el } from '../util/dom';
+import { itemTip, renderSlot } from './items';
+import { bindTip } from './tooltip';
+
+export type MenuId = 'inventory' | 'craft' | 'build' | 'talents' | 'core' | 'town' | 'market';
+
+export interface HudHandlers {
+  onSlotClick(slot: number): void;
+  onAdmin(): void;
+  onHelp(): void;
+  onRespawn(): void;
+  onMenu(id: MenuId): void;
+}
+
+interface Bar {
+  root: HTMLElement;
+  fill: HTMLElement;
+  text: HTMLElement;
+  sig: string;
+}
+
+interface SlotEl {
+  root: HTMLElement;
+  icon: HTMLElement;
+  qty: HTMLElement;
+}
+
+const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
+  { id: 'inventory', icon: '🎒', label: 'Túi đồ', key: 'I' },
+  { id: 'craft', icon: '🛠️', label: 'Chế tạo', key: 'C' },
+  { id: 'build', icon: '🔨', label: 'Xây dựng', key: 'B' },
+  { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T' },
+  { id: 'core', icon: '🏠', label: 'Nhà chính', key: 'E' },
+  { id: 'town', icon: '🏘️', label: 'Thành', key: 'G' },
+  { id: 'market', icon: '🏪', label: 'Chợ', key: 'M' },
+];
+
+function makeBar(icon: string, label: string, cls: string): Bar {
+  const fill = el('div', { class: 'bar-fill' });
+  const text = el('span', { class: 'bar-text' });
+  const root = el('div', { class: `bar ${cls}` }, [
+    el('span', { class: 'bar-icon', text: icon }),
+    el('div', { class: 'bar-track' }, [fill, el('span', { class: 'bar-label', text: label }), text]),
+  ]);
+  return { root, fill, text, sig: '' };
+}
+
+function setBar(b: Bar, value: number, max: number): void {
+  const v = Math.max(0, Math.round(value));
+  const m = Math.max(1, Math.round(max));
+  const sig = `${v}/${m}`;
+  if (sig === b.sig) return;
+  b.sig = sig;
+  b.fill.style.width = `${Math.min(100, (v / m) * 100)}%`;
+  b.text.textContent = sig;
+  b.root.classList.toggle('low', v / m <= 0.25);
+}
+
+export interface InviteCard {
+  from: string;
+  name: string;
+  onAccept(): void;
+  onDecline(): void;
+}
+
+export class Hud {
+  readonly root: HTMLElement;
+  private readonly hp = makeBar('❤', 'Máu', 'bar-hp');
+  private readonly hunger = makeBar('🍗', 'Đói', 'bar-hunger');
+  private readonly stamina = makeBar('⚡', 'Thể lực', 'bar-stamina');
+  private readonly level = el('span', { class: 'level-badge' });
+  private readonly xpFill = el('div', { class: 'xp-fill' });
+  private readonly xpText = el('span', { class: 'xp-text' });
+  private readonly slots: SlotEl[] = [];
+  private readonly clock = el('span', { class: 'info-item clock' });
+  private readonly online = el('span', { class: 'info-item' });
+  private readonly ping = el('span', { class: 'info-item' });
+  private readonly bloodBadge = el('div', { class: 'blood-badge hidden' });
+  private readonly adminBtn: HTMLButtonElement;
+  private readonly talentDot = el('span', { class: 'menu-dot hidden' });
+  private readonly modeBar = el('div', { class: 'mode-bar hidden' });
+  private readonly bossBar = el('div', { class: 'boss-bar hidden' });
+  private readonly bossName = el('div', { class: 'boss-name' });
+  private readonly bossFill = el('div', { class: 'boss-fill' });
+  private readonly bossText = el('span', { class: 'boss-text' });
+  private readonly invites = el('div', { class: 'invite-cards' });
+  private readonly dead: HTMLElement;
+  private readonly respawnBtn: HTMLButtonElement;
+  private readonly vignette = el('div', { class: 'hurt-vignette' });
+  private hotbarSig = '';
+  private levelSig = '';
+  private clockText = '';
+  private onlineN = -1;
+  private pingText = '';
+  private modeText = '';
+  private bloodText = '';
+  private bossSig = '';
+  private talentPts = -1;
+  private isDead = false;
+  private inv: Inventory = [];
+
+  constructor(h: HudHandlers) {
+    const hotbar = el('div', { class: 'hotbar' });
+    for (let i = 0; i < HOTBAR_SIZE; i++) {
+      const icon = el('span', { class: 'slot-icon' });
+      const qty = el('span', { class: 'slot-qty' });
+      const root = el('div', { class: 'slot' }, [el('span', { class: 'slot-key', text: String(i + 1) }), icon, qty]);
+      root.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        if (e.button === 0) h.onSlotClick(i);
+      });
+      bindTip(root, () => itemTip(this.inv[i]));
+      hotbar.append(root);
+      this.slots.push({ root, icon, qty });
+    }
+
+    const menu = el('div', { class: 'side-menu' });
+    for (const m of MENU) {
+      const btn = el('button', { class: 'menu-btn', title: `${m.label} (${m.key})`, onclick: () => h.onMenu(m.id) }, [
+        el('span', { class: 'menu-icon', text: m.icon }),
+        el('span', { class: 'menu-label', text: m.label }),
+        el('kbd', { text: m.key }),
+      ]);
+      if (m.id === 'talents') btn.append(this.talentDot);
+      menu.append(btn);
+    }
+
+    this.adminBtn = el('button', { class: 'btn btn-small hidden', text: '⚙ Admin', onclick: () => h.onAdmin() });
+    this.respawnBtn = el('button', {
+      class: 'btn btn-primary btn-big',
+      text: 'Hồi sinh',
+      onclick: () => {
+        h.onRespawn();
+        this.respawnBtn.disabled = true;
+        window.setTimeout(() => (this.respawnBtn.disabled = false), 1500);
+      },
+    });
+    this.dead = el('div', { class: 'dead-overlay hidden' }, [
+      el('div', { class: 'dead-card' }, [
+        el('div', { class: 'dead-skull', text: '💀' }),
+        el('div', { class: 'dead-title', text: 'Bạn đã gục ngã' }),
+        el('div', { class: 'dead-sub', text: 'Bạn sẽ hồi sinh tại giường hoặc nhà chính của mình (nếu có).' }),
+        this.respawnBtn,
+      ]),
+    ]);
+    this.bossBar.append(this.bossName, el('div', { class: 'boss-track' }, [this.bossFill, this.bossText]));
+
+    this.root = el('div', { class: 'hud' }, [
+      this.vignette,
+      el('div', { class: 'bars' }, [
+        this.hp.root,
+        this.hunger.root,
+        this.stamina.root,
+        el('div', { class: 'xp-row' }, [this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText])]),
+      ]),
+      this.bossBar,
+      el('div', { class: 'top-right' }, [
+        el('div', { class: 'info' }, [this.clock, this.online, this.ping]),
+        this.bloodBadge,
+        el('div', { class: 'top-buttons' }, [this.adminBtn, el('button', { class: 'btn btn-small', text: '❓ Trợ giúp (H)', onclick: () => h.onHelp() })]),
+        this.invites,
+      ]),
+      menu,
+      this.modeBar,
+      hotbar,
+      this.dead,
+    ]);
+  }
+
+  setBars(hp: number, maxHp: number, hunger: number, maxHunger: number, stamina: number, maxStamina: number): void {
+    setBar(this.hp, hp, maxHp);
+    setBar(this.hunger, hunger, maxHunger);
+    setBar(this.stamina, stamina, maxStamina);
+  }
+
+  setLevel(level: number, xp: number, xpNext: number): void {
+    const sig = `${level}|${xp}|${xpNext}`;
+    if (sig === this.levelSig) return;
+    this.levelSig = sig;
+    this.level.textContent = `Cấp ${level}`;
+    if (xpNext > 0) {
+      this.xpFill.style.width = `${Math.min(100, (xp / xpNext) * 100)}%`;
+      this.xpText.textContent = `${Math.floor(xp)}/${xpNext} XP`;
+    } else {
+      this.xpFill.style.width = '100%';
+      this.xpText.textContent = 'Cấp tối đa';
+    }
+  }
+
+  setTalentPoints(n: number): void {
+    if (n === this.talentPts) return;
+    this.talentPts = n;
+    this.talentDot.textContent = String(n);
+    this.talentDot.classList.toggle('hidden', n <= 0);
+  }
+
+  setHotbar(inv: Inventory, sel: number): void {
+    this.inv = inv;
+    let sig = `${sel}|`;
+    for (let i = 0; i < HOTBAR_SIZE; i++) {
+      const s = inv[i];
+      sig += s ? `${s.item}:${s.qty},` : '-,';
+    }
+    if (sig === this.hotbarSig) return;
+    this.hotbarSig = sig;
+    this.slots.forEach((s, i) => {
+      renderSlot(s.icon, s.qty, inv[i]);
+      s.root.classList.toggle('selected', i === sel);
+    });
+  }
+
+  setClock(text: string, cls: 'day' | 'night' | 'blood'): void {
+    const t = `${cls}|${text}`;
+    if (t === this.clockText) return;
+    this.clockText = t;
+    this.clock.textContent = text;
+    this.clock.classList.toggle('night', cls === 'night');
+    this.clock.classList.toggle('blood', cls === 'blood');
+  }
+
+  setBloodBadge(text: string | null): void {
+    const t = text ?? '';
+    if (t === this.bloodText) return;
+    this.bloodText = t;
+    this.bloodBadge.textContent = t;
+    this.bloodBadge.classList.toggle('hidden', !t);
+  }
+
+  setOnline(n: number): void {
+    if (n === this.onlineN) return;
+    this.onlineN = n;
+    this.online.textContent = `👥 ${n}`;
+    this.online.title = `${n} người đang online`;
+  }
+
+  setPing(ms: number | null): void {
+    const t = ms === null ? '📶 —' : `📶 ${ms} ms`;
+    if (t === this.pingText) return;
+    this.pingText = t;
+    this.ping.textContent = t;
+    this.ping.classList.toggle('bad', ms !== null && ms > 200);
+  }
+
+  setAdmin(isAdmin: boolean): void {
+    this.adminBtn.classList.toggle('hidden', !isAdmin);
+  }
+
+  setMode(text: string | null): void {
+    const t = text ?? '';
+    if (t === this.modeText) return;
+    this.modeText = t;
+    this.modeBar.textContent = t;
+    this.modeBar.classList.toggle('hidden', !t);
+  }
+
+  /** Boss health bar top-center (null hides it). */
+  setBoss(boss: { name: string; hp: number; maxHp: number } | null): void {
+    const sig = boss ? `${boss.name}|${Math.ceil(boss.hp)}|${boss.maxHp}` : '';
+    if (sig === this.bossSig) return;
+    this.bossSig = sig;
+    this.bossBar.classList.toggle('hidden', !boss);
+    document.body.classList.toggle('boss-active', !!boss);
+    if (!boss) return;
+    this.bossName.textContent = `👹 ${boss.name}`;
+    this.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / Math.max(1, boss.maxHp)) * 100))}%`;
+    this.bossText.textContent = `${Math.ceil(boss.hp)} / ${boss.maxHp}`;
+  }
+
+  setDead(dead: boolean): void {
+    if (dead === this.isDead) return;
+    this.isDead = dead;
+    this.dead.classList.toggle('hidden', !dead);
+    if (dead) this.respawnBtn.disabled = false;
+  }
+
+  /** Town invitation card (top-right); disappears after a while, the invite stays in the town panel. */
+  showInvite(card: InviteCard): void {
+    const root = el('div', { class: 'invite-card' });
+    const close = () => {
+      root.classList.add('hide');
+      window.setTimeout(() => root.remove(), 300);
+    };
+    root.append(
+      el('div', { class: 'invite-title', text: '📨 Lời mời vào thành' }),
+      el('div', { class: 'invite-body' }, [el('b', { text: card.from }), ' mời bạn vào thành ', el('b', { text: card.name })]),
+      el('div', { class: 'invite-actions' }, [
+        el('button', {
+          class: 'btn btn-primary btn-small',
+          text: 'Đồng ý',
+          onclick: () => {
+            card.onAccept();
+            close();
+          },
+        }),
+        el('button', {
+          class: 'btn btn-small',
+          text: 'Từ chối',
+          onclick: () => {
+            card.onDecline();
+            close();
+          },
+        }),
+      ]),
+    );
+    this.invites.append(root);
+    while (this.invites.childElementCount > 3) this.invites.firstElementChild?.remove();
+    window.setTimeout(close, 30000);
+  }
+
+  clearInvites(): void {
+    this.invites.replaceChildren();
+  }
+
+  /** Red screen-edge flash when the own player takes damage. */
+  hurt(): void {
+    this.vignette.classList.remove('flash');
+    void this.vignette.offsetWidth; // restart the CSS animation
+    this.vignette.classList.add('flash');
+  }
+
+  destroy(): void {
+    document.body.classList.remove('boss-active');
+  }
+}
