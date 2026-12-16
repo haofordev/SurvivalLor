@@ -2412,3 +2412,400 @@ body.boss-active .toasts {
   text-align: center;
   font-size: 13px;
 }
+
+/* ------------------------------------------------------------ v3: house mode */
+
+.hud .level-badge,
+.hud .innate-chip {
+  pointer-events: auto;
+  cursor: help;
+}
+
+.innate-chip {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: linear-gradient(#6a3fa0, #3c2266);
+  border: 1px solid #b48ae8;
+  font-family: var(--emoji);
+  font-size: 12px;
+  line-height: 16px;
+  box-shadow: 0 0 8px rgba(180, 138, 232, 0.35);
+}
+
+/* day / night countdown (top-right, under the clock) */
+
+.countdown {
+  padding: 6px 12px;
+  white-space: nowrap;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 220, 140, 0.35);
+  text-align: right;
+  min-width: 190px;
+}
+
+.countdown-main {
+  font-weight: 800;
+  font-size: 15px;
+  color: #ffe3a0;
+  text-shadow: 0 1px 2px #000;
+  font-variant-numeric: tabular-nums;
+}
+
+.countdown-sub {
+  margin-top: 1px;
+  font-size: 12px;
+  color: #d8ccb2;
+}
+
+.countdown.night {
+  border-color: rgba(140, 170, 255, 0.55);
+  background: rgba(8, 14, 40, 0.72);
+}
+
+.countdown.night .countdown-main {
+  color: #c8d8ff;
+}
+
+.countdown.day .countdown-main {
+  color: #ffe3a0;
+}
+
+.countdown.blood {
+  border-color: #d23a3a;
+  background: rgba(60, 4, 10, 0.78);
+  box-shadow: 0 0 12px rgba(220, 30, 30, 0.35);
+}
+
+.countdown.blood .countdown-main {
+  color: #ffc4c4;
+}
+
+/* days 1–2: monster territory */
+
+.danger-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 50%, rgba(200, 10, 10, 0.5) 100%);
+  box-shadow: inset 0 0 60px 10px rgba(220, 20, 20, 0.55);
+  animation: dangerpulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes dangerpulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.danger-warning {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 18px;
+  border-radius: 10px;
+  background: rgba(90, 0, 6, 0.85);
+  border: 2px solid #ff4a3a;
+  color: #fff0ec;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  text-shadow: 0 1px 3px #000;
+  white-space: nowrap;
+  box-shadow: 0 0 22px rgba(255, 40, 30, 0.55);
+  animation: dangerpulse 0.8s ease-in-out infinite alternate;
+}
+
+body.boss-active .danger-warning {
+  top: 96px;
+}
+
+/* story tracker (under the stat bars) */
+
+.story-card {
+  margin-top: 4px;
+  padding: 8px 10px 9px;
+  border-radius: 10px;
+  background: rgba(14, 12, 8, 0.72);
+  border: 1px solid rgba(232, 169, 72, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 260px;
+}
+
+.story-head {
+  font-weight: 800;
+  font-size: 13px;
+  color: #ffd98a;
+  text-shadow: 0 1px 2px #000;
+}
+
+.story-hint {
+  font-size: 12px;
+  color: #e6dcc6;
+  line-height: 1.35;
+}
+
+.story-progress {
+  position: relative;
+  height: 14px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 217, 138, 0.25);
+  overflow: hidden;
+}
+
+.story-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(#e8b850, #a87a20);
+  transition: width 0.25s ease-out;
+}
+
+.story-progress-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  text-shadow: 0 1px 2px #000;
+}
+
+.story-reward {
+  font-size: 11.5px;
+  color: #9fd88a;
+}
+
+.story-reward:empty {
+  display: none;
+}
+
+.story-card.done {
+  border-color: rgba(255, 215, 106, 0.8);
+  background: rgba(40, 30, 6, 0.78);
+}
+
+.story-card.flash {
+  animation: storyflash 1.6s ease-out;
+}
+
+@keyframes storyflash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 215, 106, 0.9);
+    border-color: #ffe27a;
+    transform: scale(1.04);
+  }
+  35% {
+    box-shadow: 0 0 24px 6px rgba(255, 215, 106, 0.6);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 215, 106, 0);
+    transform: none;
+  }
+}
+
+/* house panel */
+
+.panel-house {
+  width: 640px;
+  max-width: 94vw;
+}
+
+.house-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.house-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.house-icon {
+  font-family: var(--emoji);
+  font-size: 42px;
+  line-height: 1;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6));
+}
+
+.house-name {
+  font-size: 19px;
+  font-weight: 800;
+  color: #f7e9c8;
+}
+
+.house-biome {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-soft);
+  font-size: 13px;
+}
+
+.house-biome-icon {
+  font-family: var(--emoji);
+  font-size: 24px;
+}
+
+.house-biome.biome-forest {
+  border-color: rgba(90, 160, 67, 0.55);
+  background: rgba(50, 92, 38, 0.18);
+}
+
+.house-biome.biome-rocky {
+  border-color: rgba(170, 160, 140, 0.55);
+  background: rgba(138, 128, 112, 0.16);
+}
+
+.house-biome.biome-meadow {
+  border-color: rgba(220, 200, 90, 0.5);
+  background: rgba(200, 180, 70, 0.12);
+}
+
+.armor-bar {
+  position: relative;
+  height: 22px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(111, 168, 220, 0.45);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.armor-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(#6fa8dc, #35679a);
+  transition: width 0.25s ease-out;
+}
+
+.armor-bar span {
+  position: relative;
+  text-shadow: 0 1px 2px #000;
+}
+
+.armor-bar.broken {
+  border-color: #ff4a3a;
+  background: rgba(90, 0, 6, 0.7);
+  color: #ffd0c8;
+  animation: lowpulse 0.9s ease-in-out infinite alternate;
+}
+
+.house-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 12px;
+}
+
+.house-stat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  font-size: 12.5px;
+}
+
+.house-next {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.house-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-soft);
+}
+
+.house-section .section-title {
+  margin: 0;
+}
+
+.house-max {
+  font-weight: 800;
+  color: #ffd76a;
+  text-align: center;
+}
+
+/* talents: innate (thiên phú bẩm sinh) */
+
+.talent-innate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(106, 63, 160, 0.45), rgba(60, 34, 102, 0.2));
+  border: 1px solid #b48ae8;
+  box-shadow: 0 0 12px rgba(180, 138, 232, 0.25);
+}
+
+.talent-innate[hidden],
+.talent-innate-tag[hidden] {
+  display: none;
+}
+
+.talent-innate-title {
+  font-weight: 800;
+  color: #e2ccff;
+}
+
+.talent-innate b {
+  color: #fff;
+}
+
+.talent-innate-tag {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(106, 63, 160, 0.6);
+  border: 1px solid #b48ae8;
+  color: #f0e4ff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.talent-card.innate {
+  border-color: #b48ae8;
+  box-shadow: 0 0 10px rgba(180, 138, 232, 0.35);
+}
+
+/* admin: set day */
+
+.admin-day {
+  align-items: center;
+}
+
+.house-head .spacer {
+  flex: 1;
+}
+
+.house-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.house-grid .house-section .btn {
+  white-space: normal;
+}

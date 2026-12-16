@@ -1,16 +1,20 @@
 /**
  * Game orchestration: connected sessions, world open / close, admin commands,
- * the simulation loop (only while open), snapshots, and saving.
- * Feature logic lives in its own module (players, buildings, chests, towns, market, xp,
- * monsters, boss, bloodmoon, towers); this file wires them together.
+ * the simulation loop (only while open), snapshots, banners and saving.
+ * Feature logic lives in its own module (players, houses, sites, nests, story, beats, treasures,
+ * chests, towns, market, xp, monsters, boss, bloodmoon, towers); this file wires them together.
  */
 import type { WebSocket } from 'ws';
 import {
+  BIOMES,
   CloseCode,
+  INNATE_BONUS,
   SNAPSHOT_HZ,
+  TALENTS,
   TICK_HZ,
   VIEW_RANGE,
   addItem,
+  innateLabel,
   isNight,
   type BannerKind,
   type ChatChannel,
@@ -19,14 +23,18 @@ import {
   type TimeState,
 } from '../../shared/index';
 import { displayName, type Account, type Accounts } from './auth';
+import { DayBeats } from './beats';
 import { BloodMoon } from './bloodmoon';
-import { BossSystem } from './boss';
-import { effectiveCoreLevel, handleBuild, handleCoreUpgrade, handleDemolish } from './buildings';
+import { BossSystem, clearLair } from './boss';
+import { effectiveCoreLevel, handleBuild, handleDemolish } from './buildings';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
 import { PATHS, type GameConfig } from './config';
+import { HouseSystem } from './houses';
 import { log, logError } from './log';
+import type { GeneratedMap } from './mapgen';
 import { Market } from './market';
 import { MonsterSystem, monsterState, type Monster } from './monsters';
+import { NestSystem } from './nests';
 import { serializeWorld, type WorldExtras } from './persist';
 import {
   createPlayer,
@@ -46,12 +54,15 @@ import {
   worldSpawnPoint,
   type Player,
 } from './players';
+import { SiteManager } from './sites';
+import { StorySystem } from './story';
 import { writeBackup, writeFileAtomic } from './store';
-import { updateTowers } from './towers';
+import { updateTurrets } from './towers';
 import { TownSystem } from './towns';
+import { TreasureSystem } from './treasures';
 import { isInt, isItemId, itemLabel } from './util';
 import { buildingState, nodeState, type Building, type World } from './world';
-import { handleTalent, handleTalentReset, rewardNightSurvivors } from './xp';
+import { handleTalent, handleTalentReset } from './xp';
 
 export interface Session {
   readonly ws: WebSocket;
@@ -69,6 +80,10 @@ export interface Session {
   msgWindowStart: number;
   msgCount: number;
   lastChatAt: number;
+  /** Banners waiting to be shown (one every BANNER_GAP_MS, so they never stack). */
+  bannerQ: { kind: BannerKind; text: string; sub?: string }[];
+  /** Date.now() before which no further banner is sent. */
+  nextBannerAt: number;
 }
 
 const SYSTEM_NAME = 'Hệ thống';
@@ -78,12 +93,16 @@ const KEEP_BACKUPS = 10;
 const AUTO_CLOSE_MS = 15_000;
 const SNAPSHOT_EVERY_TICKS = Math.max(1, Math.round(TICK_HZ / SNAPSHOT_HZ));
 const GIVE_MAX_QTY = 999;
+const BANNER_GAP_MS = 3000;
+const MAX_DAY = 999;
 
 export interface GameOptions {
   world: World;
   players: Map<string, Player>;
-  /** Saved state of towns / market / boss / blood moon (missing for new or v1 worlds). */
+  /** Saved state of the other systems (missing for new worlds). */
   extras?: WorldExtras;
+  /** New worlds: the generated map (home sites, nests). */
+  generated?: GeneratedMap;
   cfg: GameConfig;
   accounts: Accounts;
   saveConfig: () => Promise<void>;
@@ -101,6 +120,12 @@ export class Game {
   readonly market: Market;
   readonly blood: BloodMoon;
   readonly boss: BossSystem;
+  readonly houses: HouseSystem;
+  readonly sites: SiteManager;
+  readonly nests: NestSystem;
+  readonly story: StorySystem;
+  readonly beats: DayBeats;
+  readonly treasures: TreasureSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private timers: NodeJS.Timeout[] = [];
@@ -122,6 +147,12 @@ export class Game {
     this.market = new Market(this);
     this.blood = new BloodMoon(this);
     this.boss = new BossSystem(this);
+    this.houses = new HouseSystem(this);
+    this.sites = new SiteManager();
+    this.nests = new NestSystem(this);
+    this.story = new StorySystem(this);
+    this.beats = new DayBeats(this);
+    this.treasures = new TreasureSystem(this);
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -134,7 +165,21 @@ export class Game {
     loadPart('market', () => this.market.load(ex.market));
     loadPart('boss', () => this.boss.load(ex.boss));
     loadPart('blood moon', () => this.blood.load(ex.bloodMoon));
+    loadPart('home sites', () => this.sites.load(ex.sites));
+    loadPart('nests', () => this.nests.load(ex.nests));
+    loadPart('treasures', () => this.treasures.load(ex.treasures));
     this.boss.setup();
+    if (opts.generated) {
+      this.sites.init(opts.generated.sites);
+      this.nests.init(opts.generated.nests);
+      clearLair(this.world);
+    }
+    loadPart('treasure placement', () => this.treasures.setup());
+  }
+
+  /** Real seconds of one full day + night. */
+  get cycleSeconds(): number {
+    return this.cfg.daySeconds + this.cfg.nightSeconds;
   }
 
   get dayFraction(): number {
@@ -213,13 +258,23 @@ export class Game {
     this.send(s, { t: 'toast', text, level });
   }
 
+  /** Big center-screen banner. Queued per session so banners never stack (BANNER_GAP_MS apart). */
   banner(s: Session, kind: BannerKind, text: string, sub?: string): void {
-    this.send(s, { t: 'banner', kind, text, ...(sub ? { sub } : {}) });
+    s.bannerQ.push({ kind, text, ...(sub ? { sub } : {}) });
+    this.flushBanners(s);
   }
 
   /** Banner to everyone in the world. */
   bannerAll(kind: BannerKind, text: string, sub?: string): void {
-    this.broadcastWorld({ t: 'banner', kind, text, ...(sub ? { sub } : {}) });
+    for (const s of this.sessions.values()) if (s.inWorld) this.banner(s, kind, text, sub);
+  }
+
+  private flushBanners(s: Session): void {
+    const now = Date.now();
+    if (!s.bannerQ.length || now < s.nextBannerAt) return;
+    const b = s.bannerQ.shift()!;
+    s.nextBannerAt = now + BANNER_GAP_MS;
+    this.send(s, { t: 'banner', ...b });
   }
 
   /** System chat line to everyone connected ('all' when no channel is given). */
@@ -241,6 +296,7 @@ export class Game {
       coreId: this.world.coreOf(p.key)?.id ?? null,
       coreLevel: effectiveCoreLevel(this, p.key),
       townId: this.towns.townIdOf(p.key),
+      goalProgress: this.story.progress(p),
     });
   }
 
@@ -288,6 +344,8 @@ export class Game {
       msgWindowStart: 0,
       msgCount: 0,
       lastChatAt: 0,
+      bannerQ: [],
+      nextBannerAt: 0,
     };
     this.sessions.set(key, s);
     if (s.isAdmin) this.adminGoneSince = null;
@@ -326,7 +384,7 @@ export class Game {
       const spot = worldSpawnPoint(this.world);
       p = createPlayer(s.key, s.name, spot.x, spot.y);
       this.players.set(s.key, p);
-      log(`New player ${s.name} spawned`);
+      log(`New player ${s.name} (innate talent: ${p.innate})`);
     }
     p.name = s.name;
     p.display = s.display;
@@ -336,8 +394,16 @@ export class Game {
 
   private enterWorld(s: Session): void {
     const p = this.getOrCreatePlayer(s);
+    let newHouse = false;
+    try {
+      newHouse = this.houses.ensureHouse(p);
+    } catch (err) {
+      logError(`Could not give ${p.name} a house:`, err);
+    }
     ensureValidPosition(this.world, p);
     p.lastPosAt = performance.now();
+    p.danger = false;
+    p.hunterAcc = 0;
     s.player = p;
     s.inWorld = true;
     s.openChest = null;
@@ -348,15 +414,23 @@ export class Game {
       h: this.world.h,
       terrain: this.world.terrainString,
       dayFraction: this.dayFraction,
+      cycleSeconds: this.cycleSeconds,
       time: this.timeState(),
       x: p.x,
       y: p.y,
       nodes: [...this.world.nodes.values()].map(nodeState),
       buildings: [...this.world.buildings.values()].map((b) => this.bState(b)),
       me: this.selfStateFor(p),
-      landmarks: [this.boss.landmark()],
+      landmarks: [this.boss.landmark(), ...this.nests.landmarks()],
       town: this.towns.infoFor(p.key),
     });
+    if (newHouse) {
+      this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Thu gỗ, đá và nâng cấp nhà. Ngày 1–2 đừng đi xa: ngoài kia là ổ quái.');
+      if (p.innate) this.banner(s, 'level', '🎲 Thiên phú bẩm sinh', `${innateLabel(p.innate)}: ${TALENTS[p.innate].desc} ×${INNATE_BONUS}`);
+      const biome = this.world.coreOf(p.key)?.biome;
+      if (biome) this.toast(s, `Vùng nhà bạn: ${BIOMES[biome].icon} ${BIOMES[biome].name} (${BIOMES[biome].desc})`);
+    }
+    this.story.check(p);
   }
 
   // ---------------------------------------------------------------- Open / close
@@ -423,7 +497,7 @@ export class Game {
       case 'craft':
         return handleCraft(this, s, p, m);
       case 'build':
-        return handleBuild(this, s, p, m);
+        return handleBuild(this, s);
       case 'demolish':
         return handleDemolish(this, s, p, m);
       case 'select':
@@ -445,7 +519,13 @@ export class Game {
         return handleChestTake(this, s, p, m);
       // Progression
       case 'coreUpgrade':
-        return handleCoreUpgrade(this, s, p);
+        return this.houses.handleUpgrade(s, p);
+      case 'coreRepair':
+        return this.houses.handleRepair(s, p);
+      case 'coreReinforce':
+        return this.houses.handleReinforce(s, p);
+      case 'treasureOpen':
+        return this.treasures.handleOpen(s, p, m);
       case 'talent':
         return handleTalent(this, s, p, m);
       case 'talentReset':
@@ -547,6 +627,19 @@ export class Game {
         log(`Blood Moon forced by ${s.name} (day ${this.world.day})`);
         this.toast(s, 'Đã kích hoạt Đêm trăng máu tối nay');
         this.sendSnapshots();
+        return;
+      }
+      case 'setDay': {
+        if (!isInt(m.day) || m.day < 1 || m.day > MAX_DAY) {
+          this.toast(s, `Ngày phải từ 1 đến ${MAX_DAY}`, 'error');
+          return;
+        }
+        this.world.day = m.day;
+        this.beats.resetDay();
+        this.blood.resetDay();
+        log(`Day set to ${m.day} by ${s.name}`);
+        this.toast(s, `Đã đặt ngày ${m.day}`);
+        if (this.open) this.sendSnapshots();
         return;
       }
       case 'spawnBoss': {
@@ -661,22 +754,24 @@ export class Game {
   /** The night of `prevDay` just ended. */
   private onDawn(prevDay: number): void {
     log(`Day ${this.world.day} begins`);
-    rewardNightSurvivors(this, this.cfg.nightSeconds);
+    const wasBloodMoon = this.blood.isBloodDay(prevDay);
+    this.beats.onDawn(prevDay);
     this.blood.onDawn(prevDay);
+    this.story.onDawn(wasBloodMoon);
   }
 
   private step(): void {
     const now = performance.now();
     const rawDt = (now - this.lastStep) / 1000;
     this.lastStep = now;
+    for (const s of this.sessions.values()) this.flushBanners(s);
     if (!this.open) return;
     const dt = Math.min(Math.max(rawDt, 0), 0.25);
     if (dt <= 0) return;
 
     const w = this.world;
     w.simTime += dt;
-    if (isNight(w.t, this.dayFraction)) for (const p of this.worldPlayers()) p.nightOnline += dt;
-    w.t += dt / (this.cfg.daySeconds + this.cfg.nightSeconds);
+    w.t += dt / this.cycleSeconds;
     while (w.t >= 1) {
       w.t -= 1;
       const prevDay = w.day;
@@ -690,10 +785,12 @@ export class Game {
       this.regrowAcc = 0;
       processRegrowth(this);
     }
+    this.beats.update(dt);
     this.blood.update();
     this.boss.update();
     this.mobs.update(dt);
-    updateTowers(this);
+    updateTurrets(this);
+    this.treasures.update(dt);
 
     if (++this.tickCount % SNAPSHOT_EVERY_TICKS === 0) {
       this.sendSnapshots();
@@ -722,9 +819,11 @@ export class Game {
     const mons = [...this.monsters.values()].map((m) => ({ m, st: monsterState(m) }));
     const time = this.timeState();
     for (const e of entries) {
+      this.story.check(e.p);
       const players = entries.filter((o) => o === e || Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) <= VIEW_RANGE).map((o) => o.st);
       const monsters = mons.filter((o) => Math.hypot(o.m.x - e.p.x, o.m.y - e.p.y) <= VIEW_RANGE).map((o) => o.st);
-      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p) });
+      const treasures = this.treasures.visibleTo(e.p);
+      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}) });
     }
   }
 

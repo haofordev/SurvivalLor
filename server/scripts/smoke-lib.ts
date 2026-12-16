@@ -26,7 +26,7 @@ import {
 } from '../../shared/index';
 
 export const SERVER_DIR = fileURLToPath(new URL('..', import.meta.url));
-export const PORT = 3999;
+export const PORT = Number(process.env.SMOKE_PORT) || 3999;
 export const BASE = `http://127.0.0.1:${PORT}`;
 export const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
 export const ADMIN_PASSWORD = 'smoketest';

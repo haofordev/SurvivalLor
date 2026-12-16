@@ -3,12 +3,11 @@
  * Owns the canvas, HUD, panels and input; predicts own movement; interpolates everyone else.
  */
 import {
-  BUILD_RANGE,
   BUILDINGS,
-  CORE_MIN_DISTANCE,
   HIT_RANGE,
   HIT_STAMINA_COST,
   HOTBAR_SIZE,
+  INNATE_BONUS,
   INTERACT_RANGE,
   INV_SIZE,
   ITEMS,
@@ -18,27 +17,26 @@ import {
   PLAYER_SPEED,
   POS_SEND_HZ,
   STATION_RANGE,
-  adjustedBuildCost,
-  blockingClaim,
-  canAfford,
-  canPlaceOnTile,
-  circleHitsTile,
+  STORY,
+  TALENTS,
   clockLabel,
-  coreSpotBlocked,
+  countItem,
   gameHour,
   hitCooldown,
+  houseDist,
+  houseHitDamage,
+  inDangerZone,
+  innateLabel,
+  insideFence,
   isNight,
   moveCircle,
-  removeCost,
   talentEffects,
 } from '../../../shared/index';
 import type {
   AdminCommand,
   BuildingState,
-  BuildingType,
   C2S,
   ChatChannel,
-  Cost,
   Inventory,
   ItemId,
   Landmark,
@@ -51,16 +49,15 @@ import type {
   TownInfo,
 } from '../../../shared/index';
 import { AdminPanel } from '../ui/admin';
-import { BuildPanel, buildLock } from '../ui/build';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
-import { CorePanel } from '../ui/core';
 import { CraftPanel } from '../ui/craft';
 import { HelpPanel } from '../ui/help';
-import { Hud, type MenuId } from '../ui/hud';
+import { HousePanel } from '../ui/house';
+import { Hud, type MenuId, type StoryView } from '../ui/hud';
 import { InventoryPanel } from '../ui/inventory';
-import { costText } from '../ui/items';
 import { MarketPanel } from '../ui/market';
+import { Minimap } from '../ui/minimap';
 import type { Panel } from '../ui/panel';
 import { TalentPanel } from '../ui/talents';
 import { toast } from '../ui/toast';
@@ -71,7 +68,8 @@ import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
 import { FxLayer } from './fx';
 import { Input } from './input';
-import { Renderer, monsterRadius, type BuildGhost, type DemolishHover, type Hover, type Mode, type Scene } from './render';
+import { Renderer, monsterRadius, type Hover, type Scene } from './render';
+import { Treasures } from './treasures';
 import { ClientWorld } from './world';
 
 export type Welcome = Extract<S2C, { t: 'welcome' }>;
@@ -94,7 +92,8 @@ export type GameMsg = Extract<
       | 'marketDirty'
       | 'town'
       | 'townInvite'
-      | 'landmark';
+      | 'landmark'
+      | 'opening';
   }
 >;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -107,22 +106,15 @@ export interface GameDeps {
   logout(): void;
 }
 
-type PanelName = 'inventory' | 'craft' | 'build' | 'talents' | 'chest' | 'core' | 'town' | 'market' | 'admin' | 'help';
+type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'market' | 'admin' | 'help' | 'map';
 
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 1.6;
 const MAX_DT = 0.1;
 const POS_INTERVAL = 1 / POS_SEND_HZ;
-const PENDING_BUILD_MS = 2000;
 const SEL_GRACE_MS = 600;
 /** A player seen in a snapshot this recently counts as online (town member list). */
 const SEEN_MS = 15000;
-
-interface PendingBuild {
-  at: number;
-  cost: Cost;
-  confirmed: boolean;
-}
 
 export class Game implements Scene {
   // ---- Scene (read by the renderer)
@@ -136,10 +128,8 @@ export class Game implements Scene {
   readonly dayFraction: number;
   readonly fx = new FxLayer();
   hover: Hover | null = null;
-  ghost: BuildGhost | null = null;
-  demolish: DemolishHover | null = null;
-  mode: Mode = { kind: 'none' };
   readonly landmarks = new Map<string, Landmark>();
+  readonly treasures = new Treasures();
 
   // ---- own state
   private readonly you: string;
@@ -154,6 +144,12 @@ export class Game implements Scene {
   private town: TownInfo | null;
   private invites: PendingInvite[] = [];
   private readonly seenAt = new Map<string, number>();
+  /** username → nickname, from snapshots (house labels). */
+  private readonly nicks = new Map<string, string>();
+  /** Real seconds of one day + night (0 = unknown: no countdown). */
+  private readonly cycleSeconds: number;
+  /** performance.now() when `time` arrived, to extrapolate the clock between snapshots. */
+  private timeAt = 0;
 
   // ---- infra
   private readonly deps: GameDeps;
@@ -167,6 +163,7 @@ export class Game implements Scene {
   private readonly adminPanel: AdminPanel;
   private readonly chestPanel: ChestPanel;
   private readonly marketPanel: MarketPanel;
+  private readonly minimap: Minimap;
   private raf = 0;
   private lastFrame = 0;
   private zoom = 1;
@@ -182,8 +179,6 @@ export class Game implements Scene {
   private lastWarnAt = -1e9;
   private faceOverride: { a: number; until: number } | null = null;
   private pendingSel: { slot: number; at: number } | null = null;
-  private readonly pendingBuilds = new Map<number, PendingBuild>();
-  private lastBuildTile = -1;
   private lastPanelTick = 0;
   private wasNight: boolean;
   private wasEvening: boolean;
@@ -203,9 +198,11 @@ export class Game implements Scene {
     this.px = w.x;
     this.py = w.y;
     this.me = { ...w.me, inv: normalizeInv(w.me.inv) };
-    this.effects = talentEffects(this.me.talents ?? {});
-    this.talentSig = JSON.stringify(this.me.talents ?? {});
+    this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null);
+    this.talentSig = `${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
     this.time = w.time;
+    this.timeAt = performance.now();
+    this.cycleSeconds = w.cycleSeconds > 0 ? w.cycleSeconds : 0;
     this.dayFraction = w.dayFraction;
     this.wasNight = isNight(w.time.t, w.dayFraction);
     this.wasEvening = this.isEvening(w.time.t);
@@ -222,7 +219,7 @@ export class Game implements Scene {
       onAdmin: () => this.togglePanel('admin'),
       onHelp: () => this.togglePanel('help'),
       onRespawn: () => this.deps.send({ t: 'respawn' }),
-      onMenu: (id: MenuId) => this.togglePanel(id),
+      onMenu: (id: MenuId) => (id === 'map' ? this.toggleMap() : this.togglePanel(id)),
     });
     this.chat = new ChatOverlay(deps.chat, (text, channel: ChatChannel) => this.deps.send({ t: 'chat', text, channel }));
     const close = () => this.closePanels();
@@ -240,14 +237,15 @@ export class Game implements Scene {
       close,
     );
     this.marketPanel = new MarketPanel({ username: this.status.username, getInv, send }, close);
+    this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
+    this.hud.addOverlay(this.minimap.root);
     this.panels = {
       inventory: new InventoryPanel(
         { getInv, getSel: () => this.me.sel, swap: (from, to) => this.deps.send({ t: 'swap', from, to }), use: (slot) => this.useSlot(slot) },
         close,
       ),
-      craft: new CraftPanel({ getInv, stationNear: (s) => this.stationNear(s), craft: (recipe) => this.deps.send({ t: 'craft', recipe }) }, close),
-      build: new BuildPanel(
-        { getInv, getMe, getEffects: () => this.effects, choose: (type) => this.enterBuild(type), demolish: () => this.enterDemolish() },
+      craft: new CraftPanel(
+        { getInv, stationNear: (s) => this.stationNear(s), atHome: () => this.atHome(), craft: (recipe) => this.deps.send({ t: 'craft', recipe }) },
         close,
       ),
       talents: new TalentPanel(
@@ -255,17 +253,19 @@ export class Game implements Scene {
         close,
       ),
       chest: this.chestPanel,
-      core: new CorePanel(
+      house: new HousePanel(
         {
-          getMe,
           getInv,
-          getCore: () => this.ownCore(),
-          coreInRange: () => {
-            const c = this.ownCore();
-            return !!c && this.distToTile(c.x, c.y) <= INTERACT_RANGE;
+          getEffects: () => this.effects,
+          getHouse: () => this.home,
+          inReach: () => {
+            const h = this.home;
+            return !!h && this.houseReach(h);
           },
           upgrade: () => this.deps.send({ t: 'coreUpgrade' }),
-          openBuildMenu: () => this.togglePanel('build'),
+          reinforce: () => this.deps.send({ t: 'coreReinforce' }),
+          repair: () => this.deps.send({ t: 'coreRepair' }),
+          openStorage: () => this.openStorage(),
         },
         close,
       ),
@@ -276,7 +276,7 @@ export class Game implements Scene {
           getInvites: () => this.invites,
           removeInvite: (id) => this.removeInvite(id),
           ownCoreLevel: () => {
-            const c = this.ownCore();
+            const c = this.home;
             return c ? (c.level ?? 1) : this.me.coreId ? 1 : 0;
           },
           isOnline: (name) => this.isOnline(name),
@@ -287,6 +287,7 @@ export class Game implements Scene {
       market: this.marketPanel,
       admin: this.adminPanel,
       help: new HelpPanel(close, () => this.deps.logout()),
+      map: this.minimap.panel,
     };
     this.root = el('div', { class: 'game' }, [
       this.canvas,
@@ -342,6 +343,19 @@ export class Game implements Scene {
     return this.me.townId ?? null;
   }
 
+  /** Own house (by coreId, else the first house owned by this username). */
+  get home(): BuildingState | null {
+    const id = this.me.coreId;
+    const b = id ? this.world.buildings.get(id) : undefined;
+    if (b) return b;
+    for (const c of this.world.cores.values()) if (c.owner === this.status.username) return c;
+    return null;
+  }
+
+  nameOf(username: string): string {
+    return this.nicks.get(username) || username;
+  }
+
   // ================================================================ network
 
   onStatus(s: Status): void {
@@ -372,8 +386,6 @@ export class Game implements Scene {
         const old = this.world.buildings.get(m.b.id);
         if (old && m.b.hp < old.hp) this.hitAt.set(m.b.id, now);
         this.world.setBuilding(m.b);
-        const pending = this.pendingBuilds.get(this.tileKey(m.b.x, m.b.y));
-        if (pending) pending.confirmed = true;
         break;
       }
       case 'buildingGone':
@@ -410,6 +422,9 @@ export class Game implements Scene {
         break;
       case 'landmark':
         this.landmarks.set(m.lm.id, m.lm);
+        break;
+      case 'opening':
+        this.treasures.onOpening(m.id, m.dur);
         break;
     }
   }
@@ -453,6 +468,7 @@ export class Game implements Scene {
 
   private onSnap(s: Snap, now: number): void {
     this.updateTime(s.time);
+    this.treasures.onSnap(s.treasures, this.px, this.py);
 
     // Own private state.
     const prevHp = this.me.hp;
@@ -463,10 +479,10 @@ export class Game implements Scene {
       else sel = this.pendingSel.slot;
     }
     this.me = { ...s.me, inv: normalizeInv(s.me.inv), sel };
-    const tSig = JSON.stringify(this.me.talents ?? {});
+    const tSig = `${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
     if (tSig !== this.talentSig) {
       this.talentSig = tSig;
-      this.effects = talentEffects(this.me.talents ?? {});
+      this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null);
     }
     if (this.me.hp < prevHp && !this.me.dead) {
       this.self.flashAt = now;
@@ -474,13 +490,12 @@ export class Game implements Scene {
     }
     if (this.me.dead && !wasDead) this.onDeath();
 
-    // Builds whose result is now reflected in the inventory.
-    for (const [k, p] of this.pendingBuilds) if (p.confirmed || now - p.at > PENDING_BUILD_MS) this.pendingBuilds.delete(k);
-
     // Players.
     const seen = new Set<string>();
     for (const p of s.players) {
       this.seenAt.set(p.name, now);
+      if (p.nick) this.nicks.set(p.name, p.nick);
+      else this.nicks.delete(p.name);
       if (p.id === this.you) {
         if (this.selfSnap && p.swing > this.selfSnap.swing && now - this.self.swingAt > 350) this.self.swingAt = now;
         this.selfSnap = p;
@@ -526,22 +541,22 @@ export class Game implements Scene {
 
   private updateTime(time: TimeState): void {
     this.time = time;
+    this.timeAt = performance.now();
     const night = isNight(time.t, this.dayFraction);
     const evening = this.isEvening(time.t);
     const blood = !!time.bloodMoon;
     if (blood && !this.wasBloodMoon && !evening) toast('🩸 Đêm nay sẽ có Trăng máu — hãy chuẩn bị phòng thủ!', 'error', 6000);
     if (evening && !this.wasEvening) {
       if (blood) toast('🩸 Trăng máu đang lên… quái vật sẽ kéo đến rất đông!', 'error', 6000);
-      else toast('🌙 Màn đêm buông xuống… quái vật sắp xuất hiện!', 'info', 5000);
+      else toast('🌙 Trời sắp tối, hãy về trong hàng rào nhà!', 'info', 5000);
     }
-    if (!night && this.wasNight) toast('☀️ Bình minh đã đến', 'info', 4000);
+    // Dawn / dusk banners come from the server (v3 story beats).
     this.wasNight = night;
     this.wasEvening = evening;
     this.wasBloodMoon = blood;
   }
 
   private onDeath(): void {
-    this.exitMode();
     this.closePanels();
     this.input.leftDown = false;
   }
@@ -600,19 +615,15 @@ export class Game implements Scene {
     this.self.a = this.pa;
     this.self.state = this.selfState();
 
-    // The core was placed: nothing more to place in core build mode.
-    if (this.mode.kind === 'build' && this.mode.type === 'core' && this.me.coreId) this.exitMode();
-
     this.updateHover();
 
     // Actions.
     if (this.canAct) {
-      if (this.mode.kind === 'none' && this.input.leftDown) this.hitHover();
+      if (this.input.leftDown) this.hitHover();
       if (keys.has('Space') && !typing) {
         const t = this.nearestTarget();
         if (t) this.tryHit(t.id, t.x, t.y);
       }
-      if (this.mode.kind === 'build' && this.input.leftDown) this.tryBuild(false);
     }
 
     // Position upload.
@@ -628,6 +639,7 @@ export class Game implements Scene {
     }
 
     this.updateHud(now);
+    this.minimap.update(now);
   }
 
   private selfState(): PlayerState {
@@ -656,26 +668,70 @@ export class Game implements Scene {
     this.hud.setLevel(me.level, me.xp, me.xpNext);
     this.hud.setTalentPoints(me.talentPoints);
     this.hud.setHotbar(me.inv, me.sel);
-    const night = isNight(this.time.t, this.dayFraction);
+    const innate = me.innate && TALENTS[me.innate] ? me.innate : null;
+    this.hud.setInnate(innate ? `${innateLabel(innate)} · mỗi cấp ${TALENTS[innate].desc} (×${INNATE_BONUS})` : null, innate ? TALENTS[innate].icon : undefined);
+
+    // Clock + "how long until dark / dawn" (the time of day is extrapolated between snapshots).
+    const t = this.localT(now);
+    const night = isNight(t, this.dayFraction);
     const blood = !!this.time.bloodMoon;
+    const cls = night ? (blood ? 'blood' : 'night') : 'day';
     const icon = night ? (blood ? '🩸' : '🌙') : '☀️';
-    this.hud.setClock(`${icon} Ngày ${this.time.day} · ${clockLabel(this.time.t, this.dayFraction)}`, night ? (blood ? 'blood' : 'night') : 'day');
+    this.hud.setClock(`${icon} Ngày ${this.time.day} · ${clockLabel(t, this.dayFraction)}`, cls);
+    if (this.cycleSeconds > 0) {
+      const hit = houseHitDamage('zombie', this.time.day);
+      if (night) {
+        const left = (1 - t) * this.cycleSeconds;
+        this.hud.setCountdown(`☀️ Trời sáng sau ${mmss(left)}`, `${blood ? '🩸 ' : ''}Đêm ${this.time.day}: quái đánh nhà −${hit} giáp/đòn`, cls);
+      } else {
+        const left = (this.dayFraction - t) * this.cycleSeconds;
+        this.hud.setCountdown(`🌙 Trời tối sau ${mmss(left)}`, `${blood ? '🩸 Đêm nay Trăng máu · ' : 'Đêm nay: '}−${hit} giáp/đòn`, blood ? 'blood' : left < 60 ? 'night' : 'day');
+      }
+    }
     this.hud.setBloodBadge(blood ? (night ? '🩸 Trăng máu — hãy cố thủ đến bình minh!' : '🩸 Đêm nay: Trăng máu') : null);
     this.hud.setPing(this.deps.getPing());
     this.hud.setDead(me.dead);
-    this.hud.setMode(this.modeText());
     this.hud.setBoss(this.bossInView());
+
+    // Days 1–2: monster territory beyond the safe ring.
+    const home = this.home;
+    if (!me.dead && home && inDangerZone(this.time.day, { x: home.x, y: home.y, level: home.level ?? 1 }, this.px, this.py)) {
+      this.hud.setDanger(`⚠ VÙNG Ổ QUÁI: quay về nhà (cách nhà ${Math.round(houseDist({ x: home.x, y: home.y, level: home.level ?? 1 }, this.px, this.py))} m)`);
+    } else this.hud.setDanger(null);
+
+    this.hud.setStory(this.storyView());
     this.chat.setTownAvailable(!!me.townId);
-    // Panels: cheap signature checks; some depend on position (stations, core / chest range), so tick a few times a second.
+    // Panels: cheap signature checks; some depend on position (stations, house / chest range), so tick a few times a second.
     if (now - this.lastPanelTick > 200) {
       this.lastPanelTick = now;
       const chestId = this.chestPanel.openId;
       if (chestId) {
         const b = this.world.buildings.get(chestId);
-        if (!b || this.distToTile(b.x, b.y) > INTERACT_RANGE + 1.2) this.chestPanel.hide();
+        const ok = !!b && (b.type === 'core' ? this.houseReach(b, 1.2) : this.distToTile(b.x, b.y) <= INTERACT_RANGE + 1.2);
+        if (!ok) this.chestPanel.hide();
       }
       for (const p of Object.values(this.panels)) if (p.isOpen) p.refresh();
     }
+  }
+
+  /** Time of day now, extrapolated from the last snapshot (never past the end of the cycle). */
+  private localT(now: number): number {
+    if (this.cycleSeconds <= 0) return this.time.t;
+    return Math.min(0.99999, this.time.t + Math.max(0, now - this.timeAt) / 1000 / this.cycleSeconds);
+  }
+
+  private storyView(): StoryView | null {
+    const g = this.me.goal;
+    if (typeof g !== 'number' || g < 0) return null;
+    if (g >= STORY.length) return { index: 0, total: STORY.length, title: '', hint: '', progress: null, reward: '' };
+    const goal = STORY[g];
+    const c = goal.check;
+    let progress: StoryView['progress'] = null;
+    if (c.kind === 'have') progress = { have: countItem(this.me.inv, c.item), need: c.qty };
+    else if (c.kind === 'kill') progress = { have: this.me.goalProgress ?? 0, need: c.qty };
+    else if (c.kind === 'houseLevel') progress = { have: this.home?.level ?? 1, need: c.level };
+    const reward = `+${goal.reward.xp} XP${goal.reward.coin ? ` · +${goal.reward.coin} 🪙` : ''}`;
+    return { index: g + 1, total: STORY.length, title: goal.title, hint: goal.hint, progress, reward };
   }
 
   private bossInView(): { name: string; hp: number; maxHp: number } | null {
@@ -686,56 +742,52 @@ export class Game implements Scene {
     return null;
   }
 
-  private modeText(): string | null {
-    if (this.mode.kind === 'build') {
-      const d = BUILDINGS[this.mode.type];
-      return `🔨 Đang xây: ${d.icon} ${d.name} (${costText(adjustedBuildCost(d.cost, this.effects))}) — Chuột trái: đặt, giữ để kéo · Chuột phải / Esc: thoát · B: đổi`;
-    }
-    if (this.mode.kind === 'demolish') return '🪓 Chế độ phá dỡ — bấm vào công trình của bạn · X / Esc: thoát';
-    return null;
-  }
-
   // ================================================================ targeting
 
   private distToTile(tx: number, ty: number): number {
     return Math.hypot(tx + 0.5 - this.px, ty + 0.5 - this.py);
   }
 
-  private ownCore(): BuildingState | null {
-    const id = this.me.coreId;
-    return id ? (this.world.buildings.get(id) ?? null) : null;
+  private houseLike(b: BuildingState): { x: number; y: number; level: number } {
+    return { x: b.x, y: b.y, level: b.level ?? 1 };
   }
 
-  /** Buildings that open with E: accessible chests and the own core. */
+  /** Inside the house's fence, or within INTERACT_RANGE (+ slack) of the house itself. */
+  private houseReach(b: BuildingState, slack = 0): boolean {
+    return insideFence(this.houseLike(b), this.px, this.py) || this.distToTile(b.x, b.y) <= INTERACT_RANGE + slack;
+  }
+
+  /** A house this player may open: own, a town member's (storage), or any for the admin. */
+  private houseAccess(b: BuildingState): boolean {
+    if (b.owner === this.status.username || this.status.isAdmin) return true;
+    const town = this.me.townId;
+    return (!!town && b.town === town) || (!!this.town && this.town.members.includes(b.owner));
+  }
+
+  /** Buildings that open with E: the own house, town members' houses (storage), accessible chests. */
   private canInteract(b: BuildingState): boolean {
-    const me = this.status.username;
-    if (b.type === 'core') return b.owner === me;
+    if (b.type === 'core') return this.houseAccess(b);
     if (!BUILDINGS[b.type].container) return false;
-    if (b.owner === me || this.status.isAdmin) return true;
+    if (b.owner === this.status.username || this.status.isAdmin) return true;
     return !!this.town && this.town.members.includes(b.owner);
+  }
+
+  /** Inside the fence of the own house or a town member's house: every crafting station counts as present. */
+  private atHome(): boolean {
+    for (const c of this.world.cores.values()) {
+      if (c.owner !== this.status.username && !(this.me.townId && c.town === this.me.townId)) continue;
+      if (insideFence(this.houseLike(c), this.px, this.py)) return true;
+    }
+    return false;
   }
 
   private updateHover(): void {
     this.hover = null;
-    this.ghost = null;
-    this.demolish = null;
     if (!this.input.mouseIn || !this.canAct) return;
     const mx = this.mouseWX;
     const my = this.mouseWY;
     const tx = Math.floor(mx);
     const ty = Math.floor(my);
-
-    if (this.mode.kind === 'build') {
-      if (this.world.inBounds(tx, ty)) this.ghost = { type: this.mode.type, tx, ty, reason: this.buildBlockReason(this.mode.type, tx, ty) };
-      return;
-    }
-    if (this.mode.kind === 'demolish') {
-      const b = this.world.buildingOnTile(tx, ty) ?? this.tallBuildingAbove(tx, ty, my);
-      if (b && (b.owner === this.status.username || this.status.isAdmin)) {
-        this.demolish = { b, inRange: this.distToTile(b.x, b.y) <= BUILD_RANGE };
-      }
-      return;
-    }
 
     // Monsters first (rendered position under the cursor, range from the newest known position).
     let best: MonsterView | null = null;
@@ -763,17 +815,21 @@ export class Game implements Scene {
       this.hover = { kind: 'node', node, inRange: this.nodeInRange(node.x, node.y) };
       return;
     }
+    const house = this.renderer.houseAt(mx, my);
+    if (house) {
+      if (this.canInteract(house)) this.hover = { kind: 'building', b: house, inRange: this.houseReach(house) };
+      return;
+    }
     const b = this.world.buildingOnTile(tx, ty) ?? this.tallBuildingAbove(tx, ty, my);
     if (b && this.canInteract(b)) this.hover = { kind: 'building', b, inRange: this.distToTile(b.x, b.y) <= INTERACT_RANGE };
   }
 
-  /** Walls, doors, cores, chests and towers are drawn taller than their tile: hovering their top part counts too. */
+  /** Walls, doors, chests and towers are drawn taller than their tile: hovering their top part counts too. */
   private tallBuildingAbove(tx: number, ty: number, my: number): BuildingState | undefined {
     const b = this.world.buildingOnTile(tx, ty + 1);
     if (!b) {
-      // Towers and big cores reach two tiles up.
       const b2 = this.world.buildingOnTile(tx, ty + 2);
-      if (b2 && (b2.type === 'tower' || (b2.type === 'core' && (b2.level ?? 1) >= 4)) && my - ty > 0.4) return b2;
+      if (b2 && b2.type === 'tower' && my - ty > 0.4) return b2;
       return undefined;
     }
     if (my - ty < 0.2) return undefined;
@@ -785,7 +841,6 @@ export class Game implements Scene {
         return my - ty > 0.6 ? b : undefined;
       case 'chest':
         return my - ty > 0.8 ? b : undefined;
-      case 'core':
       case 'tower':
         return b;
       default:
@@ -827,8 +882,8 @@ export class Game implements Scene {
     return best;
   }
 
-  /** Nearest chest / own core within INTERACT_RANGE. */
-  private nearestInteractable(): BuildingState | null {
+  /** Nearest chest / house that opens with E within INTERACT_RANGE (houses: of the house tile). */
+  private nearestInteractable(): { b: BuildingState; dist: number } | null {
     let best: BuildingState | null = null;
     let bestD = Infinity;
     const r = Math.ceil(INTERACT_RANGE + 1);
@@ -837,7 +892,7 @@ export class Game implements Scene {
     for (let ty = cy - r; ty <= cy + r; ty++) {
       for (let tx = cx - r; tx <= cx + r; tx++) {
         const b = this.world.buildingOnTile(tx, ty);
-        if (!b || !this.canInteract(b)) continue;
+        if (!b || b.type === 'core' || !this.canInteract(b)) continue;
         const d = this.distToTile(tx, ty);
         if (d <= INTERACT_RANGE && d < bestD) {
           best = b;
@@ -845,7 +900,15 @@ export class Game implements Scene {
         }
       }
     }
-    return best;
+    for (const c of this.world.cores.values()) {
+      if (!this.canInteract(c)) continue;
+      const d = this.distToTile(c.x, c.y);
+      if (d <= INTERACT_RANGE && d < bestD) {
+        best = c;
+        bestD = d;
+      }
+    }
+    return best ? { b: best, dist: bestD } : null;
   }
 
   private hitHover(): void {
@@ -880,9 +943,10 @@ export class Game implements Scene {
 
   // ================================================================ interaction (E / right click)
 
-  private interact(): void {
+  /** E / right click. fromMouse: a right click far from home does nothing instead of opening the house panel. */
+  private interact(fromMouse = false): void {
     if (!this.canAct) return;
-    if (this.chestPanel.isOpen || this.panels.core.isOpen) {
+    if (this.chestPanel.isOpen || this.panels.house.isOpen) {
       this.closePanels();
       return;
     }
@@ -892,101 +956,79 @@ export class Game implements Scene {
       else this.openBuilding(h.b);
       return;
     }
-    const b = this.nearestInteractable();
-    if (b) this.openBuilding(b);
-    // Nothing nearby: the core panel still shows info (and how to build one).
-    else this.togglePanel('core');
+    // Everything in reach; the nearest wins.
+    const cands: { dist: number; run: () => void }[] = [];
+    const near = this.nearestInteractable();
+    if (near) cands.push({ dist: near.dist, run: () => this.openBuilding(near.b) });
+    const tr = this.treasures.nearest(this.px, this.py);
+    if (tr) cands.push({ dist: tr.dist, run: () => this.deps.send({ t: 'treasureOpen', id: tr.id }) });
+    if (cands.length) {
+      cands.sort((a, b) => a.dist - b.dist);
+      cands[0].run();
+      return;
+    }
+    // Inside a town member's fence: their storage. Otherwise the own house panel (actions need reach).
+    for (const c of this.world.cores.values()) {
+      if (c.owner !== this.status.username && this.houseAccess(c) && insideFence(this.houseLike(c), this.px, this.py)) {
+        this.openBuilding(c);
+        return;
+      }
+    }
+    const home = this.home;
+    if (fromMouse && !(home && this.houseReach(home))) return;
+    this.togglePanel('house');
   }
 
   private openBuilding(b: BuildingState): void {
     this.closePanels();
     if (b.type === 'core') {
-      this.panels.core.show();
+      if (b.owner === this.status.username) {
+        this.panels.house.show();
+        return;
+      }
+      this.chestPanel.openFor(b.id, `📦 Kho nhà ${this.nameOf(b.owner)}`);
+      this.deps.send({ t: 'chestOpen', id: b.id });
       return;
     }
-    this.chestPanel.openFor(b.id, b.owner);
+    this.chestPanel.openFor(b.id, b.owner === this.status.username ? '📦 Rương của bạn' : `📦 Rương của ${this.nameOf(b.owner)}`);
     this.deps.send({ t: 'chestOpen', id: b.id });
   }
 
-  // ================================================================ building
-
-  private tileKey(tx: number, ty: number): number {
-    return ty * this.world.w + tx;
-  }
-
-  /** Inventory minus the cost of builds the server has not confirmed yet (so drag-building does not overspend). */
-  private effectiveInv(): Inventory {
-    if (this.pendingBuilds.size === 0) return this.me.inv;
-    const inv = this.me.inv.map((s) => (s ? { ...s } : null));
-    for (const p of this.pendingBuilds.values()) if (canAfford(inv, p.cost)) removeCost(inv, p.cost);
-    return inv;
-  }
-
-  /** null = can build here; otherwise a Vietnamese reason. */
-  private buildBlockReason(type: BuildingType, tx: number, ty: number): string | null {
-    if (this.pendingBuilds.has(this.tileKey(tx, ty))) return 'Đang chờ máy chủ…';
-    const lock = buildLock(type, this.me);
-    if (lock) return lock.replace('🔒 ', '');
-    if (!canPlaceOnTile(this.world, tx, ty)) return 'Không thể đặt ở đây';
-    if (this.distToTile(tx, ty) > BUILD_RANGE) return 'Quá xa';
-    const cores = this.world.claimCores();
-    const claim = blockingClaim(cores, tx, ty, this.status.username, this.me.townId);
-    if (claim) return `Lãnh địa của ${claim.owner}`;
-    if (type === 'core' && coreSpotBlocked(cores, tx, ty, this.status.username, this.me.townId)) {
-      return `Quá gần nhà chính khác (tối thiểu ${CORE_MIN_DISTANCE} ô)`;
-    }
-    if (!canAfford(this.effectiveInv(), adjustedBuildCost(BUILDINGS[type].cost, this.effects))) return 'Không đủ nguyên liệu';
-    if (circleHitsTile(this.px, this.py, PLAYER_RADIUS, tx, ty)) return 'Bạn đang đứng ở đó';
-    for (const p of this.players.values()) {
-      const l = p.interp.latest;
-      if (circleHitsTile(l.x, l.y, PLAYER_RADIUS, tx, ty)) return 'Có người đang đứng ở đó';
-    }
-    for (const m of this.monsters.values()) {
-      const l = m.interp.latest;
-      if (circleHitsTile(l.x, l.y, monsterRadius(m.state.kind), tx, ty)) return 'Có quái vật ở đó';
-    }
-    return null;
-  }
-
-  /** click = the initial mouse press (shows why it failed); drag only tries each new tile once. */
-  private tryBuild(click: boolean): void {
-    if (this.mode.kind !== 'build' || !this.input.mouseIn) return;
-    const tx = Math.floor(this.mouseWX);
-    const ty = Math.floor(this.mouseWY);
-    if (!this.world.inBounds(tx, ty)) return;
-    const key = this.tileKey(tx, ty);
-    if (!click && key === this.lastBuildTile) return;
-    this.lastBuildTile = key;
-    const type = this.mode.type;
-    const reason = this.buildBlockReason(type, tx, ty);
-    if (reason) {
-      if (click) this.warn(reason);
+  /** House storage (kho đồ): the chest UI on the house id. */
+  private openStorage(): void {
+    const h = this.home;
+    if (!h) return;
+    if (!this.houseReach(h)) {
+      this.warn('Hãy vào trong hàng rào nhà để mở kho');
       return;
     }
-    this.deps.send({ t: 'build', type, x: tx, y: ty });
-    this.pendingBuilds.set(key, { at: performance.now(), cost: adjustedBuildCost(BUILDINGS[type].cost, this.effects), confirmed: false });
-  }
-
-  private enterBuild(type: BuildingType): void {
-    if (!this.canAct) return;
-    this.mode = { kind: 'build', type };
-    this.lastBuildTile = -1;
     this.closePanels();
-    this.canvas.classList.add('mode-build');
-    this.canvas.classList.remove('mode-demolish');
+    this.chestPanel.openFor(h.id, '📦 Kho nhà của bạn');
+    this.deps.send({ t: 'chestOpen', id: h.id });
   }
 
-  private enterDemolish(): void {
-    if (!this.canAct) return;
-    this.mode = { kind: 'demolish' };
-    this.closePanels();
-    this.canvas.classList.add('mode-demolish');
-    this.canvas.classList.remove('mode-build');
+  /** R: repair the own house with wood, from inside its fence. */
+  private quickRepair(): void {
+    const h = this.home;
+    if (!h) return;
+    if (!this.houseReach(h)) {
+      this.warn('🔧 Hãy vào trong hàng rào nhà để sửa');
+      return;
+    }
+    if (h.hp >= h.maxHp) {
+      this.warn('🛡 Giáp nhà đang đầy');
+      return;
+    }
+    if (countItem(this.me.inv, 'wood') <= 0) {
+      this.warn('🪵 Cần gỗ để sửa nhà, hãy chặt cây');
+      return;
+    }
+    this.deps.send({ t: 'coreRepair' });
   }
 
-  private exitMode(): void {
-    this.mode = { kind: 'none' };
-    this.canvas.classList.remove('mode-build', 'mode-demolish');
+  /** M / map menu / minimap click: the full map. */
+  private toggleMap(): void {
+    this.togglePanel('map');
   }
 
   // ================================================================ inventory / crafting
@@ -1033,8 +1075,7 @@ export class Game implements Scene {
     if (wasOpen) return;
     if (name === 'admin' && !this.status.isAdmin) return;
     if (name === 'chest') return; // opened through interact()
-    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'market' && name !== 'talents' && !this.canAct) return;
-    if (name === 'build') this.exitMode();
+    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'market' && name !== 'talents' && name !== 'map' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -1057,8 +1098,7 @@ export class Game implements Scene {
     }
     if (e.repeat) return;
     if (code === 'Escape') {
-      if (this.mode.kind !== 'none') this.exitMode();
-      else this.closePanels();
+      this.closePanels();
       return;
     }
     switch (code) {
@@ -1071,8 +1111,11 @@ export class Game implements Scene {
       case 'KeyG':
         this.togglePanel('town');
         return;
-      case 'KeyM':
+      case 'KeyK':
         this.togglePanel('market');
+        return;
+      case 'KeyM':
+        this.toggleMap();
         return;
     }
     if (!this.canAct) return;
@@ -1089,6 +1132,9 @@ export class Game implements Scene {
       case 'KeyE':
         this.interact();
         break;
+      case 'KeyR':
+        this.quickRepair();
+        break;
       case 'KeyI':
       case 'Tab':
         this.togglePanel('inventory');
@@ -1096,46 +1142,32 @@ export class Game implements Scene {
       case 'KeyC':
         this.togglePanel('craft');
         break;
-      case 'KeyB':
-        this.togglePanel('build');
-        break;
-      case 'KeyX':
-        if (this.mode.kind === 'demolish') this.exitMode();
-        else this.enterDemolish();
-        break;
     }
   }
 
   private onMouseDown(button: number): void {
     if (!this.canAct) return;
     if (button === 2) {
-      if (this.mode.kind !== 'none') this.exitMode();
-      else if (this.hover?.kind === 'building') {
-        if (!this.hover.inRange) this.warn('Quá xa — hãy lại gần hơn');
-        else this.openBuilding(this.hover.b);
-      }
+      // Right click = E (hovered house / chest first, else the nearest thing in reach, else the house panel).
+      this.interact(true);
       return;
     }
     if (button !== 0) return;
-    if (this.mode.kind === 'build') {
-      this.lastBuildTile = -1;
-      this.tryBuild(true);
-    } else if (this.mode.kind === 'demolish') {
-      const d = this.demolish;
-      if (!d) return;
-      if (!d.inRange) this.warn('Quá xa');
-      else this.deps.send({ t: 'demolish', id: d.b.id });
-    } else {
-      const h = this.hover;
-      if (h && h.kind !== 'building' && !h.inRange) this.warn('Quá xa — hãy lại gần hơn');
-      this.hitHover();
-    }
+    const h = this.hover;
+    if (h && h.kind !== 'building' && !h.inRange) this.warn('Quá xa — hãy lại gần hơn');
+    this.hitHover();
   }
 
   private onWheel(deltaY: number): void {
     this.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.zoom * Math.exp(-deltaY * 0.0015)));
     writePref('wso_zoom', this.zoom.toFixed(3));
   }
+}
+
+/** Seconds → "m:ss". */
+function mmss(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function angleDiff(a: number, b: number): number {

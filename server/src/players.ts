@@ -12,10 +12,12 @@ import {
   PLAYER_RADIUS,
   PLAYER_SPEED,
   RECIPES,
+  STORY,
   STATION_NAMES,
   STATION_RANGE,
   BUILDINGS,
   TALENTS,
+  TALENT_ORDER,
   XP_REWARDS,
   addItem,
   canAfford,
@@ -38,14 +40,15 @@ import {
   type SelfState,
   type StationType,
   type TalentEffects,
+  type TalentId,
   type TalentRanks,
 } from '../../shared/index';
 import { damageMonster, damagePlayer } from './combat';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { monsterRadius } from './monsters';
-import { hasKey, idNumber, isInt, isNum, round1, round2, sanitizeSlots } from './util';
-import { nodeState, type Building, type World } from './world';
+import { hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
+import { nodeState, type World } from './world';
 import { giveXp } from './xp';
 
 const BASE_HUNGER_PER_SEC = MAX_HUNGER / (12 * 60);
@@ -81,10 +84,18 @@ export interface Player {
   /** XP inside the current level. */
   xp: number;
   talents: TalentRanks;
-  /** talentEffects(talents), cached. */
+  /** Innate talent (thiên phú bẩm sinh), rolled once at character creation: +INNATE_BONUS ranks. */
+  innate: TalentId | null;
+  /** talentEffects(talents, innate), cached. */
   eff: TalentEffects;
-  /** Sim seconds spent in the world during the current night (night-survival XP). */
-  nightOnline: number;
+  /** Story: index of the current goal in STORY (STORY.length = finished). */
+  goal: number;
+  /** Story: kills since the current goal started. */
+  goalKills: number;
+  /** Days 1–2 (runtime): outside the safe radius, last warning (simTime), hunter spawn timer. */
+  danger: boolean;
+  dangerWarnAt: number;
+  hunterAcc: number;
   /** performance.now() of the last accepted `pos`. */
   lastPosAt: number;
   /** performance.now() of the last accepted hit (cooldown). */
@@ -109,12 +120,20 @@ export interface PlayerSave {
   level: number;
   xp: number;
   talents: TalentRanks;
+  innate: TalentId | null;
+  goal: number;
+  goalKills: number;
 }
 
 let nextPlayerSeq = 1;
 
-export function createPlayer(key: string, name: string, x: number, y: number): Player {
-  const eff = talentEffects({});
+/** A uniformly random talent: the innate talent of a new character. */
+export function rollInnate(): TalentId {
+  return TALENT_ORDER[Math.floor(Math.random() * TALENT_ORDER.length)];
+}
+
+export function createPlayer(key: string, name: string, x: number, y: number, innate: TalentId | null = rollInnate()): Player {
+  const eff = talentEffects({}, innate);
   return {
     id: `p${nextPlayerSeq++}`,
     key,
@@ -134,8 +153,13 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     level: 1,
     xp: 0,
     talents: {},
+    innate,
     eff,
-    nightOnline: 0,
+    goal: 0,
+    goalKills: 0,
+    danger: false,
+    dangerWarnAt: -1e9,
+    hunterAcc: 0,
     lastPosAt: 0,
     lastHitAt: -1e9,
     lastHitSim: -1e9,
@@ -153,19 +177,22 @@ function sanitizeTalents(raw: unknown): TalentRanks {
   return out;
 }
 
-/** Replaces talents, refreshes cached effects and clamps hp / stamina to the new maximums. */
+/** Replaces learned talents (the innate one stays), refreshes cached effects and clamps hp / stamina. */
 export function setTalents(p: Player, talents: TalentRanks): void {
   p.talents = talents;
-  p.eff = talentEffects(talents);
+  p.eff = talentEffects(talents, p.innate);
   p.hp = Math.min(p.hp, p.eff.maxHp);
   p.stamina = Math.min(p.stamina, p.eff.maxStamina);
 }
 
-/** Loads a saved player (v1 saves have no level / xp / talents: they start at level 1). */
+/** Loads a saved player (missing fields get defaults; a missing innate talent is rolled now). */
 export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: World): Player {
   const name = typeof raw.name === 'string' && raw.name ? raw.name : key;
   const inBounds = isNum(raw.x) && isNum(raw.y) && raw.x > 0 && raw.y > 0 && raw.x < world.w && raw.y < world.h;
-  const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y);
+  const innate = hasKey(TALENTS, raw.innate) ? raw.innate : rollInnate();
+  const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y, innate);
+  p.goal = isInt(raw.goal) ? Math.max(0, Math.min(STORY.length, raw.goal)) : 0;
+  p.goalKills = isInt(raw.goalKills) ? Math.max(0, raw.goalKills) : 0;
   p.level = isInt(raw.level) ? Math.max(1, Math.min(MAX_LEVEL, raw.level)) : 1;
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
   let talents = sanitizeTalents(raw.talents);
@@ -196,6 +223,9 @@ export function playerToSave(p: Player): PlayerSave {
     level: p.level,
     xp: p.xp,
     talents: p.talents,
+    innate: p.innate,
+    goal: p.goal,
+    goalKills: p.goalKills,
   };
 }
 
@@ -226,7 +256,7 @@ export function publicState(p: Player, townName: string | null): PlayerState {
   };
 }
 
-export function selfState(p: Player, base: { coreId: string | null; coreLevel: number; townId: string | null }): SelfState {
+export function selfState(p: Player, base: { coreId: string | null; coreLevel: number; townId: string | null; goalProgress: number }): SelfState {
   return {
     id: p.id,
     hp: round1(p.hp),
@@ -245,6 +275,9 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     coreId: base.coreId,
     coreLevel: base.coreLevel,
     townId: base.townId,
+    goal: p.goal,
+    goalProgress: base.goalProgress,
+    innate: p.innate,
   };
 }
 
@@ -284,21 +317,6 @@ export function worldSpawnPoint(world: World): { x: number; y: number } {
   }
   if (options.length) return options[Math.floor(Math.random() * options.length)];
   return findFreeSpot(world, world.spawn.x, world.spawn.y) ?? { ...world.spawn };
-}
-
-/** The player's most recently built bed that still exists. */
-function latestBed(world: World, key: string): Building | undefined {
-  let best: Building | undefined;
-  let bestN = -1;
-  for (const b of world.byType('bed')) {
-    if (b.ownerKey !== key) continue;
-    const n = idNumber(b.id);
-    if (n > bestN) {
-      bestN = n;
-      best = b;
-    }
-  }
-  return best;
 }
 
 /** Moves a player out of anything solid (used when entering the world). */
@@ -349,7 +367,7 @@ export function processRegrowth(game: Game): void {
       keep.push(r);
       continue;
     }
-    if (world.nodeObjAt(r.x, r.y) || world.buildingObjAt(r.x, r.y) || tileHasEntity(game, r.x, r.y, true, true)) {
+    if (world.nodeObjAt(r.x, r.y) || world.buildingObjAt(r.x, r.y) || game.treasures.occupies(r.x, r.y) || tileHasEntity(game, r.x, r.y, true, true)) {
       r.at = now + REGROW_RETRY_SEC;
       keep.push(r);
       continue;
@@ -492,7 +510,8 @@ export function cloneInventory(inv: Inventory): Inventory {
 export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   const recipe = RECIPES.find((r) => r.id === m.recipe);
   if (!recipe || p.dead) return;
-  if (recipe.station && !nearStation(game.world, p, recipe.station)) {
+  // Inside the fence of your own (or a town member's) house every station counts as present.
+  if (recipe.station && !nearStation(game.world, p, recipe.station) && !game.houses.insideHomeFence(p)) {
     game.toast(s, `Cần đứng gần ${STATION_NAMES[recipe.station]}`, 'error');
     return;
   }
@@ -512,6 +531,7 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   game.toast(s, recipe.qty > 1 ? `Đã chế tạo: ${name} ×${recipe.qty}` : `Đã chế tạo: ${name}`);
   game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${XP_REWARDS.craft} XP` });
   giveXp(game, p, XP_REWARDS.craft);
+  game.story.onCraft(p, recipe.out);
 }
 
 export function handleSelect(p: Player, m: Msg): void {
@@ -599,20 +619,11 @@ export function handleChat(game: Game, s: Session, m: Msg): void {
   game.broadcastAll(channel === 'all' ? { t: 'chat', from: s.display, text } : { t: 'chat', from: s.display, text, channel });
 }
 
+/** Respawn always happens at the player's own house. */
 export function handleRespawn(game: Game, s: Session, p: Player): void {
   if (!p.dead) return;
   const world = game.world;
-  // Newest bed, then own core, then the world spawn.
-  let spot: { x: number; y: number } | null = null;
-  const bed = latestBed(world, p.key);
-  if (bed) {
-    const bx = bed.x + 0.5;
-    const by = bed.y + 0.5;
-    spot = spotFree(world, bx, by) ? { x: bx, y: by } : findFreeSpot(world, bx, by, 6);
-  }
-  const core = world.coreOf(p.key);
-  if (!spot && core) spot = findFreeSpot(world, core.x + 0.5, core.y + 0.5, 6);
-  spot ??= worldSpawnPoint(world);
+  const spot = game.houses.respawnSpot(p);
   p.x = spot.x;
   p.y = spot.y;
   p.dead = false;
@@ -622,5 +633,5 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   p.lastDamageSim = world.simTime;
   p.lastPosAt = performance.now();
   game.send(s, { t: 'correct', x: p.x, y: p.y });
-  log(`${p.name} respawned${bed ? ' at bed' : core ? ' at core' : ''}`);
+  log(`${p.name} respawned at home`);
 }

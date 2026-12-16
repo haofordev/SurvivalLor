@@ -1,5 +1,5 @@
 /** XP, level-ups and talents (thiên phú). */
-import { MAX_LEVEL, TALENTS, XP_REWARDS, canLearnTalent, talentPointsSpent, xpToNext } from '../../shared/index';
+import { MAX_LEVEL, TALENTS, canLearnTalent, talentPointsSpent, xpToNext } from '../../shared/index';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { setTalents, talentPoints, type Player } from './players';
@@ -19,7 +19,7 @@ export function giveXp(game: Game, p: Player, amount: number): void {
   if (!gained) return;
   log(`${p.name} reached level ${p.level}`);
   const s = game.sessionOf(p.key);
-  if (s) game.send(s, { t: 'banner', kind: 'level', text: `Lên cấp ${p.level}!`, sub: `+${gained} điểm thiên phú` });
+  if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained} điểm thiên phú`);
 }
 
 /** XP with a floating "+N XP" over the player (when online). */
@@ -59,17 +59,6 @@ export function handleTalentReset(game: Game, s: Session, p: Player): void {
     game.toast(s, 'Bạn chưa học thiên phú nào', 'error');
     return;
   }
-  setTalents(p, {});
+  setTalents(p, {}); // the innate talent stays
   game.toast(s, `Đã đặt lại thiên phú (${talentPoints(p)} điểm)`);
-}
-
-/** At dawn: XP for players alive now who were in the world for at least half of the night. */
-export function rewardNightSurvivors(game: Game, nightSeconds: number): void {
-  for (const s of game.sessions.values()) {
-    const p = s.player;
-    if (!s.inWorld || !p || p.dead || p.nightOnline < nightSeconds / 2) continue;
-    game.toast(s, `Bạn đã sống sót qua đêm (+${XP_REWARDS.nightSurvived} XP)`);
-    giveXpWithFx(game, p, XP_REWARDS.nightSurvived);
-  }
-  for (const p of game.players.values()) p.nightOnline = 0;
 }

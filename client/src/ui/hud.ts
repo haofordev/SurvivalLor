@@ -8,7 +8,7 @@ import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
 import { bindTip } from './tooltip';
 
-export type MenuId = 'inventory' | 'craft' | 'build' | 'talents' | 'core' | 'town' | 'market';
+export type MenuId = 'inventory' | 'craft' | 'talents' | 'house' | 'town' | 'market' | 'map';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -34,12 +34,23 @@ interface SlotEl {
 const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'inventory', icon: '🎒', label: 'Túi đồ', key: 'I' },
   { id: 'craft', icon: '🛠️', label: 'Chế tạo', key: 'C' },
-  { id: 'build', icon: '🔨', label: 'Xây dựng', key: 'B' },
   { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T' },
-  { id: 'core', icon: '🏠', label: 'Nhà chính', key: 'E' },
+  { id: 'house', icon: '🏠', label: 'Nhà', key: 'E' },
   { id: 'town', icon: '🏘️', label: 'Thành', key: 'G' },
-  { id: 'market', icon: '🏪', label: 'Chợ', key: 'M' },
+  { id: 'market', icon: '🏪', label: 'Chợ', key: 'K' },
+  { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M' },
 ];
+
+/** Story tracker card content (null fields hidden). */
+export interface StoryView {
+  /** 1-based index of the current goal; 0 = finished. */
+  index: number;
+  total: number;
+  title: string;
+  hint: string;
+  progress: { have: number; need: number } | null;
+  reward: string;
+}
 
 function makeBar(icon: string, label: string, cls: string): Bar {
   const fill = el('div', { class: 'bar-fill' });
@@ -77,6 +88,7 @@ export class Hud {
   private readonly level = el('span', { class: 'level-badge' });
   private readonly xpFill = el('div', { class: 'xp-fill' });
   private readonly xpText = el('span', { class: 'xp-text' });
+  private readonly innateChip = el('span', { class: 'innate-chip hidden' });
   private readonly slots: SlotEl[] = [];
   private readonly clock = el('span', { class: 'info-item clock' });
   private readonly online = el('span', { class: 'info-item' });
@@ -90,6 +102,23 @@ export class Hud {
   private readonly bossFill = el('div', { class: 'boss-fill' });
   private readonly bossText = el('span', { class: 'boss-text' });
   private readonly invites = el('div', { class: 'invite-cards' });
+  private readonly countdown = el('div', { class: 'countdown hidden' });
+  private readonly countMain = el('div', { class: 'countdown-main' });
+  private readonly countSub = el('div', { class: 'countdown-sub' });
+  private readonly dangerVignette = el('div', { class: 'danger-vignette hidden' });
+  private readonly dangerText = el('div', { class: 'danger-warning hidden' });
+  private readonly story = el('div', { class: 'story-card hidden' });
+  private readonly storyHead = el('div', { class: 'story-head' });
+  private readonly storyHint = el('div', { class: 'story-hint' });
+  private readonly storyProg = el('div', { class: 'story-progress' });
+  private readonly storyFill = el('div', { class: 'story-fill' });
+  private readonly storyProgText = el('span', { class: 'story-progress-text' });
+  private readonly storyReward = el('div', { class: 'story-reward' });
+  private readonly topRight: HTMLElement;
+  private countSig = '';
+  private dangerSig = '';
+  private storySig = '';
+  private storyIndex = -1;
   private readonly dead: HTMLElement;
   private readonly respawnBtn: HTMLButtonElement;
   private readonly vignette = el('div', { class: 'hurt-vignette' });
@@ -104,6 +133,7 @@ export class Hud {
   private talentPts = -1;
   private isDead = false;
   private inv: Inventory = [];
+  private innate: string | null = null;
 
   constructor(h: HudHandlers) {
     const hotbar = el('div', { class: 'hotbar' });
@@ -119,6 +149,12 @@ export class Hud {
       hotbar.append(root);
       this.slots.push({ root, icon, qty });
     }
+
+    bindTip(this.innateChip, () => (this.innate ? { title: '🎲 Thiên phú bẩm sinh', lines: [this.innate, 'Cộng thêm ngoài giới hạn, không mất khi tẩy điểm'] } : null));
+    bindTip(this.level, () => ({
+      title: this.level.textContent ?? '',
+      lines: this.innate ? [`🎲 Thiên phú bẩm sinh: ${this.innate}`, 'Xem chi tiết ở bảng Thiên phú (T)'] : ['Lên cấp để nhận điểm thiên phú (T)'],
+    }));
 
     const menu = el('div', { class: 'side-menu' });
     for (const m of MENU) {
@@ -151,21 +187,30 @@ export class Hud {
     ]);
     this.bossBar.append(this.bossName, el('div', { class: 'boss-track' }, [this.bossFill, this.bossText]));
 
+    this.countdown.append(this.countMain, this.countSub);
+    this.storyProg.append(this.storyFill, this.storyProgText);
+    this.story.append(this.storyHead, this.storyHint, this.storyProg, this.storyReward);
+    this.topRight = el('div', { class: 'top-right' }, [
+      el('div', { class: 'info' }, [this.clock, this.online, this.ping]),
+      this.countdown,
+      this.bloodBadge,
+      el('div', { class: 'top-buttons' }, [this.adminBtn, el('button', { class: 'btn btn-small', text: '❓ Trợ giúp (H)', onclick: () => h.onHelp() })]),
+      this.invites,
+    ]);
+
     this.root = el('div', { class: 'hud' }, [
       this.vignette,
+      this.dangerVignette,
       el('div', { class: 'bars' }, [
         this.hp.root,
         this.hunger.root,
         this.stamina.root,
-        el('div', { class: 'xp-row' }, [this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText])]),
+        el('div', { class: 'xp-row' }, [this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
+        this.story,
       ]),
+      this.dangerText,
       this.bossBar,
-      el('div', { class: 'top-right' }, [
-        el('div', { class: 'info' }, [this.clock, this.online, this.ping]),
-        this.bloodBadge,
-        el('div', { class: 'top-buttons' }, [this.adminBtn, el('button', { class: 'btn btn-small', text: '❓ Trợ giúp (H)', onclick: () => h.onHelp() })]),
-        this.invites,
-      ]),
+      this.topRight,
       menu,
       this.modeBar,
       hotbar,
@@ -222,6 +267,79 @@ export class Hud {
     this.clock.textContent = text;
     this.clock.classList.toggle('night', cls === 'night');
     this.clock.classList.toggle('blood', cls === 'blood');
+  }
+
+  /** Day/night countdown under the clock (main line + optional sub line). */
+  setCountdown(main: string, sub: string | null, cls: 'day' | 'night' | 'blood'): void {
+    const sig = `${cls}|${main}|${sub ?? ''}`;
+    if (sig === this.countSig) return;
+    this.countSig = sig;
+    this.countdown.classList.remove('hidden', 'day', 'night', 'blood');
+    this.countdown.classList.add(cls);
+    this.countMain.textContent = main;
+    this.countSub.textContent = sub ?? '';
+    this.countSub.classList.toggle('hidden', !sub);
+  }
+
+  /** Days 1–2 monster territory warning (null hides it). */
+  setDanger(text: string | null): void {
+    const t = text ?? '';
+    if (t === this.dangerSig) return;
+    const was = !!this.dangerSig;
+    this.dangerSig = t;
+    this.dangerText.textContent = t;
+    this.dangerText.classList.toggle('hidden', !t);
+    if (!!t !== was) this.dangerVignette.classList.toggle('hidden', !t);
+  }
+
+  /** Story tracker card; flashes when the goal changes. */
+  setStory(v: StoryView | null): void {
+    const sig = v ? JSON.stringify(v) : '';
+    if (sig === this.storySig) return;
+    this.storySig = sig;
+    this.story.classList.toggle('hidden', !v);
+    if (!v) return;
+    this.story.classList.toggle('done', v.index === 0);
+    if (v.index === 0) {
+      this.storyHead.textContent = '🏆 Đã hoàn thành kịch bản';
+      this.storyHint.textContent = 'Bạn đã sống sót qua mọi thử thách. Hãy tiếp tục giữ nhà qua những đêm tiếp theo!';
+      this.storyProg.classList.add('hidden');
+      this.storyReward.textContent = '';
+    } else {
+      this.storyHead.textContent = `🎯 Nhiệm vụ ${v.index}/${v.total}: ${v.title}`;
+      this.storyHint.textContent = v.hint;
+      this.storyProg.classList.toggle('hidden', !v.progress);
+      if (v.progress) {
+        const r = Math.min(1, v.progress.have / Math.max(1, v.progress.need));
+        this.storyFill.style.width = `${r * 100}%`;
+        this.storyProgText.textContent = `${Math.min(v.progress.have, v.progress.need)}/${v.progress.need}`;
+      }
+      this.storyReward.textContent = `Thưởng: ${v.reward}`;
+    }
+    if (this.storyIndex !== -1 && v.index !== this.storyIndex) {
+      this.story.classList.remove('flash');
+      void this.story.offsetWidth;
+      this.story.classList.add('flash');
+    }
+    this.storyIndex = v.index;
+  }
+
+  /** Extra widget under the top-right buttons. */
+  addTopRight(node: HTMLElement): void {
+    this.topRight.insertBefore(node, this.invites);
+  }
+
+  /** Free-positioned HUD element (e.g. the minimap, bottom-right). */
+  addOverlay(node: HTMLElement): void {
+    this.root.append(node);
+  }
+
+  /** Innate talent shown on the level badge tooltip (null = none). */
+  setInnate(text: string | null, icon = '🎲'): void {
+    if (text === this.innate) return;
+    this.innate = text;
+    this.innateChip.textContent = `🎲${icon}`;
+    this.innateChip.classList.toggle('hidden', !text);
   }
 
   setBloodBadge(text: string | null): void {

@@ -6,12 +6,19 @@
  * Players and monsters have float positions (their center), in the same units.
  */
 
-export const Terrain = { Grass: 0, Water: 1, Sand: 2, Forest: 3 } as const;
+/** Rocky (v3) = gravel / rocky ground around rocky home regions; walkable like grass. */
+export const Terrain = { Grass: 0, Water: 1, Sand: 2, Forest: 3, Rocky: 4 } as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
 export type NodeKind = 'tree' | 'rock' | 'bush';
 export type MonsterKind = 'zombie' | 'wolf' | 'brute' | 'guardian';
 export type StationType = 'workbench' | 'campfire';
+
+/** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
+export type BiomeId = 'forest' | 'rocky' | 'meadow';
+
+/** Hidden treasure chest (rương báu) quality. */
+export type TreasureTier = 'common' | 'rare' | 'epic';
 
 export type BuildingType =
   | 'core'

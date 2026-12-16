@@ -7,10 +7,20 @@
  *
  * v2 (phase 2) added: XP / levels / talents, chests, cores (nhà chính) with land claims and upgrades,
  * towns, market + trade chat, Blood Moon raids, towers, the world boss and landmarks, banners.
+ *
+ * v3 (house mode, "kịch bản phim sinh tồn"): players no longer build. The server gives every player a
+ * house (the `core` building) with a fence on first entry, far from other houses. Houses have armor
+ * (giáp = building hp), 10 levels (bigger fence, more armor, storage, a turret from level 4),
+ * reinforcement (gia cố, +max armor for stone) and repair (sửa, wood). Night monsters are stronger
+ * every day and hit fences for `day` armor per hit (see house.ts, progression.ts). Days 1–2 punish
+ * wandering far from home; monster nests (ổ quái) are landmarks. A story goal chain guides players.
+ * Each home site has a resource biome (forest / rocky / meadow), so players trade what they lack.
+ * New characters roll an innate talent (+INNATE_BONUS ranks). Hidden treasure chests (rương báu) are
+ * only revealed to players within TREASURE_SEE_RANGE and take TREASURE_OPEN_SEC to open.
  */
-import type { BuildingType, ChatChannel, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentRanks } from './types';
+import type { BiomeId, BuildingType, ChatChannel, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentRanks, TreasureTier } from './types';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** WebSocket close codes sent by the server. */
 export const CloseCode = {
@@ -38,13 +48,27 @@ export interface BuildingState {
   type: BuildingType;
   x: number; // tile
   y: number; // tile
+  /** House (core): current armor (giáp). 0 = fence broken; the house itself is never destroyed. */
   hp: number;
+  /** House (core): houseMaxArmor(level, reinforce). */
   maxHp: number;
   owner: string; // username
   /** Core only: level 1..MAX_CORE_LEVEL. */
   level?: number;
   /** Core only: owner's town id (null if none). The server re-sends the core when it changes. */
   town?: string | null;
+  /** Core only: reinforcements made so far (0..maxReinforce(level)). */
+  reinforce?: number;
+  /** Core only: resource biome of the home site. */
+  biome?: BiomeId;
+}
+
+/** A hidden treasure chest, only sent to players within TREASURE_SEE_RANGE. Id prefix "t". */
+export interface TreasureState {
+  id: string;
+  x: number; // tile
+  y: number;
+  tier: TreasureTier;
 }
 
 export interface MonsterState {
@@ -91,10 +115,17 @@ export interface SelfState {
   xpNext: number; // xpToNext(level); 0 at MAX_LEVEL
   talents: TalentRanks;
   talentPoints: number; // unspent
-  coreId: string | null; // own core building id
+  /** Own house building id. Every player in a v3 world has one (null only for a moment before it is placed). */
+  coreId: string | null;
   /** Effective core level for build requirements: max(own core level, town hall level); 0 without any. */
   coreLevel: number;
   townId: string | null;
+  /** Current story goal: index into STORY (data.ts); STORY.length = the story is finished. */
+  goal: number;
+  /** Progress of the current goal ('have': count held, 'kill': kills so far; otherwise 0). */
+  goalProgress: number;
+  /** Innate talent (thiên phú bẩm sinh), rolled once when the character is created: +INNATE_BONUS ranks. */
+  innate: TalentId | null;
 }
 
 export interface TimeState {
@@ -106,11 +137,12 @@ export interface TimeState {
 
 export interface Landmark {
   id: string;
-  kind: 'boss_lair';
+  /** nest = monster nest (ổ quái): marked ground of radius NEST_RADIUS whose guards attack anyone near, day and night. */
+  kind: 'boss_lair' | 'nest';
   name: string;
   x: number; // tile
   y: number;
-  /** Boss lair: the boss is alive. */
+  /** Boss lair: the boss is alive. Nest: always true. */
   active: boolean;
 }
 
@@ -162,6 +194,7 @@ export type AdminCommand =
   | { cmd: 'bloodMoon' } // make tonight a Blood Moon and jump to dusk
   | { cmd: 'spawnBoss' } // (re)spawn the world boss now
   | { cmd: 'give'; name: string; item: ItemId; qty: number } // gift items to a player (events, testing)
+  | { cmd: 'setDay'; day: number } // testing aid: set the day counter (1..999), keeps the time of day
   /** Create a player account (USERNAME_RE, PASSWORD_MIN, optional nickname). Reply: toast. */
   | { cmd: 'createAccount'; username: string; password: string; nick?: string }
   /** Set or clear (empty string) any account's nickname. */
@@ -175,9 +208,9 @@ export type C2S =
   /** Hit a node or monster by id with the held item. Server checks range, cooldown, stamina. */
   | { t: 'hit'; id: string }
   | { t: 'craft'; recipe: string }
-  /** Place a building. Server checks range, tile, claims, core level, cost (after talents), unique. */
+  /** Disabled since v3 (the house replaces building): the server answers with an error toast. */
   | { t: 'build'; type: BuildingType; x: number; y: number }
-  /** Remove own building (admin: any), refunding DEMOLISH_REFUND of its cost. A chest must be empty. */
+  /** Disabled since v3 for players (error toast). Admin may still remove any non-house building. */
   | { t: 'demolish'; id: string }
   | { t: 'select'; slot: number }
   /** Eat / use the item in a slot (food, medical). */
@@ -190,7 +223,9 @@ export type C2S =
    */
   | { t: 'chat'; text: string; channel?: ChatChannel }
   | { t: 'respawn' }
-  // --- chests (owner, owner's town members, admin; within INTERACT_RANGE)
+  // --- chests and house storage (owner, owner's town members, admin)
+  // A chest: within INTERACT_RANGE. A house (core id): inside its fence or within INTERACT_RANGE;
+  // its slot count is CORE_LEVELS[level].storage and grows on upgrade.
   /** Server replies `container`, then re-sends it whenever the contents change until closed. */
   | { t: 'chestOpen'; id: string }
   | { t: 'chestClose' }
@@ -199,9 +234,23 @@ export type C2S =
   /** Move a whole chest stack into the inventory; what doesn't fit stays. */
   | { t: 'chestTake'; id: string; chestSlot: number }
   // --- progression
-  /** Upgrade own core one level (within INTERACT_RANGE), paying CORE_LEVELS[next].upgradeCost. */
+  // --- house (own house; the player must be inside its fence or within INTERACT_RANGE of it)
+  /** Upgrade one level, paying adjustedHouseCost(CORE_LEVELS[next].upgradeCost). Armor is refilled to the new max. */
   | { t: 'coreUpgrade' }
+  /**
+   * Repair with wood from the inventory: restores min(missing, wood × repairPerWood) armor, taking
+   * repairWoodFor(restored) wood. Works while monsters attack. Error toast when full or without wood.
+   */
+  | { t: 'coreRepair' }
+  /** Reinforce once (max maxReinforce(level)): pays adjustedHouseCost(reinforceCost(done)); +REINFORCE_ARMOR max and current armor. */
+  | { t: 'coreReinforce' }
   | { t: 'talent'; id: TalentId }
+  /**
+   * Start opening a hidden treasure chest within INTERACT_RANGE (needs TREASURE_FREE_SLOTS free slots).
+   * Server replies `opening` (dur TREASURE_OPEN_SEC); after it the loot lands in the inventory (toast + fx),
+   * the chest vanishes, and rare / epic finds are announced in chat.
+   */
+  | { t: 'treasureOpen'; id: string }
   /** Refund all talent points (free). */
   | { t: 'talentReset' }
   // --- market (usable anywhere)
@@ -254,6 +303,8 @@ export type S2C =
       /** w*h chars, row-major (index y*w+x), each a digit = Terrain value. */
       terrain: string;
       dayFraction: number;
+      /** Real seconds of one full day + night (for "trời tối sau m:ss" countdowns). */
+      cycleSeconds: number;
       time: TimeState;
       x: number; // own spawn position
       y: number;
@@ -263,8 +314,11 @@ export type S2C =
       landmarks: Landmark[];
       town: TownInfo | null;
     }
-  /** ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE. */
-  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState }
+  /**
+   * ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE.
+   * treasures: hidden chests within TREASURE_SEE_RANGE of this player (missing = none).
+   */
+  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; treasures?: TreasureState[] }
   /** Node added or its hp changed. */
   | { t: 'node'; node: NodeState }
   | { t: 'nodeGone'; id: string }
@@ -283,7 +337,12 @@ export type S2C =
   /** Server moved the player (rejected move, respawn, admin): client must snap its local position here. */
   | { t: 'correct'; x: number; y: number }
   | { t: 'toast'; text: string; level?: 'info' | 'error' }
-  /** Big center-screen announcement: level up, Blood Moon, boss spawned / defeated, raid survived. */
+  /** Treasure opening progress for this player: show a bar for dur seconds. dur 0 = finished or cancelled. */
+  | { t: 'opening'; id: string; dur: number }
+  /**
+   * Big center-screen announcement: level up, Blood Moon, boss spawned / defeated, raid survived,
+   * and the v3 story beats: dusk ("🌙 Đêm thứ N"), dawn ("☀️ Ngày N"), fence broken, leaving home on days 1–2.
+   */
   | { t: 'banner'; kind: BannerKind; text: string; sub?: string }
   /** Sent just before the server closes the socket with a CloseCode. */
   | { t: 'kicked'; reason: string }

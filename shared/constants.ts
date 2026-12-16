@@ -1,7 +1,8 @@
 /** Shared tuning constants. World units are tiles. */
 
-export const MAP_W = 160;
-export const MAP_H = 160;
+/** Size of newly generated worlds (v3: bigger, so every house gets its own corner). Saved worlds keep their size. */
+export const MAP_W = 192;
+export const MAP_H = 192;
 
 export const TICK_HZ = 20; // server simulation rate
 export const SNAPSHOT_HZ = 10; // server -> client snapshot rate
@@ -54,10 +55,10 @@ export function normalizeNick(raw: string): string {
 
 // ---------------------------------------------------------------- Bases, towns, market
 
-/** A new core must be at least this far (tile centers) from every core not in the placer's town. */
+/** v2 rule for placing a core by hand (v3 places houses itself; see HOME_MIN_DISTANCE). */
 export const CORE_MIN_DISTANCE = 12;
 export const TOWN_MAX_MEMBERS = 12;
-/** The town creator's core must be at least this level. */
+/** The town creator's house must be at least this level. */
 export const TOWN_MIN_CORE_LEVEL = 2;
 /** Town names: 3–20 chars, letters (incl. Vietnamese), digits, spaces. Trimmed before checking. */
 export const TOWN_NAME_RE = /^[\p{L}\p{N} ]{3,20}$/u;
@@ -74,3 +75,48 @@ export const BOSS_LEASH = 15;
 export const BOSS_SLAM = { every: 6, radius: 2.5, delay: 1.2, damage: 30 } as const;
 /** A player gets boss loot if they dealt at least this fraction of its max HP. */
 export const BOSS_LOOT_MIN_SHARE = 0.05;
+
+// ---------------------------------------------------------------- Houses, nests, early days (v3)
+// Every player gets a house (the `core` building) with a fence the first time they enter a world.
+// Players no longer build: they gather, upgrade / reinforce / repair the house, and survive the nights.
+
+/** Two players' houses are at least this far apart (tile centers) when the server picks a home site. */
+export const HOME_MIN_DISTANCE = 40;
+/** Home sites keep at least this far from the map edge. */
+export const HOME_EDGE_MARGIN = 12;
+/** Home sites keep at least this far from the boss lair. */
+export const HOME_LAIR_MIN = 24;
+
+/** Days 1..EARLY_DAYS: farther than safeRadius(level) from your own house is monster territory (vùng ổ quái). */
+export const EARLY_DAYS = 2;
+/** safeRadius(level) = fence radius + SAFE_MARGIN. */
+export const SAFE_MARGIN = 14;
+
+/** Monster nest (ổ quái): radius of its marked ground. Its guards stay within NEST_LEASH of it. */
+export const NEST_RADIUS = 5;
+export const NEST_LEASH = 14;
+/** No house within this distance of a nest, and no nest this close to a house. */
+export const NEST_HOME_MIN = 24;
+
+/** A monster hits a house fence at most once per this many seconds. */
+export const FENCE_HIT_INTERVAL = 3;
+/** Armor restored per wood when repairing (architect talent raises it, see talentEffects). */
+export const REPAIR_ARMOR_PER_WOOD = 1;
+/** Each reinforcement (gia cố) adds this much max armor; a house can be reinforced 2 × its level times. */
+export const REINFORCE_ARMOR = 3;
+export const REINFORCE_PER_LEVEL = 2;
+
+/** Each home site shapes the terrain and nodes within this radius to its biome (see BIOMES). */
+export const HOME_BIOME_RADIUS = 22;
+
+/** Innate talent (thiên phú bẩm sinh): every new character rolls one random talent with this many bonus ranks. */
+export const INNATE_BONUS = 5;
+
+/** Hidden treasure chests: a player only learns of one within this distance (server-side, truly hidden). */
+export const TREASURE_SEE_RANGE = 6;
+/** Seconds of channeling to open one; moving out of INTERACT_RANGE + 0.5, dying or taking damage cancels. */
+export const TREASURE_OPEN_SEC = 2.5;
+/** An opened chest reappears at a new hidden spot (same tier) after this many seconds of open-world time. */
+export const TREASURE_RESPAWN_SEC = 900;
+/** Free inventory slots needed to start opening a chest. */
+export const TREASURE_FREE_SLOTS = 3;

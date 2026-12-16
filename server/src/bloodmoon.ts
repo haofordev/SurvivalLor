@@ -1,9 +1,8 @@
-/** Blood Moon: dusk warning, raid waves against cores, dawn rewards. */
+/** Blood Moon: dusk warning, raid waves against defended houses, dawn rewards (half if the fence fell). */
 import { XP_REWARDS, addItem, gameHour, isNight } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
 import { isInt } from './util';
-import type { Building } from './world';
 import { giveXp } from './xp';
 
 /** In-game hour of the dusk warning. */
@@ -14,7 +13,7 @@ const WAVES = [0, 0.3, 0.6];
 interface BloodNight {
   day: number;
   waves: number;
-  /** Cores that received at least one raid wave tonight. */
+  /** Houses that received at least one raid wave tonight. */
   raided: Set<string>;
 }
 
@@ -54,6 +53,12 @@ export class BloodMoon {
     this.night = null;
   }
 
+  /** Admin setDay: forget tonight's warning / waves so the new day plays normally. */
+  resetDay(): void {
+    this.warnedDay = null;
+    this.night = null;
+  }
+
   update(): void {
     const game = this.game;
     const w = game.world;
@@ -61,7 +66,7 @@ export class BloodMoon {
     if (!this.isBloodDay(w.day)) return;
     if (gameHour(w.t, df) >= BLOOD_WARN_HOUR && this.warnedDay !== w.day) {
       this.warnedDay = w.day;
-      game.bannerAll('blood', '🩸 ĐÊM TRĂNG MÁU', 'Quái vật sẽ tấn công các nhà chính đêm nay!');
+      game.bannerAll('blood', '🩸 ĐÊM TRĂNG MÁU', 'Quái kéo đến từng đợt tấn công nhà của bạn. Ở trong hàng rào và sửa nhà (R)!');
       log(`Blood Moon warning (day ${w.day})`);
     }
     if (!isNight(w.t, df)) return;
@@ -74,64 +79,58 @@ export class BloodMoon {
     night.waves++;
   }
 
-  /** A core is defended if its owner or one of the owner's town members is in the world. */
-  private defended(core: Building): boolean {
-    const town = this.game.towns.townOf(core.ownerKey);
-    for (const s of this.game.sessions.values()) {
-      if (!s.inWorld) continue;
-      if (s.key === core.ownerKey || (town && town.members.includes(s.key))) return true;
-    }
-    return false;
-  }
-
+  /** One wave per defended house: 2 + level zombies and floor(level / 3) brutes, outside the fence. */
   private spawnWave(night: BloodNight): void {
     let total = 0;
-    let cores = 0;
+    let houses = 0;
     for (const core of [...this.game.world.byType('core')]) {
-      if (!this.defended(core)) continue;
+      if (!this.game.houses.defended(core)) continue;
       const level = core.level ?? 1;
       night.raided.add(core.id);
-      total += this.game.mobs.spawnRaid(core, 3 + 2 * level, Math.floor(level / 2) + 1);
-      cores++;
+      total += this.game.mobs.spawnRaid(core, 2 + level, Math.floor(level / 3));
+      houses++;
     }
-    log(`Blood Moon wave ${night.waves + 1}: ${total} raiders against ${cores} core(s)`);
+    log(`Blood Moon wave ${night.waves + 1}: ${total} raiders against ${houses} house(s)`);
   }
 
-  /** A core was destroyed. Returns true if it was a raid loss (banner sent here). */
-  onCoreDestroyed(core: Building): boolean {
-    if (!this.night || !this.night.raided.has(core.id) || !this.isBloodNight()) return false;
-    this.night.raided.delete(core.id);
-    const owner = this.game.sessionOf(core.ownerKey);
-    if (owner) this.game.send(owner, { t: 'banner', kind: 'blood', text: '🏚️ Nhà chính đã thất thủ!', sub: 'Quái vật đã phá hủy nhà chính của bạn trong Đêm trăng máu' });
-    return true;
-  }
-
-  /** Called at dawn with the day whose night just ended. */
+  /** Called at dawn with the day whose night just ended. Full reward if the fence held, half if it was broken. */
   onDawn(prevDay: number): void {
     const night = this.night;
     this.night = null;
     if (this.forcedDay !== null && this.forcedDay <= prevDay) this.forcedDay = null;
     if (!night || night.day !== prevDay || !night.raided.size) return;
     const game = this.game;
-    // One reward per player: the best surviving core they defended (own core or their town's).
-    const best = new Map<string, number>();
+    // One reward per player: the best raided house they defended (own house or a town member's).
+    const best = new Map<string, { level: number; held: boolean }>();
     for (const id of night.raided) {
       const core = game.world.buildings.get(id);
       if (!core || core.type !== 'core') continue;
       const level = core.level ?? 1;
+      const held = core.hp > 0;
       const recipients = new Set<string>([core.ownerKey]);
       const town = game.towns.townOf(core.ownerKey);
       for (const k of town?.members ?? []) if (game.sessionOf(k)?.inWorld) recipients.add(k);
-      for (const k of recipients) best.set(k, Math.max(best.get(k) ?? 0, level));
+      for (const k of recipients) {
+        const cur = best.get(k);
+        if (!cur || Number(held) * 100 + level > Number(cur.held) * 100 + cur.level) best.set(k, { level, held });
+      }
     }
-    for (const [key, level] of best) {
+    for (const [key, { level, held }] of best) {
       const p = game.players.get(key);
       if (!p) continue;
-      const coins = 10 * level;
+      const xp = held ? XP_REWARDS.bloodMoonSurvived : Math.floor(XP_REWARDS.bloodMoonSurvived / 2);
+      const coins = held ? 10 * level : 5 * level;
       addItem(p.inv, 'coin', coins);
-      giveXp(game, p, XP_REWARDS.bloodMoonSurvived);
+      giveXp(game, p, xp);
       const s = game.sessionOf(key);
-      if (s) game.send(s, { t: 'banner', kind: 'victory', text: 'Đã sống sót qua Đêm trăng máu!', sub: `+${XP_REWARDS.bloodMoonSurvived} XP · +${coins} 🪙` });
+      if (s) {
+        game.banner(
+          s,
+          'victory',
+          held ? 'Đã sống sót qua Đêm trăng máu!' : 'Đã sống sót qua Đêm trăng máu',
+          `${held ? '' : 'Hàng rào đã bị phá: nửa phần thưởng · '}+${xp} XP · +${coins} 🪙`,
+        );
+      }
     }
     log(`Blood Moon over: ${best.size} defender(s) rewarded`);
   }

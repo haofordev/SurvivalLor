@@ -4,22 +4,28 @@ import path from 'node:path';
 import { PATHS } from './config';
 import type { Game } from './game';
 import { log, logError, warn } from './log';
+import { generateMap, type GeneratedMap } from './mapgen';
 import { playerFromSave, playerToSave, type Player, type PlayerSave } from './players';
 import { fileStamp, listBackups, readTextSync } from './store';
 import { World, type WorldSaveData } from './world';
 
 /**
- * v1: phase 1 (no levels, talents, cores, towns, market, boss).
- * v2: phase 2. Loading v1 fills defaults: level 1, no talents, building maxHp / paid = type defaults.
+ * v1: phase 1. v2: phase 2 (levels, talents, cores, towns, market, boss).
+ * v3: house mode (home sites with biomes, houses, nests, story, innate talents, hidden treasures).
+ * Older files are NOT migrated: they are kept as backups/pre-v3-<stamp>.json and a fresh v3 world is
+ * generated (accounts live in accounts.json and are kept).
  */
-export const WORLD_FILE_VERSION = 2;
+export const WORLD_FILE_VERSION = 3;
 
-/** Saved state of the phase-2 systems (each system validates its own part). */
+/** Saved state of the systems outside World (each system validates its own part). */
 export interface WorldExtras {
   towns?: unknown;
   market?: unknown;
   boss?: unknown;
   bloodMoon?: unknown;
+  nests?: unknown;
+  sites?: unknown;
+  treasures?: unknown;
 }
 
 interface WorldFile extends WorldSaveData, WorldExtras {
@@ -36,19 +42,45 @@ export interface LoadedWorld {
   source: 'file' | 'backup' | 'new';
   /** Save format version that was loaded (the current version for new worlds). */
   version: number;
+  /** New worlds: the generated map (home sites, nests) for the systems to set up. */
+  generated?: GeneratedMap;
+  /** A world.json (or backup) in an older format was found and replaced by this new world: its version. */
+  replacedVersion?: number;
+}
+
+/** Thrown by parseWorldFile for a readable file in a pre-v3 format. */
+class OldFormatError extends Error {
+  constructor(readonly version: number) {
+    super(`save format v${version}`);
+  }
+}
+
+function newWorld(seed: number, replacedVersion?: number): LoadedWorld {
+  const generated = generateMap(seed);
+  const world = World.fromMap(seed, generated);
+  return { world, players: new Map(), extras: {}, source: 'new', version: WORLD_FILE_VERSION, generated, replacedVersion };
 }
 
 function parseWorldFile(text: string): Omit<LoadedWorld, 'source'> {
   const data = JSON.parse(text) as WorldFile;
   if (!data || typeof data !== 'object') throw new Error('not an object');
+  const fileVersion = typeof data.version === 'number' ? data.version : 1;
+  if (fileVersion < WORLD_FILE_VERSION) throw new OldFormatError(fileVersion);
   const world = World.fromSave(data);
   const players = new Map<string, Player>();
   for (const [key, raw] of Object.entries(data.players ?? {})) {
     if (raw && typeof raw === 'object') players.set(key.toLowerCase(), playerFromSave(key.toLowerCase(), raw, world));
   }
-  const version = typeof data.version === 'number' ? data.version : 1;
-  const extras: WorldExtras = { towns: data.towns, market: data.market, boss: data.boss, bloodMoon: data.bloodMoon };
-  return { world, players, extras, version };
+  const extras: WorldExtras = {
+    towns: data.towns,
+    market: data.market,
+    boss: data.boss,
+    bloodMoon: data.bloodMoon,
+    nests: data.nests,
+    sites: data.sites,
+    treasures: data.treasures,
+  };
+  return { world, players, extras, version: fileVersion };
 }
 
 export function loadWorld(seed: number): LoadedWorld {
@@ -61,12 +93,17 @@ export function loadWorld(seed: number): LoadedWorld {
   }
   if (text === undefined) {
     log(`No world.json found: generating a new world (seed ${seed})...`);
-    return { world: World.generate(seed), players: new Map(), extras: {}, source: 'new', version: WORLD_FILE_VERSION };
+    return newWorld(seed);
   }
 
   try {
     return { ...parseWorldFile(text), source: 'file' };
   } catch (err) {
+    if (err instanceof OldFormatError) {
+      // The caller keeps a copy of the old file (backups/pre-v3-*.json) before the new world is saved.
+      warn(`world.json is in the old save format v${err.version}: it will be backed up and a NEW v${WORLD_FILE_VERSION} world generated (seed ${seed}). Accounts are kept.`);
+      return newWorld(seed, err.version);
+    }
     logError('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
     logError(`!!! world.json is corrupt (${(err as Error).message})`);
     logError('!!! Trying the newest backup instead.');
@@ -90,11 +127,15 @@ export function loadWorld(seed: number): LoadedWorld {
       logError(`!!! Loaded the world from backup ${path.basename(file)}`);
       return { ...loaded, source: 'backup' };
     } catch (err) {
+      if (err instanceof OldFormatError) {
+        logError(`!!! Newest usable backup ${path.basename(file)} is in the old format v${err.version}: generating a NEW world.`);
+        return newWorld(seed);
+      }
       logError(`Backup ${path.basename(file)} is unusable too: ${(err as Error).message}`);
     }
   }
   logError('!!! No usable backup: generating a NEW world. The corrupt file was kept as ' + path.basename(corruptCopy));
-  return { world: World.generate(seed), players: new Map(), extras: {}, source: 'new', version: WORLD_FILE_VERSION };
+  return newWorld(seed);
 }
 
 export function serializeWorld(game: Game): string {
@@ -107,6 +148,9 @@ export function serializeWorld(game: Game): string {
     market: game.market.toSave(),
     boss: game.boss.toSave(),
     bloodMoon: game.blood.toSave(),
+    nests: game.nests.toSave(),
+    sites: game.sites.toSave(),
+    treasures: game.treasures.toSave(),
   };
   return JSON.stringify(out);
 }

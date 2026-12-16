@@ -9,6 +9,8 @@ import { bindTip } from './tooltip';
 export interface CraftDeps {
   getInv(): Inventory;
   stationNear(station: StationType): boolean;
+  /** Inside the fence of your own house or a town member's house: every station counts as present. */
+  atHome(): boolean;
   craft(recipe: string): void;
 }
 
@@ -49,15 +51,19 @@ export class CraftPanel extends Panel {
       );
       this.rows.push({ recipe, cost, station, btn });
     }
-    this.body.append(list, el('div', { class: 'hint', text: `Trạm chế tạo phải ở trong phạm vi ${STATION_RANGE} ô` }));
+    this.body.append(
+      list,
+      el('div', { class: 'hint', text: `🏠 Trong hàng rào nhà bạn (hoặc nhà người cùng thành) có sẵn mọi trạm chế tạo. Ở ngoài, trạm phải trong phạm vi ${STATION_RANGE} ô.` }),
+    );
   }
 
   refresh(force = false): void {
     if (!this.isOpen) return;
     const inv = this.deps.getInv();
     const near: Partial<Record<StationType, boolean>> = {};
-    for (const r of this.rows) if (r.recipe.station && near[r.recipe.station] === undefined) near[r.recipe.station] = this.deps.stationNear(r.recipe.station);
-    const sig = `${invCountsSig(inv)}|${near.workbench ? 1 : 0}${near.campfire ? 1 : 0}`;
+    const home = this.deps.atHome();
+    for (const r of this.rows) if (r.recipe.station && near[r.recipe.station] === undefined) near[r.recipe.station] = home || this.deps.stationNear(r.recipe.station);
+    const sig = `${invCountsSig(inv)}|${home ? 1 : 0}${near.workbench ? 1 : 0}${near.campfire ? 1 : 0}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     for (const r of this.rows) {
@@ -66,11 +72,11 @@ export class CraftPanel extends Panel {
       let stationOk = true;
       if (r.recipe.station && r.station) {
         stationOk = !!near[r.recipe.station];
-        r.station.textContent = `${stationOk ? '✔' : '✘'} Cần ở gần: ${STATION_NAMES[r.recipe.station]}`;
+        r.station.textContent = home ? `✔ ${STATION_NAMES[r.recipe.station]}: có sẵn trong nhà` : `${stationOk ? '✔' : '✘'} Cần ở gần: ${STATION_NAMES[r.recipe.station]} (hoặc về nhà)`;
         r.station.className = `craft-station ${stationOk ? 'ok' : 'bad'}`;
       }
       r.btn.disabled = !afford || !stationOk;
-      r.btn.title = !afford ? 'Không đủ nguyên liệu' : !stationOk ? 'Cần ở gần trạm chế tạo' : '';
+      r.btn.title = !afford ? 'Không đủ nguyên liệu' : !stationOk ? 'Cần ở gần trạm chế tạo hoặc trong hàng rào nhà' : '';
     }
   }
 }

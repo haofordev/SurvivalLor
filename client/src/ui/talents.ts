@@ -1,5 +1,5 @@
 /** Talents (thiên phú) panel: 4 branch columns, click a card to learn one rank, reset with a two-step confirm. */
-import { MAX_HP, MAX_STAMINA, TALENTS, TALENT_BRANCHES, TALENT_ORDER, canLearnTalent, talentEffects, talentPointsSpent } from '../../../shared/index';
+import { INNATE_BONUS, MAX_HP, MAX_STAMINA, REPAIR_ARMOR_PER_WOOD, TALENTS, TALENT_BRANCHES, TALENT_ORDER, canLearnTalent, innateLabel, talentEffects, talentPointsSpent } from '../../../shared/index';
 import type { SelfState, TalentId } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
@@ -16,6 +16,7 @@ interface Card {
   pips: HTMLElement;
   rank: HTMLElement;
   lock: HTMLElement;
+  innate: HTMLElement;
 }
 
 const pct = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
@@ -25,6 +26,7 @@ export class TalentPanel extends Panel {
   private readonly points = el('span', { class: 'talent-points' });
   private readonly levelInfo = el('span', { class: 'muted' });
   private readonly stats = el('div', { class: 'talent-stats' });
+  private readonly innateRow = el('div', { class: 'talent-innate' });
   private readonly resetBtn: HTMLButtonElement;
   private sig = '';
   private confirmTimer = 0;
@@ -44,19 +46,22 @@ export class TalentPanel extends Panel {
         const pips = el('span', { class: 'talent-pips' });
         const rank = el('span', { class: 'talent-rank' });
         const lock = el('div', { class: 'talent-lock' });
+        const innate = el('div', { class: 'talent-innate-tag', text: `🎲 Bẩm sinh +${INNATE_BONUS}` });
         const root = el('button', { class: 'talent-card', type: 'button', onclick: () => this.onCard(id) }, [
           el('div', { class: 'talent-top' }, [el('span', { class: 'talent-icon', text: def.icon }), el('span', { class: 'talent-name', text: def.name }), rank]),
           pips,
           el('div', { class: 'talent-desc', text: `Mỗi cấp: ${def.desc}` }),
           lock,
+          innate,
         ]);
         col.append(root);
-        this.cards.push({ id, root, pips, rank, lock });
+        this.cards.push({ id, root, pips, rank, lock, innate });
       }
       cols.append(col);
     }
     this.body.append(
       el('div', { class: 'talent-head' }, [this.points, this.levelInfo, el('span', { class: 'spacer' }), this.resetBtn]),
+      this.innateRow,
       cols,
       el('div', { class: 'section-title', text: 'Chỉ số hiện tại' }),
       this.stats,
@@ -71,7 +76,7 @@ export class TalentPanel extends Panel {
   refresh(force = false): void {
     if (!this.isOpen) return;
     const me = this.deps.getMe();
-    const sig = `${me.level}|${me.talentPoints}|${JSON.stringify(me.talents)}`;
+    const sig = `${me.level}|${me.talentPoints}|${me.innate}|${JSON.stringify(me.talents)}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
@@ -79,6 +84,18 @@ export class TalentPanel extends Panel {
     this.points.classList.toggle('has', me.talentPoints > 0);
     this.levelInfo.textContent = `Cấp ${me.level} · mỗi cấp lên được 1 điểm`;
     this.resetBtn.disabled = talentPointsSpent(me.talents) === 0;
+    if (me.innate) {
+      const d = TALENTS[me.innate];
+      this.innateRow.replaceChildren(
+        el('span', { class: 'talent-innate-title', text: '🎲 Thiên phú bẩm sinh' }),
+        el('b', { text: innateLabel(me.innate) }),
+        el('span', { class: 'muted', text: `Mỗi cấp: ${d.desc} · ×${INNATE_BONUS}, cộng thêm ngoài giới hạn` }),
+      );
+      this.innateRow.hidden = false;
+    } else {
+      this.innateRow.replaceChildren();
+      this.innateRow.hidden = true;
+    }
 
     for (const c of this.cards) {
       const def = TALENTS[c.id];
@@ -93,9 +110,11 @@ export class TalentPanel extends Panel {
       c.root.classList.toggle('maxed', maxed);
       c.root.classList.toggle('locked', locked);
       c.root.classList.toggle('learned', r > 0);
+      c.root.classList.toggle('innate', me.innate === c.id);
+      c.innate.hidden = me.innate !== c.id;
     }
 
-    const e = talentEffects(me.talents);
+    const e = talentEffects(me.talents, me.innate);
     const rows: [string, string, boolean][] = [
       ['⚔ Sát thương', pct(e.damageMult - 1), e.damageMult !== 1],
       ['💨 Thời gian hồi đòn', pct(e.cooldownMult - 1), e.cooldownMult !== 1],
@@ -108,9 +127,9 @@ export class TalentPanel extends Panel {
       ['🪓 Sức chặt cây', `+${e.gatherBonus.tree}`, e.gatherBonus.tree > 0],
       ['⛏️ Sức đập đá', `+${e.gatherBonus.rock}`, e.gatherBonus.rock > 0],
       ['🫐 Sức hái', `+${e.gatherBonus.bush}`, e.gatherBonus.bush > 0],
-      ['🔨 Nguyên liệu xây', pct(e.buildCostMult - 1), e.buildCostMult !== 1],
-      ['📐 Máu công trình', pct(e.buildingHpMult - 1), e.buildingHpMult !== 1],
-      ['🗼 Sát thương tháp', pct(e.towerDamageMult - 1), e.towerDamageMult !== 1],
+      ['🔨 Nguyên liệu nâng cấp / gia cố nhà', pct(e.houseCostMult - 1), e.houseCostMult !== 1],
+      ['🧰 Giáp hồi mỗi gỗ khi sửa', String(e.repairPerWood), e.repairPerWood !== REPAIR_ARMOR_PER_WOOD],
+      ['🗼 Sát thương tháp nhà', pct(e.turretDamageMult - 1), e.turretDamageMult !== 1],
     ];
     this.stats.replaceChildren(
       ...rows.map(([label, value, changed]) => el('div', { class: changed ? 'stat changed' : 'stat' }, [el('span', { text: label }), el('b', { text: value })])),

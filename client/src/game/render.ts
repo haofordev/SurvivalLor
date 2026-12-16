@@ -1,49 +1,38 @@
 /**
  * Canvas 2D world renderer.
- * Passes: terrain chunks → water shimmer → ground buildings / landmarks → y-sorted nodes / tall buildings / players / monsters
- * → night layer → world-space overlay (claims, hover, build ghost, telegraphs, shots) → screen-space labels, bars, text, compass.
+ * Passes: terrain chunks → water shimmer → ground (nests, lair, safe zone, flat buildings) → y-sorted nodes / houses /
+ * fence segments / players / monsters → night layer (+ nest glow) → world-space overlay (hover, telegraphs, shots)
+ * → screen-space labels, bars, armor, floating text, edge arrows.
  */
 import {
-  BUILD_RANGE,
   BUILDINGS,
+  EARLY_DAYS,
   ITEMS,
   MONSTER_RADIUS,
   MONSTERS,
+  NEST_RADIUS,
   NODES,
   PLAYER_RADIUS,
-  claimRadius,
+  coreLevelDef,
   darkness,
-  sharesClaim,
+  fenceRadius,
+  safeRadius,
 } from '../../../shared/index';
-import type { BuildingState, BuildingType, Landmark, MonsterKind, NodeKind, NodeState, TimeState } from '../../../shared/index';
-import { nameColor } from '../util/color';
+import type { BuildingState, BuildingType, Landmark, MonsterKind, NodeKind, NodeState, TimeState, TreasureState } from '../../../shared/index';
+import { hashString, nameColor, rng } from '../util/color';
 import type { MonsterView, PlayerView, RemotePlayer } from './entities';
 import type { FxLayer } from './fx';
 import { Lighting, type Light } from './lighting';
-import { TILE, buildingSprite, circle, drawEmoji, drawFlame, drawSprite, ellipse, nodeSprite, rrect } from './sprites';
+import { HOUSE_SCALE, TILE, buildingSprite, circle, drawEmoji, drawFlame, ellipse, houseTier, nodeSprite, rrect } from './sprites';
 import { TerrainLayer } from './terrain';
+import { drawTreasure, type Treasures } from './treasures';
 import type { ClientWorld } from './world';
-
-export type Mode = { kind: 'none' } | { kind: 'build'; type: BuildingType } | { kind: 'demolish' };
 
 export type Hover =
   | { kind: 'node'; node: NodeState; inRange: boolean }
   | { kind: 'monster'; m: MonsterView; inRange: boolean }
-  /** Chest / own core that can be opened with E. */
+  /** Chest or house that opens with E / right click (own house: house panel; town member's: storage). */
   | { kind: 'building'; b: BuildingState; inRange: boolean };
-
-export interface BuildGhost {
-  type: BuildingType;
-  tx: number;
-  ty: number;
-  /** null = valid; otherwise why it cannot be placed (shown under the ghost). */
-  reason: string | null;
-}
-
-export interface DemolishHover {
-  b: BuildingState;
-  inRange: boolean;
-}
 
 /** Everything the renderer reads from the game. */
 export interface Scene {
@@ -58,12 +47,15 @@ export interface Scene {
   readonly dayFraction: number;
   readonly fx: FxLayer;
   readonly hover: Hover | null;
-  readonly ghost: BuildGhost | null;
-  readonly demolish: DemolishHover | null;
-  readonly mode: Mode;
   readonly landmarks: ReadonlyMap<string, Landmark>;
   readonly username: string;
   readonly townId: string | null;
+  /** Own house (null for a moment before the server places it). */
+  readonly home: BuildingState | null;
+  /** Display name (nickname if known) for a username. */
+  nameOf(username: string): string;
+  /** Hidden treasure chests in see range, own opening progress (FE-map, treasures.ts). */
+  readonly treasures: Treasures;
 }
 
 /** Buildings drawn flat under everything else. */
@@ -86,6 +78,10 @@ const BUILDING_SORT: Record<BuildingType, number> = {
 const NODE_SORT: Record<NodeKind, number> = { tree: 0.9, rock: 0.85, bush: 0.5 };
 const SWING_MS = 220;
 const UI_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
+/** Fence post spacing in tiles. */
+const POST_STEP = 0.8;
+/** Other players' house armor is shown within this distance. */
+const ARMOR_LABEL_RANGE = 16;
 
 export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
@@ -99,11 +95,29 @@ const EYES: Record<MonsterKind, { fwd: number; side: number; r: number; color: [
   guardian: { fwd: 0.6, side: 0.11, r: 0.06, color: [255, 210, 80] },
 };
 
+interface FencePost {
+  x: number;
+  y: number;
+  /** Broken fence: no rail from this post to the next. */
+  gap: boolean;
+  /** Broken fence: the post lies on the ground (angle), or stands (null). */
+  fallen: number | null;
+  /** Small random lean, radians. */
+  lean: number;
+}
+
+interface FenceGeom {
+  key: string;
+  posts: FencePost[];
+}
+
 type DrawItem =
   | { y: number; k: 0; n: NodeState }
   | { y: number; k: 1; b: BuildingState }
   | { y: number; k: 2; p: PlayerView; self: boolean }
-  | { y: number; k: 3; m: MonsterView };
+  | { y: number; k: 3; m: MonsterView }
+  | { y: number; k: 4; f: FenceGeom; i: number; broken: boolean }
+  | { y: number; k: 5; t: TreasureState };
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
@@ -124,6 +138,8 @@ export class Renderer {
   private readonly damagedNodes: NodeState[] = [];
   private readonly damagedBuildings: BuildingState[] = [];
   private readonly lights: Light[] = [];
+  private readonly fences = new Map<string, FenceGeom>();
+  private readonly nestImages = new Map<string, HTMLCanvasElement>();
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -191,7 +207,14 @@ export class Renderer {
     ctx.setTransform(this.s, 0, 0, this.s, this.ox, this.oy);
     this.terrain.drawShimmer(ctx, tx0, ty0, tx1, ty1, now);
 
-    for (const lm of sc.landmarks.values()) if (this.visible(lm.x, lm.y, 4)) this.drawLair(lm, now);
+    // Ground layer.
+    for (const lm of sc.landmarks.values()) {
+      if (lm.kind === 'nest') {
+        if (this.visible(lm.x, lm.y, NEST_RADIUS + 1)) this.drawNest(lm);
+      } else if (this.visible(lm.x, lm.y, 4)) this.drawLair(lm, now);
+    }
+    const early = sc.time.day <= EARLY_DAYS && !!sc.home;
+    if (early) this.drawSafeZone(sc.home!, now, 1);
 
     // Ground buildings now; everything with height goes into the y-sorted list.
     const items = this.items;
@@ -203,7 +226,7 @@ export class Renderer {
         const i = ty * world.w + tx;
         const b = world.buildingGrid[i];
         if (b) {
-          if (b.hp < b.maxHp) this.damagedBuildings.push(b);
+          if (b.hp < b.maxHp && b.type !== 'core') this.damagedBuildings.push(b);
           if (GROUND[b.type]) this.drawBuilding(sc, b, now);
           else items.push({ y: b.y + BUILDING_SORT[b.type], k: 1, b });
         }
@@ -214,9 +237,11 @@ export class Renderer {
         }
       }
     }
+    for (const h of world.cores.values()) this.pushFence(h, items);
     if (this.visible(sc.self.x, sc.self.y, 2)) items.push({ y: sc.self.y + 0.25, k: 2, p: sc.self, self: true });
     for (const p of sc.players.values()) if (this.visible(p.x, p.y, 2)) items.push({ y: p.y + 0.25, k: 2, p, self: false });
     for (const m of sc.monsters.values()) if (this.visible(m.x, m.y, 3)) items.push({ y: m.y + monsterRadius(m.state.kind) * 0.8, k: 3, m });
+    for (const t of sc.treasures.visible.values()) if (this.visible(t.x + 0.5, t.y + 0.5, 2)) items.push({ y: t.y + 0.75, k: 5, t });
     items.sort((a, b) => a.y - b.y);
 
     for (const it of items) {
@@ -232,6 +257,12 @@ export class Renderer {
           break;
         case 3:
           this.drawMonster(it.m, now);
+          break;
+        case 4:
+          this.drawFenceSegment(it.f, it.i, it.broken);
+          break;
+        case 5:
+          drawTreasure(ctx, it.t, now, sc.treasures.isOpening(it.t.id));
           break;
       }
     }
@@ -253,13 +284,18 @@ export class Renderer {
 
     // World-space overlay (stays readable at night).
     ctx.setTransform(this.s, 0, 0, this.s, this.ox, this.oy);
+    if (dark > 0.05) {
+      this.drawNestGlow(sc, now, dark);
+      if (early) this.drawSafeZone(sc.home!, now, 0.55 * dark);
+    }
     if (dark > 0.25) this.drawEyeGlow(sc, dark);
+    sc.treasures.drawGlints(ctx, this, now, dark);
     this.drawInteraction(sc, now);
     sc.fx.drawWorld(ctx, now);
 
     // Screen-space overlay.
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.drawLabels(sc);
+    this.drawLabels(sc, now);
     sc.fx.draw(
       ctx,
       (x) => this.sx(x),
@@ -296,11 +332,15 @@ export class Renderer {
 
   private drawBuilding(sc: Scene, b: BuildingState, now: number): void {
     const ctx = this.ctx;
-    const sp = buildingSprite(b.type, b.level ?? 1);
     const wob = this.wobble(sc, b.id, now);
-    // Big buildings fade when the own player stands right behind them.
+    if (b.type === 'core') {
+      this.drawHouse(sc, b, wob, now);
+      return;
+    }
+    const sp = buildingSprite(b.type);
+    // Tall buildings fade when the own player stands right behind them.
     let alpha = 1;
-    if (b.type === 'core' || b.type === 'tower') {
+    if (b.type === 'tower') {
       const s = sc.self;
       if (s.y < b.y + 0.9 && s.y > b.y + sp.oy - 0.3 && s.x > b.x + sp.ox - 0.2 && s.x < b.x + sp.ox + sp.w + 0.2) alpha = 0.55;
     }
@@ -310,8 +350,367 @@ export class Renderer {
     if (b.type === 'campfire') drawFlame(ctx, b.x + 0.5 + wob, b.y + 0.64, 0.44, now, seed);
     else if (b.type === 'torch') drawFlame(ctx, b.x + 0.5 + wob, b.y - 0.13, 0.27, now, seed);
     else if (b.type === 'tower') drawFlame(ctx, b.x + 0.5 + wob, b.y - 1.06, 0.16, now, seed);
-    else if (b.type === 'core' && (b.level ?? 1) >= 5) this.drawFlag(b.x + 0.5 + wob, b.y - 1.13, now, seed);
     if (alpha !== 1) ctx.globalAlpha = 1;
+  }
+
+  /** The house whose sprite covers world point (x, y), if any (hover / right click). */
+  houseAt(x: number, y: number): BuildingState | null {
+    for (const b of this.world.cores.values()) {
+      const r = this.houseRect(b);
+      if (x >= r.left + 0.05 && x <= r.left + r.w - 0.05 && y >= r.top + r.h * 0.12 && y <= b.y + 1) return b;
+    }
+    return null;
+  }
+
+  /** Scaled house rectangle (the sprite grows around the tile's bottom center). */
+  private houseRect(b: BuildingState): { left: number; top: number; w: number; h: number; k: number; tier: number } {
+    const level = b.level ?? 1;
+    const tier = houseTier(level);
+    const k = HOUSE_SCALE[tier];
+    const sp = buildingSprite('core', level);
+    return { left: b.x + 0.5 + (sp.ox - 0.5) * k, top: b.y + 1 + (sp.oy - 1) * k, w: sp.w * k, h: sp.h * k, k, tier };
+  }
+
+  private drawHouse(sc: Scene, b: BuildingState, wob: number, now: number): void {
+    const ctx = this.ctx;
+    const level = b.level ?? 1;
+    const sp = buildingSprite('core', level);
+    const r = this.houseRect(b);
+    const s = sc.self;
+    const behind = s.y < b.y + 0.9 && s.y > r.top - 0.3 && s.x > r.left - 0.2 && s.x < r.left + r.w + 0.2;
+    if (behind) ctx.globalAlpha = 0.55;
+    ctx.drawImage(sp.c, r.left + wob, r.top, r.w, r.h);
+    const seed = b.x * 12.9898 + b.y * 78.233;
+    const cx = b.x + 0.5 + wob;
+    if (r.tier === 5) this.drawFlag(cx, b.y + 1 - 2.13 * r.k, now, seed);
+    const turret = coreLevelDef(level).turret;
+    if (turret) {
+      const tx = r.tier === 5 ? cx - 0.42 * r.k : cx;
+      const ty = r.tier === 5 ? r.top + 0.62 * r.k : r.top + 0.1 * r.k;
+      this.drawTurret(sc, b, tx, ty, r.k, now, seed);
+    }
+    if (b.hp <= 0) {
+      // Broken fence: smoke over the house.
+      for (let i = 0; i < 3; i++) {
+        const t = ((now * 0.0004 + i / 3 + seed) % 1 + 1) % 1;
+        ctx.fillStyle = `rgba(60,55,55,${(0.35 * (1 - t)).toFixed(3)})`;
+        circle(ctx, cx + Math.sin(t * 6 + i) * 0.15, r.top + 0.3 - t * 1.2, 0.14 + t * 0.25);
+        ctx.fill();
+      }
+    }
+    if (behind) ctx.globalAlpha = 1;
+  }
+
+  /** House turret (level 4+): a small stone platform with a crossbow that tracks the nearest monster in range. */
+  private drawTurret(sc: Scene, b: BuildingState, x: number, y: number, k: number, now: number, seed: number): void {
+    const ctx = this.ctx;
+    const hx = b.x + 0.5;
+    const hy = b.y + 0.5;
+    const range = fenceRadius(b.level ?? 1) + 2;
+    let best = range * range;
+    let aim = Math.sin(now * 0.0007 + seed) * 1.2 - Math.PI / 2;
+    for (const m of sc.monsters.values()) {
+      const d = (m.x - hx) ** 2 + (m.y - hy) ** 2;
+      if (d < best) {
+        best = d;
+        aim = Math.atan2(m.y - y, m.x - x);
+      }
+    }
+    const s = 0.9 * Math.min(1.25, k);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    ctx.fillStyle = '#77736b';
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 0.03;
+    rrect(ctx, -0.2, -0.12, 0.4, 0.26, 0.04);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#8d8a82';
+    for (const cx of [-0.15, 0, 0.15]) {
+      ctx.fillRect(cx - 0.05, -0.2, 0.1, 0.09);
+    }
+    ctx.rotate(aim);
+    ctx.strokeStyle = '#3b2a1a';
+    ctx.lineWidth = 0.06;
+    ctx.beginPath();
+    ctx.moveTo(-0.05, 0);
+    ctx.lineTo(0.32, 0);
+    ctx.stroke();
+    ctx.strokeStyle = '#6b4a2a';
+    ctx.lineWidth = 0.04;
+    ctx.beginPath();
+    ctx.arc(0.16, 0, 0.16, -1.2, 1.2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------- fences
+
+  private fenceFor(h: BuildingState): FenceGeom {
+    const level = h.level ?? 1;
+    const key = `${h.x},${h.y},${level}`;
+    let f = this.fences.get(h.id);
+    if (f && f.key === key) return f;
+    const R = fenceRadius(level);
+    const n = Math.max(16, Math.round((2 * Math.PI * R) / POST_STEP));
+    const rand = rng(hashString(h.id));
+    const cx = h.x + 0.5;
+    const cy = h.y + 0.5;
+    const posts: FencePost[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      posts.push({
+        x: cx + Math.cos(a) * R,
+        y: cy + Math.sin(a) * R,
+        gap: rand() < 0.4,
+        fallen: rand() < 0.3 ? rand() * Math.PI * 2 : null,
+        lean: (rand() - 0.5) * 0.7,
+      });
+    }
+    f = { key, posts };
+    this.fences.set(h.id, f);
+    return f;
+  }
+
+  private pushFence(h: BuildingState, items: DrawItem[]): void {
+    const R = fenceRadius(h.level ?? 1);
+    if (!this.visible(h.x + 0.5, h.y + 0.5, R + 1)) return;
+    const f = this.fenceFor(h);
+    const broken = h.hp <= 0;
+    const n = f.posts.length;
+    for (let i = 0; i < n; i++) {
+      const p = f.posts[i];
+      const q = f.posts[(i + 1) % n];
+      if (!this.visible((p.x + q.x) / 2, (p.y + q.y) / 2, 1)) continue;
+      items.push({ y: (p.y + q.y) / 2 + 0.02, k: 4, f, i, broken });
+    }
+  }
+
+  /** One fence segment: rails from post i to post i+1, then post i. */
+  private drawFenceSegment(f: FenceGeom, i: number, broken: boolean): void {
+    const ctx = this.ctx;
+    const n = f.posts.length;
+    const p = f.posts[i];
+    const q = f.posts[(i + 1) % n];
+    ctx.lineCap = 'round';
+    if (!(broken && p.gap)) {
+      const sag = broken ? 0.1 : 0;
+      for (const hh of [0.17, 0.37]) {
+        ctx.strokeStyle = broken ? '#6a3a2c' : '#7a5530';
+        ctx.lineWidth = 0.075;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - hh);
+        ctx.lineTo(q.x, q.y - hh + sag);
+        ctx.stroke();
+        ctx.strokeStyle = broken ? 'rgba(255,140,120,0.25)' : 'rgba(255,225,170,0.3)';
+        ctx.lineWidth = 0.025;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - hh - 0.02);
+        ctx.lineTo(q.x, q.y - hh - 0.02 + sag);
+        ctx.stroke();
+      }
+    }
+    if (broken && p.fallen !== null) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.fallen);
+      ctx.fillStyle = '#6e3a2c';
+      ctx.fillRect(-0.28, -0.05, 0.56, 0.1);
+      ctx.restore();
+      return;
+    }
+    const H = 0.56;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(broken ? p.lean : p.lean * 0.12);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ellipse(ctx, 0.02, 0.01, 0.1, 0.04);
+    ctx.fill();
+    ctx.fillStyle = broken ? '#7c4232' : '#916b3f';
+    ctx.beginPath();
+    ctx.moveTo(-0.065, 0);
+    ctx.lineTo(-0.065, -H);
+    ctx.lineTo(0, -H - 0.09);
+    ctx.lineTo(0.065, -H);
+    ctx.lineTo(0.065, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 0.025;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------- nests, safe zone
+
+  /** Pre-rendered corrupted ground of a nest (dark blotches, cracks, bones, skulls, claw marks). */
+  private nestImage(lm: Landmark): HTMLCanvasElement {
+    let c = this.nestImages.get(lm.id);
+    if (c) return c;
+    const R = NEST_RADIUS;
+    const PX = 48;
+    const size = (R + 1) * 2;
+    c = document.createElement('canvas');
+    c.width = c.height = size * PX;
+    const g = c.getContext('2d')!;
+    g.scale(PX, PX);
+    g.translate(size / 2, size / 2);
+    const rand = rng(hashString(lm.id) ^ 0x5bd1e995);
+    const inDisc = (maxR: number): [number, number] => {
+      const a = rand() * Math.PI * 2;
+      const d = Math.sqrt(rand()) * maxR;
+      return [Math.cos(a) * d, Math.sin(a) * d];
+    };
+    // Corrupted soil: overlapping dark blotches, denser in the middle, ragged at the edge.
+    for (let i = 0; i < 70; i++) {
+      const [x, y] = inDisc(R * 0.92);
+      const d = Math.hypot(x, y) / R;
+      g.fillStyle = `rgba(${30 + rand() * 20},${8 + rand() * 8},${18 + rand() * 14},${(0.22 * (1 - d * 0.5)).toFixed(3)})`;
+      circle(g, x, y, 0.5 + rand() * 1.3 * (1 - d * 0.4));
+      g.fill();
+    }
+    const core = g.createRadialGradient(0, 0, 0, 0, 0, R * 0.55);
+    core.addColorStop(0, 'rgba(20,4,10,0.75)');
+    core.addColorStop(1, 'rgba(20,4,10,0)');
+    g.fillStyle = core;
+    circle(g, 0, 0, R * 0.55);
+    g.fill();
+    // Blood-red cracks running out from the center.
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    for (let i = 0; i < 9; i++) {
+      let a = rand() * Math.PI * 2;
+      let x = Math.cos(a) * 0.4;
+      let y = Math.sin(a) * 0.4;
+      g.strokeStyle = `rgba(${130 + rand() * 50},20,25,0.55)`;
+      g.lineWidth = 0.05 + rand() * 0.04;
+      g.beginPath();
+      g.moveTo(x, y);
+      const steps = 4 + Math.floor(rand() * 4);
+      for (let s = 0; s < steps; s++) {
+        a += (rand() - 0.5) * 0.9;
+        x += Math.cos(a) * 0.55;
+        y += Math.sin(a) * 0.55;
+        if (Math.hypot(x, y) > R * 0.95) break;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    // Claw marks.
+    for (let i = 0; i < 6; i++) {
+      const [x, y] = inDisc(R * 0.85);
+      const a = rand() * Math.PI * 2;
+      g.save();
+      g.translate(x, y);
+      g.rotate(a);
+      g.strokeStyle = 'rgba(70,8,12,0.75)';
+      g.lineWidth = 0.06;
+      for (let k = -1; k <= 1; k++) {
+        g.beginPath();
+        g.moveTo(-0.35, k * 0.13);
+        g.quadraticCurveTo(0, k * 0.13 + 0.1, 0.35, k * 0.13 - 0.02);
+        g.stroke();
+      }
+      g.restore();
+    }
+    // Bones.
+    for (let i = 0; i < 12; i++) {
+      const [x, y] = inDisc(R * 0.9);
+      const a = rand() * Math.PI;
+      const len = 0.22 + rand() * 0.2;
+      g.save();
+      g.translate(x, y);
+      g.rotate(a);
+      g.strokeStyle = '#d9d0bc';
+      g.lineWidth = 0.07;
+      g.beginPath();
+      g.moveTo(-len, 0);
+      g.lineTo(len, 0);
+      g.stroke();
+      g.fillStyle = '#e4dccb';
+      for (const ex of [-len, len]) {
+        circle(g, ex, -0.04, 0.05);
+        g.fill();
+        circle(g, ex, 0.04, 0.05);
+        g.fill();
+      }
+      g.restore();
+    }
+    // Skulls.
+    for (let i = 0; i < 5; i++) {
+      const [x, y] = inDisc(R * 0.8);
+      const sc = 0.8 + rand() * 0.5;
+      g.save();
+      g.translate(x, y);
+      g.scale(sc, sc);
+      g.fillStyle = 'rgba(0,0,0,0.3)';
+      ellipse(g, 0.02, 0.16, 0.17, 0.05);
+      g.fill();
+      g.fillStyle = '#e8e0cf';
+      circle(g, 0, -0.02, 0.16);
+      g.fill();
+      g.fillRect(-0.09, 0.06, 0.18, 0.1);
+      g.fillStyle = '#2a1a1a';
+      circle(g, -0.06, -0.02, 0.045);
+      g.fill();
+      circle(g, 0.06, -0.02, 0.045);
+      g.fill();
+      g.fillRect(-0.06, 0.1, 0.025, 0.05);
+      g.fillRect(-0.012, 0.1, 0.025, 0.05);
+      g.fillRect(0.035, 0.1, 0.025, 0.05);
+      g.restore();
+    }
+    this.nestImages.set(lm.id, c);
+    return c;
+  }
+
+  private drawNest(lm: Landmark): void {
+    const size = (NEST_RADIUS + 1) * 2;
+    this.ctx.drawImage(this.nestImage(lm), lm.x + 0.5 - size / 2, lm.y + 0.5 - size / 2, size, size);
+  }
+
+  /** Red pulsing glow over nests at night (drawn after the darkness layer). */
+  private drawNestGlow(sc: Scene, now: number, dark: number): void {
+    const ctx = this.ctx;
+    for (const lm of sc.landmarks.values()) {
+      if (lm.kind !== 'nest' || !this.visible(lm.x, lm.y, NEST_RADIUS + 1)) continue;
+      const cx = lm.x + 0.5;
+      const cy = lm.y + 0.5;
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.003 + lm.x);
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, NEST_RADIUS + 0.5);
+      g.addColorStop(0, `rgba(255,30,20,${(dark * (0.3 + 0.2 * pulse)).toFixed(3)})`);
+      g.addColorStop(0.6, `rgba(200,10,10,${(dark * (0.14 + 0.1 * pulse)).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(150,0,0,0)');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = g;
+      circle(ctx, cx, cy, NEST_RADIUS + 0.5);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  /** Days 1..EARLY_DAYS: dashed red circle where monster territory starts around the own house. */
+  private drawSafeZone(home: BuildingState, now: number, alpha: number): void {
+    const R = safeRadius(home.level ?? 1);
+    const cx = home.x + 0.5;
+    const cy = home.y + 0.5;
+    if (!this.visible(cx, cy, R + 1)) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.setLineDash([0.7, 0.45]);
+    ctx.lineDashOffset = -now * 0.0006;
+    ctx.strokeStyle = 'rgba(255,70,60,0.85)';
+    ctx.lineWidth = 0.1;
+    circle(ctx, cx, cy, R);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(255,70,60,0.18)';
+    ctx.lineWidth = 0.6;
+    circle(ctx, cx, cy, R + 0.35);
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawFlag(x: number, y: number, now: number, seed: number): void {
@@ -624,17 +1023,18 @@ export class Renderer {
       L.push({ x: this.sx(p.x), y: this.sy(p.y), r: 2.5 * tp, warm: false });
     }
     for (const b of this.world.buildings.values()) {
-      const radius = BUILDINGS[b.type].light;
+      // Houses light their whole yard: fence radius + 1.
+      const radius = b.type === 'core' ? fenceRadius(b.level ?? 1) + 1 : BUILDINGS[b.type].light;
       if (!radius) continue;
       const cx = b.x + 0.5;
-      const cy = b.type === 'torch' ? b.y + 0.05 : b.type === 'tower' ? b.y - 0.9 : b.type === 'core' ? b.y + 0.3 : b.y + 0.55;
+      const cy = b.type === 'torch' ? b.y + 0.05 : b.type === 'tower' ? b.y - 0.9 : b.type === 'core' ? b.y + 0.5 : b.y + 0.55;
       if (!this.visible(cx, cy, radius)) continue;
       const seed = b.x * 1.7 + b.y * 3.1;
-      const f = 1 + 0.05 * Math.sin(now * 0.011 + seed) + 0.03 * Math.sin(now * 0.027 + seed * 1.7);
-      L.push({ x: this.sx(cx), y: this.sy(cy), r: radius * tp * f, warm: true });
+      const f = 1 + 0.04 * Math.sin(now * 0.011 + seed) + 0.02 * Math.sin(now * 0.027 + seed * 1.7);
+      L.push({ x: this.sx(cx), y: this.sy(cy), r: radius * tp * f, warm: b.type !== 'core' || (b.level ?? 1) < 4 });
     }
     for (const lm of sc.landmarks.values()) {
-      if (!lm.active || !this.visible(lm.x, lm.y, 4)) continue;
+      if (lm.kind !== 'boss_lair' || !lm.active || !this.visible(lm.x, lm.y, 4)) continue;
       L.push({ x: this.sx(lm.x + 0.5), y: this.sy(lm.y + 0.5), r: 3 * tp, warm: true });
     }
   }
@@ -642,90 +1042,36 @@ export class Renderer {
   // ---------------------------------------------------------------- overlays
 
   private buildingTop(b: BuildingState): number {
-    return b.y + Math.min(0, buildingSprite(b.type, b.level ?? 1).oy);
+    if (b.type === 'core') return this.houseRect(b).top;
+    return b.y + Math.min(0, buildingSprite(b.type).oy);
   }
 
   private drawInteraction(sc: Scene, now: number): void {
+    const h = sc.hover;
+    if (!h) return;
     const ctx = this.ctx;
-    const mode = sc.mode;
-    if (mode.kind === 'build') {
-      this.drawClaims(sc);
-      ctx.setLineDash([0.25, 0.2]);
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 0.04;
-      circle(ctx, sc.self.x, sc.self.y, BUILD_RANGE);
+    ctx.lineWidth = 0.05;
+    ctx.strokeStyle = h.inRange ? 'rgba(255,255,255,0.9)' : 'rgba(255,150,150,0.6)';
+    if (!h.inRange) ctx.setLineDash([0.15, 0.12]);
+    if (h.kind === 'node') {
+      rrect(ctx, h.node.x + 0.04, h.node.y + 0.04, 0.92, 0.92, 0.15);
       ctx.stroke();
-      ctx.setLineDash([]);
-      const g = sc.ghost;
-      if (g) {
-        const valid = g.reason === null;
-        ctx.globalAlpha = 0.55;
-        drawSprite(ctx, buildingSprite(g.type, 1), g.tx, g.ty);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = valid ? 'rgba(80,255,120,0.22)' : 'rgba(255,60,60,0.3)';
-        ctx.fillRect(g.tx, g.ty, 1, 1);
-        ctx.strokeStyle = valid ? 'rgba(120,255,150,0.95)' : 'rgba(255,90,90,0.95)';
-        ctx.lineWidth = 0.05;
-        ctx.strokeRect(g.tx + 0.025, g.ty + 0.025, 0.95, 0.95);
-        if (g.type === 'core') {
-          // preview of the claim this core would create
-          ctx.setLineDash([0.3, 0.2]);
-          ctx.strokeStyle = valid ? 'rgba(120,255,150,0.6)' : 'rgba(255,90,90,0.5)';
-          circle(ctx, g.tx + 0.5, g.ty + 0.5, claimRadius(1));
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-      }
-    } else if (mode.kind === 'demolish') {
-      const d = sc.demolish;
-      if (d) {
-        const top = this.buildingTop(d.b);
-        ctx.fillStyle = d.inRange ? 'rgba(255,40,40,0.4)' : 'rgba(255,40,40,0.15)';
-        ctx.fillRect(d.b.x, top, 1, d.b.y + 1 - top);
-        ctx.strokeStyle = d.inRange ? 'rgba(255,80,80,1)' : 'rgba(255,80,80,0.5)';
-        ctx.lineWidth = 0.05;
-        ctx.strokeRect(d.b.x + 0.025, top + 0.025, 0.95, d.b.y + 1 - top - 0.05);
-      }
-    } else if (sc.hover) {
-      const h = sc.hover;
-      ctx.lineWidth = 0.05;
-      ctx.strokeStyle = h.inRange ? 'rgba(255,255,255,0.9)' : 'rgba(255,150,150,0.6)';
-      if (!h.inRange) ctx.setLineDash([0.15, 0.12]);
-      if (h.kind === 'node') {
-        rrect(ctx, h.node.x + 0.04, h.node.y + 0.04, 0.92, 0.92, 0.15);
-        ctx.stroke();
-      } else if (h.kind === 'monster') {
-        circle(ctx, h.m.x, h.m.y, monsterRadius(h.m.state.kind) + 0.12);
-        ctx.stroke();
+    } else if (h.kind === 'monster') {
+      circle(ctx, h.m.x, h.m.y, monsterRadius(h.m.state.kind) + 0.12);
+      ctx.stroke();
+    } else {
+      const pulse = 0.6 + 0.4 * Math.sin(now * 0.008);
+      if (h.inRange) ctx.strokeStyle = `rgba(255,225,130,${pulse.toFixed(3)})`;
+      if (h.b.type === 'core') {
+        const r = this.houseRect(h.b);
+        rrect(ctx, r.left + 0.02, r.top + 0.02, r.w - 0.04, h.b.y + 1 - r.top - 0.04, 0.15);
       } else {
-        const pulse = 0.6 + 0.4 * Math.sin(now * 0.008);
-        if (h.inRange) ctx.strokeStyle = `rgba(255,225,130,${pulse.toFixed(3)})`;
         const top = this.buildingTop(h.b);
         rrect(ctx, h.b.x + 0.02, top + 0.02, 0.96, h.b.y + 1 - top - 0.04, 0.12);
-        ctx.stroke();
       }
-      ctx.setLineDash([]);
-    }
-  }
-
-  /** Land claims of cores near the view: own / town green, others red. */
-  private drawClaims(sc: Scene): void {
-    const ctx = this.ctx;
-    for (const c of this.world.claimCores()) {
-      const r = claimRadius(c.level);
-      const cx = c.x + 0.5;
-      const cy = c.y + 0.5;
-      if (!this.visible(cx, cy, r)) continue;
-      const mine = sharesClaim(c, sc.username, sc.townId);
-      ctx.fillStyle = mine ? 'rgba(90,220,110,0.09)' : 'rgba(255,70,60,0.12)';
-      circle(ctx, cx, cy, r);
-      ctx.fill();
-      ctx.strokeStyle = mine ? 'rgba(110,240,130,0.65)' : 'rgba(255,90,80,0.75)';
-      ctx.lineWidth = 0.06;
-      ctx.setLineDash([0.4, 0.2]);
       ctx.stroke();
-      ctx.setLineDash([]);
     }
+    ctx.setLineDash([]);
   }
 
   private bar(x: number, y: number, w: number, ratio: number, color?: string): void {
@@ -771,7 +1117,21 @@ export class Renderer {
     if (p.state.town) this.label(`«${p.state.town}»`, x, baseY - 14, '#9be08a', 10, 600);
   }
 
-  private drawLabels(sc: Scene): void {
+  /** Armor bar "🛡 hp/max" (+ owner line) above a house. */
+  private drawHouseArmor(sc: Scene, b: BuildingState, own: boolean): void {
+    const x = this.sx(b.x + 0.5);
+    const y = this.sy(this.houseRect(b).top) - 8;
+    const broken = b.hp <= 0;
+    const ratio = b.hp / Math.max(1, b.maxHp);
+    const w = 56;
+    this.bar(x - w / 2, y, w, ratio, broken ? '#e85040' : ratio > 0.35 ? '#6fa8dc' : '#e8a040');
+    const text = broken ? `🛡 0/${b.maxHp} · Hàng rào vỡ!` : `🛡 ${Math.ceil(b.hp)}/${b.maxHp}`;
+    this.label(text, x, y - 4, broken ? '#ff7a6a' : '#cfe4ff', 11, 700);
+    const owner = own ? `🏠 Nhà của bạn · Cấp ${b.level ?? 1}` : `🏠 ${sc.nameOf(b.owner)} · Cấp ${b.level ?? 1}`;
+    this.label(owner, x, y - 18, own ? '#ffe9a8' : sc.townId && b.town === sc.townId ? '#9be08a' : '#e8e0d0', 11, 600);
+  }
+
+  private drawLabels(sc: Scene, now: number): void {
     const ctx = this.ctx;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -791,15 +1151,28 @@ export class Renderer {
       this.bar(this.sx(m.x) - w / 2, this.sy(m.y - R) - 10, w, m.state.hp / m.state.maxHp, '#e85040');
     }
     for (const lm of sc.landmarks.values()) {
+      if (lm.kind === 'nest') {
+        if (!this.visible(lm.x, lm.y, NEST_RADIUS)) continue;
+        const pulse = 0.75 + 0.25 * Math.sin(now * 0.004 + lm.y);
+        this.label('☠ Ổ quái', this.sx(lm.x + 0.5), this.sy(lm.y + 0.5 - NEST_RADIUS + 0.4), `rgba(255,${Math.round(90 * pulse)},${Math.round(80 * pulse)},1)`, 14, 800);
+        continue;
+      }
       if (!this.visible(lm.x, lm.y, 3)) continue;
       this.label(lm.name, this.sx(lm.x + 0.5), this.sy(lm.y + 0.5 - 2.9), lm.active ? '#ffd27a' : '#b8b8b8', 13, 700);
+    }
+    for (const h of this.world.cores.values()) {
+      const own = h.owner === sc.username;
+      if (!this.visible(h.x + 0.5, h.y, 2)) continue;
+      if (!own && Math.hypot(h.x + 0.5 - sc.self.x, h.y + 0.5 - sc.self.y) > ARMOR_LABEL_RANGE) continue;
+      this.drawHouseArmor(sc, h, own);
     }
 
     for (const p of sc.players.values()) this.drawPlayerLabel(p);
     this.drawPlayerLabel(sc.self);
+    sc.treasures.drawScreen(ctx, this, sc.self, now);
 
     const h = sc.hover;
-    if (h && sc.mode.kind === 'none') {
+    if (h) {
       if (h.kind === 'node') {
         const top = h.node.kind === 'tree' ? h.node.y - 0.6 : h.node.y;
         this.label(NODES[h.node.kind].name, this.sx(h.node.x + 0.5), this.sy(top) - 12, h.inRange ? '#ffffff' : '#ffb0b0', 11);
@@ -807,60 +1180,76 @@ export class Renderer {
         const R = monsterRadius(h.m.state.kind);
         this.label(MONSTERS[h.m.state.kind].name, this.sx(h.m.x), this.sy(h.m.y - R) - 16, h.inRange ? '#ffdddd' : '#ffb0b0', 11);
       } else {
-        const d = BUILDINGS[h.b.type];
-        const text = h.inRange ? `${d.icon} ${d.name} — E để mở` : `${d.icon} ${d.name} — lại gần để mở`;
-        this.label(text, this.sx(h.b.x + 0.5), this.sy(this.buildingTop(h.b)) - 12, h.inRange ? '#ffe9a8' : '#ffb0b0', 11);
+        let name: string;
+        if (h.b.type === 'core') name = h.b.owner === sc.username ? '🏠 Nhà của bạn' : `📦 Kho nhà ${sc.nameOf(h.b.owner)}`;
+        else name = `${BUILDINGS[h.b.type].icon} ${BUILDINGS[h.b.type].name}`;
+        const text = h.inRange ? `${name} — E để mở` : `${name} — lại gần để mở`;
+        const y = h.b.type === 'core' ? this.sy(this.houseRect(h.b).top) - 40 : this.sy(this.buildingTop(h.b)) - 12;
+        this.label(text, this.sx(h.b.x + 0.5), y, h.inRange ? '#ffe9a8' : '#ffb0b0', 11);
       }
-    }
-    const g = sc.ghost;
-    if (sc.mode.kind === 'build' && g && g.reason) {
-      this.label(g.reason, this.sx(g.tx + 0.5), this.sy(g.ty + 1) + 16, '#ffb0a0', 12, 700);
     }
   }
 
-  /** Edge-of-screen arrows pointing at off-screen landmarks. */
+  /** Edge-of-screen arrows: the boss lair, and the own house whenever it is off-screen. */
   private drawCompass(sc: Scene): void {
+    for (const lm of sc.landmarks.values()) {
+      if (lm.kind !== 'boss_lair') continue;
+      this.edgeArrow(sc, lm.x + 0.5, lm.y + 0.5, lm.active ? '👹' : '💤', lm.active ? '#ff5a4a' : '#9a9a9a', '');
+    }
+    const home = sc.home;
+    if (home) this.edgeArrow(sc, home.x + 0.5, home.y + 0.5, '🏠', home.hp <= 0 ? '#ff7a5a' : '#7fe07a', 'Nhà · ');
+  }
+
+  private edgeArrow(sc: Scene, wx: number, wy: number, emoji: string, color: string, prefix: string): void {
     const ctx = this.ctx;
     const W = this.cssW;
     const H = this.cssH;
+    const lx = this.sx(wx);
+    const ly = this.sy(wy);
+    if (lx > 20 && lx < W - 20 && ly > 20 && ly < H - 20) return;
     const cx = W / 2;
     const cy = H / 2;
-    for (const lm of sc.landmarks.values()) {
-      const lx = this.sx(lm.x + 0.5);
-      const ly = this.sy(lm.y + 0.5);
-      if (lx > 20 && lx < W - 20 && ly > 20 && ly < H - 20) continue;
-      const dx = lx - cx;
-      const dy = ly - cy;
-      const a = Math.atan2(dy, dx);
-      // clamp onto an inset rectangle
-      const mx = W / 2 - 70;
-      const my = H / 2 - 80;
-      const k = Math.min(mx / Math.max(1e-6, Math.abs(dx)), my / Math.max(1e-6, Math.abs(dy)));
-      const px = cx + dx * k;
-      const py = cy + dy * k;
-      const dist = Math.round(Math.hypot(lm.x + 0.5 - sc.self.x, lm.y + 0.5 - sc.self.y));
-      const color = lm.active ? '#ff5a4a' : '#9a9a9a';
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      circle(ctx, 0, 0, 19);
-      ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.rotate(a);
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(30, 0);
-      ctx.lineTo(21, -7);
-      ctx.lineTo(21, 7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      drawEmoji(ctx, lm.active ? '👹' : '💤', px, py, 22);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      this.label(`${dist} m`, px, py + 34, color, 11, 700);
-    }
+    const dx = lx - cx;
+    const dy = ly - cy;
+    const a = Math.atan2(dy, dx);
+    // clamp onto an inset rectangle
+    const mx = W / 2 - 70;
+    const my = H / 2 - 80;
+    let k = Math.min(mx / Math.max(1e-6, Math.abs(dx)), my / Math.max(1e-6, Math.abs(dy)));
+    // Slide toward the center (same direction) while the badge would sit on a HUD block:
+    // stat bars + story card, clock + countdown, side menu, hotbar, minimap.
+    const avoid: [number, number, number, number][] = [
+      [0, 0, 300, 250],
+      [W - 300, 0, W, 170],
+      [W - 170, H / 2 - 150, W, H / 2 + 150],
+      [W / 2 - 220, H - 110, W / 2 + 220, H],
+      [W - 210, H - 230, W, H],
+    ];
+    const blocked = (x: number, y: number) => avoid.some(([x0, y0, x1, y1]) => x > x0 - 22 && x < x1 + 22 && y > y0 - 22 && y < y1 + 44);
+    for (let i = 0; i < 40 && blocked(cx + dx * k, cy + dy * k); i++) k *= 0.95;
+    const px = cx + dx * k;
+    const py = cy + dy * k;
+    const dist = Math.round(Math.hypot(wx - sc.self.x, wy - sc.self.y));
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    circle(ctx, 0, 0, 19);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.rotate(a);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(30, 0);
+    ctx.lineTo(21, -7);
+    ctx.lineTo(21, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    drawEmoji(ctx, emoji, px, py, 22);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    this.label(`${prefix}${dist} m`, px, py + 34, color, 11, 700);
   }
 }

@@ -34,7 +34,7 @@ const RETURN_STUCK_SEC = 3;
 function lairTileOk(world: World, tx: number, ty: number, minDist: number): boolean {
   if (tx < 8 || ty < 8 || tx >= world.w - 8 || ty >= world.h - 8) return false;
   const t = world.terrainAt(tx, ty);
-  if (t !== Terrain.Grass && t !== Terrain.Forest) return false;
+  if (t !== Terrain.Grass && t !== Terrain.Forest && t !== Terrain.Rocky) return false;
   if (Math.hypot(tx + 0.5 - world.spawn.x, ty + 0.5 - world.spawn.y) < minDist) return false;
   const m = LAIR_WATER_MARGIN;
   for (let dy = -m; dy <= m; dy++) {
@@ -181,7 +181,7 @@ export class BossSystem {
     this.deadUntil = game.world.simTime + BOSS_RESPAWN_SEC;
     const ranked = [...this.damage].sort((a, b) => b[1] - a[1]);
     this.damage.clear();
-    const names = ranked.map(([k]) => game.players.get(k)?.name ?? k);
+    const names = ranked.map(([k]) => game.players.get(k)?.display ?? k);
     game.bannerAll('boss', '⚔️ Hộ vệ cổ đại đã bị đánh bại!', names.length ? names.join(', ') : undefined);
     const topKey = ranked[0]?.[0];
     for (const [key, dealt] of ranked) {
@@ -193,6 +193,7 @@ export class BossSystem {
       const lostCoins = addItem(p.inv, 'coin', coins);
       const lostShards = addItem(p.inv, 'ancient_shard', shards);
       giveXp(game, p, def.xp);
+      game.story.onBossShare(p);
       const s = game.sessionOf(key);
       if (s) {
         game.toast(s, `Phần thưởng hạ boss: +${coins} 🪙 +${shards} 💎 +${def.xp} XP`);

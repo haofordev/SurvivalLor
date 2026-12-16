@@ -52,26 +52,34 @@ async function main(): Promise<void> {
   }
 
   const loaded = loadWorld(cfg.seed);
-  const migrating = loaded.source !== 'new' && loaded.version < WORLD_FILE_VERSION;
-  if (migrating && loaded.source === 'file') {
-    // Keep an untouched copy of the old-format save (not part of the rotating backups).
+  if (loaded.replacedVersion !== undefined) {
+    // Old save format: keep an untouched copy (outside the rotating backups) before the new world overwrites it.
     try {
       fs.mkdirSync(PATHS.backups, { recursive: true });
       const copy = path.join(PATHS.backups, `pre-v${WORLD_FILE_VERSION}-${fileStamp()}.json`);
       fs.copyFileSync(PATHS.world, copy);
-      log(`Old save format v${loaded.version} kept as ${copy}`);
+      log(`Old world (save format v${loaded.replacedVersion}) backed up as ${copy}`);
     } catch (err) {
-      warn(`Could not copy the old world.json before migrating: ${(err as Error).message}`);
+      warn(`Could not back up the old world.json: ${(err as Error).message}`);
     }
   }
-  const game = new Game({ world: loaded.world, players: loaded.players, extras: loaded.extras, cfg, accounts, saveConfig: () => saveGameConfig(cfg) });
+  const game = new Game({
+    world: loaded.world,
+    players: loaded.players,
+    extras: loaded.extras,
+    generated: loaded.generated,
+    cfg,
+    accounts,
+    saveConfig: () => saveGameConfig(cfg),
+  });
   log(
     `World ${loaded.source === 'new' ? 'generated' : 'loaded'}: ${loaded.world.w}x${loaded.world.h}, ` +
-      `${loaded.world.nodes.size} nodes, ${loaded.world.buildings.size} buildings, ${loaded.players.size} players, day ${loaded.world.day}` +
-      (migrating ? ` (migrated from save format v${loaded.version} to v${WORLD_FILE_VERSION})` : ''),
+      `${loaded.world.nodes.size} nodes, ${game.sites.list().length} home sites, ${game.nests.list().length} nests, ` +
+      `${loaded.world.buildings.size} buildings, ${loaded.players.size} players, day ${loaded.world.day}` +
+      (loaded.replacedVersion !== undefined ? ` (replaces an old v${loaded.replacedVersion} world; accounts kept)` : ''),
   );
-  if (loaded.source !== 'file' || migrating) {
-    await game.save(false, loaded.source === 'new' ? 'new world' : migrating ? `migrated to v${WORLD_FILE_VERSION}` : 'restored from backup');
+  if (loaded.source !== 'file') {
+    await game.save(false, loaded.replacedVersion !== undefined ? `new world (replaced v${loaded.replacedVersion})` : loaded.source === 'new' ? 'new world' : 'restored from backup');
   }
 
   const server = http.createServer(createRequestHandler({ accounts }));
@@ -92,7 +100,7 @@ async function main(): Promise<void> {
     ...lanAddresses().map((ip) => `  LAN:    http://${ip}:${PORT}`),
     `  Data:   ${DATA_DIR}`,
     `  Accounts: ${accounts.count} (no self-registration: the admin creates accounts in the ⚙ Admin panel)`,
-    clientBuilt ? '  Client: serving client/dist' : '  Client: NOT BUILT - run `npm run build`, or use the dev client at http://localhost:5173',
+    clientBuilt ? `  Client: serving ${CLIENT_DIST}` : '  Client: NOT BUILT - run `npm run build`, or use the dev client at http://localhost:5173',
     '  World is CLOSED until the admin logs in and opens it.',
   ]);
 

@@ -34,7 +34,7 @@ export class ChestPanel extends Panel {
   private slots: (Slot | null)[] | null = null;
   private readonly title = el('div', { class: 'chest-title' });
   private readonly chestGrid = el('div', { class: 'chest-grid' });
-  private readonly loading = el('div', { class: 'muted', text: 'Đang mở rương…' });
+  private readonly loading = el('div', { class: 'muted', text: 'Đang mở kho…' });
   private chestCells: Cell[] = [];
   private readonly invCells: Cell[] = [];
   private sig = '';
@@ -44,14 +44,14 @@ export class ChestPanel extends Panel {
     private readonly deps: ChestDeps,
     onClose: () => void,
   ) {
-    super('📦 Rương', 'panel-chest', onClose);
+    super('📦 Kho đồ', 'panel-chest', onClose);
     const invGrid = el('div', { class: 'inv-grid' });
     for (let i = 0; i < INV_SIZE; i++) {
       const c = makeCell(
         () => {
           if (this.chestId && this.deps.getInv()[i]) this.deps.put(this.chestId, i);
         },
-        () => itemTip(this.deps.getInv()[i], 'Bấm để cất vào rương'),
+        () => itemTip(this.deps.getInv()[i], 'Bấm để cất vào kho'),
       );
       invGrid.append(c.root);
       this.invCells.push(c);
@@ -61,7 +61,7 @@ export class ChestPanel extends Panel {
         el('div', { class: 'chest-side' }, [this.title, this.loading, this.chestGrid]),
         el('div', { class: 'chest-side' }, [el('div', { class: 'chest-title', text: '🎒 Túi đồ của bạn' }), invGrid]),
       ]),
-      el('div', { class: 'hint', text: 'Bấm ô trong túi để cất vào rương · Bấm ô trong rương để lấy ra' }),
+      el('div', { class: 'hint', text: 'Bấm ô trong túi để cất vào kho · Bấm ô trong kho để lấy ra' }),
     );
   }
 
@@ -69,11 +69,11 @@ export class ChestPanel extends Panel {
     return this.chestId;
   }
 
-  /** Opens the panel for a chest; contents arrive with the `container` message. */
-  openFor(id: string, owner: string): void {
+  /** Opens the panel for a chest or house storage; contents arrive with the `container` message. */
+  openFor(id: string, title: string): void {
     this.chestId = id;
     this.slots = null;
-    this.title.textContent = `📦 Rương của ${owner}`;
+    this.title.textContent = title;
     this.chestGrid.replaceChildren();
     this.chestCells = [];
     this.loading.classList.remove('hidden');
@@ -93,6 +93,8 @@ export class ChestPanel extends Panel {
         ),
       );
       this.chestGrid.replaceChildren(...this.chestCells.map((c) => c.root));
+      const cols = slots.length <= 12 ? 4 : slots.length <= 24 ? 6 : 8;
+      this.chestGrid.style.gridTemplateColumns = `repeat(${cols}, 56px)`;
     }
     this.loading.classList.add('hidden');
     this.refresh(true);

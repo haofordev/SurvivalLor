@@ -3,9 +3,9 @@
  * The server applies effects authoritatively; the client uses the same helpers for UI
  * (cooldowns, build costs, stat display), so both always agree.
  */
-import { MAX_HP, MAX_STAMINA } from './constants';
-import { gatherPower, weaponCooldown, weaponDamage } from './data';
-import type { Cost, ItemId, NodeKind, TalentId, TalentRanks } from './types';
+import { INNATE_BONUS, MAX_HP, MAX_STAMINA, REPAIR_ARMOR_PER_WOOD } from './constants';
+import { MONSTERS, gatherPower, weaponCooldown, weaponDamage } from './data';
+import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks } from './types';
 
 export const MAX_LEVEL = 30;
 
@@ -19,11 +19,13 @@ export const XP_REWARDS = {
   /** Per resource unit gathered from a node. */
   gatherPerUnit: 1,
   craft: 4,
-  /** Per building placed. */
+  /** Per building placed (v2 only: players no longer build). */
   build: 2,
+  /** House upgrade. */
   coreUpgrade: 50,
-  /** Alive at dawn after being online for at least half of the night. */
-  nightSurvived: 40,
+  /** Alive in the world at dawn: nightSurvived + nightSurvivedPerDay × the day whose night ended. */
+  nightSurvived: 20,
+  nightSurvivedPerDay: 10,
   /** Core owner / town members online at dawn when a core attacked during a Blood Moon survived. */
   bloodMoonSurvived: 120,
 } as const;
@@ -45,7 +47,7 @@ export const TALENT_BRANCHES: { id: TalentBranch; name: string; icon: string }[]
   { id: 'gather', name: 'Thu thập', icon: '🪓' },
   { id: 'combat', name: 'Chiến đấu', icon: '⚔️' },
   { id: 'survival', name: 'Sinh tồn', icon: '❤️' },
-  { id: 'build', name: 'Xây dựng', icon: '🏗️' },
+  { id: 'build', name: 'Nhà cửa', icon: '🏠' },
 ];
 
 export interface TalentDef {
@@ -71,9 +73,9 @@ export const TALENTS: Record<TalentId, TalentDef> = {
   iron_stomach: { id: 'iron_stomach', name: 'Bụng khỏe', icon: '🍗', branch: 'survival', maxRank: 2, minLevel: 1, desc: '-20% tốc độ đói' },
   endurance: { id: 'endurance', name: 'Bền bỉ', icon: '⚡', branch: 'survival', maxRank: 2, minLevel: 3, desc: '+25 thể lực tối đa, hồi thể lực +20%' },
   regeneration: { id: 'regeneration', name: 'Hồi phục', icon: '✨', branch: 'survival', maxRank: 2, minLevel: 5, desc: '+50% tốc độ hồi máu' },
-  carpenter: { id: 'carpenter', name: 'Thợ mộc', icon: '🔨', branch: 'build', maxRank: 3, minLevel: 1, desc: '-10% nguyên liệu xây' },
-  architect: { id: 'architect', name: 'Kiến trúc sư', icon: '📐', branch: 'build', maxRank: 2, minLevel: 3, desc: 'Công trình mới +25% máu' },
-  engineer: { id: 'engineer', name: 'Kỹ sư', icon: '🗼', branch: 'build', maxRank: 2, minLevel: 5, desc: 'Tháp canh +25% sát thương' },
+  carpenter: { id: 'carpenter', name: 'Thợ mộc', icon: '🔨', branch: 'build', maxRank: 3, minLevel: 1, desc: '-10% nguyên liệu nâng cấp và gia cố nhà' },
+  architect: { id: 'architect', name: 'Thợ sửa', icon: '🧰', branch: 'build', maxRank: 2, minLevel: 3, desc: 'Sửa nhà: mỗi gỗ hồi thêm 0.5 giáp' },
+  engineer: { id: 'engineer', name: 'Kỹ sư', icon: '🗼', branch: 'build', maxRank: 2, minLevel: 5, desc: 'Tháp của nhà +25% sát thương' },
 };
 
 /** Display order (grouped by branch, then by minLevel). */
@@ -95,29 +97,40 @@ export interface TalentEffects {
   staminaRegenMult: number;
   hungerMult: number;
   regenMult: number;
-  buildCostMult: number;
-  /** Applied to maxHp of buildings placed by this player. */
-  buildingHpMult: number;
-  /** Applied to towers owned by this player. */
-  towerDamageMult: number;
+  /** House upgrade and reinforce costs (carpenter). */
+  houseCostMult: number;
+  /** Armor restored per wood when repairing a house (architect). */
+  repairPerWood: number;
+  /** House turret damage (engineer). */
+  turretDamageMult: number;
 }
 
-export function talentEffects(t: TalentRanks): TalentEffects {
-  const r = (id: TalentId) => Math.max(0, Math.min(t[id] ?? 0, TALENTS[id].maxRank));
+/**
+ * Effects of learned ranks plus the innate talent (thiên phú bẩm sinh, +INNATE_BONUS ranks on top of
+ * maxRank). Multipliers are clamped so no combination breaks the game.
+ */
+export function talentEffects(t: TalentRanks, innate?: TalentId | null): TalentEffects {
+  const r = (id: TalentId) => Math.max(0, Math.min(t[id] ?? 0, TALENTS[id].maxRank)) + (innate === id ? INNATE_BONUS : 0);
   return {
     gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager') },
     damageMult: 1 + 0.15 * r('strength'),
-    cooldownMult: 1 - 0.08 * r('agility'),
-    damageTakenMult: 1 - 0.1 * r('toughness'),
+    cooldownMult: Math.max(0.55, 1 - 0.08 * r('agility')),
+    damageTakenMult: Math.max(0.4, 1 - 0.1 * r('toughness')),
     maxHp: MAX_HP + 15 * r('vitality'),
     maxStamina: MAX_STAMINA + 25 * r('endurance'),
     staminaRegenMult: 1 + 0.2 * r('endurance'),
-    hungerMult: 1 - 0.2 * r('iron_stomach'),
+    hungerMult: Math.max(0.3, 1 - 0.2 * r('iron_stomach')),
     regenMult: 1 + 0.5 * r('regeneration'),
-    buildCostMult: 1 - 0.1 * r('carpenter'),
-    buildingHpMult: 1 + 0.25 * r('architect'),
-    towerDamageMult: 1 + 0.25 * r('engineer'),
+    houseCostMult: Math.max(0.4, 1 - 0.1 * r('carpenter')),
+    repairPerWood: REPAIR_ARMOR_PER_WOOD + 0.5 * r('architect'),
+    turretDamageMult: 1 + 0.25 * r('engineer'),
   };
+}
+
+/** Text for an innate talent, e.g. "💪 Sức mạnh +5 (+75% sát thương)". */
+export function innateLabel(id: TalentId): string {
+  const d = TALENTS[id];
+  return `${d.icon} ${d.name} +${INNATE_BONUS}`;
 }
 
 export function hitCooldown(held: ItemId | null, eff: TalentEffects): number {
@@ -132,11 +145,32 @@ export function gatherPowerWith(held: ItemId | null, kind: NodeKind, eff: Talent
   return gatherPower(held, kind) + eff.gatherBonus[kind];
 }
 
-/** Build cost after the carpenter talent: each item rounded up, at least 1. Core upgrades are not reduced. */
-export function adjustedBuildCost(cost: Cost, eff: TalentEffects): Cost {
+/** House upgrade / reinforce cost after the carpenter talent: each item rounded up, at least 1. */
+export function adjustedHouseCost(cost: Cost, eff: TalentEffects): Cost {
   const out: Cost = {};
-  for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) out[item] = Math.max(1, Math.ceil(qty * eff.buildCostMult));
+  for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) out[item] = Math.max(1, Math.ceil(qty * eff.houseCostMult));
   return out;
+}
+
+/** Wood needed to restore `missing` armor (rounded up). */
+export function repairWoodFor(missing: number, eff: TalentEffects): number {
+  return Math.max(0, Math.ceil(missing / eff.repairPerWood - 1e-9));
+}
+
+// ---------------------------------------------------------------- Monster strength (v3)
+
+/**
+ * Multipliers for a non-boss monster, fixed when it spawns. Night spawns are much stronger,
+ * and every day is worse than the one before. `day` is the 1-based day counter.
+ */
+export function monsterScale(day: number, night: boolean): { hp: number; damage: number } {
+  const d = Math.max(0, day - 1);
+  return night ? { hp: 1 + 0.15 * d, damage: 1.4 + 0.2 * d } : { hp: 1 + 0.08 * d, damage: 1 + 0.1 * d };
+}
+
+/** Armor a house loses from one fence hit: the day number (day 1 = 1, day 2 = 2, …) × MonsterDef.buildingMult. */
+export function houseHitDamage(kind: MonsterKind, day: number): number {
+  return Math.max(1, Math.floor(day)) * (MONSTERS[kind].buildingMult ?? 1);
 }
 
 /** Whether one more rank of `id` can be learned at `level` with ranks `t`. */

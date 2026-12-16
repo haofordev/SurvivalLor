@@ -1,0 +1,613 @@
+/**
+ * House-mode (v3) smoke steps, called from smoke.ts with its server still running:
+ * houses on biome sites, innate talent, story goals, house upgrade / reinforce / repair / storage,
+ * build refused, town rule, talents, days 1–2 danger zone, fences vs zombies (armor = day per hit,
+ * broken banner), market, boss, a hidden treasure, persistence across a restart, Blood Moon, and an old
+ * v2 world.json being backed up and replaced by a fresh v3 world.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  CORE_LEVELS,
+  HOME_MIN_DISTANCE,
+  INTERACT_RANGE,
+  STORY,
+  TALENT_ORDER,
+  TREASURE_OPEN_SEC,
+  TREASURE_SEE_RANGE,
+  XP_REWARDS,
+  adjustedHouseCost,
+  countItem,
+  houseDist,
+  houseMaxArmor,
+  innateLabel,
+  insideFence,
+  reinforceCost,
+  repairWoodFor,
+  safeRadius,
+  talentEffects,
+  type BuildingState,
+  type Cost,
+  type ItemId,
+  type MarketListing,
+  type S2C,
+  type SelfState,
+} from '../../shared/index';
+import {
+  ADMIN_PASSWORD,
+  Client,
+  assert,
+  createAccount,
+  login,
+  planPath,
+  sleep,
+  startServer,
+  step,
+  stopServer,
+  waitForLog,
+  walkNear,
+  walkPath,
+  type Msg,
+} from './smoke-lib';
+
+export interface HouseModeContext {
+  dataDir: string;
+  admin: Client;
+  /** Every client opened (closed at the end by smoke.ts). */
+  clients: Client[];
+  /** Extra temp dirs to delete on success. */
+  extraDirs: string[];
+}
+
+const PASS = 'pass1234';
+const TOWN = 'Làng Gỗ';
+
+function lastOf<K extends S2C['t']>(c: Client, t: K): Msg<K> | undefined {
+  for (let i = c.msgs.length - 1; i >= 0; i--) if (c.msgs[i].t === t) return c.msgs[i] as Msg<K>;
+  return undefined;
+}
+
+const houseOf = (b: BuildingState) => ({ x: b.x, y: b.y, level: b.level ?? 1 });
+const eff = (me: SelfState) => talentEffects(me.talents, me.innate);
+
+export async function houseMode(ctx: HouseModeContext): Promise<void> {
+  const { dataDir, clients } = ctx;
+  let admin = ctx.admin;
+  const track = (c: Client) => {
+    clients.push(c);
+    return c;
+  };
+
+  let mayor!: Client;
+  let member!: Client;
+  let outsider!: Client;
+  const houses = new Map<string, BuildingState>();
+  let townId = '';
+  let openListing!: MarketListing;
+  let df = 0;
+
+  /** Admin gives `qty` of `item` to the player behind client `to` and waits until it shows up. */
+  async function give(to: Client, name: string, item: ItemId, qty: number): Promise<void> {
+    if (qty <= 0) return;
+    const mark = to.mark();
+    const before = countItem(to.me!.inv, item);
+    admin.send({ t: 'admin', cmd: 'give', name, item, qty });
+    await to.waitMe((me) => countItem(me.inv, item) >= before + qty, { since: mark });
+  }
+
+  /** Gives whatever is missing for `cost`. */
+  async function topUp(to: Client, name: string, cost: Cost): Promise<void> {
+    for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) await give(to, name, item, qty - countItem(to.me!.inv, item));
+  }
+
+  async function adminCmd(cmd: Record<string, unknown>, toast: RegExp): Promise<void> {
+    const mark = admin.mark();
+    admin.send({ t: 'admin', ...cmd } as never);
+    const t = await admin.waitFor('toast', (m) => toast.test(m.text) || m.level === 'error', { since: mark });
+    assert(t.level !== 'error', `admin ${String(cmd.cmd)}: ${t.text}`);
+  }
+
+  async function expectError(c: Client, send: () => void, re: RegExp): Promise<string> {
+    const mark = c.mark();
+    send();
+    const t = await c.waitFor('toast', (m) => m.level === 'error', { since: mark });
+    assert(re.test(t.text), `unexpected toast "${t.text}"`);
+    return t.text;
+  }
+
+  async function ensureAlive(c: Client): Promise<void> {
+    await c.waitFor('snap', undefined, { since: c.mark() });
+    if (!c.me!.dead) return;
+    const mark = c.mark();
+    c.send({ t: 'respawn' });
+    await c.waitFor('correct', undefined, { since: mark });
+    await c.waitMe((me) => !me.dead, { since: mark });
+  }
+
+  async function marketList(c: Client): Promise<MarketListing[]> {
+    const mark = c.mark();
+    c.send({ t: 'market' });
+    return (await c.waitFor('market', undefined, { since: mark })).listings;
+  }
+
+  /** The house of a client as it currently knows it. */
+  function houseFor(c: Client): BuildingState {
+    const id = c.me?.coreId;
+    const b = id ? c.world?.buildings.get(id) : undefined;
+    assert(b, `${c.label} has no house`);
+    return b;
+  }
+
+  // ---------------------------------------------------------------- Day reset
+
+  await step('v3: setTime day gives the dawn banner + night XP; setDay 1', async () => {
+    df = lastOf(admin, 'welcome')!.dayFraction;
+    const mark = admin.mark();
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'day' });
+    const banner = await admin.waitFor('banner', (b) => b.text.startsWith('☀️ NGÀY'), { since: mark, timeout: 10_000 });
+    const day = Number(banner.text.replace('☀️ NGÀY ', ''));
+    assert(banner.kind === 'victory' && day >= 2, `dawn banner ${banner.kind} "${banner.text}"`);
+    if (banner.sub) {
+      const xp = XP_REWARDS.nightSurvived + XP_REWARDS.nightSurvivedPerDay * (day - 1);
+      assert(banner.sub === `Bạn đã sống sót qua đêm ${day - 1} · +${xp} XP`, `dawn sub "${banner.sub}"`);
+    }
+    await adminCmd({ cmd: 'setDay', day: 1 }, /Đã đặt ngày 1/);
+    await admin.waitFor('snap', (s) => s.time.day === 1 && s.time.t < df, { since: mark });
+    return `"${banner.text}" / "${banner.sub ?? '(dead: no XP)'}"`;
+  });
+
+  // ---------------------------------------------------------------- Houses, innate
+
+  await step('3 new players: own house on a biome site, spawn inside the fence, banners, innate talent', async () => {
+    const made: Client[] = [];
+    const notes: string[] = [];
+    for (const name of ['mayor', 'member', 'outsider']) {
+      const c = track(await Client.open(await createAccount(admin, name, PASS), name));
+      const wel = await c.waitFor('welcome');
+      const me = wel.me;
+      assert(me.level === 1 && me.xp === 0 && me.goal === 0 && me.goalProgress === 0, `${name}: level/xp/goal wrong`);
+      assert(me.innate && TALENT_ORDER.includes(me.innate), `${name}: no innate talent`);
+      const h = wel.buildings.find((b) => b.id === me.coreId);
+      assert(h && h.type === 'core' && h.owner === name && h.level === 1, `${name}: no house`);
+      assert(h.hp === houseMaxArmor(1, 0) && h.maxHp === houseMaxArmor(1, 0) && h.reinforce === 0 && !!h.biome, `${name}: house ${JSON.stringify(h)}`);
+      assert(insideFence(houseOf(h), wel.x, wel.y), `${name}: spawned outside the fence`);
+      assert(wel.landmarks.some((l) => l.kind === 'boss_lair') && wel.landmarks.some((l) => l.kind === 'nest' && l.active), `${name}: landmarks`);
+      assert(wel.cycleSeconds > 0, 'cycleSeconds');
+      const e = talentEffects({}, me.innate);
+      assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina, `${name}: innate effect not applied to max hp / stamina`);
+      const b1 = await c.waitFor('banner', (b) => b.text === '🏠 NHÀ CỦA BẠN');
+      const b2 = await c.waitFor('banner', (b) => b.text === '🎲 Thiên phú bẩm sinh', { timeout: 8000 });
+      assert(b1.kind === 'info' && b2.kind === 'level' && c.msgs.indexOf(b1) < c.msgs.indexOf(b2), `${name}: banner order/kinds`);
+      assert(b2.sub?.startsWith(innateLabel(me.innate)), `${name}: innate sub "${b2.sub}"`);
+      houses.set(name, h);
+      notes.push(`${name} ${h.x},${h.y} ${h.biome} ${me.innate}`);
+      made.push(c);
+    }
+    [mayor, member, outsider] = made;
+    return notes.join('; ');
+  });
+
+  await step('all houses are ≥ HOME_MIN_DISTANCE apart, on distinct sites with biomes', async () => {
+    const cores = [...outsider.world!.buildings.values()].filter((b) => b.type === 'core');
+    assert(cores.length >= 5, `only ${cores.length} houses (admin, tester, mayor, member, outsider)`);
+    let min = Infinity;
+    for (let i = 0; i < cores.length; i++) {
+      assert(cores[i].biome, `house ${cores[i].id} has no biome`);
+      for (let j = i + 1; j < cores.length; j++) min = Math.min(min, Math.hypot(cores[i].x - cores[j].x, cores[i].y - cores[j].y));
+    }
+    assert(min >= HOME_MIN_DISTANCE, `two houses only ${min.toFixed(1)} apart`);
+    const biomes = new Set(cores.map((b) => b.biome));
+    assert(biomes.size >= 2, `all ${cores.length} houses share one biome`);
+    return `${cores.length} houses, min distance ${min.toFixed(1)}, biomes ${[...biomes].join('/')}`;
+  });
+
+  // ---------------------------------------------------------------- Story + house actions
+
+  await step('story: wood goal progress and reward, then the axe goal', async () => {
+    const xp0 = mayor.me!.xp;
+    await give(mayor, 'mayor', 'wood', 5);
+    await mayor.waitMe((me) => me.goal === 0 && me.goalProgress === 5);
+    const m1 = mayor.mark();
+    await give(mayor, 'mayor', 'wood', 10);
+    const t1 = await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[0].title}`), { since: m1 });
+    const me1 = await mayor.waitMe((me) => me.goal === 1, { since: m1 });
+    assert(me1.xp === xp0 + STORY[0].reward.xp, `xp ${xp0} -> ${me1.xp}`);
+    await give(mayor, 'mayor', 'stone', 4);
+    const m2 = mayor.mark();
+    mayor.send({ t: 'craft', recipe: 'stone_axe' });
+    const t2 = await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[1].title}`), { since: m2 });
+    const me2 = await mayor.waitMe((me) => me.goal === 2, { since: m2 });
+    assert(me2.xp === me1.xp + XP_REWARDS.craft + STORY[1].reward.xp, `xp ${me1.xp} -> ${me2.xp}`);
+    return `"${t1.text}" / "${t2.text}"`;
+  });
+
+  await step('build and demolish are refused in house mode', async () => {
+    const h = houseFor(mayor);
+    const a = await expectError(mayor, () => mayor.send({ t: 'build', type: 'wall_wood', x: h.x + 2, y: h.y }), /Không cần xây nữa/);
+    await expectError(mayor, () => mayor.send({ t: 'demolish', id: h.id }), /.+/);
+    return a;
+  });
+
+  await step('house upgrade: exact cost, armor refilled, chat, XP, story house2 + coins', async () => {
+    const h = houseFor(mayor);
+    const err = await expectError(mayor, () => mayor.send({ t: 'coreUpgrade' }), /Thiếu nguyên liệu: cần/);
+    const cost = adjustedHouseCost(CORE_LEVELS[1].upgradeCost, eff(mayor.me!));
+    await topUp(mayor, 'mayor', cost);
+    await sleep(150);
+    const inv0 = mayor.me!.inv;
+    const coins0 = countItem(inv0, 'coin');
+    const mark = mayor.mark();
+    mayor.send({ t: 'coreUpgrade' });
+    const bm = await mayor.waitFor('building', (m) => m.b.id === h.id && m.b.level === 2, { since: mark });
+    assert(bm.b.maxHp === houseMaxArmor(2, 0) && bm.b.hp === bm.b.maxHp, `armor ${bm.b.hp}/${bm.b.maxHp}`);
+    const chat = await mayor.waitFor('chat', (c) => !!c.system && c.text === `mayor đã nâng nhà lên cấp 2: ${CORE_LEVELS[1].name}`, { since: mark });
+    await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[2].title}`), { since: mark });
+    const me = await mayor.waitMe((me) => me.coreLevel === 2 && me.goal === 3, { since: mark });
+    for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) {
+      assert(countItem(me.inv, item) === countItem(inv0, item) - qty, `${item}: paid ${countItem(inv0, item) - countItem(me.inv, item)}, cost ${qty}`);
+    }
+    assert(countItem(me.inv, 'coin') === coins0 + (STORY[2].reward.coin ?? 0), 'story coins missing');
+    await mayor.waitFor('banner', (b) => b.kind === 'level' && b.text === 'Lên cấp 2!', { since: mark, timeout: 8000 });
+    return `"${err}" -> L2; "${chat.text}"`;
+  });
+
+  await step('reinforce: stone cost, +3 max and current armor', async () => {
+    const h = houseFor(mayor);
+    const cost = adjustedHouseCost(reinforceCost(0), eff(mayor.me!));
+    await topUp(mayor, 'mayor', cost);
+    await sleep(150);
+    const stone0 = countItem(mayor.me!.inv, 'stone');
+    const mark = mayor.mark();
+    mayor.send({ t: 'coreReinforce' });
+    const bm = await mayor.waitFor('building', (m) => m.b.id === h.id && m.b.reinforce === 1, { since: mark });
+    assert(bm.b.maxHp === houseMaxArmor(2, 1) && bm.b.hp === bm.b.maxHp, `armor ${bm.b.hp}/${bm.b.maxHp}`);
+    const me = await mayor.waitMe(() => true, { since: mayor.msgs.indexOf(bm) + 1 });
+    assert(countItem(me.inv, 'stone') === stone0 - (cost.stone ?? 0), 'stone cost wrong');
+    return `armor ${bm.b.maxHp}`;
+  });
+
+  await step('house storage: owner opens / puts / takes; outsider denied', async () => {
+    const h = houseFor(mayor);
+    await give(mayor, 'mayor', 'stone', 5);
+    await give(mayor, 'mayor', 'wood', 5);
+    const m0 = mayor.mark();
+    mayor.send({ t: 'chestOpen', id: h.id });
+    const c0 = await mayor.waitFor('container', (c) => c.id === h.id, { since: m0 });
+    assert(c0.slots.length === CORE_LEVELS[1].storage, `storage ${c0.slots.length} slots`);
+    const slot = mayor.me!.inv.findIndex((s) => s?.item === 'stone');
+    assert(slot >= 0, 'mayor has no stone');
+    const qty = mayor.me!.inv[slot]!.qty;
+    const m1 = mayor.mark();
+    mayor.send({ t: 'chestPut', id: h.id, invSlot: slot });
+    const c1 = await mayor.waitFor('container', (c) => c.id === h.id && c.slots.some((s) => s?.item === 'stone' && s.qty === qty), { since: m1 });
+    const at = c1.slots.findIndex((s) => s?.item === 'stone');
+    const m2 = mayor.mark();
+    mayor.send({ t: 'chestTake', id: h.id, chestSlot: at });
+    await mayor.waitMe((me) => countItem(me.inv, 'stone') === qty, { since: m2 });
+    // Leave the wood in storage for the persistence check.
+    const woodSlot = mayor.me!.inv.findIndex((s) => s?.item === 'wood');
+    assert(woodSlot >= 0, 'mayor has no wood');
+    const m3 = mayor.mark();
+    mayor.send({ t: 'chestPut', id: h.id, invSlot: woodSlot });
+    await mayor.waitFor('container', (c) => c.id === h.id && c.slots.some((s) => s?.item === 'wood'), { since: m3 });
+    mayor.send({ t: 'chestClose' });
+    const denied = await expectError(outsider, () => outsider.send({ t: 'chestOpen', id: h.id }), /quyền/);
+    return `${c0.slots.length} slots; ${qty} stone in and out; outsider: "${denied}"`;
+  });
+
+  await step('town needs a level-2 house; town member may use the storage (range-checked)', async () => {
+    const err = await expectError(outsider, () => outsider.send({ t: 'townCreate', name: 'Ngoài Rìa' }), /Cần nhà cấp 2/);
+    const mark = mayor.mark();
+    mayor.send({ t: 'townCreate', name: TOWN });
+    const tm = await mayor.waitFor('town', (m) => m.town?.name === TOWN, { since: mark });
+    townId = tm.town!.id;
+    const mm = member.mark();
+    mayor.send({ t: 'townInvite', name: 'member' });
+    const inv = await member.waitFor('townInvite', (i) => i.name === TOWN, { since: mm });
+    member.send({ t: 'townAccept', id: inv.id });
+    await member.waitMe((me) => me.townId === townId && me.coreLevel === 2, { since: mm });
+    const far = await expectError(member, () => member.send({ t: 'chestOpen', id: houseFor(mayor).id }), /gần nhà/);
+    return `"${err}"; ${TOWN} ${townId}; member far away: "${far}"`;
+  });
+
+  await step('talents: vitality raises max hp on top of the innate talent; talentReset keeps the innate', async () => {
+    const me0 = mayor.me!;
+    assert(me0.talentPoints >= 1, `no talent point (level ${me0.level})`);
+    const mark = mayor.mark();
+    mayor.send({ t: 'talent', id: 'vitality' });
+    const me1 = await mayor.waitMe((me) => (me.talents.vitality ?? 0) === 1, { since: mark });
+    assert(me1.maxHp === talentEffects({ vitality: 1 }, me0.innate).maxHp, `maxHp ${me1.maxHp}`);
+    const m2 = mayor.mark();
+    mayor.send({ t: 'talentReset' });
+    const me2 = await mayor.waitMe((me) => Object.keys(me.talents).length === 0, { since: m2 });
+    assert(me2.innate === me0.innate && me2.maxHp === talentEffects({}, me0.innate).maxHp, 'innate changed by talentReset');
+    return `innate ${me0.innate}, maxHp ${me1.maxHp} -> ${me2.maxHp}`;
+  });
+
+  // ---------------------------------------------------------------- Days 1–2
+
+  await step('day 1: leaving home shows "⚠ VÙNG Ổ QUÁI" and sends a hunter; back home', async () => {
+    const h = houseFor(member);
+    const limit = safeRadius(h.level ?? 1) + 1;
+    const path = planPath(member.world!, member.pos.x, member.pos.y, (tx, ty) => houseDist(houseOf(h), tx + 0.5, ty + 0.5) > limit);
+    assert(path, 'no path out of the safe zone');
+    const mark = member.mark();
+    await walkPath(member, path);
+    const banner = await member.waitFor('banner', (b) => b.text === '⚠ VÙNG Ổ QUÁI', { since: mark, timeout: 8000 });
+    assert(banner.kind === 'blood', 'danger banner kind');
+    const snap = await member.waitFor('snap', (s) => s.monsters.some((m) => Math.hypot(m.x - member.pos.x, m.y - member.pos.y) <= 16), {
+      since: mark,
+      timeout: 8000,
+    });
+    await walkNear(member, h.x + 0.5, h.y + 0.5, 2.5);
+    await ensureAlive(member);
+    const near = snap.monsters.filter((m) => Math.hypot(m.x - member.pos.x, m.y - member.pos.y) <= 16).map((m) => m.kind);
+    return `"${banner.sub}"; hunters ${near.join(', ')}`;
+  });
+
+  // ---------------------------------------------------------------- Fence vs zombies
+
+  await step('night 2: dusk banner; zombies hit the fence for 2 armor each; broken banner at 0', async () => {
+    await adminCmd({ cmd: 'setDay', day: 2 }, /Đã đặt ngày 2/);
+    const h = houseFor(outsider);
+    const mark = outsider.mark();
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'night' });
+    const dusk = await outsider.waitFor('banner', (b) => b.text === '🌙 Đêm thứ 2', { since: mark, timeout: 8000 });
+    assert(dusk.sub?.includes('−2 giáp'), `dusk sub "${dusk.sub}"`);
+    const broken = await outsider.waitFor('banner', (b) => b.text === '🚨 Hàng rào đã bị phá!', { since: mark, timeout: 60_000 });
+    const hps = outsider.msgs
+      .slice(mark)
+      .filter((m): m is Msg<'building'> => m.t === 'building' && m.b.id === h.id)
+      .map((m) => m.b.hp);
+    let prev = houseMaxArmor(1, 0);
+    for (const hp of hps) {
+      assert(prev - hp === Math.min(2, prev), `armor went ${prev} -> ${hp} (expected -2 per hit, clamped at 0)`);
+      prev = hp;
+    }
+    assert(prev === 0 && broken.kind === 'blood', `final armor ${prev}`);
+    assert(outsider.msgs.slice(mark).some((m) => m.t === 'fx' && m.kind === 'dmg' && m.amount === 2), 'no fx dmg 2 at the fence');
+    return `armor ${[houseMaxArmor(1, 0), ...hps].join(' -> ')}; "${broken.sub}"`;
+  });
+
+  await step('dawn of day 3: "🌲 Rừng đã mở"; repair with wood restores the fence', async () => {
+    const mark = outsider.mark();
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'day' });
+    const open = await outsider.waitFor('banner', (b) => b.text === '🌲 Rừng đã mở', { since: mark, timeout: 12_000 });
+    await ensureAlive(outsider);
+    const h = houseFor(outsider);
+    assert(insideFence(houseOf(h), outsider.pos.x, outsider.pos.y), 'outsider is not at home');
+    // Let the zombies burn in the sun before repairing.
+    await outsider.waitFor('snap', (s) => !s.monsters.some((m) => m.kind === 'zombie' && Math.hypot(m.x - h.x, m.y - h.y) < 12), { since: mark, timeout: 15_000 });
+    const noWood = await expectError(outsider, () => outsider.send({ t: 'coreRepair' }), /Cần gỗ để sửa nhà/);
+    await give(outsider, 'outsider', 'wood', 10);
+    const e = eff(outsider.me!);
+    const missing = houseFor(outsider).maxHp - houseFor(outsider).hp;
+    const restored = Math.min(missing, Math.floor(10 * e.repairPerWood));
+    const m1 = outsider.mark();
+    outsider.send({ t: 'coreRepair' });
+    const bm = await outsider.waitFor('building', (m) => m.b.id === h.id && m.b.hp > 0, { since: m1 });
+    const t = await outsider.waitFor('toast', (x) => x.text.startsWith('Đã sửa nhà'), { since: m1 });
+    assert(bm.b.hp === houseFor(outsider).maxHp - missing + restored, `armor ${bm.b.hp}`);
+    await outsider.waitMe((me) => countItem(me.inv, 'wood') === 10 - repairWoodFor(restored, e), { since: m1 });
+    const full = await expectError(outsider, () => outsider.send({ t: 'coreRepair' }), /Nhà đang đầy giáp/);
+    return `"${open.text}"; "${noWood}" -> "${t.text}" -> "${full}"`;
+  });
+
+  // ---------------------------------------------------------------- Market, boss
+
+  await step('market: post -> buy -> claim', async () => {
+    await ensureAlive(mayor);
+    await give(mayor, 'mayor', 'wood', 10);
+    const w0 = countItem(mayor.me!.inv, 'wood');
+    const om = outsider.mark();
+    const mm = mayor.mark();
+    mayor.send({ t: 'marketPost', give: { item: 'wood', qty: 5 }, want: { item: 'stone', qty: 3 } });
+    await mayor.waitMe((me) => countItem(me.inv, 'wood') === w0 - 5, { since: mm });
+    await outsider.waitFor('marketDirty', undefined, { since: om });
+    await give(outsider, 'outsider', 'stone', 10);
+    const listing = (await marketList(outsider)).find((l) => l.seller === 'mayor' && l.give.item === 'wood' && l.status === 'open');
+    assert(listing, 'outsider does not see the listing');
+    const ow = countItem(outsider.me!.inv, 'wood');
+    const m1 = mayor.mark();
+    const o1 = outsider.mark();
+    outsider.send({ t: 'marketBuy', id: listing.id });
+    await outsider.waitMe((me) => countItem(me.inv, 'wood') === ow + 5, { since: o1 });
+    await mayor.waitFor('toast', (t) => /đã mua đơn/.test(t.text), { since: m1 });
+    const ms = countItem(mayor.me!.inv, 'stone');
+    const m2 = mayor.mark();
+    mayor.send({ t: 'marketClaim', id: listing.id });
+    await mayor.waitMe((me) => countItem(me.inv, 'stone') === ms + 3, { since: m2 });
+    const m3 = mayor.mark();
+    mayor.send({ t: 'marketPost', give: { item: 'wood', qty: 1 }, want: { item: 'stone', qty: 1 } });
+    await mayor.waitFor('marketDirty', undefined, { since: m3 });
+    const open = (await marketList(mayor)).find((x) => x.seller === 'mayor' && x.status === 'open' && x.give.qty === 1);
+    assert(open, 'persistent listing missing');
+    openListing = open;
+    return `sold ${listing.id}; left ${open.id} open`;
+  });
+
+  await step('admin spawnBoss: landmark active + boss banner', async () => {
+    const mark = mayor.mark();
+    admin.send({ t: 'admin', cmd: 'spawnBoss' });
+    const lm = await mayor.waitFor('landmark', (l) => l.lm.kind === 'boss_lair' && l.lm.active, { since: mark });
+    const banner = await mayor.waitFor('banner', (b) => b.kind === 'boss', { since: mark, timeout: 8000 });
+    return `${lm.lm.name} at ${lm.lm.x},${lm.lm.y}; "${banner.text}"`;
+  });
+
+  // ---------------------------------------------------------------- Treasure
+
+  await step('hidden treasure: only in snap within range; opening gives loot; then gone', async () => {
+    await adminCmd({ cmd: 'save' }, /Đã lưu/);
+    const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'world.json'), 'utf8')) as Record<string, unknown>;
+    const chests = findTreasures(saved.treasures);
+    assert(chests.length, 'world.json has no treasures');
+    const c = outsider;
+    await ensureAlive(c);
+    // The nearest chest the outsider can walk to.
+    let best: { id: string; x: number; y: number; tier: string; path: { x: number; y: number }[] } | null = null;
+    for (const t of chests.sort((a, b) => Math.hypot(a.x - c.pos.x, a.y - c.pos.y) - Math.hypot(b.x - c.pos.x, b.y - c.pos.y)).slice(0, 6)) {
+      const p = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => Math.hypot(tx - t.x, ty - t.y) <= INTERACT_RANGE - 0.6);
+      if (p && (!best || p.length < best.path.length)) best = { ...t, path: p };
+    }
+    assert(best, 'no reachable treasure');
+    const target = best;
+    const far = Math.hypot(target.x + 0.5 - c.pos.x, target.y + 0.5 - c.pos.y) > TREASURE_SEE_RANGE + 0.5;
+    if (far) {
+      const s = await c.waitFor('snap', undefined, { since: c.mark() });
+      assert(!(s.treasures ?? []).some((t) => t.id === target.id), 'treasure visible from far away');
+    }
+    await walkPath(c, target.path);
+    const seen = await c.waitFor('snap', (s) => (s.treasures ?? []).some((t) => t.id === target.id), { since: c.mark() });
+    const inv0 = c.me!.inv.map((s) => (s ? { ...s } : null));
+    let opened = false;
+    for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+      const mark = c.mark();
+      c.send({ t: 'treasureOpen', id: target.id });
+      const start = await c.waitFor('opening', (o) => o.id === target.id, { since: mark });
+      assert(Math.abs(start.dur - TREASURE_OPEN_SEC) < 1e-6, `opening dur ${start.dur}`);
+      const end = await c.waitFor('opening', (o) => o.id === target.id && o.dur === 0, { since: mark, timeout: 8000 });
+      opened = !c.msgs.slice(mark, c.msgs.indexOf(end)).some((m) => m.t === 'toast' && m.level === 'error');
+      if (!opened) await ensureAlive(c);
+    }
+    assert(opened, 'opening was cancelled 3 times');
+    const me = await c.waitMe((me) => me.inv.some((s, i) => (s?.qty ?? 0) !== (inv0[i]?.qty ?? 0) || s?.item !== inv0[i]?.item));
+    await sleep(300);
+    const after = await c.waitFor('snap', undefined, { since: c.mark() });
+    assert(!(after.treasures ?? []).some((t) => t.id === target.id), 'treasure still visible after opening');
+    const gained = me.inv.filter(Boolean).length;
+    return `${target.tier} ${target.id} at ${target.x},${target.y} (seen ${seen.treasures!.length}); inventory stacks now ${gained}`;
+  });
+
+  // ---------------------------------------------------------------- Persistence
+
+  const before = { level: 0, xp: 0, goal: 0, innate: mayor.me!.innate };
+  let mayorHouse!: BuildingState;
+  let nests = 0;
+  await step('close + restart: level, goal, innate, house, storage, town, listing, nests persisted', async () => {
+    before.level = mayor.me!.level;
+    before.xp = mayor.me!.xp;
+    before.goal = mayor.me!.goal;
+    mayorHouse = houseFor(mayor);
+    nests = lastOf(mayor, 'welcome')!.landmarks.filter((l) => l.kind === 'nest').length;
+    const ma = admin.mark();
+    admin.send({ t: 'admin', cmd: 'close' });
+    await admin.waitFor('status', (s) => !s.open, { since: ma });
+    await waitForLog(/World saved \(close/);
+    for (const c of clients) c.close();
+    await stopServer();
+    const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'world.json'), 'utf8')) as { version: number };
+    assert(saved.version === 3, `world.json version ${saved.version}`);
+    await startServer(dataDir);
+
+    admin = track(await Client.open(await login('admin', ADMIN_PASSWORD), 'admin'));
+    await admin.waitFor('status');
+    const m0 = admin.mark();
+    admin.send({ t: 'admin', cmd: 'open' });
+    await admin.waitFor('welcome', undefined, { since: m0 });
+
+    mayor = track(await Client.open(await login('mayor', PASS), 'mayor'));
+    const wel = await mayor.waitFor('welcome');
+    assert(wel.me.level === before.level && wel.me.xp === before.xp && wel.me.goal === before.goal, 'level / xp / goal lost');
+    assert(wel.me.innate === before.innate, 'innate talent lost');
+    const h = wel.buildings.find((b) => b.id === mayorHouse.id);
+    assert(
+      h && h.x === mayorHouse.x && h.y === mayorHouse.y && h.level === 2 && h.reinforce === 1 && h.biome === mayorHouse.biome && h.town === townId,
+      `house ${JSON.stringify(h)}`,
+    );
+    assert(wel.me.coreId === h.id && wel.town?.name === TOWN, 'self house / town wrong');
+    assert(!mayor.msgs.some((m) => m.t === 'banner' && m.text === '🏠 NHÀ CỦA BẠN'), 'got a new-house banner after the restart');
+    assert(wel.landmarks.filter((l) => l.kind === 'nest').length === nests, 'nests changed');
+    const m1 = mayor.mark();
+    mayor.send({ t: 'chestOpen', id: h.id });
+    const cont = await mayor.waitFor('container', (x) => x.id === h.id, { since: m1 });
+    assert(cont.slots.some((s) => s?.item === 'wood'), 'storage contents lost');
+    mayor.send({ t: 'chestClose' });
+    const l = (await marketList(mayor)).find((x) => x.id === openListing.id);
+    assert(l && l.status === 'open', 'open listing lost');
+    member = track(await Client.open(await login('member', PASS), 'member'));
+    const mw = await member.waitFor('welcome');
+    assert(mw.me.townId === townId, 'member town lost');
+    return `level ${wel.me.level}, goal ${wel.me.goal}, innate ${wel.me.innate}, house L${h.level}+${h.reinforce} ${h.biome}, ${nests} nests`;
+  });
+
+  // ---------------------------------------------------------------- Blood Moon
+
+  await step('admin bloodMoon: banner, raiders around the house, reward at dawn', async () => {
+    await ensureAlive(mayor);
+    const h = houseFor(mayor);
+    const mark = mayor.mark();
+    admin.send({ t: 'admin', cmd: 'bloodMoon' });
+    const banner = await mayor.waitFor('banner', (b) => b.kind === 'blood', { since: mark, timeout: 8000 });
+    await mayor.waitFor('snap', (s) => s.time.bloodMoon, { since: mark });
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'night' });
+    const wave = await waitForLog(/Blood Moon wave 1/, 5000);
+    const snap = await mayor.waitFor(
+      'snap',
+      (s) => s.monsters.filter((m) => m.kind === 'zombie' && Math.hypot(m.x - h.x, m.y - h.y) <= 30).length >= 3,
+      { since: mark, timeout: 8000 },
+    );
+    const near = snap.monsters.filter((m) => Math.hypot(m.x - h.x, m.y - h.y) <= 30).length;
+    const coins0 = countItem(mayor.me!.inv, 'coin');
+    const goal0 = mayor.me!.goal;
+    const m2 = mayor.mark();
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'day' });
+    const v = await mayor.waitFor('banner', (b) => b.kind === 'victory' && b.text.startsWith('Đã sống sót qua Đêm trăng máu'), { since: m2, timeout: 15_000 });
+    const me = await mayor.waitMe((me) => countItem(me.inv, 'coin') > coins0, { since: m2 });
+    let storyCoins = 0;
+    for (let g = goal0; g < me.goal; g++) storyCoins += STORY[g].reward.coin ?? 0;
+    const got = countItem(me.inv, 'coin') - coins0 - storyCoins;
+    assert(got === 10 * 2 || got === 5 * 2, `blood moon coins +${got}`);
+    await member.waitFor('banner', (b) => b.text.startsWith('Đã sống sót qua Đêm trăng máu'), { since: 0, timeout: 10_000 });
+    return `"${banner.text}"; ${wave.replace(/^\[[^\]]*\]\s*/, '')}; ${near} raiders; "${v.sub}"`;
+  });
+
+  // ---------------------------------------------------------------- Old world file
+
+  await step('an old v2 world.json is backed up and replaced by a fresh v3 world (accounts kept)', async () => {
+    const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-smoke-v2-'));
+    ctx.extraDirs.push(oldDir);
+    for (const f of ['accounts.json', 'config.json']) fs.copyFileSync(path.join(dataDir, f), path.join(oldDir, f));
+    const v3 = JSON.parse(fs.readFileSync(path.join(dataDir, 'world.json'), 'utf8')) as Record<string, unknown>;
+    const old = { ...v3, version: 2, w: 128, h: 128, terrain: '0'.repeat(128 * 128), nodes: [], buildings: [], regrow: [] };
+    const oldText = JSON.stringify(old);
+    fs.writeFileSync(path.join(oldDir, 'world.json'), oldText);
+
+    for (const c of clients) c.close();
+    await stopServer();
+    await startServer(oldDir);
+    await waitForLog(/old save format v2/);
+    await waitForLog(/World saved \(new world \(replaced v2\)/);
+    const backups = fs.readdirSync(path.join(oldDir, 'backups')).filter((f) => f.startsWith('pre-v3-'));
+    assert(backups.length === 1, 'no pre-v3 backup of the old world');
+    assert(fs.readFileSync(path.join(oldDir, 'backups', backups[0]), 'utf8') === oldText, 'backup differs from the old file');
+    const fresh = JSON.parse(fs.readFileSync(path.join(oldDir, 'world.json'), 'utf8')) as { version: number; w: number; players: object };
+    assert(fresh.version === 3 && fresh.w === 192 && Object.keys(fresh.players).length === 0, 'new world.json is not a fresh v3 world');
+
+    admin = track(await Client.open(await login('admin', ADMIN_PASSWORD), 'admin'));
+    const m0 = admin.mark();
+    admin.send({ t: 'admin', cmd: 'open' });
+    await admin.waitFor('welcome', undefined, { since: m0 });
+    const m = track(await Client.open(await login('mayor', PASS), 'mayor'));
+    const wel = await m.waitFor('welcome');
+    assert(wel.me.level === 1 && wel.me.xp === 0 && wel.me.goal === 0 && wel.town === null, 'player data survived the reset');
+    assert(wel.me.coreId && wel.buildings.some((b) => b.id === wel.me.coreId), 'no new house in the fresh world');
+    return `${backups[0]}; fresh ${fresh.w}x${fresh.w}; mayor starts over with a new house`;
+  });
+}
+
+/** Treasure entries in the saved `treasures` part, whatever its exact shape. */
+function findTreasures(raw: unknown, depth = 0): { id: string; x: number; y: number; tier: string }[] {
+  if (!raw || typeof raw !== 'object' || depth > 3) return [];
+  if (Array.isArray(raw)) {
+    const out: { id: string; x: number; y: number; tier: string }[] = [];
+    for (const e of raw) {
+      const t = e as { id?: unknown; x?: unknown; y?: unknown; tier?: unknown };
+      if (t && typeof t.id === 'string' && /^t\d+$/.test(t.id) && typeof t.x === 'number' && typeof t.y === 'number' && typeof t.tier === 'string') {
+        out.push({ id: t.id, x: t.x, y: t.y, tier: t.tier });
+      } else out.push(...findTreasures(e, depth + 1));
+    }
+    return out;
+  }
+  return Object.values(raw as Record<string, unknown>).flatMap((v) => findTreasures(v, depth + 1));
+}

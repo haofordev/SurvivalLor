@@ -1,0 +1,497 @@
+/**
+ * Hidden treasure chests (rương báu), client side.
+ * - `visible`: chests the server reports in the latest snapshot (only within TREASURE_SEE_RANGE).
+ * - `known`: chests discovered this session, for the map. One is forgotten when the player is back within
+ *   see range and the server no longer reports it (someone opened it).
+ * - `opening`: own channeling progress from S2C `opening`.
+ * Drawing: a half-buried chest per tier (y-sorted with the world), sparkles drawn above the night layer,
+ * the "E: mở …" prompt and the opening progress bar in screen space.
+ */
+import { INTERACT_RANGE, PLAYER_RADIUS, TREASURES, TREASURE_SEE_RANGE } from '../../../shared/index';
+import type { TreasureState, TreasureTier } from '../../../shared/index';
+import { hashString } from '../util/color';
+import type { PlayerView } from './entities';
+import { TILE, circle, ellipse, rrect } from './sprites';
+
+/** What the screen-space passes need from the renderer (Renderer satisfies it). */
+export interface TreasureView {
+  readonly s: number; // device px per tile
+  readonly dpr: number;
+  visible(x: number, y: number, margin: number): boolean;
+  sx(wx: number): number; // world tiles -> CSS px
+  sy(wy: number): number;
+}
+
+interface Opening {
+  id: string;
+  tier: TreasureTier;
+  x: number;
+  y: number;
+  t0: number;
+  dur: number; // ms
+}
+
+interface Burst {
+  x: number;
+  y: number;
+  tier: TreasureTier;
+  t0: number;
+}
+
+const UI_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
+/** A finished bar stays this long if the server's `opening dur 0` is late. */
+const OPEN_GRACE_MS = 1500;
+const BURST_MS = 700;
+/** Hysteresis when forgetting a known chest that is no longer reported. */
+const FORGET_MARGIN = 0.75;
+
+/** Tier tint (bar fill, map markers). */
+export const TIER_COLOR: Record<TreasureTier, string> = { common: '#c08a4a', rare: '#a9c6e6', epic: '#ffd24a' };
+/** Prompt / progress text colours (lighter, readable on grass and gravel). */
+const TEXT_COLOR: Record<TreasureTier, string> = { common: '#ffe2b0', rare: '#d8eaff', epic: '#ffe27a' };
+const GLINT_RGB: Record<TreasureTier, string> = { common: '255,246,220', rare: '215,236,255', epic: '255,226,120' };
+const GLINTS: Record<TreasureTier, number> = { common: 1, rare: 2, epic: 3 };
+
+export class Treasures {
+  /** In see range right now (latest snapshot). */
+  readonly visible = new Map<string, TreasureState>();
+  /** Discovered this session (for the minimap / full map). */
+  readonly known = new Map<string, TreasureState>();
+  /** Bumped whenever `known` changes. */
+  version = 0;
+  private opening: Opening | null = null;
+  private bursts: Burst[] = [];
+
+  /** Call on every snapshot with snap.treasures and the own position. */
+  onSnap(list: readonly TreasureState[] | undefined, selfX: number, selfY: number): void {
+    const now = performance.now();
+    const seen = new Set<string>();
+    for (const t of list ?? []) {
+      seen.add(t.id);
+      this.visible.set(t.id, t);
+      const k = this.known.get(t.id);
+      if (!k || k.x !== t.x || k.y !== t.y || k.tier !== t.tier) {
+        this.known.set(t.id, t);
+        this.version++;
+      }
+    }
+    for (const [id, t] of this.visible) {
+      if (seen.has(id)) continue;
+      this.visible.delete(id);
+      // Our own chest vanished while (or right after) we opened it: a little burst.
+      const o = this.opening;
+      if (o && o.id === id) {
+        if (now - o.t0 >= o.dur * 0.8) this.bursts.push({ x: t.x + 0.5, y: t.y + 0.45, tier: t.tier, t0: now });
+        this.opening = null;
+      }
+    }
+    for (const [id, t] of this.known) {
+      if (seen.has(id)) continue;
+      if (Math.hypot(t.x + 0.5 - selfX, t.y + 0.5 - selfY) < TREASURE_SEE_RANGE - FORGET_MARGIN) {
+        this.known.delete(id);
+        this.version++;
+      }
+    }
+  }
+
+  /** S2C `opening`: dur seconds of channeling; 0 = finished or cancelled. */
+  onOpening(id: string, dur: number): void {
+    const now = performance.now();
+    const t = this.visible.get(id) ?? this.known.get(id);
+    if (dur <= 0) {
+      const o = this.opening;
+      if (o && o.id === id && now - o.t0 >= o.dur * 0.8 && !this.visible.has(id)) {
+        this.bursts.push({ x: o.x + 0.5, y: o.y + 0.45, tier: o.tier, t0: now });
+      }
+      if (!o || o.id === id) this.opening = null;
+      return;
+    }
+    if (!t) {
+      this.opening = null;
+      return;
+    }
+    this.opening = { id, tier: t.tier, x: t.x, y: t.y, t0: now, dur: dur * 1000 };
+  }
+
+  isOpening(id: string): boolean {
+    return this.opening?.id === id;
+  }
+
+  /** Nearest visible chest within INTERACT_RANGE of (px, py) (player center to tile center). */
+  nearest(px: number, py: number): { id: string; dist: number; tier: TreasureTier } | null {
+    let best: TreasureState | null = null;
+    let bestD = Infinity;
+    for (const t of this.visible.values()) {
+      const d = Math.hypot(t.x + 0.5 - px, t.y + 0.5 - py);
+      if (d <= INTERACT_RANGE && d < bestD) {
+        best = t;
+        bestD = d;
+      }
+    }
+    return best ? { id: best.id, dist: bestD, tier: best.tier } : null;
+  }
+
+  /**
+   * Sparkles, the epic glow and the opening burst. World transform (tile units); drawn after the night layer
+   * so the glints catch the eye in the dark too.
+   */
+  drawGlints(ctx: CanvasRenderingContext2D, view: TreasureView, now: number, dark: number): void {
+    if (this.visible.size === 0 && this.bursts.length === 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const t of this.visible.values()) {
+      const cx = t.x + 0.5;
+      const cy = t.y + 0.5;
+      if (!view.visible(cx, cy, 1.5)) continue;
+      const seed = (hashString(t.id) % 1000) / 1000;
+      const opening = this.opening?.id === t.id;
+      if (t.tier === 'epic' || dark > 0.05) {
+        // Soft glow: always for epic, faint for the others at night.
+        const pulse = 0.5 + 0.5 * Math.sin(now * 0.004 + seed * 6);
+        const base = t.tier === 'epic' ? 0.16 + 0.1 * pulse + 0.18 * dark : (0.05 + 0.04 * pulse) * dark;
+        const r = t.tier === 'epic' ? 1.15 : 0.8;
+        const g = ctx.createRadialGradient(cx, cy + 0.1, 0, cx, cy + 0.1, r);
+        g.addColorStop(0, `rgba(${GLINT_RGB[t.tier]},${base.toFixed(3)})`);
+        g.addColorStop(1, `rgba(${GLINT_RGB[t.tier]},0)`);
+        ctx.fillStyle = g;
+        circle(ctx, cx, cy + 0.1, r);
+        ctx.fill();
+      }
+      const n = GLINTS[t.tier] + (opening ? 2 : 0);
+      for (let i = 0; i < n; i++) {
+        const period = (opening ? 0.7 : 1.7) + i * 0.37;
+        const tt = now / 1000 / period + seed * (i + 1) * 3.17;
+        const cycle = Math.floor(tt);
+        const phase = tt - cycle;
+        if (phase > 0.45) continue;
+        const a = Math.sin((phase / 0.45) * Math.PI);
+        const h = fract((cycle + 1) * 0.6180339 + seed * (i + 2) * 7.13);
+        const h2 = fract((cycle + 3) * 0.381966 + seed * (i + 5) * 3.71);
+        const x = cx - 0.36 + h * 0.72;
+        const y = cy - 0.15 + h2 * 0.42;
+        const size = (t.tier === 'epic' ? 0.16 : t.tier === 'rare' ? 0.13 : 0.1) * (0.6 + 0.4 * a);
+        const alpha = a * (t.tier === 'common' ? 0.55 : 0.85) * (1 + 0.3 * dark);
+        star(ctx, x, y, size);
+        ctx.fillStyle = `rgba(${GLINT_RGB[t.tier]},${Math.min(1, alpha).toFixed(3)})`;
+        ctx.fill();
+      }
+    }
+    // Opening bursts: a ring of rising sparks.
+    if (this.bursts.length) {
+      this.bursts = this.bursts.filter((b) => now - b.t0 < BURST_MS);
+      for (const b of this.bursts) {
+        const e = (now - b.t0) / BURST_MS;
+        const a = 1 - e;
+        for (let i = 0; i < 10; i++) {
+          const ang = (i / 10) * Math.PI * 2 + e;
+          const d = 0.2 + e * 0.9;
+          star(ctx, b.x + Math.cos(ang) * d, b.y + Math.sin(ang) * d * 0.7 - e * 0.5, 0.13 * a + 0.04);
+          ctx.fillStyle = `rgba(${GLINT_RGB[b.tier]},${(a * 0.9).toFixed(3)})`;
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /** "E: mở …" prompt over the nearest chest in range, and the opening bar over the own player. Screen transform (CSS px). */
+  drawScreen(ctx: CanvasRenderingContext2D, view: TreasureView, self: PlayerView, now: number): void {
+    const o = this.opening;
+    if (o && now - o.t0 > o.dur + OPEN_GRACE_MS) this.opening = null;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    if (!this.opening && !self.state.dead) {
+      const n = this.nearest(self.x, self.y);
+      const t = n && this.visible.get(n.id);
+      if (t) {
+        ctx.globalAlpha = 0.8 + 0.2 * Math.sin(now * 0.006);
+        label(ctx, `E: mở ${TREASURES[t.tier].name}`, view.sx(t.x + 0.5), view.sy(t.y + 0.05) - 6, TEXT_COLOR[t.tier], 12, 700);
+        ctx.globalAlpha = 1;
+      }
+    }
+    const op = this.opening;
+    if (op) {
+      const tp = view.s / view.dpr;
+      const x = view.sx(self.x);
+      const nameY = view.sy(self.y - PLAYER_RADIUS) - Math.max(8, tp * 0.22) - 4;
+      const y = nameY - (self.state.town ? 40 : 26);
+      const ratio = Math.max(0, Math.min(1, (now - op.t0) / op.dur));
+      const w = 74;
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      rrect(ctx, x - w / 2 - 2, y - 2, w + 4, 10, 4);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      rrect(ctx, x - w / 2, y, w, 6, 3);
+      ctx.fill();
+      if (ratio > 0) {
+        const g = ctx.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+        g.addColorStop(0, shade(TIER_COLOR[op.tier], 0.7));
+        g.addColorStop(1, TIER_COLOR[op.tier]);
+        ctx.fillStyle = g;
+        rrect(ctx, x - w / 2, y, Math.max(6, w * ratio), 6, 3);
+        ctx.fill();
+      }
+      const left = Math.max(0, (op.dur - (now - op.t0)) / 1000);
+      const text = ratio >= 1 ? `${TREASURES[op.tier].icon} Mở xong!` : `${TREASURES[op.tier].icon} Đang mở… ${left.toFixed(1)}s`;
+      label(ctx, text, x, y - 5, TEXT_COLOR[op.tier], 11, 700);
+    }
+    ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------- world sprite
+
+const SS = 2;
+const SPR = { ox: -0.15, oy: -0.1, w: 1.3, h: 1.05 };
+const sprites = new Map<TreasureTier, HTMLCanvasElement>();
+
+/** Half-buried chest on its tile, y-sorted with nodes / players (sort key ≈ t.y + 0.75). World transform. */
+export function drawTreasure(ctx: CanvasRenderingContext2D, t: TreasureState, now: number, opening: boolean): void {
+  let c = sprites.get(t.tier);
+  if (!c) {
+    c = paintChest(t.tier);
+    sprites.set(t.tier, c);
+  }
+  const flip = (hashString(t.id) & 1) === 1;
+  const shake = opening ? Math.sin(now * 0.06) * 0.035 : 0;
+  ctx.save();
+  ctx.translate(t.x + 0.5 + shake, t.y);
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(c, SPR.ox - 0.5, SPR.oy, SPR.w, SPR.h);
+  ctx.restore();
+}
+
+function paintChest(tier: TreasureTier): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(SPR.w * TILE * SS);
+  c.height = Math.ceil(SPR.h * TILE * SS);
+  const g = c.getContext('2d')!;
+  g.scale(TILE * SS, TILE * SS);
+  g.translate(-SPR.ox, -SPR.oy);
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  const P = PAL[tier];
+
+  // Dug-up soil behind the chest.
+  g.fillStyle = 'rgba(0,0,0,0.22)';
+  ellipse(g, 0.5, 0.8, 0.52, 0.16);
+  g.fill();
+  g.fillStyle = '#5a3f26';
+  ellipse(g, 0.5, 0.7, 0.47, 0.17);
+  g.fill();
+
+  // The chest, tilted and sunk into the ground.
+  g.save();
+  g.translate(0.5, 0.68);
+  g.rotate(-0.13);
+  const W = 0.34; // half width
+  const lidY = -0.27; // lid seam
+  // body
+  g.fillStyle = P.body;
+  g.strokeStyle = P.outline;
+  g.lineWidth = 0.035;
+  g.beginPath();
+  g.rect(-W, lidY, W * 2, 0.36);
+  g.fill();
+  g.stroke();
+  // lid (rounded top)
+  g.beginPath();
+  g.moveTo(-W, lidY);
+  g.ellipse(0, lidY, W, 0.17, 0, Math.PI, Math.PI * 2);
+  g.closePath();
+  g.fillStyle = P.lid;
+  g.fill();
+  g.stroke();
+  // planks / panels
+  g.strokeStyle = P.line;
+  g.lineWidth = 0.018;
+  g.beginPath();
+  for (const yy of [-0.17, -0.07]) {
+    g.moveTo(-W + 0.02, yy);
+    g.lineTo(W - 0.02, yy);
+  }
+  g.moveTo(-W + 0.05, lidY - 0.09);
+  g.quadraticCurveTo(0, lidY - 0.2, W - 0.05, lidY - 0.09);
+  g.stroke();
+  // highlight on the lid
+  g.strokeStyle = P.hi;
+  g.lineWidth = 0.03;
+  g.beginPath();
+  g.ellipse(0, lidY, W - 0.06, 0.12, 0, Math.PI * 1.15, Math.PI * 1.55);
+  g.stroke();
+  // straps
+  g.fillStyle = P.strap;
+  for (const sx of [-0.22, 0.22]) {
+    g.fillRect(sx - 0.035, lidY - 0.15 + Math.abs(sx) * 0.25, 0.07, 0.42 - Math.abs(sx) * 0.25);
+  }
+  // rivets
+  g.fillStyle = P.rivet;
+  for (const sx of [-0.22, 0.22]) {
+    for (const yy of [lidY - 0.04, -0.12, -0.02]) {
+      circle(g, sx, yy, 0.018);
+      g.fill();
+    }
+  }
+  // seam + lock
+  g.strokeStyle = P.outline;
+  g.lineWidth = 0.025;
+  g.beginPath();
+  g.moveTo(-W, lidY);
+  g.lineTo(W, lidY);
+  g.stroke();
+  g.fillStyle = P.lock;
+  rrect(g, -0.055, lidY - 0.05, 0.11, 0.12, 0.02);
+  g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.5)';
+  g.lineWidth = 0.015;
+  g.stroke();
+  g.fillStyle = '#1a1410';
+  circle(g, 0, lidY + 0.005, 0.015);
+  g.fill();
+  g.fillRect(-0.007, lidY + 0.005, 0.014, 0.035);
+  if (tier === 'epic') {
+    // gems on the lid
+    const gems: [number, string][] = [
+      [-0.12, '#e8343c'],
+      [0.12, '#3a86f0'],
+    ];
+    for (const [gx, col] of gems) {
+      g.fillStyle = col;
+      g.beginPath();
+      g.moveTo(gx, lidY - 0.13);
+      g.lineTo(gx + 0.035, lidY - 0.09);
+      g.lineTo(gx, lidY - 0.05);
+      g.lineTo(gx - 0.035, lidY - 0.09);
+      g.closePath();
+      g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.7)';
+      circle(g, gx - 0.01, lidY - 0.1, 0.008);
+      g.fill();
+    }
+  } else if (tier === 'common') {
+    // moss and a cracked plank: it has been here a long time
+    g.fillStyle = 'rgba(96,130,58,0.8)';
+    const moss: [number, number, number][] = [
+      [-0.27, lidY - 0.06, 0.04],
+      [-0.2, lidY - 0.11, 0.03],
+      [0.28, -0.04, 0.035],
+    ];
+    for (const [mx, my, r] of moss) {
+      circle(g, mx, my, r);
+      g.fill();
+    }
+    g.strokeStyle = 'rgba(40,24,10,0.8)';
+    g.lineWidth = 0.015;
+    g.beginPath();
+    g.moveTo(0.06, -0.17);
+    g.lineTo(0.1, -0.12);
+    g.lineTo(0.08, -0.08);
+    g.stroke();
+  }
+  g.restore();
+
+  // Soil heaped in front: hides the lower half.
+  g.fillStyle = '#6e4e30';
+  g.beginPath();
+  g.moveTo(0.0, 0.84);
+  g.quadraticCurveTo(0.12, 0.6, 0.32, 0.66);
+  g.quadraticCurveTo(0.5, 0.56, 0.7, 0.64);
+  g.quadraticCurveTo(0.9, 0.6, 1.0, 0.84);
+  g.quadraticCurveTo(0.5, 0.95, 0.0, 0.84);
+  g.closePath();
+  g.fill();
+  g.strokeStyle = 'rgba(160,120,80,0.55)';
+  g.lineWidth = 0.025;
+  g.beginPath();
+  g.moveTo(0.08, 0.74);
+  g.quadraticCurveTo(0.2, 0.63, 0.32, 0.67);
+  g.quadraticCurveTo(0.5, 0.58, 0.7, 0.65);
+  g.quadraticCurveTo(0.86, 0.62, 0.93, 0.73);
+  g.stroke();
+  // clods and pebbles
+  const clods: [number, number, number, string][] = [
+    [0.18, 0.78, 0.045, '#5a3e24'],
+    [0.42, 0.8, 0.035, '#80603e'],
+    [0.66, 0.79, 0.05, '#5a3e24'],
+    [0.84, 0.8, 0.03, '#8f8a80'],
+    [0.3, 0.86, 0.025, '#9a948a'],
+    [0.56, 0.87, 0.03, '#4e3520'],
+  ];
+  for (const [x, y, r, col] of clods) {
+    g.fillStyle = col;
+    circle(g, x, y, r);
+    g.fill();
+  }
+  return c;
+}
+
+const PAL: Record<TreasureTier, { body: string; lid: string; line: string; hi: string; strap: string; rivet: string; lock: string; outline: string }> = {
+  common: {
+    body: '#7d5129',
+    lid: '#8c5d30',
+    line: '#4f3218',
+    hi: 'rgba(230,190,130,0.45)',
+    strap: '#5b4a3c',
+    rivet: '#a0703c',
+    lock: '#9b7a3e',
+    outline: 'rgba(30,18,8,0.8)',
+  },
+  rare: {
+    body: '#66717d',
+    lid: '#76828f',
+    line: '#3c444e',
+    hi: 'rgba(220,235,250,0.7)',
+    strap: '#353c45',
+    rivet: '#c8d2dc',
+    lock: '#c9d3dc',
+    outline: 'rgba(15,20,26,0.85)',
+  },
+  epic: {
+    body: '#c9951f',
+    lid: '#e0ad2c',
+    line: '#8f6410',
+    hi: 'rgba(255,250,200,0.85)',
+    strap: '#8a5a10',
+    rivet: '#fff0a8',
+    lock: '#f6e27a',
+    outline: 'rgba(70,40,5,0.85)',
+  },
+};
+
+// ---------------------------------------------------------------- helpers
+
+function fract(v: number): number {
+  return v - Math.floor(v);
+}
+
+/** Four-point sparkle path centered at (x, y). */
+function star(g: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  const k = r * 0.18;
+  g.beginPath();
+  g.moveTo(x, y - r);
+  g.quadraticCurveTo(x + k, y - k, x + r, y);
+  g.quadraticCurveTo(x + k, y + k, x, y + r);
+  g.quadraticCurveTo(x - k, y + k, x - r, y);
+  g.quadraticCurveTo(x - k, y - k, x, y - r);
+  g.closePath();
+}
+
+function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, size: number, weight: number): void {
+  ctx.font = `${weight} ${size}px ${UI_FONT}`;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0,0,0,0.78)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+/** '#rrggbb' darkened by factor f. */
+function shade(hex: string, f: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.round(((n >> 16) & 255) * f);
+  const g = Math.round(((n >> 8) & 255) * f);
+  const b = Math.round((n & 255) * f);
+  return `rgb(${r},${g},${b})`;
+}

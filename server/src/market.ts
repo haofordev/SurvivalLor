@@ -156,6 +156,9 @@ export class Market {
     const seller = this.game.sessionOf(l.sellerKey);
     if (seller) this.game.toast(seller, `${p.display} đã mua đơn của bạn — vào Chợ để nhận`);
     log(`Market: ${p.name} bought ${l.id} from ${l.seller}`);
+    this.game.story.onTrade(p);
+    const sellerPlayer = this.game.players.get(l.sellerKey);
+    if (sellerPlayer) this.game.story.onTrade(sellerPlayer);
   }
 
   handleCancel(s: Session, p: Player, m: Msg): void {

@@ -1,9 +1,9 @@
 /**
- * Static game data: items, resource nodes, monsters, buildings, core levels, recipes.
+ * Static game data: items, resource nodes, monsters, buildings, house (core) levels, recipes, story goals.
  * Balance numbers are prototype values; change them here, not in game logic.
  * Talents and XP live in progression.ts.
  */
-import type { BuildingType, Cost, ItemId, MonsterKind, NodeKind, StationType } from './types';
+import type { BiomeId, BuildingType, Cost, ItemId, MonsterKind, NodeKind, StationType, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
 
@@ -100,13 +100,13 @@ export interface MonsterDef {
   name: string;
   maxHp: number;
   speed: number; // tiles per second
-  damage: number; // per attack against players
+  damage: number; // per attack against players, before monsterScale (progression.ts)
   attackCooldown: number; // seconds
   aggroRange: number; // tiles
   nightOnly: boolean; // burns in daylight (unless summoned by a boss)
   /** Collision / hit radius. Missing = MONSTER_RADIUS. */
   radius?: number;
-  /** Multiplier on `damage` against buildings. Missing = 1. */
+  /** Multiplier on house-fence hits (see houseHitDamage in progression.ts). Missing = 1. */
   buildingMult?: number;
   /** World boss: special AI and loot (see BOSS_* constants). */
   boss?: boolean;
@@ -119,16 +119,16 @@ export interface MonsterDef {
 
 export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   zombie: {
-    kind: 'zombie', name: 'Xác sống', maxHp: 40, speed: 2.0, damage: 8, attackCooldown: 1.0, aggroRange: 25, nightOnly: true, xp: 15,
+    kind: 'zombie', name: 'Xác sống', maxHp: 45, speed: 2.0, damage: 10, attackCooldown: 1.0, aggroRange: 25, nightOnly: true, xp: 15,
     drops: [{ item: 'fiber', qty: 2, chance: 0.5 }, { item: 'coin', qty: 1 }], color: '#6b8f5e',
   },
   wolf: {
-    kind: 'wolf', name: 'Sói hoang', maxHp: 30, speed: 3.8, damage: 6, attackCooldown: 0.8, aggroRange: 7, nightOnly: false, xp: 10,
+    kind: 'wolf', name: 'Sói hoang', maxHp: 32, speed: 3.8, damage: 8, attackCooldown: 0.8, aggroRange: 7, nightOnly: false, xp: 10,
     drops: [{ item: 'raw_meat', qty: 2 }, { item: 'coin', qty: 1, chance: 0.5 }], color: '#7d7d86',
   },
   brute: {
-    kind: 'brute', name: 'Xác sống khổng lồ', maxHp: 160, speed: 1.6, damage: 18, attackCooldown: 1.5, aggroRange: 20, nightOnly: true,
-    radius: 0.5, buildingMult: 3, xp: 60, drops: [{ item: 'coin', qty: 5 }, { item: 'fiber', qty: 3 }], color: '#4d6b45',
+    kind: 'brute', name: 'Xác sống khổng lồ', maxHp: 180, speed: 1.6, damage: 22, attackCooldown: 1.5, aggroRange: 20, nightOnly: true,
+    radius: 0.5, buildingMult: 2, xp: 60, drops: [{ item: 'coin', qty: 5 }, { item: 'fiber', qty: 3 }], color: '#4d6b45',
   },
   guardian: {
     kind: 'guardian', name: 'Hộ vệ cổ đại', maxHp: 1500, speed: 1.7, damage: 22, attackCooldown: 1.3, aggroRange: 12, nightOnly: false,
@@ -137,6 +137,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
 };
 
 // ---------------------------------------------------------------- Buildings (all 1×1 tile)
+// v3: players no longer build (BUILD_MENU is empty). The other types stay so v2 saves can be read and migrated.
 
 export interface BuildingDef {
   type: BuildingType;
@@ -166,7 +167,8 @@ export interface BuildingDef {
 }
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
-  core: { type: 'core', name: 'Nhà chính', icon: '🏠', maxHp: 1000, cost: { wood: 30, stone: 10 }, blocksPlayer: true, blocksMonster: true, light: 4, spawn: true, unique: true, color: '#c8a060' },
+  /** The player's house (v3): given for free, never placed or demolished by players; hp = armor (see CORE_LEVELS). */
+  core: { type: 'core', name: 'Nhà', icon: '🏠', maxHp: 5, cost: {}, blocksPlayer: true, blocksMonster: true, light: 5, spawn: true, unique: true, color: '#c8a060' },
   floor_wood: { type: 'floor_wood', name: 'Sàn gỗ', icon: '🟫', maxHp: 50, cost: { wood: 2 }, blocksPlayer: false, blocksMonster: false, color: '#9c7a4f' },
   wall_wood: { type: 'wall_wood', name: 'Tường gỗ', icon: '🧱', maxHp: 200, cost: { wood: 6 }, blocksPlayer: true, blocksMonster: true, color: '#7a5230' },
   door_wood: { type: 'door_wood', name: 'Cửa gỗ', icon: '🚪', maxHp: 150, cost: { wood: 8 }, blocksPlayer: false, blocksMonster: true, color: '#a0703c' },
@@ -183,30 +185,40 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   },
 };
 
-/** Order of buildings in the build menu. */
-export const BUILD_MENU: BuildingType[] = ['core', 'wall_wood', 'door_wood', 'floor_wood', 'wall_stone', 'chest', 'campfire', 'torch', 'workbench', 'bed', 'spikes', 'tower'];
+/** Order of buildings in the build menu. Empty since v3: the house replaces building. */
+export const BUILD_MENU: BuildingType[] = [];
 
 /** Fraction of cost refunded on demolish (rounded down per item). Cores refund their placement cost only. */
 export const DEMOLISH_REFUND = 0.5;
 
-// ---------------------------------------------------------------- Core (home base) levels
+// ---------------------------------------------------------------- House (core) levels
 
 export interface CoreLevelDef {
   level: number;
   name: string;
-  /** Tiles from the core's tile center where only the owner and their town may build. */
+  /** Fence radius in tiles from the house tile center (also the land claim). Upgrading expands it. */
   claimRadius: number;
-  maxHp: number;
-  /** Cost to upgrade from the previous level to this one. Level 1 = placing the core (BUILDINGS.core.cost). */
+  /** Max armor (giáp) at this level, before reinforcements (see houseMaxArmor in house.ts). */
+  armor: number;
+  /** Cost to upgrade from the previous level to this one (carpenter talent reduces it). Level 1 = the free starting house. */
   upgradeCost: Cost;
+  /** Storage slots of the house (opened like a chest). */
+  storage: number;
+  /** Built-in turret: shoots the nearest monster within claimRadius + 2 (engineer talent raises damage). */
+  turret?: { damage: number; cooldown: number };
 }
 
 export const CORE_LEVELS: CoreLevelDef[] = [
-  { level: 1, name: 'Lều gỗ', claimRadius: 8, maxHp: 1000, upgradeCost: {} },
-  { level: 2, name: 'Nhà gỗ', claimRadius: 10, maxHp: 1500, upgradeCost: { wood: 100, stone: 40, fiber: 20 } },
-  { level: 3, name: 'Nhà gỗ gia cố', claimRadius: 12, maxHp: 2200, upgradeCost: { wood: 200, stone: 120, fiber: 40, coin: 20 } },
-  { level: 4, name: 'Nhà đá', claimRadius: 14, maxHp: 3000, upgradeCost: { wood: 250, stone: 300, coin: 60 } },
-  { level: 5, name: 'Pháo đài', claimRadius: 16, maxHp: 4000, upgradeCost: { wood: 400, stone: 500, coin: 150, ancient_shard: 3 } },
+  { level: 1, name: 'Lều gỗ', claimRadius: 4, armor: 5, upgradeCost: {}, storage: 8 },
+  { level: 2, name: 'Chòi gỗ', claimRadius: 5, armor: 10, upgradeCost: { wood: 25, stone: 10 }, storage: 12 },
+  { level: 3, name: 'Nhà gỗ', claimRadius: 6, armor: 16, upgradeCost: { wood: 50, stone: 25, fiber: 10 }, storage: 16 },
+  { level: 4, name: 'Nhà gỗ gia cố', claimRadius: 7, armor: 24, upgradeCost: { wood: 80, stone: 50, fiber: 20, coin: 10 }, storage: 20, turret: { damage: 8, cooldown: 1.5 } },
+  { level: 5, name: 'Nhà đá', claimRadius: 8, armor: 34, upgradeCost: { wood: 120, stone: 90, fiber: 30, coin: 25 }, storage: 24, turret: { damage: 10, cooldown: 1.3 } },
+  { level: 6, name: 'Nhà đá kiên cố', claimRadius: 9, armor: 46, upgradeCost: { wood: 160, stone: 140, coin: 45 }, storage: 28, turret: { damage: 12, cooldown: 1.2 } },
+  { level: 7, name: 'Đồn lũy', claimRadius: 10, armor: 60, upgradeCost: { wood: 220, stone: 200, coin: 70 }, storage: 32, turret: { damage: 14, cooldown: 1.1 } },
+  { level: 8, name: 'Thành trì', claimRadius: 11, armor: 76, upgradeCost: { wood: 300, stone: 270, coin: 100, ancient_shard: 1 }, storage: 36, turret: { damage: 17, cooldown: 1.0 } },
+  { level: 9, name: 'Pháo đài', claimRadius: 12, armor: 94, upgradeCost: { wood: 400, stone: 350, coin: 140, ancient_shard: 2 }, storage: 40, turret: { damage: 20, cooldown: 0.9 } },
+  { level: 10, name: 'Pháo đài huyền thoại', claimRadius: 14, armor: 115, upgradeCost: { wood: 500, stone: 450, coin: 200, ancient_shard: 4 }, storage: 48, turret: { damage: 24, cooldown: 0.8 } },
 ];
 
 export const MAX_CORE_LEVEL = CORE_LEVELS.length;
@@ -236,7 +248,138 @@ export const RECIPES: RecipeDef[] = [
   { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { ancient_shard: 2, stone: 20, wood: 10 }, station: 'workbench' },
 ];
 
+/** Inside the fence of your own house (or a town member's) every station counts as present (see house.ts). */
 export const STATION_NAMES: Record<StationType, string> = {
   workbench: 'Bàn chế tạo',
   campfire: 'Lửa trại',
+};
+
+// ---------------------------------------------------------------- Story (kịch bản sinh tồn)
+// One goal at a time, in order (SelfState.goal is the index of the current one; STORY.length = all done).
+// Completing a goal pays its reward and moves to the next.
+
+export type StoryCheck =
+  /** Have qty of item in the inventory. Progress = count held. */
+  | { kind: 'have'; item: ItemId; qty: number }
+  /** Craft the item once (or already hold it when the goal starts). */
+  | { kind: 'craft'; item: ItemId }
+  /** Own house at least this level. */
+  | { kind: 'houseLevel'; level: number }
+  /** Repair your house once. */
+  | { kind: 'repair' }
+  /** Reinforce your house once. */
+  | { kind: 'reinforce' }
+  /** Kill qty monsters (any kind) after the goal starts. Progress = kills so far. */
+  | { kind: 'kill'; qty: number }
+  /** Open a hidden treasure chest. */
+  | { kind: 'treasure' }
+  /** Complete a market trade after the goal starts: buy a listing, or have your listing bought. */
+  | { kind: 'trade' }
+  /** Be in the world and alive at a dawn. */
+  | { kind: 'night' }
+  /** Be in the world and alive at the dawn after a Blood Moon. */
+  | { kind: 'bloodMoon' }
+  /** Earn a loot share from the world boss. */
+  | { kind: 'boss' };
+
+export interface StoryGoal {
+  id: string;
+  title: string;
+  /** One-line hint shown under the title. */
+  hint: string;
+  check: StoryCheck;
+  reward: { xp: number; coin?: number };
+}
+
+export const STORY: StoryGoal[] = [
+  { id: 'wood', title: 'Nhặt củi', hint: 'Chặt cây quanh nhà để lấy 15 gỗ', check: { kind: 'have', item: 'wood', qty: 15 }, reward: { xp: 10 } },
+  { id: 'axe', title: 'Rìu đá', hint: 'Mở chế tạo (C) và làm một cây Rìu đá', check: { kind: 'craft', item: 'stone_axe' }, reward: { xp: 15 } },
+  { id: 'house2', title: 'Nâng cấp nhà', hint: 'Đến gần nhà, bấm E và nâng lên cấp 2 trước khi trời tối', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 30, coin: 10 } },
+  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Ở trong hàng rào, đánh quái qua hàng rào và sống tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10 } },
+  { id: 'repair', title: 'Sửa hàng rào', hint: 'Quái đã làm mất giáp nhà, sửa bằng gỗ (phím R trong hàng rào)', check: { kind: 'repair' }, reward: { xp: 15 } },
+  { id: 'reinforce', title: 'Gia cố', hint: 'Dùng đá gia cố để tăng giáp tối đa của nhà', check: { kind: 'reinforce' }, reward: { xp: 20 } },
+  { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },
+  { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Mua hoặc bán một đơn ở Chợ (phím K)', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
+  { id: 'house3', title: 'Nhà gỗ', hint: 'Nâng nhà lên cấp 3 để mở rộng hàng rào', check: { kind: 'houseLevel', level: 3 }, reward: { xp: 50, coin: 15 } },
+  { id: 'night2', title: 'Đêm thứ hai', hint: 'Quái mạnh hơn, mỗi đòn vào nhà mất 2 giáp. Sống tới sáng', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
+  { id: 'treasure', title: 'Kho báu', hint: 'Rương báu giấu khắp bản đồ, chỉ thấy khi đến gần. Tìm và mở một cái', check: { kind: 'treasure' }, reward: { xp: 40, coin: 15 } },
+  { id: 'blood', title: 'Đêm trăng máu', hint: 'Đêm thứ 3 quái kéo đến từng đợt. Giữ nhà và sống sót', check: { kind: 'bloodMoon' }, reward: { xp: 150, coin: 40 } },
+  { id: 'house5', title: 'Nhà đá', hint: 'Nâng nhà lên cấp 5, nhà có tháp tự bắn quái từ cấp 4', check: { kind: 'houseLevel', level: 5 }, reward: { xp: 120, coin: 50 } },
+  { id: 'boss', title: 'Hộ vệ cổ đại', hint: 'Cùng mọi người hạ boss ở Hang Hộ vệ cổ đại', check: { kind: 'boss' }, reward: { xp: 300, coin: 100 } },
+];
+
+// ---------------------------------------------------------------- Home biomes (v3)
+// Every home site sits in a resource region of radius HOME_BIOME_RADIUS. Sites get biomes in turn
+// (shuffled), so neighbours differ and players have to trade what their region lacks.
+
+export interface BiomeDef {
+  id: BiomeId;
+  name: string;
+  icon: string;
+  /** Short line for the UI: what is plentiful and what is scarce. */
+  desc: string;
+  /** Main ground terrain of the region (water stays water). */
+  terrain: 0 | 2 | 3 | 4; // Terrain.Grass | Sand | Forest | Rocky
+  /** Target node density in the region, nodes per 100 land tiles. */
+  nodes: Record<NodeKind, number>;
+}
+
+export const BIOMES: Record<BiomeId, BiomeDef> = {
+  forest: { id: 'forest', name: 'Rừng rậm', icon: '🌲', desc: 'Rất nhiều gỗ · ít sợi · gần như không có đá', terrain: 3, nodes: { tree: 12, rock: 0.5, bush: 2 } },
+  rocky: { id: 'rocky', name: 'Núi đá', icon: '⛰️', desc: 'Rất nhiều đá · ít gỗ và sợi', terrain: 4, nodes: { tree: 1.5, rock: 9, bush: 1 } },
+  meadow: { id: 'meadow', name: 'Đồng cỏ', icon: '🌾', desc: 'Rất nhiều sợi và quả mọng · ít gỗ và đá', terrain: 0, nodes: { tree: 3, rock: 1.5, bush: 10 } },
+};
+
+export const BIOME_ORDER: BiomeId[] = ['forest', 'rocky', 'meadow'];
+
+// ---------------------------------------------------------------- Hidden treasure chests (v3)
+
+export interface TreasureLoot {
+  item: ItemId;
+  min: number;
+  max: number;
+  /** Chance this entry pays out when picked; missing = 1. */
+  chance?: number;
+}
+
+export interface TreasureDef {
+  tier: TreasureTier;
+  name: string;
+  icon: string;
+  /** Number of random picks from `loot` (an entry may be picked twice; quantities add up). */
+  rolls: number;
+  loot: TreasureLoot[];
+  xp: number;
+  /**
+   * Where the server hides them. common: 8–25 tiles from a home site; rare: wilderness, ≥ 25 from homes;
+   * epic: 3–8 tiles from a nest (guarded). `count` = how many exist at once (epic: at most one per nest).
+   */
+  count: number;
+  /** Announce the find in system chat. */
+  announce: boolean;
+}
+
+export const TREASURES: Record<TreasureTier, TreasureDef> = {
+  common: {
+    tier: 'common', name: 'Rương gỗ cũ', icon: '🧰', rolls: 2, xp: 10, count: 16, announce: false,
+    loot: [
+      { item: 'wood', min: 10, max: 20 }, { item: 'stone', min: 8, max: 15 }, { item: 'fiber', min: 6, max: 12 },
+      { item: 'berries', min: 4, max: 8 }, { item: 'bandage', min: 1, max: 2 }, { item: 'coin', min: 5, max: 12 },
+    ],
+  },
+  rare: {
+    tier: 'rare', name: 'Rương sắt', icon: '🗃️', rolls: 3, xp: 25, count: 10, announce: true,
+    loot: [
+      { item: 'coin', min: 15, max: 30 }, { item: 'wood', min: 20, max: 35 }, { item: 'stone', min: 20, max: 35 },
+      { item: 'cooked_meat', min: 2, max: 4 }, { item: 'bandage', min: 2, max: 3 },
+      { item: 'stone_sword', min: 1, max: 1, chance: 0.35 }, { item: 'ancient_shard', min: 1, max: 1, chance: 0.3 },
+    ],
+  },
+  epic: {
+    tier: 'epic', name: 'Rương cổ vật', icon: '👑', rolls: 3, xp: 60, count: 8, announce: true,
+    loot: [
+      { item: 'coin', min: 40, max: 80 }, { item: 'ancient_shard', min: 1, max: 2 }, { item: 'bandage', min: 3, max: 5 },
+      { item: 'spear', min: 1, max: 1 }, { item: 'guardian_sword', min: 1, max: 1, chance: 0.1 },
+    ],
+  },
 };

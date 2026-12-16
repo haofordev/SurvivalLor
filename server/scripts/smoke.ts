@@ -1,16 +1,17 @@
 /**
- * End-to-end smoke test: starts the real server on a temp data dir (port 3999, never the live 3000).
+ * End-to-end smoke test: starts the real server on a temp data dir (port 3999 or SMOKE_PORT, never the live 3000).
  *
- * Phase 1: login / open / register / move / gather / craft / night / close, restart, persistence.
- * Phase 2 (smoke-phase2.ts): XP + talents, cores + claims, towns, chests, market, world boss,
- * persistence of all of it across a restart, Blood Moon raid, and loading a v1 world.json.
+ * Basics: login / open / accounts / nick / move / gather / craft / night / close, restart, persistence.
+ * House mode (smoke-v3.ts): houses + biome sites, innate talent, story goals, house upgrade / reinforce /
+ * repair / storage, fences vs monsters, days 1–2, nests, towns, market, talents, boss, treasure,
+ * persistence across a restart, Blood Moon, and replacing an old v2 world.json by a fresh v3 world.
  *
  * Run: npm run smoke -w server   (exit code 1 on any failure)
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CloseCode, NODES, countItem, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
+import { CloseCode, NODES, countItem, insideFence, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
 import {
   ADMIN_PASSWORD,
   Client,
@@ -34,7 +35,7 @@ import {
   walkPath,
   type Msg,
 } from './smoke-lib';
-import { phase2 } from './smoke-phase2';
+import { houseMode } from './smoke-v3';
 
 async function main(): Promise<void> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-smoke-'));
@@ -112,13 +113,17 @@ async function main(): Promise<void> {
       assert(r.ok && !r.isAdmin && r.username === 'tester', 'login by case-insensitive username failed');
     });
 
-    await step('tester connects: status + welcome', async () => {
+    await step('tester connects: welcome with own house, spawn inside its fence', async () => {
       tester = track(await Client.open(testerToken, 'tester'));
       welcome = await tester.waitFor('welcome');
       const st = await tester.waitFor('status');
       assert(st.open && !st.isAdmin, 'tester status wrong');
       assert(welcome.terrain.length === welcome.w * welcome.h, 'terrain size mismatch');
-      return `spawn ${welcome.x.toFixed(1)},${welcome.y.toFixed(1)}`;
+      assert(welcome.cycleSeconds > 0, 'welcome.cycleSeconds missing');
+      const house = welcome.buildings.find((b) => b.id === welcome.me.coreId);
+      assert(house && house.type === 'core' && house.owner === 'tester', 'tester has no house in welcome');
+      assert(insideFence({ x: house.x, y: house.y, level: house.level ?? 1 }, welcome.x, welcome.y), 'spawn is not inside the fence');
+      return `${welcome.w}x${welcome.h}, house ${house.x},${house.y} (${house.biome}), spawn ${welcome.x.toFixed(1)},${welcome.y.toFixed(1)}`;
     });
 
     await step('chat and ping', async () => {
@@ -137,7 +142,8 @@ async function main(): Promise<void> {
       const mark = admin.mark();
       tester.send({ t: 'chat', text: '/nick Tiều Phu' });
       const sys = await admin.waitFor('chat', (c) => !!c.system && c.text.includes('Tiều Phu'), { since: mark });
-      await admin.waitFor('snap', (sn) => sn.players.some((p) => p.name === 'tester' && p.nick === 'Tiều Phu'), { since: mark });
+      // Houses are far apart: the tester's own snapshot carries its nickname.
+      await tester.waitFor('snap', (sn) => sn.players.some((p) => p.name === 'tester' && p.nick === 'Tiều Phu'));
       await sleep(1100); // chat rate limit
       const m2 = admin.mark();
       tester.send({ t: 'chat', text: 'alo' });
@@ -251,7 +257,7 @@ async function main(): Promise<void> {
       return kicked.reason;
     });
 
-    await phase2({ dataDir, admin, clients, extraDirs });
+    await houseMode({ dataDir, admin, clients, extraDirs });
   } catch (err) {
     if (!(err instanceof StepFailed)) {
       countFailure();

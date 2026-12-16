@@ -16,6 +16,7 @@ export class AdminPanel extends Panel {
   private readonly giveName: HTMLInputElement;
   private readonly giveItem: HTMLSelectElement;
   private readonly giveQty: HTMLInputElement;
+  private readonly dayInput: HTMLInputElement;
   private confirmTimer = 0;
 
   constructor(
@@ -80,6 +81,23 @@ export class AdminPanel extends Panel {
     }
     this.giveItem.addEventListener('change', () => this.giveItem.blur());
 
+    this.dayInput = el('input', { type: 'number', min: 1, max: 999, value: 1, class: 'qty-input' });
+    const setDay = () => {
+      const day = Math.floor(Number(this.dayInput.value));
+      if (!(day >= 1 && day <= 999)) {
+        toast('Ngày phải từ 1 đến 999', 'error');
+        return;
+      }
+      this.send({ cmd: 'setDay', day });
+    };
+    this.dayInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        setDay();
+      } else if (e.key === 'Escape') this.dayInput.blur();
+    });
+
     this.body.append(
       el('div', { class: 'admin-grid' }, [
         el('span', { class: 'muted', text: 'Đang online' }),
@@ -93,6 +111,12 @@ export class AdminPanel extends Panel {
         el('button', { class: 'btn btn-blood', text: '🩸 Gọi Đêm trăng máu', onclick: () => this.send({ cmd: 'bloodMoon' }) }),
         el('button', { class: 'btn btn-boss', text: '👹 Gọi boss', onclick: () => this.send({ cmd: 'spawnBoss' }) }),
         this.closeBtn,
+      ]),
+      el('div', { class: 'section-title', text: 'Đặt ngày (thử nghiệm)' }),
+      el('div', { class: 'row admin-day' }, [
+        el('span', { class: 'muted', text: 'Ngày' }),
+        this.dayInput,
+        el('button', { class: 'btn btn-small', text: '📅 Đặt ngày', onclick: setDay }),
       ]),
       el('div', { class: 'section-title', text: 'Kick người chơi' }),
       el('div', { class: 'row' }, [this.kickName, el('button', { class: 'btn btn-danger btn-small', text: 'Kick', onclick: kick })]),

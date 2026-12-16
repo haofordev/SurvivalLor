@@ -656,11 +656,27 @@ const BUILDING_DRAW: Record<Exclude<BuildingType, 'core'>, () => Sprite> = {
 const buildingCache = new Map<string, Sprite>();
 
 /** Sprite for a building type; `level` only matters for the core. */
+/**
+ * Visual tier of a house level (10 levels, 5 looks): 1 tent, 2–3 wooden hut, 4 reinforced cabin,
+ * 5–6 stone house, 7–10 fortress.
+ */
+export function houseTier(level: number): number {
+  if (level <= 1) return 1;
+  if (level <= 3) return 2;
+  if (level <= 4) return 3;
+  if (level <= 6) return 4;
+  return 5;
+}
+
+/** Houses are drawn bigger than their tile as they grow (scaled around the bottom center). */
+export const HOUSE_SCALE = [1, 1, 1.12, 1.24, 1.36, 1.5];
+
 export function buildingSprite(type: BuildingType, level = 1): Sprite {
-  const key = type === 'core' ? `core${level}` : type;
+  const tier = type === 'core' ? houseTier(level) : 0;
+  const key = type === 'core' ? `core${tier}` : type;
   let s = buildingCache.get(key);
   if (!s) {
-    s = type === 'core' ? coreSprite(Math.max(1, Math.min(5, level))) : BUILDING_DRAW[type]();
+    s = type === 'core' ? coreSprite(tier) : BUILDING_DRAW[type]();
     buildingCache.set(key, s);
   }
   return s;

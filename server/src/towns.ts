@@ -146,7 +146,7 @@ export class TownSystem {
       return;
     }
     if ((this.game.world.coreOf(p.key)?.level ?? 0) < TOWN_MIN_CORE_LEVEL) {
-      this.game.toast(s, `Cần nhà chính cấp ${TOWN_MIN_CORE_LEVEL} để lập thị trấn`, 'error');
+      this.game.toast(s, `Cần nhà cấp ${TOWN_MIN_CORE_LEVEL} để lập thị trấn`, 'error');
       return;
     }
     if (this.findByName(name)) {

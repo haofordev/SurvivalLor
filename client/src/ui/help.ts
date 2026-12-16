@@ -1,4 +1,5 @@
 /** Controls help card (H). */
+import { EARLY_DAYS } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
 
@@ -10,14 +11,13 @@ const CONTROLS: [string, string][] = [
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, băng bó)'],
   ['I / Tab', 'Túi đồ'],
-  ['C', 'Chế tạo'],
-  ['B', 'Xây dựng (chuột trái đặt, giữ để kéo)'],
-  ['X', 'Chế độ phá dỡ'],
-  ['E / Chuột phải', 'Tương tác: mở rương, nhà chính'],
+  ['C', 'Chế tạo (trong hàng rào nhà có sẵn mọi trạm)'],
+  ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ · mở rương báu, rương'],
+  ['R', 'Sửa nhà nhanh bằng gỗ (đứng trong hàng rào)'],
+  ['M', 'Bản đồ toàn thế giới'],
   ['T', 'Thiên phú (điểm kỹ năng)'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
-  ['M', 'Chợ (đổi đồ với người chơi khác)'],
-  ['Chuột phải / Esc', 'Thoát chế độ xây / phá'],
+  ['K', 'Chợ (đổi đồ với người chơi khác)'],
   ['Enter', 'Trò chuyện (Tab: đổi kênh Tất cả / Chợ / Thành)'],
   ['/nick <biệt danh>', 'Gõ trong chat để đổi biệt danh (/nick để xóa)'],
   ['Con lăn chuột', 'Phóng to / thu nhỏ'],
@@ -33,12 +33,14 @@ export class HelpPanel extends Panel {
     this.body.append(
       table,
       el('div', { class: 'tips' }, [
-        el('div', { text: '🌲 Chặt cây lấy gỗ, đập đá, hái bụi cây lấy quả mọng và sợi.' }),
-        el('div', { text: '🌙 Ban đêm quái vật xuất hiện — hãy dựng lửa trại, tường và đuốc trước khi trời tối.' }),
-        el('div', { text: '🏠 Xây Nhà chính để có lãnh địa riêng; nâng cấp để mở khóa rương, tường đá, tháp canh.' }),
-        el('div', { text: '🛏️ Đặt giường để hồi sinh tại căn cứ của bạn.' }),
-        el('div', { text: '🩸 Đêm trăng máu: quái vật đông và mạnh hơn — hãy cùng thành phòng thủ.' }),
-        el('div', { text: '👹 Hộ vệ cổ đại canh giữ hang ổ trên bản đồ — tránh vùng tròn đỏ khi nó dậm đất.' }),
+        el('div', { text: '🏠 Mỗi người có sẵn một ngôi nhà có hàng rào. Nâng cấp nhà để rào rộng hơn, giáp dày hơn, kho to hơn; từ cấp 4 nhà có tháp tự bắn quái.' }),
+        el('div', { text: '🛡 Giáp nhà là hàng rào: quái đánh vào rào làm mất giáp, đêm càng về sau mỗi đòn càng đau. Sửa bằng gỗ (R), gia cố bằng đá.' }),
+        el('div', { text: `☠ Ngày 1–${EARLY_DAYS}: đừng đi quá vòng tròn đỏ quanh nhà, ra xa là vào vùng ổ quái. Ổ quái có quái canh cả ngày lẫn đêm.` }),
+        el('div', { text: '🌙 Xem đồng hồ góc phải để biết bao lâu nữa trời tối, và về trong hàng rào trước khi đêm xuống.' }),
+        el('div', { text: '🧭 Mỗi vùng nhà có tài nguyên riêng (rừng, núi đá, đồng cỏ): thiếu gì thì đổi ở Chợ (K).' }),
+        el('div', { text: '🧰 Rương báu giấu khắp bản đồ, chỉ hiện khi đến thật gần. Bấm E để mở.' }),
+        el('div', { text: '🩸 Đêm trăng máu: quái vật đông và mạnh hơn, hãy cùng thành phòng thủ.' }),
+        el('div', { text: '👹 Hộ vệ cổ đại canh giữ hang ổ trên bản đồ: tránh vùng tròn đỏ khi nó dậm đất.' }),
       ]),
       el('div', { class: 'help-footer' }, [el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: logout })]),
     );

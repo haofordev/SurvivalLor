@@ -1,4 +1,4 @@
-/** Damage to players, monsters, and buildings (shared by player actions, monsters, towers, the boss). */
+/** Damage to players, monsters, and buildings (shared by player actions, monsters, house turrets, the boss). */
 import { ITEMS, MONSTERS, addItem } from '../../shared/index';
 import { removeBuilding } from './buildings';
 import type { Game, Session } from './game';
@@ -9,18 +9,19 @@ import { round2 } from './util';
 import type { Building } from './world';
 import { giveXp, giveXpWithFx } from './xp';
 
-/** Who dealt the damage: a player (drops + XP to them) or a tower (XP to its owner, drops lost). */
+/** Who dealt the damage: a player (drops + XP to them) or a house turret (XP to its owner, drops lost). */
 export type Attacker = { player: Player; session: Session | null } | { towerOwner: string };
 
 /**
- * Damages a player. `fromMonster` applies the toughness talent (all monster / boss sources);
- * starvation does not.
+ * Damages a player. `fromMonster` applies the toughness talent (all monster / boss sources) and
+ * cancels a treasure opening; starvation does neither.
  */
 export function damagePlayer(game: Game, p: Player, amount: number, opts: { fx?: boolean; fromMonster?: boolean } = {}): void {
   if (p.dead || !(amount > 0)) return;
   const dmg = opts.fromMonster ? amount * p.eff.damageTakenMult : amount;
   p.hp -= dmg;
   p.lastDamageSim = game.world.simTime;
+  if (opts.fromMonster) game.treasures.onPlayerDamaged(p);
   if (opts.fx !== false) game.sendNear(p.x, p.y, { t: 'fx', kind: 'dmg', x: round2(p.x), y: round2(p.y), amount: Math.round(dmg) });
   if (p.hp <= 0) {
     p.hp = 0;
@@ -47,7 +48,10 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   if (!attacker) return;
   if ('towerOwner' in attacker) {
     const owner = game.players.get(attacker.towerOwner);
-    if (owner) giveXpWithFx(game, owner, def.xp);
+    if (owner) {
+      giveXpWithFx(game, owner, def.xp);
+      game.story.onKill(owner);
+    }
     return;
   }
   const { player, session } = attacker;
@@ -63,12 +67,18 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
   if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
   giveXp(game, player, def.xp);
+  game.story.onKill(player);
 }
 
+/** Damages a building. A house only loses armor (clamped at 0, never destroyed); other buildings break at 0. */
 export function damageBuilding(game: Game, b: Building, amount: number): void {
   if (!game.world.buildings.has(b.id) || !(amount > 0)) return;
+  if (b.type === 'core') {
+    game.houses.damage(b, amount);
+    return;
+  }
   b.hp -= amount;
   game.sendNear(b.x + 0.5, b.y + 0.5, { t: 'fx', kind: 'dmg', x: b.x + 0.5, y: b.y + 0.5, amount: Math.round(amount) });
   if (b.hp > 0) game.broadcastBuilding(b);
-  else removeBuilding(game, b, 'destroyed');
+  else removeBuilding(game, b);
 }

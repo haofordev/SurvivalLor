@@ -11,13 +11,24 @@ const CPX = CH * TILE;
 const MAX_CHUNKS = 72;
 const BUILDS_PER_FRAME = 6;
 
-type RGB = [number, number, number];
+export type RGB = [number, number, number];
 const BASE: Record<number, RGB> = {
   [Terrain.Grass]: [94, 145, 62],
   [Terrain.Water]: [52, 104, 160],
   [Terrain.Sand]: [212, 194, 136],
   [Terrain.Forest]: [60, 104, 44],
+  [Terrain.Rocky]: [126, 116, 101],
 };
+
+/** Flat colours per terrain for the minimap / full map. */
+export const MAP_COLORS: Record<number, RGB> = {
+  [Terrain.Grass]: [96, 150, 64],
+  [Terrain.Water]: [50, 100, 156],
+  [Terrain.Sand]: [214, 196, 138],
+  [Terrain.Forest]: [50, 92, 38],
+  [Terrain.Rocky]: [138, 128, 112],
+};
+export const MAP_DEEP_WATER: RGB = [38, 78, 130];
 const SHADES = 8;
 
 function shadeList(rgb: RGB): string[] {
@@ -187,6 +198,39 @@ export class TerrainLayer {
               g.fillRect(px + ((h3 * (k + 2) * 13.1) % 1) * 28, py + ((h2 * (k + 7) * 7.9) % 1) * 28, 2, 2);
             }
           }
+        } else if (t === Terrain.Rocky) {
+          // gravel specks + a few pebbles with a lit top and a shadow, sometimes a hairline crack
+          g.fillStyle = 'rgba(70,62,52,0.45)';
+          for (let k = 0; k < 5; k++) g.fillRect(px + ((h3 * (k + 2) * 13.1) % 1) * 29, py + ((h2 * (k + 7) * 7.9) % 1) * 29, 2, 2);
+          g.fillStyle = 'rgba(200,192,176,0.35)';
+          for (let k = 0; k < 3; k++) g.fillRect(px + ((h2 * (k + 4) * 9.7) % 1) * 29, py + ((h3 * (k + 3) * 5.3) % 1) * 29, 1.5, 1.5);
+          const pebbles = h2 < 0.55 ? 1 + Math.floor(h3 * 2.5) : 0;
+          for (let k = 0; k < pebbles; k++) {
+            const ox = px + 5 + ((h * (k + 2) * 23.7) % 1) * 22;
+            const oy = py + 6 + ((h3 * (k + 6) * 15.1) % 1) * 20;
+            const r = 2 + ((h2 * (k + 1) * 31.3) % 1) * 2.6;
+            g.fillStyle = 'rgba(52,46,38,0.45)';
+            g.beginPath();
+            g.ellipse(ox + 0.8, oy + 1.2, r, r * 0.72, 0, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = k % 2 ? '#9d9384' : '#8b8173';
+            g.beginPath();
+            g.ellipse(ox, oy, r, r * 0.72, 0, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = 'rgba(232,226,212,0.45)';
+            g.beginPath();
+            g.ellipse(ox - r * 0.3, oy - r * 0.3, r * 0.45, r * 0.28, 0, 0, Math.PI * 2);
+            g.fill();
+          }
+          if (h3 > 0.86) {
+            g.strokeStyle = 'rgba(60,52,44,0.5)';
+            g.lineWidth = 1;
+            g.beginPath();
+            g.moveTo(px + 4 + h2 * 10, py + 6 + h * 8);
+            g.lineTo(px + 12 + h3 * 6, py + 14 + h2 * 6);
+            g.lineTo(px + 18 + h * 8, py + 16 + h3 * 10);
+            g.stroke();
+          }
         } else if (t === Terrain.Water) {
           // foam along land edges
           g.fillStyle = 'rgba(230,245,255,0.35)';
@@ -205,11 +249,15 @@ export class TerrainLayer {
         const ty = by + y;
         if (!w.inBounds(tx, ty)) continue;
         const t = w.terrain[ty * w.w + tx];
-        if (t !== Terrain.Sand) continue;
-        g.fillStyle = 'rgba(120,150,70,0.25)';
+        if (t !== Terrain.Sand && t !== Terrain.Rocky) continue;
+        g.fillStyle = t === Terrain.Sand ? 'rgba(120,150,70,0.25)' : 'rgba(96,120,64,0.22)';
         const px = x * TILE;
         const py = y * TILE;
-        const n = (dx: number, dy: number) => w.inBounds(tx + dx, ty + dy) && w.terrain[(ty + dy) * w.w + tx + dx] === Terrain.Grass;
+        const n = (dx: number, dy: number) => {
+          if (!w.inBounds(tx + dx, ty + dy)) return false;
+          const o = w.terrain[(ty + dy) * w.w + tx + dx];
+          return o === Terrain.Grass || (t === Terrain.Rocky && o === Terrain.Forest);
+        };
         if (n(0, -1)) g.fillRect(px, py, TILE, 4);
         if (n(0, 1)) g.fillRect(px, py + TILE - 4, TILE, 4);
         if (n(-1, 0)) g.fillRect(px, py, 4, TILE);

@@ -1,4 +1,7 @@
-/** Chests: access rules, open-chest viewers, put / take. */
+/**
+ * Containers: chests and house storage (the `core` building, CORE_LEVELS[level].storage slots).
+ * Access rules, open-container viewers, put / take.
+ */
 import { BUILDINGS, INTERACT_RANGE, INV_SIZE, ITEMS, addItem } from '../../shared/index';
 import type { Game, Session } from './game';
 import type { Player } from './players';
@@ -7,7 +10,7 @@ import type { Building } from './world';
 
 type Msg = Record<string, unknown>;
 
-/** Owner, the owner's town members, and the admin may use a chest. */
+/** Owner, the owner's town members, and the admin may use a chest or house storage. */
 export function canAccessContainer(game: Game, s: Session, b: Building): boolean {
   if (s.isAdmin || b.ownerKey === s.key) return true;
   const town = game.towns.townOf(s.key);
@@ -17,10 +20,12 @@ export function canAccessContainer(game: Game, s: Session, b: Building): boolean
 function chestById(game: Game, id: unknown): Building | undefined {
   if (typeof id !== 'string') return undefined;
   const b = game.world.buildings.get(id);
-  return b && b.slots && BUILDINGS[b.type].container ? b : undefined;
+  return b && b.slots && (b.type === 'core' || BUILDINGS[b.type].container) ? b : undefined;
 }
 
-function inRange(p: Player, b: Building, extra = 0): boolean {
+/** A chest: within INTERACT_RANGE. A house: inside its fence or within INTERACT_RANGE. */
+function inRange(game: Game, p: Player, b: Building, extra = 0): boolean {
+  if (b.type === 'core') return game.houses.inReach(p, b, extra);
   return Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= INTERACT_RANGE + extra;
 }
 
@@ -50,7 +55,7 @@ export function checkChestViewers(game: Game): void {
     if (!s.openChest) continue;
     const b = chestById(game, s.openChest);
     const p = s.player;
-    if (!b || !p || !s.inWorld || !inRange(p, b, 1) || !canAccessContainer(game, s, b)) closeChestFor(game, s);
+    if (!b || !p || !s.inWorld || !inRange(game, p, b, 1) || !canAccessContainer(game, s, b)) closeChestFor(game, s);
   }
 }
 
@@ -58,12 +63,13 @@ export function checkChestViewers(game: Game): void {
 function usableChest(game: Game, s: Session, p: Player, id: unknown): Building | undefined {
   const b = chestById(game, id);
   if (!b || p.dead) return undefined;
+  const house = b.type === 'core';
   if (!canAccessContainer(game, s, b)) {
-    game.toast(s, 'Bạn không có quyền mở rương này', 'error');
+    game.toast(s, house ? 'Bạn không có quyền mở kho của nhà này' : 'Bạn không có quyền mở rương này', 'error');
     return undefined;
   }
-  if (!inRange(p, b)) {
-    game.toast(s, 'Hãy đến gần rương hơn', 'error');
+  if (!inRange(game, p, b)) {
+    game.toast(s, house ? 'Hãy về gần nhà hơn' : 'Hãy đến gần rương hơn', 'error');
     return undefined;
   }
   return b;
@@ -87,7 +93,7 @@ export function handleChestPut(game: Game, s: Session, p: Player, m: Msg): void 
   if (!b || !stack) return;
   const left = addItem(b.slots!, stack.item, stack.qty);
   if (left === stack.qty) {
-    game.toast(s, 'Rương đã đầy', 'error');
+    game.toast(s, b.type === 'core' ? 'Kho nhà đã đầy' : 'Rương đã đầy', 'error');
     return;
   }
   if (left > 0) stack.qty = left;

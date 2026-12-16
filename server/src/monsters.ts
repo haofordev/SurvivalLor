@@ -1,4 +1,9 @@
-/** Monster spawning and AI (zombies at night, wolves in forests, Blood Moon raiders). The boss AI lives in boss.ts. */
+/**
+ * Monster spawning and AI: zombies at night, wolves in forests, Blood Moon raiders, days 1–2 hunters,
+ * nest guards (nests.ts) and the boss (boss.ts). Non-boss monsters get stronger every day (monsterScale,
+ * fixed at spawn). Intact house fences stop monsters in both directions: a monster that wants to get
+ * across hits the fence instead (houses.ts).
+ */
 import {
   BUILDINGS,
   MONSTERS,
@@ -6,7 +11,10 @@ import {
   PLAYER_RADIUS,
   Terrain,
   circleBlocked,
+  fenceRadius,
+  insideFence,
   isNight,
+  monsterScale,
   moveCircle,
   tileBlocked,
   type MonsterKind,
@@ -14,6 +22,7 @@ import {
 } from '../../shared/index';
 import { damageBuilding, damageMonster, damagePlayer } from './combat';
 import type { Game } from './game';
+import { houseLike } from './houses';
 import type { Player } from './players';
 import { round1, round2 } from './util';
 import type { Building } from './world';
@@ -26,8 +35,12 @@ export interface Monster {
   a: number;
   hp: number;
   maxHp: number;
+  /** Attack damage multiplier fixed at spawn (monsterScale; 1 for the boss). */
+  dmgMult: number;
   /** simTime when the next attack is allowed. */
   nextAttack: number;
+  /** simTime when the next fence hit is allowed. */
+  nextFenceHit: number;
   wanderDir: number;
   wanderUntil: number;
   wandering: boolean;
@@ -36,26 +49,46 @@ export interface Monster {
   steerUntil: number;
   /** Passive damage (sunlight, spikes) not yet shown as fx. */
   fxAcc: number;
-  /** Blood Moon raider: heads for this core. */
+  /** Blood Moon raider: heads for this house. */
   raidCoreId?: string;
-  /** Summoned by the boss: does not burn in daylight. */
+  /** Does not burn in daylight (boss summons, night nest guards, night hunters). */
   noBurn?: boolean;
+  /** Guard of this nest (nests.ts runs its AI). */
+  nestId?: string;
+  /** Days 1–2 hunter: chases this player (account key). */
+  huntKey?: string;
+  /** Nest guard walking back to its nest, since simTime returnSince. */
+  returning?: boolean;
+  returnSince?: number;
 }
 
 export interface SpawnOptions {
   raidCoreId?: string;
   noBurn?: boolean;
+  nestId?: string;
+  huntKey?: string;
+  /** Spawn tile at least this far from every in-world player. */
+  minPlayerDist?: number;
 }
 
-const GLOBAL_CAP = 80;
-const BLOOD_MOON_CAP = 150;
+const GLOBAL_CAP = 100;
+const BLOOD_MOON_CAP = 160;
 const ZOMBIE_SPAWN_INTERVAL = 3;
 const WOLF_SPAWN_INTERVAL = 4;
 const ZOMBIE_LOCAL_RANGE = 25;
 const DESPAWN_DIST = 50;
 const SUN_DPS = 10;
-/** Raiders leave their core to chase a player this close. */
+/** Raiders leave their house to chase a player this close. */
 const RAID_AGGRO = 6;
+/** Raid waves spawn this far outside the fence. */
+const RAID_MIN_OUT = 16;
+const RAID_MAX_OUT = 22;
+/** Night AI: idle monsters go for a defended house within this distance. */
+const NIGHT_HOUSE_RANGE = 30;
+/** Hunters keep chasing their player up to this distance. */
+const HUNT_RANGE = 40;
+/** Nothing spawns within fenceRadius + this of a house. */
+const HOUSE_SPAWN_GAP = 3;
 const STEER_ANGLE = (75 * Math.PI) / 180;
 const MAX_LIGHT = Math.max(...Object.values(BUILDINGS).map((b) => b.light ?? 0));
 
@@ -87,6 +120,7 @@ export class MonsterSystem {
   update(dt: number): void {
     const players = this.game.worldPlayers();
     this.spawn(dt, players);
+    this.game.nests.update(dt, players);
     for (const m of [...this.game.monsters.values()]) {
       if (!this.game.monsters.has(m.id)) continue;
       if (MONSTERS[m.kind].boss) this.game.boss.ai(m, dt, players);
@@ -97,17 +131,23 @@ export class MonsterSystem {
 
   // ---------------------------------------------------------------- Spawning
 
+  /** Adds a monster; non-boss monsters are scaled by monsterScale(day, night) now. */
   add(kind: MonsterKind, x: number, y: number, opts: SpawnOptions = {}): Monster {
     const def = MONSTERS[kind];
+    const world = this.game.world;
+    const scale = def.boss ? { hp: 1, damage: 1 } : monsterScale(world.day, isNight(world.t, this.game.dayFraction));
+    const maxHp = Math.max(1, Math.round(def.maxHp * scale.hp));
     const m: Monster = {
       id: `m${this.nextId++}`,
       kind,
       x,
       y,
       a: Math.random() * Math.PI * 2,
-      hp: def.maxHp,
-      maxHp: def.maxHp,
+      hp: maxHp,
+      maxHp,
+      dmgMult: scale.damage,
       nextAttack: 0,
+      nextFenceHit: 0,
       wanderDir: Math.random() * Math.PI * 2,
       wanderUntil: 0,
       wandering: false,
@@ -117,6 +157,8 @@ export class MonsterSystem {
     };
     if (opts.raidCoreId) m.raidCoreId = opts.raidCoreId;
     if (opts.noBurn) m.noBurn = true;
+    if (opts.nestId) m.nestId = opts.nestId;
+    if (opts.huntKey) m.huntKey = opts.huntKey;
     this.game.monsters.set(m.id, m);
     return m;
   }
@@ -131,7 +173,7 @@ export class MonsterSystem {
       this.zombieTimer = 0;
       if (isNight(world.t, this.game.dayFraction)) {
         const blood = this.game.blood.isBloodNight();
-        const limit = Math.min(10, 4 + Math.floor(world.day / 2)) * (blood ? 2 : 1);
+        const limit = Math.min(10, 2 + world.day) * (blood ? 2 : 1);
         for (const p of alive) {
           for (let k = 0; k < (blood ? 2 : 1); k++) {
             if (monsters.size >= this.cap) break;
@@ -147,12 +189,12 @@ export class MonsterSystem {
     if (this.wolfTimer >= WOLF_SPAWN_INTERVAL) {
       this.wolfTimer = 0;
       let wolves = 0;
-      for (const m of monsters.values()) if (m.kind === 'wolf') wolves++;
+      for (const m of monsters.values()) if (m.kind === 'wolf' && !m.nestId && !m.huntKey) wolves++;
       if (alive.length && wolves < players.length && monsters.size < this.cap) this.trySpawnWolf(alive, players);
     }
   }
 
-  /** Is (x, y) inside the light radius of a campfire / torch / core / tower? Zombies don't spawn there. */
+  /** Is (x, y) inside the light radius of a lit building (the house)? Zombies don't spawn there. */
   private isLit(x: number, y: number): boolean {
     for (const b of this.game.world.buildingsNear(x, y, MAX_LIGHT)) {
       const light = BUILDINGS[b.type].light;
@@ -161,9 +203,11 @@ export class MonsterSystem {
     return false;
   }
 
+  /** Free land tile for a monster, not near any house (nothing spawns within fenceRadius + 3 of a house). */
   private spawnTileOk(tx: number, ty: number, kind: MonsterKind): boolean {
     const world = this.game.world;
     if (!world.inBounds(tx, ty) || tileBlocked(world, tx, ty, true) || world.buildingObjAt(tx, ty)) return false;
+    if (this.game.houses.nearAnyHouse(tx + 0.5, ty + 0.5, HOUSE_SPAWN_GAP)) return false;
     return !circleBlocked(world, tx + 0.5, ty + 0.5, monsterRadius(kind), true);
   }
 
@@ -203,6 +247,7 @@ export class MonsterSystem {
   /** Spawns `count` monsters of `kind` on valid tiles between minD and maxD from (cx, cy). Returns how many spawned. */
   spawnAround(kind: MonsterKind, cx: number, cy: number, count: number, minD: number, maxD: number, opts: SpawnOptions = {}): number {
     let spawned = 0;
+    const players = opts.minPlayerDist ? this.game.worldPlayers() : [];
     for (let i = 0; i < count; i++) {
       if (this.game.monsters.size >= this.cap) break;
       for (let attempt = 0; attempt < 20; attempt++) {
@@ -211,6 +256,7 @@ export class MonsterSystem {
         const tx = Math.floor(cx + Math.cos(ang) * d);
         const ty = Math.floor(cy + Math.sin(ang) * d);
         if (!this.spawnTileOk(tx, ty, kind)) continue;
+        if (opts.minPlayerDist && players.some((p) => Math.hypot(p.x - tx - 0.5, p.y - ty - 0.5) < opts.minPlayerDist!)) continue;
         this.add(kind, tx + 0.5, ty + 0.5, opts);
         spawned++;
         break;
@@ -219,13 +265,14 @@ export class MonsterSystem {
     return spawned;
   }
 
-  /** One Blood Moon raid wave against a core. */
+  /** One Blood Moon raid wave against a house: spawned RAID_MIN_OUT..RAID_MAX_OUT tiles outside its fence. */
   spawnRaid(core: Building, zombies: number, brutes: number): number {
     const cx = core.x + 0.5;
     const cy = core.y + 0.5;
+    const r = fenceRadius(core.level ?? 1);
     return (
-      this.spawnAround('zombie', cx, cy, zombies, 16, 22, { raidCoreId: core.id }) +
-      this.spawnAround('brute', cx, cy, brutes, 16, 22, { raidCoreId: core.id })
+      this.spawnAround('zombie', cx, cy, zombies, r + RAID_MIN_OUT, r + RAID_MAX_OUT, { raidCoreId: core.id }) +
+      this.spawnAround('brute', cx, cy, brutes, r + RAID_MIN_OUT, r + RAID_MAX_OUT, { raidCoreId: core.id })
     );
   }
 
@@ -235,10 +282,11 @@ export class MonsterSystem {
     const game = this.game;
     const world = game.world;
     const def = MONSTERS[m.kind];
+    const night = isNight(world.t, game.dayFraction);
 
     // Passive damage: sunlight for night-only monsters, spikes underfoot.
     let passive = 0;
-    if (def.nightOnly && !m.noBurn && !isNight(world.t, game.dayFraction)) passive += SUN_DPS * dt;
+    if (def.nightOnly && !m.noBurn && !night) passive += SUN_DPS * dt;
     const under = world.buildingObjAt(Math.floor(m.x), Math.floor(m.y));
     const spikeDps = under ? BUILDINGS[under.type].damage : undefined;
     if (spikeDps) passive += spikeDps * dt;
@@ -256,27 +304,41 @@ export class MonsterSystem {
     let core: Building | undefined;
     if (m.raidCoreId) {
       core = world.buildings.get(m.raidCoreId);
-      if (!core) m.raidCoreId = undefined; // core gone: behave like a normal monster
+      if (!core) m.raidCoreId = undefined;
     }
-    const aggro = core ? RAID_AGGRO : def.aggroRange;
 
-    // Target the nearest living player in aggro range; despawn when far from everyone (raiders stay until dawn).
+    // Despawn when far from everyone (raiders stay until they die or burn at dawn).
     let nearest = Infinity;
-    let target: Player | null = null;
-    let targetDist = Infinity;
-    for (const p of players) {
-      const d = Math.hypot(p.x - m.x, p.y - m.y);
-      if (d < nearest) nearest = d;
-      if (!p.dead && d <= aggro && d < targetDist) {
-        target = p;
-        targetDist = d;
-      }
-    }
+    for (const p of players) nearest = Math.min(nearest, Math.hypot(p.x - m.x, p.y - m.y));
     if (!core && nearest > DESPAWN_DIST) {
       game.monsters.delete(m.id);
       return;
     }
 
+    if (m.nestId && game.nests.ai(m, dt, players)) return;
+
+    // Days 1–2 hunter: goes after its player wherever they are (until they get home or die).
+    if (m.huntKey) {
+      const prey = game.players.get(m.huntKey);
+      const d = prey ? Math.hypot(prey.x - m.x, prey.y - m.y) : Infinity;
+      if (prey && !prey.dead && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
+        this.engage(m, prey, d, dt);
+        return;
+      }
+      m.huntKey = undefined;
+    }
+
+    const aggro = core ? RAID_AGGRO : def.aggroRange;
+    let target: Player | null = null;
+    let targetDist = Infinity;
+    for (const p of players) {
+      if (p.dead) continue;
+      const d = Math.hypot(p.x - m.x, p.y - m.y);
+      if (d <= aggro && d < targetDist) {
+        target = p;
+        targetDist = d;
+      }
+    }
     if (target) {
       this.engage(m, target, targetDist, dt);
       return;
@@ -285,10 +347,32 @@ export class MonsterSystem {
       this.moveTo(m, core.x + 0.5, core.y + 0.5, def.speed * dt);
       return;
     }
+    if (night) {
+      const house = this.nightHouse(m);
+      if (house) {
+        this.moveTo(m, house.x + 0.5, house.y + 0.5, def.speed * dt);
+        return;
+      }
+    }
     this.wander(m, dt);
   }
 
-  /** Melee the target if in reach, otherwise chase it. */
+  /** Nearest defended house with an intact fence within NIGHT_HOUSE_RANGE. */
+  private nightHouse(m: Monster): Building | undefined {
+    let best: Building | undefined;
+    let bestD = NIGHT_HOUSE_RANGE;
+    for (const b of this.game.world.byType('core')) {
+      if (b.hp <= 0) continue;
+      const d = Math.hypot(b.x + 0.5 - m.x, b.y + 0.5 - m.y);
+      if (d <= bestD && this.game.houses.defended(b)) {
+        best = b;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** Melee the target if in reach (also across a fence), otherwise chase it. */
   engage(m: Monster, target: Player, dist: number, dt: number): void {
     const def = MONSTERS[m.kind];
     const dx = target.x - m.x;
@@ -297,24 +381,24 @@ export class MonsterSystem {
     if (dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4) {
       if (this.game.world.simTime >= m.nextAttack) {
         m.nextAttack = this.game.world.simTime + def.attackCooldown;
-        damagePlayer(this.game, target, def.damage, { fromMonster: true });
+        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true });
       }
       return;
     }
-    if (dist > 1e-6) this.chase(m, dx / dist, dy / dist, def.speed * dt);
+    if (dist > 1e-6) this.chase(m, dx / dist, dy / dist, def.speed * dt, target.x, target.y);
   }
 
-  /** Walks toward a point (attacking blocking buildings on the way). */
+  /** Walks toward a point (hitting a fence or blocking building in the way). */
   moveTo(m: Monster, x: number, y: number, step: number): void {
     const dx = x - m.x;
     const dy = y - m.y;
     const d = Math.hypot(dx, dy);
     if (d < 1e-3) return;
     m.a = Math.atan2(dy, dx);
-    this.chase(m, dx / d, dy / d, Math.min(step, d));
+    this.chase(m, dx / d, dy / d, Math.min(step, d), x, y);
   }
 
-  private wander(m: Monster, dt: number): void {
+  wander(m: Monster, dt: number): void {
     const world = this.game.world;
     const now = world.simTime;
     if (now >= m.wanderUntil) {
@@ -326,21 +410,41 @@ export class MonsterSystem {
     const step = MONSTERS[m.kind].speed * 0.3 * dt;
     const dx = Math.cos(m.wanderDir) * step;
     const dy = Math.sin(m.wanderDir) * step;
-    const res = moveCircle(world, m.x, m.y, dx, dy, monsterRadius(m.kind), true);
-    if (Math.hypot(res.x - m.x, res.y - m.y) < step * 0.5) m.wanderUntil = now; // bumped into something: pick a new direction
+    const r = monsterRadius(m.kind);
+    const res = moveCircle(world, m.x, m.y, dx, dy, r, true);
+    if (this.game.houses.fenceBetween(m.x, m.y, res.x, res.y, r)) {
+      m.wanderUntil = now; // a fence: pick a new direction
+      return;
+    }
+    if (Math.hypot(res.x - m.x, res.y - m.y) < step * 0.5) m.wanderUntil = now; // bumped into something
     m.x = res.x;
     m.y = res.y;
     m.a = m.wanderDir;
   }
 
-  /** Moves toward (ux, uy); attacks a blocking building ahead, or steers around trees / water. */
-  chase(m: Monster, ux: number, uy: number, step: number): void {
-    const world = this.game.world;
+  /**
+   * Moves toward (ux, uy) aiming at (gx, gy). An intact fence between the monster and its goal gets hit;
+   * a fence that is merely in the way (goal on the same side) is walked around. Other obstacles:
+   * blocking buildings are attacked, trees / water are steered around.
+   */
+  chase(m: Monster, ux: number, uy: number, step: number, gx: number, gy: number): void {
+    const game = this.game;
+    const world = game.world;
     const now = world.simTime;
     const r = monsterRadius(m.kind);
     const steering = now < m.steerUntil;
     const [dx, dy] = steering ? rotate(ux, uy, m.steerSide * STEER_ANGLE) : [ux, uy];
     const res = moveCircle(world, m.x, m.y, dx * step, dy * step, r, true);
+    const fence = game.houses.fenceBetween(m.x, m.y, res.x, res.y, r);
+    if (fence) {
+      const h = houseLike(fence);
+      if (insideFence(h, m.x, m.y) !== insideFence(h, gx, gy)) {
+        game.houses.fenceHit(m, fence);
+        return;
+      }
+      this.skirtFence(m, fence, ux, uy, step, r);
+      return;
+    }
     const moved = Math.hypot(res.x - m.x, res.y - m.y);
     const progress = (res.x - m.x) * ux + (res.y - m.y) * uy;
     m.x = res.x;
@@ -358,15 +462,39 @@ export class MonsterSystem {
 
     const b = this.blockingBuildingAhead(m, ux, uy);
     if (b) {
+      if (b.type === 'core') {
+        game.houses.fenceHit(m, b);
+        return;
+      }
       if (now >= m.nextAttack) {
         const def = MONSTERS[m.kind];
         m.nextAttack = now + def.attackCooldown;
-        damageBuilding(this.game, b, def.damage * (def.buildingMult ?? 1));
+        damageBuilding(game, b, def.damage * m.dmgMult * (def.buildingMult ?? 1));
       }
       return;
     }
     m.steerSide = this.pickSide(m, ux, uy);
     m.steerUntil = now + 0.5 + Math.random() * 0.7;
+  }
+
+  /** Walks along a fence (tangentially, the way closer to the wanted direction). */
+  private skirtFence(m: Monster, fence: Building, ux: number, uy: number, step: number, r: number): void {
+    const world = this.game.world;
+    const cx = fence.x + 0.5;
+    const cy = fence.y + 0.5;
+    const d = Math.hypot(m.x - cx, m.y - cy) || 1;
+    const rx = (m.x - cx) / d;
+    const ry = (m.y - cy) / d;
+    let tx = -ry;
+    let ty = rx;
+    if (tx * ux + ty * uy < 0) {
+      tx = -tx;
+      ty = -ty;
+    }
+    const res = moveCircle(world, m.x, m.y, tx * step, ty * step, r, true);
+    if (this.game.houses.fenceBetween(m.x, m.y, res.x, res.y, r)) return;
+    m.x = res.x;
+    m.y = res.y;
   }
 
   private blockingBuildingAhead(m: Monster, ux: number, uy: number): Building | undefined {
@@ -398,9 +526,10 @@ export class MonsterSystem {
     return left > right ? 1 : -1;
   }
 
-  /** Pushes overlapping monsters apart so they don't stack on one spot. */
+  /** Pushes overlapping monsters apart so they don't stack on one spot (never through a fence). */
   private separate(): void {
     const world = this.game.world;
+    const houses = this.game.houses;
     const list = [...this.game.monsters.values()];
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
@@ -421,10 +550,14 @@ export class MonsterSystem {
         const ny = Math.sin(ang) * push;
         const resA = moveCircle(world, a.x, a.y, -nx, -ny, ra, true);
         const resB = moveCircle(world, b.x, b.y, nx, ny, rb, true);
-        a.x = resA.x;
-        a.y = resA.y;
-        b.x = resB.x;
-        b.y = resB.y;
+        if (!houses.fenceBetween(a.x, a.y, resA.x, resA.y, ra)) {
+          a.x = resA.x;
+          a.y = resA.y;
+        }
+        if (!houses.fenceBetween(b.x, b.y, resB.x, resB.y, rb)) {
+          b.x = resB.x;
+          b.y = resB.y;
+        }
       }
     }
   }

@@ -14,7 +14,8 @@ function parsePort(v: string | undefined, fallback: number): number {
 
 export const PORT = parsePort(process.env.PORT, 3000);
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(REPO_ROOT, 'data'));
-export const CLIENT_DIST = path.join(REPO_ROOT, 'client', 'dist');
+/** Built client to serve. CLIENT_DIST overrides it (tests serve a build in a temp folder). */
+export const CLIENT_DIST = path.resolve(process.env.CLIENT_DIST || path.join(REPO_ROOT, 'client', 'dist'));
 
 export const PATHS = {
   accounts: path.join(DATA_DIR, 'accounts.json'),

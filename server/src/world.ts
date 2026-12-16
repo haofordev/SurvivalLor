@@ -3,10 +3,14 @@
  * Implements the shared CollisionWorld so shared collision helpers work on it directly.
  */
 import {
+  BIOMES,
   BUILDINGS,
   MAX_CORE_LEVEL,
   NODES,
   coreLevelDef,
+  houseMaxArmor,
+  maxReinforce,
+  type BiomeId,
   type BuildingState,
   type BuildingType,
   type CollisionWorld,
@@ -16,7 +20,7 @@ import {
   type Slot,
   type Terrain,
 } from '../../shared/index';
-import { generateMap } from './mapgen';
+import type { GeneratedMap } from './mapgen';
 import { hasKey, idNumber, isInt, isNum, sanitizeCost, sanitizeSlots } from './util';
 
 export interface ResourceNode {
@@ -41,11 +45,15 @@ export interface Building {
   ownerKey: string;
   /** Cost actually paid when placed (after talents); demolish refunds a share of this. */
   paid: Cost;
-  /** Cores only: 1..MAX_CORE_LEVEL. */
+  /** Cores (houses) only: 1..MAX_CORE_LEVEL. */
   level?: number;
-  /** Containers (chest) only. */
+  /** Cores (houses) only: reinforcements made (each +REINFORCE_ARMOR max armor). */
+  reinforce?: number;
+  /** Cores (houses) only: resource biome of the home site. */
+  biome?: BiomeId;
+  /** Containers: chest slots, or house storage (CORE_LEVELS[level].storage slots). */
   slots?: (Slot | null)[];
-  /** Towers: simTime of the next allowed shot (runtime only). */
+  /** House turret: simTime of the next allowed shot (runtime only). */
   nextShot?: number;
 }
 
@@ -68,6 +76,8 @@ export interface BuildingSave {
   owner: string;
   paid: Cost;
   level?: number;
+  reinforce?: number;
+  biome?: BiomeId;
   slots?: (Slot | null)[];
 }
 
@@ -98,7 +108,14 @@ export interface AddBuildingOptions {
   maxHp?: number;
   paid?: Cost;
   level?: number;
+  reinforce?: number;
+  biome?: BiomeId;
   slots?: (Slot | null)[];
+}
+
+/** Storage slot count of a house at `level`. */
+export function houseStorage(level: number): number {
+  return coreLevelDef(level).storage;
 }
 
 export class World implements CollisionWorld {
@@ -138,18 +155,19 @@ export class World implements CollisionWorld {
     this.buildingGrid = new Array(w * h);
   }
 
-  static generate(seed: number): World {
-    const map = generateMap(seed);
+  /** A fresh world from a generated map (terrain is final: it cannot change after a client got `welcome`). */
+  static fromMap(seed: number, map: GeneratedMap): World {
     const world = new World(seed, map.w, map.h, map.terrain, map.spawn);
-    for (const n of map.nodes) world.addNode(n.kind, n.x, n.y);
+    for (const n of map.nodes) if (!world.nodeGrid[n.y * map.w + n.x]) world.addNode(n.kind, n.x, n.y);
+    if (map.lair && world.inBounds(map.lair.x, map.lair.y)) world.lair = { x: map.lair.x, y: map.lair.y };
     return world;
   }
 
-  /** Rebuilds a world from saved data (v1 or v2). Throws on structurally invalid data; skips bad entries. */
+  /** Rebuilds a world from saved data (v3). Throws on structurally invalid data; skips bad entries. */
   static fromSave(d: WorldSaveData): World {
     const { w, h } = d;
     if (!isInt(w) || !isInt(h) || w < 16 || h < 16 || w > 2048 || h > 2048) throw new Error('invalid map size');
-    if (typeof d.terrain !== 'string' || d.terrain.length !== w * h || !/^[0-3]*$/.test(d.terrain)) {
+    if (typeof d.terrain !== 'string' || d.terrain.length !== w * h || !/^[0-4]*$/.test(d.terrain)) {
       throw new Error('invalid terrain');
     }
     const terrain = new Uint8Array(w * h);
@@ -185,6 +203,8 @@ export class World implements CollisionWorld {
         maxHp: isNum(b.maxHp) && b.maxHp > 0 ? b.maxHp : undefined,
         paid: sanitizeCost(b.paid) ?? undefined,
         level: isInt(b.level) ? b.level : undefined,
+        reinforce: isInt(b.reinforce) ? b.reinforce : undefined,
+        biome: hasKey(BIOMES, b.biome) ? b.biome : undefined,
         slots: b.slots,
       });
     }
@@ -209,6 +229,8 @@ export class World implements CollisionWorld {
       buildings: [...this.buildings.values()].map((b) => {
         const out: BuildingSave = { id: b.id, type: b.type, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp, owner: b.owner, paid: b.paid };
         if (b.level !== undefined) out.level = b.level;
+        if (b.reinforce !== undefined) out.reinforce = b.reinforce;
+        if (b.biome) out.biome = b.biome;
         if (b.slots) out.slots = b.slots;
         return out;
       }),
@@ -301,23 +323,30 @@ export class World implements CollisionWorld {
       const n = idNumber(bid);
       if (n >= this.nextBuildingId) this.nextBuildingId = n + 1;
     }
-    const level = type === 'core' ? Math.max(1, Math.min(MAX_CORE_LEVEL, opts.level ?? 1)) : undefined;
-    const baseMax = level !== undefined ? coreLevelDef(level).maxHp : def.maxHp;
-    const maxHp = opts.maxHp && opts.maxHp > 0 ? opts.maxHp : baseMax;
+    const isCore = type === 'core';
+    const level = isCore ? Math.max(1, Math.min(MAX_CORE_LEVEL, opts.level ?? 1)) : undefined;
+    const reinforce = isCore ? Math.max(0, Math.min(maxReinforce(level!), opts.reinforce ?? 0)) : undefined;
+    // A house's max armor always follows its level and reinforcements; other buildings keep theirs.
+    const maxHp = isCore ? houseMaxArmor(level!, reinforce) : opts.maxHp && opts.maxHp > 0 ? opts.maxHp : def.maxHp;
     const ownerKey = owner.toLowerCase();
     const b: Building = {
       id: bid,
       type,
       x,
       y,
-      hp: Math.max(1, Math.min(maxHp, opts.hp ?? maxHp)),
+      // A house can sit at 0 armor (fence broken); other buildings exist only while hp > 0.
+      hp: Math.max(isCore ? 0 : 1, Math.min(maxHp, opts.hp ?? maxHp)),
       maxHp,
       owner,
       ownerKey,
       paid: opts.paid ?? { ...def.cost },
     };
-    if (level !== undefined) b.level = level;
-    if (def.container) b.slots = sanitizeSlots(opts.slots, def.container);
+    if (isCore) {
+      b.level = level;
+      b.reinforce = reinforce;
+      if (opts.biome) b.biome = opts.biome;
+      b.slots = sanitizeSlots(opts.slots, houseStorage(level!));
+    } else if (def.container) b.slots = sanitizeSlots(opts.slots, def.container);
     this.buildings.set(bid, b);
     this.buildingGrid[y * this.w + x] = b;
     (this.byType(type) as Set<Building>).add(b);
@@ -350,6 +379,8 @@ export function buildingState(b: Building, town: string | null = null): Building
   if (b.type === 'core') {
     st.level = b.level ?? 1;
     st.town = town;
+    st.reinforce = b.reinforce ?? 0;
+    if (b.biome) st.biome = b.biome;
   }
   return st;
 }
