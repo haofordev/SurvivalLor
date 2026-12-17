@@ -8,7 +8,10 @@
  * and every monster hunting them gives up (see recruitHunters / HUNT_ALERT_RANGE).
  */
 import {
+  BOSS_SKILLS,
   BUILDINGS,
+  COMBAT,
+  DUNGEON_BOSS,
   EARLY_DAYS,
   HUNT_ALERT_RANGE,
   LEAVE_DIST,
@@ -27,16 +30,17 @@ import {
   insideFence,
   isNight,
   monsterScale,
+  monsterWindup,
   moveCircle,
   tileBlocked,
   type MonsterKind,
   type MonsterState,
 } from '../../shared/index';
-import { bossRage } from './bossSkills';
-import { damageBuilding, damageMonster, damagePlayer } from './combat';
+import { bossRage, isEnraged } from './bossSkills';
+import { damageBuilding, damageMonster, monsterHitsPlayer } from './combat';
 import type { Game } from './game';
 import { houseLike } from './houses';
-import type { Player } from './players';
+import { zoneOf, type Player } from './players';
 import { round1, round2 } from './util';
 import type { Building } from './world';
 
@@ -92,6 +96,15 @@ export interface Monster {
   /** Dungeon AI: spawn tile centre (the boss keeps close to it). */
   homeX?: number;
   homeY?: number;
+  /**
+   * Melee wind-up (attack telegraph, MonsterState.wind): the hit on player windKey lands at simTime windUntil if they
+   * are still within windReach + COMBAT.windupReachSlack (and not behind an intact fence); then windCd of cooldown.
+   */
+  windUntil?: number;
+  windKey?: string;
+  windReach?: number;
+  windDmg?: number;
+  windCd?: number;
 }
 
 export interface SpawnOptions {
@@ -104,6 +117,8 @@ export interface SpawnOptions {
   minPlayerDist?: number;
   /** Extra HP and damage multiplier on top of monsterScale (nest tier, see nestPower). */
   power?: number;
+  /** spawnAround: called with each monster it spawned (boss summons send fx 'summon'). */
+  onSpawn?: (m: Monster) => void;
 }
 
 const GLOBAL_CAP = 100;
@@ -150,6 +165,9 @@ export function monsterState(m: Monster, now: number): MonsterState {
   const st: MonsterState = { id: m.id, kind: m.kind, x: round2(m.x), y: round2(m.y), a: round2(m.a), hp: round1(Math.max(0, m.hp)), maxHp: m.maxHp };
   const raid = raidTarget(m, now);
   if (raid) st.raid = raid;
+  if (m.windUntil !== undefined) st.wind = round2(Math.max(0, m.windUntil - now));
+  const def = MONSTERS[m.kind];
+  if (def.dungeonBoss ? m.hp < m.maxHp * DUNGEON_BOSS.enrage.below : isEnraged(m)) st.enraged = true;
   return st;
 }
 
@@ -396,7 +414,8 @@ export class MonsterSystem {
         const ty = Math.floor(cy + Math.sin(ang) * d);
         if (!this.spawnTileOk(tx, ty, kind)) continue;
         if (opts.minPlayerDist && players.some((p) => Math.hypot(p.x - tx - 0.5, p.y - ty - 0.5) < opts.minPlayerDist!)) continue;
-        this.add(kind, tx + 0.5, ty + 0.5, opts);
+        const m = this.add(kind, tx + 0.5, ty + 0.5, opts);
+        opts.onSpawn?.(m);
         spawned++;
         break;
       }
@@ -462,6 +481,9 @@ export class MonsterSystem {
       }
       if (!game.monsters.has(m.id)) return;
     }
+
+    // A melee wind-up in progress takes the tick (boss-skill users tick it in their own AI, after their skills).
+    if (!BOSS_SKILLS[m.kind] && this.tickWindup(m)) return;
 
     if (m.leaving) {
       this.leave(m, dt);
@@ -630,14 +652,95 @@ export class MonsterSystem {
     const split = fenceSeparates(this.game.world.byType('core'), m.x, m.y, target.x, target.y);
     // Bosses reach further (bossReach) and, enraged, move and attack faster (bossRage); both 0 / 1 for others.
     const rage = bossRage(m);
-    if (!split && dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + bossReach(m.kind)) {
-      if (this.game.world.simTime >= m.nextAttack) {
-        m.nextAttack = this.game.world.simTime + def.attackCooldown / rage.rate;
-        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true, by: m.kind });
-      }
+    if (m.windUntil !== undefined) {
+      this.tickWindup(m); // normally already resolved by the AI this tick
+      return;
+    }
+    const reach = PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + bossReach(m.kind);
+    if (!split && dist <= reach) {
+      if (this.game.world.simTime >= m.nextAttack) this.startWindup(m, target, reach, def.damage * m.dmgMult, def.attackCooldown, rage.rate);
       return;
     }
     if (dist > 1e-6) this.chase(m, dx / dist, dy / dist, def.speed * rage.speed * dt, target.x, target.y);
+  }
+
+  // ---------------------------------------------------------------- Wind-up, knockback (combat.ts update)
+
+  /**
+   * Starts a melee wind-up against `target` (open world or a dungeon floor): the hit (`dmg`) lands
+   * monsterWindup(kind) / rate seconds later if the target is still in reach (tickWindup), then `cooldown` / rate.
+   */
+  startWindup(m: Monster, target: Player, reach: number, dmg: number, cooldown: number, rate = 1): void {
+    const now = this.game.world.simTime;
+    m.windUntil = now + monsterWindup(m.kind) / rate;
+    m.windKey = target.key;
+    m.windReach = reach;
+    m.windDmg = dmg;
+    m.windCd = cooldown / rate;
+    m.a = Math.atan2(target.y - m.y, target.x - m.x);
+  }
+
+  /** Drops a wind-up without a hit (the monster still waits its cooldown). */
+  cancelWindup(m: Monster): void {
+    if (m.windUntil === undefined) return;
+    m.nextAttack = Math.max(m.nextAttack, this.game.world.simTime + (m.windCd ?? 0));
+    m.windUntil = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
+  }
+
+  /**
+   * A wind-up in progress: true while winding up (the monster stands, facing its target). When the time is up the
+   * hit lands only if the target is alive, on the same map, within reach + COMBAT.windupReachSlack, not behind an
+   * intact fence and (open world, not a raider) not sheltered in their safe zone; then the cooldown starts. True
+   * on that tick too (the swing used it).
+   */
+  tickWindup(m: Monster): boolean {
+    if (m.windUntil === undefined) return false;
+    const game = this.game;
+    const now = game.world.simTime;
+    const target = m.windKey ? game.players.get(m.windKey) : undefined;
+    if (now < m.windUntil) {
+      if (target) m.a = Math.atan2(target.y - m.y, target.x - m.x);
+      return true;
+    }
+    const reach = (m.windReach ?? 0) + COMBAT.windupReachSlack;
+    const dmg = m.windDmg ?? 0;
+    m.nextAttack = now + (m.windCd ?? 0);
+    m.windUntil = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
+    if (!target || target.dead || zoneOf(target) !== m.zone || !game.sessionOf(target.key)?.inWorld) return true;
+    if (Math.hypot(target.x - m.x, target.y - m.y) > reach) return true; // stepped out: the swing misses
+    if (!m.zone) {
+      if (fenceSeparates(game.world.byType('core'), m.x, m.y, target.x, target.y)) return true;
+      if (!m.raidCoreId && this.sheltered.has(target)) return true;
+    }
+    monsterHitsPlayer(game, m, target, dmg);
+    return true;
+  }
+
+  /**
+   * Pushes a monster `dist` tiles along (ux, uy) (spear knockback), with the movement collision rules: never into
+   * walls, water or trees, never through an intact fence (it stops at it); on a dungeon floor against its walls.
+   */
+  knockback(m: Monster, ux: number, uy: number, dist: number): void {
+    const game = this.game;
+    const steps = Math.max(1, Math.ceil(dist / 0.2));
+    const sx = (ux * dist) / steps;
+    const sy = (uy * dist) / steps;
+    if (m.zone) {
+      const map = game.dungeons.zoneMap(m.zone);
+      if (!map) return;
+      const r = Math.min(monsterRadius(m.kind), WALL_RADIUS_MAX);
+      const res = moveCircle(map, m.x, m.y, ux * dist, uy * dist, r, true);
+      m.x = res.x;
+      m.y = res.y;
+      return;
+    }
+    const r = monsterRadius(m.kind);
+    for (let i = 0; i < steps; i++) {
+      const res = moveCircle(game.world, m.x, m.y, sx, sy, r, true);
+      if (game.houses.fenceBetween(m.x, m.y, res.x, res.y, r)) return;
+      m.x = res.x;
+      m.y = res.y;
+    }
   }
 
   /** Walks toward a point (hitting a fence or blocking building in the way). */
@@ -778,37 +881,64 @@ export class MonsterSystem {
     return left > right ? 1 : -1;
   }
 
-  /** Pushes overlapping monsters apart so they don't stack on one spot (never through a fence). */
+  /** Pushes crowding monsters apart (collision avoidance, never through a fence, walls or water). */
   private separate(): void {
     const world = this.game.world;
     const houses = this.game.houses;
-    const list = [...this.game.monsters.values()];
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        const ra = monsterRadius(a.kind);
-        const rb = monsterRadius(b.kind);
-        const minDist = ra + rb;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 >= minDist * minDist) continue;
-        const d = Math.sqrt(d2);
-        const push = (minDist - d) / 2;
-        // Coincident monsters: separate in a random direction.
-        const ang = d < 1e-4 ? Math.random() * Math.PI * 2 : Math.atan2(dy, dx);
-        const nx = Math.cos(ang) * push;
-        const ny = Math.sin(ang) * push;
-        const resA = moveCircle(world, a.x, a.y, -nx, -ny, ra, true);
-        const resB = moveCircle(world, b.x, b.y, nx, ny, rb, true);
-        if (!houses.fenceBetween(a.x, a.y, resA.x, resA.y, ra)) {
-          a.x = resA.x;
-          a.y = resA.y;
-        }
-        if (!houses.fenceBetween(b.x, b.y, resB.x, resB.y, rb)) {
-          b.x = resB.x;
-          b.y = resB.y;
+    separateMonsters([...this.game.monsters.values()], (m, dx, dy) => {
+      const r = monsterRadius(m.kind);
+      const res = moveCircle(world, m.x, m.y, dx, dy, r, true);
+      if (houses.fenceBetween(m.x, m.y, res.x, res.y, r)) return;
+      m.x = res.x;
+      m.y = res.y;
+    });
+  }
+}
+
+/** Against walls a dungeon floor monster counts as at most this big (see dungeons.ts wallRadius). */
+export const WALL_RADIUS_MAX = 0.45;
+
+/** Grid cell (tiles) of the separation pass: bigger than any (r1 + r2) × COMBAT.monsterSeparation. */
+const SEP_CELL = 2;
+
+/**
+ * Collision avoidance: every pair of monsters closer than (r1 + r2) × COMBAT.monsterSeparation is pushed apart, half
+ * the overlap each, through `move` (which applies the map's collision rules). Pairs come from a grid of SEP_CELL
+ * tiles, so it stays cheap with many monsters. Coincident monsters split in a random direction.
+ */
+export function separateMonsters(list: Monster[], move: (m: Monster, dx: number, dy: number) => void): void {
+  if (list.length < 2) return;
+  const cells = new Map<number, number[]>();
+  const key = (cx: number, cy: number) => (cx + 1024) * 4096 + (cy + 1024);
+  const cellOf = list.map((m) => [Math.floor(m.x / SEP_CELL), Math.floor(m.y / SEP_CELL)] as const);
+  cellOf.forEach(([cx, cy], i) => {
+    const k = key(cx, cy);
+    const c = cells.get(k);
+    if (c) c.push(i);
+    else cells.set(k, [i]);
+  });
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    const [cx, cy] = cellOf[i];
+    for (let gy = cy - 1; gy <= cy + 1; gy++) {
+      for (let gx = cx - 1; gx <= cx + 1; gx++) {
+        const c = cells.get(key(gx, gy));
+        if (!c) continue;
+        for (const j of c) {
+          if (j <= i) continue;
+          const b = list[j];
+          const minDist = (monsterRadius(a.kind) + monsterRadius(b.kind)) * COMBAT.monsterSeparation;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= minDist * minDist) continue;
+          const d = Math.sqrt(d2);
+          const push = (minDist - d) / 2;
+          const ang = d < 1e-4 ? Math.random() * Math.PI * 2 : Math.atan2(dy, dx);
+          const nx = Math.cos(ang) * push;
+          const ny = Math.sin(ang) * push;
+          move(a, -nx, -ny);
+          move(b, nx, ny);
         }
       }
     }

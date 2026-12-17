@@ -3,6 +3,7 @@
  * The server applies effects authoritatively; the client uses the same helpers for UI
  * (cooldowns, build costs, stat display), so both always agree.
  */
+import { MONSTER_SCALING, scaleCurve } from './combat';
 import { INNATE_BONUS, REPAIR_ARMOR_PER_WOOD, STAMINA_FULL_REGEN_SEC, VITAL_PER_LEVEL } from './constants';
 import { MONSTERS, weaponCooldown } from './data';
 import { leveledDamage, leveledGatherPower } from './shop';
@@ -185,9 +186,10 @@ export function repairWoodFor(missing: number, eff: TalentEffects): number {
  * and every day is worse than the one before. `day` is the 1-based day counter.
  */
 export function monsterScale(day: number, night: boolean): { hp: number; damage: number } {
-  const d = Math.max(0, day - 1);
-  // Night: hp +25% and damage +0.25 per day (user 2026-12-17 "mỗi đêm quái xác sống cần mạnh lên"; was +15%, +0.2).
-  return night ? { hp: 1 + 0.25 * d, damage: 1.4 + 0.25 * d } : { hp: 1 + 0.08 * d, damage: 1 + 0.1 * d };
+  // 2026-12-17 combat rebalance: a capped curve (MONSTER_SCALING in combat.ts) instead of uncapped linear growth
+  // (was night hp 1 + 0.25d, damage 1.4 + 0.25d; day hp 1 + 0.08d, damage 1 + 0.1d).
+  const c = night ? MONSTER_SCALING.night : MONSTER_SCALING.day;
+  return { hp: scaleCurve(c.hp, day), damage: scaleCurve(c.damage, day) };
 }
 
 /**

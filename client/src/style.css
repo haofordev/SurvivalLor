@@ -643,6 +643,17 @@ canvas.view {
   .game .chat-overlay {
     bottom: 80px;
   }
+  .game .mode-bar {
+    bottom: 158px;
+  }
+  /* Two menu columns: badges on the top-right corner so they don't cover the button on their left. */
+  .game .menu-dot {
+    left: auto;
+    right: -5px;
+    min-width: 16px;
+    height: 16px;
+    font-size: 10px;
+  }
 }
 
 @container view (max-width: 720px) {
@@ -833,7 +844,8 @@ canvas.view.mode-demolish {
 .mode-bar {
   position: absolute;
   left: 50%;
-  bottom: 88px;
+  /* Above the combat dock (status chips + skill bar, ui/skills.css), which sits above the hotbar. */
+  bottom: 182px;
   transform: translateX(-50%);
   padding: 7px 14px;
   border-radius: 8px;

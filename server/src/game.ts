@@ -45,6 +45,8 @@ import type { GeneratedMap } from './mapgen';
 import { Market } from './market';
 import { MonsterSystem, monsterState, type Monster } from './monsters';
 import { NestSystem } from './nests';
+import { ProjectileSystem } from './projectiles';
+import { handleSkill, handleSkillBar, handleSkillLearn, handleSkillReset, skillSelfState } from './skills';
 import { serializeWorld, type WorldExtras } from './persist';
 import {
   createPlayer,
@@ -58,6 +60,7 @@ import {
   handleSelect,
   handleSwap,
   handleUse,
+  loadSkills,
   processRegrowth,
   publicState,
   refreshEffects,
@@ -166,6 +169,7 @@ export class Game {
   readonly treasures: TreasureSystem;
   readonly trades: TradeSystem;
   readonly dungeons: DungeonSystem;
+  readonly projectiles: ProjectileSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private readonly resetHook?: (by: string, newMap: boolean) => Promise<void>;
@@ -197,6 +201,7 @@ export class Game {
     this.treasures = new TreasureSystem(this);
     this.trades = new TradeSystem(this);
     this.dungeons = new DungeonSystem(this);
+    this.projectiles = new ProjectileSystem(this);
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -375,6 +380,7 @@ export class Game {
     });
     const stored = this.storedTools(p.key);
     if (stored.length) st.stored = stored;
+    Object.assign(st, skillSelfState(p, this.world.simTime));
     return st;
   }
 
@@ -670,6 +676,15 @@ export class Game {
         return handleTalent(this, s, p, m);
       case 'talentReset':
         return handleTalentReset(this, s, p);
+      // Active skills (shared/skills.ts)
+      case 'skill':
+        return handleSkill(this, s, p, m);
+      case 'skillLearn':
+        return handleSkillLearn(this, s, p, m);
+      case 'skillReset':
+        return handleSkillReset(this, s, p);
+      case 'skillBar':
+        return handleSkillBar(this, s, p, m);
       // Market
       case 'market':
         return this.market.handleList(s);
@@ -833,6 +848,7 @@ export class Game {
         p.level = m.level;
         p.xp = 0;
         if (talentPointsSpent(p.talents) > talentPointsForLevel(p.level)) setTalents(p, {});
+        loadSkills(p, p.skills, p.skillBar); // a lower level: skills refunded if they no longer fit
         refreshEffects(p);
         if (!p.dead) {
           p.hp = p.eff.maxHp;
@@ -1007,6 +1023,7 @@ export class Game {
     this.boss.update();
     this.mobs.update(dt);
     this.dungeons.update(dt);
+    this.projectiles.update();
     updateTurrets(this);
     this.treasures.update(dt);
     this.trades.update();

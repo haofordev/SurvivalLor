@@ -4,22 +4,25 @@
  * - `known`: chests discovered this session, for the map. One is forgotten when the player is back within
  *   see range and the server no longer reports it (someone opened it).
  * - `opening`: own channeling progress from S2C `opening`.
- * Drawing: a half-buried chest per tier (y-sorted with the world), sparkles drawn above the night layer,
- * the "E: mở …" prompt and the opening progress bar in screen space.
+ * Drawing: a half-buried chest per tier (an upright billboard depth-sorted with the world), sparkles drawn above the
+ * night layer, the "E: mở …" prompt and the opening progress bar in screen space. Iso view since 2026-12-17: every
+ * screen position comes from TreasureView.project.
  */
-import { INTERACT_RANGE, PLAYER_RADIUS, TREASURES, TREASURE_SEE_RANGE } from '../../../shared/index';
+import { INTERACT_RANGE, TREASURES, TREASURE_SEE_RANGE } from '../../../shared/index';
 import type { TreasureState, TreasureTier } from '../../../shared/index';
 import { hashString } from '../util/color';
+import { PLAYER_TOP } from './characters';
 import type { PlayerView } from './entities';
+import { ISO_H, ISO_W, UPRIGHT_SCALE } from './iso';
 import { TILE, circle, ellipse, rrect } from './sprites';
 
 /** What the screen-space passes need from the renderer (Renderer satisfies it). */
 export interface TreasureView {
-  readonly s: number; // device px per tile
+  readonly s: number; // device px per view unit
   readonly dpr: number;
   visible(x: number, y: number, margin: number): boolean;
-  sx(wx: number): number; // world tiles -> CSS px
-  sy(wy: number): number;
+  /** World tiles (+ height in tiles) → CSS px. */
+  project(wx: number, wy: number, h?: number): [number, number];
 }
 
 interface Opening {
@@ -132,30 +135,36 @@ export class Treasures {
   }
 
   /**
-   * Sparkles, the epic glow and the opening burst. World transform (tile units); drawn after the night layer
-   * so the glints catch the eye in the dark too.
+   * Sparkles, the epic glow and the opening burst, in CSS px (ctx at the plain dpr transform); drawn after the night
+   * layer so the glints catch the eye in the dark too.
    */
   drawGlints(ctx: CanvasRenderingContext2D, view: TreasureView, now: number, dark: number): void {
     if (this.visible.size === 0 && this.bursts.length === 0) return;
+    const u = (view.s / view.dpr) * UPRIGHT_SCALE; // CSS px per tile of an upright sprite
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const t of this.visible.values()) {
       const cx = t.x + 0.5;
       const cy = t.y + 0.5;
       if (!view.visible(cx, cy, 1.5)) continue;
+      const [gx, gy] = view.project(cx, cy, 0.2);
       const seed = (hashString(t.id) % 1000) / 1000;
       const opening = this.opening?.id === t.id;
       if (t.tier === 'epic' || dark > 0.05) {
-        // Soft glow: always for epic, faint for the others at night.
+        // Soft glow on the ground (an ellipse in the iso view): always for epic, faint for the others at night.
         const pulse = 0.5 + 0.5 * Math.sin(now * 0.004 + seed * 6);
         const base = t.tier === 'epic' ? 0.16 + 0.1 * pulse + 0.18 * dark : (0.05 + 0.04 * pulse) * dark;
-        const r = t.tier === 'epic' ? 1.15 : 0.8;
-        const g = ctx.createRadialGradient(cx, cy + 0.1, 0, cx, cy + 0.1, r);
+        const r = (t.tier === 'epic' ? 1.15 : 0.8) * u * 1.1;
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.scale(1, ISO_H / ISO_W + 0.15);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
         g.addColorStop(0, `rgba(${GLINT_RGB[t.tier]},${base.toFixed(3)})`);
         g.addColorStop(1, `rgba(${GLINT_RGB[t.tier]},0)`);
         ctx.fillStyle = g;
-        circle(ctx, cx, cy + 0.1, r);
+        circle(ctx, 0, 0, r);
         ctx.fill();
+        ctx.restore();
       }
       const n = GLINTS[t.tier] + (opening ? 2 : 0);
       for (let i = 0; i < n; i++) {
@@ -167,9 +176,9 @@ export class Treasures {
         const a = Math.sin((phase / 0.45) * Math.PI);
         const h = fract((cycle + 1) * 0.6180339 + seed * (i + 2) * 7.13);
         const h2 = fract((cycle + 3) * 0.381966 + seed * (i + 5) * 3.71);
-        const x = cx - 0.36 + h * 0.72;
-        const y = cy - 0.15 + h2 * 0.42;
-        const size = (t.tier === 'epic' ? 0.16 : t.tier === 'rare' ? 0.13 : 0.1) * (0.6 + 0.4 * a);
+        const x = gx + (-0.36 + h * 0.72) * u;
+        const y = gy - (0.05 + h2 * 0.5) * u;
+        const size = (t.tier === 'epic' ? 0.16 : t.tier === 'rare' ? 0.13 : 0.1) * (0.6 + 0.4 * a) * u;
         const alpha = a * (t.tier === 'common' ? 0.55 : 0.85) * (1 + 0.3 * dark);
         star(ctx, x, y, size);
         ctx.fillStyle = `rgba(${GLINT_RGB[t.tier]},${Math.min(1, alpha).toFixed(3)})`;
@@ -182,10 +191,11 @@ export class Treasures {
       for (const b of this.bursts) {
         const e = (now - b.t0) / BURST_MS;
         const a = 1 - e;
+        const [bx, by] = view.project(b.x, b.y + 0.05, 0.3 + e * 0.6);
         for (let i = 0; i < 10; i++) {
           const ang = (i / 10) * Math.PI * 2 + e;
-          const d = 0.2 + e * 0.9;
-          star(ctx, b.x + Math.cos(ang) * d, b.y + Math.sin(ang) * d * 0.7 - e * 0.5, 0.13 * a + 0.04);
+          const d = (0.2 + e * 0.9) * u;
+          star(ctx, bx + Math.cos(ang) * d, by + Math.sin(ang) * d * 0.5, (0.13 * a + 0.04) * u);
           ctx.fillStyle = `rgba(${GLINT_RGB[b.tier]},${(a * 0.9).toFixed(3)})`;
           ctx.fill();
         }
@@ -207,15 +217,15 @@ export class Treasures {
       const t = n && this.visible.get(n.id);
       if (t) {
         ctx.globalAlpha = 0.8 + 0.2 * Math.sin(now * 0.006);
-        label(ctx, `E: mở ${TREASURES[t.tier].name}`, view.sx(t.x + 0.5), view.sy(t.y + 0.05) - 6, TEXT_COLOR[t.tier], 12, 700);
+        const [lx, ly] = view.project(t.x + 0.5, t.y + 0.5, 0.75);
+        label(ctx, `E: mở ${TREASURES[t.tier].name}`, lx, ly - 6, TEXT_COLOR[t.tier], 12, 700);
         ctx.globalAlpha = 1;
       }
     }
     const op = this.opening;
     if (op) {
-      const tp = view.s / view.dpr;
-      const x = view.sx(self.x);
-      const nameY = view.sy(self.y - PLAYER_RADIUS) - Math.max(8, tp * 0.22) - 4;
+      const [x, headY] = view.project(self.x, self.y, PLAYER_TOP);
+      const nameY = headY - 12;
       const y = nameY - (self.state.town ? 40 : 26);
       const ratio = Math.max(0, Math.min(1, (now - op.t0) / op.dur));
       const w = 74;
@@ -247,8 +257,14 @@ const SS = 3;
 const SPR = { ox: -0.15, oy: -0.1, w: 1.3, h: 1.05 };
 const sprites = new Map<TreasureTier, HTMLCanvasElement>();
 
-/** Half-buried chest on its tile, y-sorted with nodes / players (sort key ≈ t.y + 0.75). World transform. */
-export function drawTreasure(ctx: CanvasRenderingContext2D, t: TreasureState, now: number, opening: boolean): void {
+/** Foot of the chest sprite (sprite tile units): the soil line. */
+export const CHEST_FOOT = 0.8;
+
+/**
+ * Half-buried chest as an upright billboard: (ax, ay) = device px of the tile center on the ground, u = device px per
+ * sprite tile. Returns nothing; the box is [ax + (SPR.ox − 0.5)·u, ay + (SPR.oy − CHEST_FOOT)·u, SPR.w·u, SPR.h·u].
+ */
+export function drawTreasure(ctx: CanvasRenderingContext2D, t: TreasureState, now: number, opening: boolean, ax: number, ay: number, u: number): void {
   let c = sprites.get(t.tier);
   if (!c) {
     c = paintChest(t.tier);
@@ -257,11 +273,13 @@ export function drawTreasure(ctx: CanvasRenderingContext2D, t: TreasureState, no
   const flip = (hashString(t.id) & 1) === 1;
   const shake = opening ? Math.sin(now * 0.06) * 0.035 : 0;
   ctx.save();
-  ctx.translate(t.x + 0.5 + shake, t.y);
-  if (flip) ctx.scale(-1, 1);
-  ctx.drawImage(c, SPR.ox - 0.5, SPR.oy, SPR.w, SPR.h);
+  ctx.setTransform(flip ? -u : u, 0, 0, u, ax + shake * u, ay);
+  ctx.drawImage(c, SPR.ox - 0.5, SPR.oy - CHEST_FOOT, SPR.w, SPR.h);
   ctx.restore();
 }
+
+/** Chest sprite box relative to the foot, in sprite tiles. */
+export const CHEST_BOX = { x: SPR.ox - 0.5, y: SPR.oy - CHEST_FOOT, w: SPR.w, h: SPR.h };
 
 function paintChest(tier: TreasureTier): HTMLCanvasElement {
   const c = document.createElement('canvas');

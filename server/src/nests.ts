@@ -365,6 +365,8 @@ export class NestSystem {
     }
     // Boss skills (bossSkills.ts): warned hits land; a slam wind-up or a charge in progress takes the whole tick.
     if (lord && tickBossSkills(game, m, players, dt)) return true;
+    // The lord's melee wind-up (guards tick theirs in the normal monster AI).
+    if (lord && mobs.tickWindup(m)) return true;
 
     if (m.returning) {
       if (dHome > NEST_RADIUS - 1) {

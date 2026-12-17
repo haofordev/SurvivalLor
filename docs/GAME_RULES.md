@@ -3,7 +3,7 @@
 Toàn bộ luật chơi, để người và Claude hiểu game mà không cần đọc code. Số liệu lấy từ code ngày 2026-12-17.
 
 - Nguồn sự thật luôn là code:
-  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`, `shared/trade.ts`, `shared/gear.ts`, `shared/dungeon.ts`;
+  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`, `shared/trade.ts`, `shared/gear.ts`, `shared/dungeon.ts`, `shared/combat.ts`, `shared/skills.ts`;
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc.
 - Ký hiệu **(v3)**: luật của bản "chế độ nhà" (protocol v3), lên server thật ngày 2026-12-17. Luật v2 bị thay thế được ghi chú ở từng mục.
@@ -88,10 +88,10 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 | Tay không | | 5 / 0,5 giây | không chặt cây, đập đá được (từ 2026-12-17) |
 | Rìu đá | công cụ | 8 / 0,6 giây | chặt cây 3 |
 | Cuốc đá | công cụ | 7 / 0,6 giây | đập đá 3 |
-| Giáo | vũ khí | 12 / 0,7 giây | |
-| Kiếm đá | vũ khí | 16 / 0,5 giây | |
-| Kiếm hộ vệ | vũ khí | 28 / 0,5 giây | |
-| Cung gỗ | vũ khí tầm xa | 5 / 0,8 giây | bắn xa 8 ô, bắn qua hàng rào, mỗi phát tốn 1 mũi tên. Trước 2026-12-17 là 10 sát thương |
+| Giáo | vũ khí | 14 / 0,85 giây | với xa 2,4 ô, đẩy lùi quái 0,7 ô (không đẩy boss). Trước 2026-12-17 tối: 12 / 0,7 |
+| Kiếm đá | vũ khí | 16 / 0,55 giây | cân bằng, chí mạng 8% |
+| Kiếm hộ vệ | vũ khí | 30 / 0,6 giây | với xa 1,8 ô, chí mạng 12%, mỗi đòn tốn 2 thể lực |
+| Cung gỗ | vũ khí tầm xa | 6 / 0,8 giây | bắn xa 8 ô, bắn qua hàng rào, mỗi phát tốn 1 mũi tên, mũi tên bay 14 ô/giây (sát thương khi tới nơi), chí mạng 10%. Trước: 10, rồi 5 |
 | Quả mọng | ăn | | +8 đói, +15 thể lực |
 | Thịt sống | ăn | | +5 đói, +10 thể lực |
 | Thịt nướng | ăn | | +30 đói, +10 máu, +50 thể lực |
@@ -152,7 +152,11 @@ Số liệu ở `shared/shop.ts`.
   - chặt cây, đập đá, hái bụi chỉ còn **10%** sức (tính trung bình: mỗi đòn làm tròn ngẫu nhiên, nhiều đòn trượt "🌫️ trượt");
   - nhận **×3** sát thương từ quái và boss.
   - Đứng trong hàng rào (kể cả rào đã vỡ) thì không có sương. HUD hiện "🌫️ Màn sương" khi đang trong sương.
-- Sát thương = vũ khí × thiên phú Sức mạnh × Công của trang bị. Sát thương nhận từ quái × thiên phú Da dày × Thủ của trang bị (mục 24).
+- **Công thức sát thương** (từ 2026-12-17, một chỗ duy nhất `shared/combat.ts`, mỗi hệ số nhân đúng một lần): vũ khí × (1 + 0,2 × cấp nâng) × thiên phú Sức mạnh × Công trang bị × hệ số kỹ năng × màn sương × chí mạng, làm tròn, tối thiểu 1.
+  - **Chí mạng**: tỉ lệ theo vũ khí (tay không 5%, giáo 5%, kiếm đá 8%, cung 10%, kiếm hộ vệ 12%), cộng kỹ năng Tập trung, tối đa 60%; chí mạng ×1,75 (số vàng to "N!").
+  - Sát thương nhận từ quái = đòn quái × thiên phú Da dày × 100 / (100 + Thủ trang bị) × màn sương, nhưng **một đòn quái lấy tối đa 60% máu tối đa** (boss và kỹ năng boss 85%): không còn chết ngay một đòn khi đầy máu. Đói không bị giới hạn.
+  - Số liệu chỉnh trong `COMBAT` (`shared/combat.ts`).
+- **Quái gồng đòn** (từ 2026-12-17): quái đứng trong tầm thì gồng 0,3 giây (hiện tia đỏ) rồi mới đánh; lúc đó người chơi đã ra khỏi tầm quá 0,35 ô hoặc vào sau rào thì đòn trượt. Quái đẩy nhau ra, không chồng lên nhau.
 - Boss: xem mục 14.
 
 ## 8. Quái vật
@@ -166,8 +170,10 @@ Số liệu ở `shared/shop.ts`.
 | Hộ vệ cổ đại (boss) | 5000 (trước 2026-12-17: 1500) | 2,2 (trước 1,7) | 35 / 1,2 giây (trước 22 / 1,3) | hang boss | 400 | có kỹ năng, xem mục 14 |
 
 - (v3) **Quái mạnh dần**: chỉ số được nhân lên lúc quái xuất hiện, `d = ngày − 1` (công thức `monsterScale`).
-  - Quái sinh ban **đêm**: máu × (1 + 0,25·d), sát thương × (1,4 + 0,25·d) (từ 2026-12-17; trước: 0,15 và 0,2). Ví dụ xác sống đêm 1: 45 máu, đánh 14; đêm 5: 90 máu, đánh 24; đêm 10: 146 máu, đánh 36.
-  - Quái sinh ban **ngày**: máu × (1 + 0,08·d), sát thương × (1 + 0,1·d).
+  - Từ 2026-12-17 tối là **đường cong có trần** (`MONSTER_SCALING` trong `shared/combat.ts`): đầu + nhanh × min(d, mốc) + chậm × max(0, d − mốc), không quá trần.
+  - Quái sinh ban **đêm**: máu 1 + 0,25·d tới ngày 7 rồi +0,12 mỗi ngày, trần ×5; sát thương 1,15 + 0,2·d tới ngày 7 rồi +0,08, trần ×3,5. Ngày 1: ×1 / ×1,15; ngày 5: ×2 / ×1,95; ngày 10: ×2,86 / ×2,59; ngày 20: ×4,06 / ×3,39.
+  - Quái sinh ban **ngày**: máu 1 + 0,08·d tới ngày 9 rồi +0,05, trần ×3; sát thương 1 + 0,08·d rồi +0,04, trần ×2,2.
+  - Trước đó (trong ngày 2026-12-17): đêm máu × (1 + 0,25·d), sát thương × (1,4 + 0,25·d); ngày máu × (1 + 0,08·d), sát thương × (1 + 0,1·d), không trần.
   - Hộ vệ cổ đại không bị nhân. Chúa ổ bị nhân như quái thường.
 - **Sinh quái:**
   - Ban đêm, quanh mỗi người chơi, cách 14–20 ô, ở chỗ tối, không sát người chơi khác dưới 12 ô.
@@ -491,6 +497,9 @@ Hằng số ở `shared/trade.ts`.
 | E / chuột phải | Tương tác: bảng Nhà (v3), mở rương báu (v3), kho, vào cổng hầm ngục; trong hầm: xuống cầu thang, ra ở lối ra (bấm 2 lần) (từ 2026-12-17) |
 | R | (v3) Sửa nhà nhanh khi đứng trong hàng rào |
 | T | Thiên phú |
+| J | Kỹ năng chủ động (từ 2026-12-17, mục 25) |
+| Q / Z / X | Dùng kỹ năng ở ô 1 / 2 / 3 của thanh kỹ năng, ngắm vào chỗ con trỏ chuột |
+| Con lăn chuột | Phóng to, thu nhỏ (8–18 ô ngang) |
 | G | Thị trấn |
 | K | (v3) Chợ (trước đây là M) |
 | B | Cửa hàng (từ 2026-12-17) |
@@ -502,7 +511,12 @@ Hằng số ở `shared/trade.ts`.
 
 Phím X (phá) bị bỏ từ v3. Phím B (xây) bị bỏ từ v3, từ 2026-12-17 dùng cho Cửa hàng.
 
-Camera gần, khung chơi vuông (từ 2026-12-17, `VIEW_TILES` trong `client/src/game/Game.ts`, `Renderer.resize` trong `client/src/game/render.ts`):
+**Góc nhìn isometric** (từ tối 2026-12-17, `client/src/game/iso.ts`, `render.ts`, `characters.ts`): thế giới vẽ chéo 45°, ô đất hình thoi, cây, nhà, người, quái đứng có chiều cao và che nhau theo chiều sâu; tường hầm ngục là khối nổi. Server, protocol và va chạm vẫn dùng tọa độ ô như cũ, chỉ client chiếu hình.
+- W đi lên màn hình (tức hướng tây bắc của bản đồ), D sang phải. Minimap và bản đồ M xoay 45° cho khớp màn hình.
+- Camera bám mượt theo người chơi. Con lăn chuột zoom từ 8 tới 18 ô ngang (mặc định 12, lưu trong trình duyệt). Điều này thay quyết định trước "khung vuông 9 × 9 ô, không zoom".
+- Chuột chỉ vào thân cây, thân quái là chọn đúng nó (chọn theo hình vẽ, không theo ô đất).
+
+Trước góc nhìn isometric, camera gần, khung chơi vuông (từ 2026-12-17, `VIEW_TILES` đã bỏ, `Renderer.resize` trong `client/src/game/render.ts`):
 
 - Khung chơi là **hình vuông** tỉ lệ 1:1, cạnh bằng cạnh ngắn của cửa sổ (thường là chiều cao), đặt giữa màn hình. Phần còn lại của cửa sổ là nền đen.
 - **HUD nằm trong khung vuông**: thanh trạng thái, nhiệm vụ, đồng hồ, menu, minimap, chat, thanh công cụ. Các bảng (túi đồ, chế tạo, chợ…) vẫn nổi giữa màn hình.
@@ -657,3 +671,28 @@ Số liệu ở `shared/gear.ts` và `shared/data.ts`; server ở `server/src/ge
 - Chết không mất trang bị. Giao dịch trực tiếp được; chợ chỉ nhận món chưa nâng cấp.
 - 🔷 **Tinh thạch**: tài nguyên mới, chỉ có trong hầm ngục (mục 23). Cửa hàng không bán; mua bán qua chợ hoặc giao dịch.
 - Người khác nhìn thấy áo giáp đang mặc qua màu áo trên nhân vật (theo bộ).
+
+## 25. Kỹ năng chủ động (từ tối 2026-12-17)
+
+Số liệu ở `shared/skills.ts`; server `server/src/skills.ts`; giao diện `client/src/ui/skills.ts`. Tách riêng khỏi 13 thiên phú (thiên phú giữ nguyên).
+
+- Bảng kỹ năng: phím **J** (hoặc nút ⚔️, hoặc nút trong bảng Thiên phú T). Thanh kỹ năng 3 ô trên HUD, phím **Q, Z, X** (E và R giữ cho tương tác và sửa nhà).
+- Điểm kỹ năng = 1 + ⌊cấp / 2⌋ (cấp 30: 16 điểm; tổng 27 bậc, phải chọn). Mỗi kỹ năng 3 bậc, mở theo cấp nhân vật. Đặt lại miễn phí, lấy lại hết điểm, xóa thanh kỹ năng. Học kỹ năng mới tự vào ô trống đầu tiên.
+- Server kiểm tra mọi thứ: đã học, đủ cấp, đang trên thanh, hồi chiêu riêng và **hồi chung 1 giây** giữa hai chiêu, thể lực, mũi tên, vũ khí đúng loại, tầm, không đánh cận chiến xuyên rào. Mỗi lần dùng kỹ năng cũng tính như một đòn đánh thường (hồi đòn vũ khí, chậm người). Hồi chiêu chạy theo thời gian thế giới mở.
+- Sát thương kỹ năng đi qua công thức chung (mục 7), có chí mạng và màn sương.
+
+| Nhánh | Kỹ năng | Mở ở cấp | Cần | Hiệu ứng theo bậc 1 / 2 / 3 | Hồi chiêu (giây) | Thể lực |
+|---|---|---|---|---|---|---|
+| Chiến binh | 💥 Trọng kích | 1 | cận chiến | 1 quái trong tầm, ×2 / ×2,4 / ×2,8 | 8 / 7 / 6 | 3 |
+| | 🌀 Lốc xoáy | 4 | cận chiến | mọi quái quanh mình bán kính 2 / 2,2 / 2,4, ×1,2 / ×1,4 / ×1,6 | 12 / 11 / 10 | 5 |
+| | 🔨 Phá giáp | 8 | cận chiến | 1 quái, ×2,5 / ×3 / ×3,5, thêm ×1,5 lên boss | 20 / 18 / 16 | 4 |
+| Xạ thủ | ➶ Tên xuyên | 3 | cung | bay thẳng 10 ô, xuyên 3 / 4 / 5 quái, ×1,6 / ×1,9 / ×2,2, mỗi con sau ×0,75 | 9 / 8 / 7 | 2, 1 tên |
+| | 🎯 Mưa tên | 5 | cung | 3 / 4 / 5 mũi tên tỏa 40°, mỗi mũi ×1 / ×1,1 / ×1,2 | 12 / 11 / 10 | 3, mỗi mũi 1 tên |
+| | 🧨 Tên nổ | 12 | cung | nổ ở chỗ ngắm (tối đa 8 ô), bán kính 1,6 / 1,9 / 2,2, ×1,8 / ×2,1 / ×2,4 | 16 / 14 / 12 | 4, 3 tên |
+| Sinh tồn | 🌬️ Lấy hơi | 2 | | hồi 40% / 50% / 60% thể lực | 40 / 35 / 30 | 0 |
+| | 👁️ Tập trung | 6 | | +20% / +25% / +30% chí mạng trong 8 / 10 / 12 giây (mất khi chết) | 45 / 40 / 35 | 3 |
+| | 💚 Cấp cứu | 10 | | hồi 25% / 30% / 35% máu | 90 / 80 / 70 | 2 |
+
+- Lấy hơi và Cấp cứu không dùng được (không tốn gì) khi thể lực, máu đang đầy. Trọng kích, Phá giáp không có quái trong tầm thì không dùng được.
+- Mũi tên kỹ năng bay như cung thường (sát thương khi tới nơi) và vẫn bay xuyên tường hầm ngục như cung thường.
+

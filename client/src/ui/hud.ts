@@ -1,6 +1,8 @@
 /**
  * Always-visible HUD: stat bars + level/XP, hotbar, clock / online / ping, side menu, mode bar,
- * Blood Moon badge, night fog badge, boss bar, invite cards (town, trade), death overlay, hurt vignette.
+ * Blood Moon badge, night fog badge, boss bar, current-target bar, combat dock (status chips + skill bar, above the
+ * hotbar), invite cards (town, trade), death overlay, hurt vignette. Everything sits inside the square game view and
+ * is never moved by the camera or the zoom.
  */
 import { HOTBAR_SIZE, ITEMS, countItem, rangedOf } from '../../../shared/index';
 import type { Inventory } from '../../../shared/index';
@@ -9,7 +11,7 @@ import { itemTip, renderSlot } from './items';
 import { bindTip } from './tooltip';
 import './trade.css';
 
-export type MenuId = 'inventory' | 'craft' | 'talents' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map';
+export type MenuId = 'inventory' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -36,6 +38,7 @@ const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'inventory', icon: '🎒', label: 'Túi đồ', key: 'I' },
   { id: 'craft', icon: '🛠️', label: 'Chế tạo', key: 'C' },
   { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T' },
+  { id: 'skills', icon: '⚔️', label: 'Kỹ năng', key: 'J' },
   { id: 'house', icon: '🏠', label: 'Nhà', key: 'E' },
   { id: 'town', icon: '🏘️', label: 'Thành', key: 'G' },
   { id: 'players', icon: '👥', label: 'Người chơi', key: 'P' },
@@ -94,6 +97,25 @@ export interface InviteCard {
 
 const INVITE_CARD_MS = 30000;
 
+/** The monster under the cursor or last hit (HUD bar under the boss bar). */
+export interface TargetView {
+  name: string;
+  hp: number;
+  maxHp: number;
+  /** Boss / elite marker. */
+  boss: boolean;
+  enraged: boolean;
+}
+
+/** A small combat status chip above the skill bar (focus, fog, slowed…). */
+export interface StatusChip {
+  key: string;
+  icon: string;
+  text: string;
+  cls: 'good' | 'bad' | 'info';
+  tip: string;
+}
+
 export class Hud {
   readonly root: HTMLElement;
   private readonly hp = makeBar('❤', 'Máu', 'bar-hp');
@@ -111,6 +133,18 @@ export class Hud {
   private readonly fogBadge = el('div', { class: 'fog-badge hidden' });
   private readonly adminBtn: HTMLButtonElement;
   private readonly talentDot = el('span', { class: 'menu-dot hidden' });
+  private readonly skillDot = el('span', { class: 'menu-dot hidden' });
+  private readonly targetBar = el('div', { class: 'target-bar hidden' });
+  private readonly targetName = el('div', { class: 'target-name' });
+  private readonly targetFill = el('div', { class: 'target-fill' });
+  private readonly targetText = el('span', { class: 'target-text' });
+  private readonly statusRow = el('div', { class: 'status-chips' });
+  private readonly combatDock = el('div', { class: 'combat-dock' });
+  private targetSig = '';
+  private statusSig = '';
+  private skillPts = -1;
+  private chips: StatusChip[] = [];
+  private readonly chipEls = new Map<string, HTMLElement>();
   private readonly modeBar = el('div', { class: 'mode-bar hidden' });
   private readonly bossBar = el('div', { class: 'boss-bar hidden' });
   private readonly bossName = el('div', { class: 'boss-name' });
@@ -180,6 +214,7 @@ export class Hud {
         el('kbd', { text: m.key }),
       ]);
       if (m.id === 'talents') btn.append(this.talentDot);
+      if (m.id === 'skills') btn.append(this.skillDot);
       menu.append(btn);
     }
 
@@ -202,6 +237,8 @@ export class Hud {
       ]),
     ]);
     this.bossBar.append(this.bossName, el('div', { class: 'boss-track' }, [this.bossFill, this.bossText]));
+    this.targetBar.append(this.targetName, el('div', { class: 'target-track' }, [this.targetFill, this.targetText]));
+    this.combatDock.append(this.statusRow);
 
     this.online.classList.add('clickable');
     this.online.addEventListener('click', () => h.onMenu('players'));
@@ -228,11 +265,13 @@ export class Hud {
         el('div', { class: 'xp-row' }, [this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
         this.story,
         this.bossBar,
+        this.targetBar,
       ]),
       this.dangerText,
       this.topRight,
       menu,
       this.modeBar,
+      this.combatDock,
       hotbar,
       this.dead,
     ]);
@@ -263,6 +302,61 @@ export class Hud {
     this.talentPts = n;
     this.talentDot.textContent = String(n);
     this.talentDot.classList.toggle('hidden', n <= 0);
+  }
+
+  setSkillPoints(n: number): void {
+    if (n === this.skillPts) return;
+    this.skillPts = n;
+    this.skillDot.textContent = String(n);
+    this.skillDot.classList.toggle('hidden', n <= 0);
+  }
+
+  /** The skill bar (ui/skills.ts) goes in the combat dock above the hotbar, under the status chips. */
+  setSkillBar(node: HTMLElement): void {
+    this.combatDock.append(node);
+  }
+
+  /** Current target bar (null hides it). */
+  setTarget(t: TargetView | null): void {
+    const sig = t ? `${t.name}|${Math.ceil(t.hp)}|${t.maxHp}|${t.enraged}` : '';
+    if (sig === this.targetSig) return;
+    this.targetSig = sig;
+    this.targetBar.classList.toggle('hidden', !t);
+    if (!t) return;
+    this.targetBar.classList.toggle('boss', t.boss);
+    this.targetBar.classList.toggle('enraged', t.enraged);
+    this.targetName.textContent = `${t.enraged ? '😡 ' : '🎯 '}${t.name}`;
+    this.targetFill.style.width = `${Math.max(0, Math.min(100, (t.hp / Math.max(1, t.maxHp)) * 100))}%`;
+    this.targetText.textContent = `${Math.max(0, Math.ceil(t.hp))} / ${t.maxHp}`;
+  }
+
+  /** Combat status chips above the skill bar (focus, fog, slowed…), keyed: only added chips animate in. */
+  setStatus(chips: StatusChip[]): void {
+    const sig = chips.map((c) => `${c.key}:${c.text}`).join('|');
+    if (sig === this.statusSig) return;
+    this.statusSig = sig;
+    this.chips = chips;
+    const keep = new Set(chips.map((c) => c.key));
+    for (const [k, e] of this.chipEls) {
+      if (keep.has(k)) continue;
+      e.remove();
+      this.chipEls.delete(k);
+    }
+    chips.forEach((c, i) => {
+      let e = this.chipEls.get(c.key);
+      if (!e) {
+        const key = c.key;
+        e = el('div', { class: `status-chip ${c.cls}` }, [el('span', { class: 'chip-icon', text: c.icon }), el('span', { class: 'chip-text' })]);
+        bindTip(e, () => {
+          const cur = this.chips.find((x) => x.key === key);
+          return cur ? { title: `${cur.icon} ${cur.text}`, lines: [cur.tip] } : null;
+        });
+        this.chipEls.set(c.key, e);
+      }
+      const t = e.lastElementChild!;
+      if (t.textContent !== c.text) t.textContent = c.text;
+      if (this.statusRow.children[i] !== e) this.statusRow.insertBefore(e, this.statusRow.children[i] ?? null);
+    });
   }
 
   setHotbar(inv: Inventory, sel: number): void {

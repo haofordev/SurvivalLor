@@ -38,7 +38,7 @@ import { damagePlayer, type Attacker } from './combat';
 import { DungeonFloorMap, generateFloor, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { monsterRadius, type Monster } from './monsters';
+import { WALL_RADIUS_MAX, monsterRadius, separateMonsters, type Monster } from './monsters';
 import { ensureValidPosition, zoneOf, type Player } from './players';
 import { isInt, round2 } from './util';
 import { giveXp } from './xp';
@@ -74,7 +74,6 @@ const BOSS_HEAL_RANGE = 20;
  * corners leave a gap of exactly one tile, where a bigger circle would stick for good. Reach and crowding keep the
  * real radius.
  */
-const WALL_RADIUS_MAX = 0.45;
 const wallRadius = (m: Monster): number => Math.min(monsterRadius(m.kind), WALL_RADIUS_MAX);
 const NEIGHBOURS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
@@ -209,6 +208,11 @@ export class DungeonSystem {
   }
 
   // ---------------------------------------------------------------- Lookups (combat, snapshots, movement)
+
+  /** The map of a floor zone (Monster.zone). */
+  zoneMap(zone: string): DungeonFloorMap | undefined {
+    return this.zones.get(zone)?.map;
+  }
 
   floorMapOf(p: Player): DungeonFloorMap | undefined {
     const z = zoneOf(p);
@@ -556,6 +560,7 @@ export class DungeonSystem {
   }
 
   private mobAi(f: Floor, m: Monster, players: Player[], dt: number): void {
+    if (this.game.mobs.tickWindup(m)) return; // a melee wind-up in progress (MonsterState.wind)
     const t = this.pickTarget(f, m, players);
     if (t) {
       this.engage(f, m, t.p, t.d, dt);
@@ -588,7 +593,7 @@ export class DungeonSystem {
       f.slam = null;
       f.nextSlam = now + DUNGEON_BOSS_SLAM.every / rate;
       const dmg = hit * DUNGEON_BOSS_SLAM.mult;
-      for (const p of players) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= DUNGEON_BOSS_SLAM.radius) damagePlayer(game, p, dmg, { fromMonster: true, by: m.kind });
+      for (const p of players) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= DUNGEON_BOSS_SLAM.radius) damagePlayer(game, p, dmg, { fromMonster: true, boss: true, by: m.kind });
     }
 
     // Charge: stand and aim during the warning, then rush to the marked spot; hit whoever is there when it stops.
@@ -606,9 +611,12 @@ export class DungeonSystem {
       f.charge = null;
       f.nextCharge = now + cs.every / rate;
       m.nextAttack = Math.max(m.nextAttack, now + 0.5);
-      for (const p of players) if (!p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= cs.radius) damagePlayer(game, p, hit * cs.mult, { fromMonster: true, by: m.kind });
+      for (const p of players) if (!p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= cs.radius) damagePlayer(game, p, hit * cs.mult, { fromMonster: true, boss: true, by: m.kind });
       return;
     }
+
+    // A melee wind-up in progress (MonsterState.wind) takes the tick.
+    if (game.mobs.tickWindup(m)) return;
 
     if (!players.some((p) => !p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= BOSS_HEAL_RANGE)) {
       if (m.hp < m.maxHp) {
@@ -635,6 +643,7 @@ export class DungeonSystem {
         s.homeX = m.homeX;
         s.homeY = m.homeY;
         made++;
+        game.sendNear(x, y, { t: 'fx', kind: 'summon', x: round2(x), y: round2(y) }, f.zone);
       }
       f.total += made;
       if (made) this.say(f, m, '📯 Gọi quân!');
@@ -701,12 +710,10 @@ export class DungeonSystem {
   private engage(f: Floor, m: Monster, target: Player, dist: number, dt: number, extraReach = 0, rate = 1): void {
     const def = MONSTERS[m.kind];
     m.a = Math.atan2(target.y - m.y, target.x - m.x);
-    if (dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + extraReach) {
-      const now = this.game.world.simTime;
-      if (now >= m.nextAttack) {
-        m.nextAttack = now + def.attackCooldown / rate;
-        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true, by: m.kind });
-      }
+    const reach = PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + extraReach;
+    if (dist <= reach) {
+      // Wind-up first (MonsterState.wind); the hit lands in tickWindup if the player is still in reach.
+      if (this.game.world.simTime >= m.nextAttack) this.game.mobs.startWindup(m, target, reach, def.damage * m.dmgMult, def.attackCooldown, rate);
       return;
     }
     this.walkTo(f, m, target.x, target.y, this.speedOf(f, m) * dt);
@@ -839,33 +846,13 @@ export class DungeonSystem {
     m.a = m.wanderDir;
   }
 
-  /** Pushes overlapping monsters of a floor apart. */
+  /** Pushes crowding monsters of a floor apart (collision avoidance, never into walls). */
   private separate(f: Floor): void {
-    const list = [...f.monsters.values()];
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        const ra = monsterRadius(a.kind);
-        const rb = monsterRadius(b.kind);
-        const min = ra + rb;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 >= min * min) continue;
-        const d = Math.sqrt(d2);
-        const push = (min - d) / 2;
-        const ang = d < 1e-4 ? Math.random() * Math.PI * 2 : Math.atan2(dy, dx);
-        const nx = Math.cos(ang) * push;
-        const ny = Math.sin(ang) * push;
-        const resA = moveCircle(f.map, a.x, a.y, -nx, -ny, wallRadius(a), true);
-        const resB = moveCircle(f.map, b.x, b.y, nx, ny, wallRadius(b), true);
-        a.x = resA.x;
-        a.y = resA.y;
-        b.x = resB.x;
-        b.y = resB.y;
-      }
-    }
+    separateMonsters([...f.monsters.values()], (m, dx, dy) => {
+      const res = moveCircle(f.map, m.x, m.y, dx, dy, wallRadius(m), true);
+      m.x = res.x;
+      m.y = res.y;
+    });
   }
 
   // ---------------------------------------------------------------- Rewards

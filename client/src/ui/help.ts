@@ -26,16 +26,19 @@ import {
   gearDefMult,
   nestGarrison,
 } from '../../../shared/index';
+import { COMBAT, SKILL_IDS, weaponStats } from '../../../shared/index';
 import type { GearTier, ItemDef } from '../../../shared/index';
 import { el } from '../util/dom';
 import './gear.css';
 import { Panel } from './panel';
 
 const CONTROLS: [string, string][] = [
-  ['W A S D / Mũi tên', 'Di chuyển'],
-  ['Chuột', 'Hướng nhìn'],
+  ['W A S D / Mũi tên', 'Di chuyển theo màn hình (W đi lên trên màn hình)'],
+  ['Chuột', 'Hướng nhìn, ngắm kỹ năng'],
+  ['Con lăn chuột', 'Phóng to / thu nhỏ góc nhìn (không ảnh hưởng lối chơi)'],
   ['Chuột trái', 'Đánh / thu thập (giữ để đánh liên tục) · quái trong tầm luôn được đánh trước cây, đá'],
   ['Space', 'Đánh mục tiêu gần nhất (quái trước)'],
+  ['Q · Z · X', 'Dùng kỹ năng trên thanh kỹ năng (ngắm theo con trỏ chuột / quái dưới chuột)'],
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, uống Bình nước, băng bó) · đứng sát sông, hồ: uống nước'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
@@ -43,7 +46,8 @@ const CONTROLS: [string, string][] = [
   ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ · mở rương báu, rương · vào cổng hầm ngục, xuống cầu thang, ra cổng'],
   ['R', 'Sửa nhà nhanh bằng gỗ (đứng trong hàng rào)'],
   ['M', 'Bản đồ toàn thế giới'],
-  ['T', 'Thiên phú (điểm kỹ năng)'],
+  ['T', 'Thiên phú (chỉ số bị động)'],
+  ['J', 'Kỹ năng chủ động: học, tẩy điểm, gắn vào ô Q / Z / X'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
   ['P', 'Danh sách người chơi, mời giao dịch'],
   ['K', 'Chợ (đổi đồ với người chơi khác)'],
@@ -68,6 +72,22 @@ function setPieces(tier: GearTier): string {
       return `${d.icon} ${d.name} (${st})`;
     })
     .join(' · ');
+}
+
+/** Weapons, crits and active skills (combat.ts, skills.ts; 2026-12-17). */
+function combatTips(): HTMLElement {
+  const w = (id: 'stone_sword' | 'spear' | 'guardian_sword' | 'bow') => {
+    const s = weaponStats(id);
+    return `${ITEMS[id].icon} ${ITEMS[id].name}: ${s.damage} sát thương / ${s.cooldown} giây, tầm ${s.range} ô, chí mạng ${pct(s.crit)}%${s.knockback ? ', đẩy lùi quái' : ''}${s.stamina > 1 ? `, ${s.stamina} ⚡ mỗi đòn` : ''}`;
+  };
+  return el('div', { class: 'tips tips-combat' }, [
+    el('div', { class: 'tips-head', text: '⚔️ Chiến đấu và kỹ năng' }),
+    el('div', { text: `${w('stone_sword')} · ${w('spear')} · ${w('guardian_sword')} · ${w('bow')}.` }),
+    el('div', { text: `💥 Chí mạng: số vàng to, ×${COMBAT.critMult} sát thương. Mũi tên bay tới mục tiêu mới gây sát thương. Quái gồng một nhịp trước khi đánh: lùi ra kịp là né được.` }),
+    el('div', {
+      text: `✨ Kỹ năng chủ động (J): ${SKILL_IDS.length} kỹ năng ở 3 nhánh, mở dần theo cấp. Mỗi cấp nhân vật cho thêm điểm kỹ năng (1 + cấp/2). Gắn kỹ năng vào ô Q, Z, X rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột. Tẩy điểm miễn phí.`,
+    }),
+  ]);
 }
 
 /** The gear section of the help card. */
@@ -199,6 +219,7 @@ export class HelpPanel extends Panel {
             'Dưới nửa máu boss gọi quân, gần chết thì cuồng nộ (nhanh hơn). Kéo boss đi quá xa thì nó về hang và hồi máu nhanh. Nên đi đánh cùng nhau.',
         }),
       ]),
+      combatTips(),
       gearTips(),
       dungeonTips(),
       el('div', { class: 'help-footer' }, [el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: logout })]),

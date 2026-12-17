@@ -1,0 +1,430 @@
+/* Active skills (ui/skills.ts): the skill panel (J), the HUD skill bar (Q Z X) and the combat dock around it. */
+
+/* ------------------------------------------------------------ HUD combat dock (above the hotbar) */
+
+.combat-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.status-chips {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  flex-wrap: wrap;
+  max-width: 60cqw;
+}
+
+.status-chip {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 5px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(10, 10, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  text-shadow: 0 1px 2px #000;
+  animation: chipin 0.16s ease-out;
+}
+
+.status-chip .chip-icon {
+  font-family: var(--emoji);
+  font-size: 13px;
+}
+
+.status-chip.good {
+  border-color: rgba(255, 210, 90, 0.75);
+  color: #ffe9a6;
+  box-shadow: 0 0 10px rgba(255, 200, 60, 0.35);
+}
+
+.status-chip.bad {
+  border-color: rgba(230, 120, 110, 0.7);
+  color: #ffd0c8;
+}
+
+.status-chip.info {
+  border-color: rgba(150, 190, 255, 0.6);
+  color: #d8e6ff;
+}
+
+@keyframes chipin {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ------------------------------------------------------------ HUD skill bar */
+
+.skill-bar {
+  display: flex;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(140, 170, 255, 0.18);
+}
+
+.skill-slot {
+  pointer-events: auto;
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 35%, rgba(60, 70, 110, 0.9), rgba(22, 24, 38, 0.92));
+  border: 2px solid rgba(130, 160, 255, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.1s, transform 0.08s;
+}
+
+.skill-slot:hover {
+  border-color: #b8ccff;
+}
+
+.skill-slot.empty {
+  background: rgba(20, 20, 28, 0.7);
+  border-style: dashed;
+  border-color: rgba(150, 150, 170, 0.4);
+}
+
+.skill-slot.empty .skill-icon {
+  opacity: 0.35;
+  font-size: 18px;
+}
+
+.skill-slot.unavailable .skill-icon {
+  filter: grayscale(1) brightness(0.6);
+}
+
+.skill-slot.unavailable {
+  border-color: rgba(220, 90, 80, 0.6);
+}
+
+.skill-icon {
+  font-family: var(--emoji);
+  font-size: 24px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Cooldown sweep: the dark part (--cd degrees, clockwise from 12 o'clock) shrinks as the cooldown runs out. */
+.skill-sweep {
+  position: absolute;
+  inset: 0;
+  display: none;
+  background: conic-gradient(rgba(0, 0, 0, 0.68) 0deg var(--cd, 0deg), transparent var(--cd, 0deg) 360deg);
+  pointer-events: none;
+}
+
+.skill-slot.cooling .skill-sweep {
+  display: block;
+}
+
+.skill-slot.cooling .skill-icon {
+  filter: saturate(0.4);
+}
+
+.skill-secs {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 1px 3px #000, 0 0 4px #000;
+  pointer-events: none;
+}
+
+.skill-key {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  border-bottom-width: 2px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.skill-cost {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #e8ecff;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  pointer-events: none;
+}
+
+.skill-slot.ready-flash {
+  animation: skillready 0.45s ease-out;
+}
+
+.skill-slot.pressed {
+  animation: skillpress 0.18s ease-out;
+}
+
+.skill-slot.denied {
+  animation: skilldeny 0.28s ease-out;
+}
+
+.skill-slot.drop-over,
+.skill-edit-slot.drop-over {
+  border-color: #ffd76a;
+  box-shadow: 0 0 12px rgba(255, 215, 106, 0.6);
+}
+
+@keyframes skillready {
+  from {
+    box-shadow: 0 0 0 0 rgba(170, 200, 255, 0.95);
+  }
+  to {
+    box-shadow: 0 0 0 10px rgba(170, 200, 255, 0);
+  }
+}
+
+@keyframes skillpress {
+  50% {
+    transform: scale(0.88);
+  }
+}
+
+@keyframes skilldeny {
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+/* ------------------------------------------------------------ HUD target bar (left column, under the boss bar) */
+
+.target-bar {
+  margin-top: 2px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.target-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #ffe0d6;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.target-track {
+  position: relative;
+  height: 12px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 140, 120, 0.4);
+  overflow: hidden;
+}
+
+.target-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(#e86a50, #a8301e);
+  transition: width 0.2s ease-out;
+}
+
+.target-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.target-bar.boss .target-name {
+  color: #ffd36a;
+}
+
+.target-bar.boss .target-track {
+  border-color: #b8913c;
+}
+
+.target-bar.enraged .target-track {
+  box-shadow: 0 0 10px rgba(255, 50, 30, 0.7);
+  border-color: #ff5a40;
+}
+
+/* ------------------------------------------------------------ the square view: smaller HUD (see style.css) */
+
+@container view (max-width: 760px) {
+  .game .combat-dock {
+    bottom: 80px;
+  }
+  .game .skill-slot {
+    width: 40px;
+    height: 40px;
+  }
+  .game .skill-icon {
+    font-size: 20px;
+  }
+  .game .skill-cost {
+    font-size: 8.5px;
+  }
+  .game .status-chip {
+    font-size: 11px;
+    padding: 1px 6px 1px 4px;
+  }
+}
+
+/* ------------------------------------------------------------ skill panel (J) */
+
+.panel-skills {
+  width: 900px;
+  max-width: 96vw;
+  max-height: calc(100vh - 120px);
+}
+
+.talent-cols.skill-cols {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.skill-tree-hint {
+  font-size: 11.5px;
+  margin-top: -3px;
+}
+
+.skill-card {
+  user-select: none;
+}
+
+.skill-card[draggable='true'] {
+  cursor: grab;
+}
+
+.skill-card.learnable[draggable='true'] {
+  cursor: pointer;
+}
+
+.skill-meta {
+  font-size: 11px;
+  color: #c8d4f0;
+}
+
+.skill-ranks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.skill-rank-row {
+  display: flex;
+  gap: 6px;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.skill-rank-row b {
+  flex: none;
+  min-width: 38px;
+}
+
+.skill-rank-row.current {
+  background: rgba(255, 207, 63, 0.14);
+  color: #ffe9a6;
+}
+
+.skill-rank-row.next {
+  color: #d8e8c8;
+}
+
+.skill-assign {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.skill-assign[hidden] {
+  display: none;
+}
+
+.skill-assign-btn {
+  min-width: 30px;
+  padding: 2px 8px;
+}
+
+.skill-assign-btn.on {
+  border-color: #ffd76a;
+  color: #ffe9a6;
+  background: rgba(90, 70, 20, 0.7);
+}
+
+.skill-edit-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.skill-edit-slot {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 64px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 2px dashed rgba(150, 160, 200, 0.45);
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+
+.skill-edit-slot.filled {
+  border-style: solid;
+  border-color: rgba(130, 160, 255, 0.6);
+}
+
+.skill-edit-icon {
+  font-family: var(--emoji);
+  font-size: 20px;
+}
+
+.skill-edit-hint {
+  font-size: 12px;
+}
+
+.skill-foot {
+  font-size: 12px;
+}
+
+@media (max-width: 820px) {
+  .talent-cols.skill-cols {
+    grid-template-columns: 1fr;
+  }
+}

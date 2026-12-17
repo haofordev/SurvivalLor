@@ -1,5 +1,5 @@
 /** Remote entities (other players, monsters) rendered ~100 ms in the past from buffered snapshots. */
-import type { MonsterState, PlayerState } from '../../../shared/index';
+import type { MonsterState, PlayerState, SkillId } from '../../../shared/index';
 
 export const INTERP_DELAY_MS = 100;
 /** A jump longer than this between snapshots is a teleport (respawn): no interpolation. */
@@ -71,6 +71,13 @@ export interface PlayerView extends Pose {
   swingAt: number;
   /** performance.now() of the last hp loss (red flash). */
   flashAt: number;
+  /** performance.now() when the current skill-cast animation started (PlayerState.castN changed), and which skill. */
+  castAt: number;
+  castSkill: SkillId | null;
+  /** Smoothed ground speed in tiles / s (Game sets it every frame): idle / walk / run animation. */
+  speed: number;
+  /** performance.now() when the player was seen dead (death animation); -1e9 while alive. */
+  deadAt: number;
 }
 
 export interface RemotePlayer extends PlayerView {
@@ -82,16 +89,20 @@ export interface MonsterView extends Pose {
   state: MonsterState;
   flashAt: number;
   interp: Interp;
+  /** Smoothed ground speed in tiles / s (Game sets it every frame). */
+  speed: number;
+  /** performance.now() when the last attack wind-up started (MonsterState.wind appeared). */
+  windAt: number;
 }
 
 export function newRemotePlayer(p: PlayerState, now: number): RemotePlayer {
   const interp = new Interp();
   interp.push(now, p.x, p.y, p.a);
-  return { id: p.id, x: p.x, y: p.y, a: p.a, state: p, swingAt: -1e9, flashAt: -1e9, interp };
+  return { id: p.id, x: p.x, y: p.y, a: p.a, state: p, swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: -1e9, interp };
 }
 
 export function newMonster(m: MonsterState, now: number): MonsterView {
   const interp = new Interp();
   interp.push(now, m.x, m.y, m.a);
-  return { id: m.id, x: m.x, y: m.y, a: m.a, state: m, flashAt: -1e9, interp };
+  return { id: m.id, x: m.x, y: m.y, a: m.a, state: m, flashAt: -1e9, interp, speed: 0, windAt: -1e9 };
 }

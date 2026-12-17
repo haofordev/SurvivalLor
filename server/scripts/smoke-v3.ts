@@ -695,7 +695,8 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const zhp = zombie()?.hp ?? 0;
     const m2 = mayor.mark();
     mayor.send({ t: 'hit', id: zid });
-    await mayor.waitFor('fx', (f) => f.kind === 'shot', { since: m2 });
+    // Since the 2026-12-17 combat update a bow arrow flies (fx 'arrow', dur > 0); its damage lands on arrival.
+    await mayor.waitFor('fx', (f) => f.kind === 'arrow' && (f.dur ?? 0) > 0, { since: m2 });
     const me = await mayor.waitMe((x) => countItem(x.inv, 'arrow') === 4, { since: m2 });
     const s2 = await mayor.waitFor('snap', (s) => (s.monsters.find((m) => m.id === zid)?.hp ?? 0) < zhp, { since: m2 });
     const zhp2 = s2.monsters.find((m) => m.id === zid)!.hp;

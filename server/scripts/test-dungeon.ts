@@ -15,6 +15,9 @@ import {
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   DUNGEON_BOSS_SLAM,
+  FIST,
+  monsterHitOnPlayer,
+  playerHitDamage,
   DUNGEON_BOSS,
   DUNGEON_FINAL_BOSS,
   DUNGEON_POWER,
@@ -76,7 +79,9 @@ console.error = quiet(true);
 const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
-const { damageMonster, damagePlayer } = await import('../src/combat');
+const { damageMonster, damagePlayer, setCritRandom } = await import('../src/combat');
+// No random crits: exact damage numbers (crits have their own tests in test-rules.ts).
+setCritRandom(() => 1);
 const { findFreeSpot, playerFromSave, playerToSave, publicState } = await import('../src/players');
 const { generateMap, mulberry32: worldRng } = await import('../src/mapgen');
 const { houseLike } = await import('../src/houses');
@@ -521,16 +526,18 @@ function testGame(seed: number): void {
     assert(bare > 0, 'no damage');
     const taken0 = (() => {
       heal(A.p, 1000);
-      damagePlayer(game, A.p, 10, { fromMonster: true });
+      damagePlayer(game, A.p, 2, { fromMonster: true }); // small: under the per-hit cap (COMBAT.hitCapFraction)
       return 1000 - A.p.hp;
     })();
     for (let i = 0; i < 4; i++) game.handleMessage(A.s, { t: 'equip', slot: i });
     const st = gearStats(A.p.equip);
     assert(st.set === 3 && A.p.gear.atk === st.atk && A.p.gear.def === st.def && st.atk === 45 + 18 + GEAR_SET_BONUS[3].atk, `gear ${json(A.p.gear)}`);
     const geared = hitOnce(m);
-    assert(Math.abs(geared / bare - gearAtkMult(st.atk)) < 1e-6, `hit ${fmt(bare, 2)} → ${fmt(geared, 2)} (want ×${gearAtkMult(st.atk)})`);
+    // One pipeline (shared/combat.ts playerHitDamage), rounded once at the end.
+    const want = (atk: number) => playerHitDamage({ base: FIST.damage, upgrade: 0, strengthMult: A.p.eff.damageMult, gearAtk: atk, skillMult: 1, envMult: 1, crit: false });
+    assert(bare === want(0) && geared === want(st.atk), `hit ${fmt(bare, 2)} → ${fmt(geared, 2)} (want ${want(0)} → ${want(st.atk)}, ×${gearAtkMult(st.atk)})`);
     heal(A.p, 1000);
-    damagePlayer(game, A.p, 10, { fromMonster: true });
+    damagePlayer(game, A.p, 2, { fromMonster: true });
     const taken1 = 1000 - A.p.hp;
     assert(Math.abs(taken1 / taken0 - gearDefMult(st.def)) < 1e-6, `taken ${fmt(taken0, 2)} → ${fmt(taken1, 2)} (want ×${fmt(gearDefMult(st.def), 3)})`);
     f.monsters.delete(m.id);
@@ -662,7 +669,17 @@ function testGame(seed: number): void {
       const tg = msgsOf(C, 'fx', mark).find((m) => m.kind === 'telegraph');
       assert(tg && tg.kind === 'telegraph' && tg.r === DUNGEON_BOSS_SLAM.radius, `telegraph ${json(tg)}`);
       const dmgs = msgsOf(C, 'fx', mark).filter((m) => m.kind === 'dmg' && Math.abs(m.x - C.p.x) < 0.05).map((m) => (m.kind === 'dmg' ? m.amount : 0));
-      const slam = Math.round(MONSTERS.dungeon_lord.damage * boss.dmgMult * DUNGEON_BOSS_SLAM.mult * C.p.eff.damageTakenMult * gearDefMult(C.p.gear.def));
+      // Boss hits are capped at COMBAT.bossHitCapFraction of max hp (monsterHitOnPlayer).
+      const slam = Math.round(
+        monsterHitOnPlayer({
+          amount: MONSTERS.dungeon_lord.damage * boss.dmgMult * DUNGEON_BOSS_SLAM.mult,
+          toughnessMult: C.p.eff.damageTakenMult,
+          def: C.p.gear.def,
+          envMult: 1,
+          maxHp: C.p.eff.maxHp,
+          boss: true,
+        }),
+      );
       assert(dmgs.includes(slam), `no slam hit of ${slam} among ${json(dmgs)}`);
       // The boss (radius 0.6) follows a player out of its room into the corridors (within its leash, on foot), then walks back home.
       const hx = boss.homeX!;

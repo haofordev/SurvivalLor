@@ -4,6 +4,8 @@
  * biome, nests, dungeon gates, the boss lair, players, discovered treasures, the days 1–2 safe circle, own position
  * and facing) are redrawn at ~10 Hz. Call `update(now)` every frame; it throttles itself.
  * On a dungeon floor (scene.dungeon) the map is that floor: walls, floor, the exit portal and the stairs.
+ * Iso view (2026-12-17): both maps are turned 45° like the game view (screen up = world (−1, −1)), so the world is a
+ * diamond; markers, labels and arrows stay upright.
  */
 import { BIOMES, DUNGEON_FLOORS, EARLY_DAYS, NEST_RADIUS, NEST_TIER_BONUS, TREASURES, Terrain, fenceRadius, safeRadius } from '../../../shared/index';
 import type { BiomeId, DungeonView } from '../../../shared/index';
@@ -141,11 +143,14 @@ export class Minimap {
   private drawMap(g: G, D: number, dpr: number, full: boolean, now: number): void {
     const sc = this.sc;
     const world = sc.world;
-    const k = D / Math.max(world.w, world.h);
-    const ox = (D - world.w * k) / 2;
-    const oy = (D - world.h * k) / 2;
-    const X = (x: number) => ox + x * k;
-    const Y = (y: number) => oy + y * k;
+    // World → map: turned +45° about the map center (world (−1, −1) points up), sized so the diamond fits.
+    const k = D / (Math.max(world.w, world.h) * Math.SQRT2);
+    const C = Math.SQRT1_2;
+    const hw = world.w / 2;
+    const hh = world.h / 2;
+    const X = (x: number, y: number) => D / 2 + k * C * (x - hw - (y - hh));
+    const Y = (x: number, y: number) => D / 2 + k * C * (x - hw + (y - hh));
+    const toMap = () => g.setTransform(k * C, k * C, -k * C, k * C, X(0, 0), Y(0, 0));
     const u = dpr; // one CSS px
 
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -155,19 +160,25 @@ export class Minimap {
     g.fillRect(0, 0, D, D);
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'high';
-    g.drawImage(this.base, ox, oy, world.w * k, world.h * k);
+    toMap();
+    g.drawImage(this.base, 0, 0, world.w, world.h);
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.lineJoin = 'round';
     g.lineCap = 'round';
 
     // Days 1–2: everything beyond the safe circle around the own house is monster territory.
     const home = sc.home;
     if (home && sc.time.day <= EARLY_DAYS) {
-      const cx = X(home.x + 0.5);
-      const cy = Y(home.y + 0.5);
+      const cx = X(home.x + 0.5, home.y + 0.5);
+      const cy = Y(home.x + 0.5, home.y + 0.5);
       const R = safeRadius(home.level ?? 1) * k;
       g.fillStyle = 'rgba(55,0,0,0.34)';
       g.beginPath();
-      g.rect(ox, oy, world.w * k, world.h * k);
+      g.moveTo(X(0, 0), Y(0, 0));
+      g.lineTo(X(world.w, 0), Y(world.w, 0));
+      g.lineTo(X(world.w, world.h), Y(world.w, world.h));
+      g.lineTo(X(0, world.h), Y(0, world.h));
+      g.closePath();
       g.moveTo(cx + R, cy);
       g.arc(cx, cy, R, 0, Math.PI * 2, true);
       g.fill();
@@ -186,8 +197,8 @@ export class Minimap {
 
     // Nests and the boss lair (dungeon gates after them: a gate sits on its burnt nest).
     for (const lm of sc.landmarks.values()) {
-      const cx = X(lm.x + 0.5);
-      const cy = Y(lm.y + 0.5);
+      const cx = X(lm.x + 0.5, lm.y + 0.5);
+      const cy = Y(lm.x + 0.5, lm.y + 0.5);
       if (lm.kind === 'dungeon') continue;
       if (lm.kind === 'nest') {
         // Standing nest: red; its boss out: pulsing ring + crown; destroyed (waiting to be rebuilt): dim grey.
@@ -242,8 +253,8 @@ export class Minimap {
 
     for (const lm of sc.landmarks.values()) {
       if (lm.kind !== 'dungeon') continue;
-      const cx = X(lm.x + 0.5);
-      const cy = Y(lm.y + 0.5);
+      const cx = X(lm.x + 0.5, lm.y + 0.5);
+      const cy = Y(lm.x + 0.5, lm.y + 0.5);
       const r = (full ? 9 : 4) * u;
       gateGlyph(g, cx, cy, r, u, now, lm.active);
       if (full) {
@@ -258,8 +269,8 @@ export class Minimap {
     const labels: { x: number; y: number; t: string; sub: string; color: string }[] = [];
     for (const b of world.cores.values()) {
       const own = b.owner === sc.username;
-      const cx = X(b.x + 0.5);
-      const cy = Y(b.y + 0.5);
+      const cx = X(b.x + 0.5, b.y + 0.5);
+      const cy = Y(b.x + 0.5, b.y + 0.5);
       const tint = b.biome ? BIOME_TINT[b.biome] : '#d8d0c0';
       const R = Math.max(2.5 * u, fenceRadius(b.level ?? 1) * k);
       g.globalAlpha = 0.32;
@@ -299,8 +310,8 @@ export class Minimap {
 
     // Treasures discovered this session.
     for (const t of this.treasures.known.values()) {
-      const cx = X(t.x + 0.5);
-      const cy = Y(t.y + 0.5);
+      const cx = X(t.x + 0.5, t.y + 0.5);
+      const cy = Y(t.x + 0.5, t.y + 0.5);
       if (full) {
         g.fillStyle = 'rgba(0,0,0,0.5)';
         g.strokeStyle = TIER_COLOR[t.tier];
@@ -317,8 +328,8 @@ export class Minimap {
 
     // Other players (latest snapshot), then yourself on top.
     for (const p of sc.players.values()) {
-      const cx = X(p.x);
-      const cy = Y(p.y);
+      const cx = X(p.x, p.y);
+      const cy = Y(p.x, p.y);
       const r = (full ? 4.2 : 2.6) * u;
       g.fillStyle = p.state.dead ? '#8a8a8a' : nameColor(p.state.name);
       g.strokeStyle = 'rgba(0,0,0,0.85)';
@@ -335,23 +346,29 @@ export class Minimap {
       text(g, l.t, l.x, l.y, l.color, 12 * u, 700);
       text(g, l.sub, l.x, l.y + 12 * u, '#cfc6b2', 10 * u, 600);
     }
-    selfArrow(g, X(sc.self.x), Y(sc.self.y), sc.self.a, (full ? 10 : 6.5) * u, u, now, sc.self.state.dead);
+    selfArrow(g, X(sc.self.x, sc.self.y), Y(sc.self.x, sc.self.y), sc.self.a + Math.PI / 4, (full ? 10 : 6.5) * u, u, now, sc.self.state.dead);
 
     // Frame.
     g.strokeStyle = 'rgba(0,0,0,0.5)';
     g.lineWidth = 2 * u;
-    g.strokeRect(ox + u, oy + u, world.w * k - 2 * u, world.h * k - 2 * u);
+    g.beginPath();
+    g.moveTo(X(0, 0), Y(0, 0));
+    g.lineTo(X(world.w, 0), Y(world.w, 0));
+    g.lineTo(X(world.w, world.h), Y(world.w, world.h));
+    g.lineTo(X(0, world.h), Y(0, world.h));
+    g.closePath();
+    g.stroke();
   }
 
   /** Exit portal (blue ring) and stairs (locked: grey; open: pulsing gold) of a dungeon floor. */
-  private drawDungeonMarks(g: G, d: DungeonView, X: (x: number) => number, Y: (y: number) => number, u: number, full: boolean, now: number): void {
-    const ex = X(d.exit.x + 0.5);
-    const ey = Y(d.exit.y + 0.5);
+  private drawDungeonMarks(g: G, d: DungeonView, X: (x: number, y: number) => number, Y: (x: number, y: number) => number, u: number, full: boolean, now: number): void {
+    const ex = X(d.exit.x + 0.5, d.exit.y + 0.5);
+    const ey = Y(d.exit.x + 0.5, d.exit.y + 0.5);
     exitGlyph(g, ex, ey, (full ? 9 : 4.5) * u, u, now);
     if (full) text(g, '🌀 Lối ra', ex, ey + 22 * u, '#a8d4ff', 12 * u, 700);
     if (!d.stairs) return;
-    const sx = X(d.stairs.x + 0.5);
-    const sy = Y(d.stairs.y + 0.5);
+    const sx = X(d.stairs.x + 0.5, d.stairs.y + 0.5);
+    const sy = Y(d.stairs.x + 0.5, d.stairs.y + 0.5);
     stairsGlyph(g, sx, sy, (full ? 9 : 4.5) * u, u, now, d.cleared);
     if (full) {
       text(g, d.cleared ? `⬇ Xuống tầng ${d.floor + 1}` : '🔒 Cầu thang', sx, sy + 22 * u, d.cleared ? '#ffe08a' : '#bdb4c8', 12 * u, 700);

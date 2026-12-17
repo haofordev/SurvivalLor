@@ -72,7 +72,8 @@ function say(game: Game, m: Monster, text: string): void {
 }
 
 function hitPlayersIn(game: Game, players: Player[], x: number, y: number, r: number, dmg: number, by: string): void {
-  for (const p of players) if (!p.dead && !p.dungeon && Math.hypot(p.x - x, p.y - y) <= r) damagePlayer(game, p, dmg, { fromMonster: true, by });
+  // Boss skills: the boss hit cap (COMBAT.bossHitCapFraction).
+  for (const p of players) if (!p.dead && !p.dungeon && Math.hypot(p.x - x, p.y - y) <= r) damagePlayer(game, p, dmg, { fromMonster: true, boss: true, by });
 }
 
 /** Forgets the boss's skill state (summons and rage come again): call when it heals to full. */
@@ -84,6 +85,11 @@ export function resetBossSkills(m: Monster): void {
 export function bossRage(m: Monster): { speed: number; rate: number } {
   const e = BOSS_SKILLS[m.kind]?.enrage;
   return e && states.get(m)?.enraged ? e : NO_RAGE;
+}
+
+/** The boss is enraged (MonsterState.enraged). */
+export function isEnraged(m: Monster): boolean {
+  return !!BOSS_SKILLS[m.kind]?.enrage && !!states.get(m)?.enraged;
 }
 
 /** Lands warned hits and runs a cast or a charge in progress. True = the boss is busy this tick (no other move). */
@@ -137,7 +143,10 @@ export function startBossSkill(game: Game, m: Monster, target: Player, dist: num
   if (sk.summon) {
     while (st.summoned < sk.summon.at.length && frac <= sk.summon.at[st.summoned]) {
       st.summoned++;
-      const n = game.mobs.spawnAround(sk.summon.kind, m.x, m.y, sk.summon.count, 2, 4, { noBurn: true });
+      const n = game.mobs.spawnAround(sk.summon.kind, m.x, m.y, sk.summon.count, 2, 4, {
+        noBurn: true,
+        onSpawn: (z) => game.sendNear(z.x, z.y, { t: 'fx', kind: 'summon', x: round2(z.x), y: round2(z.y) }),
+      });
       say(game, m, '📯 Gọi quân!');
       log(`${def.name} summoned ${n} ${sk.summon.kind}`);
     }
@@ -181,7 +190,8 @@ export function startBossSkill(game: Game, m: Monster, target: Player, dist: num
     st.nextThrow = now + thr.every / rate;
     st.zones.push({ x: target.x, y: target.y, r: thr.radius, at: now + thr.delay, dmg: hit * thr.mult });
     telegraph(game, target.x, target.y, thr.radius, thr.delay);
-    game.sendNear(m.x, m.y, { t: 'fx', kind: 'shot', x: round2(m.x), y: round2(m.y), x2: round2(target.x), y2: round2(target.y) });
+    // The rock flies for the whole warning and lands with it.
+    game.sendNear(m.x, m.y, { t: 'fx', kind: 'rock', x: round2(m.x), y: round2(m.y), x2: round2(target.x), y2: round2(target.y), dur: round2(thr.delay) });
     // Throwing does not stop it.
   }
   return false;

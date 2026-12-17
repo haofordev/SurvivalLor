@@ -12,4 +12,6 @@ export * from './dungeon';
 export * from './claims';
 export * from './house';
 export * from './bossSkills';
+export * from './combat';
+export * from './skills';
 export * from './protocol';
