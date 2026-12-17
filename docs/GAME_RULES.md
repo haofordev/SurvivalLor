@@ -3,7 +3,7 @@
 Toàn bộ luật chơi, để người và Claude hiểu game mà không cần đọc code. Số liệu lấy từ code ngày 2026-12-17.
 
 - Nguồn sự thật luôn là code:
-  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`;
+  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`, `shared/trade.ts`;
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc.
 - Ký hiệu **(v3)**: luật của bản "chế độ nhà" (protocol v3), lên server thật ngày 2026-12-17. Luật v2 bị thay thế được ghi chú ở từng mục.
@@ -50,13 +50,18 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 
 | Chỉ số | Giá trị |
 |---|---|
-| Máu | 100 (+ thiên phú). Hồi 0,5/giây khi đói > 50 và đã 5 giây không bị đánh |
-| Đói | 100, tụt hết trong 12 phút (thiên phú làm chậm). Đói = 0 thì mất 1 máu/giây |
-| Thể lực | 100. Mỗi đòn đánh hoặc thu thập tốn 5. Tự hồi từ cạn tới đầy trong **60 giây** (bắt đầu 1 giây sau lần đánh cuối; trước 2026-12-17 hồi 15/giây). Ăn hoặc uống nước để hồi nhanh |
+| Máu | **10 × cấp** (+ thiên phú). Hồi 0,5% máu tối đa mỗi giây (đầy sau 200 giây) khi đói trên một nửa và đã 5 giây không bị đánh |
+| Đói | **10 × cấp**, tụt hết trong 12 phút ở mọi cấp (thiên phú làm chậm). Đói = 0 thì mất 1% máu tối đa mỗi giây (100 giây là chết) |
+| Thể lực | **10 × cấp** (+ thiên phú). Mỗi đòn đánh hoặc thu thập tốn **1** (trước 2026-12-17: 5). Tự hồi từ cạn tới đầy trong **60 giây** (bắt đầu 1 giây sau lần đánh cuối; trước 2026-12-17 hồi 15/giây). Ăn hoặc uống nước để hồi nhanh |
 | Tốc độ | 4,5 ô/giây |
 | Túi đồ | 24 ô, trong đó 6 ô đầu là thanh công cụ (phím 1–6) |
 
-- **Chết:** không mất đồ. Hồi sinh **tại nhà mình** (v3; trước đây là giường hoặc nhà chính) với máu và thể lực đầy, đói ít nhất 50.
+- **Chỉ số theo cấp** (từ 2026-12-17, `VITAL_PER_LEVEL` trong `shared/constants.ts`, hàm `vitalMax`): máu, đói, thể lực tối đa là 10 ở cấp 1, mỗi cấp +10 (cấp 10: 100, cấp 30: 300). Trước đó ai cũng 100.
+  - Lên cấp: cả ba mức tối đa tăng 10, và giá trị hiện tại cũng tăng 10.
+  - Hồi máu, tụt đói, chết đói tính theo phần trăm mức tối đa, nên nhanh chậm như nhau ở mọi cấp.
+  - Sát thương của quái và lượng hồi của đồ ăn, băng gạc là số cố định: cấp thấp rất mỏng máu (cấp 1 chịu được khoảng 1 đòn sói), một quả mọng gần như no hẳn.
+  - Thể lực: cấp 1 đánh được 10 đòn liền, cấp 2 được 20 (bằng trước đây), cấp càng cao càng đánh lâu.
+- **Chết:** không mất đồ. Hồi sinh **tại nhà mình** (v3; trước đây là giường hoặc nhà chính) với máu và thể lực đầy, đói ít nhất một nửa.
 
 ## 5. Thu thập tài nguyên
 
@@ -107,6 +112,11 @@ Tài nguyên khác: Gỗ, Đá, Sợi, Mũi tên, Xu, Mảnh cổ vật. Mọi v
 | Mũi tên ×10 | 3 gỗ, 2 đá, 2 sợi | |
 
 - Chế tạo xong ngay lập tức, mỗi lần +4 XP.
+- **Công cụ và vũ khí chỉ chế tạo được khi chưa có** (từ 2026-12-17, hàm `craftOnce` trong `shared/trade.ts`): rìu, cuốc, giáo, kiếm đá, kiếm hộ vệ, cung.
+  - Đang có món đó trong túi đồ hoặc trong kho nhà mình thì công thức bị khóa. Muốn mạnh hơn thì **nâng cấp** món đang có (mục dưới).
+  - Bảng Chế tạo hiện "✔ Đã có: chỉ nâng cấp được" kèm nút chuyển sang thẻ "⚒ Nâng cấp". Món nằm trong kho nhà thì phải lấy ra túi mới nâng cấp được.
+  - Đồ có được bằng cách khác (rương báu, giao dịch, admin tặng) không bị giới hạn. Đồ tiêu hao (mũi tên, băng gạc, thịt nướng) chế tạo bao nhiêu cũng được.
+  - Nhiệm vụ chế tạo (Rìu đá, Cung tên) tự hoàn thành khi đang có món đó trong túi hoặc kho nhà.
 - (v3) Đứng **trong hàng rào nhà mình hoặc nhà một thành viên cùng thị trấn** thì coi như có đủ mọi trạm chế tạo. Trước đây phải đứng cách bàn chế tạo hoặc lửa trại không quá 3 ô.
 
 ### Nâng cấp vật phẩm (từ 2026-12-17)
@@ -121,7 +131,7 @@ Số liệu ở `shared/shop.ts`.
   - Thiên phú vẫn cộng thêm như thường.
 - Giá nâng lên cấp L: 10·L gỗ, 10·L đá, 10·L xu; từ +4 thêm L − 3 mảnh cổ vật. Cả 5 cấp: 150 gỗ, 150 đá, 150 xu, 3 mảnh cổ vật. Mỗi lần được 10·L XP.
 - Cấp nâng đi theo món đồ: đổi ô, cất kho nhà, lưu game đều giữ nguyên. Tên hiện kèm cấp, ví dụ "Kiếm đá +2".
-- Chợ không nhận đồ đã nâng cấp: đăng bán thì chợ lấy bản thường trước, chỉ còn bản đã nâng cấp thì không đăng được.
+- Chợ không nhận đồ đã nâng cấp: đăng bán thì chợ lấy bản thường trước, chỉ còn bản đã nâng cấp thì không đăng được. Muốn bán đồ đã nâng cấp thì **giao dịch trực tiếp** (mục 18): đồ giữ nguyên cấp.
 
 ## 7. Chiến đấu
 
@@ -298,7 +308,7 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
   - qua trăng máu: 120;
   - diệt ổ quái (góp ít nhất 5% máu Chúa ổ): 150 × sức mạnh ổ (×1,5 sau lần diệt đầu, ×2 sau lần thứ hai…);
   - phần thưởng nhiệm vụ.
-- Mỗi lần lên cấp (từ cấp 2) được 1 điểm thiên phú.
+- Mỗi lần lên cấp (từ cấp 2) được 1 điểm thiên phú, và máu, đói, thể lực tối đa +10 (mục 4).
 
 ## 16. Thiên phú
 
@@ -339,7 +349,7 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 | 6 | Sửa hàng rào | sửa nhà 1 lần | 15 XP |
 | 7 | Gia cố | gia cố nhà 1 lần | 20 XP |
 | 8 | Thợ săn | hạ 5 quái | 30 XP, 10 xu |
-| 9 | Trao đổi | mua một đơn ở Chợ, hoặc có người mua đơn của mình | 30 XP, 10 xu |
+| 9 | Trao đổi | mua một đơn ở Chợ, có người mua đơn của mình, hoặc xong một giao dịch trực tiếp (từ 2026-12-17) | 30 XP, 10 xu |
 | 10 | Nhà gỗ | nhà cấp 3 | 50 XP, 15 xu |
 | 11 | Đêm thứ hai | sống tới bình minh | 60 XP, 15 xu |
 | 12 | Kho báu | mở một rương báu | 40 XP, 15 xu |
@@ -347,7 +357,7 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 | 14 | Nhà đá | nhà cấp 5 | 120 XP, 50 xu |
 | 15 | Hộ vệ cổ đại | được chia phần thưởng boss | 300 XP, 100 xu |
 
-## 18. Chợ và cửa hàng
+## 18. Chợ, cửa hàng và giao dịch
 
 ### Chợ (mua bán giữa người chơi)
 
@@ -377,6 +387,24 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 | Bình nước | 2 | 1 |
 
 - Không mua bán xu, mảnh cổ vật, công cụ hay vũ khí ở cửa hàng.
+
+### Danh sách người chơi và giao dịch trực tiếp (từ 2026-12-17)
+
+Hằng số ở `shared/trade.ts`.
+
+- Phím **P** (hoặc nút 👥 Người chơi) mở danh sách mọi nhân vật trong thế giới, người đang online lên trước (gần nhất trước), người offline xếp sau và mờ đi.
+  - Mỗi dòng: biệt danh, cấp, thị trấn, vùng tài nguyên quanh nhà (🌲 / ⛰️ / 🌾, để biết ai thừa gì), cấp nhà, khoảng cách, đang chết, đang giao dịch.
+  - Bảng tự cập nhật mỗi 2 giây khi đang mở.
+- **Mời giao dịch:** bấm "🤝 Giao dịch" ở dòng một người đang online.
+  - Giao dịch được ở bất cứ đâu trên bản đồ, không cần đứng gần nhau.
+  - Không mời được khi một trong hai người đang giao dịch. Mỗi người mời cách nhau ít nhất 2 giây; lời mời mới thay lời mời cũ.
+  - Người được mời thấy thẻ "🤝 Lời mời giao dịch", có 30 giây để Đồng ý hoặc Từ chối.
+- **Bảng giao dịch:** mỗi bên chọn đồ trong túi mình để đưa ra (tối đa 8 loại, mỗi loại tối đa 9999), kể cả xu và đồ đã nâng cấp (giữ nguyên cấp).
+  - Đồ vẫn nằm trong túi tới lúc trao đổi xong (không giữ hộ), nên hủy giữa chừng không mất gì.
+  - Bấm **Sẵn sàng** khi đồng ý với cả hai phần. Bất kỳ bên nào đổi đồ thì dấu sẵn sàng của **cả hai** bị bỏ, phải bấm lại. Server chỉ nhận "Sẵn sàng" cho đúng phần đồ người đó đã thấy, nên không ai đánh tráo được vào giây cuối.
+  - Cả hai cùng sẵn sàng thì đồ đổi chủ ngay lập tức. Nếu một bên không còn đủ đồ đã đưa ra, hoặc túi một bên không đủ chỗ, thì không có gì đổi chủ và cả hai phải bấm lại.
+  - Đóng bảng, bấm "Hủy giao dịch", rời game hoặc thế giới đóng đều hủy giao dịch. Để 5 phút không thay đổi gì cũng bị hủy.
+- Xong một giao dịch trực tiếp thì cả hai được tính nhiệm vụ "Trao đổi" (mục 17).
 
 ## 19. Thị trấn
 
@@ -418,6 +446,7 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 | G | Thị trấn |
 | K | (v3) Chợ (trước đây là M) |
 | B | Cửa hàng (từ 2026-12-17) |
+| P | Danh sách người chơi, mời giao dịch (từ 2026-12-17) |
 | M | (v3) Bản đồ toàn màn hình (góc màn hình luôn có minimap) |
 | Enter | Chat (Tab đổi kênh) |
 | H | Bảng hướng dẫn |

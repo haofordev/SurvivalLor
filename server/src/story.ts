@@ -3,7 +3,7 @@
  * Completing a goal pays its reward (XP + coins) and starts the next one; goals that are
  * already met when they start complete at once.
  */
-import { STORY, addItem, countItem, type ItemId, type StoryGoal } from '../../shared/index';
+import { STORY, addItem, countItem, ownsItem, type ItemId, type StoryGoal } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
 import type { Player } from './players';
@@ -50,7 +50,7 @@ export class StorySystem {
     this.advance(p, { kind: 'treasure' });
   }
 
-  /** Bought a listing, or one of the player's listings was bought. */
+  /** Bought a listing, one of the player's listings was bought, or finished a direct trade (both sides). */
   onTrade(p: Player): void {
     this.advance(p, { kind: 'trade' });
   }
@@ -75,7 +75,7 @@ export class StorySystem {
     }
   }
 
-  private met(p: Player, g: StoryGoal, ev: StoryEvent | null, starting: boolean): boolean {
+  private met(p: Player, g: StoryGoal, ev: StoryEvent | null): boolean {
     const c = g.check;
     switch (c.kind) {
       case 'have':
@@ -85,7 +85,9 @@ export class StorySystem {
       case 'kill':
         return p.goalKills >= c.qty;
       case 'craft':
-        return (ev?.kind === 'craft' && ev.item === c.item) || (starting && countItem(p.inv, c.item) > 0);
+        // Owning one counts at any check: tools are crafted only while you own none (craftOnce), so a player
+        // whose bow sits in the house storage could otherwise never finish the goal.
+        return (ev?.kind === 'craft' && ev.item === c.item) || ownsItem(p.inv, this.game.storedTools(p.key), c.item);
       default:
         return ev?.kind === c.kind;
     }
@@ -93,13 +95,11 @@ export class StorySystem {
 
   /** Completes the current goal while it is met; an event counts for one goal only. */
   private advance(p: Player, ev: StoryEvent | null): void {
-    let starting = false;
     for (let guard = 0; guard <= STORY.length; guard++) {
       const g = STORY[p.goal];
-      if (!g || !this.met(p, g, ev, starting)) return;
+      if (!g || !this.met(p, g, ev)) return;
       this.complete(p, g);
       ev = null;
-      starting = true;
     }
   }
 

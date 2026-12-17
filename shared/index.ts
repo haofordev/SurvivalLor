@@ -6,6 +6,7 @@ export * from './collision';
 export * from './time';
 export * from './progression';
 export * from './shop';
+export * from './trade';
 export * from './claims';
 export * from './house';
 export * from './protocol';

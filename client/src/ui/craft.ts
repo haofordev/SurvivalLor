@@ -1,6 +1,7 @@
 /**
  * Crafting panel, two tabs: every recipe with have/need per ingredient and station availability, and
  * "⚒ Nâng cấp": every tool / weapon in the bag with its upgrade level, stats now → next and the cost.
+ * A tool / weapon you already own (bag or house storage) is not offered again (craftOnce, trade.ts): upgrade it.
  */
 import {
   HOTBAR_SIZE,
@@ -12,22 +13,27 @@ import {
   STATION_NAMES,
   STATION_RANGE,
   canAfford,
+  craftOnce,
   gatherPowerWith,
   hitDamage,
   isUpgradeable,
   itemLabel,
   itemUpgradeCost,
+  ownsItem,
   slotLevel,
 } from '../../../shared/index';
-import type { Inventory, NodeKind, RecipeDef, StationType, TalentEffects } from '../../../shared/index';
+import type { Inventory, ItemId, NodeKind, RecipeDef, StationType, TalentEffects } from '../../../shared/index';
 import { el } from '../util/dom';
 import { GATHER_LABEL, costChips, invCountsSig, itemTip, setLevelBadge } from './items';
 import { Panel } from './panel';
 import { bindTip } from './tooltip';
 import './shop.css';
+import './trade.css';
 
 export interface CraftDeps {
   getInv(): Inventory;
+  /** Tools / weapons in the own house storage (SelfState.stored): they lock their recipe too. */
+  getStored(): readonly ItemId[] | null | undefined;
   stationNear(station: StationType): boolean;
   /** Inside the fence of your own house or a town member's house: every station counts as present. */
   atHome(): boolean;
@@ -42,7 +48,11 @@ interface Row {
   recipe: RecipeDef;
   cost: HTMLElement;
   station: HTMLElement | null;
+  /** "Already own one" line of a craftOnce recipe (hidden otherwise). */
+  lock: HTMLElement;
   btn: HTMLButtonElement;
+  /** Shown instead of btn when the tool is in the bag: jumps to the upgrade tab. */
+  upgBtn: HTMLButtonElement;
 }
 
 type Tab = 'craft' | 'upgrade';
@@ -72,6 +82,8 @@ export class CraftPanel extends Panel {
       const cost = el('div', { class: 'craft-cost' });
       const station = recipe.station ? el('div', { class: 'craft-station' }) : null;
       const btn = el('button', { class: 'btn btn-primary btn-small', text: 'Chế tạo', onclick: () => this.deps.craft(recipe.id) });
+      const upgBtn = el('button', { class: 'btn btn-small hidden', text: '⚒ Nâng cấp', title: 'Bạn đã có món này: nâng cấp nó', onclick: () => this.setTab('upgrade') });
+      const lock = el('div', { class: 'craft-lock hidden' });
       const icon = el('div', { class: 'craft-icon', text: out.icon });
       bindTip(icon, () => itemTip({ item: recipe.out, qty: recipe.qty }));
       list.append(
@@ -81,11 +93,13 @@ export class CraftPanel extends Panel {
             el('div', { class: 'craft-name', text: recipe.qty > 1 ? `${out.name} ×${recipe.qty}` : out.name }),
             cost,
             station,
+            lock,
           ]),
           btn,
+          upgBtn,
         ]),
       );
-      this.rows.push({ recipe, cost, station, btn });
+      this.rows.push({ recipe, cost, station, lock, btn, upgBtn });
     }
     const tabs = el('div', { class: 'craft-tabs' });
     const tabDefs: [Tab, string][] = [
@@ -99,6 +113,7 @@ export class CraftPanel extends Panel {
     }
     const craftView = el('div', { class: 'craft-view' }, [
       list,
+      el('div', { class: 'hint', text: 'Công cụ và vũ khí: mỗi loại chỉ chế tạo được khi chưa có; có rồi thì nâng cấp ở thẻ ⚒ Nâng cấp.' }),
       el('div', { class: 'hint', text: `🏠 Trong hàng rào nhà bạn (hoặc nhà người cùng thành) có sẵn mọi trạm chế tạo. Ở ngoài, trạm phải trong phạm vi ${STATION_RANGE} ô.` }),
     ]);
     const upgradeView = el('div', { class: 'craft-view' }, [
@@ -138,10 +153,11 @@ export class CraftPanel extends Panel {
       if (s && isUpgradeable(s.item)) upgSig += `${i}:${s.item}:${slotLevel(s)},`;
     });
     const effSig = `${eff.damageMult}|${eff.gatherBonus.tree},${eff.gatherBonus.rock},${eff.gatherBonus.bush}`;
-    const sig = `${this.tab}|${invCountsSig(inv)}|${home ? 1 : 0}${bench ? 1 : 0}${near.campfire ? 1 : 0}|${upgSig}|${effSig}`;
+    const stored = this.deps.getStored() ?? [];
+    const sig = `${this.tab}|${invCountsSig(inv)}|${home ? 1 : 0}${bench ? 1 : 0}${near.campfire ? 1 : 0}|${upgSig}|${effSig}|${stored.join(',')}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
-    if (this.tab === 'upgrade') this.renderUpgrades(inv, eff, home, bench);
+    if (this.tab === 'upgrade') this.renderUpgrades(inv, eff, home, bench, stored);
     for (const r of this.rows) {
       r.cost.replaceChildren(costChips(r.recipe.cost, inv));
       const afford = canAfford(inv, r.recipe.cost);
@@ -151,13 +167,21 @@ export class CraftPanel extends Panel {
         r.station.textContent = home ? `✔ ${STATION_NAMES[r.recipe.station]}: có sẵn trong nhà` : `${stationOk ? '✔' : '✘'} Cần ở gần: ${STATION_NAMES[r.recipe.station]} (hoặc về nhà)`;
         r.station.className = `craft-station ${stationOk ? 'ok' : 'bad'}`;
       }
+      // One of each tool / weapon: owned (bag or house storage) → upgrade it instead (the server refuses too).
+      const out = r.recipe.out;
+      const owned = craftOnce(out) && ownsItem(inv, stored, out);
+      const inBag = owned && inv.some((s) => !!s && s.item === out && s.qty > 0);
+      r.lock.className = `craft-lock ${inBag ? 'ok' : 'stored'}${owned ? '' : ' hidden'}`;
+      r.lock.textContent = inBag ? '✔ Đã có: chỉ nâng cấp được' : owned ? '📦 Đang ở kho nhà: lấy ra để nâng cấp' : '';
+      r.btn.classList.toggle('hidden', owned);
+      r.upgBtn.classList.toggle('hidden', !inBag);
       r.btn.disabled = !afford || !stationOk;
       r.btn.title = !afford ? 'Không đủ nguyên liệu' : !stationOk ? 'Cần ở gần trạm chế tạo hoặc trong hàng rào nhà' : '';
     }
   }
 
   /** The "⚒ Nâng cấp" tab: one row per tool / weapon slot (the server decides, the button only mirrors it). */
-  private renderUpgrades(inv: Inventory, eff: TalentEffects, home: boolean, bench: boolean): void {
+  private renderUpgrades(inv: Inventory, eff: TalentEffects, home: boolean, bench: boolean, stored: readonly ItemId[]): void {
     this.upgWhere.textContent = !bench
       ? '✘ Về trong hàng rào nhà để nâng cấp'
       : home
@@ -208,6 +232,16 @@ export class CraftPanel extends Panel {
     });
     if (!rows.length) {
       rows.push(el('div', { class: 'upg-empty muted', text: 'Bạn chưa có công cụ hay vũ khí nào để nâng cấp. Chế tạo ở thẻ 🛠️ Chế tạo.' }));
+    }
+    // Tools kept in the house storage: they block crafting another one, so say where they are.
+    const away = stored.filter((id) => !inv.some((s) => !!s && s.item === id));
+    if (away.length) {
+      rows.push(
+        el('div', {
+          class: 'hint',
+          text: `📦 Trong kho nhà: ${away.map((id) => `${ITEMS[id].icon} ${ITEMS[id].name}`).join(', ')}. Lấy ra túi đồ để nâng cấp.`,
+        }),
+      );
     }
     this.upgList.replaceChildren(...rows);
   }

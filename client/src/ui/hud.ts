@@ -1,14 +1,15 @@
 /**
  * Always-visible HUD: stat bars + level/XP, hotbar, clock / online / ping, side menu, mode bar,
- * Blood Moon badge, night fog badge, boss bar, town invite cards, death overlay, hurt vignette.
+ * Blood Moon badge, night fog badge, boss bar, invite cards (town, trade), death overlay, hurt vignette.
  */
 import { HOTBAR_SIZE, ITEMS, countItem, rangedOf } from '../../../shared/index';
 import type { Inventory } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
 import { bindTip } from './tooltip';
+import './trade.css';
 
-export type MenuId = 'inventory' | 'craft' | 'talents' | 'house' | 'town' | 'market' | 'shop' | 'map';
+export type MenuId = 'inventory' | 'craft' | 'talents' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -37,6 +38,7 @@ const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T' },
   { id: 'house', icon: '🏠', label: 'Nhà', key: 'E' },
   { id: 'town', icon: '🏘️', label: 'Thành', key: 'G' },
+  { id: 'players', icon: '👥', label: 'Người chơi', key: 'P' },
   { id: 'market', icon: '🏪', label: 'Chợ', key: 'K' },
   { id: 'shop', icon: '🛍️', label: 'Cửa hàng', key: 'B' },
   { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M' },
@@ -74,12 +76,23 @@ function setBar(b: Bar, value: number, max: number): void {
   b.root.classList.toggle('low', v / m <= 0.25);
 }
 
+export type InviteKind = 'town' | 'trade';
+
+/** An invitation card with Đồng ý / Từ chối (top-right). */
 export interface InviteCard {
-  from: string;
-  name: string;
+  /** clearInvites(kind) removes only cards of this kind. */
+  kind: InviteKind;
+  /** A newer card with the same key replaces the older one (e.g. the same player inviting again). */
+  key?: string;
+  title: string;
+  body: (Node | string)[];
   onAccept(): void;
   onDecline(): void;
+  /** Auto-dismiss after this many ms (default INVITE_CARD_MS). */
+  ttlMs?: number;
 }
+
+const INVITE_CARD_MS = 30000;
 
 export class Hud {
   readonly root: HTMLElement;
@@ -189,6 +202,9 @@ export class Hud {
       ]),
     ]);
     this.bossBar.append(this.bossName, el('div', { class: 'boss-track' }, [this.bossFill, this.bossText]));
+
+    this.online.classList.add('clickable');
+    this.online.addEventListener('click', () => h.onMenu('players'));
 
     this.countdown.append(this.countMain, this.countSub);
     this.storyProg.append(this.storyFill, this.storyProgText);
@@ -379,7 +395,7 @@ export class Hud {
     if (n === this.onlineN) return;
     this.onlineN = n;
     this.online.textContent = `👥 ${n}`;
-    this.online.title = `${n} người đang online`;
+    this.online.title = `${n} người đang online · bấm để xem danh sách (P)`;
   }
 
   setPing(ms: number | null): void {
@@ -422,16 +438,24 @@ export class Hud {
     if (dead) this.respawnBtn.disabled = false;
   }
 
-  /** Town invitation card (top-right); disappears after a while, the invite stays in the town panel. */
+  /**
+   * Invitation card (top-right): town invites (they also stay in the town panel) and trade invites.
+   * Disappears after card.ttlMs.
+   */
   showInvite(card: InviteCard): void {
+    if (card.key) {
+      for (const c of Array.from(this.invites.children)) if (c instanceof HTMLElement && c.dataset.key === card.key) c.remove();
+    }
     const root = el('div', { class: 'invite-card' });
+    root.dataset.kind = card.kind;
+    if (card.key) root.dataset.key = card.key;
     const close = () => {
       root.classList.add('hide');
       window.setTimeout(() => root.remove(), 300);
     };
     root.append(
-      el('div', { class: 'invite-title', text: '📨 Lời mời vào thành' }),
-      el('div', { class: 'invite-body' }, [el('b', { text: card.from }), ' mời bạn vào thành ', el('b', { text: card.name })]),
+      el('div', { class: 'invite-title', text: card.title }),
+      el('div', { class: 'invite-body' }, card.body),
       el('div', { class: 'invite-actions' }, [
         el('button', {
           class: 'btn btn-primary btn-small',
@@ -453,11 +477,16 @@ export class Hud {
     );
     this.invites.append(root);
     while (this.invites.childElementCount > 3) this.invites.firstElementChild?.remove();
-    window.setTimeout(close, 30000);
+    window.setTimeout(close, card.ttlMs ?? INVITE_CARD_MS);
   }
 
-  clearInvites(): void {
-    this.invites.replaceChildren();
+  /** Removes the invitation cards of one kind (all when kind is missing). */
+  clearInvites(kind?: InviteKind): void {
+    if (!kind) {
+      this.invites.replaceChildren();
+      return;
+    }
+    for (const c of Array.from(this.invites.children)) if (c instanceof HTMLElement && c.dataset.kind === kind) c.remove();
   }
 
   /** Red screen-edge flash when the own player takes damage. */

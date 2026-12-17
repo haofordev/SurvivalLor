@@ -5,6 +5,8 @@
  * House mode (smoke-v3.ts): houses + biome sites, innate talent, story goals, house upgrade / reinforce /
  * repair / storage, fences vs monsters, days 1–2, nests, towns, market, talents, boss, treasure,
  * persistence across a restart, Blood Moon, and replacing an old v2 world.json by a fresh v3 world.
+ * Then the NPC shop and item upgrades (smoke-shop.ts), and the one-tool crafting rule, the player list and
+ * direct trade between two players (smoke-trade.ts).
  *
  * Run: npm run smoke -w server   (exit code 1 on any failure)
  */
@@ -36,6 +38,7 @@ import {
   type Msg,
 } from './smoke-lib';
 import { shopMode } from './smoke-shop';
+import { tradeMode } from './smoke-trade';
 import { houseMode } from './smoke-v3';
 
 async function main(): Promise<void> {
@@ -261,6 +264,8 @@ async function main(): Promise<void> {
     await houseMode({ dataDir, admin, clients, extraDirs });
     // NPC shop, stacks and item upgrades (smoke-shop.ts), on the world houseMode leaves open.
     await shopMode({ clients });
+    // Crafting rule, player list and direct trade (smoke-trade.ts), on the same running world.
+    await tradeMode({ clients });
   } catch (err) {
     if (!(err instanceof StepFailed)) {
       countFailure();

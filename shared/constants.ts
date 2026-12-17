@@ -24,11 +24,15 @@ export const INTERACT_RANGE = 3;
 /** Players and monsters farther than this from the receiving player are left out of its snapshot. */
 export const VIEW_RANGE = 30;
 
-/** Base values; talents raise max HP / stamina (see progression.ts). */
-export const MAX_HP = 100;
-export const MAX_HUNGER = 100;
-export const MAX_STAMINA = 100;
-export const HIT_STAMINA_COST = 5;
+/**
+ * Max hp, hunger and stamina grow with the character level: VITAL_PER_LEVEL × level before talents (vitalMax in
+ * progression.ts), so level 1 has 10 of each, level 10 has 100 and level 30 has 300. Before 2026-12-17 every
+ * character had 100 of each. Hunger drain, hp regen and starvation are fractions of the max (server players.ts),
+ * so they take the same time at every level; monster damage and food are fixed amounts.
+ */
+export const VITAL_PER_LEVEL = 10;
+/** Stamina per hit or gather. Was 5 when everyone had 100 stamina; level 1 (10 stamina) gets 10 hits. */
+export const HIT_STAMINA_COST = 1;
 /**
  * Stamina refills by itself from 0 to full in STAMINA_FULL_REGEN_SEC (faster with the endurance talent, see
  * staminaRegenPerSec), starting STAMINA_REGEN_DELAY_SEC after the last hit or gather. Before 2026-12-17 it was

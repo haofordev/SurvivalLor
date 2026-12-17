@@ -49,7 +49,7 @@ export interface ShopModeContext {
 const PASS = 'pass1234';
 const NAME = 'shopper';
 
-const eff = (me: SelfState) => talentEffects(me.talents, me.innate);
+const eff = (me: SelfState) => talentEffects(me.talents, me.innate, me.level);
 
 export async function shopMode(ctx: ShopModeContext): Promise<void> {
   const track = (c: Client) => {
@@ -334,6 +334,9 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Stamina: slow regen, food, water
 
+  /** A stamina goal well below `max`: 40 under it, or half of it for a low-level character (max = 10 × level). */
+  const lowStamina = (max: number) => max - Math.min(40, Math.floor(max / 2));
+
   /** Hits nearby nodes (walking to the next one when needed) until stamina is at most `goal`. */
   async function spendStamina(goal: number): Promise<SelfState> {
     for (let i = 0; i < 80; i++) {
@@ -374,11 +377,11 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   await step('stamina: spent by hits, not back to full 3 s later (refills in about a minute)', async () => {
     await walkInside();
     const max = (await shopper.waitMe(() => true)).maxStamina;
-    const me1 = await spendStamina(max - 40);
+    const me1 = await spendStamina(lowStamina(max));
     await sleep(3000);
     const me2 = await shopper.waitMe(() => true);
     const rate = staminaRegenPerSec(eff(me2));
-    assert(me2.stamina < max - 5, `stamina back to ${me2.stamina}/${max} 3 s after hitting`);
+    assert(me2.stamina < max - 3, `stamina back to ${me2.stamina}/${max} 3 s after hitting`);
     assert(me2.stamina - me1.stamina <= rate * 3.5 + 1, `regen ${me1.stamina} -> ${me2.stamina} in ~3 s (rate ${rate.toFixed(2)}/s)`);
     return `${me1.stamina} -> ${me2.stamina} of ${max} in 3 s (${rate.toFixed(2)}/s)`;
   });
@@ -399,7 +402,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     const bought = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 2 }), 'Đã mua');
     await shopper.waitMe((x) => countItem(x.inv, 'water') === 2 && countItem(x.inv, 'coin') === coins0 - 2 * price, { since: m1 });
 
-    const s1 = (await spendStamina(max - 40)).stamina;
+    const s1 = (await spendStamina(lowStamina(max))).stamina;
     const water = await useOne('water');
     assert(water.stamina >= Math.min(max, s1 + ITEMS.water.stamina!) - 0.5, `water flask: stamina ${s1} -> ${water.stamina}`);
     assert(water.stamina >= max - 0.01, `stamina ${water.stamina}/${max} after the flask`);
@@ -415,7 +418,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     await admin.waitFor('toast', (t) => /Đã đặt ngày 3/.test(t.text), { since: m0 });
     const w = shopper.world!;
     if (nearWater(w, shopper.pos.x, shopper.pos.y, DRINK_RANGE + 0.5)) await walkTo((x, y) => !nearWater(w, x, y, DRINK_RANGE + 0.5), 'a dry tile');
-    await spendStamina(shopper.me!.maxStamina - 40);
+    await spendStamina(lowStamina(shopper.me!.maxStamina));
     const refused = await expectError(shopper, () => shopper.send({ t: 'drink' }), /Không có nước ở gần/);
     await sleep(DRINK_COOLDOWN_SEC * 1000 + 100);
 

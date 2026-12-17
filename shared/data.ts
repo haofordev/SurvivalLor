@@ -291,7 +291,7 @@ export const STATION_NAMES: Record<StationType, string> = {
 export type StoryCheck =
   /** Have qty of item in the inventory. Progress = count held. */
   | { kind: 'have'; item: ItemId; qty: number }
-  /** Craft the item once (or already hold it when the goal starts). */
+  /** Craft the item once, or own one (bag or house storage) when checked: tools are crafted only while you own none (craftOnce). */
   | { kind: 'craft'; item: ItemId }
   /** Own house at least this level. */
   | { kind: 'houseLevel'; level: number }
@@ -303,7 +303,7 @@ export type StoryCheck =
   | { kind: 'kill'; qty: number }
   /** Open a hidden treasure chest. */
   | { kind: 'treasure' }
-  /** Complete a market trade after the goal starts: buy a listing, or have your listing bought. */
+  /** Complete a trade after the goal starts: buy a market listing, have your listing bought, or finish a direct trade. */
   | { kind: 'trade' }
   /** Be in the world and alive at a dawn. */
   | { kind: 'night' }
@@ -330,7 +330,7 @@ export const STORY: StoryGoal[] = [
   { id: 'repair', title: 'Sửa hàng rào', hint: 'Quái đã làm mất giáp nhà, sửa bằng gỗ (phím R trong hàng rào)', check: { kind: 'repair' }, reward: { xp: 15 } },
   { id: 'reinforce', title: 'Gia cố', hint: 'Dùng đá gia cố để tăng giáp tối đa của nhà', check: { kind: 'reinforce' }, reward: { xp: 20 } },
   { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },
-  { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Mua hoặc bán một đơn ở Chợ (phím K)', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
+  { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Giao dịch với người khác (phím P) hoặc mua bán một đơn ở Chợ (phím K)', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
   { id: 'house3', title: 'Nhà gỗ', hint: 'Nâng nhà lên cấp 3 để mở rộng hàng rào', check: { kind: 'houseLevel', level: 3 }, reward: { xp: 50, coin: 15 } },
   { id: 'night2', title: 'Đêm thứ hai', hint: 'Đêm nay 2 con quái, mỗi đòn vào nhà mất 2 giáp. Hạ chúng trước khi rào vỡ', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
   { id: 'treasure', title: 'Kho báu', hint: 'Rương báu giấu khắp bản đồ, chỉ thấy khi đến gần. Tìm và mở một cái', check: { kind: 'treasure' }, reward: { xp: 40, coin: 15 } },

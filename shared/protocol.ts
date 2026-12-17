@@ -29,6 +29,11 @@
  * eat (ItemDef.stamina), drink a water flask (item 'water', sold in the shop) or drink at water (C2S drink).
  * Also 2026-12-17: smaller fences (CORE_LEVELS claimRadius 3..8, was 4..14), MonsterState.raid (monsters attacking
  * a house, for the client's direction arrows).
+ * Also 2026-12-17: max hp / hunger / stamina grow with the level (vitalMax: 10 × level, was 100 for everyone),
+ * SelfState.maxHunger; a hit or gather costs 1 stamina (was 5).
+ * Also 2026-12-17 (trade.ts): tools / weapons are crafted only while you do not own one (craftOnce; SelfState.stored
+ * lists those in your house storage), a player list (C2S / S2C `players`, key P) and direct trade between two
+ * players (tradeInvite / tradeAccept / tradeDecline / tradeOffer / tradeReady / tradeCancel; S2C tradeInvite, trade).
  */
 import type { BiomeId, BuildingType, ChatChannel, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentRanks, TreasureTier } from './types';
 
@@ -121,10 +126,11 @@ export interface PlayerState {
 export interface SelfState {
   id: string;
   hp: number;
-  maxHp: number; // MAX_HP + talents
+  maxHp: number; // vitalMax(level) + talents
   hunger: number;
+  maxHunger: number; // vitalMax(level)
   stamina: number;
-  maxStamina: number; // MAX_STAMINA + talents
+  maxStamina: number; // vitalMax(level) + talents
   inv: (Slot | null)[]; // length INV_SIZE; slots 0..HOTBAR_SIZE-1 are the hotbar
   sel: number; // selected hotbar slot
   dead: boolean;
@@ -144,6 +150,11 @@ export interface SelfState {
   goalProgress: number;
   /** Innate talent (thiên phú bẩm sinh), rolled once when the character is created: +INNATE_BONUS ranks. */
   innate: TalentId | null;
+  /**
+   * Tools / weapons (craftOnce items) in the own house storage, distinct (craftOnceItems; missing = none).
+   * With the bag they decide which recipes are locked: you craft a tool only while you own none (trade.ts).
+   */
+  stored?: ItemId[];
 }
 
 export interface TimeState {
@@ -188,6 +199,44 @@ export interface MarketListing {
   created: number; // ms since epoch
   status: 'open' | 'sold';
   buyer?: string;
+}
+
+/** One row of the player list (key P): every character of the world, online ones first. */
+export interface PlayerListEntry {
+  /** Username: the identity (tradeInvite takes it). */
+  name: string;
+  /** Nickname, if set. */
+  nick?: string;
+  level: number;
+  /** Town name, or null. */
+  town: string | null;
+  admin: boolean;
+  /** Connected and in the world right now (only online players can be invited to trade). */
+  online: boolean;
+  /** Online: tiles from the requesting player, rounded (0 for yourself). Missing when offline. */
+  dist?: number;
+  /** Own house level (0 = no house yet). */
+  houseLevel: number;
+  /** Resource biome of the player's home site: tells others what they have plenty of. */
+  biome?: BiomeId;
+  /** In a trade right now (cannot be invited until it ends). */
+  trading: boolean;
+  dead: boolean;
+}
+
+/** The open trade window, as seen by the receiving player (trade.ts). */
+export interface TradeState {
+  id: string;
+  /** The other side: username and display name (nickname if set). */
+  with: string;
+  withName: string;
+  /** Offer revision: bumped by every offer change of either side; tradeReady must name the current one. */
+  rev: number;
+  /** Own offer and the other side's, merged (mergeOffer): distinct item + level, upgraded tools carry lvl. */
+  mine: Slot[];
+  theirs: Slot[];
+  myReady: boolean;
+  theirReady: boolean;
 }
 
 export interface TownInfo {
@@ -333,6 +382,33 @@ export type C2S =
   | { t: 'townLeave' }
   /** Mayor only. */
   | { t: 'townKick'; name: string }
+  // --- player list and direct trade (trade.ts; usable anywhere in the world)
+  /** Request the player list; the server replies `players`. The client re-sends it every PLAYER_LIST_REFRESH_SEC while the list is open. */
+  | { t: 'players' }
+  /**
+   * Invite an online player (username) to trade. Refused (error toast) for yourself, offline players, while either
+   * side is in a trade, or within TRADE_INVITE_COOLDOWN_SEC of your last invite. A new invite replaces your older one.
+   * Success: info toast; the target gets S2C `tradeInvite`.
+   */
+  | { t: 'tradeInvite'; name: string }
+  /** Accept an invitation within TRADE_INVITE_SEC: both sides get S2C `trade` with an empty window. */
+  | { t: 'tradeAccept'; id: string }
+  /** Decline an invitation: the inviter gets a toast. */
+  | { t: 'tradeDecline'; id: string }
+  /**
+   * Replace your whole offer in the open trade. The server merges it (mergeOffer) and refuses it (error toast,
+   * offer unchanged) with more than TRADE_MAX_SLOTS entries or items you do not hold (holdsOffer). Accepted:
+   * rev + 1, both ready flags cleared, `trade` to both sides. An empty list clears the offer.
+   */
+  | { t: 'tradeOffer'; items: Slot[] }
+  /**
+   * Set or clear your ready flag for offer revision `rev` (ignored when rev is not the current one). When both
+   * sides are ready the server swaps the goods (applyTrade) and the trade ends with `trade: null` + a success
+   * toast; if a side no longer holds its offer or has no room, nothing moves, both flags clear and both get a toast.
+   */
+  | { t: 'tradeReady'; ready: boolean; rev: number }
+  /** Cancel the open trade (both sides get `trade: null` and a toast), or withdraw your pending invitation. */
+  | { t: 'tradeCancel' }
   | ({ t: 'admin' } & AdminCommand)
   | { t: 'ping'; n: number };
 
@@ -420,5 +496,15 @@ export type S2C =
   | { t: 'town'; town: TownInfo | null }
   /** Invitation to join a town. */
   | { t: 'townInvite'; id: string; name: string; from: string }
+  // --- player list and trade
+  /** The player list: online players first (nearest first), then offline ones by name. Includes yourself. */
+  | { t: 'players'; list: PlayerListEntry[] }
+  /** Someone invites you to trade: `from` is their username, `fromName` their display name. Expires after TRADE_INVITE_SEC. */
+  | { t: 'tradeInvite'; id: string; from: string; fromName: string }
+  /**
+   * The open trade window: sent to both sides on start and after every change. null = the trade is over
+   * (done, cancelled, the other side left); a toast says why.
+   */
+  | { t: 'trade'; trade: TradeState | null }
   // --- world
   | { t: 'landmark'; lm: Landmark };

@@ -15,7 +15,6 @@ import {
   INTERACT_RANGE,
   INV_SIZE,
   ITEMS,
-  MAX_HUNGER,
   MONSTERS,
   PLAYER_RADIUS,
   PLAYER_SPEED,
@@ -23,6 +22,7 @@ import {
   STATION_RANGE,
   STORY,
   TALENTS,
+  TRADE_INVITE_SEC,
   clockLabel,
   countItem,
   fenceSeparates,
@@ -56,6 +56,7 @@ import type {
   TalentEffects,
   TimeState,
   TownInfo,
+  TradeState,
 } from '../../../shared/index';
 import { AdminPanel } from '../ui/admin';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
@@ -68,11 +69,13 @@ import { InventoryPanel } from '../ui/inventory';
 import { MarketPanel } from '../ui/market';
 import { Minimap } from '../ui/minimap';
 import type { Panel } from '../ui/panel';
+import { PlayersPanel } from '../ui/players';
 import { ShopPanel } from '../ui/shop';
 import { TalentPanel } from '../ui/talents';
 import { toast } from '../ui/toast';
 import { hideTip } from '../ui/tooltip';
 import { TownPanel, type PendingInvite } from '../ui/town';
+import { TradePanel } from '../ui/trade';
 import { el, isTyping } from '../util/dom';
 import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
@@ -103,7 +106,10 @@ export type GameMsg = Extract<
       | 'town'
       | 'townInvite'
       | 'landmark'
-      | 'opening';
+      | 'opening'
+      | 'players'
+      | 'tradeInvite'
+      | 'trade';
   }
 >;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -116,7 +122,7 @@ export interface GameDeps {
   logout(): void;
 }
 
-type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'market' | 'shop' | 'admin' | 'help' | 'map';
+type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'players' | 'trade' | 'market' | 'shop' | 'admin' | 'help' | 'map';
 
 /**
  * Fixed camera zoom: always zoomed in all the way (close camera, more game-like). Since 2026-12-17 the mouse
@@ -185,6 +191,8 @@ export class Game implements Scene {
   private readonly adminPanel: AdminPanel;
   private readonly chestPanel: ChestPanel;
   private readonly marketPanel: MarketPanel;
+  private readonly playersPanel: PlayersPanel;
+  private readonly tradePanel: TradePanel;
   private readonly minimap: Minimap;
   private raf = 0;
   private lastFrame = 0;
@@ -225,8 +233,8 @@ export class Game implements Scene {
     this.px = w.x;
     this.py = w.y;
     this.me = { ...w.me, inv: normalizeInv(w.me.inv) };
-    this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null);
-    this.talentSig = `${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
+    this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
+    this.talentSig = `${this.me.level}|${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
     this.time = w.time;
     this.timeAt = performance.now();
     this.cycleSeconds = w.cycleSeconds > 0 ? w.cycleSeconds : 0;
@@ -262,6 +270,8 @@ export class Game implements Scene {
       close,
     );
     this.marketPanel = new MarketPanel({ username: this.status.username, getInv, send }, close);
+    this.playersPanel = new PlayersPanel({ username: this.status.username, send }, close);
+    this.tradePanel = new TradePanel({ getInv, send }, close);
     this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
     this.hud.addOverlay(this.minimap.root);
     this.panels = {
@@ -272,6 +282,7 @@ export class Game implements Scene {
       craft: new CraftPanel(
         {
           getInv,
+          getStored: () => this.me.stored,
           stationNear: (s) => this.stationNear(s),
           atHome: () => this.atHome(),
           craft: (recipe) => this.deps.send({ t: 'craft', recipe }),
@@ -316,6 +327,8 @@ export class Game implements Scene {
         },
         close,
       ),
+      players: this.playersPanel,
+      trade: this.tradePanel,
       market: this.marketPanel,
       shop: new ShopPanel({ getInv, send }, close),
       admin: this.adminPanel,
@@ -356,6 +369,7 @@ export class Game implements Scene {
     window.removeEventListener('resize', this.onResize);
     this.chat.destroy();
     this.hud.destroy();
+    this.tradePanel.serverClosed(); // the server ends the trade when the player leaves: no tradeCancel
     for (const p of Object.values(this.panels)) if (p.isOpen && p !== this.chestPanel) p.hide();
     hideTip();
     this.root.remove();
@@ -459,14 +473,46 @@ export class Game implements Scene {
       case 'opening':
         this.treasures.onOpening(m.id, m.dur);
         break;
+      case 'players':
+        this.playersPanel.setList(m.list ?? []);
+        break;
+      case 'tradeInvite':
+        this.showTradeInvite(m.id, m.from, m.fromName);
+        break;
+      case 'trade':
+        if (m.trade) this.openTrade(m.trade);
+        else this.tradePanel.serverClosed();
+        break;
     }
+  }
+
+  /** Trade window state from the server: a new trade closes the other panels first (they never cancel it). */
+  private openTrade(t: TradeState): void {
+    if (!this.tradePanel.wants(t)) return;
+    if (!this.tradePanel.isOpen) {
+      this.closePanels();
+      this.hud.clearInvites('trade');
+    }
+    this.tradePanel.setTrade(t);
+  }
+
+  private showTradeInvite(id: string, from: string, fromName: string): void {
+    this.hud.showInvite({
+      kind: 'trade',
+      key: `trade:${from}`,
+      title: '🤝 Lời mời giao dịch',
+      body: [el('b', { text: fromName || from }), ' muốn giao dịch với bạn'],
+      ttlMs: TRADE_INVITE_SEC * 1000,
+      onAccept: () => this.deps.send({ t: 'tradeAccept', id }),
+      onDecline: () => this.deps.send({ t: 'tradeDecline', id }),
+    });
   }
 
   private setTown(town: TownInfo | null): void {
     this.town = town;
     if (town) {
       this.invites = [];
-      this.hud.clearInvites();
+      this.hud.clearInvites('town');
     }
     this.panels.town.refresh(true);
   }
@@ -474,8 +520,9 @@ export class Game implements Scene {
   private addInvite(inv: PendingInvite): void {
     this.invites = [...this.invites.filter((i) => i.id !== inv.id), inv];
     this.hud.showInvite({
-      from: inv.from,
-      name: inv.name,
+      kind: 'town',
+      title: '📨 Lời mời vào thành',
+      body: [el('b', { text: inv.from }), ' mời bạn vào thành ', el('b', { text: inv.name })],
       onAccept: () => {
         this.deps.send({ t: 'townAccept', id: inv.id });
         this.removeInvite(inv.id);
@@ -512,10 +559,10 @@ export class Game implements Scene {
       else sel = this.pendingSel.slot;
     }
     this.me = { ...s.me, inv: normalizeInv(s.me.inv), sel };
-    const tSig = `${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
+    const tSig = `${this.me.level}|${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
     if (tSig !== this.talentSig) {
       this.talentSig = tSig;
-      this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null);
+      this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
     }
     if (this.me.hp < prevHp && !this.me.dead) {
       this.self.flashAt = now;
@@ -590,7 +637,8 @@ export class Game implements Scene {
   }
 
   private onDeath(): void {
-    this.closePanels();
+    // An open trade survives death (closing its window would cancel it).
+    for (const p of Object.values(this.panels)) if (p.isOpen && p !== this.tradePanel) p.hide();
     this.input.leftDown = false;
   }
 
@@ -718,7 +766,7 @@ export class Game implements Scene {
 
   private updateHud(now: number): void {
     const me = this.me;
-    this.hud.setBars(me.hp, me.maxHp, me.hunger, MAX_HUNGER, me.stamina, me.maxStamina);
+    this.hud.setBars(me.hp, me.maxHp, me.hunger, me.maxHunger, me.stamina, me.maxStamina);
     this.hud.setLevel(me.level, me.xp, me.xpNext);
     this.hud.setTalentPoints(me.talentPoints);
     this.hud.setHotbar(me.inv, me.sel);
@@ -1039,7 +1087,7 @@ export class Game implements Scene {
 
   /** E / right click. fromMouse: a right click far from home does nothing instead of opening the house panel. */
   private interact(fromMouse = false): void {
-    if (!this.canAct) return;
+    if (!this.canAct || this.tradeBusy()) return;
     if (this.chestPanel.isOpen || this.panels.house.isOpen) {
       this.closePanels();
       return;
@@ -1202,13 +1250,22 @@ export class Game implements Scene {
 
   // ================================================================ panels
 
+  /** While a trade window is open, other panels stay shut (closing the window would cancel the trade). */
+  private tradeBusy(): boolean {
+    if (!this.tradePanel.isOpen) return false;
+    this.warn('Đang giao dịch: bấm Sẵn sàng hoặc Hủy giao dịch (Esc) trước');
+    return true;
+  }
+
   private togglePanel(name: PanelName): void {
+    if (name !== 'trade' && this.tradeBusy()) return;
     const wasOpen = this.panels[name].isOpen;
     this.closePanels();
     if (wasOpen) return;
     if (name === 'admin' && !this.status.isAdmin) return;
     if (name === 'chest') return; // opened through interact()
-    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'map' && !this.canAct) return;
+    if (name === 'trade') return; // opened by the server (S2C trade)
+    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'map' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -1243,6 +1300,9 @@ export class Game implements Scene {
         return;
       case 'KeyG':
         this.togglePanel('town');
+        return;
+      case 'KeyP':
+        this.togglePanel('players');
         return;
       case 'KeyK':
         this.togglePanel('market');

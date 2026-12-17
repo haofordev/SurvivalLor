@@ -18,6 +18,7 @@ import {
   DEFAULT_NIGHT_SECONDS,
   FOG_DAMAGE_MULT,
   FOG_DAMAGE_TAKEN_MULT,
+  HIT_STAMINA_COST,
   HUNTERS_PER_TRIP_BASE,
   HUNTER_REFILL_SEC,
   HUNT_ALERT_RANGE,
@@ -27,9 +28,20 @@ import {
   NEST_REWARD,
   NEST_TIER_BONUS,
   RAID_MARK_SEC,
+  TRADE_IDLE_SEC,
+  TRADE_INVITE_SEC,
+  TRADE_MAX_QTY,
   addItem,
+  addSlot,
+  applyTrade,
+  countAtLevel,
   countItem,
+  craftOnce,
+  craftOnceItems,
   emptyInventory,
+  holdsOffer,
+  mergeOffer,
+  ownsItem,
   fenceRadius,
   hitDamage,
   houseDist,
@@ -40,9 +52,14 @@ import {
   nestGarrison,
   nestPower,
   safeRadius,
+  talentEffects,
+  vitalMax,
+  xpToNext,
+  type Inventory,
   type ItemId,
   type MonsterKind,
   type S2C,
+  type Slot,
 } from '../../shared/index';
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
@@ -74,7 +91,8 @@ const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { damageMonster, damagePlayer } = await import('../src/combat');
-const { findFreeSpot, spotFree } = await import('../src/players');
+const { findFreeSpot, refreshEffects, spotFree, updateVitals } = await import('../src/players');
+const { giveXp } = await import('../src/xp');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
 const { houseLike } = await import('../src/houses');
 const { maxGuards, NestSystem } = await import('../src/nests');
@@ -241,6 +259,73 @@ function testSeed(seed: number): void {
     }
   };
 
+  // ---- Vitals by level (2026-12-17: 10 × level, was 100 for everyone)
+  check(`${tag} vitals: max hp / hunger / stamina = 10 × level (+ talents); level up raises them; drain and regen scale with the max`, () => {
+    reset();
+    noNests();
+    setNight(game, false);
+    const p = A.p;
+    const saved = { level: p.level, xp: p.xp, talents: p.talents };
+    try {
+      p.talents = {};
+      p.level = 1;
+      p.xp = 0;
+      refreshEffects(p);
+      const e1 = talentEffects({}, p.innate, 1);
+      assert(vitalMax(1) === 10 && vitalMax(2) === 20 && vitalMax(30) === 300, `vitalMax ${vitalMax(1)} ${vitalMax(2)} ${vitalMax(30)}`);
+      assert(p.eff.maxHunger === 10 && p.eff.maxHp === e1.maxHp && p.eff.maxStamina === e1.maxStamina, `level 1 eff ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`);
+      assert(e1.maxHp === 10 + (p.innate === 'vitality' ? 75 : 0) && e1.maxStamina === 10 + (p.innate === 'endurance' ? 125 : 0), `innate ${p.innate}: ${e1.maxHp} hp ${e1.maxStamina} stamina`);
+      assert(HIT_STAMINA_COST === 1, `hit cost ${HIT_STAMINA_COST}`);
+      // Level up: max +10 each, current values rise by as much.
+      p.hp = p.eff.maxHp - 3;
+      p.hunger = 4;
+      p.stamina = 2;
+      giveXp(game, p, xpToNext(1));
+      const e2: ReturnType<typeof talentEffects> = p.eff; // fresh type: TS still narrows p.eff.maxHunger to 10
+      assert(p.level === 2 && e2.maxHunger === 20 && e2.maxHp === e1.maxHp + 10 && e2.maxStamina === e1.maxStamina + 10, `level ${p.level}: ${e2.maxHp}/${e2.maxHunger}/${e2.maxStamina}`);
+      assert(Math.abs(p.hp - (p.eff.maxHp - 3)) < 1e-9 && Math.abs(p.hunger - 14) < 1e-9 && Math.abs(p.stamina - 12) < 1e-9, `after level up ${p.hp}/${p.hunger}/${p.stamina}`);
+      // Hunger empties in 12 minutes at every level (hungerMult 1 unless the innate is iron_stomach).
+      p.hunger = p.eff.maxHunger;
+      updateVitals(game, 60);
+      const want = p.eff.maxHunger * (1 - (60 / 720) * p.eff.hungerMult);
+      assert(Math.abs(p.hunger - want) < 1e-6, `hunger after 60 s ${fmt(p.hunger, 3)}, want ${fmt(want, 3)}`);
+      // HP regen 0.5% of max per second above half hunger; none at or below half.
+      world.simTime += 100;
+      p.lastDamageSim = world.simTime - 10;
+      p.hp = 1;
+      p.hunger = p.eff.maxHunger;
+      updateVitals(game, 1);
+      const regen = p.hp - 1;
+      assert(Math.abs(regen - p.eff.maxHp * 0.005 * p.eff.regenMult) < 1e-6, `regen ${regen}`);
+      p.hp = 1;
+      p.hunger = p.eff.maxHunger * 0.5;
+      updateVitals(game, 1);
+      assert(p.hp === 1, `regen at half hunger: ${p.hp}`);
+      // Starving: 1% of max hp per second.
+      p.hp = p.eff.maxHp;
+      p.hunger = 0;
+      updateVitals(game, 1);
+      assert(Math.abs(p.eff.maxHp - p.hp - p.eff.maxHp * 0.01) < 1e-6, `starve ${p.eff.maxHp - p.hp}`);
+      // A hit costs HIT_STAMINA_COST: level 2 without endurance gets 20 hits from full.
+      const tree = [...world.nodes.values()].find((n) => n.kind === 'tree')!;
+      p.x = tree.x + 0.5 + 1.2;
+      p.y = tree.y + 0.5;
+      p.stamina = 5;
+      p.lastHitAt = -1e9;
+      game.handleMessage(A.s, { t: 'hit', id: tree.id });
+      assert(Math.abs(p.stamina - (5 - HIT_STAMINA_COST)) < 1e-9, `stamina after a hit ${p.stamina}`);
+      return `innate ${p.innate}: level 1 ${e1.maxHp}/10/${e1.maxStamina}, level 2 ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`;
+    } finally {
+      p.level = saved.level;
+      p.xp = saved.xp;
+      p.talents = saved.talents;
+      refreshEffects(p);
+      heal(p);
+      p.hunger = p.eff.maxHunger;
+      p.stamina = p.eff.maxStamina;
+    }
+  });
+
   // ---- Bow
   check(`${tag} bow: ${ITEMS.bow.damage} damage per arrow (was 10), over the fence by day`, () => {
     reset();
@@ -294,14 +379,16 @@ function testSeed(seed: number): void {
       const want = night ? swordDmg * FOG_DAMAGE_MULT : swordDmg;
       assert(Math.abs(dealt - want) < 1e-6, `night=${night}: dealt ${dealt}, want ${want}`);
       game.monsters.delete(w.id);
+      // Small amounts: a level 1 character has only vitalMax(1) = 10 hp, and ×3 must not kill it.
       heal(A.p);
-      damagePlayer(game, A.p, 10, { fromMonster: true });
+      damagePlayer(game, A.p, 2, { fromMonster: true });
       const taken = A.p.eff.maxHp - A.p.hp;
-      const wantTaken = 10 * A.p.eff.damageTakenMult * (night ? FOG_DAMAGE_TAKEN_MULT : 1);
+      const wantTaken = 2 * A.p.eff.damageTakenMult * (night ? FOG_DAMAGE_TAKEN_MULT : 1);
       assert(Math.abs(taken - wantTaken) < 1e-6, `night=${night}: took ${taken}, want ${wantTaken}`);
       heal(A.p);
-      damagePlayer(game, A.p, 10); // starvation etc.: never scaled
-      assert(Math.abs(A.p.eff.maxHp - A.p.hp - 10) < 1e-6, 'non-monster damage was scaled');
+      damagePlayer(game, A.p, 2); // starvation etc.: never scaled
+      assert(Math.abs(A.p.eff.maxHp - A.p.hp - 2) < 1e-6, 'non-monster damage was scaled');
+      heal(A.p);
       results.push(`${night ? 'night' : 'day'}: dealt ${fmt(dealt)}, took ${fmt(taken)}`);
     }
     setNight(game, true);
@@ -309,8 +396,8 @@ function testSeed(seed: number): void {
     A.p.y = inside.y;
     assert(!game.fogged(A.p), 'fog inside the own fence');
     heal(A.p);
-    damagePlayer(game, A.p, 10, { fromMonster: true });
-    assert(Math.abs(A.p.eff.maxHp - A.p.hp - 10 * A.p.eff.damageTakenMult) < 1e-6, 'took fog damage inside the fence');
+    damagePlayer(game, A.p, 2, { fromMonster: true });
+    assert(Math.abs(A.p.eff.maxHp - A.p.hp - 2 * A.p.eff.damageTakenMult) < 1e-6, 'took fog damage inside the fence');
     // Inside someone else's fence counts too.
     const inB = spotAround(game, hb, 0.8, fenceRadius(hb.level ?? 1) - 0.8);
     A.p.x = inB.x;
@@ -631,11 +718,155 @@ function testSeed(seed: number): void {
     return `fence radius ${fr}, raider marked, stray marked for ${RAID_MARK_SEC}s after its hit`;
   });
 
+  // ---- Direct trade timers (Date.now shifted by hand; the trade flows themselves are in smoke-trade.ts)
+  check(`${tag} trade: an invite expires after ${TRADE_INVITE_SEC}s; a trade with no change for ${TRADE_IDLE_SEC}s is cancelled`, () => {
+    const realNow = Date.now;
+    let shift = 0;
+    Date.now = () => realNow() + shift;
+    try {
+      const last = <K extends S2C['t']>(c: Client, t: K) => c.msgs.filter((m): m is Extract<S2C, { t: K }> => m.t === t).at(-1);
+      A.msgs.length = 0;
+      B.msgs.length = 0;
+      game.handleMessage(A.s, { t: 'tradeInvite', name: 'Bob' });
+      const inv1 = last(B, 'tradeInvite');
+      assert(inv1 && inv1.from === 'alice', `bob got ${JSON.stringify(inv1)}`); // the name is case-insensitive
+      shift += (TRADE_INVITE_SEC + 2) * 1000;
+      game.trades.update();
+      const expired = A.msgs.find((m) => m.t === 'toast' && /hết hạn/.test(m.text));
+      assert(expired, 'no expiry toast for the inviter');
+      game.handleMessage(B.s, { t: 'tradeAccept', id: inv1.id });
+      assert(!last(B, 'trade') && !game.trades.trading('bob'), 'an expired invite opened a trade');
+      game.handleMessage(A.s, { t: 'tradeInvite', name: 'bob' });
+      const inv2 = last(B, 'tradeInvite');
+      assert(inv2 && inv2.id !== inv1.id, 'second invite missing');
+      game.handleMessage(B.s, { t: 'tradeAccept', id: inv2.id });
+      assert(last(A, 'trade')?.trade?.with === 'bob' && last(B, 'trade')?.trade?.with === 'alice', 'trade not opened for both');
+      shift += (TRADE_IDLE_SEC - 5) * 1000;
+      game.trades.update();
+      assert(game.trades.trading('alice'), 'cancelled before the idle time');
+      shift += 10_000;
+      game.trades.update();
+      assert(!game.trades.trading('alice') && !game.trades.trading('bob'), 'idle trade still open');
+      assert(last(A, 'trade')?.trade === null && last(B, 'trade')?.trade === null, 'no trade: null after the idle cancel');
+      const idle = B.msgs.find((m) => m.t === 'toast' && /quá lâu/.test(m.text));
+      assert(idle, 'no idle toast');
+      return `"${expired.t === 'toast' ? expired.text : ''}"; "${idle.t === 'toast' ? idle.text : ''}"`;
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   check(`${tag} no server errors logged`, () => {
     const errs = serverErrors.slice(errorsBefore);
     assert(!errs.length, errs.slice(0, 3).join(' | '));
   });
   game.stop();
+}
+
+// ---------------------------------------------------------------- Pure helpers: crafting rule and trade (shared/trade.ts)
+
+function bag(...slots: (Slot | null)[]): Inventory {
+  const inv = emptyInventory(INV_SIZE);
+  slots.forEach((s, i) => (inv[i] = s));
+  return inv;
+}
+
+function testTradeHelpers(): void {
+  const tag = '[trade]';
+  const json = (v: unknown) => JSON.stringify(v);
+
+  check(`${tag} craftOnce: tools and weapons only; ownsItem looks in the bag and the stored list; craftOnceItems`, () => {
+    for (const it of ['stone_axe', 'stone_pickaxe', 'spear', 'stone_sword', 'guardian_sword', 'bow'] as ItemId[]) assert(craftOnce(it), `${it} not craftOnce`);
+    for (const it of ['arrow', 'bandage', 'cooked_meat', 'wood', 'coin', 'water'] as ItemId[]) assert(!craftOnce(it), `${it} is craftOnce`);
+    const inv = bag({ item: 'stone_axe', qty: 1, lvl: 2 }, { item: 'wood', qty: 3 });
+    assert(ownsItem(inv, null, 'stone_axe'), 'upgraded axe in the bag not owned');
+    assert(!ownsItem(inv, null, 'bow') && !ownsItem(inv, [], 'bow'), 'bow owned from nowhere');
+    assert(ownsItem(inv, ['bow'], 'bow'), 'stored bow not owned');
+    const stored = craftOnceItems([{ item: 'bow', qty: 1 }, { item: 'wood', qty: 5 }, null, { item: 'bow', qty: 1, lvl: 3 }, { item: 'spear', qty: 1 }, { item: 'arrow', qty: 9 }]);
+    assert(json(stored) === '["bow","spear"]', `craftOnceItems ${json(stored)}`);
+    assert(craftOnceItems(undefined).length === 0, 'craftOnceItems(undefined)');
+    return json(stored);
+  });
+
+  check(`${tag} mergeOffer: merges item + level, drops qty < 1, caps at ${TRADE_MAX_QTY}, lvl only on upgraded tools`, () => {
+    const m = mergeOffer([
+      { item: 'wood', qty: 5 },
+      { item: 'stone_axe', qty: 1, lvl: 2 },
+      { item: 'wood', qty: 7 },
+      { item: 'stone_axe', qty: 1 },
+      { item: 'stone_axe', qty: 1, lvl: 2 },
+      { item: 'coin', qty: 0 },
+      { item: 'stone', qty: 3, lvl: 4 },
+      { item: 'coin', qty: TRADE_MAX_QTY + 50 },
+      { item: 'wood', qty: TRADE_MAX_QTY },
+    ]);
+    const want = [
+      { item: 'wood', qty: TRADE_MAX_QTY },
+      { item: 'stone_axe', qty: 2, lvl: 2 },
+      { item: 'stone_axe', qty: 1 },
+      { item: 'stone', qty: 3 },
+      { item: 'coin', qty: TRADE_MAX_QTY },
+    ];
+    assert(json(m) === json(want), `got ${json(m)}`);
+    return `${m.length} entries`;
+  });
+
+  check(`${tag} holdsOffer: every entry at its exact level`, () => {
+    const inv = bag({ item: 'stone_axe', qty: 1, lvl: 2 }, { item: 'wood', qty: 6 }, { item: 'wood', qty: 4 }, { item: 'coin', qty: 30 });
+    assert(holdsOffer(inv, mergeOffer([{ item: 'stone_axe', qty: 1, lvl: 2 }, { item: 'wood', qty: 10 }, { item: 'coin', qty: 30 }])), 'held offer refused');
+    assert(holdsOffer(inv, []), 'empty offer refused');
+    assert(!holdsOffer(inv, [{ item: 'stone_axe', qty: 1 }]), 'a plain axe counted from an upgraded one');
+    assert(!holdsOffer(inv, [{ item: 'stone_axe', qty: 1, lvl: 3 }]), 'wrong level accepted');
+    assert(!holdsOffer(inv, [{ item: 'wood', qty: 11 }]), 'more wood than held accepted');
+    assert(countAtLevel(inv, 'wood', 0) === 10 && countAtLevel(inv, 'stone_axe', 2) === 1 && countAtLevel(inv, 'stone_axe', 0) === 0, 'countAtLevel');
+  });
+
+  check(`${tag} applyTrade: coins + an upgraded tool + wood swap; the level is kept; the inputs are not changed`, () => {
+    const a = bag({ item: 'stone_axe', qty: 1, lvl: 3 }, { item: 'wood', qty: 20 }, { item: 'coin', qty: 5 });
+    const b = bag({ item: 'coin', qty: 100 }, { item: 'bow', qty: 1 });
+    const before = json([a, b]);
+    const giveA = mergeOffer([{ item: 'stone_axe', qty: 1, lvl: 3 }, { item: 'wood', qty: 10 }]);
+    const giveB = mergeOffer([{ item: 'coin', qty: 50 }]);
+    const r = applyTrade(a, giveA, b, giveB);
+    assert(r.ok, `failed: ${json(r)}`);
+    assert(json([a, b]) === before, 'applyTrade changed its inputs');
+    assert(countItem(r.a, 'stone_axe') === 0 && countItem(r.a, 'wood') === 10 && countItem(r.a, 'coin') === 55, `a: ${json(r.a.filter(Boolean))}`);
+    assert(countAtLevel(r.b, 'stone_axe', 3) === 1 && countItem(r.b, 'wood') === 10, `b: ${json(r.b.filter(Boolean))}`);
+    assert(countItem(r.b, 'coin') === 50 && countItem(r.b, 'bow') === 1, `b: ${json(r.b.filter(Boolean))}`);
+    return `b now ${json(r.b.filter(Boolean))}`;
+  });
+
+  check(`${tag} applyTrade: 'missing' / 'full' name the side and nothing moves; a slot freed by the swap counts`, () => {
+    const a = bag({ item: 'wood', qty: 5 });
+    const b = bag({ item: 'coin', qty: 10 });
+    const before = json([a, b]);
+    const m1 = applyTrade(a, [{ item: 'wood', qty: 6 }], b, []);
+    assert(!m1.ok && m1.error === 'missing' && m1.side === 'a', json(m1));
+    const m2 = applyTrade(a, [], b, [{ item: 'coin', qty: 11 }]);
+    assert(!m2.ok && m2.error === 'missing' && m2.side === 'b', json(m2));
+    // A bag full of plain swords has no room for wood, unless the swap takes a sword out of it.
+    const full: Inventory = Array.from({ length: INV_SIZE }, () => ({ item: 'stone_sword' as ItemId, qty: 1 }));
+    const fullBefore = json(full);
+    const f1 = applyTrade(a, [{ item: 'wood', qty: 5 }], full, []);
+    assert(!f1.ok && f1.error === 'full' && f1.side === 'b', json(f1));
+    const f2 = applyTrade(full, [], a, [{ item: 'wood', qty: 5 }]);
+    assert(!f2.ok && f2.error === 'full' && f2.side === 'a', json(f2));
+    assert(json([a, b]) === before && json(full) === fullBefore, 'a failed trade changed its inputs');
+    const ok = applyTrade(a, [{ item: 'wood', qty: 5 }], full, [{ item: 'stone_sword', qty: 1 }]);
+    assert(ok.ok && countItem(ok.b, 'wood') === 5 && countItem(ok.b, 'stone_sword') === INV_SIZE - 1 && countItem(ok.a, 'stone_sword') === 1, json(ok));
+  });
+
+  check(`${tag} addSlot: upgraded copies take one empty slot each and keep lvl; plain items stack; returns what did not fit`, () => {
+    const inv = emptyInventory(3);
+    assert(addSlot(inv, { item: 'stone_axe', qty: 2, lvl: 2 }) === 0, 'two axes did not fit in 3 slots');
+    assert(json(inv.slice(0, 2)) === json([{ item: 'stone_axe', qty: 1, lvl: 2 }, { item: 'stone_axe', qty: 1, lvl: 2 }]), json(inv));
+    assert(addSlot(inv, { item: 'bow', qty: 2, lvl: 1 }) === 1, 'second bow fitted into a full bag');
+    assert(addSlot(inv, { item: 'wood', qty: 5 }) === 5, 'wood fitted into a full bag');
+    const woods = bag({ item: 'wood', qty: 9990 });
+    assert(addSlot(woods, { item: 'wood', qty: 20 }) === 0 && woods[0]!.qty === 9999 && woods[1]!.qty === 11, json(woods.slice(0, 2)));
+    const plainTools = emptyInventory(3);
+    assert(addSlot(plainTools, { item: 'spear', qty: 2 }) === 0 && plainTools[0]?.item === 'spear' && plainTools[1]?.item === 'spear' && !plainTools[0]!.lvl, json(plainTools));
+  });
 }
 
 const args = process.argv.slice(2).map(Number).filter((n) => Number.isFinite(n));
@@ -644,6 +875,8 @@ const realRandom = Math.random;
 const t0 = performance.now();
 out(`test-rules: seeds ${SEEDS.join(', ')}`);
 try {
+  out('\n---- trade helpers');
+  testTradeHelpers();
   for (const seed of SEEDS) {
     out(`\n---- seed ${seed}`);
     Math.random = mulberry32((seed ^ 0x5eed1234) >>> 0);

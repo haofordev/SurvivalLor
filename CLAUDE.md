@@ -63,6 +63,15 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Mọi vật phẩm cộng dồn tối đa 9999 mỗi ô (`STACK_MAX`; trước là 99).
   - Thể lực hồi chậm: tự hồi từ cạn tới đầy trong 60 giây (`STAMINA_FULL_REGEN_SEC`; trước khoảng 7 giây). Ăn hồi thể lực (`ItemDef.stamina`); đứng sát sông hồ bấm F uống nước hồi đầy (C2S `drink`); Bình nước 💧 mua ở cửa hàng.
   - Cách quyết số liệu: tôi (Claude) tự đặt giá và chi phí nâng cấp, người dùng chưa duyệt từng con số; đổi thì sửa `shared/shop.ts`.
+- Máu, đói, thể lực theo cấp, người dùng yêu cầu ngày 2026-12-17 ("cấp 1 mỗi cái 10, lên 1 cấp +10"; chi tiết ở `docs/GAME_RULES.md` §4):
+  - Tối đa = 10 × cấp (+ thiên phú như cũ): `VITAL_PER_LEVEL` trong `shared/constants.ts`, `vitalMax(level)` trong `shared/progression.ts`; `talentEffects(t, innate, level)` giờ cần cấp. `SelfState.maxHunger` mới.
+  - Lên cấp thì giá trị hiện tại cũng +10 (`refreshEffects` trong `server/src/players.ts`).
+  - Do tôi (Claude) tự chọn để cấp 1 còn chơi được, người dùng chưa duyệt: mỗi đòn tốn 1 thể lực (trước 5); tụt đói, hồi máu (0,5%/giây), chết đói (1%/giây), ngưỡng hồi máu và đói lúc hồi sinh (một nửa) tính theo phần trăm mức tối đa. Sát thương quái, đồ ăn, băng gạc giữ số cố định.
+- Chế tạo một lần, danh sách người chơi, giao dịch 2 người, người dùng yêu cầu ngày 2026-12-17 (hằng số ở `shared/trade.ts`, chi tiết ở `docs/GAME_RULES.md` §6, §18):
+  - Công cụ và vũ khí đã có (trong túi hoặc kho nhà mình) thì không chế tạo thêm được, chỉ nâng cấp. `craftOnce`, `ownsItem`; `SelfState.stored` = công cụ, vũ khí trong kho nhà. Đồ tiêu hao chế tạo như cũ; đồ từ rương báu, giao dịch, admin không bị giới hạn.
+  - Phím P (nút 👥, hoặc bấm số người online trên HUD): danh sách mọi nhân vật, người online lên trước, có vùng tài nguyên và khoảng cách.
+  - Giao dịch trực tiếp: mời từ danh sách, ở đâu cũng được; mỗi bên đưa tối đa 8 loại (cả xu, đồ đã nâng cấp giữ cấp); đổi đồ thì bỏ "Sẵn sàng" của cả hai; `tradeReady` phải đúng `rev` đang có (chống tráo đồ giây cuối); đồ nằm trong túi tới lúc đổi (không giữ hộ). Hủy khi đóng bảng, Esc, rời game, thế giới đóng, 5 phút không đổi gì. Tính nhiệm vụ "Trao đổi" cho cả hai.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: không giới hạn khoảng cách; đang giao dịch thì các phím mở bảng khác (I, C, M, E…) bị chặn kèm nhắc, không tự hủy; chết không hủy giao dịch; không cho "Sẵn sàng" khi cả hai bên đều trống.
 
 ## Trạng thái
 
@@ -110,6 +119,16 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Kiểm tra trên code đã ghép với lần 2, lần 3: `npm run typecheck` sạch; `npm run smoke -w server` PASS 56 bước (gồm `server/scripts/smoke-shop.ts` 15 bước: mua, bán nửa giá, 9999, nâng cấp, giữ cấp qua kho và lưu, chợ từ chối đồ nâng cấp, thể lực hồi chậm, ăn, Bình nước, uống nước); `npm run test-world -w server` 178/178 (gồm "chặt hết cây không mọc lại"); `npm run test-rules -w server` 39/39.
 - E2E Chrome headless (cổng 3956): túi đồ hiện 1500 gỗ một ô, phím B mở cửa hàng, mua 10 gỗ trừ 20 xu, bán lại được 10 xu, mua Bình nước, tab "⚒ Nâng cấp" nâng Rìu đá +1 trong rào, huy hiệu +1 trên ô, bảng H có phím B và luật thể lực; không lỗi console.
 - Bước smoke "hidden treasure" từng hỏng ngẫu nhiên vì nhân vật test bị quái giết trên đường; đã sửa cho hồi sinh và đi lại (tối đa 3 lần).
+
+**Máu, đói, thể lực 10 × cấp: xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+- Server typecheck sạch; `npm run test-rules -w server` 42/42 (thêm test "vitals"); `npm run test-world -w server` 178/178; `npm run smoke -w server` (cổng 3998) PASS 56 bước. Lần chạy smoke đầu có bước "night 2" hỏng một lần rồi qua ở các lần sau: nhân vật test cấp 1 chỉ 10 máu nên hay chết, bước đó có thể chập chờn.
+- Khi đưa lên: người chơi cũ giữ cấp, máu đói thể lực bị kẹp xuống mức tối đa mới lúc server nạp; không cần xóa thế giới.
+
+**Chế tạo một lần, danh sách người chơi (P), giao dịch 2 người: xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+- Kiểm tra trên code đã ghép với phần "10 × cấp": `npm run typecheck` sạch; `npm run test-rules -w server` 51/51 (thêm test `mergeOffer`, `applyTrade`, `addSlot`, `craftOnce`, hết hạn lời mời, hủy khi để lâu); `npm run test-world -w server` 178/178; `npm run smoke -w server` PASS 71 bước (gồm `server/scripts/smoke-trade.ts` 15 bước).
+- E2E Chrome headless (cổng 3962) 12/12: bảng C khóa Rìu đá đã có, nút "⚒ Nâng cấp" chuyển thẻ; server từ chối chế tạo cung thứ hai; phím P có 4 dòng (mình, online, admin, offline); mời từ danh sách, từ chối; nhận thẻ lời mời, Đồng ý; bấm ô gỗ rồi gõ 30; bên kia đưa đá + Cung gỗ +1; phím I bị chặn khi đang giao dịch; "Sẵn sàng" cũ (rev cũ) bị bỏ qua; đổi xong cung vẫn +1; Esc hủy; không lỗi console.
+- Bước smoke "hidden treasure" trong `smoke-v3.ts` hỏng mỗi lần vì nhân vật cấp 1 chỉ còn 10 máu, chết ở ổ quái: đã sửa để bỏ qua rương cách ổ quái hoặc hang boss dưới 16 ô và đi vòng tránh.
+- Khi đưa lên: giao dịch không lưu vào `world.json`, không đổi dữ liệu cũ; không cần xóa thế giới.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

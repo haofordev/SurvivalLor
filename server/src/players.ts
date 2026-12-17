@@ -8,7 +8,6 @@ import {
   HOTBAR_SIZE,
   INV_SIZE,
   ITEMS,
-  MAX_HUNGER,
   MAX_LEVEL,
   NODES,
   NODES_REGROW,
@@ -30,12 +29,14 @@ import {
   circleBlocked,
   circleHitsTile,
   countItem,
+  craftOnce,
   emptyInventory,
   fenceSeparates,
   gatherPowerWith,
   hitCooldown,
   hitDamage,
   nearWater,
+  ownsItem,
   rangedOf,
   removeCost,
   removeItem,
@@ -64,10 +65,17 @@ import { hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
 import { nodeState, type World } from './world';
 import { giveXp } from './xp';
 
-const BASE_HUNGER_PER_SEC = MAX_HUNGER / (12 * 60);
-const STARVE_DPS = 1;
-const REGEN_PER_SEC = 0.5;
+// Vitals are fractions of the level-based maxima (vitalMax), so they take the same time at every level.
+/** Hunger goes from full to empty in this many seconds (iron_stomach slows it). */
+const HUNGER_EMPTY_SEC = 12 * 60;
+/** At 0 hunger: this fraction of max hp lost per second (full to dead in 100 s). */
+const STARVE_FRACTION_PER_SEC = 0.01;
+/** HP regen: this fraction of max hp per second (full in 200 s), while hunger is above REGEN_MIN_HUNGER of its max. */
+const REGEN_FRACTION_PER_SEC = 0.005;
+const REGEN_MIN_HUNGER = 0.5;
 const REGEN_DELAY_SEC = 5;
+/** Respawning tops hunger up to at least this fraction of its max. */
+const RESPAWN_MIN_HUNGER = 0.5;
 const HIT_TOLERANCE_MS = 50;
 const CHAT_INTERVAL_MS = 500;
 const NICK_INTERVAL_MS = 5000;
@@ -97,7 +105,7 @@ export interface Player {
   talents: TalentRanks;
   /** Innate talent (thiên phú bẩm sinh), rolled once at character creation: +INNATE_BONUS ranks. */
   innate: TalentId | null;
-  /** talentEffects(talents, innate), cached. */
+  /** talentEffects(talents, innate, level), cached: refresh with refreshEffects after changing any of them. */
   eff: TalentEffects;
   /** Story: index of the current goal in STORY (STORY.length = finished). */
   goal: number;
@@ -153,7 +161,7 @@ export function rollInnate(): TalentId {
 }
 
 export function createPlayer(key: string, name: string, x: number, y: number, innate: TalentId | null = rollInnate()): Player {
-  const eff = talentEffects({}, innate);
+  const eff = talentEffects({}, innate, 1);
   return {
     id: `p${nextPlayerSeq++}`,
     key,
@@ -164,7 +172,7 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     y,
     a: 0,
     hp: eff.maxHp,
-    hunger: MAX_HUNGER,
+    hunger: eff.maxHunger,
     stamina: eff.maxStamina,
     inv: emptyInventory(INV_SIZE),
     sel: 0,
@@ -201,12 +209,27 @@ function sanitizeTalents(raw: unknown): TalentRanks {
   return out;
 }
 
-/** Replaces learned talents (the innate one stays), refreshes cached effects and clamps hp / stamina. */
+/**
+ * Recomputes p.eff from talents, innate talent and level. A maximum that went up raises the current value by as
+ * much (learning Sinh lực, leveling up); one that went down clamps it.
+ */
+export function refreshEffects(p: Player): void {
+  const before = p.eff;
+  p.eff = talentEffects(p.talents, p.innate, p.level);
+  if (!p.dead) {
+    p.hp += Math.max(0, p.eff.maxHp - before.maxHp);
+    p.hunger += Math.max(0, p.eff.maxHunger - before.maxHunger);
+    p.stamina += Math.max(0, p.eff.maxStamina - before.maxStamina);
+  }
+  p.hp = Math.min(p.hp, p.eff.maxHp);
+  p.hunger = Math.min(p.hunger, p.eff.maxHunger);
+  p.stamina = Math.min(p.stamina, p.eff.maxStamina);
+}
+
+/** Replaces learned talents (the innate one stays) and refreshes cached effects (see refreshEffects). */
 export function setTalents(p: Player, talents: TalentRanks): void {
   p.talents = talents;
-  p.eff = talentEffects(talents, p.innate);
-  p.hp = Math.min(p.hp, p.eff.maxHp);
-  p.stamina = Math.min(p.stamina, p.eff.maxStamina);
+  refreshEffects(p);
 }
 
 /** Loads a saved player (missing fields get defaults; a missing innate talent is rolled now). */
@@ -226,7 +249,7 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.dead = raw.dead === true;
   p.hp = p.dead ? 0 : clampStat(raw.hp, p.eff.maxHp, p.eff.maxHp);
   if (p.hp <= 0 && !p.dead) p.hp = 1;
-  p.hunger = clampStat(raw.hunger, MAX_HUNGER, MAX_HUNGER);
+  p.hunger = clampStat(raw.hunger, p.eff.maxHunger, p.eff.maxHunger);
   p.stamina = clampStat(raw.stamina, p.eff.maxStamina, p.eff.maxStamina);
   p.inv = sanitizeSlots(raw.inv, INV_SIZE);
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
@@ -291,6 +314,7 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     hp: round1(p.hp),
     maxHp: p.eff.maxHp,
     hunger: round1(p.hunger),
+    maxHunger: p.eff.maxHunger,
     stamina: round1(p.stamina),
     maxStamina: p.eff.maxStamina,
     inv: p.inv,
@@ -375,12 +399,14 @@ export function updateVitals(game: Game, dt: number): void {
   for (const p of game.worldPlayers()) {
     if (p.dead) continue;
     const eff = p.eff;
-    p.hunger = Math.max(0, p.hunger - BASE_HUNGER_PER_SEC * eff.hungerMult * dt);
+    p.hunger = Math.max(0, p.hunger - (eff.maxHunger / HUNGER_EMPTY_SEC) * eff.hungerMult * dt);
     if (p.hunger <= 0) {
-      damagePlayer(game, p, STARVE_DPS * dt, { fx: false });
+      damagePlayer(game, p, eff.maxHp * STARVE_FRACTION_PER_SEC * dt, { fx: false });
       if (p.dead) continue;
     }
-    if (p.hunger > 50 && now - p.lastDamageSim >= REGEN_DELAY_SEC) p.hp = Math.min(eff.maxHp, p.hp + REGEN_PER_SEC * eff.regenMult * dt);
+    if (p.hunger > eff.maxHunger * REGEN_MIN_HUNGER && now - p.lastDamageSim >= REGEN_DELAY_SEC) {
+      p.hp = Math.min(eff.maxHp, p.hp + eff.maxHp * REGEN_FRACTION_PER_SEC * eff.regenMult * dt);
+    }
     // Slow on purpose (empty to full in STAMINA_FULL_REGEN_SEC): eating or drinking is the quick way back.
     if (now - p.lastHitSim >= STAMINA_REGEN_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + staminaRegenPerSec(eff) * dt);
   }
@@ -584,6 +610,18 @@ export function cloneInventory(inv: Inventory): Inventory {
 export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   const recipe = RECIPES.find((r) => r.id === m.recipe);
   if (!recipe || p.dead) return;
+  // One of each tool / weapon: while you own one (bag or own house storage), upgrade it instead (shared/trade.ts).
+  if (craftOnce(recipe.out)) {
+    const def = ITEMS[recipe.out];
+    if (ownsItem(p.inv, null, recipe.out)) {
+      game.toast(s, `Bạn đã có ${def.icon} ${def.name}: không chế tạo thêm được, hãy nâng cấp nó (C → ⚒ Nâng cấp)`, 'error');
+      return;
+    }
+    if (game.storedTools(p.key).includes(recipe.out)) {
+      game.toast(s, `${def.icon} ${def.name} của bạn đang ở kho nhà: lấy ra để nâng cấp, không chế tạo thêm được`, 'error');
+      return;
+    }
+  }
   // Inside the fence of your own (or a town member's) house every station counts as present.
   if (recipe.station && !nearStation(game.world, p, recipe.station) && !game.houses.insideHomeFence(p)) {
     game.toast(s, `Cần đứng gần ${STATION_NAMES[recipe.station]}`, 'error');
@@ -621,7 +659,7 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
     game.toast(s, 'Không thể dùng vật phẩm này', 'error');
     return;
   }
-  const hunger = def.food ? Math.min(def.food, MAX_HUNGER - p.hunger) : 0;
+  const hunger = def.food ? Math.min(def.food, p.eff.maxHunger - p.hunger) : 0;
   const heal = def.heal ? Math.min(def.heal, p.eff.maxHp - p.hp) : 0;
   const stamina = def.stamina ? Math.min(def.stamina, p.eff.maxStamina - p.stamina) : 0;
   // Refused only when nothing would change (e.g. full hunger but low stamina still eats).
@@ -722,7 +760,7 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   p.y = spot.y;
   p.dead = false;
   p.hp = p.eff.maxHp;
-  p.hunger = Math.max(p.hunger, 50);
+  p.hunger = Math.max(p.hunger, p.eff.maxHunger * RESPAWN_MIN_HUNGER);
   p.stamina = p.eff.maxStamina;
   p.lastDamageSim = world.simTime;
   p.lastPosAt = performance.now();

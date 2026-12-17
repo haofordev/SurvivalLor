@@ -1,5 +1,5 @@
 /** Talents (thiên phú) panel: 4 branch columns, click a card to learn one rank, reset with a two-step confirm. */
-import { INNATE_BONUS, MAX_HP, MAX_STAMINA, REPAIR_ARMOR_PER_WOOD, TALENTS, TALENT_BRANCHES, TALENT_ORDER, canLearnTalent, innateLabel, talentEffects, talentPointsSpent } from '../../../shared/index';
+import { INNATE_BONUS, REPAIR_ARMOR_PER_WOOD, TALENTS, TALENT_BRANCHES, TALENT_ORDER, canLearnTalent, innateLabel, talentEffects, talentPointsSpent, vitalMax } from '../../../shared/index';
 import type { SelfState, TalentId } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
@@ -114,13 +114,14 @@ export class TalentPanel extends Panel {
       c.innate.hidden = me.innate !== c.id;
     }
 
-    const e = talentEffects(me.talents, me.innate);
+    const e = talentEffects(me.talents, me.innate, me.level);
+    const base = vitalMax(me.level);
     const rows: [string, string, boolean][] = [
       ['⚔ Sát thương', pct(e.damageMult - 1), e.damageMult !== 1],
       ['💨 Thời gian hồi đòn', pct(e.cooldownMult - 1), e.cooldownMult !== 1],
       ['🛡️ Sát thương nhận', pct(e.damageTakenMult - 1), e.damageTakenMult !== 1],
-      ['❤ Máu tối đa', String(e.maxHp), e.maxHp !== MAX_HP],
-      ['⚡ Thể lực tối đa', String(e.maxStamina), e.maxStamina !== MAX_STAMINA],
+      ['❤ Máu tối đa', String(e.maxHp), e.maxHp !== base],
+      ['⚡ Thể lực tối đa', String(e.maxStamina), e.maxStamina !== base],
       ['⚡ Hồi thể lực', pct(e.staminaRegenMult - 1), e.staminaRegenMult !== 1],
       ['🍗 Tốc độ đói', pct(e.hungerMult - 1), e.hungerMult !== 1],
       ['✨ Hồi máu', pct(e.regenMult - 1), e.regenMult !== 1],

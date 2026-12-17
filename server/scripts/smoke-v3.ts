@@ -19,6 +19,7 @@ import {
   INTERACT_RANGE,
   STORY,
   TALENT_ORDER,
+  Terrain,
   TREASURE_OPEN_SEC,
   TREASURE_SEE_RANGE,
   XP_REWARDS,
@@ -37,8 +38,10 @@ import {
   repairWoodFor,
   safeRadius,
   talentEffects,
+  vitalMax,
   tileBlocked,
   type BuildingState,
+  type CollisionWorld,
   type Cost,
   type ItemId,
   type MarketListing,
@@ -80,7 +83,7 @@ function lastOf<K extends S2C['t']>(c: Client, t: K): Msg<K> | undefined {
 }
 
 const houseOf = (b: BuildingState) => ({ x: b.x, y: b.y, level: b.level ?? 1 });
-const eff = (me: SelfState) => talentEffects(me.talents, me.innate);
+const eff = (me: SelfState) => talentEffects(me.talents, me.innate, me.level);
 
 export async function houseMode(ctx: HouseModeContext): Promise<void> {
   const { dataDir, clients } = ctx;
@@ -185,8 +188,9 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(insideFence(houseOf(h), wel.x, wel.y), `${name}: spawned outside the fence`);
       assert(wel.landmarks.some((l) => l.kind === 'boss_lair') && wel.landmarks.some((l) => l.kind === 'nest' && l.active), `${name}: landmarks`);
       assert(wel.cycleSeconds > 0, 'cycleSeconds');
-      const e = talentEffects({}, me.innate);
-      assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina, `${name}: innate effect not applied to max hp / stamina`);
+      const e = talentEffects({}, me.innate, 1);
+      assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina && me.maxHunger === e.maxHunger, `${name}: innate effect not applied to max hp / stamina`);
+      assert(me.maxHunger === vitalMax(1) && me.hunger === me.maxHunger && me.hp === me.maxHp, `${name}: level 1 vitals ${me.hp}/${me.maxHp} ${me.hunger}/${me.maxHunger}`);
       const b1 = await c.waitFor('banner', (b) => b.text === '🏠 NHÀ CỦA BẠN');
       const b2 = await c.waitFor('banner', (b) => b.text === '🎲 Thiên phú bẩm sinh', { timeout: 8000 });
       assert(b1.kind === 'info' && b2.kind === 'level' && c.msgs.indexOf(b1) < c.msgs.indexOf(b2), `${name}: banner order/kinds`);
@@ -328,11 +332,11 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const mark = mayor.mark();
     mayor.send({ t: 'talent', id: 'vitality' });
     const me1 = await mayor.waitMe((me) => (me.talents.vitality ?? 0) === 1, { since: mark });
-    assert(me1.maxHp === talentEffects({ vitality: 1 }, me0.innate).maxHp, `maxHp ${me1.maxHp}`);
+    assert(me1.maxHp === talentEffects({ vitality: 1 }, me0.innate, me1.level).maxHp, `maxHp ${me1.maxHp}`);
     const m2 = mayor.mark();
     mayor.send({ t: 'talentReset' });
     const me2 = await mayor.waitMe((me) => Object.keys(me.talents).length === 0, { since: m2 });
-    assert(me2.innate === me0.innate && me2.maxHp === talentEffects({}, me0.innate).maxHp, 'innate changed by talentReset');
+    assert(me2.innate === me0.innate && me2.maxHp === talentEffects({}, me0.innate, me2.level).maxHp, 'innate changed by talentReset');
     return `innate ${me0.innate}, maxHp ${me1.maxHp} -> ${me2.maxHp}`;
   });
 
@@ -455,15 +459,28 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     assert(chests.length, 'world.json has no treasures');
     const c = outsider;
     type Target = { id: string; x: number; y: number; tier: string; path: { x: number; y: number }[] };
-    // The outsider may be killed on the way (wolves, nest guards): respawn and walk again, up to 3 times.
+    // A level-1 character has 10 hp (vitalMax): nest guards and the boss kill it at once. Keep the chest and the
+    // walk away from them (tiles near a nest or the lair count as water for the path search).
+    const lw = c.world!;
+    const lms = [...(lastOf(c, 'welcome')?.landmarks ?? []), ...c.msgs.flatMap((m) => (m.t === 'landmark' ? [m.lm] : []))];
+    const nearLandmark = (x: number, y: number) => lms.some((l) => Math.hypot(l.x - x, l.y - y) < 16);
+    const safe: CollisionWorld = {
+      w: lw.w,
+      h: lw.h,
+      terrainAt: (x, y) => (nearLandmark(x, y) ? Terrain.Water : lw.terrainAt(x, y)),
+      nodeAt: (x, y) => lw.nodeAt(x, y),
+      buildingAt: (x, y) => lw.buildingAt(x, y),
+    };
+    // The outsider may still be killed on the way (wolves): respawn and walk again, up to 3 times.
     let target: Target | null = null;
     let seenCount = -1;
     for (let attempt = 0; attempt < 3 && seenCount < 0; attempt++) {
       await ensureAlive(c);
       // The nearest chest the outsider can walk to.
       let best: Target | null = null;
-      for (const t of chests.sort((a, b) => Math.hypot(a.x - c.pos.x, a.y - c.pos.y) - Math.hypot(b.x - c.pos.x, b.y - c.pos.y)).slice(0, 6)) {
-        const p = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => Math.hypot(tx - t.x, ty - t.y) <= INTERACT_RANGE - 0.6);
+      const candidates = chests.filter((t) => !nearLandmark(t.x, t.y));
+      for (const t of candidates.sort((a, b) => Math.hypot(a.x - c.pos.x, a.y - c.pos.y) - Math.hypot(b.x - c.pos.x, b.y - c.pos.y)).slice(0, 6)) {
+        const p = planPath(safe, c.pos.x, c.pos.y, (tx, ty) => Math.hypot(tx - t.x, ty - t.y) <= INTERACT_RANGE - 0.6);
         if (p && (!best || p.length < best.path.length)) best = { ...t, path: p };
       }
       assert(best, 'no reachable treasure');

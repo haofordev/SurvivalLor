@@ -2,7 +2,7 @@
  * Game orchestration: connected sessions, world open / close, admin commands,
  * the simulation loop (only while open), snapshots, banners and saving.
  * Feature logic lives in its own module (players, houses, sites, nests, story, beats, treasures,
- * chests, towns, market, xp, monsters, boss, bloodmoon, towers); this file wires them together.
+ * chests, towns, market, trade, xp, monsters, boss, bloodmoon, towers); this file wires them together.
  */
 import type { WebSocket } from 'ws';
 import {
@@ -14,11 +14,13 @@ import {
   TICK_HZ,
   VIEW_RANGE,
   addItem,
+  craftOnceItems,
   inFog,
   innateLabel,
   isNight,
   type BannerKind,
   type ChatChannel,
+  type ItemId,
   type S2C,
   type SelfState,
   type TimeState,
@@ -62,6 +64,7 @@ import { StorySystem } from './story';
 import { writeBackup, writeFileAtomic } from './store';
 import { updateTurrets } from './towers';
 import { TownSystem } from './towns';
+import { TradeSystem } from './trade';
 import { TreasureSystem } from './treasures';
 import { isInt, isItemId, itemLabel } from './util';
 import { buildingState, nodeState, type Building, type World } from './world';
@@ -129,6 +132,7 @@ export class Game {
   readonly story: StorySystem;
   readonly beats: DayBeats;
   readonly treasures: TreasureSystem;
+  readonly trades: TradeSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private timers: NodeJS.Timeout[] = [];
@@ -156,6 +160,7 @@ export class Game {
     this.story = new StorySystem(this);
     this.beats = new DayBeats(this);
     this.treasures = new TreasureSystem(this);
+    this.trades = new TradeSystem(this);
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -300,12 +305,20 @@ export class Game {
   }
 
   selfStateFor(p: Player): SelfState {
-    return selfState(p, {
+    const st = selfState(p, {
       coreId: this.world.coreOf(p.key)?.id ?? null,
       coreLevel: effectiveCoreLevel(this, p.key),
       townId: this.towns.townIdOf(p.key),
       goalProgress: this.story.progress(p),
     });
+    const stored = this.storedTools(p.key);
+    if (stored.length) st.stored = stored;
+    return st;
+  }
+
+  /** Tools / weapons (craftOnce items) in the own house storage of an account: SelfState.stored. */
+  storedTools(key: string): ItemId[] {
+    return craftOnceItems(this.world.coreOf(key)?.slots);
   }
 
   private statusFor(s: Session): S2C {
@@ -337,6 +350,7 @@ export class Game {
       this.sessions.delete(key);
       old.inWorld = false;
       old.openChest = null;
+      this.trades.onLeave(key);
       this.send(old, { t: 'kicked', reason: 'Tài khoản đã đăng nhập ở nơi khác' });
       closeSocket(old.ws, CloseCode.Replaced, 'replaced');
     }
@@ -369,6 +383,7 @@ export class Game {
     this.sessions.delete(s.key);
     s.inWorld = false;
     s.openChest = null;
+    this.trades.onLeave(s.key);
     log(`${s.name} left - ${this.sessions.size} online`);
     this.broadcastStatus();
     this.systemChat(`${s.display} đã rời game`);
@@ -458,6 +473,7 @@ export class Game {
 
   async closeWorld(by: string): Promise<boolean> {
     if (!this.open) return true;
+    this.trades.closeAll();
     this.open = false;
     for (const s of this.sessions.values()) {
       s.inWorld = false;
@@ -572,6 +588,21 @@ export class Game {
         return this.towns.handleLeave(s, p);
       case 'townKick':
         return this.towns.handleKick(s, p, m);
+      // Player list and direct trade
+      case 'players':
+        return this.trades.handlePlayers(s, p);
+      case 'tradeInvite':
+        return this.trades.handleInvite(s, p, m);
+      case 'tradeAccept':
+        return this.trades.handleAccept(s, p, m);
+      case 'tradeDecline':
+        return this.trades.handleDecline(s, p, m);
+      case 'tradeOffer':
+        return this.trades.handleOffer(s, p, m);
+      case 'tradeReady':
+        return this.trades.handleReady(s, p, m);
+      case 'tradeCancel':
+        return this.trades.handleCancel(s, p);
     }
   }
 
@@ -810,6 +841,7 @@ export class Game {
     this.mobs.update(dt);
     updateTurrets(this);
     this.treasures.update(dt);
+    this.trades.update();
 
     if (++this.tickCount % SNAPSHOT_EVERY_TICKS === 0) {
       this.sendSnapshots();

@@ -1,0 +1,392 @@
+/* Player list (key P), direct trade window, craft lock line, clickable online counter. */
+
+/* ------------------------------------------------------------ HUD online counter */
+
+.info-item.clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.info-item.clickable:hover {
+  border-color: var(--accent);
+  background: rgba(70, 54, 30, 0.85);
+}
+
+/* ------------------------------------------------------------ craft lock */
+
+.craft-lock {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.craft-lock.ok {
+  color: #ffd27a;
+}
+
+.craft-lock.stored {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------ player list */
+
+.panel-players {
+  width: 600px;
+  max-width: 96vw;
+  max-height: calc(100vh - 160px);
+}
+
+.pl-head {
+  font-weight: 700;
+  color: #f7e9c8;
+}
+
+.pl-head .muted {
+  font-weight: 400;
+}
+
+.pl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pl-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(140, 110, 70, 0.22);
+  min-height: 44px;
+}
+
+.pl-row.self {
+  border-color: rgba(232, 169, 72, 0.45);
+  background: rgba(232, 169, 72, 0.07);
+}
+
+.pl-row.offline {
+  opacity: 0.5;
+}
+
+.pl-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pl-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+}
+
+.pl-nick {
+  font-weight: 700;
+}
+
+.pl-user {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pl-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.pl-badge.admin {
+  color: #ffd27a;
+  background: rgba(232, 169, 72, 0.14);
+  border-color: rgba(232, 169, 72, 0.45);
+}
+
+.pl-badge.trading {
+  color: #9fd8ff;
+  background: rgba(127, 208, 255, 0.12);
+  border-color: rgba(127, 208, 255, 0.4);
+}
+
+.pl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pl-dist {
+  min-width: 52px;
+  text-align: right;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.pl-dist.off {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.pl-action {
+  flex: none;
+  min-width: 112px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pl-empty {
+  padding: 18px 0;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------ trade window */
+
+.panel-trade {
+  width: 700px;
+  max-width: 96vw;
+  max-height: calc(100vh - 140px);
+}
+
+.tr-with {
+  font-size: 14px;
+}
+
+.tr-with b {
+  color: #b9f0a0;
+}
+
+.tr-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.tr-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(140, 110, 70, 0.3);
+  min-height: 150px;
+}
+
+.tr-col.ready {
+  border-color: rgba(125, 220, 106, 0.6);
+  background: rgba(90, 160, 67, 0.1);
+}
+
+.tr-col.flash {
+  animation: tr-flash 1.6s ease-out;
+}
+
+@keyframes tr-flash {
+  0%,
+  30% {
+    box-shadow: 0 0 0 2px rgba(255, 210, 122, 0.9), 0 0 18px rgba(255, 210, 122, 0.55);
+    border-color: #ffd27a;
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+.tr-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tr-col-title {
+  font-weight: 800;
+  color: #f7e9c8;
+}
+
+.tr-ready {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: var(--muted);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-soft);
+}
+
+.tr-ready.on {
+  color: var(--ok);
+  border-color: rgba(125, 220, 106, 0.5);
+  background: rgba(90, 160, 67, 0.16);
+}
+
+.tr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tr-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid transparent;
+  min-height: 34px;
+}
+
+.tr-row.short {
+  border-color: rgba(255, 123, 107, 0.6);
+  background: rgba(196, 72, 62, 0.16);
+}
+
+.tr-row.short .tr-held {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.tr-icon {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--emoji);
+  font-size: 19px;
+}
+
+.tr-icon .slot-lvl {
+  top: -3px;
+  right: -4px;
+  font-size: 10px;
+}
+
+.tr-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tr-qty {
+  width: 70px;
+  padding: 2px 6px !important;
+  font-size: 13px !important;
+}
+
+.tr-held {
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 38px;
+}
+
+.tr-amount {
+  font-weight: 800;
+  color: #ffd27a;
+}
+
+.tr-del {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.tr-del:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--bad);
+}
+
+.tr-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 6px 2px;
+}
+
+.tr-count {
+  margin-top: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: right;
+}
+
+.tr-bag {
+  display: grid;
+  grid-template-columns: repeat(12, 46px);
+  gap: 5px;
+}
+
+.tr-bag .slot {
+  width: 46px;
+  height: 46px;
+}
+
+.tr-bag .slot-icon {
+  font-size: 23px;
+}
+
+.tr-bag .slot.empty {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.tr-bag .slot.in-offer {
+  border-color: #7fd0ff;
+  box-shadow: 0 0 0 1px rgba(127, 208, 255, 0.35);
+}
+
+.tr-status {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffd27a;
+}
+
+.tr-status.ok {
+  color: var(--ok);
+}
+
+.tr-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--bad);
+}
+
+.tr-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .tr-cols {
+    grid-template-columns: 1fr;
+  }
+  .tr-bag {
+    grid-template-columns: repeat(6, 46px);
+  }
+}

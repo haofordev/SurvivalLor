@@ -2,7 +2,7 @@
 import { MAX_LEVEL, TALENTS, canLearnTalent, talentPointsSpent, xpToNext } from '../../shared/index';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { setTalents, talentPoints, type Player } from './players';
+import { refreshEffects, setTalents, talentPoints, type Player } from './players';
 import { hasKey, round2 } from './util';
 
 /** Adds XP (online or offline player), leveling up as many times as needed. */
@@ -17,9 +17,11 @@ export function giveXp(game: Game, p: Player, amount: number): void {
   }
   if (p.level >= MAX_LEVEL) p.xp = 0;
   if (!gained) return;
+  // Max hp / hunger / stamina grow by VITAL_PER_LEVEL per level; the current values rise by as much.
+  refreshEffects(p);
   log(`${p.name} reached level ${p.level}`);
   const s = game.sessionOf(p.key);
-  if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained} điểm thiên phú`);
+  if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained} điểm thiên phú · ❤ ${p.eff.maxHp} · 🍗 ${p.eff.maxHunger} · ⚡ ${p.eff.maxStamina}`);
 }
 
 /** XP with a floating "+N XP" over the player (when online). */
@@ -44,13 +46,8 @@ export function handleTalent(game: Game, s: Session, p: Player, m: Record<string
     game.toast(s, reason, 'error');
     return;
   }
-  const before = p.eff;
+  // Raising a maximum also raises the current value by the same amount (refreshEffects).
   setTalents(p, { ...p.talents, [id]: rank + 1 });
-  // Raising a maximum also raises the current value by the same amount.
-  if (!p.dead) {
-    p.hp = Math.min(p.eff.maxHp, p.hp + Math.max(0, p.eff.maxHp - before.maxHp));
-    p.stamina = Math.min(p.eff.maxStamina, p.stamina + Math.max(0, p.eff.maxStamina - before.maxStamina));
-  }
   game.toast(s, `Đã học ${def.icon} ${def.name} (cấp ${rank + 1}/${def.maxRank})`);
 }
 

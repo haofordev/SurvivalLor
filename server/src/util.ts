@@ -1,5 +1,5 @@
 /** Small validation / math helpers. */
-import { ITEMS, addItem, isUpgradeable, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
+import { ITEMS, isUpgradeable, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
 
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -67,18 +67,8 @@ export function sanitizeSlots(raw: unknown, size: number): (Slot | null)[] {
   return out;
 }
 
-/**
- * Puts a whole slot's contents into `inv`: plain items stack like addItem; an upgraded item keeps its level
- * and only goes into an empty slot. Mutates inv. Returns the amount that did not fit.
- */
-export function addSlot(inv: Inventory, s: Slot): number {
-  const lvl = slotLevel(s);
-  if (lvl <= 0) return addItem(inv, s.item, s.qty);
-  const i = inv.findIndex((x) => !x);
-  if (i < 0) return s.qty;
-  inv[i] = { item: s.item, qty: s.qty, lvl };
-  return 0;
-}
+/** Moved to shared/trade.ts (also used by trades); re-exported for the chest code. */
+export { addSlot } from '../../shared/index';
 
 export function sanitizeCost(raw: unknown): Cost | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;

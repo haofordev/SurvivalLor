@@ -3,7 +3,7 @@
  * The server applies effects authoritatively; the client uses the same helpers for UI
  * (cooldowns, build costs, stat display), so both always agree.
  */
-import { INNATE_BONUS, MAX_HP, MAX_STAMINA, REPAIR_ARMOR_PER_WOOD, STAMINA_FULL_REGEN_SEC } from './constants';
+import { INNATE_BONUS, REPAIR_ARMOR_PER_WOOD, STAMINA_FULL_REGEN_SEC, VITAL_PER_LEVEL } from './constants';
 import { MONSTERS, weaponCooldown } from './data';
 import { leveledDamage, leveledGatherPower } from './shop';
 import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks } from './types';
@@ -30,6 +30,11 @@ export const XP_REWARDS = {
   /** Core owner / town members online at dawn when a core attacked during a Blood Moon survived. */
   bloodMoonSurvived: 120,
 } as const;
+
+/** Max hp, hunger and stamina at `level` before talents: 10 at level 1, +10 per level (VITAL_PER_LEVEL). */
+export function vitalMax(level: number): number {
+  return VITAL_PER_LEVEL * Math.max(1, Math.min(MAX_LEVEL, Math.floor(level) || 1));
+}
 
 /** One talent point per level after the first. */
 export function talentPointsForLevel(level: number): number {
@@ -93,7 +98,11 @@ export interface TalentEffects {
   damageMult: number;
   cooldownMult: number;
   damageTakenMult: number;
+  /** vitalMax(level) + vitality talent. */
   maxHp: number;
+  /** vitalMax(level). */
+  maxHunger: number;
+  /** vitalMax(level) + endurance talent. */
   maxStamina: number;
   staminaRegenMult: number;
   hungerMult: number;
@@ -108,17 +117,20 @@ export interface TalentEffects {
 
 /**
  * Effects of learned ranks plus the innate talent (thiên phú bẩm sinh, +INNATE_BONUS ranks on top of
- * maxRank). Multipliers are clamped so no combination breaks the game.
+ * maxRank), and the max hp / hunger / stamina of a character at `level`. Multipliers are clamped so no
+ * combination breaks the game.
  */
-export function talentEffects(t: TalentRanks, innate?: TalentId | null): TalentEffects {
+export function talentEffects(t: TalentRanks, innate: TalentId | null | undefined, level: number): TalentEffects {
   const r = (id: TalentId) => Math.max(0, Math.min(t[id] ?? 0, TALENTS[id].maxRank)) + (innate === id ? INNATE_BONUS : 0);
+  const base = vitalMax(level);
   return {
     gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager') },
     damageMult: 1 + 0.15 * r('strength'),
     cooldownMult: Math.max(0.55, 1 - 0.08 * r('agility')),
     damageTakenMult: Math.max(0.4, 1 - 0.1 * r('toughness')),
-    maxHp: MAX_HP + 15 * r('vitality'),
-    maxStamina: MAX_STAMINA + 25 * r('endurance'),
+    maxHp: base + 15 * r('vitality'),
+    maxHunger: base,
+    maxStamina: base + 25 * r('endurance'),
     staminaRegenMult: 1 + 0.2 * r('endurance'),
     hungerMult: Math.max(0.3, 1 - 0.2 * r('iron_stomach')),
     regenMult: 1 + 0.5 * r('regeneration'),
