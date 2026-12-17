@@ -154,7 +154,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Deploy 11:40: thế giới đang mở (người dùng vừa tự reset 2 lần bằng nút lúc 11:24, bản đồ mới, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:39:50), sao lưu tay `data/backups/manual-pre-camera-world-20261217-113954.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 11:40:14. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy lại smoke vì server không đổi kể từ lần smoke 75/75 lúc 11:22.
 - `npm run typecheck` sạch. Chrome headless (cổng 3965): chụp 1920×950 ban đêm, ban ngày và 1366×768: chỉ thấy nhà, hàng rào và quanh đó; cây, đá, nhân vật nét; ánh sáng đêm đúng; mũi tên "⚔ N m" vẫn hiện; không lỗi console.
 
-**Khung chơi vuông 1:1, nền đen hai bên: xong, đã kiểm tra, CHƯA lên server thật.**
+**Khung chơi vuông 1:1, nền đen hai bên: xong, đã kiểm tra, đã lên server thật 11:50 ngày 2026-12-17 (commit `7e0df94`).**
+- Deploy 11:50: thế giới đang đóng, chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:50:36), sao lưu tay `data/backups/manual-pre-square-world-20261217-115037.json` và `…-config-…`, build, mở lại cửa sổ. Server nạp thế giới không lỗi (ngày 2, 1 người chơi); thế giới để ĐÓNG như trước khi deploy. Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy smoke vì server không đổi kể từ lần 75/75 lúc 11:22.
 - Chỉ sửa client (`client/src/game/render.ts`, `client/src/game/Game.ts`, `client/src/style.css`); server không đổi.
 - `npm run typecheck` sạch. Chrome headless (cổng 3967): chụp 1692×877 ngày và đêm, 600×900 dọc: khung vuông giữa, nền đen, HUD trên phần đen, mũi tên "⚔ N m" nằm ở mép khung và né thanh công cụ; không lỗi console.
 
