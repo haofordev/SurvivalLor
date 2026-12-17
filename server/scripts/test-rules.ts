@@ -59,6 +59,7 @@ import {
   isNight,
   monsterScale,
   nestGarrison,
+  nightStalkers,
   nestPower,
   safeRadius,
   talentEffects,
@@ -721,6 +722,62 @@ function testSeed(seed: number): void {
     heal(A.p);
     return `hunter hp ${fmt(hp0)} -> ${game.monsters.has(hunter.id) ? fmt(hunter.hp) : 'burnt'}`;
   });
+
+  check(`${tag} night 4: outside the fence zombies stalk the player (at most nightStalkers(day) a trip); back home they raid that fence; at dawn they stop`, () => {
+    const armor = ha.hp;
+    try {
+      return stalkTest();
+    } finally {
+      ha.hp = armor; // 40 s of night 4 (raiders too) may break A's fence; the next checks need it intact
+      game.monsters.clear();
+    }
+  });
+  function stalkTest(): string {
+    reset();
+    noNests();
+    world.day = 4;
+    setNight(game, true);
+    const fr = fenceRadius(ha.level ?? 1);
+    const spot = spotAround(game, ha, fr + 3, fr + 6);
+    const budget = nightStalkers(world.day);
+    // Level 30 (300 hp) and healed 4×/s, so the stalkers (×3 in the fog) cannot kill A during the test.
+    const lv = A.p.level;
+    A.p.level = 30;
+    refreshEffects(A.p);
+    let maxSent = 0;
+    for (let s = 0; s < 160; s++) {
+      A.p.x = spot.x;
+      A.p.y = spot.y;
+      heal(A.p);
+      sim(game, 0.25);
+      maxSent = Math.max(maxSent, A.p.stalkSent);
+    }
+    A.p.level = lv;
+    refreshEffects(A.p);
+    heal(A.p);
+    assert(maxSent === budget, `${maxSent} stalkers sent in 40 s (budget ${budget})`);
+    const stalkers = [...game.monsters.values()].filter((m) => m.stalker && m.huntKey === A.p.key);
+    assert(stalkers.length >= 1, 'no stalker hunting A');
+    const z = stalkers[0];
+    const scale = monsterScale(4, true);
+    assert(Math.abs(z.dmgMult - scale.damage) < 1e-9, `stalker damage ×${z.dmgMult}, want ×${scale.damage}`);
+    // A runs home: the stalker does not give up, it raids A's fence.
+    const home = spotAround(game, ha, 0.8, fr - 0.8);
+    A.p.x = home.x;
+    A.p.y = home.y;
+    sim(game, 0.2);
+    assert(!z.huntKey && !z.stalker && z.raidCoreId === ha.id && !z.leaving, `stalker: huntKey ${z.huntKey}, raid ${z.raidCoreId}, leaving ${!!z.leaving}`);
+    // Dawn: a stalker still hunting stops and burns.
+    game.monsters.clear();
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    const z2 = addMonster(game, 'zombie', spot.x + 8, spot.y, { huntKey: A.p.key, stalker: true });
+    setNight(game, false);
+    sim(game, 0.2);
+    assert(!z2.huntKey && !z2.stalker && !z2.noBurn, `at dawn: huntKey ${z2.huntKey}, stalker ${z2.stalker}`);
+    heal(A.p);
+    return `${budget} stalkers, raid ${ha.id}`;
+  }
 
   check(`${tag} day 3: no safe zone any more (a wolf next to a player outside the fence attacks)`, () => {
     reset();

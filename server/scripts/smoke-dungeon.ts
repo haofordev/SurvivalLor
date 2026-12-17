@@ -88,6 +88,8 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
     for (const id of SET) await give(admin, 'admin', id, 1);
     await give(admin, 'admin', 'guardian_sword', 1);
     await give(admin, 'admin', 'bandage', 5);
+    // Dungeon monsters hit hard (×DUNGEON_POWER): a level-1 test character (10 HP) dies to one bat.
+    await expectToast(admin, () => admin.send({ t: 'admin', cmd: 'setLevel', name: 'admin', level: 15 }), /lên cấp 15/);
     mark = admin.mark();
     for (const id of SET) {
       const slot = admin.me!.inv.findIndex((s) => s?.item === id);

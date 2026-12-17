@@ -1,10 +1,10 @@
 /**
  * Night raids against houses. Every night each defended house (owner or a town member in the world) gets
- * a few raiders: on a normal night one per wave (nightRaiders: 1 on night 1, then 2); on a Blood Moon
+ * a few raiders: on a normal night one per wave (nightRaiders: as many as the day number, wave i at nightWaveTime); on a Blood Moon
  * three bigger waves (bloodMoonWave), a dusk warning and dawn rewards (half if the fence fell).
  * Raiders give up after RAID_HITS_BEFORE_LEAVE fence hits (houses.ts), so nights stay short.
  */
-import { RAID_HITS_BEFORE_LEAVE, XP_REWARDS, addItem, bloodMoonWave, gameHour, isNight, nightRaiders, type MonsterKind } from '../../shared/index';
+import { RAID_HITS_BEFORE_LEAVE, XP_REWARDS, addItem, bloodMoonWave, gameHour, isNight, nightRaiders, nightWaveTime, type MonsterKind } from '../../shared/index';
 import { fogWarning } from './beats';
 import type { Game } from './game';
 import { log } from './log';
@@ -15,8 +15,6 @@ import { giveXp } from './xp';
 export const BLOOD_WARN_HOUR = 18.5;
 /** Blood Moon raid waves start at these fractions of the night. */
 const BLOOD_WAVES = [0, 0.3, 0.6];
-/** Normal nights: wave i (one raider per house, nightRaiders(day)[i]) starts at NIGHT_WAVES[i] of the night. */
-const NIGHT_WAVES = [0.05, 0.3];
 
 interface RaidNight {
   day: number;
@@ -85,7 +83,7 @@ export class BloodMoon {
     if (!isNight(w.t, df)) return;
     if (!this.night || this.night.day !== w.day) this.night = { day: w.day, blood, waves: 0, raided: new Set() };
     const night = this.night;
-    const times = night.blood ? BLOOD_WAVES : NIGHT_WAVES.slice(0, nightRaiders(w.day).length);
+    const times = night.blood ? BLOOD_WAVES : nightRaiders(w.day).map((_, i, all) => nightWaveTime(i, all.length));
     const progress = (w.t - df) / (1 - df);
     if (night.waves >= times.length || progress < times[night.waves]) return;
     while (night.waves + 1 < times.length && progress >= times[night.waves + 1]) night.waves++; // skip waves we are late for

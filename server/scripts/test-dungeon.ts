@@ -15,7 +15,9 @@ import {
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   DUNGEON_BOSS_SLAM,
+  DUNGEON_BOSS,
   DUNGEON_FINAL_BOSS,
+  DUNGEON_POWER,
   DUNGEON_FLOORS,
   DUNGEON_GATE_SEC,
   DUNGEON_MAP_SIZE,
@@ -171,10 +173,11 @@ function testMaps(): void {
 
   check('tables: dungeonScale / kill bonus / boss reward grow with floor and rank; last floor: tier 3 gear for sure, ×2 coins, 2 shards', () => {
     const s1 = dungeonScale(1, 1, 0);
-    assert(s1.hp === 1 && s1.damage === 1, json(s1));
+    const K = DUNGEON_POWER;
+    assert(s1.hp === K && s1.damage === K, json(s1));
     const s10 = dungeonScale(10, 1, 0);
-    assert(Math.abs(s10.hp - 3.25) < 1e-9 && Math.abs(s10.damage - 2.08) < 1e-9, json(s10));
-    assert(Math.abs(dungeonScale(1, 1, 2).hp - nestPower(2)) < 1e-9, 'rank power');
+    assert(Math.abs(s10.hp - 3.25 * K) < 1e-9 && Math.abs(s10.damage - 2.08 * K) < 1e-9, json(s10));
+    assert(Math.abs(dungeonScale(1, 1, 2).hp - nestPower(2) * K) < 1e-9, 'rank power');
     const r1 = dungeonBossReward(1, 0);
     const r5 = dungeonBossReward(5, 0);
     const r10 = dungeonBossReward(10, 1);
@@ -277,6 +280,8 @@ interface FloorInternals {
   total: number;
   bossId: string | null;
   cleared: boolean;
+  nextCharge: number;
+  damage: Map<string, number>;
 }
 const internals = (game: Game) => game.dungeons as unknown as DungeonInternals;
 
@@ -709,6 +714,60 @@ function testGame(seed: number): void {
     }
   });
 
+  check(`${tag} boss skills: summons skeletons below ${DUNGEON_BOSS.summon.at.join(' / ')} HP; charges a player ${DUNGEON_BOSS.charge.minDist}+ tiles away`, () => {
+    const f = floorOf(game, C.p);
+    const boss = f.monsters.get(f.bossId!)!;
+    assert(boss && boss.kind === 'dungeon_lord', 'no boss');
+    const others = [...f.monsters.values()].filter((m) => m !== boss);
+    for (const m of others) f.monsters.delete(m.id);
+    try {
+      heal(C.p, 1e6);
+      // Summon: next to the boss, hurt it below the first threshold.
+      C.p.x = boss.x + 1.2;
+      C.p.y = boss.y;
+      boss.hp = boss.maxHp * (DUNGEON_BOSS.summon.at[0] - 0.05);
+      sim(game, 0.1);
+      const adds = [...f.monsters.values()].filter((m) => m !== boss && m.kind === 'skeleton');
+      assert(adds.length >= 1 && adds.length <= DUNGEON_BOSS.summon.count, `${adds.length} skeletons summoned`);
+      for (const m of adds) f.monsters.delete(m.id);
+      boss.hp = boss.maxHp;
+      // Charge: stand 4–8 tiles from the boss in a straight line on its floor; it rushes over and hits.
+      const map = f.map;
+      let spot: { x: number; y: number } | null = null;
+      for (let y = 1; y < map.h - 1 && !spot; y++) {
+        for (let x = 1; x < map.w - 1 && !spot; x++) {
+          const d = Math.hypot(x + 0.5 - boss.x, y + 0.5 - boss.y);
+          if (d < 4.5 || d > 7 || !map.isFloor(x, y)) continue;
+          let clear = true;
+          for (let k = 1; k < 20 && clear; k++) {
+            const t = k / 20;
+            if (!map.isFloor(Math.floor(boss.x + (x + 0.5 - boss.x) * t), Math.floor(boss.y + (y + 0.5 - boss.y) * t))) clear = false;
+          }
+          if (clear) spot = { x: x + 0.5, y: y + 0.5 };
+        }
+      }
+      if (!spot) return `${adds.length} skeletons; no open spot for a charge`;
+      C.p.x = spot.x;
+      C.p.y = spot.y;
+      f.nextCharge = 0;
+      const mark = C.msgs.length;
+      const hp0 = C.p.hp;
+      sim(game, 4, 0.05, () => {
+        C.p.x = spot!.x;
+        C.p.y = spot!.y;
+        return C.p.hp < hp0;
+      });
+      const texts = msgsOf(C, 'fx', mark).map((m) => (m.kind === 'text' ? m.text : ''));
+      assert(texts.includes('⚡ Lao tới!'), `no charge (texts ${json(texts.filter(Boolean))})`);
+      assert(C.p.hp < hp0, `charge missed; boss at ${fmt(boss.x)},${fmt(boss.y)}, player ${fmt(spot.x)},${fmt(spot.y)}`);
+      return `${adds.length} skeletons, charge hit at ${fmt(Math.hypot(spot.x - boss.homeX!, spot.y - boss.homeY!))} tiles`;
+    } finally {
+      for (const m of others) f.monsters.set(m.id, m);
+      boss.hp = boss.maxHp;
+      f.damage.clear();
+    }
+  });
+
   check(`${tag} boss reward: helpers ≥5% get coins, crystals, XP (and maybe a tier-1 gear piece); the stairs open for everyone on the floor`, () => {
     // B joins A on floor 1 (co-op): the default floor is the deepest reached.
     heal(B.p);
@@ -716,7 +775,7 @@ function testGame(seed: number): void {
     assert(lastWelcome(B, mb)?.dungeon?.floor === 1 && B.p.dungeon?.floor === 1, 'B not on floor 1');
     const f = floorOf(game, A.p);
     const boss = f.monsters.get(f.bossId!)!;
-    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(1, 3, gate.rank ?? 0).hp);
+    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(1, 3, gate.rank ?? 0).hp * DUNGEON_BOSS.hpMult);
     assert(boss.maxHp === want, `boss hp ${boss.maxHp}, want ${want}`);
     const reward = dungeonBossReward(1, gate.rank ?? 0);
     const a0 = { coin: countItem(A.p.inv, 'coin'), crystal: countItem(A.p.inv, 'crystal'), xp: totalXp(A.p) };
@@ -825,7 +884,7 @@ function testGame(seed: number): void {
     assert(toasts(A, mark).includes('Đây là tầng cuối của hầm ngục'), 'down on the last floor');
     const f = floorOf(game, A.p);
     const boss = f.monsters.get(f.bossId!)!;
-    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(DUNGEON_FLOORS, 3, gate.rank ?? 0).hp * DUNGEON_FINAL_BOSS.hp);
+    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(DUNGEON_FLOORS, 3, gate.rank ?? 0).hp * DUNGEON_BOSS.hpMult * DUNGEON_FINAL_BOSS.hp);
     assert(boss.maxHp === want, `final boss ${boss.maxHp}, want ${want}`);
     A.p.inv = emptyInventory(INV_SIZE);
     const ma = A.msgs.length;

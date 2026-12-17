@@ -131,6 +131,24 @@ export const HUNTERS_PER_TRIP_BASE = 2;
 export const HUNTER_REFILL_SEC = 20;
 export const HUNT_ALERT_RANGE = 20;
 
+/**
+ * Night stalkers (xác sống săn đêm), user request 2026-12-17: at night, a player standing outside every house
+ * fence is hunted. Every NIGHT_STALK_EVERY s a zombie spawns NIGHT_STALK_MIN..MAX tiles away and chases them,
+ * at most nightStalkers(day) per trip (refills after NIGHT_STALK_REFILL_SEC back inside a fence); ambient
+ * monsters within HUNT_ALERT_RANGE join in. When the player gets back inside a fence the stalkers do not give
+ * up: they follow to that house and hit its fence like a night raider (RAID_HITS_BEFORE_LEAVE hits, then leave).
+ * Days 1..EARLY_DAYS the day-1–2 hunters already cover the area beyond the safe zone; at night they too follow
+ * the player home instead of walking away. At dawn the stalkers stop and burn in the sun.
+ */
+export const NIGHT_STALK_EVERY = 4;
+export const NIGHT_STALK_REFILL_SEC = 20;
+export const NIGHT_STALK_MIN = 10;
+export const NIGHT_STALK_MAX = 14;
+/** Stalkers sent after one player per trip outside at night: 2, +1 every 3 days, at most 5. */
+export function nightStalkers(day: number): number {
+  return Math.min(5, 2 + Math.floor(Math.max(1, day) / 3));
+}
+
 /** Monster nest (ổ quái): radius of its marked ground. Its guards (and its boss) stay within NEST_LEASH of it. */
 export const NEST_RADIUS = 5;
 export const NEST_LEASH = 14;

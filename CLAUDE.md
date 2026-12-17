@@ -99,6 +99,20 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Nhiệm vụ 2 "Rìu đá" (chế tạo) đổi thành "Đập đá" (có 10 đá), vì rìu được phát sẵn.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số ở trên, chọn kỹ năng nào cho boss nào, cách chọn mục tiêu (cận chiến: con gần mình nhất; cung: con gần con trỏ nhất), làm chậm sau đòn, hồi máu khi boss bị kéo xa, phần thưởng boss giữ nguyên. Chúa hầm ngục (phần hầm ngục) không đổi.
 
+- Xác sống săn đêm, quái phá nhà theo số ngày, quái đêm mạnh hơn, người dùng yêu cầu ngày 2026-12-17 (chi tiết ở `docs/GAME_RULES.md` §8, §9, §11, §13). Nguyên văn:
+  > "ban dem nếu ở ngoài nhà thì sẽ bị xác sống di đến như ra khỏi vòng an toàn bị quái di xác sông xuát hiện và dí tới nhà đên nhà sẽ đánh 10l nahf như bth mỗi đêm quái xác sông cần mạnh lên" / "tăng xác sống chạy đến nhà số ngày 1 1 quái 2 thì 2 quái 3 thì 3 quái đến vào ban đêm"
+  - Ban đêm ngoài mọi hàng rào: xác sống săn (`NIGHT_STALK_*`, `nightStalkers`, `Monster.stalker`, `recruitStalkers`); người chạy về rào thì chúng thành quái phá nhà của nhà đó (đánh 10 đòn rồi đi). Ban đêm quái săn ngày 1–2 cũng vậy (thay cho "vào vòng đỏ là thoát", ban ngày vẫn thoát).
+  - Quái phá nhà đêm N = N xác sống (tối đa 10), rải đều 5%–55% của đêm (`nightWaveTime`). Trăng máu mỗi đợt max(2, ⌈ngày/3⌉) xác sống.
+  - Quái đêm: máu × (1 + 0,25·d), sát thương × (1,4 + 0,25·d) (trước 0,15 / 0,2).
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (ngân sách săn 2 + ⌊ngày/3⌋ tối đa 5, mỗi 4 giây, 10–14 ô, hồi lượt 20 giây, tối đa 10 quái phá nhà, hệ số mạnh lên, số quái trăng máu), quái săn đánh nhà mà người chơi chạy vào (có thể là nhà bạn), quái vãng lai trong 20 ô cũng tham gia săn.
+- Buff hầm ngục, người dùng yêu cầu ngày 2026-12-17 (chi tiết ở `docs/GAME_RULES.md` §23). Nguyên văn:
+  > "buff x3 suc mạnh quái hầm ngục quái chạy chậm quá và đáh ngươi chơi không mất máu bos thì yếu càn tói uu thêm"
+  - Mọi quái trong hầm ×3 máu và sát thương (`DUNGEON_POWER` trong `dungeonScale`), chạy ×1,4 tối đa 4,5 ô/giây (`dungeonSpeed`).
+  - "Đánh không mất máu" không phải lỗi code: `damagePlayer` vẫn trừ máu; chỉ là đòn quá nhẹ so với máu theo cấp và giáp trang bị. ×3 giải quyết.
+  - Chúa hầm ngục (`DUNGEON_BOSS`, chạy trong `bossAi` của `server/src/dungeons.ts`): thêm ×1,5 máu, đi 3,2, với xa +0,5; đập đất mỗi 5 giây (bán kính 2,6, ×1,6); lao tới; gọi 3 Bộ xương ở 60% và 30% máu; cuồng nộ dưới 30%.
+  - Lệnh admin thử nghiệm mới `setLevel` (chưa có nút UI), smoke-dungeon dùng nó để admin lên cấp 15 trước khi vào hầm (cấp 1 chỉ 10 máu, giờ chết sau một đòn dơi).
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: tốc độ ×1,4 và trần 4,5; mọi số liệu kỹ năng boss; ×1,5 máu riêng cho boss.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -234,6 +248,18 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - smoke-shop tự cầm đúng dụng cụ, đặt ngày 3 và hồi sinh nếu chết;
   - smoke-v3: thị trưởng ở bước đêm 1 chỉ đi qua ô nằm hẳn trong rào (ô sát rào có thể nằm ngoài rào, dính màn sương ×3); bước rương báu in quái quanh chỗ chết;
   - smoke-trade đếm rìu từ số đang có.
+
+**Xác sống săn đêm, quái phá nhà = số ngày, quái đêm mạnh hơn: xong, đã kiểm tra, đã lên server thật 16:13 ngày 2026-12-17 (chưa commit lúc deploy).**
+- `npm run typecheck` sạch; test-rules 69/69 (thêm test "night 4: … stalk …", 216/216 trên 10 seed khác); test-world 178/178; test-dungeon 36/36; smoke 81/81. Một lần smoke trước đó hỏng 1 bước, khả năng cao là nhân vật test cửa hàng bị sói giết (chập chờn cũ); lần chạy lại qua hết.
+- Deploy 16:13: thế giới đang mở (ngày 3, trăng máu, 3 người online); báo trong chat bằng script admin; lệnh "Lưu ngay" không đi vì trình duyệt admin của người dùng nối lại thay phiên script (4003); đóng cửa sổ server bằng `CloseMainWindow` trên tiến trình powershell (SIGHUP, lưu lúc 16:13:25); sao lưu tay `data/backups/manual-pre-stalkers-world-20261217-161336.json` và `…-config-…`; build; mở lại cửa sổ. Server nạp thế giới không lỗi (ngày 3, 3 người chơi).
+- Ngay sau đó (16:14:01) người dùng tự bấm Reset thế giới (bản đồ mới) rồi mở thế giới: chơi lại từ ngày 1. Thế giới ngày 3 nằm ở `data/backups/reset-world-20261217-161401-033.json`.
+
+**Buff hầm ngục (×3, nhanh hơn, Chúa hầm ngục có kỹ năng): xong, đã kiểm tra, đã lên server thật 16:27 ngày 2026-12-17 (người dùng: "ok restart server đưa lên hết đi"), cùng đợt với mọi thay đổi chưa commit trong working tree (gồm "Xác sống săn đêm" của phiên khác).**
+- Server thật đã được khởi động lại lúc 16:13 (không phải do phiên này), lúc đó đã chạy phần lớn bản buff (log "boss 1440 HP"); lần 16:27 đưa lên phần còn lại (`setLevel`, quân gọi ra không sinh sau tường).
+- Deploy 16:27: thế giới đang mở, 3 người online (admin, josh, ether). Không chạy script admin để báo chat / lưu, vì người dùng đang chơi bằng admin (script sẽ thay phiên của họ) và đã bật tự đóng khi admin thoát. Đóng cửa sổ server (SIGHUP, lưu lúc 16:26:52), sao lưu tay `data/backups/manual-pre-dungeon-buff-world-20261217-162700.json` và `…-config-…`, `npm run build`, mở lại cửa sổ cùng tiêu đề. Server nạp thế giới không lỗi (ngày 1, 3 người chơi, 9 ổ); admin tự vào lại và mở thế giới lúc 16:27:14, cả 3 người đã vào lại.
+- `npm run typecheck` sạch; test-dungeon 38/38 (thêm test "boss skills": gọi quân, lao tới), 380/380 trên 21 seed; test-rules 69/69; test-world 178/178; smoke 81/81 (cổng 3999).
+- Kiểm tra trên working tree chung với phần "Xác sống săn đêm" của phiên khác (chưa commit lúc đó).
+- Chưa chạy E2E Chrome. Client không đổi (chỉ shared + server), nhưng deploy cần khởi động lại server.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

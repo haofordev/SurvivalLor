@@ -70,6 +70,8 @@ export interface Monster {
   nestId?: string;
   /** Days 1–2 hunter: chases this player (account key) while they are outside their safe zone. */
   huntKey?: string;
+  /** Night stalker (NIGHT_STALK_*): hunts huntKey any day while it is night; back home, the player's fence gets raided. */
+  stalker?: boolean;
   /** Nest guard walking back to its nest, since simTime returnSince. */
   returning?: boolean;
   returnSince?: number;
@@ -97,6 +99,7 @@ export interface SpawnOptions {
   noBurn?: boolean;
   nestId?: string;
   huntKey?: string;
+  stalker?: boolean;
   /** Spawn tile at least this far from every in-world player. */
   minPlayerDist?: number;
   /** Extra HP and damage multiplier on top of monsterScale (nest tier, see nestPower). */
@@ -224,6 +227,28 @@ export class MonsterSystem {
     }
   }
 
+  /**
+   * Night, `p` is outside every fence: ambient monsters within HUNT_ALERT_RANGE (not nest guards, raiders,
+   * bosses, monsters walking away) become night stalkers after them.
+   */
+  recruitStalkers(p: Player): void {
+    for (const m of this.game.monsters.values()) {
+      if (m.huntKey || m.raidCoreId || m.leaving || m.returning || m.nestId) continue;
+      const def = MONSTERS[m.kind];
+      if (def.boss || def.nestBoss) continue;
+      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) {
+        m.huntKey = p.key;
+        m.stalker = true;
+      }
+    }
+  }
+
+  /** The house whose fence (x, y) is inside, if any. */
+  private houseAt(x: number, y: number): Building | undefined {
+    for (const b of this.game.world.byType('core')) if (insideFence(houseLike(b), x, y)) return b;
+    return undefined;
+  }
+
   // ---------------------------------------------------------------- Spawning
 
   /**
@@ -264,6 +289,7 @@ export class MonsterSystem {
     if (opts.noBurn) m.noBurn = true;
     if (opts.nestId) m.nestId = opts.nestId;
     if (opts.huntKey) m.huntKey = opts.huntKey;
+    if (opts.stalker) m.stalker = true;
     this.game.monsters.set(m.id, m);
     return m;
   }
@@ -459,24 +485,41 @@ export class MonsterSystem {
     // Days 1–2 hunter: goes after its player until they are back in their safe zone (or die / leave / get far).
     // From day EARLY_DAYS + 1 nobody is hunted any more ("Rừng đã mở"): a night hunter left over from day 2 stops
     // chasing and burns in the sun like any zombie (before, it kept hunting its player through day 3, unburnt).
-    if (m.huntKey && world.day > EARLY_DAYS) {
+    // Night stalkers hunt on any day but only at night: at dawn they stop (and burn like any zombie).
+    if (m.huntKey && (m.stalker ? !night : world.day > EARLY_DAYS)) {
       m.huntKey = undefined;
+      m.stalker = false;
       if (!m.nestId) m.noBurn = false;
     }
     if (m.huntKey) {
       const prey = game.players.get(m.huntKey);
       const d = prey ? Math.hypot(prey.x - m.x, prey.y - m.y) : Infinity;
-      const safe = !!prey && this.sheltered.has(prey);
+      // Early hunters stop at the safe zone; stalkers at any fence (days 1–2 also at the safe zone).
+      const shelter = !!prey && this.sheltered.has(prey);
+      const fenced = !!prey && m.stalker ? this.houseAt(prey.x, prey.y) : undefined;
+      const safe = shelter || !!fenced;
       if (prey && !prey.dead && !safe && !prey.dungeon && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
         this.engage(m, prey, d, dt);
         return;
       }
       m.huntKey = undefined;
-      const home = safe && prey ? world.coreOf(prey.key) : undefined;
-      if (home && !m.nestId) {
-        // Back in the safe zone: stop at its edge and walk away (nest guards walk back to their nest instead).
-        this.startLeaving(m, home);
-        return;
+      m.stalker = false;
+      if (safe && prey && !m.nestId) {
+        if (night) {
+          // Night: the monster followed the player home and now raids that house (fence hits, then it leaves).
+          const house = fenced ?? this.houseAt(prey.x, prey.y) ?? world.coreOf(prey.key);
+          if (house) {
+            m.raidCoreId = house.id;
+            return;
+          }
+        } else {
+          // Day, back in the safe zone: stop at its edge and walk away (nest guards walk back to their nest instead).
+          const home = world.coreOf(prey.key);
+          if (home) {
+            this.startLeaving(m, home);
+            return;
+          }
+        }
       }
     }
 

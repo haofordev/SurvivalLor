@@ -10,6 +10,7 @@
  */
 import { randomInt } from 'node:crypto';
 import {
+  DUNGEON_BOSS,
   DUNGEON_BOSS_SLAM,
   DUNGEON_FINAL_BOSS,
   DUNGEON_FLOORS,
@@ -24,6 +25,7 @@ import {
   dungeonBossReward,
   dungeonKillBonus,
   dungeonScale,
+  dungeonSpeed,
   moveCircle,
   type DungeonView,
   type GearTier,
@@ -93,6 +95,13 @@ interface Floor {
   damage: Map<string, number>;
   slam: { x: number; y: number; at: number } | null;
   nextSlam: number;
+  /** Boss charge (DUNGEON_BOSS.charge): telegraphed at (x, y) until `at`, then dashing there until `until`. */
+  charge: { x: number; y: number; at: number; until: number } | null;
+  nextCharge: number;
+  /** How many DUNGEON_BOSS.summon thresholds have fired (reset when the boss heals to full). */
+  summoned: number;
+  /** HP / damage multipliers of this floor's monsters (summons use them). */
+  scale: { hp: number; damage: number };
   fighting: boolean;
   /** BFS distance fields toward a tile index (8-way, no corner cutting), cached FIELD_TTL. */
   fields: Map<number, { at: number; dist: Int32Array }>;
@@ -285,10 +294,14 @@ export class DungeonSystem {
       damage: new Map(),
       slam: null,
       nextSlam: 0,
+      charge: null,
+      nextCharge: 0,
+      summoned: 0,
+      scale: dungeonScale(n, d.day, d.rank),
       fighting: false,
       fields: new Map(),
     };
-    const scale = dungeonScale(n, d.day, d.rank);
+    const scale = f.scale;
     layout.spots.forEach((spot, i) => this.spawn(f, kindFor(n, i, rng), spot.x + 0.5, spot.y + 0.5, scale.hp, scale.damage));
     const last = n >= DUNGEON_FLOORS;
     const boss = this.spawn(
@@ -296,7 +309,7 @@ export class DungeonSystem {
       'dungeon_lord',
       layout.boss.x + 0.5,
       layout.boss.y + 0.5,
-      scale.hp * (last ? DUNGEON_FINAL_BOSS.hp : 1),
+      scale.hp * DUNGEON_BOSS.hpMult * (last ? DUNGEON_FINAL_BOSS.hp : 1),
       scale.damage * (last ? DUNGEON_FINAL_BOSS.damage : 1),
     );
     f.bossId = boss.id;
@@ -551,29 +564,82 @@ export class DungeonSystem {
     this.wander(f, m, dt);
   }
 
+  /** Walking speed of a floor monster (dungeonSpeed; the boss has its own, faster when enraged). */
+  private speedOf(f: Floor, m: Monster): number {
+    if (m.id !== f.bossId) return dungeonSpeed(MONSTERS[m.kind].speed);
+    return DUNGEON_BOSS.speed * (this.enraged(m) ? DUNGEON_BOSS.enrage.speed : 1);
+  }
+
+  private enraged(m: Monster): boolean {
+    return m.hp < m.maxHp * DUNGEON_BOSS.enrage.below;
+  }
+
   private bossAi(f: Floor, m: Monster, players: Player[], dt: number): void {
     const game = this.game;
     const now = game.world.simTime;
     const def = MONSTERS[m.kind];
+    const hit = def.damage * m.dmgMult;
+    const rate = this.enraged(m) ? DUNGEON_BOSS.enrage.rate : 1;
 
     // A telegraphed slam lands after its delay; the boss stands still meanwhile.
     if (f.slam) {
       if (now < f.slam.at) return;
       const { x, y } = f.slam;
       f.slam = null;
-      f.nextSlam = now + DUNGEON_BOSS_SLAM.every;
-      const dmg = def.damage * m.dmgMult * DUNGEON_BOSS_SLAM.mult;
-      for (const p of players) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= DUNGEON_BOSS_SLAM.radius) damagePlayer(game, p, dmg, { fromMonster: true });
+      f.nextSlam = now + DUNGEON_BOSS_SLAM.every / rate;
+      const dmg = hit * DUNGEON_BOSS_SLAM.mult;
+      for (const p of players) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= DUNGEON_BOSS_SLAM.radius) damagePlayer(game, p, dmg, { fromMonster: true, by: m.kind });
+    }
+
+    // Charge: stand and aim during the warning, then rush to the marked spot; hit whoever is there when it stops.
+    if (f.charge) {
+      const c = f.charge;
+      if (now < c.at) return;
+      const cs = DUNGEON_BOSS.charge;
+      const left = Math.hypot(c.x - m.x, c.y - m.y);
+      if (left > 0.3 && now < c.until) {
+        const bx = m.x;
+        const by = m.y;
+        this.walkTo(f, m, c.x, c.y, cs.dashSpeed * dt);
+        if (Math.hypot(m.x - bx, m.y - by) > 1e-3) return;
+      }
+      f.charge = null;
+      f.nextCharge = now + cs.every / rate;
+      m.nextAttack = Math.max(m.nextAttack, now + 0.5);
+      for (const p of players) if (!p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= cs.radius) damagePlayer(game, p, hit * cs.mult, { fromMonster: true, by: m.kind });
+      return;
     }
 
     if (!players.some((p) => !p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= BOSS_HEAL_RANGE)) {
       if (m.hp < m.maxHp) {
         m.hp = m.maxHp;
         f.damage.clear();
+        f.summoned = 0;
       }
       f.fighting = false;
       m.targetKey = undefined;
     }
+
+    // Summon: skeletons the first time its HP drops below each threshold.
+    const sm = DUNGEON_BOSS.summon;
+    while (f.summoned < sm.at.length && m.hp < m.maxHp * sm.at[f.summoned]) {
+      f.summoned++;
+      let made = 0;
+      for (let i = 0; i < sm.count * 4 && made < sm.count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 1.5 + Math.random() * 1.5;
+        const x = m.x + Math.cos(a) * r;
+        const y = m.y + Math.sin(a) * r;
+        if (circleBlocked(f.map, x, y, 0.4, true) || !this.lineClear(f.map, m.x, m.y, x, y, 0.4)) continue;
+        const s = this.spawn(f, 'skeleton', x, y, f.scale.hp, f.scale.damage);
+        s.homeX = m.homeX;
+        s.homeY = m.homeY;
+        made++;
+      }
+      f.total += made;
+      if (made) this.say(f, m, '📯 Gọi quân!');
+    }
+
     const hx = m.homeX ?? m.x;
     const hy = m.homeY ?? m.y;
     const dHome = Math.hypot(m.x - hx, m.y - hy);
@@ -581,10 +647,11 @@ export class DungeonSystem {
     const w = f.map.w;
     const fromHome = (x: number, y: number) => home[Math.floor(y) * w + Math.floor(x)] ?? -1;
     const mine = fromHome(m.x, m.y);
+    const speed = this.speedOf(f, m);
     if (mine < 0 ? dHome > BOSS_LEASH_STEPS : mine > BOSS_LEASH_STEPS + 2) {
       m.targetKey = undefined;
       f.fighting = false;
-      this.walkTo(f, m, hx, hy, def.speed * dt);
+      this.walkTo(f, m, hx, hy, speed * dt);
       return;
     }
     const t = this.pickTarget(f, m, players, (p) => {
@@ -593,39 +660,56 @@ export class DungeonSystem {
     });
     if (!t) {
       f.fighting = false;
-      if (dHome > 1.5) this.walkTo(f, m, hx, hy, def.speed * 0.6 * dt);
+      if (dHome > 1.5) this.walkTo(f, m, hx, hy, speed * 0.6 * dt);
       return;
     }
     if (!f.fighting) {
       f.fighting = true;
-      f.nextSlam = now + DUNGEON_BOSS_SLAM.every;
+      f.nextSlam = now + DUNGEON_BOSS_SLAM.every * 0.6;
+      f.nextCharge = now + 1.5;
     }
-    if (now >= f.nextSlam) {
-      f.slam = { x: m.x, y: m.y, at: now + DUNGEON_BOSS_SLAM.delay };
-      game.sendNear(
-        m.x,
-        m.y,
-        { t: 'fx', kind: 'telegraph', x: round2(m.x), y: round2(m.y), r: DUNGEON_BOSS_SLAM.radius, dur: DUNGEON_BOSS_SLAM.delay },
-        f.zone,
-      );
+    const reach = PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + DUNGEON_BOSS.reach;
+    if (now >= f.nextSlam && t.d <= reach + 1) {
+      f.slam = { x: m.x, y: m.y, at: now + DUNGEON_BOSS_SLAM.delay / rate };
+      this.telegraph(f, m.x, m.y, DUNGEON_BOSS_SLAM.radius, DUNGEON_BOSS_SLAM.delay / rate);
+      this.say(f, m, '⚠ Đập đất!');
       return;
     }
-    this.engage(f, m, t.p, t.d, dt);
+    const cs = DUNGEON_BOSS.charge;
+    if (now >= f.nextCharge && t.d >= cs.minDist) {
+      const steps = this.steps(f, m.x, m.y, t.p.x, t.p.y);
+      if (steps >= 0 && steps <= cs.maxDist) {
+        const delay = cs.delay / rate;
+        f.charge = { x: t.p.x, y: t.p.y, at: now + delay, until: now + delay + cs.dashMax };
+        this.telegraph(f, t.p.x, t.p.y, cs.radius, delay + 0.3);
+        this.say(f, m, '⚡ Lao tới!');
+        return;
+      }
+    }
+    this.engage(f, m, t.p, t.d, dt, DUNGEON_BOSS.reach, rate);
+  }
+
+  private telegraph(f: Floor, x: number, y: number, r: number, dur: number): void {
+    this.game.sendNear(x, y, { t: 'fx', kind: 'telegraph', x: round2(x), y: round2(y), r, dur: round2(dur) }, f.zone);
+  }
+
+  private say(f: Floor, m: Monster, text: string): void {
+    this.game.sendNear(m.x, m.y, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y - 1), text }, f.zone);
   }
 
   /** Melee in reach, otherwise chase (walls are walked around along the distance field). */
-  private engage(f: Floor, m: Monster, target: Player, dist: number, dt: number): void {
+  private engage(f: Floor, m: Monster, target: Player, dist: number, dt: number, extraReach = 0, rate = 1): void {
     const def = MONSTERS[m.kind];
     m.a = Math.atan2(target.y - m.y, target.x - m.x);
-    if (dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4) {
+    if (dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + extraReach) {
       const now = this.game.world.simTime;
       if (now >= m.nextAttack) {
-        m.nextAttack = now + def.attackCooldown;
-        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true });
+        m.nextAttack = now + def.attackCooldown / rate;
+        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true, by: m.kind });
       }
       return;
     }
-    this.walkTo(f, m, target.x, target.y, def.speed * dt);
+    this.walkTo(f, m, target.x, target.y, this.speedOf(f, m) * dt);
   }
 
   /** BFS steps toward tile (tx, ty) over floor tiles (8-way, no corner cutting); -1 = unreachable. */
@@ -738,7 +822,7 @@ export class DungeonSystem {
     const hx = m.homeX ?? m.x;
     const hy = m.homeY ?? m.y;
     if (Math.hypot(m.x - hx, m.y - hy) > WANDER_HOME + 1) {
-      this.walkTo(f, m, hx, hy, MONSTERS[m.kind].speed * 0.5 * dt);
+      this.walkTo(f, m, hx, hy, this.speedOf(f, m) * 0.5 * dt);
       return;
     }
     if (now >= m.wanderUntil) {
@@ -747,7 +831,7 @@ export class DungeonSystem {
       m.wanderUntil = now + 2 + Math.random() * 3;
     }
     if (!m.wandering) return;
-    const step = MONSTERS[m.kind].speed * 0.3 * dt;
+    const step = this.speedOf(f, m) * 0.3 * dt;
     const res = moveCircle(f.map, m.x, m.y, Math.cos(m.wanderDir) * step, Math.sin(m.wanderDir) * step, wallRadius(m), true);
     if (Math.hypot(res.x - m.x, res.y - m.y) < step * 0.5 || Math.hypot(res.x - hx, res.y - hy) > WANDER_HOME) m.wanderUntil = now;
     m.x = res.x;
@@ -839,6 +923,7 @@ export class DungeonSystem {
     f.bossId = null;
     f.cleared = true;
     f.slam = null;
+    f.charge = null;
     const names: string[] = [];
     for (const [key] of ranked) {
       const p = game.players.get(key);

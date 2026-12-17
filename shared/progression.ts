@@ -186,20 +186,32 @@ export function repairWoodFor(missing: number, eff: TalentEffects): number {
  */
 export function monsterScale(day: number, night: boolean): { hp: number; damage: number } {
   const d = Math.max(0, day - 1);
-  return night ? { hp: 1 + 0.15 * d, damage: 1.4 + 0.2 * d } : { hp: 1 + 0.08 * d, damage: 1 + 0.1 * d };
+  // Night: hp +25% and damage +0.25 per day (user 2026-12-17 "mỗi đêm quái xác sống cần mạnh lên"; was +15%, +0.2).
+  return night ? { hp: 1 + 0.25 * d, damage: 1.4 + 0.25 * d } : { hp: 1 + 0.08 * d, damage: 1 + 0.1 * d };
 }
 
 /**
  * Raiders sent against each defended house on a normal night, one per wave (see the server's raid waves):
- * night 1 one zombie, later nights two. Each gives up after RAID_HITS_BEFORE_LEAVE fence hits.
+ * as many zombies as the day number (night 1: 1, night 2: 2, night 3: 3…, at most MAX_NIGHT_RAIDERS; user request
+ * 2026-12-17, before: 1 then 2). Each gives up after RAID_HITS_BEFORE_LEAVE fence hits.
  */
+export const MAX_NIGHT_RAIDERS = 10;
 export function nightRaiders(day: number): MonsterKind[] {
-  return day <= 1 ? ['zombie'] : ['zombie', 'zombie'];
+  const n = Math.min(MAX_NIGHT_RAIDERS, Math.max(1, Math.floor(day)));
+  return Array<MonsterKind>(n).fill('zombie');
 }
 
-/** One Blood Moon wave against each defended house (three waves a night): 2 zombies, plus a brute from day 6. */
+/** Normal night: when wave i of n starts, as a fraction of the night (spread over 5%..55%: n = 2 gives 5%, 30%). */
+export function nightWaveTime(i: number, n: number): number {
+  return 0.05 + (0.5 * i) / Math.max(1, n);
+}
+
+/**
+ * One Blood Moon wave against each defended house (three waves a night): max(2, ⌈day / 3⌉) zombies (so the three
+ * waves bring at least as many as a normal night), plus a brute from day 6.
+ */
 export function bloodMoonWave(day: number): { zombie: number; brute: number } {
-  return { zombie: 2, brute: day >= 6 ? 1 : 0 };
+  return { zombie: Math.max(2, Math.ceil(day / 3)), brute: day >= 6 ? 1 : 0 };
 }
 
 /** Armor a house loses from one fence hit: the day number (day 1 = 1, day 2 = 2, …) × MonsterDef.buildingMult. */

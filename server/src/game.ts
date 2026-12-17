@@ -9,6 +9,7 @@ import {
   BIOMES,
   CloseCode,
   INNATE_BONUS,
+  MAX_LEVEL,
   RESET_WORLD_CONFIRM,
   SNAPSHOT_HZ,
   STARTER_TOOLS,
@@ -20,6 +21,8 @@ import {
   inFog,
   innateLabel,
   isNight,
+  talentPointsForLevel,
+  talentPointsSpent,
   type BannerKind,
   type ChatChannel,
   type ItemId,
@@ -57,7 +60,9 @@ import {
   handleUse,
   processRegrowth,
   publicState,
+  refreshEffects,
   selfState,
+  setTalents,
   updateVitals,
   worldSpawnPoint,
   zoneOf,
@@ -487,6 +492,9 @@ export class Game {
     p.danger = false;
     p.hunterAcc = 0;
     p.huntersSent = 0;
+    p.stalkOut = false;
+    p.stalkAcc = 0;
+    p.stalkSent = 0;
     // Free axe and pickaxe, once per character (trees and rocks need tools): before the welcome, so it shows them.
     const kit = giveStarterTools(p, this.storedTools(p.key));
     s.player = p;
@@ -808,6 +816,31 @@ export class Game {
         log(`Day set to ${m.day} by ${s.name}`);
         this.toast(s, `Đã đặt ngày ${m.day}`);
         if (this.open) this.sendSnapshots();
+        return;
+      }
+      case 'setLevel': {
+        const name = typeof m.name === 'string' ? m.name.trim() : '';
+        const target = this.sessions.get(name.toLowerCase());
+        if (!target) {
+          this.toast(s, `Không tìm thấy người chơi đang online: ${name}`, 'error');
+          return;
+        }
+        if (!isInt(m.level) || m.level < 1 || m.level > MAX_LEVEL) {
+          this.toast(s, `Cấp phải từ 1 đến ${MAX_LEVEL}`, 'error');
+          return;
+        }
+        const p = target.player ?? this.getOrCreatePlayer(target);
+        p.level = m.level;
+        p.xp = 0;
+        if (talentPointsSpent(p.talents) > talentPointsForLevel(p.level)) setTalents(p, {});
+        refreshEffects(p);
+        if (!p.dead) {
+          p.hp = p.eff.maxHp;
+          p.hunger = p.eff.maxHunger;
+          p.stamina = p.eff.maxStamina;
+        }
+        log(`Admin ${s.name} set ${target.name} to level ${m.level}`);
+        this.toast(s, `Đã đặt ${target.name} lên cấp ${m.level}`);
         return;
       }
       case 'dungeonGate': {

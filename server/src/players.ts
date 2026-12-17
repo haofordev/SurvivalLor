@@ -130,6 +130,15 @@ export interface Player {
   hunterAcc: number;
   huntersSent: number;
   safeSince: number;
+  /**
+   * Night stalkers (runtime, NIGHT_STALK_* in constants.ts): outside every fence at night, last warning
+   * (simTime), spawn timer, stalkers sent this trip, and when the player last got back inside a fence.
+   */
+  stalkOut: boolean;
+  stalkWarnAt: number;
+  stalkAcc: number;
+  stalkSent: number;
+  stalkSafeSince: number;
   /** performance.now() of the last accepted `pos`. */
   lastPosAt: number;
   /** performance.now() of the last accepted hit (cooldown). */
@@ -246,6 +255,11 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     hunterAcc: 0,
     huntersSent: 0,
     safeSince: -1e9,
+    stalkOut: false,
+    stalkWarnAt: -1e9,
+    stalkAcc: 0,
+    stalkSent: 0,
+    stalkSafeSince: -1e9,
     lastPosAt: 0,
     lastHitAt: -1e9,
     lastHitSim: -1e9,

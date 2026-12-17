@@ -10,12 +10,18 @@ import {
   FOG_DAMAGE_TAKEN_MULT,
   HUNTERS_PER_TRIP_BASE,
   HUNTER_REFILL_SEC,
+  NIGHT_STALK_EVERY,
+  NIGHT_STALK_MAX,
+  NIGHT_STALK_MIN,
+  NIGHT_STALK_REFILL_SEC,
   XP_REWARDS,
   gameHour,
   houseHitDamage,
   inDangerZone,
+  insideAnyFence,
   isNight,
   nightRaiders,
+  nightStalkers,
 } from '../../shared/index';
 import type { Game } from './game';
 import { houseLike } from './houses';
@@ -34,6 +40,8 @@ const HUNTER_EVERY = 4;
 const HUNTER_COUNT_RANGE = 16;
 const HUNTER_MIN_DIST = 10;
 const HUNTER_MAX_DIST = 14;
+/** Seconds between two "🧟 Xác sống đánh hơi thấy bạn" banners for one player. */
+const STALK_WARN_SEC = 30;
 
 export class DayBeats {
   /** Day whose dusk banner was sent. */
@@ -49,6 +57,7 @@ export class DayBeats {
   update(dt: number): void {
     this.updateDusk();
     this.updateEarlyDays(dt);
+    this.updateNightStalkers(dt);
   }
 
   private updateDusk(): void {
@@ -64,7 +73,7 @@ export class DayBeats {
     game.bannerAll(
       'info',
       `🌙 Đêm thứ ${w.day}`,
-      `${n} con quái sẽ đến phá nhà · mỗi đòn vào rào −${hit} giáp · ${fogWarning()}: ở trong rào bắn cung 🏹, sửa nhà (R)`,
+      `${n} con quái sẽ đến phá nhà · mỗi đòn vào rào −${hit} giáp · ${fogWarning()}, xác sống săn người ra khỏi rào và đuổi tới tận nhà: ở trong rào bắn cung 🏹, sửa nhà (R)`,
     );
   }
 
@@ -127,6 +136,47 @@ export class DayBeats {
         huntKey: p.key,
         noBurn: night,
       });
+    }
+  }
+
+  /**
+   * Night stalkers (NIGHT_STALK_* in constants.ts): at night a player outside every fence is hunted by zombies
+   * that follow them home and raid the fence (MonsterSystem.updateOne). Days 1–2 beyond the safe zone the early
+   * hunters (updateEarlyDays) do this job, so no stalkers are added there.
+   */
+  private updateNightStalkers(dt: number): void {
+    const game = this.game;
+    const w = game.world;
+    const now = w.simTime;
+    const night = isNight(w.t, game.dayFraction);
+    const houses = w.byType('core');
+    for (const s of game.sessions.values()) {
+      const p = s.player;
+      if (!s.inWorld || !p) continue;
+      const outside = night && !p.dead && !p.dungeon && !p.danger && !insideAnyFence(houses, p.x, p.y);
+      if (!outside) {
+        if (p.stalkOut) p.stalkSafeSince = now;
+        p.stalkOut = false;
+        p.stalkAcc = 0;
+        if (p.stalkSent && (!night || now - p.stalkSafeSince >= NIGHT_STALK_REFILL_SEC)) p.stalkSent = 0;
+        continue;
+      }
+      if (!p.stalkOut) {
+        p.stalkOut = true;
+        if (now - p.stalkWarnAt >= STALK_WARN_SEC) {
+          p.stalkWarnAt = now;
+          game.banner(s, 'blood', '🧟 Xác sống đánh hơi thấy bạn', 'Ban đêm ra khỏi rào sẽ bị săn. Về nhà chúng vẫn đuổi tới và đánh hàng rào!');
+        }
+      }
+      game.mobs.recruitStalkers(p);
+      p.stalkAcc += dt;
+      if (p.stalkAcc < NIGHT_STALK_EVERY) continue;
+      p.stalkAcc = 0;
+      if (p.stalkSent >= nightStalkers(w.day)) continue;
+      let near = 0;
+      for (const m of game.monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNTER_COUNT_RANGE) near++;
+      if (near >= 3 + w.day) continue;
+      p.stalkSent += game.mobs.spawnAround('zombie', p.x, p.y, 1, NIGHT_STALK_MIN, NIGHT_STALK_MAX, { huntKey: p.key, stalker: true });
     }
   }
 }

@@ -16,7 +16,7 @@ Toàn bộ luật chơi, để người và Claude hiểu game mà không cần 
    - kèm một **thiên phú bẩm sinh** ngẫu nhiên +5;
    - kèm **Rìu đá và Cuốc đá miễn phí** (từ 2026-12-17, mục 5).
 2. Ban ngày: thu gỗ, đá, sợi; chế tạo công cụ; **nâng cấp, gia cố, sửa nhà**; mua bán với người khác; tìm **rương báu ẩn**.
-3. Ban đêm (ngắn, 3 phút): **1–2 con quái** kéo đến phá nhà. Hàng rào chặn quái nhưng mất giáp sau mỗi đòn; mỗi con đánh tối đa **10 đòn** rồi bỏ đi. **Không đánh xuyên hàng rào được**. Ngoài hàng rào có **màn sương** (mục 7) làm người chơi rất yếu, nên ban đêm ở trong rào: bắn **cung** qua rào và sửa nhà bằng gỗ.
+3. Ban đêm (ngắn, 3 phút): **số quái đến phá nhà bằng số ngày** (đêm 1: 1 con, đêm 2: 2, đêm 3: 3…). Ra khỏi rào ban đêm thì bị **xác sống săn** và chúng đuổi tới tận nhà (mục 8). Hàng rào chặn quái nhưng mất giáp sau mỗi đòn; mỗi con đánh tối đa **10 đòn** rồi bỏ đi. **Không đánh xuyên hàng rào được**. Ngoài hàng rào có **màn sương** (mục 7) làm người chơi rất yếu, nên ban đêm ở trong rào: bắn **cung** qua rào và sửa nhà bằng gỗ.
 4. Mỗi ngày quái mạnh hơn. Mỗi ngày thứ 3 là **Đêm trăng máu**.
 5. Một **chuỗi nhiệm vụ** (kịch bản) dẫn đường từ ngày 1 tới khi hạ boss.
 
@@ -43,7 +43,7 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 - Ngày đếm từ 1. Ngày mới bắt đầu lúc bình minh.
 - **Đêm trăng máu**: đêm của mọi ngày chia hết cho 3 (ngày 3, 6, 9…), chỉnh bằng `bloodMoonEvery`.
 - (v3) Thông báo lớn:
-  - lúc 18:30: "🌙 Đêm thứ N", kèm số quái sẽ đến phá nhà, số giáp mất mỗi đòn và cảnh báo màn sương ngoài rào;
+  - lúc 18:30: "🌙 Đêm thứ N", kèm số quái sẽ đến phá nhà, số giáp mất mỗi đòn, cảnh báo màn sương và xác sống săn ngoài rào;
   - bình minh: "☀️ NGÀY N", kèm XP cho người còn sống;
   - HUD đếm ngược "Trời tối sau m:ss" / "Trời sáng sau m:ss".
 
@@ -166,7 +166,7 @@ Số liệu ở `shared/shop.ts`.
 | Hộ vệ cổ đại (boss) | 5000 (trước 2026-12-17: 1500) | 2,2 (trước 1,7) | 35 / 1,2 giây (trước 22 / 1,3) | hang boss | 400 | có kỹ năng, xem mục 14 |
 
 - (v3) **Quái mạnh dần**: chỉ số được nhân lên lúc quái xuất hiện, `d = ngày − 1` (công thức `monsterScale`).
-  - Quái sinh ban **đêm**: máu × (1 + 0,15·d), sát thương × (1,4 + 0,2·d). Ví dụ đêm 1 xác sống đánh 14, đêm 5 đánh 22.
+  - Quái sinh ban **đêm**: máu × (1 + 0,25·d), sát thương × (1,4 + 0,25·d) (từ 2026-12-17; trước: 0,15 và 0,2). Ví dụ xác sống đêm 1: 45 máu, đánh 14; đêm 5: 90 máu, đánh 24; đêm 10: 146 máu, đánh 36.
   - Quái sinh ban **ngày**: máu × (1 + 0,08·d), sát thương × (1 + 0,1·d).
   - Hộ vệ cổ đại không bị nhân. Chúa ổ bị nhân như quái thường.
 - **Sinh quái:**
@@ -175,6 +175,13 @@ Số liệu ở `shared/shop.ts`.
   - (v3) **Quanh nhà ban đêm yên tĩnh:** người đứng trong bán kính hàng rào + 25 ô của bất kỳ nhà nào thì không có quái vãng lai sinh quanh mình, và quái vãng lai (xác sống, sói) không sinh ở chỗ đó. Ở nhà, quái ban đêm chỉ có các con được gửi tới phá nhà (mục 9). Ra vùng hoang dã ban đêm vẫn nguy hiểm như trước.
   - Sói sinh trong rừng, tổng số sói không quá số người chơi.
   - (v3) Không có quái nào sinh trong hàng rào + 3 ô của bất kỳ nhà nào.
+- **Xác sống săn đêm** (từ 2026-12-17, hằng số `NIGHT_STALK_*`, hàm `nightStalkers` trong `shared/constants.ts`; server `updateNightStalkers` trong `server/src/beats.ts`): ban đêm, người chơi đứng **ngoài mọi hàng rào** thì:
+  - hiện thông báo "🧟 Xác sống đánh hơi thấy bạn" (tối đa 30 giây một lần);
+  - mọi quái vãng lai trong vòng 20 ô (trừ quái ổ, boss, quái phá nhà) lao theo;
+  - cứ 4 giây một xác sống xuất hiện cách 10–14 ô và đuổi theo, tối đa **2 + ⌊ngày/3⌋ con mỗi lần ra** (tối đa 5), và không sinh khi quanh 16 ô đã có 3 + ngày con. Về trong rào đủ 20 giây thì lượt sau tính lại từ đầu;
+  - **chạy vào rào không thoát**: quái đang săn đi theo tới nhà mình vừa vào (hoặc nhà mình) và **đánh hàng rào như quái phá nhà**, tối đa 10 đòn rồi bỏ đi;
+  - bình minh thì chúng thôi đuổi và cháy nắng.
+  - Ngày 1–2, ngoài vòng đỏ đã có quái săn ngày 1–2 (mục 11) nên không sinh thêm xác sống săn đêm; nhưng ban đêm quái săn ngày 1–2 cũng đuổi về tới nhà và đánh rào thay vì bỏ đi.
 - Xác sống bị nắng đốt 10 máu/giây, trừ quái của ổ quái và quái do boss triệu hồi.
 - Quái cách mọi người chơi hơn 50 ô thì biến mất (trừ quái đánh trăng máu).
 - (v3) Quái nào đánh hàng rào đủ **10 đòn** thì bỏ cuộc: quay lưng đi khỏi nhà, không đánh ai nữa, và biến mất sau 20 giây hoặc khi đã cách hàng rào 20 ô. Vẫn đánh được nó lúc nó bỏ đi.
@@ -200,14 +207,13 @@ Mỗi người có đúng một nhà, do server đặt. Không tự xây đượ
   - Người chơi luôn đi qua được.
   - Khi nhà còn giáp, quái **không qua được** theo cả hai chiều và sẽ đánh hàng rào.
 - **Quái phá nhà mỗi đêm** (v3): mỗi **nhà có người canh** bị gửi tới:
-  - đêm 1: 1 xác sống (lúc 5% của đêm);
-  - từ đêm 2: 2 xác sống, mỗi con một đợt (lúc 5% và 30% của đêm);
+  - đêm N: **N xác sống** (tối đa 10, `nightRaiders`, `MAX_NIGHT_RAIDERS`), mỗi con một đợt, rải đều từ 5% tới 55% của đêm (`nightWaveTime`; đêm 2: lúc 5% và 30%). Trước 2026-12-17: đêm 1 một con, từ đêm 2 hai con;
   - Đêm trăng máu: xem mục 13.
   - Quái sinh cách hàng rào 16–22 ô rồi đi thẳng tới nhà. Người chơi cách nó dưới 6 ô thì nó đuổi đánh người.
   - (từ 2026-12-17) **Chỉ hướng quái:** mỗi con quái đang nhắm vào nhà mình có mũi tên đỏ "⚔ N m" ở mép màn hình chỉ về phía nó khi nó ngoài màn hình, và dấu ⚔▼ đỏ nhấp nháy trên đầu khi thấy nó. Quái vãng lai húc vào rào nhà mình cũng được đánh dấu trong 6 giây sau mỗi đòn (`RAID_MARK_SEC`). Quái bỏ đi thì hết dấu. Server gửi trường `raid` trong `MonsterState`.
 - **Mất giáp:**
   - Mỗi đòn trừ **số ngày hiện tại** × hệ số của quái: xác sống và sói ×1, khổng lồ ×2. Ngày 1 mất 1, ngày 2 mất 2…
-  - Mỗi con quái đánh hàng rào tối đa 1 đòn mỗi 3 giây, và **tối đa 10 đòn** rồi bỏ đi (mục 8). Ví dụ đêm 2 không ai ra đánh: 2 con × 10 đòn × 2 giáp = mất tối đa 40 giáp.
+  - Mỗi con quái đánh hàng rào tối đa 1 đòn mỗi 3 giây, và **tối đa 10 đòn** rồi bỏ đi (mục 8). Ví dụ đêm 2 không ai ra đánh: 2 con × 10 đòn × 2 giáp = mất tối đa 40 giáp; đêm 5: 5 con × 10 × 5 = 250 giáp. Quái săn đêm đuổi người về nhà (mục 8) cũng đánh rào như vậy.
   - Người đứng trong rào không đánh được quái bên ngoài (mục 7): phải ra ngoài, bắn cung, hoặc nhờ tháp tự bắn.
 - **Chỉ nhà có người canh mới mất giáp:** có chủ nhà hoặc thành viên cùng thị trấn đang ở trong game. Người vắng mặt thì hàng rào vẫn chặn quái nhưng không mất giáp.
 - **Giáp về 0:** hàng rào vỡ, quái vào trong được, chủ nhà nhận thông báo "🚨 Hàng rào đã bị phá!". Sửa lại là hàng rào chặn quái tiếp.
@@ -249,7 +255,7 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
   - Hiện thông báo "⚠ VÙNG Ổ QUÁI" (tối đa 20 giây một lần).
   - **Mọi quái trong vòng 20 ô** (quái vãng lai, quái săn, quái canh ổ; trừ Chúa ổ, Hộ vệ cổ đại và quái phá nhà) lao theo mình.
   - Quái săn: cứ 4 giây một con xuất hiện cách 10–14 ô (sói ban ngày, xác sống không sợ nắng ban đêm), nhưng **mỗi lần ra ngoài tối đa 2 + ngày con** (ngày 1: 3, ngày 2: 4), và không sinh khi đã có 3 + ngày con quanh bán kính 16 ô. Về vùng an toàn đủ 20 giây thì lượt sau lại được tính từ đầu. Trước đây quái săn sinh vô tận.
-  - **Chạy vào vòng đỏ là thoát**: quái đang đuổi dừng ở mép rồi bỏ đi (quái săn và quái vãng lai đi xa rồi biến mất, quái canh về ổ).
+  - **Chạy vào vòng đỏ là thoát** (ban ngày): quái đang đuổi dừng ở mép rồi bỏ đi (quái săn và quái vãng lai đi xa rồi biến mất, quái canh về ổ). **Ban đêm** (từ 2026-12-17) quái săn không bỏ đi mà chuyển sang đánh hàng rào nhà, như xác sống săn đêm (mục 8).
 - Sang ngày 3 có thông báo "🌲 Rừng đã mở": hết bị săn khi đi xa, và vùng an toàn không còn. Quái săn còn sót từ đêm 2 thôi đuổi và bị nắng đốt như quái thường (sửa ngày 2026-12-17; trước đó chúng đuổi tiếp suốt ngày 3 và không cháy nắng).
 - **Ổ quái** (vùng đất bán kính 5, hiện trên bản đồ):
   - Lúc tạo thế giới có đúng 6 ổ. Khi một nhà được đặt, server thêm ổ để nhà đó có ít nhất 2 ổ trong vòng 38 ô (ưu tiên cách 28–36 ô, không được thì 24–38 ô). Đủ 20 nhà thì có khoảng 18–22 ổ.
@@ -288,7 +294,7 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
 
 - Ngày trăng máu: lúc 18:30 có thông báo "🩸 ĐÊM TRĂNG MÁU".
 - Đêm đó quái đánh theo **3 đợt**, vào lúc đầu đêm, 30% và 60% của đêm (thay cho quái phá nhà của đêm thường). Mỗi đợt nhắm vào mỗi **nhà có người canh**:
-  - (v3) 2 xác sống, thêm 1 khổng lồ từ ngày 6, sinh cách hàng rào 16–22 ô. Mỗi con cũng chỉ đánh rào tối đa 10 đòn rồi bỏ đi;
+  - (từ 2026-12-17) max(2, ⌈ngày / 3⌉) xác sống (ngày 9: 3, ngày 12: 4), thêm 1 khổng lồ từ ngày 6, sinh cách hàng rào 16–22 ô. Mỗi con cũng chỉ đánh rào tối đa 10 đòn rồi bỏ đi;
   - bản v3 đầu tiên: 2 + cấp nhà xác sống và ⌊cấp/3⌋ khổng lồ;
   - v2 cũ: 3 + 2·cấp xác sống và ⌊cấp/2⌋ + 1 khổng lồ.
 - Giới hạn quái quanh mỗi người gấp đôi.
@@ -313,7 +319,7 @@ Người dùng thấy boss quá ít máu, đánh không đau, và bị thả di�
 - Boss bị kéo quá xa (Hộ vệ: 15 ô khỏi hang, Chúa ổ: 14 ô khỏi ổ) thì quay về và **hồi 10% máu mỗi giây** trên đường về (`BOSS_RETURN_HEAL_PER_SEC`). Trước đây đánh lúc nó quay về là đánh không mất gì.
 - Boss hồi đầy máu (không còn ai gần) thì gọi quân và cuồng nộ có lại từ đầu.
 - Cùng lúc người chơi chậm hơn (3,5 ô/giây, chậm một nhịp sau mỗi đòn, mục 4).
-- Chúa hầm ngục (mục 23) không dùng bảng này: nó có đòn đập đất riêng.
+- Chúa hầm ngục (mục 23) không dùng bảng này: nó có bộ kỹ năng riêng (đập đất, lao tới, gọi quân, cuồng nộ; số liệu `DUNGEON_BOSS` trong `shared/dungeon.ts`).
 
 ### Hộ vệ cổ đại
 
@@ -462,6 +468,7 @@ Hằng số ở `shared/trade.ts`.
 - Tặng vật phẩm (tối đa 9999).
 - (từ 2026-12-17) "⛓ Mở cổng hầm ngục tại chỗ" để thử hầm ngục (mục 23).
 - (v3) Đặt số ngày (để thử nghiệm).
+- (từ 2026-12-17) Lệnh `setLevel` đặt cấp một người đang online (1–30, XP về 0, máu đói thể lực đầy). Chỉ để test tự động (smoke), chưa có nút trong bảng ⚙ Admin.
 - Tạo tài khoản, đổi biệt danh, đặt lại mật khẩu.
 - **Reset thế giới** (từ 2026-12-17): chơi lại từ ngày 1 mà không cần tắt server.
   - Có ở hai chỗ: cuối bảng ⚙ Admin trong game, và ở phòng chờ (lúc thế giới đóng) nút "🔄 Reset thế giới" ngay cạnh "🌍 Mở thế giới", bấm vào thì hiện khung xác nhận.
@@ -538,23 +545,30 @@ Luật đầy đủ ở đầu file `shared/dungeon.ts`. Server: `server/src/dun
   - **Chúa hầm ngục** đứng ở phòng xa lối ra nhất, cạnh cầu thang xuống.
 - Quái đã chết không sống lại trong hầm đó.
 
+Buff ngày 2026-12-17 (người dùng: "buff x3 sức mạnh quái hầm ngục, quái chạy chậm quá, đánh người chơi không mất máu, boss yếu"; hằng số `DUNGEON_POWER`, `DUNGEON_SPEED_*`, `DUNGEON_BOSS` trong `shared/dungeon.ts`): mọi quái trong hầm **×3 máu và ×3 sát thương**, chạy **nhanh ×1,4** (tối đa 4,5 ô/giây; người chơi 3,5). Bảng dưới là số ở tầng 1, ngày 1, ổ bậc 0, đã tính buff.
+
 | Quái | Máu | Tốc độ | Sát thương / hồi đòn | Có ở | XP |
 |---|---|---|---|---|---|
-| 💀 Bộ xương | 40 | 2,4 | 8 / 1,0 giây | mọi tầng | 14 |
-| 🦇 Dơi hang | 18 | 3,8 | 4 / 0,7 giây | mọi tầng | 8 |
-| Xác sống (không sợ nắng) | 45 | 2,0 | 10 / 1,0 giây | từ tầng 3 | 15 |
-| Xác sống khổng lồ | 180 | 1,6 | 22 / 1,5 giây | từ tầng 6 | 60 |
-| 👑 Chúa hầm ngục | 320 | 1,9 | 14 / 1,3 giây | mỗi tầng một con | xem phần thưởng |
+| 💀 Bộ xương | 120 | 3,36 | 24 / 1,0 giây | mọi tầng | 14 |
+| 🦇 Dơi hang | 54 | 4,5 | 12 / 0,7 giây | mọi tầng | 8 |
+| Xác sống (không sợ nắng) | 135 | 2,8 | 30 / 1,0 giây | từ tầng 3 | 15 |
+| Xác sống khổng lồ | 540 | 2,24 | 66 / 1,5 giây | từ tầng 6 | 60 |
+| 👑 Chúa hầm ngục | 1440 | 3,2 | 42 / 1,3 giây | mỗi tầng một con | xem phần thưởng |
+
+Trước buff: Bộ xương 40 máu, 2,4 ô/giây, đánh 8; Dơi 18, 3,8, 4; Xác sống 45, 2,0, 10; Khổng lồ 180, 1,6, 22; Chúa hầm ngục 320, 1,9, 14.
 
 - Quái mạnh dần theo tầng (`dungeonScale`):
   - máu × (1 + 0,25·(tầng − 1)) × (1 + 0,08·(ngày − 1));
   - sát thương × (1 + 0,12·(tầng − 1)) × (1 + 0,1·(ngày − 1));
-  - cả hai nhân thêm sức mạnh ổ.
+  - cả hai nhân thêm sức mạnh ổ, rồi ×3 (`DUNGEON_POWER`).
 - Quái thường nhận ra người chơi trong vòng min(tầm nhìn của loại quái, 10) ô đường thẳng, kể cả qua tường, rồi **đi vòng theo hành lang** để tới.
   - Nó bỏ cuộc khi người chơi chạy xa: quãng đường phải đi dài hơn max(quãng đường lúc bắt đầu đuổi, 2 × tầm nhìn) + 4 bước.
   - Không có ai gần thì nó đi lòng vòng quanh chỗ của nó.
-- **Chúa hầm ngục:**
-  - Cứ 7 giây dậm đất một lần: hiện vòng cảnh báo bán kính 2,2 ô, 1,1 giây sau gây ×1,5 sát thương cho ai trong vòng.
+- **Chúa hầm ngục** (từ buff 2026-12-17: thêm ×1,5 máu trên ×3 chung, đi 3,2 ô/giây, với xa thêm 0,5 ô, có kỹ năng như boss ngoài thế giới; mọi kỹ năng báo trước bằng vòng đỏ và chữ trên đầu):
+  - ⚠ Đập đất: khi người chơi ở sát, cứ 5 giây một lần (trước: 7), vòng cảnh báo bán kính 2,6 ô (trước: 2,2), 1 giây sau gây ×1,6 sát thương (trước: ×1,5) cho ai trong vòng.
+  - ⚡ Lao tới: người chơi đứng cách 3 ô trở lên (đi bộ tối đa 10 bước) thì cứ 6 giây nó đánh dấu chỗ người đó đứng, gồng 0,7 giây rồi lao tới đó 10 ô/giây theo hành lang; ai trong vòng 1,5 ô chỗ nó dừng trúng ×1,3 sát thương. Chống đánh rồi chạy.
+  - 📯 Gọi quân: lần đầu tụt dưới 60% và dưới 30% máu, mỗi lần gọi 3 Bộ xương quanh nó (mạnh như quái của tầng). Hồi đầy máu thì gọi quân có lại từ đầu.
+  - 😡 Cuồng nộ: dưới 30% máu đi nhanh ×1,3, đánh và dùng kỹ năng nhanh ×1,4.
   - Chỉ đuổi người đứng cách chỗ của nó không quá **20 bước đi** (`BOSS_LEASH_STEPS`), tức ra tới hành lang gần phòng chứ không đi khắp tầng. Bị kéo xa hơn thì nó về chỗ.
   - Không còn ai trong vòng 20 ô thì nó hồi đầy máu và quên ai đã đánh nó.
   - Tầng 10 là trùm cuối: ×2,5 máu, ×1,3 sát thương.

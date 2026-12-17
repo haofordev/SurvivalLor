@@ -47,7 +47,37 @@ export const DUNGEON_FINAL_BOSS = { hp: 2.5, damage: 1.3 } as const;
  * Floor boss slam (like the world boss): every `every` s while fighting, a telegraph of `radius` tiles for `delay` s,
  * then `mult` × its hit damage to players inside.
  */
-export const DUNGEON_BOSS_SLAM = { every: 7, radius: 2.2, delay: 1.1, mult: 1.5 } as const;
+export const DUNGEON_BOSS_SLAM = { every: 5, radius: 2.6, delay: 1.0, mult: 1.6 } as const;
+/**
+ * Buff 2026-12-17 (user: "buff x3 sức mạnh quái hầm ngục, quái chạy chậm quá, boss thì yếu"): every dungeon monster
+ * has × DUNGEON_POWER HP and damage on top of dungeonScale, moves × DUNGEON_SPEED_MULT (at most DUNGEON_SPEED_MAX
+ * tiles/s; players walk 3.5).
+ */
+export const DUNGEON_POWER = 3;
+export const DUNGEON_SPEED_MULT = 1.4;
+export const DUNGEON_SPEED_MAX = 4.5;
+/**
+ * Chúa hầm ngục on top of DUNGEON_POWER (2026-12-17): × hpMult HP, walks `speed` tiles/s, reaches `reach` tiles
+ * farther, and has skills like the open-world bosses (all telegraphed by a red circle):
+ * - charge (lao tới): a target between minDist and maxDist steps gets a warning circle at its spot for `delay` s, then
+ *   the boss rushes there at `dashSpeed` (along the corridors, at most `dashMax` s); players within `radius` of where
+ *   it stops take `mult` × its hit;
+ * - summon (gọi quân): the first time its HP drops below each fraction in `at`, `count` skeletons appear around it;
+ * - enrage (cuồng nộ): below `below` of its max HP it moves `speed` × faster and attacks and casts `rate` × as often.
+ */
+export const DUNGEON_BOSS = {
+  hpMult: 1.5,
+  speed: 3.2,
+  reach: 0.5,
+  charge: { every: 6, minDist: 3, maxDist: 10, delay: 0.7, dashSpeed: 10, dashMax: 1.5, radius: 1.5, mult: 1.3 },
+  summon: { at: [0.6, 0.3], count: 3 },
+  enrage: { below: 0.3, speed: 1.3, rate: 1.4 },
+} as const;
+
+/** Walking speed of a dungeon monster whose kind walks `base` tiles/s in the open world. */
+export function dungeonSpeed(base: number): number {
+  return Math.min(DUNGEON_SPEED_MAX, base * DUNGEON_SPEED_MULT);
+}
 /** Client: light radius (tiles) around each player and the portals in the dark dungeon. */
 export const DUNGEON_LIGHT = 5;
 
@@ -59,13 +89,15 @@ export function floorMonsterCount(floor: number): number {
 /**
  * HP and damage multipliers of every monster on `floor` of a dungeon opened on `day` from a nest of tier `rank`,
  * fixed when the floor is generated: (1 + 0.25·(floor − 1)) HP and (1 + 0.12·(floor − 1)) damage, times the day
- * growth of daytime monsters (1 + 0.08·(day − 1) HP, 1 + 0.1·(day − 1) damage), times nestPower(rank).
+ * growth of daytime monsters (1 + 0.08·(day − 1) HP, 1 + 0.1·(day − 1) damage), times nestPower(rank), times
+ * DUNGEON_POWER (3, since 2026-12-17).
  */
 export function dungeonScale(floor: number, day: number, rank: number): { hp: number; damage: number } {
   const f = Math.max(0, Math.floor(floor) - 1);
   const d = Math.max(0, Math.floor(day) - 1);
   const p = nestPower(rank);
-  return { hp: (1 + 0.25 * f) * (1 + 0.08 * d) * p, damage: (1 + 0.12 * f) * (1 + 0.1 * d) * p };
+  const k = DUNGEON_POWER;
+  return { hp: (1 + 0.25 * f) * (1 + 0.08 * d) * p * k, damage: (1 + 0.12 * f) * (1 + 0.1 * d) * p * k };
 }
 
 /** Extra pay for each dungeon kill (not the bosses): def.xp × xpMult, `coins` coins, a crystal with `crystalChance`. */

@@ -342,6 +342,7 @@ export type AdminCommand =
   | { cmd: 'spawnBoss' } // (re)spawn the world boss now
   | { cmd: 'give'; name: string; item: ItemId; qty: number } // gift items to a player (events, testing)
   | { cmd: 'setDay'; day: number } // testing aid: set the day counter (1..999), keeps the time of day
+  | { cmd: 'setLevel'; name: string; level: number } // testing aid: set an online player's level (1..MAX_LEVEL), XP 0, vitals full
   /** Create a player account (USERNAME_RE, PASSWORD_MIN, optional nickname). Reply: toast. */
   | { cmd: 'createAccount'; username: string; password: string; nick?: string }
   /** Set or clear (empty string) any account's nickname. */
