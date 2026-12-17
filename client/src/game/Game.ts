@@ -118,12 +118,11 @@ export interface GameDeps {
 
 type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'market' | 'shop' | 'admin' | 'help' | 'map';
 
-const ZOOM_MIN = 0.6;
-const ZOOM_MAX = 1.6;
-/** Start zoomed in all the way (close camera, more game-like); the wheel still zooms out. Since 2026-12-17, was 1. */
-const ZOOM_DEFAULT = ZOOM_MAX;
-/** localStorage key of the wheel zoom. Renamed from 'wso_zoom' on 2026-12-17 so everyone starts at ZOOM_DEFAULT once. */
-const ZOOM_PREF = 'wso_zoom2';
+/**
+ * Fixed camera zoom: always zoomed in all the way (close camera, more game-like). Since 2026-12-17 the mouse
+ * wheel no longer zooms (before: 0.6..1.6, remembered in localStorage 'wso_zoom' / 'wso_zoom2').
+ */
+const ZOOM = 1.6;
 const MAX_DT = 0.1;
 const POS_INTERVAL = 1 / POS_SEND_HZ;
 const SEL_GRACE_MS = 600;
@@ -189,7 +188,7 @@ export class Game implements Scene {
   private readonly minimap: Minimap;
   private raf = 0;
   private lastFrame = 0;
-  private zoom = ZOOM_DEFAULT;
+  private readonly zoom = ZOOM;
   private paused = false;
   private readonly onResize = () => this.renderer.resize();
 
@@ -235,8 +234,6 @@ export class Game implements Scene {
     this.wasNight = isNight(w.time.t, w.dayFraction);
     this.wasEvening = this.isEvening(w.time.t);
     this.wasBloodMoon = !!w.time.bloodMoon;
-    const savedZoom = Number(readPref(ZOOM_PREF));
-    if (savedZoom >= ZOOM_MIN && savedZoom <= ZOOM_MAX) this.zoom = savedZoom;
 
     this.self = { id: w.you, x: w.x, y: w.y, a: 0, state: this.selfState(), swingAt: -1e9, flashAt: -1e9 };
 
@@ -1297,10 +1294,8 @@ export class Game implements Scene {
     this.hitHover();
   }
 
-  private onWheel(deltaY: number): void {
-    this.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.zoom * Math.exp(-deltaY * 0.0015)));
-    writePref(ZOOM_PREF, this.zoom.toFixed(3));
-  }
+  /** The zoom is fixed (ZOOM): the wheel does nothing in the game view (input.ts still stops the page from scrolling). */
+  private onWheel(_deltaY: number): void {}
 }
 
 /** Seconds → "m:ss". */

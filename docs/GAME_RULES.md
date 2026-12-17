@@ -420,8 +420,9 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 | B | Cửa hàng (từ 2026-12-17) |
 | M | (v3) Bản đồ toàn màn hình (góc màn hình luôn có minimap) |
 | Enter | Chat (Tab đổi kênh) |
-| Con lăn | Phóng to, thu nhỏ. Từ 2026-12-17 vào game là zoom gần nhất (1,6), lăn ra để nhìn xa hơn; mức zoom được nhớ trên máy |
 | H | Bảng hướng dẫn |
 | Esc | Đóng bảng |
 
 Phím X (phá) bị bỏ từ v3. Phím B (xây) bị bỏ từ v3, từ 2026-12-17 dùng cho Cửa hàng.
+
+Zoom cố định ở mức gần nhất (1,6), con lăn chuột không phóng to thu nhỏ được nữa (từ 2026-12-17; trước đó lăn từ 0,6 tới 1,6).

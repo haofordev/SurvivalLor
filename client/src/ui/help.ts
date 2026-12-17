@@ -34,7 +34,6 @@ const CONTROLS: [string, string][] = [
   ['B', 'Cửa hàng (mua tài nguyên bằng xu, bán lại nửa giá)'],
   ['Enter', 'Trò chuyện (Tab: đổi kênh Tất cả / Chợ / Thành)'],
   ['/nick <biệt danh>', 'Gõ trong chat để đổi biệt danh (/nick để xóa)'],
-  ['Con lăn chuột', 'Phóng to / thu nhỏ'],
   ['H', 'Ẩn / hiện bảng này'],
   ['Esc', 'Đóng bảng'],
 ];
