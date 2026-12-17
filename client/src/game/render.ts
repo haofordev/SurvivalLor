@@ -132,6 +132,11 @@ export class Renderer {
   dpr = 1;
   cssW = 1;
   cssH = 1;
+  /** Window size and the square canvas's offset in it (CSS px): the HUD is laid out over the whole window. */
+  private winW = 1;
+  private winH = 1;
+  private viewLeft = 0;
+  private viewTop = 0;
   /** World transform: device px = tile * s + (ox, oy). */
   s = TILE;
   ox = 0;
@@ -158,14 +163,27 @@ export class Renderer {
     this.resize();
   }
 
+  /**
+   * The game view is a square (1:1, side = the shorter side of the window, user request 2026-12-17), centered;
+   * the rest of the window is black (.game background) and the HUD sits on it at the window edges.
+   */
   resize(): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.cssW = Math.max(1, window.innerWidth);
-    this.cssH = Math.max(1, window.innerHeight);
-    this.canvas.width = Math.round(this.cssW * this.dpr);
-    this.canvas.height = Math.round(this.cssH * this.dpr);
-    this.canvas.style.width = `${this.cssW}px`;
-    this.canvas.style.height = `${this.cssH}px`;
+    const winW = Math.max(1, window.innerWidth);
+    const winH = Math.max(1, window.innerHeight);
+    const side = Math.min(winW, winH);
+    this.cssW = side;
+    this.cssH = side;
+    this.canvas.width = Math.round(side * this.dpr);
+    this.canvas.height = Math.round(side * this.dpr);
+    this.canvas.style.width = `${side}px`;
+    this.canvas.style.height = `${side}px`;
+    this.winW = winW;
+    this.winH = winH;
+    this.viewLeft = Math.floor((winW - side) / 2);
+    this.viewTop = Math.floor((winH - side) / 2);
+    this.canvas.style.left = `${this.viewLeft}px`;
+    this.canvas.style.top = `${this.viewTop}px`;
     this.lighting.resize(this.cssW, this.cssH);
   }
 
@@ -1468,14 +1486,19 @@ export class Renderer {
     const my = H / 2 - 80;
     let k = Math.min(mx / Math.max(1e-6, Math.abs(dx)), my / Math.max(1e-6, Math.abs(dy)));
     // Slide toward the center (same direction) while the badge would sit on a HUD block:
-    // stat bars + story card, clock + countdown, side menu, hotbar, minimap.
-    const avoid: [number, number, number, number][] = [
-      [0, 0, 300, 250],
-      [W - 300, 0, W, 170],
-      [W - 170, H / 2 - 150, W, H / 2 + 150],
-      [W / 2 - 220, H - 110, W / 2 + 220, H],
-      [W - 210, H - 230, W, H],
-    ];
+    // stat bars + story card, clock + countdown, side menu, hotbar, minimap. The HUD is laid out over the
+    // whole window (WW × WH); the canvas is the centered square, so move the blocks into canvas coordinates.
+    const WW = this.winW;
+    const WH = this.winH;
+    const avoid = (
+      [
+        [0, 0, 300, 250],
+        [WW - 300, 0, WW, 170],
+        [WW - 170, WH / 2 - 150, WW, WH / 2 + 150],
+        [WW / 2 - 220, WH - 110, WW / 2 + 220, WH],
+        [WW - 210, WH - 230, WW, WH],
+      ] as [number, number, number, number][]
+    ).map(([x0, y0, x1, y1]) => [x0 - this.viewLeft, y0 - this.viewTop, x1 - this.viewLeft, y1 - this.viewTop]);
     const blocked = (x: number, y: number) => avoid.some(([x0, y0, x1, y1]) => x > x0 - 22 && x < x1 + 22 && y > y0 - 22 && y < y1 + 44);
     for (let i = 0; i < 40 && blocked(cx + dx * k, cy + dy * k); i++) k *= 0.95;
     const px = cx + dx * k;

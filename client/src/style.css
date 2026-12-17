@@ -575,11 +575,12 @@ h1 {
   inset: 0;
   overflow: hidden;
   user-select: none;
+  background: #000; /* around the square game view */
 }
 
+/* Square game view (1:1, side = shorter side of the window): Renderer.resize sets its size, left and top. */
 canvas.view {
   position: absolute;
-  inset: 0;
   display: block;
   cursor: crosshair;
 }

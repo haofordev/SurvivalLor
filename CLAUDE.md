@@ -56,6 +56,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Chỉnh v3 lần 3, người dùng yêu cầu ngày 2026-12-17 (kèm ảnh chụp game ở zoom gần nhất; chi tiết ở `docs/GAME_RULES.md` §9, §22):
   - Zoom cố định ở mức gần nhất (`ZOOM` 1,6 trong `client/src/game/Game.ts`), "cho giống game hơn". Ban đầu vẫn cho lăn chuột thu nhỏ; sau đó người dùng yêu cầu bỏ hẳn zoom (2026-12-17), con lăn không làm gì nữa.
   - Rồi người dùng yêu cầu gần hơn nữa ngày 2026-12-17 (kèm ảnh nhà cấp 3 và hàng rào): "full màn hình thì focus nhiêu đây thui, người chơi không nhìn rộng quá". Thay `ZOOM` bằng `VIEW_TILES` 11: cạnh ngắn của màn hình thấy 11 ô, zoom tính theo cỡ cửa sổ (`viewZoom`, kẹp 1–5; màn 1080p khoảng 2,7). Con số 11 do tôi (Claude) chọn theo ảnh (khung ảnh khoảng 10 × 10,7 ô); đổi thì sửa hằng số. Sprite (`SS` 3) và nền đất (`TSS` 2, tối đa 24 mảnh trong bộ nhớ) được vẽ sẵn nét hơn để phóng to không mờ.
+  - Rồi người dùng yêu cầu thêm ngày 2026-12-17 (kèm ảnh màn rộng 1692×877): "góc nhìn vẫn to quá, cho màn hình thành vuông, giới hạn ratio 1:1 với height, bên ngoài margin và nền đen". Canvas thành hình vuông cạnh = cạnh ngắn cửa sổ, đặt giữa (`Renderer.resize`), `.game` nền đen, nên thấy 11 × 11 ô. Do tôi (Claude) tự chọn, người dùng chưa duyệt: HUD (thanh trạng thái, menu, minimap, chat) vẫn bám mép cửa sổ, tức nằm trên phần nền đen ở màn rộng, không thu vào trong khung vuông. Mũi tên quái ở mép khung né HUD theo tọa độ cửa sổ đổi sang tọa độ canvas.
   - Quái đánh nhà có mũi tên đỏ "⚔ N m" ở mép màn hình chỉ hướng, và dấu ⚔▼ trên đầu khi thấy nó. Server gửi `MonsterState.raid` = id nhà quái đang nhắm (quái phá nhà, hoặc quái vừa húc rào trong `RAID_MARK_SEC` 6 giây).
   - Hàng rào nhỏ lại: bán kính cấp 1–10 là 3, 4, 4, 5, 5, 6, 6, 7, 7, 8 (trước: 4, 5, 6, 7, 8, 9, 10, 11, 12, 14). Vùng an toàn, tầm tháp, ánh sáng nhà tính theo bán kính nên cũng nhỏ theo. Nhà đang có trên server thật tự nhận bán kính mới khi khởi động lại.
 - Cửa hàng, nâng cấp đồ, cộng dồn, thể lực, người dùng yêu cầu ngày 2026-12-17 (số liệu ở `shared/shop.ts`, chi tiết ở `docs/GAME_RULES.md` §4, §6, §18):
@@ -152,6 +153,10 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Chỉ sửa client (`client/src/game/Game.ts`, `sprites.ts`, `terrain.ts`, `treasures.ts`); server không đổi.
 - Deploy 11:40: thế giới đang mở (người dùng vừa tự reset 2 lần bằng nút lúc 11:24, bản đồ mới, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:39:50), sao lưu tay `data/backups/manual-pre-camera-world-20261217-113954.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 11:40:14. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy lại smoke vì server không đổi kể từ lần smoke 75/75 lúc 11:22.
 - `npm run typecheck` sạch. Chrome headless (cổng 3965): chụp 1920×950 ban đêm, ban ngày và 1366×768: chỉ thấy nhà, hàng rào và quanh đó; cây, đá, nhân vật nét; ánh sáng đêm đúng; mũi tên "⚔ N m" vẫn hiện; không lỗi console.
+
+**Khung chơi vuông 1:1, nền đen hai bên: xong, đã kiểm tra, CHƯA lên server thật.**
+- Chỉ sửa client (`client/src/game/render.ts`, `client/src/game/Game.ts`, `client/src/style.css`); server không đổi.
+- `npm run typecheck` sạch. Chrome headless (cổng 3967): chụp 1692×877 ngày và đêm, 600×900 dọc: khung vuông giữa, nền đen, HUD trên phần đen, mũi tên "⚔ N m" nằm ở mép khung và né thanh công cụ; không lỗi console.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

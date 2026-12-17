@@ -126,10 +126,11 @@ export interface GameDeps {
 type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'players' | 'trade' | 'market' | 'shop' | 'admin' | 'help' | 'map';
 
 /**
- * Close camera (user request 2026-12-17): the shorter side of the screen shows about VIEW_TILES tiles, roughly
- * a level-3 house with its fence and a little around it, so players do not see far. The zoom follows the window
- * size (viewZoom). Before: a fixed zoom of 1.6 (about 21 tiles tall on a 1080p screen); before that the wheel
- * zoomed 0.6..1.6 (localStorage 'wso_zoom' / 'wso_zoom2'). The mouse wheel does not zoom.
+ * Close camera (user request 2026-12-17): the game view is a square (Renderer.resize, black around it) showing
+ * about VIEW_TILES × VIEW_TILES tiles, roughly a level-3 house with its fence and a little around it, so players
+ * do not see far. The zoom follows the window size (viewZoom). Before: a fixed zoom of 1.6 over the whole window
+ * (about 21 × 37 tiles on a 1080p screen); before that the wheel zoomed 0.6..1.6 (localStorage 'wso_zoom' /
+ * 'wso_zoom2'). The mouse wheel does not zoom.
  */
 const VIEW_TILES = 11;
 const ZOOM_MIN = 1;
