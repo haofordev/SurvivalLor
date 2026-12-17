@@ -202,6 +202,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - sao lưu tay `data/backups/manual-pre-dungeon-world-20261217-145705.json` và `…-config-…`;
   - `npm run build`, mở lại cửa sổ cùng tiêu đề.
   - Server nạp thế giới không lỗi (ngày 4, 2 người chơi, 8 ổ). Thế giới để ĐÓNG như trước khi deploy.
+- Sửa sau deploy: bấm E cạnh cổng hầm ngục nằm trong sân nhà lại mở bảng Nhà. Giờ cổng trong tầm 3 ô luôn được ưu tiên (`interact` trong `client/src/game/Game.ts`). Chỉ build lại client lên server thật, không khởi động lại server; người dùng đã thử và vào được.
 - Code mới:
   - `shared/gear.ts`, `shared/dungeon.ts`;
   - `server/src/dungeons.ts`, `dungeonmap.ts`, `gear.ts`;

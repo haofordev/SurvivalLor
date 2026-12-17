@@ -1265,6 +1265,12 @@ export class Game implements Scene {
       this.dungeonInteract(this.dungeon, fromMouse);
       return;
     }
+    // A dungeon gate in reach always wins (it is often opened right by a house, whose panel would steal E).
+    const gate = this.nearestGate();
+    if (gate) {
+      this.enterGate(gate.lm);
+      return;
+    }
     const h = this.hover;
     if (h && h.kind === 'building') {
       if (!h.inRange) this.warn('Quá xa — hãy lại gần hơn');
@@ -1273,8 +1279,6 @@ export class Game implements Scene {
     }
     // Everything in reach; the nearest wins.
     const cands: { dist: number; run: () => void }[] = [];
-    const gate = this.nearestGate();
-    if (gate) cands.push({ dist: gate.dist, run: () => this.enterGate(gate.lm) });
     const near = this.nearestInteractable();
     if (near) cands.push({ dist: near.dist, run: () => this.openBuilding(near.b) });
     const tr = this.treasures.nearest(this.px, this.py);
