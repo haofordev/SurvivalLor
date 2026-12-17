@@ -134,7 +134,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Khi đưa lên: giao dịch không lưu vào `world.json`, không đổi dữ liệu cũ; không cần xóa thế giới.
 - Lần deploy 10:58 (cả phần 10 × cấp): báo trong chat và "Lưu ngay" bằng script admin (`data/admin-password.txt`), đóng cửa sổ server (SIGHUP, lưu lúc 10:58:07), sao lưu tay `data/backups/manual-pre-trade-world-20261217-105813.json` và `manual-pre-trade-config-…`, `npm run build`, mở lại cửa sổ cùng tiêu đề. Server nạp thế giới cũ không lỗi (ngày 3, 3 người chơi, 10 ổ), thế giới mở lại lúc 10:58:29. Lưu ý: npm đổi tiêu đề cửa sổ thành "cmd.exe", nên tìm cửa sổ qua tiến trình cha của node đang giữ cổng 3000 (powershell có dòng lệnh chứa "SERVER THAT").
 
-**Nút "Reset thế giới" cho admin: xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+**Nút "Reset thế giới" cho admin: xong, đã kiểm tra, đã lên server thật 11:10 ngày 2026-12-17 (commit `b58b0f0`).**
+- Deploy 11:10: thế giới đang đóng và chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:10:01), sao lưu tay `data/backups/manual-pre-reset-btn-world-20261217-111006.json` và `…-config-…`, build, mở lại cửa sổ. Server nạp thế giới không lỗi (ngày 4, 3 người chơi); thế giới để ĐÓNG như trước khi deploy.
 - `npm run typecheck` sạch; test-rules 51/51; test-world 178/178; smoke có thêm `server/scripts/smoke-reset.ts` (chạy cuối: sai chữ xác nhận bị từ chối; reset bản đồ mới đổi seed, socket đóng 1001, token cũ vào lại ngày 1, cấp 1, nhà mới, bản sao `reset-world-*.json` đúng là thế giới cũ; reset giữ bản đồ giữ seed).
 - E2E Chrome headless (cổng 3963) 4/4: nút khóa tới khi gõ đúng RESET; bấm xong bot bị ngắt và vào lại ngày 1, mất xu cũ, seed mới, có bản sao; trình duyệt admin tự vào lại, HUD "Ngày 1", chat có dòng reset; không lỗi console.
 
