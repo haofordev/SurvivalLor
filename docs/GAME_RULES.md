@@ -463,8 +463,11 @@ Phím X (phá) bị bỏ từ v3. Phím B (xây) bị bỏ từ v3, từ 2026-12
 
 Camera gần, khung chơi vuông (từ 2026-12-17, `VIEW_TILES` trong `client/src/game/Game.ts`, `Renderer.resize` trong `client/src/game/render.ts`):
 
-- Khung chơi là **hình vuông** tỉ lệ 1:1, cạnh bằng cạnh ngắn của cửa sổ (thường là chiều cao), đặt giữa màn hình. Phần còn lại của cửa sổ là nền đen; thanh trạng thái, menu, minimap, chat vẫn bám mép cửa sổ nên nằm trên phần đen ở màn rộng.
-- Khung vuông luôn thấy khoảng **11 × 11 ô**, cỡ một ngôi nhà cấp 3 với hàng rào và một vòng xung quanh, để người chơi không nhìn được xa. Mức zoom tự tính theo cỡ cửa sổ. Con lăn chuột không phóng to thu nhỏ.
+- Khung chơi là **hình vuông** tỉ lệ 1:1, cạnh bằng cạnh ngắn của cửa sổ (thường là chiều cao), đặt giữa màn hình. Phần còn lại của cửa sổ là nền đen.
+- **HUD nằm trong khung vuông**: thanh trạng thái, nhiệm vụ, đồng hồ, menu, minimap, chat, thanh công cụ. Các bảng (túi đồ, chế tạo, chợ…) vẫn nổi giữa màn hình.
+  - Khung nhỏ hơn 1000 px: menu chỉ còn biểu tượng và phím, minimap nhỏ lại.
+  - Khung từ 760 px trở xuống (laptop 1366×768, màn 1080p scale 125%): menu xếp 2 cột, ô thanh công cụ và minimap nhỏ hơn nữa.
+- Khung vuông luôn thấy khoảng **9 × 9 ô**: sân nhà và một chút xung quanh, để người chơi không nhìn được xa. Mức zoom tự tính theo cỡ cửa sổ. Con lăn chuột không phóng to thu nhỏ.
 
-- Trước đó trong ngày 2026-12-17: khung chơi phủ cả cửa sổ, cạnh ngắn thấy 11 ô (màn rộng thấy khoảng 11 × 20 ô); trước nữa zoom cố định 1,6 (màn 1080p thấy khoảng 21 ô cao); trước nữa lăn chuột từ 0,6 tới 1,6.
+- Trước đó trong ngày 2026-12-17: khung vuông 11 × 11 ô với HUD bám mép cửa sổ; trước nữa khung phủ cả cửa sổ, cạnh ngắn thấy 11 ô (màn rộng khoảng 11 × 20 ô); trước nữa zoom cố định 1,6 (màn 1080p khoảng 21 ô cao); trước nữa lăn chuột từ 0,6 tới 1,6.
 - Thấy gần nên quái ở xa (cung bắn 8 ô, quái phá nhà sinh cách rào 16–22 ô) thường nằm ngoài màn hình: dùng mũi tên đỏ "⚔ N m" ở mép màn hình và minimap.

@@ -570,19 +570,85 @@ h1 {
 
 /* ------------------------------------------------------------ game */
 
-.game {
+/* Black stage over the whole window; panels float over it. */
+.game-stage {
   position: absolute;
   inset: 0;
   overflow: hidden;
   user-select: none;
-  background: #000; /* around the square game view */
+  background: #000;
 }
 
-/* Square game view (1:1, side = shorter side of the window): Renderer.resize sets its size, left and top. */
+/*
+ * Square game view (1:1, side = shorter side of the window, centered): Game.layoutView sets its size and place.
+ * Canvas, HUD, minimap, chat and hotbar live inside; @container view rules size the HUD by the square.
+ */
+.game {
+  position: absolute;
+  overflow: hidden;
+  container: view / size;
+}
+
 canvas.view {
   position: absolute;
+  left: 0;
+  top: 0;
   display: block;
   cursor: crosshair;
+}
+
+/* HUD sized by the square view, not the window (the window can be much wider than the view).
+   `.game` prefix: these must beat the base rules that come later in this file and in minimap.css. */
+@container view (max-width: 1000px) {
+  .game .menu-label {
+    display: none;
+  }
+  .game .menu-btn {
+    width: auto;
+  }
+  .game .banner-text {
+    font-size: 30px;
+  }
+  .game .minimap {
+    width: 144px;
+  }
+  .game .minimap-canvas {
+    width: 132px;
+    height: 132px;
+  }
+  .game .chat-overlay {
+    bottom: 96px;
+    width: min(380px, 46cqw);
+  }
+}
+
+/* Small views (laptops: 1366×768 or 125% scaling give a square of about 650–730 px). */
+@container view (max-width: 760px) {
+  .game .side-menu {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 5px;
+  }
+  .game .hotbar .slot {
+    width: 46px;
+    height: 46px;
+  }
+  .game .minimap {
+    width: 120px;
+  }
+  .game .minimap-canvas {
+    width: 108px;
+    height: 108px;
+  }
+  .game .chat-overlay {
+    bottom: 80px;
+  }
+}
+
+@container view (max-width: 720px) {
+  .game .bars {
+    width: 170px;
+  }
 }
 
 canvas.view.mode-build {

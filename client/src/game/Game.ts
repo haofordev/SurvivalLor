@@ -81,7 +81,7 @@ import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
 import { FxLayer } from './fx';
 import { Input } from './input';
-import { Renderer, monsterRadius, type HitBlock, type Hover, type Scene } from './render';
+import { Renderer, monsterRadius, viewSquare, type HitBlock, type Hover, type Scene } from './render';
 import { TILE } from './sprites';
 import { Treasures } from './treasures';
 import { ClientWorld } from './world';
@@ -126,13 +126,13 @@ export interface GameDeps {
 type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'players' | 'trade' | 'market' | 'shop' | 'admin' | 'help' | 'map';
 
 /**
- * Close camera (user request 2026-12-17): the game view is a square (Renderer.resize, black around it) showing
- * about VIEW_TILES × VIEW_TILES tiles, roughly a level-3 house with its fence and a little around it, so players
- * do not see far. The zoom follows the window size (viewZoom). Before: a fixed zoom of 1.6 over the whole window
- * (about 21 × 37 tiles on a 1080p screen); before that the wheel zoomed 0.6..1.6 (localStorage 'wso_zoom' /
- * 'wso_zoom2'). The mouse wheel does not zoom.
+ * Close camera (user requests 2026-12-17): the game view is a square (viewSquare, black around it, HUD inside)
+ * showing about VIEW_TILES × VIEW_TILES tiles, so players see only their yard and a little around it. The zoom
+ * follows the window size (viewZoom). Earlier the same day: 11 × 11 tiles; 11 tiles on the shorter side over the
+ * whole window; a fixed zoom of 1.6 over the whole window (about 21 × 37 tiles at 1080p); the wheel zoomed
+ * 0.6..1.6 (localStorage 'wso_zoom' / 'wso_zoom2'). The mouse wheel does not zoom.
  */
-const VIEW_TILES = 11;
+const VIEW_TILES = 9;
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 5;
 
@@ -194,6 +194,8 @@ export class Game implements Scene {
   // ---- infra
   private readonly deps: GameDeps;
   private readonly root: HTMLElement;
+  /** The square game view inside root: canvas, HUD, chat. */
+  private readonly view: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: Renderer;
   private readonly input: Input;
@@ -209,7 +211,10 @@ export class Game implements Scene {
   private raf = 0;
   private lastFrame = 0;
   private paused = false;
-  private readonly onResize = () => this.renderer.resize();
+  private readonly onResize = () => {
+    this.layoutView();
+    this.renderer.resize();
+  };
 
   // ---- timing / prediction bookkeeping
   private posTimer = 0;
@@ -346,13 +351,14 @@ export class Game implements Scene {
       help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day),
       map: this.minimap.panel,
     };
-    this.root = el('div', { class: 'game' }, [
-      this.canvas,
-      this.hud.root,
-      this.chat.root,
+    // The square game view (canvas + HUD + chat) sits centered on a black stage; panels float over the whole window.
+    this.view = el('div', { class: 'game' }, [this.canvas, this.hud.root, this.chat.root]);
+    this.root = el('div', { class: 'game-stage' }, [
+      this.view,
       el('div', { class: 'panels' }, Object.values(this.panels).map((p) => p.root)),
     ]);
     parent.append(this.root);
+    this.layoutView();
 
     this.renderer = new Renderer(this.canvas, this.world);
     this.input = new Input(this.canvas, {
@@ -1363,6 +1369,16 @@ export class Game implements Scene {
     const h = this.hover;
     if (h && h.kind !== 'building' && !h.inRange) this.warn('Quá xa — hãy lại gần hơn');
     this.hitHover();
+  }
+
+  /** Places the square game view (viewSquare) in the window. */
+  private layoutView(): void {
+    const { side, left, top } = viewSquare();
+    const st = this.view.style;
+    st.width = `${side}px`;
+    st.height = `${side}px`;
+    st.left = `${left}px`;
+    st.top = `${top}px`;
   }
 
   /** The zoom follows the screen size (viewZoom): the wheel does nothing in the game view (input.ts still stops the page from scrolling). */
