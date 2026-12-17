@@ -6,7 +6,7 @@ Toàn bộ luật chơi, để người và Claude hiểu game mà không cần 
   - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`;
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc.
-- Ký hiệu **(v3)**: luật của bản "chế độ nhà" (protocol v3), chưa lên server thật ngày 2026-12-17. Khi v3 lên, các luật v2 bị thay thế được ghi chú ở từng mục.
+- Ký hiệu **(v3)**: luật của bản "chế độ nhà" (protocol v3), lên server thật ngày 2026-12-17. Luật v2 bị thay thế được ghi chú ở từng mục.
 
 ## 1. Vòng chơi (v3)
 

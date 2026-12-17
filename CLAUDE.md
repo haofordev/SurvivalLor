@@ -53,15 +53,16 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Cung gỗ giảm từ 10 xuống 5 sát thương.
   - Ngày 1–2, vùng an toàn (vòng đỏ): ra ngoài thì mọi quái trong 20 ô đuổi theo, quái săn tối đa 2 + ngày con mỗi lần ra (không còn vô tận). Chạy vào vòng đỏ là thoát: quái bỏ đi, trong vòng đỏ không quái nào đánh mình (trừ quái phá nhà ban đêm).
   - Ổ quái có quân canh cố định mỗi ngày (min(10, 4 + ngày)), giết hết thì boss Chúa ổ ra, hạ Chúa ổ là diệt ổ, ai góp ≥5% được xu + 1 mảnh cổ vật + XP. Quái ổ chết thì sáng hôm sau có lại; ổ bị diệt thì sáng hôm sau mọc lại mạnh hơn 50% mỗi lần (`nestPower`), thưởng tăng theo. (Ban đầu người dùng chọn "ổ hồi lại sau 30 phút", rồi đổi thành "hôm sau có lại, +50%".)
-  - Cửa hàng NPC (phím B, ở đâu cũng dùng được): bán tài nguyên lấy xu, mua lại bằng một nửa giá bán.
-  - Nâng cấp công cụ và vũ khí +1 đến +5 (mỗi cấp +20% sát thương, công cụ +1 sức thu thập); cấp lưu trong `Slot.lvl`.
-  - Mọi vật phẩm cộng dồn tối đa 9999 mỗi ô (`STACK_MAX`).
-  - Thể lực hồi chậm: tự hồi từ cạn tới đầy trong 60 giây (`STAMINA_FULL_REGEN_SEC`). Ăn hồi thể lực; uống nước ở sông hồ (F) hồi đầy; Bình nước 💧 mua ở cửa hàng.
-  - Số liệu của ba mục trên ở `shared/shop.ts` và `docs/GAME_RULES.md` §6, §18.
 - Chỉnh v3 lần 3, người dùng yêu cầu ngày 2026-12-17 (kèm ảnh chụp game ở zoom gần nhất; chi tiết ở `docs/GAME_RULES.md` §9, §22):
   - Vào game là zoom gần nhất (`ZOOM_DEFAULT = ZOOM_MAX` 1,6 trong `client/src/game/Game.ts`), "cho giống game hơn". Lăn chuột vẫn thu nhỏ được; mức zoom lưu ở localStorage `wso_zoom2` (đổi tên khóa để ai cũng bắt đầu ở mức gần một lần).
   - Quái đánh nhà có mũi tên đỏ "⚔ N m" ở mép màn hình chỉ hướng, và dấu ⚔▼ trên đầu khi thấy nó. Server gửi `MonsterState.raid` = id nhà quái đang nhắm (quái phá nhà, hoặc quái vừa húc rào trong `RAID_MARK_SEC` 6 giây).
   - Hàng rào nhỏ lại: bán kính cấp 1–10 là 3, 4, 4, 5, 5, 6, 6, 7, 7, 8 (trước: 4, 5, 6, 7, 8, 9, 10, 11, 12, 14). Vùng an toàn, tầm tháp, ánh sáng nhà tính theo bán kính nên cũng nhỏ theo. Nhà đang có trên server thật tự nhận bán kính mới khi khởi động lại.
+- Cửa hàng, nâng cấp đồ, cộng dồn, thể lực, người dùng yêu cầu ngày 2026-12-17 (số liệu ở `shared/shop.ts`, chi tiết ở `docs/GAME_RULES.md` §4, §6, §18):
+  - Cửa hàng NPC (phím B, ở đâu cũng dùng được, hàng không hết): bán tài nguyên và Bình nước lấy xu, mua lại bằng một nửa giá bán (ví dụ gỗ bán 2, mua lại 1). Không mua bán xu, mảnh cổ vật, công cụ, vũ khí.
+  - Nâng cấp công cụ và vũ khí +1 đến +5 trong bảng Chế tạo (C), tab "⚒ Nâng cấp", khi đứng trong rào nhà: mỗi cấp +20% sát thương gốc, công cụ +1 sức thu thập. Giá lên cấp L: 10·L gỗ, đá, xu; từ +4 thêm L − 3 mảnh cổ vật. Cấp lưu trong `Slot.lvl`, đi theo món đồ. Chợ không nhận đồ đã nâng cấp.
+  - Mọi vật phẩm cộng dồn tối đa 9999 mỗi ô (`STACK_MAX`; trước là 99).
+  - Thể lực hồi chậm: tự hồi từ cạn tới đầy trong 60 giây (`STAMINA_FULL_REGEN_SEC`; trước khoảng 7 giây). Ăn hồi thể lực (`ItemDef.stamina`); đứng sát sông hồ bấm F uống nước hồi đầy (C2S `drink`); Bình nước 💧 mua ở cửa hàng.
+  - Cách quyết số liệu: tôi (Claude) tự đặt giá và chi phí nâng cấp, người dùng chưa duyệt từng con số; đổi thì sửa `shared/shop.ts`.
 
 ## Trạng thái
 
@@ -69,6 +70,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Phase 2 xong và đã chạy thật: XP/cấp/thiên phú, chợ có escrow, rương, nhà chính + lãnh địa, thị trấn, Đêm trăng máu, boss Hộ vệ cổ đại, tháp canh.
 - Thêm biệt danh, bỏ đăng ký, admin tạo tài khoản: xong và đã chạy thật.
 - Phase 3 / protocol v3: xong, đã test và ĐÃ LÊN SERVER THẬT lúc 08:49 ngày 2026-12-17 (thế giới mới, ngày 1, giữ tài khoản). Chi tiết ở mục ngay dưới.
+- Chỉnh v3 lần 2, lần 3, cửa hàng / nâng cấp / thể lực, tài nguyên không mọc lại: ĐÃ LÊN SERVER THẬT lúc 10:05 ngày 2026-12-17 (commit `1d3f7f8`, thế giới giữ nguyên, đang ở ngày 6).
 
 ### v3: trạng thái ngày 2026-12-17
 
@@ -85,19 +87,26 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - `data/config.json`: `nightSeconds` đã đổi 420 → 180.
 - `npm run build` rồi `npm start`. Server chạy trong một cửa sổ PowerShell thu nhỏ tên "SERVER THAT cong 3000 - DONG CUA SO NAY = TAT SERVER"; đóng cửa sổ đó là server nhận SIGHUP, lưu rồi tắt (đã xảy ra một lần lúc 08:53, bật lại lúc 08:57). Log ghi thêm vào `data/server-console.log` (ghi đè mỗi lần khởi động).
 - Mật khẩu admin server thật đã được người dùng đổi ngày 2026-12-17 (bằng biến `ADMIN_PASSWORD` lúc khởi động); xem `data/admin-password.txt`, không ghi vào repo.
-- Thế giới đang ĐÓNG: admin phải đăng nhập và bấm "Mở thế giới".
+- Lần deploy thứ hai lúc 10:05 (chỉnh lần 2, lần 3, cửa hàng, nâng cấp, thể lực, không mọc lại):
+  - sao lưu tay `data/backups/manual-pre-shop-world-20261217-100500.json` và `manual-pre-shop-config-20261217-100500.json`;
+  - server nạp thế giới cũ không lỗi (ngày 6, 3 nhà, 10 ổ); thế giới đã được mở lại ngay sau khi khởi động.
 
-**Chỉnh v3 lần 2 (màn sương, ổ quái có boss, vùng an toàn, cung 5): xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+**Chỉnh v3 lần 2 (màn sương, ổ quái có boss, vùng an toàn, cung 5): xong, đã kiểm tra, đã lên server thật 10:05 ngày 2026-12-17.**
 - `npm run typecheck`, `npm run smoke -w server`, `npm run test-world -w server` sạch.
 - `npm run test-rules -w server` (mới, `server/scripts/test-rules.ts`, không cần server, dưới 1 giây): 36/36 trên 3 seed.
 - E2E Chrome headless với server thật cổng 3957 (data và client build tạm): ổ có Chúa ổ, ổ đã diệt, bản đồ M, huy hiệu màn sương khi ra ngoài rào ban đêm và tắt khi về; không lỗi console.
 - Lưu ý khi đưa lên: các ổ trong thế giới đang chạy được cấp đủ quân theo ngày lúc server nạp; không cần xóa thế giới.
 
-**Chỉnh v3 lần 3 (zoom gần, mũi tên quái đánh nhà, hàng rào nhỏ): xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+**Chỉnh v3 lần 3 (zoom gần, mũi tên quái đánh nhà, hàng rào nhỏ): xong, đã kiểm tra, đã lên server thật 10:05 ngày 2026-12-17.**
 - `npm run typecheck`, `npm run smoke -w server`, `npm run test-world -w server` (178/178) sạch; `npm run test-rules -w server` 39/39 (thêm test `raid`).
 - E2E Chrome headless cổng 3957: zoom mặc định 1,6, rào cấp 1 bán kính 3, đêm 1 mũi tên "⚔ 13 m" chỉ quái đang tới, dấu ⚔▼ khi nó đánh rào; không lỗi console.
 
-**Việc tiếp theo:** hỏi người dùng có đưa bản chỉnh lần 2 và lần 3 lên server thật không (khởi động lại làm mọi người bị ngắt kết nối). Sau đó chờ góp ý cân bằng.
+**Cửa hàng, nâng cấp đồ, cộng dồn 9999, thể lực, không mọc lại: xong, đã kiểm tra, đã lên server thật 10:05 ngày 2026-12-17.**
+- Kiểm tra trên code đã ghép với lần 2, lần 3: `npm run typecheck` sạch; `npm run smoke -w server` PASS 56 bước (gồm `server/scripts/smoke-shop.ts` 15 bước: mua, bán nửa giá, 9999, nâng cấp, giữ cấp qua kho và lưu, chợ từ chối đồ nâng cấp, thể lực hồi chậm, ăn, Bình nước, uống nước); `npm run test-world -w server` 178/178 (gồm "chặt hết cây không mọc lại"); `npm run test-rules -w server` 39/39.
+- E2E Chrome headless (cổng 3956): túi đồ hiện 1500 gỗ một ô, phím B mở cửa hàng, mua 10 gỗ trừ 20 xu, bán lại được 10 xu, mua Bình nước, tab "⚒ Nâng cấp" nâng Rìu đá +1 trong rào, huy hiệu +1 trên ô, bảng H có phím B và luật thể lực; không lỗi console.
+- Bước smoke "hidden treasure" từng hỏng ngẫu nhiên vì nhân vật test bị quái giết trên đường; đã sửa cho hồi sinh và đi lại (tối đa 3 lần).
+
+**Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
 ## Kiến trúc
 
@@ -158,3 +167,11 @@ npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng 
 - Tạo tài khoản: ⚙ Admin → Tạo tài khoản. Có nút 🎲 tạo mật khẩu ngẫu nhiên và 📋 chép thông tin để gửi người chơi.
 - Đổi biệt danh và đặt lại mật khẩu cũng ở ⚙ Admin.
 - Người chơi vào bằng địa chỉ LAN của máy host, cổng 3000. Console của server in sẵn địa chỉ LAN.
+- Đưa bản mới lên server thật (chỉ khi người dùng đồng ý, vì ai đang chơi cũng bị ngắt):
+  1. Chạy đủ test (typecheck, smoke, test-world, test-rules).
+  2. Báo trước trong chat game. Admin bấm "Lưu ngay", hoặc gửi `{ t: 'admin', cmd: 'save' }` qua WebSocket.
+  3. Tắt server cũ: đóng cửa sổ "SERVER THAT cong 3000 …" (server nhận SIGHUP, tự lưu), hoặc dừng cả cây tiến trình của cửa sổ đó.
+  4. Chép `data/world.json` và `data/config.json` vào `data/backups/manual-…`.
+  5. `npm run build`, rồi mở lại cửa sổ PowerShell thu nhỏ cùng tiêu đề, chạy `npm start 2>&1 | Tee-Object -FilePath data\server-console.log`.
+  6. Chờ log in "World is CLOSED", rồi admin đăng nhập và mở thế giới (nếu trước đó đang mở).
+- Một script đăng nhập bằng tài khoản admin sẽ thay phiên admin đang chơi trên trình duyệt (mã 4003). Người dùng chơi bằng admin thì phải vào lại.
