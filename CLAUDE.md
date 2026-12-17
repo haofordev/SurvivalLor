@@ -53,7 +53,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
 - Phase 2 xong và đã chạy thật: XP/cấp/thiên phú, chợ có escrow, rương, nhà chính + lãnh địa, thị trấn, Đêm trăng máu, boss Hộ vệ cổ đại, tháp canh.
 - Thêm biệt danh, bỏ đăng ký, admin tạo tài khoản: xong và đã chạy thật.
-- Phase 3 / protocol v3: XONG CODE VÀ ĐÃ TEST, CHƯA LÊN SERVER THẬT (2026-12-17). Chi tiết ở mục ngay dưới.
+- Phase 3 / protocol v3: xong, đã test và ĐÃ LÊN SERVER THẬT lúc 08:49 ngày 2026-12-17 (thế giới mới, ngày 1, giữ tài khoản). Chi tiết ở mục ngay dưới.
 
 ### v3: trạng thái ngày 2026-12-17
 
@@ -65,15 +65,13 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - `npm run test-world -w server` (`server/scripts/test-world.ts`, không cần server): bản đồ, vùng, ổ quái, rương báu (hiện trong 6 ô, mở, mất, xuất hiện lại sau 900 giây). 173/173 trên 5 seed; đã chạy thêm 59 seed, không lỗi.
 - E2E Chrome headless với server v3 thật (cổng 3955, data và client build tạm): vào game có nhà, banner, thiên phú bẩm sinh, nhiệm vụ, đồng hồ; M, K, E, C; cung bắn qua rào; quái không đánh được người trong rào; R sửa nhà; ra ngoài đánh được quái; bình minh; không lỗi console. Script nằm ở scratchpad của phiên (máy khác không có): điều khiển Chrome qua CDP, đọc frame WebSocket để biết vị trí. Lưu ý: headless Chrome chỉ nhận phím sau `Page.bringToFront` + một cú click; lần đầu vào game bảng Hướng dẫn (H) tự mở, phải đóng.
 
-**Việc còn lại:**
-1. Hỏi người dùng rồi mới đưa lên server thật:
-   - dừng server, chuyển `data/world.json` vào `data/backups/` (XÓA thế giới, GIỮ `data/accounts.json`); server v3 tự làm việc này khi gặp world.json v2 (tự sao lưu `pre-v3-*.json` rồi tạo thế giới mới);
-   - sửa `data/config.json`: `nightSeconds` 420 → 180;
-   - `npm run build`, `npm start`;
-   - báo mọi người vào lại.
-2. Commit và push khi người dùng đồng ý.
+**Đã đưa lên server thật (2026-12-17 08:49):**
+- Thế giới v2 cũ được server tự sao lưu thành `data/backups/pre-v3-20261217-084944-219.json`. Có thêm bản sao tay `data/backups/manual-pre-v3-world-20261217-084927.json` và `manual-pre-v3-config-...json`.
+- `data/config.json`: `nightSeconds` đã đổi 420 → 180.
+- `npm run build` rồi `npm start`. Server chạy trong một cửa sổ PowerShell thu nhỏ tên "Wood Survival Online server (cong 3000)"; đóng cửa sổ đó là dừng server. Log ghi thêm vào `data/server-console.log`.
+- Thế giới đang ĐÓNG: admin phải đăng nhập và bấm "Mở thế giới".
 
-**Lưu ý vận hành:** code trên đĩa là v3 nhưng `client/dist` còn là bản build v2. Đừng `npm start` khi chưa `npm run build`. Muốn chạy lại bản v2 thì quay về commit `d63a37a`.
+**Việc tiếp theo:** chưa có. Chờ người dùng chơi thử và góp ý cân bằng (số quái mỗi đêm, độ dài đêm, sát thương cung).
 
 ## Kiến trúc
 
