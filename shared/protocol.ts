@@ -17,6 +17,9 @@
  * Each home site has a resource biome (forest / rocky / meadow), so players trade what they lack.
  * New characters roll an innate talent (+INNATE_BONUS ranks). Hidden treasure chests (rương báu) are
  * only revealed to players within TREASURE_SEE_RANGE and take TREASURE_OPEN_SEC to open.
+ * Nights are short: one or two raiders per defended house (Blood Moon: three waves) hit its fence up to
+ * RAID_HITS_BEFORE_LEAVE times, then leave. Melee never crosses an intact fence, so players go outside
+ * to fight, or shoot over the fence with a bow (needs arrows).
  */
 import type { BiomeId, BuildingType, ChatChannel, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentRanks, TreasureTier } from './types';
 
@@ -205,7 +208,14 @@ export type AdminCommand =
 export type C2S =
   /** Own position, sent ~POS_SEND_HZ while moving. Server validates speed + collision, replies `correct` if rejected. */
   | { t: 'pos'; x: number; y: number; a: number }
-  /** Hit a node or monster by id with the held item. Server checks range, cooldown, stamina. */
+  /**
+   * Hit a node or monster by id with the held item. Server checks range, cooldown, stamina.
+   * Melee (held item without `ranged`, or bare hands): within HIT_RANGE, and never across an intact fence
+   * (fenceSeparates in house.ts); such a hit is refused with an error toast.
+   * Bow (ITEMS[held].ranged): monsters only, within ranged.range + monster radius, also across fences;
+   * each shot takes one ranged.ammo (no ammo: error toast) and the server sends fx 'shot' to nearby players.
+   * Nodes are always hit in melee range (a bow gathers like bare hands).
+   */
   | { t: 'hit'; id: string }
   | { t: 'craft'; recipe: string }
   /** Disabled since v3 (the house replaces building): the server answers with an error toast. */
@@ -331,7 +341,7 @@ export type S2C =
    * Visual effect.
    * dmg / heal: floating number at x,y. text: floating text (e.g. "+3 🪵", "+15 XP"), usually only to the actor.
    * telegraph: warning circle of radius r at x,y for dur seconds (boss slam), then the hit lands.
-   * shot: tower projectile from x,y to x2,y2.
+   * shot: projectile from x,y to x2,y2 (house turret or a player's bow).
    */
   | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number }
   /** Server moved the player (rejected move, respawn, admin): client must snap its local position here. */

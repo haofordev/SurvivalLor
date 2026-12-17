@@ -26,6 +26,12 @@ export interface ItemDef {
   food?: number;
   /** HP restored when used. */
   heal?: number;
+  /**
+   * Ranged weapon (bow): hits monsters within `range` tiles (player center to monster center, minus the
+   * monster radius) and over house fences; every shot takes one `ammo` from the inventory.
+   * Without `ranged` a weapon is melee: HIT_RANGE, and never across an intact fence (see fenceSeparates).
+   */
+  ranged?: { range: number; ammo: ItemId };
 }
 
 export const FIST = { damage: 5, cooldown: 0.5 } as const;
@@ -45,6 +51,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   spear: { id: 'spear', name: 'Giáo', icon: '🔱', kind: 'weapon', maxStack: 1, damage: 12, cooldown: 0.7 },
   stone_sword: { id: 'stone_sword', name: 'Kiếm đá', icon: '🗡️', kind: 'weapon', maxStack: 1, damage: 16, cooldown: 0.5 },
   guardian_sword: { id: 'guardian_sword', name: 'Kiếm hộ vệ', icon: '⚔️', kind: 'weapon', maxStack: 1, damage: 28, cooldown: 0.5 },
+  bow: { id: 'bow', name: 'Cung gỗ', icon: '🏹', kind: 'weapon', maxStack: 1, damage: 10, cooldown: 0.8, ranged: { range: 8, ammo: 'arrow' } },
+  arrow: { id: 'arrow', name: 'Mũi tên', icon: '🪶', kind: 'resource', maxStack: 99 },
 };
 
 /** Base gather power from the held item. Talents add to it: see gatherPowerWith in progression.ts. */
@@ -55,6 +63,11 @@ export function gatherPower(held: ItemId | null, kind: NodeKind): number {
 /** Base weapon damage. Talents scale it: see hitDamage in progression.ts. */
 export function weaponDamage(held: ItemId | null): number {
   return (held && ITEMS[held].damage) || FIST.damage;
+}
+
+/** The held item's ranged attack (bow), or null for melee. */
+export function rangedOf(held: ItemId | null): { range: number; ammo: ItemId } | null {
+  return (held && ITEMS[held].ranged) || null;
 }
 
 /** Base hit cooldown. Talents scale it: see hitCooldown in progression.ts. */
@@ -246,6 +259,8 @@ export const RECIPES: RecipeDef[] = [
   { id: 'stone_sword', out: 'stone_sword', qty: 1, cost: { wood: 5, stone: 12, fiber: 4 }, station: 'workbench' },
   { id: 'cooked_meat', out: 'cooked_meat', qty: 1, cost: { raw_meat: 1 }, station: 'campfire' },
   { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { ancient_shard: 2, stone: 20, wood: 10 }, station: 'workbench' },
+  { id: 'bow', out: 'bow', qty: 1, cost: { wood: 10, fiber: 8 } },
+  { id: 'arrow', out: 'arrow', qty: 10, cost: { wood: 3, stone: 2, fiber: 2 } },
 ];
 
 /** Inside the fence of your own house (or a town member's) every station counts as present (see house.ts). */
@@ -295,15 +310,16 @@ export const STORY: StoryGoal[] = [
   { id: 'wood', title: 'Nhặt củi', hint: 'Chặt cây quanh nhà để lấy 15 gỗ', check: { kind: 'have', item: 'wood', qty: 15 }, reward: { xp: 10 } },
   { id: 'axe', title: 'Rìu đá', hint: 'Mở chế tạo (C) và làm một cây Rìu đá', check: { kind: 'craft', item: 'stone_axe' }, reward: { xp: 15 } },
   { id: 'house2', title: 'Nâng cấp nhà', hint: 'Đến gần nhà, bấm E và nâng lên cấp 2 trước khi trời tối', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 30, coin: 10 } },
-  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Ở trong hàng rào, đánh quái qua hàng rào và sống tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10 } },
+  { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): chỉ cung mới bắn được quái từ trong hàng rào', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
+  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá nhà. Ra khỏi rào hạ nó (hoặc bắn cung từ trong rào) và sống tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10 } },
   { id: 'repair', title: 'Sửa hàng rào', hint: 'Quái đã làm mất giáp nhà, sửa bằng gỗ (phím R trong hàng rào)', check: { kind: 'repair' }, reward: { xp: 15 } },
   { id: 'reinforce', title: 'Gia cố', hint: 'Dùng đá gia cố để tăng giáp tối đa của nhà', check: { kind: 'reinforce' }, reward: { xp: 20 } },
   { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },
   { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Mua hoặc bán một đơn ở Chợ (phím K)', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
   { id: 'house3', title: 'Nhà gỗ', hint: 'Nâng nhà lên cấp 3 để mở rộng hàng rào', check: { kind: 'houseLevel', level: 3 }, reward: { xp: 50, coin: 15 } },
-  { id: 'night2', title: 'Đêm thứ hai', hint: 'Quái mạnh hơn, mỗi đòn vào nhà mất 2 giáp. Sống tới sáng', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
+  { id: 'night2', title: 'Đêm thứ hai', hint: 'Đêm nay 2 con quái, mỗi đòn vào nhà mất 2 giáp. Hạ chúng trước khi rào vỡ', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
   { id: 'treasure', title: 'Kho báu', hint: 'Rương báu giấu khắp bản đồ, chỉ thấy khi đến gần. Tìm và mở một cái', check: { kind: 'treasure' }, reward: { xp: 40, coin: 15 } },
-  { id: 'blood', title: 'Đêm trăng máu', hint: 'Đêm thứ 3 quái kéo đến từng đợt. Giữ nhà và sống sót', check: { kind: 'bloodMoon' }, reward: { xp: 150, coin: 40 } },
+  { id: 'blood', title: 'Đêm trăng máu', hint: 'Đêm thứ 3 quái kéo đến 3 đợt. Giữ nhà và sống sót', check: { kind: 'bloodMoon' }, reward: { xp: 150, coin: 40 } },
   { id: 'house5', title: 'Nhà đá', hint: 'Nâng nhà lên cấp 5, nhà có tháp tự bắn quái từ cấp 4', check: { kind: 'houseLevel', level: 5 }, reward: { xp: 120, coin: 50 } },
   { id: 'boss', title: 'Hộ vệ cổ đại', hint: 'Cùng mọi người hạ boss ở Hang Hộ vệ cổ đại', check: { kind: 'boss' }, reward: { xp: 300, coin: 100 } },
 ];
@@ -365,14 +381,15 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'wood', min: 10, max: 20 }, { item: 'stone', min: 8, max: 15 }, { item: 'fiber', min: 6, max: 12 },
       { item: 'berries', min: 4, max: 8 }, { item: 'bandage', min: 1, max: 2 }, { item: 'coin', min: 5, max: 12 },
+      { item: 'arrow', min: 5, max: 10 },
     ],
   },
   rare: {
     tier: 'rare', name: 'Rương sắt', icon: '🗃️', rolls: 3, xp: 25, count: 10, announce: true,
     loot: [
       { item: 'coin', min: 15, max: 30 }, { item: 'wood', min: 20, max: 35 }, { item: 'stone', min: 20, max: 35 },
-      { item: 'cooked_meat', min: 2, max: 4 }, { item: 'bandage', min: 2, max: 3 },
-      { item: 'stone_sword', min: 1, max: 1, chance: 0.35 }, { item: 'ancient_shard', min: 1, max: 1, chance: 0.3 },
+      { item: 'cooked_meat', min: 2, max: 4 }, { item: 'bandage', min: 2, max: 3 }, { item: 'arrow', min: 10, max: 20 },
+      { item: 'bow', min: 1, max: 1, chance: 0.35 }, { item: 'stone_sword', min: 1, max: 1, chance: 0.35 }, { item: 'ancient_shard', min: 1, max: 1, chance: 0.3 },
     ],
   },
   epic: {

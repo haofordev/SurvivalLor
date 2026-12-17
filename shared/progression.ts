@@ -168,6 +168,19 @@ export function monsterScale(day: number, night: boolean): { hp: number; damage:
   return night ? { hp: 1 + 0.15 * d, damage: 1.4 + 0.2 * d } : { hp: 1 + 0.08 * d, damage: 1 + 0.1 * d };
 }
 
+/**
+ * Raiders sent against each defended house on a normal night, one per wave (see the server's raid waves):
+ * night 1 one zombie, later nights two. Each gives up after RAID_HITS_BEFORE_LEAVE fence hits.
+ */
+export function nightRaiders(day: number): MonsterKind[] {
+  return day <= 1 ? ['zombie'] : ['zombie', 'zombie'];
+}
+
+/** One Blood Moon wave against each defended house (three waves a night): 2 zombies, plus a brute from day 6. */
+export function bloodMoonWave(day: number): { zombie: number; brute: number } {
+  return { zombie: 2, brute: day >= 6 ? 1 : 0 };
+}
+
 /** Armor a house loses from one fence hit: the day number (day 1 = 1, day 2 = 2, …) × MonsterDef.buildingMult. */
 export function houseHitDamage(kind: MonsterKind, day: number): number {
   return Math.max(1, Math.floor(day)) * (MONSTERS[kind].buildingMult ?? 1);

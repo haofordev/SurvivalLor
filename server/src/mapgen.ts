@@ -552,22 +552,28 @@ export function nestSpotsNearHouse(world: NestWorld, house: Tile, ctx: { nests: 
   for (const [lo, hi] of bands) {
     while (need > 0) {
       const nests = [...ctx.nests, ...out];
-      let best: Tile | null = null;
+      let best = null as Tile | null; // assigned in consider()
       let bestScore = -Infinity;
-      for (let k = 0; k < 600; k++) {
-        const ang = Math.random() * Math.PI * 2;
-        const d = lo + Math.random() * (hi - lo);
-        const x = Math.floor(house.x + 0.5 + Math.cos(ang) * d);
-        const y = Math.floor(house.y + 0.5 + Math.sin(ang) * d);
+      const consider = (x: number, y: number): void => {
         const hd = tileDist(x, y, house.x, house.y);
-        if (hd < lo || hd > hi) continue;
-        if (!nestTerrainOk(world, x, y) || !nestSpotOk(x, y, ctx.homes, nests, world.lair)) continue;
+        if (hd < lo || hd > hi) return;
+        if (!nestTerrainOk(world, x, y) || !nestSpotOk(x, y, ctx.homes, nests, world.lair)) return;
         // Prefer spots away from other homes and other nests.
         const score = Math.min(minTileDist(x, y, ctx.homes), 40) + Math.min(minTileDist(x, y, nests), 40) * 0.5 + Math.random();
         if (score > bestScore) {
           bestScore = score;
           best = { x, y };
         }
+      };
+      for (let k = 0; k < 600; k++) {
+        const ang = Math.random() * Math.PI * 2;
+        const d = lo + Math.random() * (hi - lo);
+        consider(Math.floor(house.x + 0.5 + Math.cos(ang) * d), Math.floor(house.y + 0.5 + Math.sin(ang) * d));
+      }
+      // Random sampling can miss a small valid pocket (crowded maps): scan the whole band before giving up.
+      if (!best) {
+        const r = Math.ceil(hi);
+        for (let y = house.y - r; y <= house.y + r; y++) for (let x = house.x - r; x <= house.x + r; x++) consider(x, y);
       }
       if (!best) break;
       out.push(best);

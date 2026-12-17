@@ -23,11 +23,15 @@ import {
   canAfford,
   circleBlocked,
   circleHitsTile,
+  countItem,
   emptyInventory,
+  fenceSeparates,
   gatherPowerWith,
   hitCooldown,
   hitDamage,
+  rangedOf,
   removeCost,
+  removeItem,
   talentEffects,
   talentPointsForLevel,
   talentPointsSpent,
@@ -105,6 +109,8 @@ export interface Player {
   /** simTime of the last damage taken (hp regen). */
   lastDamageSim: number;
   lastStaminaToastAt: number;
+  /** performance.now() of the last "can't hit through the fence" / "no arrows" toast. */
+  lastHitToastAt: number;
 }
 
 export interface PlayerSave {
@@ -165,6 +171,7 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     lastHitSim: -1e9,
     lastDamageSim: -1e9,
     lastStaminaToastAt: -1e9,
+    lastHitToastAt: -1e9,
   };
 }
 
@@ -442,6 +449,13 @@ function spendStamina(game: Game, s: Session, p: Player, now: number): boolean {
   return true;
 }
 
+/** Error toast for a refused hit, at most every 1.5 s (players hold the mouse button). */
+function hitToast(game: Game, s: Session, p: Player, now: number, text: string): void {
+  if (now - p.lastHitToastAt <= 1500) return;
+  p.lastHitToastAt = now;
+  game.toast(s, text, 'error');
+}
+
 export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   if (p.dead || typeof m.id !== 'string') return;
   const now = performance.now();
@@ -489,7 +503,27 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   if (m.id.startsWith('m')) {
     const mon = game.monsters.get(m.id);
     if (!mon) return;
-    if (Math.hypot(mon.x - p.x, mon.y - p.y) > HIT_RANGE + monsterRadius(mon.kind)) return;
+    const dist = Math.hypot(mon.x - p.x, mon.y - p.y);
+    const ranged = rangedOf(held);
+    if (ranged) {
+      // Bow: long range and over fences, one arrow per shot.
+      if (dist > ranged.range + monsterRadius(mon.kind)) return;
+      if (countItem(p.inv, ranged.ammo) <= 0) {
+        hitToast(game, s, p, now, `Hết ${ITEMS[ranged.ammo].name.toLowerCase()}: chế tạo thêm (C)`);
+        return;
+      }
+      if (!spendStamina(game, s, p, now)) return;
+      removeItem(p.inv, ranged.ammo, 1);
+      p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
+      game.sendNear(p.x, p.y, { t: 'fx', kind: 'shot', x: round2(p.x), y: round2(p.y), x2: round2(mon.x), y2: round2(mon.y) });
+      damageMonster(game, mon, hitDamage(held, p.eff), { player: p, session: s });
+      return;
+    }
+    if (dist > HIT_RANGE + monsterRadius(mon.kind)) return;
+    if (fenceSeparates(world.byType('core'), p.x, p.y, mon.x, mon.y)) {
+      hitToast(game, s, p, now, 'Không đánh xuyên hàng rào được: ra ngoài rào hoặc dùng cung 🏹');
+      return;
+    }
     if (!spendStamina(game, s, p, now)) return;
     p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
     damageMonster(game, mon, hitDamage(held, p.eff), { player: p, session: s });

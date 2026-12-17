@@ -2,7 +2,7 @@
  * Always-visible HUD: stat bars + level/XP, hotbar, clock / online / ping, side menu, mode bar,
  * Blood Moon badge, boss bar, town invite cards, death overlay, hurt vignette.
  */
-import { HOTBAR_SIZE } from '../../../shared/index';
+import { HOTBAR_SIZE, ITEMS, countItem, rangedOf } from '../../../shared/index';
 import type { Inventory } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
@@ -181,7 +181,7 @@ export class Hud {
       el('div', { class: 'dead-card' }, [
         el('div', { class: 'dead-skull', text: '💀' }),
         el('div', { class: 'dead-title', text: 'Bạn đã gục ngã' }),
-        el('div', { class: 'dead-sub', text: 'Bạn sẽ hồi sinh tại giường hoặc nhà chính của mình (nếu có).' }),
+        el('div', { class: 'dead-sub', text: 'Bạn sẽ hồi sinh tại nhà của mình.' }),
         this.respawnBtn,
       ]),
     ]);
@@ -248,14 +248,23 @@ export class Hud {
   setHotbar(inv: Inventory, sel: number): void {
     this.inv = inv;
     let sig = `${sel}|`;
+    // Ranged weapons (bow) show the ammo left anywhere in the bag instead of a stack count.
+    const ammo: ({ icon: string; n: number } | null)[] = [];
     for (let i = 0; i < HOTBAR_SIZE; i++) {
       const s = inv[i];
-      sig += s ? `${s.item}:${s.qty},` : '-,';
+      const ranged = rangedOf(s?.item ?? null);
+      const a = ranged ? { icon: ITEMS[ranged.ammo].icon, n: countItem(inv, ranged.ammo) } : null;
+      ammo.push(a);
+      sig += s ? `${s.item}:${s.qty}:${a ? a.n : ''},` : '-,';
     }
     if (sig === this.hotbarSig) return;
     this.hotbarSig = sig;
     this.slots.forEach((s, i) => {
       renderSlot(s.icon, s.qty, inv[i]);
+      const a = ammo[i];
+      if (a) s.qty.textContent = `${a.icon}${a.n}`;
+      s.qty.classList.toggle('ammo', !!a);
+      s.qty.classList.toggle('empty', !!a && a.n <= 0);
       s.root.classList.toggle('selected', i === sel);
     });
   }

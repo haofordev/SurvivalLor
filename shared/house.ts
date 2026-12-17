@@ -44,6 +44,28 @@ export function insideFence(h: HouseLike, x: number, y: number): boolean {
   return houseDist(h, x, y) < fenceRadius(h.level);
 }
 
+/** A house as the fence rules need it: armor (hp) > 0 = intact fence. BuildingState and the server's Building fit. */
+export interface FencedHouse {
+  x: number;
+  y: number;
+  level?: number;
+  hp: number;
+}
+
+/**
+ * Some intact fence (house with armor > 0) has one point inside and the other outside.
+ * Melee never crosses it, either way: players cannot hit monsters on the other side (a bow can, see
+ * ItemDef.ranged), and monsters hit the fence instead of the player.
+ */
+export function fenceSeparates(houses: Iterable<FencedHouse>, ax: number, ay: number, bx: number, by: number): boolean {
+  for (const b of houses) {
+    if (b.hp <= 0) continue;
+    const h = { x: b.x, y: b.y, level: b.level ?? 1 };
+    if (insideFence(h, ax, ay) !== insideFence(h, bx, by)) return true;
+  }
+  return false;
+}
+
 /** Days 1..EARLY_DAYS: beyond this distance from your own house is monster territory. */
 export function safeRadius(level: number): number {
   return fenceRadius(level) + SAFE_MARGIN;

@@ -63,7 +63,7 @@ export class TownPanel extends Panel {
     this.createName = textInput('Tên thành (3–20 ký tự)', 20, create);
     this.createBtn = el('button', { class: 'btn btn-primary', text: '🏗️ Lập thành', onclick: create });
     this.noTown.append(
-      el('div', { class: 'town-intro', text: 'Bạn chưa thuộc thành nào. Lập thành để cùng xây trong lãnh địa của nhau, chat kênh Thành và cùng phòng thủ Đêm trăng máu.' }),
+      el('div', { class: 'town-intro', text: 'Bạn chưa thuộc thành nào. Lập thành để mở kho và chế tạo ở nhà của nhau, chat kênh Thành và cùng giữ nhà khi quái đến.' }),
       el('div', { class: 'section-title', text: 'Lập thành mới' }),
       this.requirement,
       el('div', { class: 'row' }, [this.createName, this.createBtn]),

@@ -21,6 +21,7 @@ import {
   TALENTS,
   clockLabel,
   countItem,
+  fenceSeparates,
   gameHour,
   hitCooldown,
   houseDist,
@@ -30,6 +31,8 @@ import {
   insideFence,
   isNight,
   moveCircle,
+  rangedOf,
+  removeItem,
   talentEffects,
 } from '../../../shared/index';
 import type {
@@ -68,7 +71,7 @@ import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
 import { FxLayer } from './fx';
 import { Input } from './input';
-import { Renderer, monsterRadius, type Hover, type Scene } from './render';
+import { Renderer, monsterRadius, type HitBlock, type Hover, type Scene } from './render';
 import { Treasures } from './treasures';
 import { ClientWorld } from './world';
 
@@ -547,8 +550,8 @@ export class Game implements Scene {
     const blood = !!time.bloodMoon;
     if (blood && !this.wasBloodMoon && !evening) toast('🩸 Đêm nay sẽ có Trăng máu — hãy chuẩn bị phòng thủ!', 'error', 6000);
     if (evening && !this.wasEvening) {
-      if (blood) toast('🩸 Trăng máu đang lên… quái vật sẽ kéo đến rất đông!', 'error', 6000);
-      else toast('🌙 Trời sắp tối, hãy về trong hàng rào nhà!', 'info', 5000);
+      if (blood) toast('🩸 Trăng máu đang lên… quái sẽ kéo đến nhà 3 đợt!', 'error', 6000);
+      else toast('🌙 Trời sắp tối: quái sẽ đến phá nhà. Ra khỏi rào để đánh, hoặc dùng cung 🏹 từ trong rào!', 'info', 6000);
     }
     // Dawn / dusk banners come from the server (v3 story beats).
     this.wasNight = night;
@@ -622,7 +625,8 @@ export class Game implements Scene {
       if (this.input.leftDown) this.hitHover();
       if (keys.has('Space') && !typing) {
         const t = this.nearestTarget();
-        if (t) this.tryHit(t.id, t.x, t.y);
+        if (t && 'blocked' in t) this.warnBlocked(t.blocked);
+        else if (t) this.tryHit(t.id, t.x, t.y, t.id.startsWith('m'));
       }
     }
 
@@ -801,8 +805,11 @@ export class Game implements Scene {
       }
     }
     if (best) {
-      const l = best.interp.latest;
-      this.hover = { kind: 'monster', m: best, inRange: Math.hypot(l.x - this.px, l.y - this.py) <= HIT_RANGE + monsterRadius(best.state.kind) };
+      const r = this.monsterReach(best);
+      const near = r.dist <= r.reach;
+      // No arrows: say so at any distance. Fence: only when the monster would otherwise be in reach.
+      const blocked = r.blocked === 'ammo' || (near && r.blocked) ? r.blocked : null;
+      this.hover = { kind: 'monster', m: best, inRange: near && !r.blocked, blocked };
       return;
     }
     let node = this.world.nodeOnTile(tx, ty);
@@ -852,16 +859,40 @@ export class Game implements Scene {
     return this.distToTile(tx, ty) <= HIT_RANGE + 0.5;
   }
 
-  private nearestTarget(): { id: string; x: number; y: number } | null {
+  private get held(): ItemId | null {
+    return this.me.inv[this.me.sel]?.item ?? null;
+  }
+
+  /**
+   * The held item against a monster (newest known position): center distance, reach (center to center),
+   * and what blocks the hit even in reach (melee across an intact fence, a bow without arrows).
+   */
+  private monsterReach(m: MonsterView): { dist: number; reach: number; blocked: HitBlock | null } {
+    const l = m.interp.latest;
+    const r = monsterRadius(m.state.kind);
+    const dist = Math.hypot(l.x - this.px, l.y - this.py);
+    const ranged = rangedOf(this.held);
+    if (ranged) return { dist, reach: ranged.range + r, blocked: countItem(this.me.inv, ranged.ammo) > 0 ? null : 'ammo' };
+    return { dist, reach: HIT_RANGE + r, blocked: fenceSeparates(this.world.cores.values(), this.px, this.py, l.x, l.y) ? 'fence' : null };
+  }
+
+  /** Space: the nearest monster the held item can hit, else the nearest node in melee range, else why a monster in reach can't be hit. */
+  private nearestTarget(): { id: string; x: number; y: number } | { blocked: HitBlock } | null {
     let best: { id: string; x: number; y: number } | null = null;
     let bestD = Infinity;
+    let blocked: HitBlock | null = null;
     for (const m of this.monsters.values()) {
-      const l = m.interp.latest;
-      const r = monsterRadius(m.state.kind);
-      const d = Math.hypot(l.x - this.px, l.y - this.py);
-      if (d <= HIT_RANGE + r && d - r < bestD) {
+      const r = this.monsterReach(m);
+      if (r.dist > r.reach) continue;
+      if (r.blocked) {
+        blocked ??= r.blocked;
+        continue;
+      }
+      const d = r.dist - monsterRadius(m.state.kind);
+      if (d < bestD) {
+        const l = m.interp.latest;
         best = { id: m.id, x: l.x, y: l.y };
-        bestD = d - r;
+        bestD = d;
       }
     }
     if (best) return best;
@@ -879,7 +910,9 @@ export class Game implements Scene {
         }
       }
     }
-    return best;
+    // A monster in reach that can't be hit (fence, no arrows): say why, even when Space hits a node instead.
+    if (best && blocked) this.warnBlocked(blocked);
+    return best ?? (blocked ? { blocked } : null);
   }
 
   /** Nearest chest / house that opens with E within INTERACT_RANGE (houses: of the house tile). */
@@ -913,14 +946,22 @@ export class Game implements Scene {
 
   private hitHover(): void {
     const h = this.hover;
-    if (!h || !h.inRange) return;
-    if (h.kind === 'monster') this.tryHit(h.m.id, h.m.x, h.m.y);
+    if (!h) return;
+    if (h.kind === 'monster' && h.blocked) this.warnBlocked(h.blocked);
+    if (!h.inRange) return;
+    if (h.kind === 'monster') this.tryHit(h.m.id, h.m.x, h.m.y, true);
     else if (h.kind === 'node') this.tryHit(h.node.id, h.node.x + 0.5, h.node.y + 0.5);
   }
 
-  private tryHit(id: string, x: number, y: number): void {
+  /** Hint for a monster in reach that the held item cannot hit (rate-limited, nothing is sent). */
+  private warnBlocked(why: HitBlock): void {
+    if (why === 'fence') this.warn('🚧 Không đánh xuyên hàng rào được: ra ngoài rào hoặc dùng cung 🏹');
+    else this.warn('🏹 Hết mũi tên: chế tạo thêm (C)');
+  }
+
+  private tryHit(id: string, x: number, y: number, monster = false): void {
     const now = performance.now();
-    const held = this.me.inv[this.me.sel]?.item ?? null;
+    const held = this.held;
     if (now - this.lastHitAt < hitCooldown(held, this.effects) * 1000 + 30) return;
     if (this.me.stamina < HIT_STAMINA_COST) {
       this.warn('⚡ Bạn đã kiệt sức — hãy nghỉ một chút');
@@ -928,6 +969,8 @@ export class Game implements Scene {
     }
     this.lastHitAt = now;
     this.me.stamina -= HIT_STAMINA_COST; // optimistic until the next snapshot
+    const ranged = monster ? rangedOf(held) : null;
+    if (ranged) removeItem(this.me.inv, ranged.ammo, 1); // the shot's arrow, optimistic too
     this.deps.send({ t: 'hit', id });
     this.self.swingAt = now;
     this.faceOverride = { a: Math.atan2(y - this.py, x - this.px), until: now + 220 };

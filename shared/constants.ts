@@ -37,7 +37,8 @@ export const CHEST_SIZE = 12;
 
 /** Default day / night lengths in real seconds (server may override from config). */
 export const DEFAULT_DAY_SECONDS = 780; // 13 min
-export const DEFAULT_NIGHT_SECONDS = 420; // 7 min
+/** Nights are short (v3): a few monsters come for the house, the players fight them, and morning comes. */
+export const DEFAULT_NIGHT_SECONDS = 180; // 3 min
 /** Every Nth day's night is a Blood Moon (day % N === 0). Server config may override. */
 export const DEFAULT_BLOOD_MOON_EVERY = 3;
 
@@ -100,6 +101,19 @@ export const NEST_HOME_MIN = 24;
 
 /** A monster hits a house fence at most once per this many seconds. */
 export const FENCE_HIT_INTERVAL = 3;
+/**
+ * A monster that has hit a house fence this many times gives up: it walks away from the house
+ * (no longer attacking) and despawns after LEAVE_SEC or once LEAVE_DIST tiles beyond the fence.
+ */
+export const RAID_HITS_BEFORE_LEAVE = 10;
+export const LEAVE_SEC = 20;
+export const LEAVE_DIST = 20;
+/**
+ * Ambient night monsters (zombies, wolves) do not spawn for a player within fenceRadius + NIGHT_QUIET_MARGIN
+ * of any house, and none spawn on tiles that close to a house: at home the only night attackers are the
+ * raiders sent against the house (see nightRaiders / bloodMoonWave in progression.ts).
+ */
+export const NIGHT_QUIET_MARGIN = 25;
 /** Armor restored per wood when repairing (architect talent raises it, see talentEffects). */
 export const REPAIR_ARMOR_PER_WOOD = 1;
 /** Each reinforcement (gia cố) adds this much max armor; a house can be reinforced 2 × its level times. */

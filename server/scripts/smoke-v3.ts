@@ -10,7 +10,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CORE_LEVELS,
+  HIT_RANGE,
   HOME_MIN_DISTANCE,
+  HOTBAR_SIZE,
+  LEAVE_SEC,
+  PLAYER_RADIUS,
+  RAID_HITS_BEFORE_LEAVE,
   INTERACT_RANGE,
   STORY,
   TALENT_ORDER,
@@ -18,6 +23,11 @@ import {
   TREASURE_SEE_RANGE,
   XP_REWARDS,
   adjustedHouseCost,
+  bloodMoonWave,
+  circleBlocked,
+  fenceRadius,
+  houseHitDamage,
+  nightRaiders,
   countItem,
   houseDist,
   houseMaxArmor,
@@ -27,6 +37,7 @@ import {
   repairWoodFor,
   safeRadius,
   talentEffects,
+  tileBlocked,
   type BuildingState,
   type Cost,
   type ItemId,
@@ -489,7 +500,10 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     before.xp = mayor.me!.xp;
     before.goal = mayor.me!.goal;
     mayorHouse = houseFor(mayor);
-    nests = lastOf(mayor, 'welcome')!.landmarks.filter((l) => l.kind === 'nest').length;
+    // Nests from the welcome plus those added later (other players' new houses) via `landmark`.
+    const nestIds = new Set(lastOf(mayor, 'welcome')!.landmarks.filter((l) => l.kind === 'nest').map((l) => l.id));
+    for (const m of mayor.msgs) if (m.t === 'landmark' && m.lm.kind === 'nest') nestIds.add(m.lm.id);
+    nests = nestIds.size;
     const ma = admin.mark();
     admin.send({ t: 'admin', cmd: 'close' });
     await admin.waitFor('status', (s) => !s.open, { since: ma });
@@ -544,7 +558,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const wave = await waitForLog(/Blood Moon wave 1/, 5000);
     const snap = await mayor.waitFor(
       'snap',
-      (s) => s.monsters.filter((m) => m.kind === 'zombie' && Math.hypot(m.x - h.x, m.y - h.y) <= 30).length >= 3,
+      (s) => s.monsters.filter((m) => m.kind === 'zombie' && Math.hypot(m.x - h.x, m.y - h.y) <= 30).length >= bloodMoonWave(s.time.day).zombie,
       { since: mark, timeout: 8000 },
     );
     const near = snap.monsters.filter((m) => Math.hypot(m.x - h.x, m.y - h.y) <= 30).length;
@@ -560,6 +574,94 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     assert(got === 10 * 2 || got === 5 * 2, `blood moon coins +${got}`);
     await member.waitFor('banner', (b) => b.text.startsWith('Đã sống sót qua Đêm trăng máu'), { since: 0, timeout: 10_000 });
     return `"${banner.text}"; ${wave.replace(/^\[[^\]]*\]\s*/, '')}; ${near} raiders; "${v.sub}"`;
+  });
+
+  // ---------------------------------------------------------------- Night raid, fence rule, bow
+
+  await step('night 1: one raider; no melee through the fence; a bow shoots over it; the raider leaves after 10 hits', async () => {
+    await ensureAlive(mayor);
+    await adminCmd({ cmd: 'setDay', day: 1 }, /Đã đặt ngày 1/);
+    let h = houseFor(mayor);
+    const center = { x: h.x + 0.5, y: h.y + 0.5 };
+    const fr = fenceRadius(h.level ?? 1);
+    if (!insideFence(houseOf(h), mayor.pos.x, mayor.pos.y)) await walkNear(mayor, center.x, center.y + 2, 1.5);
+    if (h.hp < h.maxHp) {
+      await give(mayor, 'mayor', 'wood', h.maxHp);
+      const m0 = mayor.mark();
+      mayor.send({ t: 'coreRepair' });
+      await mayor.waitFor('building', (m) => m.b.id === h.id && m.b.hp === m.b.maxHp, { since: m0 });
+    }
+    h = houseFor(mayor);
+    const armor0 = h.hp;
+
+    const mark = mayor.mark();
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'night' });
+    // Wait for the raider to reach the fence.
+    const atFence = await mayor.waitFor(
+      'snap',
+      (s) => s.monsters.some((m) => m.kind === 'zombie' && Math.hypot(m.x - center.x, m.y - center.y) <= fr + 1.2),
+      { since: mark, timeout: 45_000 },
+    );
+    const z0 = atFence.monsters.find((m) => m.kind === 'zombie' && Math.hypot(m.x - center.x, m.y - center.y) <= fr + 1.2)!;
+    // A free spot just inside the fence next to the raider (trees / rocks may stand there), reached by BFS.
+    const ang = Math.atan2(z0.y - center.y, z0.x - center.x);
+    const cw = mayor.world!;
+    const spot = [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3]
+      .map((da) => ({ x: center.x + Math.cos(ang + da) * (fr - 0.45), y: center.y + Math.sin(ang + da) * (fr - 0.45) }))
+      .find((p) => !tileBlocked(cw, Math.floor(p.x), Math.floor(p.y), false) && !circleBlocked(cw, p.x, p.y, PLAYER_RADIUS, false));
+    assert(spot, 'no free spot inside the fence next to the raider');
+    const route = planPath(cw, mayor.pos.x, mayor.pos.y, (tx, ty) => tx === Math.floor(spot.x) && ty === Math.floor(spot.y));
+    assert(route, 'no path to the spot next to the raider');
+    await walkPath(mayor, [...route, spot]);
+    assert(insideFence(houseOf(h), mayor.pos.x, mayor.pos.y), 'mayor is not inside the fence');
+
+    // Melee through the fence is refused (both ways: the zombie does not hurt the mayor either).
+    const zid = z0.id;
+    const zombie = () => mayor.lastSnap!.monsters.find((m) => m.id === zid);
+    await mayor.waitFor('snap', undefined, { since: mayor.mark() });
+    const z1 = zombie();
+    assert(z1, 'the raider vanished');
+    const dist = Math.hypot(z1.x - mayor.pos.x, z1.y - mayor.pos.y);
+    assert(dist <= HIT_RANGE + 0.35, `raider is ${dist.toFixed(2)} away, not in melee range`);
+    const hp0 = mayor.me!.hp;
+    const refused = await expectError(mayor, () => mayor.send({ t: 'hit', id: zid }), /xuyên hàng rào/);
+    await sleep(3500);
+    assert(mayor.me!.hp >= hp0, `the raider hurt the mayor through the fence (${hp0} -> ${mayor.me!.hp})`);
+
+    // Bow: one arrow per shot, over the fence.
+    await give(mayor, 'mayor', 'bow', 1);
+    await give(mayor, 'mayor', 'arrow', 5);
+    let slot = mayor.me!.inv.findIndex((x) => x?.item === 'bow');
+    if (slot >= HOTBAR_SIZE) {
+      const m0 = mayor.mark();
+      mayor.send({ t: 'swap', from: slot, to: 0 });
+      await mayor.waitMe((me) => me.inv[0]?.item === 'bow', { since: m0 });
+      slot = 0;
+    }
+    const m1 = mayor.mark();
+    mayor.send({ t: 'select', slot });
+    await mayor.waitMe((me) => me.sel === slot, { since: m1 });
+    const zhp = zombie()?.hp ?? 0;
+    const m2 = mayor.mark();
+    mayor.send({ t: 'hit', id: zid });
+    await mayor.waitFor('fx', (f) => f.kind === 'shot', { since: m2 });
+    const me = await mayor.waitMe((x) => countItem(x.inv, 'arrow') === 4, { since: m2 });
+    const s2 = await mayor.waitFor('snap', (s) => (s.monsters.find((m) => m.id === zid)?.hp ?? 0) < zhp, { since: m2 });
+    const zhp2 = s2.monsters.find((m) => m.id === zid)!.hp;
+
+    // The raider gives up after RAID_HITS_BEFORE_LEAVE fence hits, walks away and despawns.
+    const left = await waitForLog(new RegExp(`${zid} \\(zombie\\) leaves mayor's house after ${RAID_HITS_BEFORE_LEAVE} fence hits`), 45_000);
+    await mayor.waitFor('snap', (s) => !s.monsters.some((m) => m.id === zid), { since: mayor.mark(), timeout: (LEAVE_SEC + 3) * 1000 });
+    const armor = houseFor(mayor).hp;
+    assert(armor === armor0 - RAID_HITS_BEFORE_LEAVE * houseHitDamage('zombie', 1), `armor ${armor0} -> ${armor}`);
+    const raiders = new Set<string>();
+    for (const m of mayor.msgs.slice(mark)) {
+      if (m.t !== 'snap') continue;
+      for (const z of m.monsters) if (z.kind === 'zombie' && Math.hypot(z.x - center.x, z.y - center.y) <= fr + 4) raiders.add(z.id);
+    }
+    assert(raiders.size === nightRaiders(1).length, `${raiders.size} zombies came to the house on night 1`);
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'day' });
+    return `"${refused}"; bow: arrows 5 -> ${countItem(me.inv, 'arrow')}, raider hp ${zhp} -> ${zhp2}; ${left.replace(/^\[[^\]]*\]\s*/, '')}; armor ${armor0} -> ${armor}`;
   });
 
   // ---------------------------------------------------------------- Old world file

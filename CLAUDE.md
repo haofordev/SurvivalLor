@@ -43,81 +43,37 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Mỗi nhân vật mới được ngẫu nhiên 1 thiên phú bẩm sinh +5.
   - Mỗi nhà nằm trong một vùng tài nguyên khác nhau (Rừng rậm / Núi đá / Đồng cỏ) để người chơi phải trao đổi với nhau.
   - Khi đưa v3 lên: XÓA thế giới cũ và chơi lại từ ngày 1, GIỮ tài khoản. Thế giới cũ chuyển vào `data/backups/`, không xóa hẳn.
+- Chỉnh v3, người dùng yêu cầu ngày 2026-12-17:
+  - Ban đêm chỉ 1–2 con quái đến phá mỗi nhà (đêm 1: 1 con, từ đêm 2: 2 con; trăng máu: 3 đợt × 2 con, thêm khổng lồ từ ngày 6). Mỗi con đánh hàng rào tối đa 10 đòn rồi bỏ đi. Quanh nhà không có quái vãng lai ban đêm.
+  - Đêm ngắn để nhanh qua tối: mặc định 3 phút (`DEFAULT_NIGHT_SECONDS` 180). Server thật đã có `nightSeconds: 420` trong `data/config.json`, phải sửa tay thành 180 khi đưa lên.
+  - Không đánh cận chiến xuyên hàng rào còn giáp, cả hai chiều. Người chơi phải ra khỏi rào để đánh, trừ khi dùng Cung gỗ + Mũi tên (bắn 8 ô, qua rào, mỗi phát 1 mũi tên). Thêm nhiệm vụ "Cung tên" trước "Đêm đầu tiên".
 
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
 - Phase 2 xong và đã chạy thật: XP/cấp/thiên phú, chợ có escrow, rương, nhà chính + lãnh địa, thị trấn, Đêm trăng máu, boss Hộ vệ cổ đại, tháp canh.
 - Thêm biệt danh, bỏ đăng ký, admin tạo tài khoản: xong và đã chạy thật.
-- Phase 3 / protocol v3: ĐANG LÀM DỞ. Dừng lúc 17:35 ngày 2026-12-16, người dùng về nhà và làm tiếp buổi tối. Chi tiết ở mục "Đang dở" ngay dưới.
+- Phase 3 / protocol v3: XONG CODE VÀ ĐÃ TEST, CHƯA LÊN SERVER THẬT (2026-12-17). Chi tiết ở mục ngay dưới.
 
-### Đang dở: v3 (ghi lúc dừng, 2026-12-16 17:35)
+### v3: trạng thái ngày 2026-12-17
 
-Làm tiếp từ đây. Code v3 đã commit lên `main` dù chưa test xong (người dùng yêu cầu đẩy để làm tiếp ở máy khác).
+**Đã xong và đã kiểm tra:**
+- Toàn bộ v3 (nhà, hàng rào, giáp, vùng tài nguyên, ổ quái, rương báu, nhiệm vụ, minimap, chợ phím K) cộng phần chỉnh ngày 2026-12-17 (đêm 3 phút, 1–2 quái phá nhà, đánh 10 đòn rồi bỏ đi, không đánh xuyên rào, Cung gỗ + Mũi tên).
+- Quái phá nhà đi tới nhà theo bản đồ khoảng cách BFS (`walkToHouse` trong `server/src/monsters.ts`), vì nhà trong vùng núi đá hay kẹt quái sau đá.
+- `npm run typecheck`: sạch.
+- `npm run smoke -w server`: PASS hết (gồm `smoke-v3.ts`: đêm 1 chỉ 1 quái, không đánh xuyên rào, cung bắn qua rào, quái bỏ đi sau 10 đòn).
+- `npm run test-world -w server` (`server/scripts/test-world.ts`, không cần server): bản đồ, vùng, ổ quái, rương báu (hiện trong 6 ô, mở, mất, xuất hiện lại sau 900 giây). 173/173 trên 5 seed; đã chạy thêm 59 seed, không lỗi.
+- E2E Chrome headless với server v3 thật (cổng 3955, data và client build tạm): vào game có nhà, banner, thiên phú bẩm sinh, nhiệm vụ, đồng hồ; M, K, E, C; cung bắn qua rào; quái không đánh được người trong rào; R sửa nhà; ra ngoài đánh được quái; bình minh; không lỗi console. Script nằm ở scratchpad của phiên (máy khác không có): điều khiển Chrome qua CDP, đọc frame WebSocket để biết vị trí. Lưu ý: headless Chrome chỉ nhận phím sau `Page.bringToFront` + một cú click; lần đầu vào game bảng Hướng dẫn (H) tự mở, phải đóng.
 
-**Tình trạng lúc dừng:**
-- **Hợp đồng `shared/`:**
-  - protocol.ts v3;
-  - house.ts;
-  - data.ts: CORE_LEVELS 10 cấp, BIOMES, TREASURES, STORY 14 nhiệm vụ;
-  - progression.ts: monsterScale, houseHitDamage, thiên phú bẩm sinh, talent effects đổi tên;
-  - constants.ts: khối v3, MAP 192;
-  - types.ts: Terrain.Rocky, BiomeId, TreasureTier.
-- **Typecheck:** `npm run typecheck` sạch cả server và client.
-- **Server v3 KHỞI ĐỘNG ĐƯỢC:** tạo thế giới 192×192, 19 chỗ đặt nhà theo vùng, 6 ổ quái, 32 rương báu (16 gỗ cũ, 10 sắt, 6 cổ vật).
-- **CHƯA chạy:**
-  - smoke test đầy đủ;
-  - kiểm thử client với server thật v3. Client mới chỉ thử với server giả lập.
-- **Client (xong, typecheck sạch, đã chụp ảnh với server giả lập):**
-  - bỏ chế độ xây;
-  - bảng Nhà (`client/src/ui/house.ts`): sửa / gia cố / nâng cấp / kho / vùng; phím R sửa nhanh;
-  - vẽ hàng rào, 5 kiểu nhà, thanh giáp, ổ quái;
-  - vòng an toàn ngày 1–2 và viền đỏ cảnh báo;
-  - đồng hồ đếm ngược trời tối;
-  - thẻ nhiệm vụ;
-  - thiên phú bẩm sinh;
-  - setDay trong bảng Admin;
-  - minimap và bản đồ toàn màn hình M (`client/src/ui/minimap.ts`); Chợ chuyển sang phím K;
-  - rương báu và thanh mở rương (`client/src/game/treasures.ts`).
-- **Server (gần xong, CHƯA kiểm chứng):**
-  - `houses.ts`: cấp nhà, hàng rào, giáp, nâng cấp / gia cố / sửa, kho;
-  - `nests.ts`: quái canh ổ;
-  - `story.ts`: nhiệm vụ;
-  - `beats.ts`: thông báo chiều tối / bình minh, quái săn ngày 1–2;
-  - `sites.ts`, `mapgen.ts`: chỗ đặt nhà, vùng tài nguyên, ổ quái;
-  - `treasures.ts`: rương báu;
-  - các file cũ đã sửa theo v3.
-- **Test:**
-  - `server/scripts/smoke-phase2.ts` đã bị xóa.
-  - `server/scripts/smoke.ts` và `smoke-v3.ts` đang được viết lại, chưa chạy hết.
-  - Agent BE-world đang viết thêm test riêng cho bản đồ và rương thì bị dừng; file đó chưa có.
-
-**Việc còn lại, theo thứ tự:**
-1. `npm run typecheck`, rồi `npm run smoke -w server`. Sửa smoke cho hết lỗi; phần v3 ở `server/scripts/smoke-v3.ts`, cần nối vào script `smoke` nếu chưa nối.
-2. Viết hoặc chạy test bản đồ và rương báu:
-   - các chỗ đặt nhà cách nhau ≥ 40 ô;
-   - mỗi vùng có đúng loại tài nguyên chính;
-   - rương chỉ hiện trong 6 ô, mở được, có đồ, biến mất rồi xuất hiện lại.
-3. Chạy thử end-to-end bằng Chrome headless với server v3 thật (cổng 39xx, DATA_DIR tạm, `CLIENT_DIST` tạm build bằng `npx vite build --outDir <tmp>`). Kiểm tra:
-   - vào game được cấp nhà, thiên phú bẩm sinh và banner;
-   - hàng rào mất `ngày` giáp mỗi đòn, vỡ ở 0, sửa bằng R;
-   - nâng cấp, gia cố;
-   - nhiệm vụ chạy;
-   - vùng ổ quái ngày 1–2;
-   - minimap;
-   - mở rương;
-   - chợ phím K.
-   Trên máy cũ có sẵn script thử: thư mục scratchpad `live-v3.mjs`, `mock-v3.mjs`, `fe-map/`. Đó là thư mục tạm, máy khác không có.
-4. Đối chiếu số liệu thực tế với `docs/GAME_RULES.md`, sửa các chỗ (v3) cho khớp code.
-5. Hỏi người dùng rồi mới đưa lên server thật:
-   - dừng server, chuyển `data/world.json` vào `data/backups/` (XÓA thế giới, GIỮ `data/accounts.json`);
+**Việc còn lại:**
+1. Hỏi người dùng rồi mới đưa lên server thật:
+   - dừng server, chuyển `data/world.json` vào `data/backups/` (XÓA thế giới, GIỮ `data/accounts.json`); server v3 tự làm việc này khi gặp world.json v2 (tự sao lưu `pre-v3-*.json` rồi tạo thế giới mới);
+   - sửa `data/config.json`: `nightSeconds` 420 → 180;
    - `npm run build`, `npm start`;
    - báo mọi người vào lại.
-6. Cập nhật mục Trạng thái này, commit và push.
+2. Commit và push khi người dùng đồng ý.
 
-**Lưu ý vận hành:**
-- Server thật trên máy host lúc dừng vẫn chạy bản v2, đã nạp vào bộ nhớ, nên mọi người vẫn chơi được, và `client/dist` vẫn là bản build v2.
-- Nhưng code trên đĩa giờ là v3. Nếu server thật bị khởi động lại (tắt máy, `npm start`), nó sẽ chạy server v3 với client v2 cũ và thế giới v2 cũ: KHÔNG khớp. Phải làm đủ bước 5, hoặc quay về commit `d63a37a` để chạy lại bản v2.
+**Lưu ý vận hành:** code trên đĩa là v3 nhưng `client/dist` còn là bản build v2. Đừng `npm start` khi chưa `npm run build`. Muốn chạy lại bản v2 thì quay về commit `d63a37a`.
 
 ## Kiến trúc
 
@@ -148,6 +104,7 @@ npm run build             # build client vào client/dist
 npm start                 # server phục vụ client/dist trên :3000
 npm run typecheck         # server + client
 npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
+npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
 ```
 
 ## Quy tắc làm việc

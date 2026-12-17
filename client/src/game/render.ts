@@ -16,6 +16,7 @@ import {
   coreLevelDef,
   darkness,
   fenceRadius,
+  rangedOf,
   safeRadius,
 } from '../../../shared/index';
 import type { BuildingState, BuildingType, Landmark, MonsterKind, NodeKind, NodeState, TimeState, TreasureState } from '../../../shared/index';
@@ -28,9 +29,12 @@ import { TerrainLayer } from './terrain';
 import { drawTreasure, type Treasures } from './treasures';
 import type { ClientWorld } from './world';
 
+/** Why a monster in reach cannot be hit: melee across an intact fence, or a bow without arrows. */
+export type HitBlock = 'fence' | 'ammo';
+
 export type Hover =
   | { kind: 'node'; node: NodeState; inRange: boolean }
-  | { kind: 'monster'; m: MonsterView; inRange: boolean }
+  | { kind: 'monster'; m: MonsterView; inRange: boolean; blocked: HitBlock | null }
   /** Chest or house that opens with E / right click (own house: house panel; town member's: storage). */
   | { kind: 'building'; b: BuildingState; inRange: boolean };
 
@@ -290,6 +294,7 @@ export class Renderer {
     }
     if (dark > 0.25) this.drawEyeGlow(sc, dark);
     sc.treasures.drawGlints(ctx, this, now, dark);
+    this.drawBowRange(sc);
     this.drawInteraction(sc, now);
     sc.fx.drawWorld(ctx, now);
 
@@ -1046,6 +1051,21 @@ export class Renderer {
     return b.y + Math.min(0, buildingSprite(b.type).oy);
   }
 
+  /** Holding a ranged weapon (bow): faint dashed circle of its range around the own player. */
+  private drawBowRange(sc: Scene): void {
+    const p = sc.self;
+    const ranged = p.state.dead ? null : rangedOf(p.state.held);
+    if (!ranged) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineWidth = 0.05;
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.setLineDash([0.3, 0.25]);
+    circle(ctx, p.x, p.y, ranged.range);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawInteraction(sc: Scene, now: number): void {
     const h = sc.hover;
     if (!h) return;
@@ -1178,7 +1198,8 @@ export class Renderer {
         this.label(NODES[h.node.kind].name, this.sx(h.node.x + 0.5), this.sy(top) - 12, h.inRange ? '#ffffff' : '#ffb0b0', 11);
       } else if (h.kind === 'monster') {
         const R = monsterRadius(h.m.state.kind);
-        this.label(MONSTERS[h.m.state.kind].name, this.sx(h.m.x), this.sy(h.m.y - R) - 16, h.inRange ? '#ffdddd' : '#ffb0b0', 11);
+        const why = h.blocked === 'fence' ? ' · 🚧 bên kia rào' : h.blocked === 'ammo' ? ' · hết mũi tên' : '';
+        this.label(MONSTERS[h.m.state.kind].name + why, this.sx(h.m.x), this.sy(h.m.y - R) - 16, h.inRange ? '#ffdddd' : '#ffb0b0', 11);
       } else {
         let name: string;
         if (h.b.type === 'core') name = h.b.owner === sc.username ? '🏠 Nhà của bạn' : `📦 Kho nhà ${sc.nameOf(h.b.owner)}`;

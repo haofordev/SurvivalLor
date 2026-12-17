@@ -10,6 +10,7 @@ import {
   INTERACT_RANGE,
   ITEMS,
   MAX_CORE_LEVEL,
+  RAID_HITS_BEFORE_LEAVE,
   XP_REWARDS,
   adjustedHouseCost,
   canAfford,
@@ -179,19 +180,29 @@ export class HouseSystem {
     if (b.hp <= 0) this.onBroken(b);
   }
 
-  /** A monster ran into house `b`'s fence: hit it (at most once per FENCE_HIT_INTERVAL; only defended houses lose armor). */
+  /**
+   * A monster ran into house `b`'s fence: hit it (at most once per FENCE_HIT_INTERVAL; only defended houses
+   * lose armor). After RAID_HITS_BEFORE_LEAVE hits the monster gives up and leaves.
+   */
   fenceHit(m: Monster, b: Building): void {
     const game = this.game;
     const now = game.world.simTime;
-    if (now < m.nextFenceHit) return;
+    if (m.leaving || now < m.nextFenceHit) return;
     m.nextFenceHit = now + FENCE_HIT_INTERVAL;
     const cx = b.x + 0.5;
     const cy = b.y + 0.5;
     const ang = Math.atan2(m.y - cy, m.x - cx);
     m.a = ang + Math.PI;
-    if (b.hp <= 0 || !this.defended(b)) return;
-    const r = fenceRadius(b.level ?? 1);
-    this.damage(b, houseHitDamage(m.kind, game.world.day), { x: cx + Math.cos(ang) * r, y: cy + Math.sin(ang) * r });
+    if (b.hp <= 0) return;
+    m.fenceHits++;
+    if (this.defended(b)) {
+      const r = fenceRadius(b.level ?? 1);
+      this.damage(b, houseHitDamage(m.kind, game.world.day), { x: cx + Math.cos(ang) * r, y: cy + Math.sin(ang) * r });
+    }
+    if (m.fenceHits >= RAID_HITS_BEFORE_LEAVE && game.monsters.has(m.id)) {
+      game.mobs.startLeaving(m, b);
+      log(`${m.id} (${m.kind}) leaves ${b.owner}'s house after ${m.fenceHits} fence hits`);
+    }
   }
 
   private onBroken(b: Building): void {

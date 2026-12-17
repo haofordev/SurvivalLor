@@ -48,7 +48,7 @@ export class LoginScreen {
       el('div', { class: 'card login-card' }, [
         el('div', { class: 'logo', text: '🌲' }),
         el('h1', { text: 'Wood Survival Online' }),
-        el('p', { class: 'subtitle', text: 'Thu thập · Chế tạo · Xây dựng · Sống sót qua đêm' }),
+        el('p', { class: 'subtitle', text: 'Thu thập · Chế tạo · Giữ nhà · Sống sót qua đêm' }),
         opts.message ? el('div', { class: 'notice-box', text: opts.message }) : null,
         form,
       ]),

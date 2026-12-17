@@ -18,6 +18,7 @@ export function itemTip(slot: Slot | null | undefined, extra?: string): TipConte
   if (d.food) lines.push(`🍗 +${d.food} no`);
   if (d.heal) lines.push(`❤ +${d.heal} máu`);
   if (d.damage) lines.push(`⚔ Sát thương: ${d.damage}`);
+  if (d.ranged) lines.push(`🎯 Tầm bắn ${d.ranged.range} ô, bắn được qua hàng rào · mỗi phát 1 ${ITEMS[d.ranged.ammo].icon} ${ITEMS[d.ranged.ammo].name}`);
   if (d.gather) {
     for (const [kind, power] of Object.entries(d.gather)) lines.push(`${GATHER_LABEL[kind] ?? kind} ×${power}`);
   }

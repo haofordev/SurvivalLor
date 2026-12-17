@@ -1,5 +1,10 @@
-/** Blood Moon: dusk warning, raid waves against defended houses, dawn rewards (half if the fence fell). */
-import { XP_REWARDS, addItem, gameHour, isNight } from '../../shared/index';
+/**
+ * Night raids against houses. Every night each defended house (owner or a town member in the world) gets
+ * a few raiders: on a normal night one per wave (nightRaiders: 1 on night 1, then 2); on a Blood Moon
+ * three bigger waves (bloodMoonWave), a dusk warning and dawn rewards (half if the fence fell).
+ * Raiders give up after RAID_HITS_BEFORE_LEAVE fence hits (houses.ts), so nights stay short.
+ */
+import { RAID_HITS_BEFORE_LEAVE, XP_REWARDS, addItem, bloodMoonWave, gameHour, isNight, nightRaiders, type MonsterKind } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
 import { isInt } from './util';
@@ -7,13 +12,16 @@ import { giveXp } from './xp';
 
 /** In-game hour of the dusk warning. */
 export const BLOOD_WARN_HOUR = 18.5;
-/** Raid waves start at these fractions of the night. */
-const WAVES = [0, 0.3, 0.6];
+/** Blood Moon raid waves start at these fractions of the night. */
+const BLOOD_WAVES = [0, 0.3, 0.6];
+/** Normal nights: wave i (one raider per house, nightRaiders(day)[i]) starts at NIGHT_WAVES[i] of the night. */
+const NIGHT_WAVES = [0.05, 0.3];
 
-interface BloodNight {
+interface RaidNight {
   day: number;
+  blood: boolean;
   waves: number;
-  /** Houses that received at least one raid wave tonight. */
+  /** Blood Moon: houses that received at least one raid wave tonight. */
   raided: Set<string>;
 }
 
@@ -21,7 +29,7 @@ export class BloodMoon {
   /** Day forced to be a Blood Moon by the admin. */
   forcedDay: number | null = null;
   private warnedDay: number | null = null;
-  private night: BloodNight | null = null;
+  private night: RaidNight | null = null;
 
   constructor(private readonly game: Game) {}
 
@@ -63,34 +71,45 @@ export class BloodMoon {
     const game = this.game;
     const w = game.world;
     const df = game.dayFraction;
-    if (!this.isBloodDay(w.day)) return;
-    if (gameHour(w.t, df) >= BLOOD_WARN_HOUR && this.warnedDay !== w.day) {
+    const blood = this.isBloodDay(w.day);
+    if (blood && gameHour(w.t, df) >= BLOOD_WARN_HOUR && this.warnedDay !== w.day) {
       this.warnedDay = w.day;
-      game.bannerAll('blood', '🩸 ĐÊM TRĂNG MÁU', 'Quái kéo đến từng đợt tấn công nhà của bạn. Ở trong hàng rào và sửa nhà (R)!');
+      game.bannerAll(
+        'blood',
+        '🩸 ĐÊM TRĂNG MÁU',
+        `Quái kéo đến 3 đợt phá nhà, mỗi con đánh tối đa ${RAID_HITS_BEFORE_LEAVE} đòn. Ra khỏi rào hạ chúng hoặc bắn cung 🏹, sửa nhà (R)!`,
+      );
       log(`Blood Moon warning (day ${w.day})`);
     }
     if (!isNight(w.t, df)) return;
-    if (!this.night || this.night.day !== w.day) this.night = { day: w.day, waves: 0, raided: new Set() };
+    if (!this.night || this.night.day !== w.day) this.night = { day: w.day, blood, waves: 0, raided: new Set() };
     const night = this.night;
+    const times = night.blood ? BLOOD_WAVES : NIGHT_WAVES.slice(0, nightRaiders(w.day).length);
     const progress = (w.t - df) / (1 - df);
-    if (night.waves >= WAVES.length || progress < WAVES[night.waves]) return;
-    while (night.waves + 1 < WAVES.length && progress >= WAVES[night.waves + 1]) night.waves++; // skip waves we are late for
+    if (night.waves >= times.length || progress < times[night.waves]) return;
+    while (night.waves + 1 < times.length && progress >= times[night.waves + 1]) night.waves++; // skip waves we are late for
     this.spawnWave(night);
     night.waves++;
   }
 
-  /** One wave per defended house: 2 + level zombies and floor(level / 3) brutes, outside the fence. */
-  private spawnWave(night: BloodNight): void {
+  /** Raiders of the current wave against every defended house, spawned outside the fence. */
+  private spawnWave(night: RaidNight): void {
+    let kinds: MonsterKind[];
+    if (night.blood) {
+      const wave = bloodMoonWave(night.day);
+      kinds = [...Array<MonsterKind>(wave.zombie).fill('zombie'), ...Array<MonsterKind>(wave.brute).fill('brute')];
+    } else {
+      kinds = [nightRaiders(night.day)[night.waves]];
+    }
     let total = 0;
     let houses = 0;
     for (const core of [...this.game.world.byType('core')]) {
       if (!this.game.houses.defended(core)) continue;
-      const level = core.level ?? 1;
-      night.raided.add(core.id);
-      total += this.game.mobs.spawnRaid(core, 2 + level, Math.floor(level / 3));
+      if (night.blood) night.raided.add(core.id);
+      total += this.game.mobs.spawnRaid(core, kinds);
       houses++;
     }
-    log(`Blood Moon wave ${night.waves + 1}: ${total} raiders against ${houses} house(s)`);
+    log(`${night.blood ? 'Blood Moon' : 'Night raid'} wave ${night.waves + 1}: ${total} raider(s) against ${houses} house(s)`);
   }
 
   /** Called at dawn with the day whose night just ended. Full reward if the fence held, half if it was broken. */

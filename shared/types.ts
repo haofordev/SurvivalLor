@@ -48,7 +48,9 @@ export type ItemId =
   | 'stone_pickaxe'
   | 'spear'
   | 'stone_sword'
-  | 'guardian_sword';
+  | 'guardian_sword'
+  | 'bow'
+  | 'arrow';
 
 export type TalentId =
   | 'lumberjack'

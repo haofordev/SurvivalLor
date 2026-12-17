@@ -10,6 +10,7 @@ import {
   houseHitDamage,
   inDangerZone,
   isNight,
+  nightRaiders,
 } from '../../shared/index';
 import type { Game } from './game';
 import { houseLike } from './houses';
@@ -51,7 +52,12 @@ export class DayBeats {
     this.duskDay = w.day;
     if (game.blood.isBloodDay(w.day)) return; // the Blood Moon has its own warning
     const hit = houseHitDamage('zombie', w.day);
-    game.bannerAll('info', `🌙 Đêm thứ ${w.day}`, `Quái mạnh hơn mỗi đêm · mỗi đòn vào nhà −${hit} giáp · ở trong hàng rào và sửa nhà (R)`);
+    const n = nightRaiders(w.day).length;
+    game.bannerAll(
+      'info',
+      `🌙 Đêm thứ ${w.day}`,
+      `${n} con quái sẽ đến phá nhà · mỗi đòn vào rào −${hit} giáp · ra khỏi rào hạ chúng hoặc bắn cung 🏹, sửa nhà (R)`,
+    );
   }
 
   /** A new day began; `prevDay` is the day whose night just ended. */
