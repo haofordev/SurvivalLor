@@ -156,7 +156,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Deploy 11:40: thế giới đang mở (người dùng vừa tự reset 2 lần bằng nút lúc 11:24, bản đồ mới, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:39:50), sao lưu tay `data/backups/manual-pre-camera-world-20261217-113954.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 11:40:14. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy lại smoke vì server không đổi kể từ lần smoke 75/75 lúc 11:22.
 - `npm run typecheck` sạch. Chrome headless (cổng 3965): chụp 1920×950 ban đêm, ban ngày và 1366×768: chỉ thấy nhà, hàng rào và quanh đó; cây, đá, nhân vật nét; ánh sáng đêm đúng; mũi tên "⚔ N m" vẫn hiện; không lỗi console.
 
-**Vùng an toàn ngày 1–2 nhỏ lại (hàng rào + 6 ô): xong, đã kiểm tra, CHƯA lên server thật.**
+**Vùng an toàn ngày 1–2 nhỏ lại (hàng rào + 6 ô): xong, đã kiểm tra, đã lên server thật 12:56 ngày 2026-12-17 (commit `d88ef7f`).**
+- Deploy 12:56: thế giới đang mở (người dùng reset bằng nút lúc 12:50, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 12:55:52), sao lưu tay `data/backups/manual-pre-safezone-world-20261217-125553.json` và `…-config-…`, build, mở lại cửa sổ. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Người dùng tự vào lại và mở thế giới lúc 12:56:15, trước script admin (script chỉ thấy "already open" nhưng vẫn thay phiên của họ 1 giây). Lần sau: xem log trước khi chạy script mở thế giới.
 - Chỉ đổi `SAFE_MARGIN` trong `shared/constants.ts`; server (săn người ngày 1–2, quái không đánh trong vùng), vòng đỏ trên màn hình và bản đồ đều đọc `safeRadius`.
 - `npm run typecheck` sạch; test-rules 51/51; test-world 178/178; smoke 75/75 (gồm các bước vùng an toàn trong `smoke-v3.ts`).
 
