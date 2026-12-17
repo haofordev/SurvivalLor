@@ -52,6 +52,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Màn sương ban đêm: đứng ngoài mọi hàng rào thì sát thương và sức thu thập còn 10%, nhận ×3 sát thương từ quái. Ban đêm phải thủ trong rào (bắn cung, sửa nhà). Hằng số `FOG_*`, hàm `inFog`.
   - Cung gỗ giảm từ 10 xuống 5 sát thương.
   - Ngày 1–2, vùng an toàn (vòng đỏ): ra ngoài thì mọi quái trong 20 ô đuổi theo, quái săn tối đa 2 + ngày con mỗi lần ra (không còn vô tận). Chạy vào vòng đỏ là thoát: quái bỏ đi, trong vòng đỏ không quái nào đánh mình (trừ quái phá nhà ban đêm).
+  - Ngày 2026-12-17 (sau khi có camera gần 9 × 9 ô) người dùng yêu cầu "thu nhỏ phạm vi an toàn ban đầu lại": `SAFE_MARGIN` 14 → 6 (nhà cấp 1: 17 → 9 ô). Con số 6 do tôi (Claude) chọn, người dùng chưa duyệt.
   - Ổ quái có quân canh cố định mỗi ngày (min(10, 4 + ngày)), giết hết thì boss Chúa ổ ra, hạ Chúa ổ là diệt ổ, ai góp ≥5% được xu + 1 mảnh cổ vật + XP. Quái ổ chết thì sáng hôm sau có lại; ổ bị diệt thì sáng hôm sau mọc lại mạnh hơn 50% mỗi lần (`nestPower`), thưởng tăng theo. (Ban đầu người dùng chọn "ổ hồi lại sau 30 phút", rồi đổi thành "hôm sau có lại, +50%".)
 - Chỉnh v3 lần 3, người dùng yêu cầu ngày 2026-12-17 (kèm ảnh chụp game ở zoom gần nhất; chi tiết ở `docs/GAME_RULES.md` §9, §22):
   - Zoom cố định ở mức gần nhất (`ZOOM` 1,6 trong `client/src/game/Game.ts`), "cho giống game hơn". Ban đầu vẫn cho lăn chuột thu nhỏ; sau đó người dùng yêu cầu bỏ hẳn zoom (2026-12-17), con lăn không làm gì nữa.
@@ -154,6 +155,10 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Chỉ sửa client (`client/src/game/Game.ts`, `sprites.ts`, `terrain.ts`, `treasures.ts`); server không đổi.
 - Deploy 11:40: thế giới đang mở (người dùng vừa tự reset 2 lần bằng nút lúc 11:24, bản đồ mới, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:39:50), sao lưu tay `data/backups/manual-pre-camera-world-20261217-113954.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 11:40:14. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy lại smoke vì server không đổi kể từ lần smoke 75/75 lúc 11:22.
 - `npm run typecheck` sạch. Chrome headless (cổng 3965): chụp 1920×950 ban đêm, ban ngày và 1366×768: chỉ thấy nhà, hàng rào và quanh đó; cây, đá, nhân vật nét; ánh sáng đêm đúng; mũi tên "⚔ N m" vẫn hiện; không lỗi console.
+
+**Vùng an toàn ngày 1–2 nhỏ lại (hàng rào + 6 ô): xong, đã kiểm tra, CHƯA lên server thật.**
+- Chỉ đổi `SAFE_MARGIN` trong `shared/constants.ts`; server (săn người ngày 1–2, quái không đánh trong vùng), vòng đỏ trên màn hình và bản đồ đều đọc `safeRadius`.
+- `npm run typecheck` sạch; test-rules 51/51; test-world 178/178; smoke 75/75 (gồm các bước vùng an toàn trong `smoke-v3.ts`).
 
 **HUD trong khung vuông + zoom 9 × 9 ô: xong, đã kiểm tra, đã lên server thật 12:12 ngày 2026-12-17 (commit `02a2558`).**
 - Deploy 12:12: thế giới đang mở (người dùng reset bằng nút lúc 12:03, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 12:11:48), sao lưu tay `data/backups/manual-pre-hud-square-world-20261217-121149.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 12:12:06. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy smoke vì server không đổi kể từ lần 75/75 lúc 11:22.

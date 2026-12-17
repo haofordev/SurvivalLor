@@ -231,7 +231,7 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
 
 ## 11. Ngày 1–2 và ổ quái (v3)
 
-- **Vùng an toàn** trong ngày 1 và 2 = bán kính hàng rào + 14 ô quanh nhà mình (cấp 1: 17 ô). Bản đồ vẽ vòng đỏ đánh dấu.
+- **Vùng an toàn** trong ngày 1 và 2 = bán kính hàng rào + 6 ô quanh nhà mình (`SAFE_MARGIN` trong `shared/constants.ts`; cấp 1: 9 ô, cấp 2–3: 10 ô). Bản đồ vẽ vòng đỏ đánh dấu. Trước 2026-12-17 (lần chỉnh thứ hai trong ngày) là hàng rào + 14 ô (cấp 1: 17 ô).
   - (từ 2026-12-17) Trong vùng an toàn **không quái nào đánh mình**, trừ quái được gửi tới phá nhà ban đêm.
 - Ra ngoài vùng an toàn trong ngày 1–2 (từ 2026-12-17, hằng số `HUNT*` trong `shared/constants.ts`):
   - Hiện thông báo "⚠ VÙNG Ổ QUÁI" (tối đa 20 giây một lần).

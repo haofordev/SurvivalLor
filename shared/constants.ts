@@ -104,8 +104,11 @@ export const HOME_LAIR_MIN = 24;
 
 /** Days 1..EARLY_DAYS: farther than safeRadius(level) from your own house is monster territory (vùng ổ quái). */
 export const EARLY_DAYS = 2;
-/** safeRadius(level) = fence radius + SAFE_MARGIN. */
-export const SAFE_MARGIN = 14;
+/**
+ * safeRadius(level) = fence radius + SAFE_MARGIN (level 1: 3 + 6 = 9 tiles, about two close-camera screens).
+ * Shrunk from 14 (level 1: 17) on 2026-12-17 at the user's request ("thu nhỏ phạm vi an toàn ban đầu lại").
+ */
+export const SAFE_MARGIN = 6;
 
 /**
  * Days 1..EARLY_DAYS, outside the safe zone: at most HUNTERS_PER_TRIP_BASE + day hunters are sent after a
