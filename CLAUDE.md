@@ -155,7 +155,9 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Deploy 11:40: thế giới đang mở (người dùng vừa tự reset 2 lần bằng nút lúc 11:24, bản đồ mới, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:39:50), sao lưu tay `data/backups/manual-pre-camera-world-20261217-113954.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 11:40:14. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy lại smoke vì server không đổi kể từ lần smoke 75/75 lúc 11:22.
 - `npm run typecheck` sạch. Chrome headless (cổng 3965): chụp 1920×950 ban đêm, ban ngày và 1366×768: chỉ thấy nhà, hàng rào và quanh đó; cây, đá, nhân vật nét; ánh sáng đêm đúng; mũi tên "⚔ N m" vẫn hiện; không lỗi console.
 
-**HUD trong khung vuông + zoom 9 × 9 ô: xong, đã kiểm tra, CHƯA lên server thật.**
+**HUD trong khung vuông + zoom 9 × 9 ô: xong, đã kiểm tra, đã lên server thật 12:12 ngày 2026-12-17 (commit `02a2558`).**
+- Deploy 12:12: thế giới đang mở (người dùng reset bằng nút lúc 12:03, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 12:11:48), sao lưu tay `data/backups/manual-pre-hud-square-world-20261217-121149.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 12:12:06. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy smoke vì server không đổi kể từ lần 75/75 lúc 11:22.
+- Lưu ý: sau mỗi lần deploy client, người chơi phải F5; tự nối lại sau khi server khởi động lại không tải code mới (người dùng từng gửi ảnh bản cũ vì chưa F5).
 - Chỉ sửa client (`client/src/game/Game.ts`, `client/src/game/render.ts`, `client/src/style.css`); server không đổi.
 - `npm run typecheck` sạch. Chrome headless (cổng 3969): 1906×921 ngày, đêm, mở túi đồ; 1366×657, 1536×730, 600×900: khung, canvas, HUD trùng nhau; không khối HUD nào chồng nhau hay lòi ra ngoài khung (đo bằng getBoundingClientRect); không lỗi console.
 
