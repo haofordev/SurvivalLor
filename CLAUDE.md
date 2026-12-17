@@ -70,7 +70,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Phase 2 xong và đã chạy thật: XP/cấp/thiên phú, chợ có escrow, rương, nhà chính + lãnh địa, thị trấn, Đêm trăng máu, boss Hộ vệ cổ đại, tháp canh.
 - Thêm biệt danh, bỏ đăng ký, admin tạo tài khoản: xong và đã chạy thật.
 - Phase 3 / protocol v3: xong, đã test và ĐÃ LÊN SERVER THẬT lúc 08:49 ngày 2026-12-17 (thế giới mới, ngày 1, giữ tài khoản). Chi tiết ở mục ngay dưới.
-- Chỉnh v3 lần 2, lần 3, cửa hàng / nâng cấp / thể lực, tài nguyên không mọc lại: ĐÃ LÊN SERVER THẬT lúc 10:05 ngày 2026-12-17 (commit `1d3f7f8`, thế giới giữ nguyên, đang ở ngày 6).
+- Chỉnh v3 lần 2, lần 3, cửa hàng / nâng cấp / thể lực, tài nguyên không mọc lại: ĐÃ LÊN SERVER THẬT lúc 10:05 ngày 2026-12-17 (commit `1d3f7f8`).
+- RESET THẾ GIỚI lúc 10:12 ngày 2026-12-17, người dùng yêu cầu: bản đồ mới (đổi `seed` trong `data/config.json`), chơi lại từ ngày 1, GIỮ tài khoản. Thế giới cũ (ngày 6) nằm ở `data/backups/manual-reset-world-20261217-101204.json`.
 
 ### v3: trạng thái ngày 2026-12-17
 
@@ -90,6 +91,10 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Lần deploy thứ hai lúc 10:05 (chỉnh lần 2, lần 3, cửa hàng, nâng cấp, thể lực, không mọc lại):
   - sao lưu tay `data/backups/manual-pre-shop-world-20261217-100500.json` và `manual-pre-shop-config-20261217-100500.json`;
   - server nạp thế giới cũ không lỗi (ngày 6, 3 nhà, 10 ổ); thế giới đã được mở lại ngay sau khi khởi động.
+- Reset lúc 10:12 (cùng code `1d3f7f8`):
+  - lưu, tắt server, chuyển `data/world.json` vào `data/backups/manual-reset-world-20261217-101204.json`, sao lưu config thành `manual-reset-config-…`;
+  - đổi `seed` trong `data/config.json` sang số ngẫu nhiên mới; các giá trị khác giữ nguyên (`nightSeconds` 180);
+  - `npm run build`, `npm start`: server không thấy `world.json` nên tạo thế giới mới (ngày 1, 19 chỗ đặt nhà, 6 ổ, 32 rương báu); thế giới đã mở.
 
 **Chỉnh v3 lần 2 (màn sương, ổ quái có boss, vùng an toàn, cung 5): xong, đã kiểm tra, đã lên server thật 10:05 ngày 2026-12-17.**
 - `npm run typecheck`, `npm run smoke -w server`, `npm run test-world -w server` sạch.
@@ -175,3 +180,4 @@ npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng 
   5. `npm run build`, rồi mở lại cửa sổ PowerShell thu nhỏ cùng tiêu đề, chạy `npm start 2>&1 | Tee-Object -FilePath data\server-console.log`.
   6. Chờ log in "World is CLOSED", rồi admin đăng nhập và mở thế giới (nếu trước đó đang mở).
 - Một script đăng nhập bằng tài khoản admin sẽ thay phiên admin đang chơi trên trình duyệt (mã 4003). Người dùng chơi bằng admin thì phải vào lại.
+- Reset thế giới (chơi lại từ ngày 1, giữ tài khoản): như các bước đưa bản mới lên, nhưng ở bước 4 CHUYỂN `data/world.json` vào `data/backups/` thay vì chép. Muốn bản đồ mới thì đổi `seed` trong `data/config.json`. Tài khoản nằm ở `data/accounts.json` nên không mất; cấp, đồ, nhà, thị trấn, chợ nằm trong `world.json` nên mất hết.
