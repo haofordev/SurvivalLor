@@ -429,7 +429,8 @@ Hằng số ở `shared/trade.ts`.
 - Tặng vật phẩm (tối đa 9999).
 - (v3) Đặt số ngày (để thử nghiệm).
 - Tạo tài khoản, đổi biệt danh, đặt lại mật khẩu.
-- **Reset thế giới** (từ 2026-12-17, cuối bảng ⚙ Admin): chơi lại từ ngày 1 mà không cần tắt server.
+- **Reset thế giới** (từ 2026-12-17): chơi lại từ ngày 1 mà không cần tắt server.
+  - Có ở hai chỗ: cuối bảng ⚙ Admin trong game, và ở phòng chờ (lúc thế giới đóng) nút "🔄 Reset thế giới" ngay cạnh "🌍 Mở thế giới", bấm vào thì hiện khung xác nhận.
   - Phải gõ đúng `RESET` vào ô xác nhận thì nút mới bấm được. Ô "Bản đồ mới" (mặc định bật) chọn bản đồ ngẫu nhiên mới; bỏ chọn thì tạo lại đúng bản đồ cũ.
   - Mất hết: cấp, XP, thiên phú, đồ, nhà, thị trấn, chợ, giao dịch, ngày. Mỗi người vào lại được nhà mới và thiên phú bẩm sinh mới.
   - Giữ nguyên: tài khoản, mật khẩu, biệt danh, cài đặt (độ dài ngày/đêm, tự đóng).

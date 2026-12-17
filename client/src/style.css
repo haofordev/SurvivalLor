@@ -392,8 +392,31 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  align-items: flex-start;
+  /* stretch, not flex-start: children must stay inside the box (the account rows overflowed it) */
+  align-items: stretch;
+  min-width: 0;
   background: rgba(232, 169, 72, 0.06);
+}
+
+.admin-box > .row.check {
+  align-self: flex-start;
+}
+
+.admin-open-row {
+  gap: 10px;
+}
+
+.admin-open-row .btn-danger.active {
+  background: transparent;
+  border-color: rgba(255, 122, 107, 0.55);
+  color: #ffb1a8;
+}
+
+.reset-box {
+  border: 1px dashed rgba(255, 122, 107, 0.55);
+  border-radius: 8px;
+  padding: 10px 12px 12px;
+  background: rgba(255, 90, 70, 0.06);
 }
 
 .admin-title {
@@ -1204,8 +1227,24 @@ canvas.view.mode-demolish {
   min-width: 140px;
 }
 
-.panel-admin .section-title.danger {
+.section-title.danger {
   color: #ff7a6b;
+}
+
+/* "Reset thế giới" (ui/resetWorld.ts): in-game admin panel and waiting room */
+.reset-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reset-tools .row.check {
+  align-self: flex-start;
+}
+
+.admin-reset input[type='text'] {
+  flex: 1 1 140px;
+  min-width: 0;
 }
 
 .admin-reset .btn:disabled {
@@ -2441,16 +2480,25 @@ body.boss-active .toasts {
 }
 
 /* Admin account tools */
+.acct-tools {
+  min-width: 0;
+}
+
 .acct-tools .acct-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   margin-bottom: 6px;
 }
 
 .acct-tools .acct-row input {
-  flex: 1 1 0;
+  flex: 1 1 120px;
   min-width: 0;
+}
+
+.acct-tools .acct-row .btn {
+  flex: 0 0 auto;
 }
 
 .login-hint {

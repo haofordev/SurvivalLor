@@ -75,6 +75,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Nút "Reset thế giới" cho admin, người dùng yêu cầu ngày 2026-12-17 ("thêm 1 nút reset game hoặc tạo 1 thế giới mới xóa data thế giới cũ"; chi tiết ở `docs/GAME_RULES.md` §21):
   - AdminCommand `resetWorld { newMap, confirm: 'RESET' }`; làm ngay trong tiến trình đang chạy (`resetWorld` trong `server/src/index.ts` thay Game mới; `net.ts` lấy Game hiện hành qua `getGame`), không cần tắt server.
   - Thế giới cũ biến khỏi game nhưng file được CHUYỂN vào `data/backups/reset-world-<giờ>.json` (giữ theo quyết định cũ "không xóa hẳn"). Tài khoản, mật khẩu, biệt danh, config giữ nguyên; "Bản đồ mới" (mặc định bật) đổi `seed`.
+  - Người dùng yêu cầu thêm ngày 2026-12-17 (kèm ảnh phòng chờ): đặt nút "🔄 Reset thế giới" ngay cạnh "🌍 Mở thế giới" ở phòng chờ (khi thế giới đóng); bấm thì mở khung gõ RESET. Phần điều khiển reset dùng chung một module `client/src/ui/resetWorld.ts` cho cả phòng chờ và bảng ⚙ Admin.
 
 ## Trạng thái
 
@@ -138,6 +139,12 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Deploy 11:10: thế giới đang đóng và chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:10:01), sao lưu tay `data/backups/manual-pre-reset-btn-world-20261217-111006.json` và `…-config-…`, build, mở lại cửa sổ. Server nạp thế giới không lỗi (ngày 4, 3 người chơi); thế giới để ĐÓNG như trước khi deploy.
 - `npm run typecheck` sạch; test-rules 51/51; test-world 178/178; smoke có thêm `server/scripts/smoke-reset.ts` (chạy cuối: sai chữ xác nhận bị từ chối; reset bản đồ mới đổi seed, socket đóng 1001, token cũ vào lại ngày 1, cấp 1, nhà mới, bản sao `reset-world-*.json` đúng là thế giới cũ; reset giữ bản đồ giữ seed).
 - E2E Chrome headless (cổng 3963) 4/4: nút khóa tới khi gõ đúng RESET; bấm xong bot bị ngắt và vào lại ngày 1, mất xu cũ, seed mới, có bản sao; trình duyệt admin tự vào lại, HUD "Ngày 1", chat có dòng reset; không lỗi console.
+
+**Nút reset ở phòng chờ + sửa khung admin phòng chờ bị tràn: xong, đã kiểm tra, CHƯA lên server thật.**
+- Lỗi tràn: `.admin-box` dùng `align-items: flex-start` nên các hàng tài khoản (Tạo / Lưu / Đặt) rộng theo ô nhập và lòi ra ngoài khung; đổi sang `stretch`, các hàng `.acct-row` được xuống dòng khi hẹp.
+- Chỉ sửa client (`client/src/screens/waiting.ts`, `client/src/ui/resetWorld.ts`, `client/src/ui/admin.ts`, `client/src/style.css`); server không đổi.
+- `npm run typecheck` sạch. E2E Chrome headless (cổng 3964) 7/7: không phần tử nào tràn khung ở màn 1400 px và 600 px; nút Reset nằm cạnh Mở thế giới, mở khung RESET, "reset" chữ thường vẫn khóa; "✖ Thôi" đóng và xóa chữ; reset từ phòng chờ: thế giới vẫn đóng, seed mới, có bản sao, bot vào lại ngày 1 sau khi mở; bảng ⚙ Admin trong game vẫn có mục reset; không lỗi console.
+- Khi đưa lên: chỉ cần build lại client và khởi động lại server (không đổi dữ liệu).
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
