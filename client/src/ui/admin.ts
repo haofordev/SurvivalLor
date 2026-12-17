@@ -1,5 +1,5 @@
 /** In-game admin panel. */
-import { ITEMS, STACK_MAX } from '../../../shared/index';
+import { ITEMS, RESET_WORLD_CONFIRM, STACK_MAX } from '../../../shared/index';
 import type { AdminCommand, ItemId, S2C } from '../../../shared/index';
 import { el } from '../util/dom';
 import { accountTools } from './accounts';
@@ -18,6 +18,7 @@ export class AdminPanel extends Panel {
   private readonly giveQty: HTMLInputElement;
   private readonly dayInput: HTMLInputElement;
   private confirmTimer = 0;
+  private resetConfirmInput: HTMLInputElement | null = null;
 
   constructor(
     private readonly send: (cmd: AdminCommand) => void,
@@ -98,6 +99,31 @@ export class AdminPanel extends Panel {
       } else if (e.key === 'Escape') this.dayInput.blur();
     });
 
+    // Reset the world (danger zone): the button only works after typing RESET_WORLD_CONFIRM.
+    const resetNewMap = el('input', { type: 'checkbox', checked: true });
+    const resetConfirm = el('input', { type: 'text', placeholder: `Gõ ${RESET_WORLD_CONFIRM} để xác nhận`, maxLength: 16, autocomplete: 'off' });
+    const resetBtn = el('button', { class: 'btn btn-danger', text: '🔄 Reset thế giới', disabled: true });
+    const resetOk = () => resetConfirm.value.trim() === RESET_WORLD_CONFIRM;
+    const doReset = () => {
+      if (!resetOk()) return;
+      this.send({ cmd: 'resetWorld', newMap: resetNewMap.checked, confirm: resetConfirm.value.trim() });
+      resetConfirm.value = '';
+      resetBtn.disabled = true;
+      resetConfirm.blur();
+      toast('Đang reset thế giới… mọi người sẽ tự vào lại thế giới mới');
+    };
+    resetBtn.addEventListener('click', doReset);
+    resetConfirm.addEventListener('input', () => (resetBtn.disabled = !resetOk()));
+    resetConfirm.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        doReset();
+      } else if (e.key === 'Escape') resetConfirm.blur();
+    });
+    resetNewMap.addEventListener('change', () => resetNewMap.blur());
+    this.resetConfirmInput = resetConfirm;
+
     this.body.append(
       el('div', { class: 'admin-grid' }, [
         el('span', { class: 'muted', text: 'Đang online' }),
@@ -123,6 +149,15 @@ export class AdminPanel extends Panel {
       el('div', { class: 'section-title', text: 'Tặng vật phẩm' }),
       el('div', { class: 'row admin-give' }, [this.giveName, this.giveItem, this.giveQty, el('button', { class: 'btn btn-primary btn-small', text: '🎁 Tặng', onclick: give })]),
       accountTools((cmd) => this.send(cmd)),
+      el('div', { class: 'section-title danger', text: '⚠ Reset thế giới' }),
+      el('div', {
+        class: 'hint',
+        text:
+          'Xóa toàn bộ thế giới hiện tại (cấp, đồ, nhà, thị trấn, chợ) và chơi lại từ ngày 1. Tài khoản, mật khẩu, biệt danh giữ nguyên. ' +
+          'Mọi người bị ngắt khoảng 1 giây rồi tự vào thế giới mới. Bản sao thế giới cũ được cất trong data/backups.',
+      }),
+      el('label', { class: 'row check' }, [resetNewMap, el('span', { text: 'Bản đồ mới (bỏ chọn để giữ bản đồ cũ)' })]),
+      el('div', { class: 'row admin-reset' }, [resetConfirm, resetBtn]),
     );
   }
 
@@ -134,6 +169,7 @@ export class AdminPanel extends Panel {
   hide(): void {
     super.hide();
     this.resetConfirm();
+    if (this.resetConfirmInput) this.resetConfirmInput.value = '';
   }
 
   /** Two-step confirm (no blocking window.confirm, the game keeps running). */

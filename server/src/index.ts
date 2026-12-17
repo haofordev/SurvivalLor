@@ -1,4 +1,5 @@
 /** Wood Survival Online game server entry point. */
+import { randomInt } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -9,7 +10,7 @@ import { Game } from './game';
 import { createRequestHandler } from './http';
 import { log, logError, warn } from './log';
 import { attachWebSocket } from './net';
-import { WORLD_FILE_VERSION, loadWorld } from './persist';
+import { WORLD_FILE_VERSION, loadWorld, type LoadedWorld } from './persist';
 import { fileStamp, flushWrites } from './store';
 
 function lanAddresses(): string[] {
@@ -18,6 +19,29 @@ function lanAddresses(): string[] {
     for (const ni of list ?? []) if (ni.family === 'IPv4' && !ni.internal) out.push(ni.address);
   }
   return out;
+}
+
+/** Moves a file, retrying while Windows / OneDrive holds a lock on it; falls back to copy + delete. */
+async function moveFile(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (attempt >= 8) {
+        fs.copyFileSync(from, to);
+        try {
+          fs.unlinkSync(from);
+        } catch (unlinkErr) {
+          fs.unlinkSync(to);
+          throw unlinkErr;
+        }
+        return;
+      }
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
+    }
+  }
 }
 
 function banner(lines: string[], ch = '='): void {
@@ -63,15 +87,72 @@ async function main(): Promise<void> {
       warn(`Could not back up the old world.json: ${(err as Error).message}`);
     }
   }
-  const game = new Game({
-    world: loaded.world,
-    players: loaded.players,
-    extras: loaded.extras,
-    generated: loaded.generated,
-    cfg,
-    accounts,
-    saveConfig: () => saveGameConfig(cfg),
-  });
+  // The running game. AdminCommand resetWorld swaps in a fresh one (resetWorld below) without restarting the process.
+  const makeGame = (w: LoadedWorld): Game =>
+    new Game({
+      world: w.world,
+      players: w.players,
+      extras: w.extras,
+      generated: w.generated,
+      cfg,
+      accounts,
+      saveConfig: () => saveGameConfig(cfg),
+      resetWorld: (by, newMap) => resetWorld(by, newMap),
+    });
+  const host = { game: makeGame(loaded) };
+  const game = host.game;
+  let resetting = false;
+
+  /**
+   * Reset the world (admin): save the old one, move world.json to backups/reset-world-<time>.json, optionally pick a
+   * new map seed, generate a fresh day-1 world, swap it in, and close every socket (clients reconnect into it).
+   * Accounts live in accounts.json and are kept. If the old world cannot be saved or moved, nothing changes.
+   */
+  async function resetWorld(by: string, newMap: boolean): Promise<void> {
+    if (resetting) throw new Error('Đang reset, chờ một chút');
+    resetting = true;
+    const old = host.game;
+    const wasOpen = old.open;
+    const restore = () => {
+      old.start();
+      if (wasOpen && !old.open) old.openWorld(`${by} (reset failed)`);
+    };
+    try {
+      old.stop();
+      const saved = wasOpen ? await old.closeWorld(`reset by ${by}`) : await old.save(true, `before reset by ${by}`);
+      await flushWrites();
+      if (!saved) {
+        restore();
+        throw new Error('không lưu được thế giới cũ, chưa thay đổi gì');
+      }
+      fs.mkdirSync(PATHS.backups, { recursive: true });
+      const kept = path.join(PATHS.backups, `reset-world-${fileStamp()}.json`);
+      try {
+        await moveFile(PATHS.world, kept);
+      } catch (err) {
+        restore();
+        throw new Error(`không chuyển được world.json vào backups (${(err as Error).message}), chưa thay đổi gì`);
+      }
+      if (newMap) {
+        cfg.seed = randomInt(1, 2 ** 31 - 1);
+        await saveGameConfig(cfg);
+      }
+      const fresh = loadWorld(cfg.seed);
+      const next = makeGame(fresh);
+      await next.save(true, `new world (reset by ${by})`);
+      host.game = next;
+      next.start();
+      old.systemChat(`🔄 ${by} đã reset thế giới: chơi lại từ ngày 1${newMap ? ' trên bản đồ mới' : ''}. Tài khoản giữ nguyên, đang vào lại…`);
+      old.closeAll();
+      if (wasOpen) next.openWorld(`${by} (reset)`);
+      log(
+        `World RESET by ${by}: old world kept as ${kept}; new world ${fresh.world.w}x${fresh.world.h}, seed ${cfg.seed}` +
+          `${newMap ? ' (new map)' : ''}, ${next.sites.list().length} home sites, ${next.nests.list().length} nests, ${wasOpen ? 'opened' : 'closed'}`,
+      );
+    } finally {
+      resetting = false;
+    }
+  }
   log(
     `World ${loaded.source === 'new' ? 'generated' : 'loaded'}: ${loaded.world.w}x${loaded.world.h}, ` +
       `${loaded.world.nodes.size} nodes, ${game.sites.list().length} home sites, ${game.nests.list().length} nests, ` +
@@ -83,7 +164,7 @@ async function main(): Promise<void> {
   }
 
   const server = http.createServer(createRequestHandler({ accounts }));
-  attachWebSocket(server, game, accounts);
+  attachWebSocket(server, () => host.game, accounts);
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') logError(`Port ${PORT} is already in use. Is another server running? (set PORT=... to change)`);
     else logError('HTTP server error:', err);
@@ -121,10 +202,11 @@ async function main(): Promise<void> {
       logError('Shutdown took too long, exiting.');
       process.exit(1);
     }, 10_000).unref();
-    game.stop();
-    game.closeAll();
+    const current = host.game;
+    current.stop();
+    current.closeAll();
     server.close();
-    await game.save(false, 'shutdown');
+    await current.save(false, 'shutdown');
     await flushWrites();
     process.exit(0);
   };

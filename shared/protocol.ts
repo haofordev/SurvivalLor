@@ -34,10 +34,14 @@
  * Also 2026-12-17 (trade.ts): tools / weapons are crafted only while you do not own one (craftOnce; SelfState.stored
  * lists those in your house storage), a player list (C2S / S2C `players`, key P) and direct trade between two
  * players (tradeInvite / tradeAccept / tradeDecline / tradeOffer / tradeReady / tradeCancel; S2C tradeInvite, trade).
+ * Also 2026-12-17: AdminCommand resetWorld (a new world from day 1 without restarting the server; accounts kept).
  */
 import type { BiomeId, BuildingType, ChatChannel, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentRanks, TreasureTier } from './types';
 
 export const PROTOCOL_VERSION = 3;
+
+/** AdminCommand resetWorld must carry this exact `confirm` text (typed by the admin). */
+export const RESET_WORLD_CONFIRM = 'RESET';
 
 /** WebSocket close codes sent by the server. */
 export const CloseCode = {
@@ -283,7 +287,15 @@ export type AdminCommand =
   /** Set or clear (empty string) any account's nickname. */
   | { cmd: 'setNick'; name: string; nick: string }
   /** Reset any account's password. */
-  | { cmd: 'setPassword'; name: string; password: string };
+  | { cmd: 'setPassword'; name: string; password: string }
+  /**
+   * Reset the world (chơi lại từ ngày 1) without restarting the server: the current world is saved and moved to
+   * data/backups/reset-world-<time>.json (gone from the game), newMap: true also picks a new random map seed, and a
+   * fresh world (day 1) is generated. Accounts, passwords and nicknames are kept; levels, items, houses, towns,
+   * market and trades are gone. Every socket is closed with code 1001, so clients reconnect into the new world
+   * (opened again if it was open). Refused unless confirm === RESET_WORLD_CONFIRM.
+   */
+  | { cmd: 'resetWorld'; newMap: boolean; confirm: string };
 
 export type C2S =
   /** Own position, sent ~POS_SEND_HZ while moving. Server validates speed + collision, replies `correct` if rejected. */

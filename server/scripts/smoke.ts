@@ -37,6 +37,7 @@ import {
   walkPath,
   type Msg,
 } from './smoke-lib';
+import { resetMode } from './smoke-reset';
 import { shopMode } from './smoke-shop';
 import { tradeMode } from './smoke-trade';
 import { houseMode } from './smoke-v3';
@@ -266,6 +267,8 @@ async function main(): Promise<void> {
     await shopMode({ clients });
     // Crafting rule, player list and direct trade (smoke-trade.ts), on the same running world.
     await tradeMode({ clients });
+    // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
+    await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
   } catch (err) {
     if (!(err instanceof StepFailed)) {
       countFailure();

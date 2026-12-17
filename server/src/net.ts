@@ -21,7 +21,8 @@ function rawText(data: RawData): string {
   return Buffer.from(data).toString('utf8');
 }
 
-export function attachWebSocket(server: Server, game: Game, accounts: Accounts): WebSocketServer {
+/** getGame: the game running now (a world reset swaps it; each socket stays with the game it joined). */
+export function attachWebSocket(server: Server, getGame: () => Game, accounts: Accounts): WebSocketServer {
   // maxPayload is generous so oversized frames are dropped by us (ignored), not fatal to the socket.
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const alive = new WeakMap<WebSocket, boolean>();
@@ -54,6 +55,7 @@ export function attachWebSocket(server: Server, game: Game, accounts: Accounts):
       ws.close(CloseCode.InvalidToken, 'invalid token');
       return;
     }
+    const game = getGame();
     const session = game.connect(ws, account);
 
     ws.on('message', (data, isBinary) => {

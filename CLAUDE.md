@@ -72,6 +72,9 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Phím P (nút 👥, hoặc bấm số người online trên HUD): danh sách mọi nhân vật, người online lên trước, có vùng tài nguyên và khoảng cách.
   - Giao dịch trực tiếp: mời từ danh sách, ở đâu cũng được; mỗi bên đưa tối đa 8 loại (cả xu, đồ đã nâng cấp giữ cấp); đổi đồ thì bỏ "Sẵn sàng" của cả hai; `tradeReady` phải đúng `rev` đang có (chống tráo đồ giây cuối); đồ nằm trong túi tới lúc đổi (không giữ hộ). Hủy khi đóng bảng, Esc, rời game, thế giới đóng, 5 phút không đổi gì. Tính nhiệm vụ "Trao đổi" cho cả hai.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: không giới hạn khoảng cách; đang giao dịch thì các phím mở bảng khác (I, C, M, E…) bị chặn kèm nhắc, không tự hủy; chết không hủy giao dịch; không cho "Sẵn sàng" khi cả hai bên đều trống.
+- Nút "Reset thế giới" cho admin, người dùng yêu cầu ngày 2026-12-17 ("thêm 1 nút reset game hoặc tạo 1 thế giới mới xóa data thế giới cũ"; chi tiết ở `docs/GAME_RULES.md` §21):
+  - AdminCommand `resetWorld { newMap, confirm: 'RESET' }`; làm ngay trong tiến trình đang chạy (`resetWorld` trong `server/src/index.ts` thay Game mới; `net.ts` lấy Game hiện hành qua `getGame`), không cần tắt server.
+  - Thế giới cũ biến khỏi game nhưng file được CHUYỂN vào `data/backups/reset-world-<giờ>.json` (giữ theo quyết định cũ "không xóa hẳn"). Tài khoản, mật khẩu, biệt danh, config giữ nguyên; "Bản đồ mới" (mặc định bật) đổi `seed`.
 
 ## Trạng thái
 
@@ -120,15 +123,20 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - E2E Chrome headless (cổng 3956): túi đồ hiện 1500 gỗ một ô, phím B mở cửa hàng, mua 10 gỗ trừ 20 xu, bán lại được 10 xu, mua Bình nước, tab "⚒ Nâng cấp" nâng Rìu đá +1 trong rào, huy hiệu +1 trên ô, bảng H có phím B và luật thể lực; không lỗi console.
 - Bước smoke "hidden treasure" từng hỏng ngẫu nhiên vì nhân vật test bị quái giết trên đường; đã sửa cho hồi sinh và đi lại (tối đa 3 lần).
 
-**Máu, đói, thể lực 10 × cấp: xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+**Máu, đói, thể lực 10 × cấp: xong, đã kiểm tra, đã lên server thật 10:58 ngày 2026-12-17 (commit `9fccaa2`).**
 - Server typecheck sạch; `npm run test-rules -w server` 42/42 (thêm test "vitals"); `npm run test-world -w server` 178/178; `npm run smoke -w server` (cổng 3998) PASS 56 bước. Lần chạy smoke đầu có bước "night 2" hỏng một lần rồi qua ở các lần sau: nhân vật test cấp 1 chỉ 10 máu nên hay chết, bước đó có thể chập chờn.
 - Khi đưa lên: người chơi cũ giữ cấp, máu đói thể lực bị kẹp xuống mức tối đa mới lúc server nạp; không cần xóa thế giới.
 
-**Chế tạo một lần, danh sách người chơi (P), giao dịch 2 người: xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+**Chế tạo một lần, danh sách người chơi (P), giao dịch 2 người: xong, đã kiểm tra, đã lên server thật 10:58 ngày 2026-12-17 (commit `9fccaa2`).**
 - Kiểm tra trên code đã ghép với phần "10 × cấp": `npm run typecheck` sạch; `npm run test-rules -w server` 51/51 (thêm test `mergeOffer`, `applyTrade`, `addSlot`, `craftOnce`, hết hạn lời mời, hủy khi để lâu); `npm run test-world -w server` 178/178; `npm run smoke -w server` PASS 71 bước (gồm `server/scripts/smoke-trade.ts` 15 bước).
 - E2E Chrome headless (cổng 3962) 12/12: bảng C khóa Rìu đá đã có, nút "⚒ Nâng cấp" chuyển thẻ; server từ chối chế tạo cung thứ hai; phím P có 4 dòng (mình, online, admin, offline); mời từ danh sách, từ chối; nhận thẻ lời mời, Đồng ý; bấm ô gỗ rồi gõ 30; bên kia đưa đá + Cung gỗ +1; phím I bị chặn khi đang giao dịch; "Sẵn sàng" cũ (rev cũ) bị bỏ qua; đổi xong cung vẫn +1; Esc hủy; không lỗi console.
 - Bước smoke "hidden treasure" trong `smoke-v3.ts` hỏng mỗi lần vì nhân vật cấp 1 chỉ còn 10 máu, chết ở ổ quái: đã sửa để bỏ qua rương cách ổ quái hoặc hang boss dưới 16 ô và đi vòng tránh.
 - Khi đưa lên: giao dịch không lưu vào `world.json`, không đổi dữ liệu cũ; không cần xóa thế giới.
+- Lần deploy 10:58 (cả phần 10 × cấp): báo trong chat và "Lưu ngay" bằng script admin (`data/admin-password.txt`), đóng cửa sổ server (SIGHUP, lưu lúc 10:58:07), sao lưu tay `data/backups/manual-pre-trade-world-20261217-105813.json` và `manual-pre-trade-config-…`, `npm run build`, mở lại cửa sổ cùng tiêu đề. Server nạp thế giới cũ không lỗi (ngày 3, 3 người chơi, 10 ổ), thế giới mở lại lúc 10:58:29. Lưu ý: npm đổi tiêu đề cửa sổ thành "cmd.exe", nên tìm cửa sổ qua tiến trình cha của node đang giữ cổng 3000 (powershell có dòng lệnh chứa "SERVER THAT").
+
+**Nút "Reset thế giới" cho admin: xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+- `npm run typecheck` sạch; test-rules 51/51; test-world 178/178; smoke có thêm `server/scripts/smoke-reset.ts` (chạy cuối: sai chữ xác nhận bị từ chối; reset bản đồ mới đổi seed, socket đóng 1001, token cũ vào lại ngày 1, cấp 1, nhà mới, bản sao `reset-world-*.json` đúng là thế giới cũ; reset giữ bản đồ giữ seed).
+- E2E Chrome headless (cổng 3963) 4/4: nút khóa tới khi gõ đúng RESET; bấm xong bot bị ngắt và vào lại ngày 1, mất xu cũ, seed mới, có bản sao; trình duyệt admin tự vào lại, HUD "Ngày 1", chat có dòng reset; không lỗi console.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
@@ -199,4 +207,4 @@ npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng 
   5. `npm run build`, rồi mở lại cửa sổ PowerShell thu nhỏ cùng tiêu đề, chạy `npm start 2>&1 | Tee-Object -FilePath data\server-console.log`.
   6. Chờ log in "World is CLOSED", rồi admin đăng nhập và mở thế giới (nếu trước đó đang mở).
 - Một script đăng nhập bằng tài khoản admin sẽ thay phiên admin đang chơi trên trình duyệt (mã 4003). Người dùng chơi bằng admin thì phải vào lại.
-- Reset thế giới (chơi lại từ ngày 1, giữ tài khoản): như các bước đưa bản mới lên, nhưng ở bước 4 CHUYỂN `data/world.json` vào `data/backups/` thay vì chép. Muốn bản đồ mới thì đổi `seed` trong `data/config.json`. Tài khoản nằm ở `data/accounts.json` nên không mất; cấp, đồ, nhà, thị trấn, chợ nằm trong `world.json` nên mất hết.
+- Reset thế giới (chơi lại từ ngày 1, giữ tài khoản): từ khi có nút (server đã chạy bản có `resetWorld`), admin vào ⚙ Admin → "Reset thế giới", gõ RESET, bấm nút; không cần tắt server. Cách làm tay (server cũ, hoặc nút hỏng): như các bước đưa bản mới lên, nhưng ở bước 4 CHUYỂN `data/world.json` vào `data/backups/` thay vì chép. Muốn bản đồ mới thì đổi `seed` trong `data/config.json`. Tài khoản nằm ở `data/accounts.json` nên không mất; cấp, đồ, nhà, thị trấn, chợ nằm trong `world.json` nên mất hết.

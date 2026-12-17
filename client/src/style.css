@@ -1204,6 +1204,15 @@ canvas.view.mode-demolish {
   min-width: 140px;
 }
 
+.panel-admin .section-title.danger {
+  color: #ff7a6b;
+}
+
+.admin-reset .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* help */
 
 .panel-help {

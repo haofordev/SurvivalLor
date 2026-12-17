@@ -9,6 +9,7 @@ import {
   BIOMES,
   CloseCode,
   INNATE_BONUS,
+  RESET_WORLD_CONFIRM,
   SNAPSHOT_HZ,
   TALENTS,
   TICK_HZ,
@@ -112,6 +113,11 @@ export interface GameOptions {
   cfg: GameConfig;
   accounts: Accounts;
   saveConfig: () => Promise<void>;
+  /**
+   * AdminCommand resetWorld: replaces this game by a fresh world (index.ts owns the swap). Resolves once the new
+   * world runs; rejects with a Vietnamese message when nothing was changed. Missing in tests.
+   */
+  resetWorld?: (by: string, newMap: boolean) => Promise<void>;
 }
 
 export class Game {
@@ -135,6 +141,7 @@ export class Game {
   readonly trades: TradeSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
+  private readonly resetHook?: (by: string, newMap: boolean) => Promise<void>;
   private timers: NodeJS.Timeout[] = [];
   private lastStep = performance.now();
   private tickCount = 0;
@@ -148,6 +155,7 @@ export class Game {
     this.players = opts.players;
     this.cfg = opts.cfg;
     this.saveConfig = opts.saveConfig;
+    this.resetHook = opts.resetWorld;
     this.accounts = opts.accounts;
     this.mobs = new MonsterSystem(this);
     this.towns = new TownSystem(this);
@@ -676,6 +684,22 @@ export class Game {
         log(`Blood Moon forced by ${s.name} (day ${this.world.day})`);
         this.toast(s, 'Đã kích hoạt Đêm trăng máu tối nay');
         this.sendSnapshots();
+        return;
+      }
+      case 'resetWorld': {
+        if (m.confirm !== RESET_WORLD_CONFIRM || typeof m.newMap !== 'boolean') {
+          this.toast(s, `Gõ đúng ${RESET_WORLD_CONFIRM} để xác nhận reset thế giới`, 'error');
+          return;
+        }
+        if (!this.resetHook) {
+          this.toast(s, 'Máy chủ này không hỗ trợ reset thế giới', 'error');
+          return;
+        }
+        log(`World reset requested by ${s.name} (${m.newMap ? 'new map' : 'same map'})`);
+        this.resetHook(s.display, m.newMap).catch((err: unknown) => {
+          logError('World reset failed:', err);
+          if (this.sessions.get(s.key) === s) this.toast(s, `Reset thất bại: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        });
         return;
       }
       case 'setDay': {
