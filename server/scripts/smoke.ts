@@ -35,6 +35,7 @@ import {
   walkPath,
   type Msg,
 } from './smoke-lib';
+import { shopMode } from './smoke-shop';
 import { houseMode } from './smoke-v3';
 
 async function main(): Promise<void> {
@@ -258,6 +259,8 @@ async function main(): Promise<void> {
     });
 
     await houseMode({ dataDir, admin, clients, extraDirs });
+    // NPC shop, stacks and item upgrades (smoke-shop.ts), on the world houseMode leaves open.
+    await shopMode({ clients });
   } catch (err) {
     if (!(err instanceof StepFailed)) {
       countFailure();

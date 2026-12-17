@@ -66,6 +66,20 @@ export function fenceSeparates(houses: Iterable<FencedHouse>, ax: number, ay: nu
   return false;
 }
 
+/** Inside the fence of some house (any owner, intact or broken). */
+export function insideAnyFence(houses: Iterable<{ x: number; y: number; level?: number }>, x: number, y: number): boolean {
+  for (const b of houses) if (insideFence({ x: b.x, y: b.y, level: b.level ?? 1 }, x, y)) return true;
+  return false;
+}
+
+/**
+ * Night fog (màn sương): at night, outside every house fence. See FOG_* in constants.ts for what it does.
+ * `night` is isNight(t, dayFraction).
+ */
+export function inFog(night: boolean, houses: Iterable<{ x: number; y: number; level?: number }>, x: number, y: number): boolean {
+  return night && !insideAnyFence(houses, x, y);
+}
+
 /** Days 1..EARLY_DAYS: beyond this distance from your own house is monster territory. */
 export function safeRadius(level: number): number {
   return fenceRadius(level) + SAFE_MARGIN;

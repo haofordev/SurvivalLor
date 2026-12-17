@@ -14,6 +14,7 @@ import {
   TICK_HZ,
   VIEW_RANGE,
   addItem,
+  inFog,
   innateLabel,
   isNight,
   type BannerKind,
@@ -41,6 +42,7 @@ import {
   ensureValidPosition,
   handleChat,
   handleCraft,
+  handleDrink,
   handleHit,
   handlePos,
   handleRespawn,
@@ -54,6 +56,7 @@ import {
   worldSpawnPoint,
   type Player,
 } from './players';
+import { handleItemUpgrade, handleShopBuy, handleShopSell } from './shop';
 import { SiteManager } from './sites';
 import { StorySystem } from './story';
 import { writeBackup, writeFileAtomic } from './store';
@@ -92,7 +95,7 @@ const BACKUP_SEC = 600;
 const KEEP_BACKUPS = 10;
 const AUTO_CLOSE_MS = 15_000;
 const SNAPSHOT_EVERY_TICKS = Math.max(1, Math.round(TICK_HZ / SNAPSHOT_HZ));
-const GIVE_MAX_QTY = 999;
+const GIVE_MAX_QTY = 9999;
 const BANNER_GAP_MS = 3000;
 const MAX_DAY = 999;
 
@@ -189,6 +192,11 @@ export class Game {
   get adminOnline(): boolean {
     for (const s of this.sessions.values()) if (s.isAdmin) return true;
     return false;
+  }
+
+  /** Night fog (màn sương): it is night and the player is outside every house fence. See FOG_* constants. */
+  fogged(p: Player): boolean {
+    return inFog(isNight(this.world.t, this.dayFraction), this.world.byType('core'), p.x, p.y);
   }
 
   /** Players currently in the open world (connected). */
@@ -404,6 +412,7 @@ export class Game {
     p.lastPosAt = performance.now();
     p.danger = false;
     p.hunterAcc = 0;
+    p.huntersSent = 0;
     s.player = p;
     s.inWorld = true;
     s.openChest = null;
@@ -496,6 +505,8 @@ export class Game {
         return handleHit(this, s, p, m);
       case 'craft':
         return handleCraft(this, s, p, m);
+      case 'itemUpgrade':
+        return handleItemUpgrade(this, s, p, m);
       case 'build':
         return handleBuild(this, s);
       case 'demolish':
@@ -504,6 +515,8 @@ export class Game {
         return handleSelect(p, m);
       case 'use':
         return handleUse(this, s, p, m);
+      case 'drink':
+        return handleDrink(this, s, p);
       case 'swap':
         return handleSwap(p, m);
       case 'respawn':
@@ -541,6 +554,11 @@ export class Game {
         return this.market.handleCancel(s, p, m);
       case 'marketClaim':
         return this.market.handleClaim(s, p, m);
+      // NPC shop
+      case 'shopBuy':
+        return handleShopBuy(this, s, p, m);
+      case 'shopSell':
+        return handleShopSell(this, s, p, m);
       // Towns
       case 'townCreate':
         return this.towns.handleCreate(s, p, m);
@@ -757,6 +775,7 @@ export class Game {
     const wasBloodMoon = this.blood.isBloodDay(prevDay);
     this.beats.onDawn(prevDay);
     this.blood.onDawn(prevDay);
+    this.nests.onDawn();
     this.story.onDawn(wasBloodMoon);
   }
 
@@ -816,7 +835,8 @@ export class Game {
       if (s.inWorld && p && s.ws.readyState === 1) entries.push({ s, p, st: publicState(p, this.towns.townOf(p.key)?.name ?? null) });
     }
     if (!entries.length) return;
-    const mons = [...this.monsters.values()].map((m) => ({ m, st: monsterState(m) }));
+    const now = this.world.simTime;
+    const mons = [...this.monsters.values()].map((m) => ({ m, st: monsterState(m, now) }));
     const time = this.timeState();
     for (const e of entries) {
       this.story.check(e.p);

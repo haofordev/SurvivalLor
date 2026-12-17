@@ -1,5 +1,5 @@
 /** Market (Chợ): browse open listings, post an offer (barter: give X for Y), manage own listings. */
-import { ITEMS, MARKET_MAX_LISTINGS, MARKET_MAX_QTY, countItem } from '../../../shared/index';
+import { ITEMS, MARKET_MAX_LISTINGS, MARKET_MAX_QTY, countItem, countPlain } from '../../../shared/index';
 import type { C2S, Inventory, ItemId, MarketListing, Slot } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
@@ -227,10 +227,11 @@ export class MarketPanel extends Panel {
     if (invSig !== this.giveSig) {
       this.giveSig = invSig;
       const prev = this.giveItem.value;
-      const owned = ALL_ITEMS.filter((id) => countItem(inv, id) > 0);
+      // Upgraded tools / weapons (Slot.lvl) cannot be listed: only plain copies count.
+      const owned = ALL_ITEMS.filter((id) => countPlain(inv, id) > 0);
       this.giveItem.replaceChildren(
         ...(owned.length
-          ? owned.map((id) => el('option', { value: id, text: `${ITEMS[id].icon} ${ITEMS[id].name} (${countItem(inv, id)})` }))
+          ? owned.map((id) => el('option', { value: id, text: `${ITEMS[id].icon} ${ITEMS[id].name} (${countPlain(inv, id)})` }))
           : [el('option', { value: '', text: 'Túi đồ trống' })]),
       );
       if (prev && owned.includes(prev as ItemId)) this.giveItem.value = prev;
@@ -241,7 +242,7 @@ export class MarketPanel extends Panel {
   private updatePostForm(): void {
     const inv = this.deps.getInv();
     const give = this.giveItem.value as ItemId | '';
-    const owned = give ? countItem(inv, give) : 0;
+    const owned = give ? countPlain(inv, give) : 0;
     this.giveQty.max = String(Math.min(MARKET_MAX_QTY, Math.max(1, owned)));
     this.giveHave.textContent = give ? `/ ${owned}` : '';
     const openCount = this.listings?.filter((l) => l.seller === this.deps.username && l.status === 'open').length ?? 0;
@@ -262,8 +263,8 @@ export class MarketPanel extends Panel {
     if (give === want) return 'Không thể đổi một vật phẩm lấy chính nó';
     if (!(gq >= 1) || !(wq >= 1)) return 'Số lượng phải từ 1 trở lên';
     if (gq > MARKET_MAX_QTY || wq > MARKET_MAX_QTY) return `Số lượng tối đa ${MARKET_MAX_QTY}`;
-    const owned = countItem(this.deps.getInv(), give);
-    if (gq > owned) return `Bạn chỉ có ${owned} ${ITEMS[give].name}`;
+    const owned = countPlain(this.deps.getInv(), give);
+    if (gq > owned) return `Bạn chỉ có ${owned} ${ITEMS[give].name}${countItem(this.deps.getInv(), give) > owned ? ' chưa nâng cấp (Chợ không nhận đồ đã nâng cấp)' : ''}`;
     return null;
   }
 

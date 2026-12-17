@@ -1,5 +1,5 @@
 /** In-game admin panel. */
-import { ITEMS, MARKET_MAX_QTY } from '../../../shared/index';
+import { ITEMS, STACK_MAX } from '../../../shared/index';
 import type { AdminCommand, ItemId, S2C } from '../../../shared/index';
 import { el } from '../util/dom';
 import { accountTools } from './accounts';
@@ -56,7 +56,7 @@ export class AdminPanel extends Panel {
       {},
       (Object.keys(ITEMS) as ItemId[]).map((id) => el('option', { value: id, text: `${ITEMS[id].icon} ${ITEMS[id].name}` })),
     );
-    this.giveQty = el('input', { type: 'number', min: 1, max: MARKET_MAX_QTY, value: 10, class: 'qty-input' });
+    this.giveQty = el('input', { type: 'number', min: 1, max: STACK_MAX, value: 10, class: 'qty-input' });
     const give = () => {
       const name = this.giveName.value.trim();
       const qty = Math.floor(Number(this.giveQty.value));
@@ -64,8 +64,8 @@ export class AdminPanel extends Panel {
         toast('Nhập tên người chơi', 'error');
         return;
       }
-      if (!(qty >= 1)) {
-        toast('Số lượng phải từ 1 trở lên', 'error');
+      if (!(qty >= 1 && qty <= STACK_MAX)) {
+        toast(`Số lượng phải từ 1 đến ${STACK_MAX}`, 'error');
         return;
       }
       this.send({ cmd: 'give', name, item: this.giveItem.value as ItemId, qty });

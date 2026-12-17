@@ -1,5 +1,5 @@
 /** Damage to players, monsters, and buildings (shared by player actions, monsters, house turrets, the boss). */
-import { ITEMS, MONSTERS, addItem } from '../../shared/index';
+import { FOG_DAMAGE_TAKEN_MULT, ITEMS, MONSTERS, addItem } from '../../shared/index';
 import { removeBuilding } from './buildings';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -13,12 +13,12 @@ import { giveXp, giveXpWithFx } from './xp';
 export type Attacker = { player: Player; session: Session | null } | { towerOwner: string };
 
 /**
- * Damages a player. `fromMonster` applies the toughness talent (all monster / boss sources) and
- * cancels a treasure opening; starvation does neither.
+ * Damages a player. `fromMonster` applies the toughness talent and the night fog (all monster / boss
+ * sources) and cancels a treasure opening; starvation does none of that.
  */
 export function damagePlayer(game: Game, p: Player, amount: number, opts: { fx?: boolean; fromMonster?: boolean } = {}): void {
   if (p.dead || !(amount > 0)) return;
-  const dmg = opts.fromMonster ? amount * p.eff.damageTakenMult : amount;
+  const dmg = opts.fromMonster ? amount * p.eff.damageTakenMult * (game.fogged(p) ? FOG_DAMAGE_TAKEN_MULT : 1) : amount;
   p.hp -= dmg;
   p.lastDamageSim = game.world.simTime;
   if (opts.fromMonster) game.treasures.onPlayerDamaged(p);
@@ -38,11 +38,19 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   const dealt = Math.min(amount, Math.max(0, m.hp));
   m.hp -= amount;
   if (def.boss && attacker && 'player' in attacker) game.boss.recordDamage(attacker.player.key, dealt);
-  if (showFx) game.sendNear(m.x, m.y, { t: 'fx', kind: 'dmg', x: round2(m.x), y: round2(m.y), amount: Math.round(amount) });
+  if (def.nestBoss && attacker && 'player' in attacker) game.nests.recordDamage(m, attacker.player.key, dealt);
+  // Fog hits do tiny damage: show one decimal instead of a rounded 0.
+  if (showFx) game.sendNear(m.x, m.y, { t: 'fx', kind: 'dmg', x: round2(m.x), y: round2(m.y), amount: amount < 1 ? Math.round(amount * 10) / 10 : Math.round(amount) });
   if (m.hp > 0) return;
   game.monsters.delete(m.id);
   if (def.boss) {
     game.boss.onDeath(m);
+    return;
+  }
+  if (m.nestId) game.nests.onMonsterDeath(m);
+  if (def.nestBoss) {
+    // Nest boss: the nest rewards every helper (NEST_REWARD); the killer still counts a kill.
+    if (attacker && 'player' in attacker) game.story.onKill(attacker.player);
     return;
   }
   if (!attacker) return;

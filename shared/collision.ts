@@ -81,3 +81,23 @@ export function canPlaceOnTile(world: CollisionWorld, tx: number, ty: number): b
   if (world.buildingAt(tx, ty)) return false;
   return true;
 }
+
+/**
+ * Whether a water tile lies within `range` tiles of (x, y), measured to the tile's nearest point.
+ * Used for drinking (C2S drink, DRINK_RANGE).
+ */
+export function nearWater(world: CollisionWorld, x: number, y: number, range: number): boolean {
+  const x0 = Math.max(0, Math.floor(x - range));
+  const x1 = Math.min(world.w - 1, Math.floor(x + range));
+  const y0 = Math.max(0, Math.floor(y - range));
+  const y1 = Math.min(world.h - 1, Math.floor(y + range));
+  for (let ty = y0; ty <= y1; ty++) {
+    for (let tx = x0; tx <= x1; tx++) {
+      if (world.terrainAt(tx, ty) !== Terrain.Water) continue;
+      const dx = Math.max(tx - x, 0, x - (tx + 1));
+      const dy = Math.max(ty - y, 0, y - (ty + 1));
+      if (dx * dx + dy * dy <= range * range) return true;
+    }
+  }
+  return false;
+}

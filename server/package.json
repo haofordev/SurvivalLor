@@ -7,7 +7,8 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc -p tsconfig.json",
     "smoke": "tsx scripts/smoke.ts",
-    "test-world": "tsx scripts/test-world.ts"
+    "test-world": "tsx scripts/test-world.ts",
+    "test-rules": "tsx scripts/test-rules.ts"
   },
   "dependencies": {
     "tsx": "^4.19.0",

@@ -195,6 +195,8 @@ export class HouseSystem {
     m.a = ang + Math.PI;
     if (b.hp <= 0) return;
     m.fenceHits++;
+    m.hitCoreId = b.id;
+    m.hitCoreAt = now;
     if (this.defended(b)) {
       const r = fenceRadius(b.level ?? 1);
       this.damage(b, houseHitDamage(m.kind, game.world.day), { x: cx + Math.cos(ang) * r, y: cy + Math.sin(ang) * r });

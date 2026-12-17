@@ -29,6 +29,7 @@ import {
   MAP_W,
   NEST_HOME_MIN,
   NODES,
+  NODES_REGROW,
   STORY,
   TREASURES,
   TREASURE_FREE_SLOTS,
@@ -82,6 +83,7 @@ const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { rollLoot, TreasureSystem } = await import('../src/treasures');
 const { damagePlayer } = await import('../src/combat');
+const { processRegrowth } = await import('../src/players');
 const { houseLike } = await import('../src/houses');
 const { generateMap, minTileDist, nestTerrainOk, regionTiles, siteTerrainOk, tileDist, mulberry32, NEST_NEAR_COUNT, NEST_NEAR_RANGE, NEST_MIN_APART, NEST_LAIR_MIN } =
   mapgen;
@@ -859,6 +861,34 @@ function testGame(seed: number, gen: GeneratedMap): void {
     const t2 = new TreasureSystem(game);
     t2.load(saved);
     assert(JSON.stringify(t2.toSave()) === JSON.stringify(saved), 'differs after load');
+  });
+
+  // ---- Resource nodes are gone for good once depleted (NODES_REGROW off since 2026-12-17).
+  check(`${tag} resources do not regrow: a felled tree stays gone; a saved regrow list is dropped on load`, () => {
+    assert(!NODES_REGROW, 'NODES_REGROW is on');
+    const tree = [...world.nodes.values()].find((n) => n.kind === 'tree');
+    assert(tree, 'no tree on the map');
+    pa.dead = false;
+    pa.inv = emptyInventory(INV_SIZE);
+    pa.x = tree.x + 0.5;
+    pa.y = tree.y + 1.6;
+    let hits = 0;
+    for (; hits < 100 && world.nodes.has(tree.id); hits++) {
+      pa.lastHitAt = -1e9; // skip the real-time hit cooldown
+      pa.stamina = pa.eff.maxStamina;
+      game.handleMessage(A.s, { t: 'hit', id: tree.id });
+    }
+    assert(!world.nodes.has(tree.id) && !world.nodeObjAt(tree.x, tree.y), `tree still there after ${hits} hits`);
+    assert(countItem(pa.inv, 'wood') === NODES.tree.maxHp, `got ${countItem(pa.inv, 'wood')} wood`);
+    assert(!world.regrow.length, `regrow list has ${world.regrow.length} entries`);
+    jump(game, NODES.tree.respawnSec * 3);
+    processRegrowth(game);
+    assert(!world.nodes.has(tree.id) && !world.nodeObjAt(tree.x, tree.y), 'the tree grew back');
+    const save = JSON.parse(JSON.stringify(world.toSave()));
+    save.regrow = [{ id: tree.id, kind: 'tree', x: tree.x, y: tree.y, at: 0 }];
+    const loaded = World.fromSave(save);
+    assert(!loaded.regrow.length && !loaded.nodeObjAt(tree.x, tree.y), 'a saved regrow entry survived the load');
+    return `felled in ${hits} hits, still gone ${NODES.tree.respawnSec * 3}s later`;
   });
 
   check(`${tag} no server errors logged`, () => {

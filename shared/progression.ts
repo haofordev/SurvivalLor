@@ -3,8 +3,9 @@
  * The server applies effects authoritatively; the client uses the same helpers for UI
  * (cooldowns, build costs, stat display), so both always agree.
  */
-import { INNATE_BONUS, MAX_HP, MAX_STAMINA, REPAIR_ARMOR_PER_WOOD } from './constants';
-import { MONSTERS, gatherPower, weaponCooldown, weaponDamage } from './data';
+import { INNATE_BONUS, MAX_HP, MAX_STAMINA, REPAIR_ARMOR_PER_WOOD, STAMINA_FULL_REGEN_SEC } from './constants';
+import { MONSTERS, weaponCooldown } from './data';
+import { leveledDamage, leveledGatherPower } from './shop';
 import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks } from './types';
 
 export const MAX_LEVEL = 30;
@@ -137,12 +138,19 @@ export function hitCooldown(held: ItemId | null, eff: TalentEffects): number {
   return weaponCooldown(held) * eff.cooldownMult;
 }
 
-export function hitDamage(held: ItemId | null, eff: TalentEffects): number {
-  return Math.round(weaponDamage(held) * eff.damageMult);
+/** Stamina regained per second while resting: empty to full in STAMINA_FULL_REGEN_SEC, endurance talent included. */
+export function staminaRegenPerSec(eff: TalentEffects): number {
+  return (eff.maxStamina / STAMINA_FULL_REGEN_SEC) * eff.staminaRegenMult;
 }
 
-export function gatherPowerWith(held: ItemId | null, kind: NodeKind, eff: TalentEffects): number {
-  return gatherPower(held, kind) + eff.gatherBonus[kind];
+/** Damage of a hit with `held` at upgrade level `lvl` (slotLevel of the held slot; see shop.ts), talents included. */
+export function hitDamage(held: ItemId | null, eff: TalentEffects, lvl = 0): number {
+  return Math.round(leveledDamage(held, lvl) * eff.damageMult);
+}
+
+/** Gather power of `held` at upgrade level `lvl` on `kind`, talents included. */
+export function gatherPowerWith(held: ItemId | null, kind: NodeKind, eff: TalentEffects, lvl = 0): number {
+  return leveledGatherPower(held, kind, lvl) + eff.gatherBonus[kind];
 }
 
 /** House upgrade / reinforce cost after the carpenter talent: each item rounded up, at least 1. */

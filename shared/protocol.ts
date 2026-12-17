@@ -20,6 +20,15 @@
  * Nights are short: one or two raiders per defended house (Blood Moon: three waves) hit its fence up to
  * RAID_HITS_BEFORE_LEAVE times, then leave. Melee never crosses an intact fence, so players go outside
  * to fight, or shoot over the fence with a bow (needs arrows).
+ * 2026-12-17 additions (same protocol version, client and server ship together): night fog (inFog, FOG_* in
+ * constants.ts: weak outside every fence at night), nests with a daily garrison and a boss (Landmark left /
+ * total / lord / rank, monster kind nest_lord, destroyed nests have active false until the next dawn and come
+ * back stronger), days 1–2 hunters limited per trip and the safe zone really safe, bow damage 5.
+ * Also 2026-12-17 (shop.ts): NPC shop (shopBuy / shopSell, buys back at half price), tool / weapon upgrades
+ * (itemUpgrade, Slot.lvl), stacks up to STACK_MAX = 9999. Stamina refills slowly (STAMINA_FULL_REGEN_SEC = 60):
+ * eat (ItemDef.stamina), drink a water flask (item 'water', sold in the shop) or drink at water (C2S drink).
+ * Also 2026-12-17: smaller fences (CORE_LEVELS claimRadius 3..8, was 4..14), MonsterState.raid (monsters attacking
+ * a house, for the client's direction arrows).
  */
 import type { BiomeId, BuildingType, ChatChannel, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentRanks, TreasureTier } from './types';
 
@@ -82,6 +91,12 @@ export interface MonsterState {
   a: number; // facing angle, radians
   hp: number;
   maxHp: number;
+  /**
+   * Id of the house (core building) this monster is attacking: sent against it (night raid, Blood Moon wave)
+   * or it hit that fence in the last RAID_MARK_SEC seconds. Missing = none, or it gave up and is leaving.
+   * The client points edge-of-screen arrows at monsters attacking the own house.
+   */
+  raid?: string;
 }
 
 export interface PlayerState {
@@ -140,13 +155,29 @@ export interface TimeState {
 
 export interface Landmark {
   id: string;
-  /** nest = monster nest (ổ quái): marked ground of radius NEST_RADIUS whose guards attack anyone near, day and night. */
+  /**
+   * nest = monster nest (ổ quái): marked ground of radius NEST_RADIUS whose guards attack anyone near, day and night.
+   * Its garrison is fixed for the day (nestGarrison); when all guards are dead its boss Chúa ổ (nest_lord) comes
+   * out, and killing the boss destroys the nest until the next dawn, when it comes back one tier stronger
+   * (nestPower). The server re-sends the landmark whenever `active`, `left`, `total`, `lord` or `rank` changes.
+   */
   kind: 'boss_lair' | 'nest';
   name: string;
   x: number; // tile
   y: number;
-  /** Boss lair: the boss is alive. Nest: always true. */
+  /** Boss lair: the boss is alive. Nest: standing (false = destroyed, back at the next dawn). */
   active: boolean;
+  /** Nest: guards of the garrison still alive or not yet out (0 = only the boss is left). */
+  left?: number;
+  /** Nest: guards in the full garrison (for "left / total"). */
+  total?: number;
+  /** Nest: its boss Chúa ổ is out right now. */
+  lord?: boolean;
+  /**
+   * Nest: its tier, i.e. times destroyed so far; its monsters have ×nestPower(rank) HP and damage (1 = +50%).
+   * (Not named `tier`: that word is kept for treasure chests, which must never appear in a welcome.)
+   */
+  rank?: number;
 }
 
 export interface MarketListing {
@@ -218,6 +249,12 @@ export type C2S =
    */
   | { t: 'hit'; id: string }
   | { t: 'craft'; recipe: string }
+  /**
+   * Upgrade the tool / weapon in inventory slot `slot` one level (shop.ts): needs isUpgradeable, slotLevel < ITEM_MAX_LEVEL,
+   * the workbench (STATION_RANGE of one, or inside your own / a town member's house fence) and itemUpgradeCost(lvl + 1).
+   * Success: slot.lvl + 1, +ITEM_UPGRADE_XP × new level XP, success toast. Otherwise an error toast.
+   */
+  | { t: 'itemUpgrade'; slot: number }
   /** Disabled since v3 (the house replaces building): the server answers with an error toast. */
   | { t: 'build'; type: BuildingType; x: number; y: number }
   /** Disabled since v3 for players (error toast). Admin may still remove any non-house building. */
@@ -225,6 +262,12 @@ export type C2S =
   | { t: 'select'; slot: number }
   /** Eat / use the item in a slot (food, medical). */
   | { t: 'use'; slot: number }
+  /**
+   * Drink water (uống nước) at a lake or river: needs a water tile within DRINK_RANGE (nearWater in collision.ts).
+   * Refills stamina to the max; at most once per DRINK_COOLDOWN_SEC. Error toast when there is no water nearby.
+   * (Food and the water flask restore ItemDef.stamina through `use`.)
+   */
+  | { t: 'drink' }
   /** Swap two inventory slots; same item stacks merge up to maxStack. */
   | { t: 'swap'; from: number; to: number }
   /**
@@ -274,6 +317,11 @@ export type C2S =
   | { t: 'marketCancel'; id: string }
   /** Seller collects `want` from a sold listing, which is then removed. */
   | { t: 'marketClaim'; id: string }
+  // --- shop (NPC, usable anywhere; shop.ts). qty 1..SHOP_MAX_QTY, item must be in SHOP_ITEMS. Success / error toasts.
+  /** Buy qty units for shopBuyPrice × qty coins. Refused without the coins or when it does not fit in the inventory. */
+  | { t: 'shopBuy'; item: ItemId; qty: number }
+  /** Sell qty units for shopSellPrice × qty coins (half price). Refused when not held or the coins do not fit. */
+  | { t: 'shopSell'; item: ItemId; qty: number }
   // --- towns
   /** Create a town; own core must be ≥ TOWN_MIN_CORE_LEVEL; it becomes the town hall. */
   | { t: 'townCreate'; name: string }

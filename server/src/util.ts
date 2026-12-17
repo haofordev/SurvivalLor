@@ -1,5 +1,5 @@
 /** Small validation / math helpers. */
-import { ITEMS, type Cost, type ItemId, type Slot } from '../../shared/index';
+import { ITEMS, addItem, isUpgradeable, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
 
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -49,15 +49,35 @@ export function parseSlot(v: unknown): Slot | null {
   return { item: s.item, qty: s.qty };
 }
 
-/** Slot array of exactly `size`, dropping invalid entries and capping stacks at maxStack. */
+/**
+ * Slot array of exactly `size`, dropping invalid entries and capping stacks at maxStack.
+ * An upgrade level (Slot.lvl) is kept only on upgradeable items, as an integer 1..ITEM_MAX_LEVEL.
+ */
 export function sanitizeSlots(raw: unknown, size: number): (Slot | null)[] {
   const out: (Slot | null)[] = Array.from({ length: size }, () => null);
   if (!Array.isArray(raw)) return out;
   for (let i = 0; i < size && i < raw.length; i++) {
     const s = parseSlot(raw[i]);
-    if (s) out[i] = { item: s.item, qty: Math.min(s.qty, ITEMS[s.item].maxStack) };
+    if (!s) continue;
+    const slot: Slot = { item: s.item, qty: Math.min(s.qty, ITEMS[s.item].maxStack) };
+    const lvl = isUpgradeable(s.item) ? slotLevel(raw[i] as Slot) : 0;
+    if (lvl > 0) slot.lvl = lvl;
+    out[i] = slot;
   }
   return out;
+}
+
+/**
+ * Puts a whole slot's contents into `inv`: plain items stack like addItem; an upgraded item keeps its level
+ * and only goes into an empty slot. Mutates inv. Returns the amount that did not fit.
+ */
+export function addSlot(inv: Inventory, s: Slot): number {
+  const lvl = slotLevel(s);
+  if (lvl <= 0) return addItem(inv, s.item, s.qty);
+  const i = inv.findIndex((x) => !x);
+  if (i < 0) return s.qty;
+  inv[i] = { item: s.item, qty: s.qty, lvl };
+  return 0;
 }
 
 export function sanitizeCost(raw: unknown): Cost | null {

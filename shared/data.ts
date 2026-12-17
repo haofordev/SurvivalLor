@@ -26,6 +26,8 @@ export interface ItemDef {
   food?: number;
   /** HP restored when used. */
   heal?: number;
+  /** Stamina restored when used (eating, drinking from a water flask). */
+  stamina?: number;
   /**
    * Ranged weapon (bow): hits monsters within `range` tiles (player center to monster center, minus the
    * monster radius) and over house fences; every shot takes one `ammo` from the inventory.
@@ -36,23 +38,29 @@ export interface ItemDef {
 
 export const FIST = { damage: 5, cooldown: 0.5 } as const;
 
+/** Max stack of every stackable item. Since 2026-12-17 (before: 99 resources, 999 coins, 50 shards, 30 / 20 / 10 food and bandages). */
+export const STACK_MAX = 9999;
+
 export const ITEMS: Record<ItemId, ItemDef> = {
-  wood: { id: 'wood', name: 'Gỗ', icon: '🪵', kind: 'resource', maxStack: 99 },
-  stone: { id: 'stone', name: 'Đá', icon: '🪨', kind: 'resource', maxStack: 99 },
-  fiber: { id: 'fiber', name: 'Sợi', icon: '🌿', kind: 'resource', maxStack: 99 },
-  coin: { id: 'coin', name: 'Xu', icon: '🪙', kind: 'resource', maxStack: 999 },
-  ancient_shard: { id: 'ancient_shard', name: 'Mảnh cổ vật', icon: '💎', kind: 'resource', maxStack: 50 },
-  berries: { id: 'berries', name: 'Quả mọng', icon: '🫐', kind: 'food', maxStack: 30, food: 8 },
-  raw_meat: { id: 'raw_meat', name: 'Thịt sống', icon: '🥩', kind: 'food', maxStack: 20, food: 5 },
-  cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: 20, food: 30, heal: 10 },
-  bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: 10, heal: 30 },
+  wood: { id: 'wood', name: 'Gỗ', icon: '🪵', kind: 'resource', maxStack: STACK_MAX },
+  stone: { id: 'stone', name: 'Đá', icon: '🪨', kind: 'resource', maxStack: STACK_MAX },
+  fiber: { id: 'fiber', name: 'Sợi', icon: '🌿', kind: 'resource', maxStack: STACK_MAX },
+  coin: { id: 'coin', name: 'Xu', icon: '🪙', kind: 'resource', maxStack: STACK_MAX },
+  ancient_shard: { id: 'ancient_shard', name: 'Mảnh cổ vật', icon: '💎', kind: 'resource', maxStack: STACK_MAX },
+  berries: { id: 'berries', name: 'Quả mọng', icon: '🫐', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 15 },
+  raw_meat: { id: 'raw_meat', name: 'Thịt sống', icon: '🥩', kind: 'food', maxStack: STACK_MAX, food: 5, stamina: 10 },
+  cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: STACK_MAX, food: 30, heal: 10, stamina: 50 },
+  bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 30 },
   stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3 } },
   stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3 } },
   spear: { id: 'spear', name: 'Giáo', icon: '🔱', kind: 'weapon', maxStack: 1, damage: 12, cooldown: 0.7 },
   stone_sword: { id: 'stone_sword', name: 'Kiếm đá', icon: '🗡️', kind: 'weapon', maxStack: 1, damage: 16, cooldown: 0.5 },
   guardian_sword: { id: 'guardian_sword', name: 'Kiếm hộ vệ', icon: '⚔️', kind: 'weapon', maxStack: 1, damage: 28, cooldown: 0.5 },
-  bow: { id: 'bow', name: 'Cung gỗ', icon: '🏹', kind: 'weapon', maxStack: 1, damage: 10, cooldown: 0.8, ranged: { range: 8, ammo: 'arrow' } },
-  arrow: { id: 'arrow', name: 'Mũi tên', icon: '🪶', kind: 'resource', maxStack: 99 },
+  // Damage 5 since 2026-12-17 (was 10: too strong from behind the fence).
+  bow: { id: 'bow', name: 'Cung gỗ', icon: '🏹', kind: 'weapon', maxStack: 1, damage: 5, cooldown: 0.8, ranged: { range: 8, ammo: 'arrow' } },
+  arrow: { id: 'arrow', name: 'Mũi tên', icon: '🪶', kind: 'resource', maxStack: STACK_MAX },
+  // Water flask: drink anywhere (F). Sold in the shop; at a lake or river you can drink for free (C2S drink).
+  water: { id: 'water', name: 'Bình nước', icon: '💧', kind: 'food', maxStack: STACK_MAX, stamina: 60 },
 };
 
 /** Base gather power from the held item. Talents add to it: see gatherPowerWith in progression.ts. */
@@ -83,7 +91,7 @@ export interface NodeDef {
   /** Node hp. Each hit removes `gatherPower` hp and gives drops = removed hp × perPower. */
   maxHp: number;
   blocks: boolean;
-  /** Seconds of open-world time before a depleted node regrows. */
+  /** Seconds of open-world time before a depleted node regrows (only when NODES_REGROW is on; it is off). */
   respawnSec: number;
   drops: { item: ItemId; perPower: number }[];
   color: string;
@@ -123,6 +131,8 @@ export interface MonsterDef {
   buildingMult?: number;
   /** World boss: special AI and loot (see BOSS_* constants). */
   boss?: boolean;
+  /** Nest boss (Chúa ổ): killing it destroys its nest and rewards everyone who helped (NEST_REWARD); no normal drops. */
+  nestBoss?: boolean;
   /** XP for the killer (boss: for every player with a loot share). */
   xp: number;
   /** chance missing = 1. */
@@ -146,6 +156,11 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   guardian: {
     kind: 'guardian', name: 'Hộ vệ cổ đại', maxHp: 1500, speed: 1.7, damage: 22, attackCooldown: 1.3, aggroRange: 12, nightOnly: false,
     radius: 0.9, boss: true, xp: 400, drops: [], color: '#8c7a5a',
+  },
+  // Stats before monsterScale (it gets stronger every day like other non-boss monsters). XP goes to every helper.
+  nest_lord: {
+    kind: 'nest_lord', name: 'Chúa ổ', maxHp: 250, speed: 2.0, damage: 12, attackCooldown: 1.2, aggroRange: 9, nightOnly: false,
+    radius: 0.55, buildingMult: 2, nestBoss: true, xp: 150, drops: [], color: '#7a2f2f',
   },
 };
 
@@ -209,7 +224,7 @@ export const DEMOLISH_REFUND = 0.5;
 export interface CoreLevelDef {
   level: number;
   name: string;
-  /** Fence radius in tiles from the house tile center (also the land claim). Upgrading expands it. */
+  /** Fence radius in tiles from the house tile center (also the land claim). Upgrading expands it. Was 4..14 before 2026-12-17. */
   claimRadius: number;
   /** Max armor (giáp) at this level, before reinforcements (see houseMaxArmor in house.ts). */
   armor: number;
@@ -222,16 +237,16 @@ export interface CoreLevelDef {
 }
 
 export const CORE_LEVELS: CoreLevelDef[] = [
-  { level: 1, name: 'Lều gỗ', claimRadius: 4, armor: 5, upgradeCost: {}, storage: 8 },
-  { level: 2, name: 'Chòi gỗ', claimRadius: 5, armor: 10, upgradeCost: { wood: 25, stone: 10 }, storage: 12 },
-  { level: 3, name: 'Nhà gỗ', claimRadius: 6, armor: 16, upgradeCost: { wood: 50, stone: 25, fiber: 10 }, storage: 16 },
-  { level: 4, name: 'Nhà gỗ gia cố', claimRadius: 7, armor: 24, upgradeCost: { wood: 80, stone: 50, fiber: 20, coin: 10 }, storage: 20, turret: { damage: 8, cooldown: 1.5 } },
-  { level: 5, name: 'Nhà đá', claimRadius: 8, armor: 34, upgradeCost: { wood: 120, stone: 90, fiber: 30, coin: 25 }, storage: 24, turret: { damage: 10, cooldown: 1.3 } },
-  { level: 6, name: 'Nhà đá kiên cố', claimRadius: 9, armor: 46, upgradeCost: { wood: 160, stone: 140, coin: 45 }, storage: 28, turret: { damage: 12, cooldown: 1.2 } },
-  { level: 7, name: 'Đồn lũy', claimRadius: 10, armor: 60, upgradeCost: { wood: 220, stone: 200, coin: 70 }, storage: 32, turret: { damage: 14, cooldown: 1.1 } },
-  { level: 8, name: 'Thành trì', claimRadius: 11, armor: 76, upgradeCost: { wood: 300, stone: 270, coin: 100, ancient_shard: 1 }, storage: 36, turret: { damage: 17, cooldown: 1.0 } },
-  { level: 9, name: 'Pháo đài', claimRadius: 12, armor: 94, upgradeCost: { wood: 400, stone: 350, coin: 140, ancient_shard: 2 }, storage: 40, turret: { damage: 20, cooldown: 0.9 } },
-  { level: 10, name: 'Pháo đài huyền thoại', claimRadius: 14, armor: 115, upgradeCost: { wood: 500, stone: 450, coin: 200, ancient_shard: 4 }, storage: 48, turret: { damage: 24, cooldown: 0.8 } },
+  { level: 1, name: 'Lều gỗ', claimRadius: 3, armor: 5, upgradeCost: {}, storage: 8 },
+  { level: 2, name: 'Chòi gỗ', claimRadius: 4, armor: 10, upgradeCost: { wood: 25, stone: 10 }, storage: 12 },
+  { level: 3, name: 'Nhà gỗ', claimRadius: 4, armor: 16, upgradeCost: { wood: 50, stone: 25, fiber: 10 }, storage: 16 },
+  { level: 4, name: 'Nhà gỗ gia cố', claimRadius: 5, armor: 24, upgradeCost: { wood: 80, stone: 50, fiber: 20, coin: 10 }, storage: 20, turret: { damage: 8, cooldown: 1.5 } },
+  { level: 5, name: 'Nhà đá', claimRadius: 5, armor: 34, upgradeCost: { wood: 120, stone: 90, fiber: 30, coin: 25 }, storage: 24, turret: { damage: 10, cooldown: 1.3 } },
+  { level: 6, name: 'Nhà đá kiên cố', claimRadius: 6, armor: 46, upgradeCost: { wood: 160, stone: 140, coin: 45 }, storage: 28, turret: { damage: 12, cooldown: 1.2 } },
+  { level: 7, name: 'Đồn lũy', claimRadius: 6, armor: 60, upgradeCost: { wood: 220, stone: 200, coin: 70 }, storage: 32, turret: { damage: 14, cooldown: 1.1 } },
+  { level: 8, name: 'Thành trì', claimRadius: 7, armor: 76, upgradeCost: { wood: 300, stone: 270, coin: 100, ancient_shard: 1 }, storage: 36, turret: { damage: 17, cooldown: 1.0 } },
+  { level: 9, name: 'Pháo đài', claimRadius: 7, armor: 94, upgradeCost: { wood: 400, stone: 350, coin: 140, ancient_shard: 2 }, storage: 40, turret: { damage: 20, cooldown: 0.9 } },
+  { level: 10, name: 'Pháo đài huyền thoại', claimRadius: 8, armor: 115, upgradeCost: { wood: 500, stone: 450, coin: 200, ancient_shard: 4 }, storage: 48, turret: { damage: 24, cooldown: 0.8 } },
 ];
 
 export const MAX_CORE_LEVEL = CORE_LEVELS.length;
@@ -311,7 +326,7 @@ export const STORY: StoryGoal[] = [
   { id: 'axe', title: 'Rìu đá', hint: 'Mở chế tạo (C) và làm một cây Rìu đá', check: { kind: 'craft', item: 'stone_axe' }, reward: { xp: 15 } },
   { id: 'house2', title: 'Nâng cấp nhà', hint: 'Đến gần nhà, bấm E và nâng lên cấp 2 trước khi trời tối', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 30, coin: 10 } },
   { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): chỉ cung mới bắn được quái từ trong hàng rào', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
-  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá nhà. Ra khỏi rào hạ nó (hoặc bắn cung từ trong rào) và sống tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10 } },
+  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá nhà. Ở trong rào bắn cung 🏹 và sửa nhà (R) tới sáng: ngoài rào có màn sương làm bạn rất yếu', check: { kind: 'night' }, reward: { xp: 40, coin: 10 } },
   { id: 'repair', title: 'Sửa hàng rào', hint: 'Quái đã làm mất giáp nhà, sửa bằng gỗ (phím R trong hàng rào)', check: { kind: 'repair' }, reward: { xp: 15 } },
   { id: 'reinforce', title: 'Gia cố', hint: 'Dùng đá gia cố để tăng giáp tối đa của nhà', check: { kind: 'reinforce' }, reward: { xp: 20 } },
   { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },

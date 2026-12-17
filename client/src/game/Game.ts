@@ -4,6 +4,10 @@
  */
 import {
   BUILDINGS,
+  DRINK_COOLDOWN_SEC,
+  DRINK_RANGE,
+  FOG_DAMAGE_MULT,
+  FOG_DAMAGE_TAKEN_MULT,
   HIT_RANGE,
   HIT_STAMINA_COST,
   HOTBAR_SIZE,
@@ -27,10 +31,12 @@ import {
   houseDist,
   houseHitDamage,
   inDangerZone,
+  inFog,
   innateLabel,
   insideFence,
   isNight,
   moveCircle,
+  nearWater,
   rangedOf,
   removeItem,
   talentEffects,
@@ -62,6 +68,7 @@ import { InventoryPanel } from '../ui/inventory';
 import { MarketPanel } from '../ui/market';
 import { Minimap } from '../ui/minimap';
 import type { Panel } from '../ui/panel';
+import { ShopPanel } from '../ui/shop';
 import { TalentPanel } from '../ui/talents';
 import { toast } from '../ui/toast';
 import { hideTip } from '../ui/tooltip';
@@ -109,15 +116,26 @@ export interface GameDeps {
   logout(): void;
 }
 
-type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'market' | 'admin' | 'help' | 'map';
+type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'market' | 'shop' | 'admin' | 'help' | 'map';
 
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 1.6;
+/** Start zoomed in all the way (close camera, more game-like); the wheel still zooms out. Since 2026-12-17, was 1. */
+const ZOOM_DEFAULT = ZOOM_MAX;
+/** localStorage key of the wheel zoom. Renamed from 'wso_zoom' on 2026-12-17 so everyone starts at ZOOM_DEFAULT once. */
+const ZOOM_PREF = 'wso_zoom2';
 const MAX_DT = 0.1;
 const POS_INTERVAL = 1 / POS_SEND_HZ;
 const SEL_GRACE_MS = 600;
 /** A player seen in a snapshot this recently counts as online (town member list). */
 const SEEN_MS = 15000;
+/** Night fog haze fades in / out over this many seconds. */
+const FOG_FADE_SEC = 0.5;
+/** At most one "you left the fence into the fog" warning this often. */
+const FOG_WARN_MS = 20000;
+/** Night fog damage malus in percent (FOG_DAMAGE_MULT 0.1 → 90). */
+const FOG_PCT = Math.round((1 - FOG_DAMAGE_MULT) * 100);
+const FOG_BADGE = `🌫️ Màn sương: sát thương −${FOG_PCT}%, nhận ×${FOG_DAMAGE_TAKEN_MULT} sát thương · vào trong hàng rào!`;
 
 export class Game implements Scene {
   // ---- Scene (read by the renderer)
@@ -133,6 +151,8 @@ export class Game implements Scene {
   hover: Hover | null = null;
   readonly landmarks = new Map<string, Landmark>();
   readonly treasures = new Treasures();
+  /** Night fog haze level 0..1, eased toward "outside every fence at night" (see updateFog). */
+  fog = 0;
 
   // ---- own state
   private readonly you: string;
@@ -169,7 +189,7 @@ export class Game implements Scene {
   private readonly minimap: Minimap;
   private raf = 0;
   private lastFrame = 0;
-  private zoom = 1;
+  private zoom = ZOOM_DEFAULT;
   private paused = false;
   private readonly onResize = () => this.renderer.resize();
 
@@ -180,6 +200,7 @@ export class Game implements Scene {
   private sentA = NaN;
   private lastHitAt = -1e9;
   private lastWarnAt = -1e9;
+  private lastDrinkAt = -1e9;
   private faceOverride: { a: number; until: number } | null = null;
   private pendingSel: { slot: number; at: number } | null = null;
   private lastPanelTick = 0;
@@ -188,6 +209,10 @@ export class Game implements Scene {
   private wasBloodMoon: boolean;
   private mouseWX = 0;
   private mouseWY = 0;
+  /** Fog / night state of the previous frame (null before the first frame: no warning on login). */
+  private fogPrev: boolean | null = null;
+  private fogNightPrev = false;
+  private lastFogWarnAt = -1e9;
 
   constructor(parent: HTMLElement, w: Welcome, deps: GameDeps) {
     this.deps = deps;
@@ -210,7 +235,7 @@ export class Game implements Scene {
     this.wasNight = isNight(w.time.t, w.dayFraction);
     this.wasEvening = this.isEvening(w.time.t);
     this.wasBloodMoon = !!w.time.bloodMoon;
-    const savedZoom = Number(readPref('wso_zoom'));
+    const savedZoom = Number(readPref(ZOOM_PREF));
     if (savedZoom >= ZOOM_MIN && savedZoom <= ZOOM_MAX) this.zoom = savedZoom;
 
     this.self = { id: w.you, x: w.x, y: w.y, a: 0, state: this.selfState(), swingAt: -1e9, flashAt: -1e9 };
@@ -248,7 +273,14 @@ export class Game implements Scene {
         close,
       ),
       craft: new CraftPanel(
-        { getInv, stationNear: (s) => this.stationNear(s), atHome: () => this.atHome(), craft: (recipe) => this.deps.send({ t: 'craft', recipe }) },
+        {
+          getInv,
+          stationNear: (s) => this.stationNear(s),
+          atHome: () => this.atHome(),
+          craft: (recipe) => this.deps.send({ t: 'craft', recipe }),
+          getEffects: () => this.effects,
+          upgrade: (slot) => this.deps.send({ t: 'itemUpgrade', slot }),
+        },
         close,
       ),
       talents: new TalentPanel(
@@ -288,8 +320,9 @@ export class Game implements Scene {
         close,
       ),
       market: this.marketPanel,
+      shop: new ShopPanel({ getInv, send }, close),
       admin: this.adminPanel,
-      help: new HelpPanel(close, () => this.deps.logout()),
+      help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day),
       map: this.minimap.panel,
     };
     this.root = el('div', { class: 'game' }, [
@@ -551,7 +584,7 @@ export class Game implements Scene {
     if (blood && !this.wasBloodMoon && !evening) toast('🩸 Đêm nay sẽ có Trăng máu — hãy chuẩn bị phòng thủ!', 'error', 6000);
     if (evening && !this.wasEvening) {
       if (blood) toast('🩸 Trăng máu đang lên… quái sẽ kéo đến nhà 3 đợt!', 'error', 6000);
-      else toast('🌙 Trời sắp tối: quái sẽ đến phá nhà. Ra khỏi rào để đánh, hoặc dùng cung 🏹 từ trong rào!', 'info', 6000);
+      else toast(`🌙 Trời sắp tối: quái sẽ đến phá nhà. Ở trong hàng rào: ngoài rào có màn sương (−${FOG_PCT}% sát thương). Bắn cung 🏹 qua rào, sửa nhà (R).`, 'info', 6000);
     }
     // Dawn / dusk banners come from the server (v3 story beats).
     this.wasNight = night;
@@ -619,6 +652,7 @@ export class Game implements Scene {
     this.self.state = this.selfState();
 
     this.updateHover();
+    this.updateFog(dt, now);
 
     // Actions.
     if (this.canAct) {
@@ -644,6 +678,25 @@ export class Game implements Scene {
 
     this.updateHud(now);
     this.minimap.update(now);
+  }
+
+  /**
+   * Night fog (màn sương): at night, outside every house fence (same helper as the server). Eases the haze,
+   * shows the HUD badge, and warns once (rate-limited) when the player steps out of a fence into it.
+   */
+  private updateFog(dt: number, now: number): void {
+    const night = isNight(this.localT(now), this.dayFraction);
+    const fogged = !this.me.dead && inFog(night, this.world.cores.values(), this.px, this.py);
+    const step = dt / FOG_FADE_SEC;
+    this.fog = fogged ? Math.min(1, this.fog + step) : Math.max(0, this.fog - step);
+    // Only a step out of a fence: not the fog falling at dusk around a player already outside, not the login.
+    if (fogged && this.fogPrev === false && this.fogNightPrev && now - this.lastFogWarnAt > FOG_WARN_MS) {
+      this.lastFogWarnAt = now;
+      toast(`🌫️ Bạn đã ra khỏi hàng rào: màn sương làm bạn yếu đi (−${FOG_PCT}% sát thương, nhận ×${FOG_DAMAGE_TAKEN_MULT})`, 'error', 5000);
+    }
+    this.fogPrev = fogged;
+    this.fogNightPrev = night;
+    this.hud.setFog(fogged ? FOG_BADGE : null);
   }
 
   private selfState(): PlayerState {
@@ -700,10 +753,11 @@ export class Game implements Scene {
     // Days 1–2: monster territory beyond the safe ring.
     const home = this.home;
     if (!me.dead && home && inDangerZone(this.time.day, { x: home.x, y: home.y, level: home.level ?? 1 }, this.px, this.py)) {
-      this.hud.setDanger(`⚠ VÙNG Ổ QUÁI: quay về nhà (cách nhà ${Math.round(houseDist({ x: home.x, y: home.y, level: home.level ?? 1 }, this.px, this.py))} m)`);
+      this.hud.setDanger(`⚠ VÙNG Ổ QUÁI: quái sẽ đuổi theo, chạy về trong vòng đỏ (cách nhà ${Math.round(houseDist({ x: home.x, y: home.y, level: home.level ?? 1 }, this.px, this.py))} m)`);
     } else this.hud.setDanger(null);
 
     this.hud.setStory(this.storyView());
+    this.hud.setMode(this.drinkHint());
     this.chat.setTownAvailable(!!me.townId);
     // Panels: cheap signature checks; some depend on position (stations, house / chest range), so tick a few times a second.
     if (now - this.lastPanelTick > 200) {
@@ -955,7 +1009,7 @@ export class Game implements Scene {
 
   /** Hint for a monster in reach that the held item cannot hit (rate-limited, nothing is sent). */
   private warnBlocked(why: HitBlock): void {
-    if (why === 'fence') this.warn('🚧 Không đánh xuyên hàng rào được: ra ngoài rào hoặc dùng cung 🏹');
+    if (why === 'fence') this.warn('🚧 Không đánh xuyên hàng rào được: dùng cung 🏹 (ban ngày có thể ra ngoài rào để chém)');
     else this.warn('🏹 Hết mũi tên: chế tạo thêm (C)');
   }
 
@@ -1090,11 +1144,50 @@ export class Game implements Scene {
     const s = this.me.inv[slot];
     if (!s) return;
     const d = ITEMS[s.item];
-    if (!d.food && !d.heal) {
+    if (!usable(s.item)) {
       this.warn(`Không thể dùng ${d.name}`);
       return;
     }
     this.deps.send({ t: 'use', slot });
+  }
+
+  /** A water tile within DRINK_RANGE of the own player (same helper as the server). */
+  private get nearWater(): boolean {
+    return nearWater(this.world, this.px, this.py, DRINK_RANGE);
+  }
+
+  /**
+   * F: use the held food / medicine; otherwise drink at a lake or river when one is in reach (the water
+   * flask is kept for later when free water is right here); otherwise the usual "cannot use" hint.
+   */
+  private useOrDrink(): void {
+    const held = this.held;
+    const water = this.nearWater;
+    if (held && usable(held) && !(water && held === 'water')) {
+      this.useSlot(this.me.sel);
+      return;
+    }
+    if (!water) {
+      this.useSlot(this.me.sel);
+      return;
+    }
+    if (this.me.stamina >= this.me.maxStamina) {
+      this.warn('⚡ Thể lực đang đầy');
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
+    this.lastDrinkAt = now;
+    this.deps.send({ t: 'drink' });
+  }
+
+  /** Bottom hint while a drink would help: near water, stamina not full, F would not eat the held item. */
+  private drinkHint(): string | null {
+    const me = this.me;
+    if (!this.canAct || me.stamina >= me.maxStamina || !this.nearWater) return null;
+    const held = this.held;
+    if (held && usable(held) && held !== 'water') return null;
+    return '💧 F: uống nước (hồi đầy thể lực)';
   }
 
   private stationNear(station: StationType): boolean {
@@ -1118,7 +1211,7 @@ export class Game implements Scene {
     if (wasOpen) return;
     if (name === 'admin' && !this.status.isAdmin) return;
     if (name === 'chest') return; // opened through interact()
-    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'market' && name !== 'talents' && name !== 'map' && !this.canAct) return;
+    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'map' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -1157,6 +1250,9 @@ export class Game implements Scene {
       case 'KeyK':
         this.togglePanel('market');
         return;
+      case 'KeyB':
+        this.togglePanel('shop');
+        return;
       case 'KeyM':
         this.toggleMap();
         return;
@@ -1170,7 +1266,7 @@ export class Game implements Scene {
     }
     switch (code) {
       case 'KeyF':
-        this.useSlot(this.me.sel);
+        this.useOrDrink();
         break;
       case 'KeyE':
         this.interact();
@@ -1203,7 +1299,7 @@ export class Game implements Scene {
 
   private onWheel(deltaY: number): void {
     this.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.zoom * Math.exp(-deltaY * 0.0015)));
-    writePref('wso_zoom', this.zoom.toFixed(3));
+    writePref(ZOOM_PREF, this.zoom.toFixed(3));
   }
 }
 
@@ -1219,6 +1315,12 @@ function angleDiff(a: number, b: number): number {
   if (d > Math.PI) d -= Math.PI * 2;
   else if (d < -Math.PI) d += Math.PI * 2;
   return d;
+}
+
+/** Items `use` accepts: food, medicine, anything restoring stamina (the water flask). */
+function usable(item: ItemId): boolean {
+  const d = ITEMS[item];
+  return !!(d.food || d.heal || d.stamina);
 }
 
 /** Guarantees INV_SIZE entries (null for empty) whatever the server sends. */

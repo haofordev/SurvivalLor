@@ -4,7 +4,7 @@
  * biome, nests, the boss lair, players, discovered treasures, the days 1–2 safe circle, own position and facing)
  * are redrawn at ~10 Hz. Call `update(now)` every frame; it throttles itself.
  */
-import { BIOMES, EARLY_DAYS, NEST_RADIUS, TREASURES, Terrain, fenceRadius, safeRadius } from '../../../shared/index';
+import { BIOMES, EARLY_DAYS, NEST_RADIUS, NEST_TIER_BONUS, TREASURES, Terrain, fenceRadius, safeRadius } from '../../../shared/index';
 import type { BiomeId } from '../../../shared/index';
 import type { Scene } from '../game/render';
 import { emojiSprite } from '../game/sprites';
@@ -27,6 +27,8 @@ export const BIOME_TINT: Record<BiomeId, string> = { forest: '#56b84a', rocky: '
 const OWN_HOUSE = '#ffd24a';
 const NEST_FILL = 'rgba(150,18,18,0.6)';
 const NEST_STROKE = '#ff4a3a';
+const NEST_DEAD_FILL = 'rgba(90,90,90,0.4)';
+const NEST_DEAD_STROKE = 'rgba(170,170,170,0.7)';
 
 type G = CanvasRenderingContext2D;
 
@@ -97,11 +99,16 @@ export class Minimap {
     const sc = this.sc;
     const homes = sc.world.cores.size;
     let nests = 0;
-    for (const lm of sc.landmarks.values()) if (lm.kind === 'nest') nests++;
+    let destroyed = 0;
+    for (const lm of sc.landmarks.values()) {
+      if (lm.kind !== 'nest') continue;
+      if (lm.active) nests++;
+      else destroyed++;
+    }
     const early = sc.time.day <= EARLY_DAYS;
     this.panel.setInfo(
       `📍 Bạn ở (${Math.floor(sc.self.x)}, ${Math.floor(sc.self.y)}) · Ngày ${sc.time.day}` +
-        ` · ${homes} nhà · ${nests} ổ quái · ${this.treasures.known.size} rương đã thấy` +
+        ` · ${homes} nhà · ${nests} ổ quái${destroyed ? ` (${destroyed} đã diệt)` : ''} · ${this.treasures.known.size} rương đã thấy` +
         (early ? ` · Ngày 1–${EARLY_DAYS}: đừng ra khỏi vòng đỏ quanh nhà!` : ''),
     );
   }
@@ -155,17 +162,41 @@ export class Minimap {
       const cx = X(lm.x + 0.5);
       const cy = Y(lm.y + 0.5);
       if (lm.kind === 'nest') {
+        // Standing nest: red; its boss out: pulsing ring + crown; destroyed (waiting to be rebuilt): dim grey.
         const r = Math.max(3 * u, NEST_RADIUS * k);
-        g.fillStyle = NEST_FILL;
-        g.strokeStyle = NEST_STROKE;
+        const dead = !lm.active;
+        g.fillStyle = dead ? NEST_DEAD_FILL : NEST_FILL;
+        g.strokeStyle = dead ? NEST_DEAD_STROKE : NEST_STROKE;
         g.lineWidth = 1.2 * u;
         g.beginPath();
         g.arc(cx, cy, r, 0, Math.PI * 2);
         g.fill();
         g.stroke();
-        if (full) emoji(g, '☠️', cx, cy, Math.max(12 * u, r * 1.1));
-        else {
-          g.fillStyle = '#2a0606';
+        if (lm.active && lm.lord) {
+          const p = (now % 1000) / 1000;
+          g.strokeStyle = `rgba(255,74,58,${(0.9 * (1 - p)).toFixed(3)})`;
+          g.lineWidth = 1.5 * u;
+          g.beginPath();
+          g.arc(cx, cy, r + (1.5 + p * (full ? 9 : 5)) * u, 0, Math.PI * 2);
+          g.stroke();
+        }
+        if (full) {
+          if (dead) g.globalAlpha = 0.45;
+          emoji(g, '☠️', cx, cy, Math.max(12 * u, r * 1.1));
+          g.globalAlpha = 1;
+          if (lm.active && lm.lord) emoji(g, '👑', cx + r * 0.75, cy - r * 0.75, Math.max(11 * u, r * 0.8));
+          const sub = dead
+            ? 'đã diệt'
+            : lm.lord
+              ? '👑 Chúa ổ'
+              : lm.left === 0
+                ? 'Chúa ổ sắp ra'
+                : lm.left !== undefined && lm.total !== undefined
+                  ? `còn ${lm.left}/${lm.total}${lm.rank ? ` · +${Math.round(lm.rank * NEST_TIER_BONUS * 100)}%` : ''}`
+                  : '';
+          if (sub) text(g, sub, cx, cy + Math.max(6 * u, r) + 11 * u, dead ? '#b8b8b8' : '#ffb0a0', 10 * u, 700);
+        } else {
+          g.fillStyle = dead ? '#4a4a4a' : lm.lord ? '#ffd24a' : '#2a0606';
           g.beginPath();
           g.arc(cx, cy, Math.max(1.2 * u, r * 0.35), 0, Math.PI * 2);
           g.fill();
@@ -375,7 +406,20 @@ function legend(): HTMLElement {
         g.stroke();
       }),
       '☠️ Ổ quái',
-      'quái canh cả ngày lẫn đêm',
+      'quái canh cố định; giết hết thì Chúa ổ 👑 ra, hạ nó là diệt ổ',
+    ),
+    row(
+      icon((g, c, u) => {
+        g.fillStyle = NEST_DEAD_FILL;
+        g.strokeStyle = NEST_DEAD_STROKE;
+        g.lineWidth = 1.2 * u;
+        g.beginPath();
+        g.arc(c, c, 8 * u, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      }),
+      'Ổ quái đã bị diệt',
+      `sáng hôm sau mọc lại, mạnh hơn ${Math.round(NEST_TIER_BONUS * 100)}%`,
     ),
     row(emo('👹'), 'Hang boss', '💤 = boss đã bị hạ'),
     row(emo('🧰'), 'Rương báu đã thấy', `${TREASURES.common.icon} ${TREASURES.common.name} · ${TREASURES.rare.icon} ${TREASURES.rare.name} · ${TREASURES.epic.icon} ${TREASURES.epic.name}`),
@@ -389,7 +433,7 @@ function legend(): HTMLElement {
         g.stroke();
       }),
       `Vùng an toàn ngày 1–${EARLY_DAYS}`,
-      'ra ngoài vòng đỏ là vào vùng ổ quái',
+      'ra ngoài vòng đỏ là bị quái săn; chạy vào trong là chúng bỏ đi',
     ),
     el('h4', { text: 'Địa hình' }),
     el('div', { class: 'legend-terrain' }, [

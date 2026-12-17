@@ -47,6 +47,21 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Ban đêm chỉ 1–2 con quái đến phá mỗi nhà (đêm 1: 1 con, từ đêm 2: 2 con; trăng máu: 3 đợt × 2 con, thêm khổng lồ từ ngày 6). Mỗi con đánh hàng rào tối đa 10 đòn rồi bỏ đi. Quanh nhà không có quái vãng lai ban đêm.
   - Đêm ngắn để nhanh qua tối: mặc định 3 phút (`DEFAULT_NIGHT_SECONDS` 180). Server thật đã có `nightSeconds: 420` trong `data/config.json`, phải sửa tay thành 180 khi đưa lên.
   - Không đánh cận chiến xuyên hàng rào còn giáp, cả hai chiều. Người chơi phải ra khỏi rào để đánh, trừ khi dùng Cung gỗ + Mũi tên (bắn 8 ô, qua rào, mỗi phát 1 mũi tên). Thêm nhiệm vụ "Cung tên" trước "Đêm đầu tiên".
+  - Tài nguyên (cây, đá, bụi) không mọc lại: khai thác hết là mất hẳn, để người chơi phải đi xa. Cờ `NODES_REGROW = false` trong `shared/constants.ts`; lúc nạp thế giới cũ, danh sách chờ mọc lại bị bỏ.
+- Chỉnh v3 lần 2, người dùng yêu cầu ngày 2026-12-17 (chi tiết ở `docs/GAME_RULES.md` mục 7, 8, 11):
+  - Màn sương ban đêm: đứng ngoài mọi hàng rào thì sát thương và sức thu thập còn 10%, nhận ×3 sát thương từ quái. Ban đêm phải thủ trong rào (bắn cung, sửa nhà). Hằng số `FOG_*`, hàm `inFog`.
+  - Cung gỗ giảm từ 10 xuống 5 sát thương.
+  - Ngày 1–2, vùng an toàn (vòng đỏ): ra ngoài thì mọi quái trong 20 ô đuổi theo, quái săn tối đa 2 + ngày con mỗi lần ra (không còn vô tận). Chạy vào vòng đỏ là thoát: quái bỏ đi, trong vòng đỏ không quái nào đánh mình (trừ quái phá nhà ban đêm).
+  - Ổ quái có quân canh cố định mỗi ngày (min(10, 4 + ngày)), giết hết thì boss Chúa ổ ra, hạ Chúa ổ là diệt ổ, ai góp ≥5% được xu + 1 mảnh cổ vật + XP. Quái ổ chết thì sáng hôm sau có lại; ổ bị diệt thì sáng hôm sau mọc lại mạnh hơn 50% mỗi lần (`nestPower`), thưởng tăng theo. (Ban đầu người dùng chọn "ổ hồi lại sau 30 phút", rồi đổi thành "hôm sau có lại, +50%".)
+  - Cửa hàng NPC (phím B, ở đâu cũng dùng được): bán tài nguyên lấy xu, mua lại bằng một nửa giá bán.
+  - Nâng cấp công cụ và vũ khí +1 đến +5 (mỗi cấp +20% sát thương, công cụ +1 sức thu thập); cấp lưu trong `Slot.lvl`.
+  - Mọi vật phẩm cộng dồn tối đa 9999 mỗi ô (`STACK_MAX`).
+  - Thể lực hồi chậm: tự hồi từ cạn tới đầy trong 60 giây (`STAMINA_FULL_REGEN_SEC`). Ăn hồi thể lực; uống nước ở sông hồ (F) hồi đầy; Bình nước 💧 mua ở cửa hàng.
+  - Số liệu của ba mục trên ở `shared/shop.ts` và `docs/GAME_RULES.md` §6, §18.
+- Chỉnh v3 lần 3, người dùng yêu cầu ngày 2026-12-17 (kèm ảnh chụp game ở zoom gần nhất; chi tiết ở `docs/GAME_RULES.md` §9, §22):
+  - Vào game là zoom gần nhất (`ZOOM_DEFAULT = ZOOM_MAX` 1,6 trong `client/src/game/Game.ts`), "cho giống game hơn". Lăn chuột vẫn thu nhỏ được; mức zoom lưu ở localStorage `wso_zoom2` (đổi tên khóa để ai cũng bắt đầu ở mức gần một lần).
+  - Quái đánh nhà có mũi tên đỏ "⚔ N m" ở mép màn hình chỉ hướng, và dấu ⚔▼ trên đầu khi thấy nó. Server gửi `MonsterState.raid` = id nhà quái đang nhắm (quái phá nhà, hoặc quái vừa húc rào trong `RAID_MARK_SEC` 6 giây).
+  - Hàng rào nhỏ lại: bán kính cấp 1–10 là 3, 4, 4, 5, 5, 6, 6, 7, 7, 8 (trước: 4, 5, 6, 7, 8, 9, 10, 11, 12, 14). Vùng an toàn, tầm tháp, ánh sáng nhà tính theo bán kính nên cũng nhỏ theo. Nhà đang có trên server thật tự nhận bán kính mới khi khởi động lại.
 
 ## Trạng thái
 
@@ -68,10 +83,21 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 **Đã đưa lên server thật (2026-12-17 08:49):**
 - Thế giới v2 cũ được server tự sao lưu thành `data/backups/pre-v3-20261217-084944-219.json`. Có thêm bản sao tay `data/backups/manual-pre-v3-world-20261217-084927.json` và `manual-pre-v3-config-...json`.
 - `data/config.json`: `nightSeconds` đã đổi 420 → 180.
-- `npm run build` rồi `npm start`. Server chạy trong một cửa sổ PowerShell thu nhỏ tên "Wood Survival Online server (cong 3000)"; đóng cửa sổ đó là dừng server. Log ghi thêm vào `data/server-console.log`.
+- `npm run build` rồi `npm start`. Server chạy trong một cửa sổ PowerShell thu nhỏ tên "SERVER THAT cong 3000 - DONG CUA SO NAY = TAT SERVER"; đóng cửa sổ đó là server nhận SIGHUP, lưu rồi tắt (đã xảy ra một lần lúc 08:53, bật lại lúc 08:57). Log ghi thêm vào `data/server-console.log` (ghi đè mỗi lần khởi động).
+- Mật khẩu admin server thật đã được người dùng đổi ngày 2026-12-17 (bằng biến `ADMIN_PASSWORD` lúc khởi động); xem `data/admin-password.txt`, không ghi vào repo.
 - Thế giới đang ĐÓNG: admin phải đăng nhập và bấm "Mở thế giới".
 
-**Việc tiếp theo:** chưa có. Chờ người dùng chơi thử và góp ý cân bằng (số quái mỗi đêm, độ dài đêm, sát thương cung).
+**Chỉnh v3 lần 2 (màn sương, ổ quái có boss, vùng an toàn, cung 5): xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+- `npm run typecheck`, `npm run smoke -w server`, `npm run test-world -w server` sạch.
+- `npm run test-rules -w server` (mới, `server/scripts/test-rules.ts`, không cần server, dưới 1 giây): 36/36 trên 3 seed.
+- E2E Chrome headless với server thật cổng 3957 (data và client build tạm): ổ có Chúa ổ, ổ đã diệt, bản đồ M, huy hiệu màn sương khi ra ngoài rào ban đêm và tắt khi về; không lỗi console.
+- Lưu ý khi đưa lên: các ổ trong thế giới đang chạy được cấp đủ quân theo ngày lúc server nạp; không cần xóa thế giới.
+
+**Chỉnh v3 lần 3 (zoom gần, mũi tên quái đánh nhà, hàng rào nhỏ): xong và đã kiểm tra ngày 2026-12-17, CHƯA lên server thật.**
+- `npm run typecheck`, `npm run smoke -w server`, `npm run test-world -w server` (178/178) sạch; `npm run test-rules -w server` 39/39 (thêm test `raid`).
+- E2E Chrome headless cổng 3957: zoom mặc định 1,6, rào cấp 1 bán kính 3, đêm 1 mũi tên "⚔ 13 m" chỉ quái đang tới, dấu ⚔▼ khi nó đánh rào; không lỗi console.
+
+**Việc tiếp theo:** hỏi người dùng có đưa bản chỉnh lần 2 và lần 3 lên server thật không (khởi động lại làm mọi người bị ngắt kết nối). Sau đó chờ góp ý cân bằng.
 
 ## Kiến trúc
 
@@ -97,12 +123,14 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 ```bash
 npm install
-npm run dev               # dev: server :3000 + Vite :5173
+run-local.bat             # bấm đúp: chạy ở máy này để code/thử, server :3100 + Vite :5174, dữ liệu riêng data-local/, không đụng server thật
+npm run dev               # dev: server :3000 + Vite :5173 (trùng cổng và data/ của server thật)
 npm run build             # build client vào client/dist
 npm start                 # server phục vụ client/dist trên :3000
 npm run typecheck         # server + client
 npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
 npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
+npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng an toàn ngày 1–2, cung (không cần server, <1 giây)
 ```
 
 ## Quy tắc làm việc

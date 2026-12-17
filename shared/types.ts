@@ -11,7 +11,8 @@ export const Terrain = { Grass: 0, Water: 1, Sand: 2, Forest: 3, Rocky: 4 } as c
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
 export type NodeKind = 'tree' | 'rock' | 'bush';
-export type MonsterKind = 'zombie' | 'wolf' | 'brute' | 'guardian';
+/** nest_lord = Chúa ổ: a monster nest's boss, out once the nest's guards are all dead (see NestSystem). */
+export type MonsterKind = 'zombie' | 'wolf' | 'brute' | 'guardian' | 'nest_lord';
 export type StationType = 'workbench' | 'campfire';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
@@ -50,7 +51,8 @@ export type ItemId =
   | 'stone_sword'
   | 'guardian_sword'
   | 'bow'
-  | 'arrow';
+  | 'arrow'
+  | 'water';
 
 export type TalentId =
   | 'lumberjack'
@@ -75,6 +77,8 @@ export type ChatChannel = 'all' | 'trade' | 'town';
 export interface Slot {
   item: ItemId;
   qty: number;
+  /** Upgrade level of a tool / weapon (nâng cấp, 1..ITEM_MAX_LEVEL; see shop.ts). Missing = 0 = not upgraded. */
+  lvl?: number;
 }
 
 export type Inventory = (Slot | null)[];

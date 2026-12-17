@@ -6,6 +6,7 @@ import {
   addItem,
   canFit,
   countItem,
+  countPlain,
   removeItem,
   type MarketListing,
   type Slot,
@@ -115,6 +116,11 @@ export class Market {
       this.game.toast(s, `Bạn không có đủ ${ITEMS[give.item].name}`, 'error');
       return;
     }
+    // Listings carry no upgrade level: only plain copies may be sold (removeItem takes those first).
+    if (countPlain(p.inv, give.item) < give.qty) {
+      this.game.toast(s, 'Không đăng bán được vật phẩm đã nâng cấp', 'error');
+      return;
+    }
     if (this.openCount(p.key) >= MARKET_MAX_LISTINGS) {
       this.game.toast(s, `Bạn chỉ có thể đăng tối đa ${MARKET_MAX_LISTINGS} đơn`, 'error');
       return;
@@ -139,6 +145,10 @@ export class Market {
     }
     if (countItem(p.inv, l.want.item) < l.want.qty) {
       this.game.toast(s, `Bạn không có đủ ${itemLabel(l.want.item, l.want.qty)}`, 'error');
+      return;
+    }
+    if (countPlain(p.inv, l.want.item) < l.want.qty) {
+      this.game.toast(s, 'Không trả được bằng vật phẩm đã nâng cấp', 'error');
       return;
     }
     const next = cloneInventory(p.inv);

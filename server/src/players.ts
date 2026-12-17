@@ -1,6 +1,8 @@
 /** Player state, vitals, and handlers for basic player gameplay messages. */
 import {
   CHAT_MAX_LEN,
+  FOG_DAMAGE_MULT,
+  FOG_GATHER_MULT,
   HIT_RANGE,
   HIT_STAMINA_COST,
   HOTBAR_SIZE,
@@ -9,12 +11,16 @@ import {
   MAX_HUNGER,
   MAX_LEVEL,
   NODES,
+  NODES_REGROW,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   RECIPES,
   STORY,
   STATION_NAMES,
   STATION_RANGE,
+  STAMINA_REGEN_DELAY_SEC,
+  DRINK_COOLDOWN_SEC,
+  DRINK_RANGE,
   BUILDINGS,
   TALENTS,
   TALENT_ORDER,
@@ -29,9 +35,12 @@ import {
   gatherPowerWith,
   hitCooldown,
   hitDamage,
+  nearWater,
   rangedOf,
   removeCost,
   removeItem,
+  slotLevel,
+  staminaRegenPerSec,
   talentEffects,
   talentPointsForLevel,
   talentPointsSpent,
@@ -59,8 +68,6 @@ const BASE_HUNGER_PER_SEC = MAX_HUNGER / (12 * 60);
 const STARVE_DPS = 1;
 const REGEN_PER_SEC = 0.5;
 const REGEN_DELAY_SEC = 5;
-const STAMINA_PER_SEC = 15;
-const STAMINA_DELAY_SEC = 1;
 const HIT_TOLERANCE_MS = 50;
 const CHAT_INTERVAL_MS = 500;
 const NICK_INTERVAL_MS = 5000;
@@ -96,10 +103,15 @@ export interface Player {
   goal: number;
   /** Story: kills since the current goal started. */
   goalKills: number;
-  /** Days 1–2 (runtime): outside the safe radius, last warning (simTime), hunter spawn timer. */
+  /**
+   * Days 1–2 (runtime): outside the safe radius, last warning (simTime), hunter spawn timer, hunters sent
+   * this trip, and when the player last got back inside (simTime; the hunter budget refills after a while).
+   */
   danger: boolean;
   dangerWarnAt: number;
   hunterAcc: number;
+  huntersSent: number;
+  safeSince: number;
   /** performance.now() of the last accepted `pos`. */
   lastPosAt: number;
   /** performance.now() of the last accepted hit (cooldown). */
@@ -111,6 +123,8 @@ export interface Player {
   lastStaminaToastAt: number;
   /** performance.now() of the last "can't hit through the fence" / "no arrows" toast. */
   lastHitToastAt: number;
+  /** performance.now() of the last `drink` (DRINK_COOLDOWN_SEC; runtime only, not saved). */
+  lastDrinkAt: number;
 }
 
 export interface PlayerSave {
@@ -166,12 +180,15 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     danger: false,
     dangerWarnAt: -1e9,
     hunterAcc: 0,
+    huntersSent: 0,
+    safeSince: -1e9,
     lastPosAt: 0,
     lastHitAt: -1e9,
     lastHitSim: -1e9,
     lastDamageSim: -1e9,
     lastStaminaToastAt: -1e9,
     lastHitToastAt: -1e9,
+    lastDrinkAt: -1e9,
   };
 }
 
@@ -238,6 +255,11 @@ export function playerToSave(p: Player): PlayerSave {
 
 export function heldItem(p: Player): ItemId | null {
   return p.inv[p.sel]?.item ?? null;
+}
+
+/** Upgrade level of the held item (0 for bare hands or a plain item; shared/shop.ts). */
+export function heldLevel(p: Player): number {
+  return slotLevel(p.inv[p.sel]);
 }
 
 export function talentPoints(p: Player): number {
@@ -359,14 +381,15 @@ export function updateVitals(game: Game, dt: number): void {
       if (p.dead) continue;
     }
     if (p.hunger > 50 && now - p.lastDamageSim >= REGEN_DELAY_SEC) p.hp = Math.min(eff.maxHp, p.hp + REGEN_PER_SEC * eff.regenMult * dt);
-    if (now - p.lastHitSim >= STAMINA_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + STAMINA_PER_SEC * eff.staminaRegenMult * dt);
+    // Slow on purpose (empty to full in STAMINA_FULL_REGEN_SEC): eating or drinking is the quick way back.
+    if (now - p.lastHitSim >= STAMINA_REGEN_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + staminaRegenPerSec(eff) * dt);
   }
 }
 
-/** Brings back depleted nodes whose timer ran out (retrying later if the tile is occupied). */
+/** Brings back depleted nodes whose timer ran out (retrying later if the tile is occupied). No-op unless NODES_REGROW. */
 export function processRegrowth(game: Game): void {
   const world = game.world;
-  if (!world.regrow.length) return;
+  if (!NODES_REGROW || !world.regrow.length) return;
   const now = world.simTime;
   const keep = [];
   for (const r of world.regrow) {
@@ -472,7 +495,17 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     if (!spendStamina(game, s, p, now)) return;
     p.a = Math.atan2(cy - p.y, cx - p.x);
     const def = NODES[node.kind];
-    const dmg = Math.min(gatherPowerWith(held, node.kind, p.eff), node.hp);
+    let power = gatherPowerWith(held, node.kind, p.eff, heldLevel(p));
+    if (game.fogged(p)) {
+      // Night fog: FOG_GATHER_MULT of the power on average (rounded at random, so nodes keep whole hp).
+      const f = power * FOG_GATHER_MULT;
+      power = Math.floor(f) + (Math.random() < f - Math.floor(f) ? 1 : 0);
+      if (power <= 0) {
+        game.send(s, { t: 'fx', kind: 'text', x: cx, y: cy, text: '🌫️ trượt' });
+        return;
+      }
+    }
+    const dmg = Math.min(power, node.hp);
     const parts: string[] = [];
     let units = 0;
     let overflow = false;
@@ -491,7 +524,8 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     node.hp -= dmg;
     if (node.hp <= 0) {
       world.removeNode(node);
-      world.regrow.push({ id: node.id, kind: node.kind, x: node.x, y: node.y, at: world.simTime + def.respawnSec });
+      // Gone for good unless regrowth is turned on (NODES_REGROW).
+      if (NODES_REGROW) world.regrow.push({ id: node.id, kind: node.kind, x: node.x, y: node.y, at: world.simTime + def.respawnSec });
       game.broadcastWorld({ t: 'nodeGone', id: node.id });
     } else {
       game.broadcastWorld({ t: 'node', node: nodeState(node) });
@@ -516,21 +550,27 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       removeItem(p.inv, ranged.ammo, 1);
       p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
       game.sendNear(p.x, p.y, { t: 'fx', kind: 'shot', x: round2(p.x), y: round2(p.y), x2: round2(mon.x), y2: round2(mon.y) });
-      damageMonster(game, mon, hitDamage(held, p.eff), { player: p, session: s });
+      damageMonster(game, mon, playerDamage(game, p, held), { player: p, session: s });
       return;
     }
     if (dist > HIT_RANGE + monsterRadius(mon.kind)) return;
     if (fenceSeparates(world.byType('core'), p.x, p.y, mon.x, mon.y)) {
-      hitToast(game, s, p, now, 'Không đánh xuyên hàng rào được: ra ngoài rào hoặc dùng cung 🏹');
+      hitToast(game, s, p, now, 'Không đánh xuyên hàng rào được: dùng cung 🏹 (ban ngày có thể ra ngoài rào để chém)');
       return;
     }
     if (!spendStamina(game, s, p, now)) return;
     p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-    damageMonster(game, mon, hitDamage(held, p.eff), { player: p, session: s });
+    damageMonster(game, mon, playerDamage(game, p, held), { player: p, session: s });
   }
 }
 
-function nearStation(world: World, p: Player, station: StationType): boolean {
+/** Damage of one hit on a monster: weapon × talents, × FOG_DAMAGE_MULT in the night fog (outside every fence). */
+function playerDamage(game: Game, p: Player, held: ItemId | null): number {
+  const dmg = hitDamage(held, p.eff, heldLevel(p));
+  return game.fogged(p) ? dmg * FOG_DAMAGE_MULT : dmg;
+}
+
+export function nearStation(world: World, p: Player, station: StationType): boolean {
   for (const b of world.buildingsNear(p.x, p.y, STATION_RANGE + 1)) {
     if (BUILDINGS[b.type].station === station && Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= STATION_RANGE) return true;
   }
@@ -577,21 +617,40 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   const slot = p.inv[m.slot];
   if (!slot) return;
   const def = ITEMS[slot.item];
-  if (!def.food && !def.heal) {
+  if (!def.food && !def.heal && !def.stamina) {
     game.toast(s, 'Không thể dùng vật phẩm này', 'error');
     return;
   }
   const hunger = def.food ? Math.min(def.food, MAX_HUNGER - p.hunger) : 0;
   const heal = def.heal ? Math.min(def.heal, p.eff.maxHp - p.hp) : 0;
-  if (hunger <= 0.01 && heal <= 0.01) {
-    game.toast(s, def.kind === 'medical' ? 'Máu đã đầy' : 'Bạn đã no rồi', 'error');
+  const stamina = def.stamina ? Math.min(def.stamina, p.eff.maxStamina - p.stamina) : 0;
+  // Refused only when nothing would change (e.g. full hunger but low stamina still eats).
+  if (hunger <= 0.01 && heal <= 0.01 && stamina <= 0.01) {
+    game.toast(s, def.kind === 'medical' ? 'Máu đã đầy' : def.food ? 'Bạn đã no rồi' : 'Thể lực đã đầy', 'error');
     return;
   }
   p.hunger += Math.max(0, hunger);
   p.hp += Math.max(0, heal);
+  p.stamina += Math.max(0, stamina);
   slot.qty -= 1;
   if (slot.qty <= 0) p.inv[m.slot] = null;
   if (heal >= 1) game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(heal) });
+  if (stamina >= 1) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `⚡ +${Math.round(stamina)} thể lực` });
+}
+
+/** Drink at a lake or river (C2S drink): stamina back to the max, at most once per DRINK_COOLDOWN_SEC. */
+export function handleDrink(game: Game, s: Session, p: Player): void {
+  if (p.dead) return;
+  const now = performance.now();
+  if (now - p.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
+  p.lastDrinkAt = now; // also paces the error toast
+  if (!nearWater(game.world, p.x, p.y, DRINK_RANGE)) {
+    game.toast(s, 'Không có nước ở gần: đứng sát bờ sông, hồ để uống', 'error');
+    return;
+  }
+  const gain = Math.max(0, p.eff.maxStamina - p.stamina);
+  p.stamina = p.eff.maxStamina;
+  game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: gain >= 1 ? `💧 +${Math.round(gain)} thể lực` : '💧 Thể lực đã đầy' });
 }
 
 export function handleSwap(p: Player, m: Msg): void {
@@ -601,7 +660,8 @@ export function handleSwap(p: Player, m: Msg): void {
   const a = p.inv[from];
   const b = p.inv[to];
   if (!a && !b) return;
-  if (a && b && a.item === b.item) {
+  // Merge stacks only between equal upgrade levels (upgraded items have maxStack 1, so they just swap).
+  if (a && b && a.item === b.item && slotLevel(a) === slotLevel(b)) {
     const max = ITEMS[a.item].maxStack;
     const move = Math.min(a.qty, max - b.qty);
     if (move > 0) {

@@ -29,6 +29,16 @@ export const MAX_HP = 100;
 export const MAX_HUNGER = 100;
 export const MAX_STAMINA = 100;
 export const HIT_STAMINA_COST = 5;
+/**
+ * Stamina refills by itself from 0 to full in STAMINA_FULL_REGEN_SEC (faster with the endurance talent, see
+ * staminaRegenPerSec), starting STAMINA_REGEN_DELAY_SEC after the last hit or gather. Before 2026-12-17 it was
+ * 15 per second (full in about 7 s). Eating (ItemDef.stamina) and drinking water restore it at once.
+ */
+export const STAMINA_FULL_REGEN_SEC = 60;
+export const STAMINA_REGEN_DELAY_SEC = 1;
+/** C2S drink: needs a water tile within DRINK_RANGE tiles (nearWater in collision.ts); refills stamina to the max. */
+export const DRINK_RANGE = 1.5;
+export const DRINK_COOLDOWN_SEC = 1;
 
 export const INV_SIZE = 24;
 /** Inventory slots 0..HOTBAR_SIZE-1 are the hotbar. */
@@ -64,7 +74,7 @@ export const TOWN_MIN_CORE_LEVEL = 2;
 /** Town names: 3–20 chars, letters (incl. Vietnamese), digits, spaces. Trimmed before checking. */
 export const TOWN_NAME_RE = /^[\p{L}\p{N} ]{3,20}$/u;
 export const MARKET_MAX_LISTINGS = 10; // open listings per player
-export const MARKET_MAX_QTY = 999;
+export const MARKET_MAX_QTY = 9999;
 
 // ---------------------------------------------------------------- Boss
 
@@ -93,11 +103,49 @@ export const EARLY_DAYS = 2;
 /** safeRadius(level) = fence radius + SAFE_MARGIN. */
 export const SAFE_MARGIN = 14;
 
-/** Monster nest (ổ quái): radius of its marked ground. Its guards stay within NEST_LEASH of it. */
+/**
+ * Days 1..EARLY_DAYS, outside the safe zone: at most HUNTERS_PER_TRIP_BASE + day hunters are sent after a
+ * player per trip (not endless); the budget refills after HUNTER_REFILL_SEC back inside the safe zone. Every
+ * monster within HUNT_ALERT_RANGE of a player outside joins the hunt (nest guards too, not the nest boss) and
+ * gives up once the player is back inside the safe zone. On those days monsters never attack a player inside
+ * their own safe zone, except the night raiders sent against houses.
+ */
+export const HUNTERS_PER_TRIP_BASE = 2;
+export const HUNTER_REFILL_SEC = 20;
+export const HUNT_ALERT_RANGE = 20;
+
+/** Monster nest (ổ quái): radius of its marked ground. Its guards (and its boss) stay within NEST_LEASH of it. */
 export const NEST_RADIUS = 5;
 export const NEST_LEASH = 14;
 /** No house within this distance of a nest, and no nest this close to a house. */
 export const NEST_HOME_MIN = 24;
+/**
+ * A nest has a fixed garrison for the day: nestGarrison(day) guards. A killed guard does not come back that day.
+ * Once all are dead its boss, Chúa ổ (nest_lord), comes out; killing it destroys the nest and gives NEST_REWARD
+ * to everyone who dealt at least NEST_LOOT_MIN_SHARE of its max HP.
+ * Every dawn ("hôm sau") each nest gets a full garrison for the new day, and a destroyed nest is rebuilt at the same
+ * spot. Each destruction raises the nest's tier by one: its guards and boss get ×nestPower(tier) HP and damage
+ * (+NEST_TIER_BONUS per tier, on top of monsterScale), and its reward ×nestPower(tier) coins and XP.
+ */
+export function nestGarrison(day: number): number {
+  return Math.min(10, 4 + Math.max(1, Math.floor(day)));
+}
+export const NEST_TIER_BONUS = 0.5;
+export function nestPower(tier: number): number {
+  return 1 + NEST_TIER_BONUS * Math.max(0, Math.floor(tier));
+}
+export const NEST_LOOT_MIN_SHARE = 0.05;
+/** Reward for destroying a nest (per helper): coins in [min, max] and XP = MONSTERS.nest_lord.xp (both × nestPower), ancient shards. */
+export const NEST_REWARD = { coinMin: 25, coinMax: 40, shards: 1 } as const;
+
+/**
+ * Night fog (màn sương): at night a player outside every house fence deals FOG_DAMAGE_MULT damage, gathers
+ * with FOG_GATHER_MULT power (on average: each hit rounds randomly) and takes FOG_DAMAGE_TAKEN_MULT × damage
+ * from monsters. Inside any fence there is no fog: the night is fought from behind the fence (bow, repair).
+ */
+export const FOG_DAMAGE_MULT = 0.1;
+export const FOG_GATHER_MULT = 0.1;
+export const FOG_DAMAGE_TAKEN_MULT = 3;
 
 /** A monster hits a house fence at most once per this many seconds. */
 export const FENCE_HIT_INTERVAL = 3;
@@ -106,6 +154,8 @@ export const FENCE_HIT_INTERVAL = 3;
  * (no longer attacking) and despawns after LEAVE_SEC or once LEAVE_DIST tiles beyond the fence.
  */
 export const RAID_HITS_BEFORE_LEAVE = 10;
+/** A monster that hit a house fence counts as attacking it (MonsterState.raid) for this many seconds after the hit. */
+export const RAID_MARK_SEC = 6;
 export const LEAVE_SEC = 20;
 export const LEAVE_DIST = 20;
 /**
@@ -114,6 +164,12 @@ export const LEAVE_DIST = 20;
  * raiders sent against the house (see nightRaiders / bloodMoonWave in progression.ts).
  */
 export const NIGHT_QUIET_MARGIN = 25;
+/**
+ * Whether depleted resource nodes (trees, rocks, bushes) grow back. Off since 2026-12-17: a node that is
+ * used up is gone for good, so players have to travel further and further for resources. Turning it back on
+ * makes nodes regrow after NODES[kind].respawnSec of open-world time.
+ */
+export const NODES_REGROW = false;
 /** Armor restored per wood when repairing (architect talent raises it, see talentEffects). */
 export const REPAIR_ARMOR_PER_WOOD = 1;
 /** Each reinforcement (gia cố) adds this much max armor; a house can be reinforced 2 × its level times. */

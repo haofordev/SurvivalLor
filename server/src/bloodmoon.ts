@@ -5,6 +5,7 @@
  * Raiders give up after RAID_HITS_BEFORE_LEAVE fence hits (houses.ts), so nights stay short.
  */
 import { RAID_HITS_BEFORE_LEAVE, XP_REWARDS, addItem, bloodMoonWave, gameHour, isNight, nightRaiders, type MonsterKind } from '../../shared/index';
+import { fogWarning } from './beats';
 import type { Game } from './game';
 import { log } from './log';
 import { isInt } from './util';
@@ -77,7 +78,7 @@ export class BloodMoon {
       game.bannerAll(
         'blood',
         '🩸 ĐÊM TRĂNG MÁU',
-        `Quái kéo đến 3 đợt phá nhà, mỗi con đánh tối đa ${RAID_HITS_BEFORE_LEAVE} đòn. Ra khỏi rào hạ chúng hoặc bắn cung 🏹, sửa nhà (R)!`,
+        `Quái kéo đến 3 đợt phá nhà, mỗi con đánh tối đa ${RAID_HITS_BEFORE_LEAVE} đòn. Ở trong rào bắn cung 🏹, sửa nhà (R): ${fogWarning()}!`,
       );
       log(`Blood Moon warning (day ${w.day})`);
     }

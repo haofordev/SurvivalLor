@@ -7,6 +7,7 @@ import {
   BUILDINGS,
   MAX_CORE_LEVEL,
   NODES,
+  NODES_REGROW,
   coreLevelDef,
   houseMaxArmor,
   maxReinforce,
@@ -127,7 +128,7 @@ export class World implements CollisionWorld {
   readonly spawn: { x: number; y: number };
   /** Boss lair tile; set by boss.ts right after loading. */
   lair: { x: number; y: number } = { x: 0, y: 0 };
-  /** Seconds of open-world time ever simulated (drives regrowth, respawns). */
+  /** Seconds of open-world time ever simulated (drives respawns, and regrowth when NODES_REGROW). */
   simTime = 0;
   day = 1;
   t = 0;
@@ -190,8 +191,9 @@ export class World implements CollisionWorld {
     }
     for (const r of Array.isArray(d.regrow) ? d.regrow : []) {
       if (!r || !hasKey(NODES, r.kind) || !validTile(r.x, r.y) || typeof r.id !== 'string') continue;
-      world.regrow.push({ id: r.id, kind: r.kind, x: r.x, y: r.y, at: isNum(r.at) ? r.at : world.simTime });
       world.bumpNodeId(r.id);
+      // Without regrowth, nodes still waiting from an older save are dropped: they never come back.
+      if (NODES_REGROW) world.regrow.push({ id: r.id, kind: r.kind, x: r.x, y: r.y, at: isNum(r.at) ? r.at : world.simTime });
     }
     for (const b of Array.isArray(d.buildings) ? d.buildings : []) {
       if (!b || !hasKey(BUILDINGS, b.type) || !validTile(b.x, b.y) || world.buildingGrid[b.y! * w + b.x!]) continue;

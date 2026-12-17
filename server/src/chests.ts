@@ -2,10 +2,10 @@
  * Containers: chests and house storage (the `core` building, CORE_LEVELS[level].storage slots).
  * Access rules, open-container viewers, put / take.
  */
-import { BUILDINGS, INTERACT_RANGE, INV_SIZE, ITEMS, addItem } from '../../shared/index';
+import { BUILDINGS, INTERACT_RANGE, INV_SIZE, ITEMS } from '../../shared/index';
 import type { Game, Session } from './game';
 import type { Player } from './players';
-import { isInt } from './util';
+import { addSlot, isInt } from './util';
 import type { Building } from './world';
 
 type Msg = Record<string, unknown>;
@@ -91,7 +91,7 @@ export function handleChestPut(game: Game, s: Session, p: Player, m: Msg): void 
   const b = usableChest(game, s, p, m.id);
   const stack = p.inv[m.invSlot];
   if (!b || !stack) return;
-  const left = addItem(b.slots!, stack.item, stack.qty);
+  const left = addSlot(b.slots!, stack); // an upgraded item keeps its level
   if (left === stack.qty) {
     game.toast(s, b.type === 'core' ? 'Kho nhà đã đầy' : 'Rương đã đầy', 'error');
     return;
@@ -106,12 +106,12 @@ export function handleChestTake(game: Game, s: Session, p: Player, m: Msg): void
   if (!b || !isInt(m.chestSlot) || m.chestSlot < 0 || m.chestSlot >= b.slots!.length) return;
   const stack = b.slots![m.chestSlot];
   if (!stack) return;
-  const left = addItem(p.inv, stack.item, stack.qty);
+  const left = addSlot(p.inv, stack); // an upgraded item keeps its level
   if (left === stack.qty) {
     game.toast(s, 'Túi đồ đã đầy', 'error');
     return;
   }
-  if (left > 0) b.slots![m.chestSlot] = { item: stack.item, qty: Math.min(left, ITEMS[stack.item].maxStack) };
+  if (left > 0) b.slots![m.chestSlot] = { ...stack, qty: Math.min(left, ITEMS[stack.item].maxStack) };
   else b.slots![m.chestSlot] = null;
   pushContainer(game, b);
 }

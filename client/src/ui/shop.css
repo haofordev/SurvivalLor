@@ -1,0 +1,221 @@
+/* Shop (Cửa hàng, key B), item upgrades (craft panel tab) and slot badges / 4-digit stacks. */
+
+/* ------------------------------------------------------------ slots */
+
+/* upgrade level badge "+N", top-right of a slot (the hotbar key sits top-left) */
+.slot-lvl {
+  position: absolute;
+  top: 1px;
+  right: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #ffd27a;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  pointer-events: none;
+}
+
+.slot.upgraded {
+  border-color: rgba(255, 210, 122, 0.55);
+}
+
+.slot.upgraded.selected {
+  border-color: var(--accent);
+}
+
+/* stacks of 1000+ (up to 9999) */
+.slot-qty.big {
+  right: 3px;
+  font-size: 10px;
+  letter-spacing: -0.3px;
+}
+
+/* ------------------------------------------------------------ shop panel */
+
+.panel-shop {
+  width: 760px;
+  max-width: 96vw;
+}
+
+.shop-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.shop-coins {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(232, 169, 72, 0.15);
+  border: 1px solid rgba(232, 169, 72, 0.45);
+  color: #ffd27a;
+  font-weight: 800;
+  font-size: 15px;
+}
+
+.shop-note {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.shop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shop-row {
+  display: grid;
+  grid-template-columns: 40px 150px 1fr;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(140, 110, 70, 0.25);
+}
+
+.shop-icon {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--emoji);
+  font-size: 24px;
+  border-radius: 8px;
+  background: rgba(30, 26, 20, 0.85);
+  border: 1px solid rgba(140, 110, 70, 0.45);
+}
+
+.shop-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shop-name {
+  font-weight: 700;
+}
+
+.shop-have {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.shop-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shop-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.shop-price {
+  min-width: 92px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.shop-price.buy {
+  color: #ffd27a;
+}
+
+.shop-price.sell {
+  color: var(--ok);
+}
+
+.shop-group .btn-small {
+  padding: 3px 8px;
+  font-size: 12.5px;
+}
+
+.shop-qty {
+  width: 72px;
+  padding: 3px 6px !important;
+}
+
+/* ------------------------------------------------------------ craft panel tabs + upgrades */
+
+.craft-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--border-soft);
+  padding-bottom: 8px;
+}
+
+.craft-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.craft-icon {
+  position: relative;
+}
+
+.craft-icon.upgraded {
+  border-color: rgba(255, 210, 122, 0.6);
+}
+
+.craft-icon .slot-lvl {
+  font-size: 11px;
+}
+
+.upg-where {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.upg-where.ok {
+  color: var(--ok);
+}
+
+.upg-where.bad {
+  color: var(--bad);
+}
+
+.upg-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.upg-stats b {
+  color: #ffd27a;
+}
+
+.upg-slot {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 6px;
+}
+
+.upg-max {
+  color: #ffd27a;
+  font-weight: 800;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.upg-empty {
+  padding: 18px 0;
+  text-align: center;
+}
+
+@media (max-width: 720px) {
+  .shop-row {
+    grid-template-columns: 40px 1fr;
+  }
+  .shop-actions {
+    grid-column: 1 / -1;
+  }
+}

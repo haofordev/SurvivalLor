@@ -1,6 +1,6 @@
 /**
  * Always-visible HUD: stat bars + level/XP, hotbar, clock / online / ping, side menu, mode bar,
- * Blood Moon badge, boss bar, town invite cards, death overlay, hurt vignette.
+ * Blood Moon badge, night fog badge, boss bar, town invite cards, death overlay, hurt vignette.
  */
 import { HOTBAR_SIZE, ITEMS, countItem, rangedOf } from '../../../shared/index';
 import type { Inventory } from '../../../shared/index';
@@ -8,7 +8,7 @@ import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
 import { bindTip } from './tooltip';
 
-export type MenuId = 'inventory' | 'craft' | 'talents' | 'house' | 'town' | 'market' | 'map';
+export type MenuId = 'inventory' | 'craft' | 'talents' | 'house' | 'town' | 'market' | 'shop' | 'map';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -38,6 +38,7 @@ const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'house', icon: '🏠', label: 'Nhà', key: 'E' },
   { id: 'town', icon: '🏘️', label: 'Thành', key: 'G' },
   { id: 'market', icon: '🏪', label: 'Chợ', key: 'K' },
+  { id: 'shop', icon: '🛍️', label: 'Cửa hàng', key: 'B' },
   { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M' },
 ];
 
@@ -94,6 +95,7 @@ export class Hud {
   private readonly online = el('span', { class: 'info-item' });
   private readonly ping = el('span', { class: 'info-item' });
   private readonly bloodBadge = el('div', { class: 'blood-badge hidden' });
+  private readonly fogBadge = el('div', { class: 'fog-badge hidden' });
   private readonly adminBtn: HTMLButtonElement;
   private readonly talentDot = el('span', { class: 'menu-dot hidden' });
   private readonly modeBar = el('div', { class: 'mode-bar hidden' });
@@ -129,6 +131,7 @@ export class Hud {
   private pingText = '';
   private modeText = '';
   private bloodText = '';
+  private fogText = '';
   private bossSig = '';
   private talentPts = -1;
   private isDead = false;
@@ -193,6 +196,7 @@ export class Hud {
     this.topRight = el('div', { class: 'top-right' }, [
       el('div', { class: 'info' }, [this.clock, this.online, this.ping]),
       this.countdown,
+      this.fogBadge,
       this.bloodBadge,
       el('div', { class: 'top-buttons' }, [this.adminBtn, el('button', { class: 'btn btn-small', text: '❓ Trợ giúp (H)', onclick: () => h.onHelp() })]),
       this.invites,
@@ -255,14 +259,17 @@ export class Hud {
       const ranged = rangedOf(s?.item ?? null);
       const a = ranged ? { icon: ITEMS[ranged.ammo].icon, n: countItem(inv, ranged.ammo) } : null;
       ammo.push(a);
-      sig += s ? `${s.item}:${s.qty}:${a ? a.n : ''},` : '-,';
+      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${a ? a.n : ''},` : '-,';
     }
     if (sig === this.hotbarSig) return;
     this.hotbarSig = sig;
     this.slots.forEach((s, i) => {
       renderSlot(s.icon, s.qty, inv[i]);
       const a = ammo[i];
-      if (a) s.qty.textContent = `${a.icon}${a.n}`;
+      if (a) {
+        s.qty.textContent = `${a.icon}${a.n}`;
+        s.qty.classList.toggle('big', a.n >= 1000);
+      }
       s.qty.classList.toggle('ammo', !!a);
       s.qty.classList.toggle('empty', !!a && a.n <= 0);
       s.root.classList.toggle('selected', i === sel);
@@ -357,6 +364,15 @@ export class Hud {
     this.bloodText = t;
     this.bloodBadge.textContent = t;
     this.bloodBadge.classList.toggle('hidden', !t);
+  }
+
+  /** Night fog (màn sương) badge under the countdown while the player is in the fog (null hides it). */
+  setFog(text: string | null): void {
+    const t = text ?? '';
+    if (t === this.fogText) return;
+    this.fogText = t;
+    this.fogBadge.textContent = t;
+    this.fogBadge.classList.toggle('hidden', !t);
   }
 
   setOnline(n: number): void {

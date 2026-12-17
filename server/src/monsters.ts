@@ -4,19 +4,25 @@
  * (boss.ts). Non-boss monsters get stronger every day (monsterScale, fixed at spawn). Intact house fences
  * stop monsters in both directions and melee never crosses them: a monster that wants to get across hits
  * the fence instead (houses.ts), and after RAID_HITS_BEFORE_LEAVE fence hits it gives up and leaves.
+ * Days 1..EARLY_DAYS: a player inside their own safe zone is "sheltered": only night raiders attack them,
+ * and every monster hunting them gives up (see recruitHunters / HUNT_ALERT_RANGE).
  */
 import {
   BUILDINGS,
+  EARLY_DAYS,
+  HUNT_ALERT_RANGE,
   LEAVE_DIST,
   LEAVE_SEC,
   MONSTERS,
   MONSTER_RADIUS,
   NIGHT_QUIET_MARGIN,
   PLAYER_RADIUS,
+  RAID_MARK_SEC,
   Terrain,
   circleBlocked,
   fenceRadius,
   fenceSeparates,
+  inDangerZone,
   insideFence,
   isNight,
   monsterScale,
@@ -60,13 +66,16 @@ export interface Monster {
   noBurn?: boolean;
   /** Guard of this nest (nests.ts runs its AI). */
   nestId?: string;
-  /** Days 1–2 hunter: chases this player (account key). */
+  /** Days 1–2 hunter: chases this player (account key) while they are outside their safe zone. */
   huntKey?: string;
   /** Nest guard walking back to its nest, since simTime returnSince. */
   returning?: boolean;
   returnSince?: number;
   /** Fence hits so far (any house); at RAID_HITS_BEFORE_LEAVE the monster leaves. */
   fenceHits: number;
+  /** House whose fence it hit last, and when (simTime): it counts as attacking that house for RAID_MARK_SEC (MonsterState.raid). */
+  hitCoreId?: string;
+  hitCoreAt?: number;
   /** Gave up on a house: walks away from (leaveX, leaveY) without attacking, despawns at leaveUntil or LEAVE_DIST beyond the fence. */
   leaving?: { x: number; y: number; r: number; until: number };
 }
@@ -78,6 +87,8 @@ export interface SpawnOptions {
   huntKey?: string;
   /** Spawn tile at least this far from every in-world player. */
   minPlayerDist?: number;
+  /** Extra HP and damage multiplier on top of monsterScale (nest tier, see nestPower). */
+  power?: number;
 }
 
 const GLOBAL_CAP = 100;
@@ -99,7 +110,7 @@ const HOUSE_SPAWN_GAP = 3;
 const STEER_ANGLE = (75 * Math.PI) / 180;
 /** Raiders walk to their house along a BFS distance field over tiles within this range of the fence. */
 const FIELD_RANGE = RAID_MAX_OUT + 10;
-/** Seconds before a house's distance field is rebuilt (nodes regrow / get cut). */
+/** Seconds before a house's distance field is rebuilt (nodes get cut, or regrow when NODES_REGROW). */
 const FIELD_TTL = 8;
 const NEIGHBOURS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
@@ -119,8 +130,19 @@ export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
 }
 
-export function monsterState(m: Monster): MonsterState {
-  return { id: m.id, kind: m.kind, x: round2(m.x), y: round2(m.y), a: round2(m.a), hp: round1(Math.max(0, m.hp)), maxHp: m.maxHp };
+/** Snapshot of a monster; `now` = world simTime (for MonsterState.raid). */
+export function monsterState(m: Monster, now: number): MonsterState {
+  const st: MonsterState = { id: m.id, kind: m.kind, x: round2(m.x), y: round2(m.y), a: round2(m.a), hp: round1(Math.max(0, m.hp)), maxHp: m.maxHp };
+  const raid = raidTarget(m, now);
+  if (raid) st.raid = raid;
+  return st;
+}
+
+/** The house this monster is attacking (see MonsterState.raid), if any. */
+export function raidTarget(m: Monster, now: number): string | undefined {
+  if (m.leaving) return undefined;
+  if (m.hitCoreId && m.hitCoreAt !== undefined && now - m.hitCoreAt <= RAID_MARK_SEC) return m.hitCoreId;
+  return m.raidCoreId;
 }
 
 function rotate(x: number, y: number, ang: number): [number, number] {
@@ -134,6 +156,8 @@ export class MonsterSystem {
   private wolfTimer = 0;
   private nextId = 1;
   private readonly fields = new Map<string, HouseField>();
+  /** Days 1..EARLY_DAYS: players inside their own safe zone this tick (see isSheltered). */
+  private readonly sheltered = new Set<Player>();
 
   constructor(private readonly game: Game) {}
 
@@ -143,6 +167,7 @@ export class MonsterSystem {
 
   update(dt: number): void {
     const players = this.game.worldPlayers();
+    this.updateSheltered(players);
     this.spawn(dt, players);
     this.game.nests.update(dt, players);
     for (const m of [...this.game.monsters.values()]) {
@@ -153,6 +178,40 @@ export class MonsterSystem {
     this.separate();
   }
 
+  // ---------------------------------------------------------------- Safe zone (days 1–2)
+
+  private updateSheltered(players: Player[]): void {
+    this.sheltered.clear();
+    const world = this.game.world;
+    if (world.day > EARLY_DAYS) return;
+    for (const p of players) {
+      if (p.dead) continue;
+      const home = world.coreOf(p.key);
+      if (home && !inDangerZone(world.day, houseLike(home), p.x, p.y)) this.sheltered.add(p);
+    }
+  }
+
+  /**
+   * Days 1..EARLY_DAYS, inside the own safe zone: no monster attacks this player except the night raiders
+   * sent against houses, and monsters hunting them give up.
+   */
+  isSheltered(p: Player): boolean {
+    return this.sheltered.has(p);
+  }
+
+  /**
+   * Days 1–2, `p` is outside their safe zone: every monster within HUNT_ALERT_RANGE joins the hunt
+   * (ambient monsters, hunters, nest guards), except raiders, the bosses and monsters walking away / home.
+   */
+  recruitHunters(p: Player): void {
+    for (const m of this.game.monsters.values()) {
+      if (m.huntKey || m.raidCoreId || m.leaving || m.returning) continue;
+      const def = MONSTERS[m.kind];
+      if (def.boss || def.nestBoss) continue;
+      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) m.huntKey = p.key;
+    }
+  }
+
   // ---------------------------------------------------------------- Spawning
 
   /** Adds a monster; non-boss monsters are scaled by monsterScale(day, night) now. */
@@ -160,7 +219,8 @@ export class MonsterSystem {
     const def = MONSTERS[kind];
     const world = this.game.world;
     const scale = def.boss ? { hp: 1, damage: 1 } : monsterScale(world.day, isNight(world.t, this.game.dayFraction));
-    const maxHp = Math.max(1, Math.round(def.maxHp * scale.hp));
+    const power = opts.power && opts.power > 0 ? opts.power : 1;
+    const maxHp = Math.max(1, Math.round(def.maxHp * scale.hp * power));
     const m: Monster = {
       id: `m${this.nextId++}`,
       kind,
@@ -169,7 +229,7 @@ export class MonsterSystem {
       a: Math.random() * Math.PI * 2,
       hp: maxHp,
       maxHp,
-      dmgMult: scale.damage,
+      dmgMult: scale.damage * power,
       nextAttack: 0,
       nextFenceHit: 0,
       fenceHits: 0,
@@ -312,6 +372,7 @@ export class MonsterSystem {
   startLeaving(m: Monster, b: Building): void {
     m.raidCoreId = undefined;
     m.huntKey = undefined;
+    m.hitCoreId = undefined;
     m.leaving = { x: b.x + 0.5, y: b.y + 0.5, r: fenceRadius(b.level ?? 1), until: this.game.world.simTime + LEAVE_SEC };
   }
 
@@ -375,24 +436,31 @@ export class MonsterSystem {
       return;
     }
 
-    if (m.nestId && game.nests.ai(m, dt, players)) return;
-
-    // Days 1–2 hunter: goes after its player wherever they are (until they get home or die).
+    // Days 1–2 hunter: goes after its player until they are back in their safe zone (or die / leave / get far).
     if (m.huntKey) {
       const prey = game.players.get(m.huntKey);
       const d = prey ? Math.hypot(prey.x - m.x, prey.y - m.y) : Infinity;
-      if (prey && !prey.dead && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
+      const safe = !!prey && this.sheltered.has(prey);
+      if (prey && !prey.dead && !safe && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
         this.engage(m, prey, d, dt);
         return;
       }
       m.huntKey = undefined;
+      const home = safe ? world.coreOf(prey!.key) : undefined;
+      if (home && !m.nestId) {
+        // Back in the safe zone: stop at its edge and walk away (nest guards walk back to their nest instead).
+        this.startLeaving(m, home);
+        return;
+      }
     }
+
+    if (m.nestId && game.nests.ai(m, dt, players)) return;
 
     const aggro = core ? RAID_AGGRO : def.aggroRange;
     let target: Player | null = null;
     let targetDist = Infinity;
     for (const p of players) {
-      if (p.dead) continue;
+      if (p.dead || (!core && this.sheltered.has(p))) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= aggro && d < targetDist) {
         target = p;

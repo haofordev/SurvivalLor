@@ -454,22 +454,36 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const chests = findTreasures(saved.treasures);
     assert(chests.length, 'world.json has no treasures');
     const c = outsider;
-    await ensureAlive(c);
-    // The nearest chest the outsider can walk to.
-    let best: { id: string; x: number; y: number; tier: string; path: { x: number; y: number }[] } | null = null;
-    for (const t of chests.sort((a, b) => Math.hypot(a.x - c.pos.x, a.y - c.pos.y) - Math.hypot(b.x - c.pos.x, b.y - c.pos.y)).slice(0, 6)) {
-      const p = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => Math.hypot(tx - t.x, ty - t.y) <= INTERACT_RANGE - 0.6);
-      if (p && (!best || p.length < best.path.length)) best = { ...t, path: p };
+    type Target = { id: string; x: number; y: number; tier: string; path: { x: number; y: number }[] };
+    // The outsider may be killed on the way (wolves, nest guards): respawn and walk again, up to 3 times.
+    let target: Target | null = null;
+    let seenCount = -1;
+    for (let attempt = 0; attempt < 3 && seenCount < 0; attempt++) {
+      await ensureAlive(c);
+      // The nearest chest the outsider can walk to.
+      let best: Target | null = null;
+      for (const t of chests.sort((a, b) => Math.hypot(a.x - c.pos.x, a.y - c.pos.y) - Math.hypot(b.x - c.pos.x, b.y - c.pos.y)).slice(0, 6)) {
+        const p = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => Math.hypot(tx - t.x, ty - t.y) <= INTERACT_RANGE - 0.6);
+        if (p && (!best || p.length < best.path.length)) best = { ...t, path: p };
+      }
+      assert(best, 'no reachable treasure');
+      const t = best;
+      target = t;
+      const far = Math.hypot(t.x + 0.5 - c.pos.x, t.y + 0.5 - c.pos.y) > TREASURE_SEE_RANGE + 0.5;
+      if (far && attempt === 0) {
+        const s = await c.waitFor('snap', undefined, { since: c.mark() });
+        assert(!(s.treasures ?? []).some((x) => x.id === t.id), 'treasure visible from far away');
+      }
+      try {
+        await walkPath(c, t.path);
+        const seen = await c.waitFor('snap', (s) => (s.treasures ?? []).some((x) => x.id === t.id), { since: c.mark() });
+        seenCount = seen.treasures!.length;
+      } catch (err) {
+        await c.waitFor('snap', undefined, { since: c.mark() });
+        if (!c.me!.dead) throw err;
+      }
     }
-    assert(best, 'no reachable treasure');
-    const target = best;
-    const far = Math.hypot(target.x + 0.5 - c.pos.x, target.y + 0.5 - c.pos.y) > TREASURE_SEE_RANGE + 0.5;
-    if (far) {
-      const s = await c.waitFor('snap', undefined, { since: c.mark() });
-      assert(!(s.treasures ?? []).some((t) => t.id === target.id), 'treasure visible from far away');
-    }
-    await walkPath(c, target.path);
-    const seen = await c.waitFor('snap', (s) => (s.treasures ?? []).some((t) => t.id === target.id), { since: c.mark() });
+    assert(target && seenCount >= 0, 'the outsider died on the way to a treasure 3 times');
     const inv0 = c.me!.inv.map((s) => (s ? { ...s } : null));
     let opened = false;
     for (let attempt = 0; attempt < 3 && !opened; attempt++) {
@@ -487,7 +501,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const after = await c.waitFor('snap', undefined, { since: c.mark() });
     assert(!(after.treasures ?? []).some((t) => t.id === target.id), 'treasure still visible after opening');
     const gained = me.inv.filter(Boolean).length;
-    return `${target.tier} ${target.id} at ${target.x},${target.y} (seen ${seen.treasures!.length}); inventory stacks now ${gained}`;
+    return `${target.tier} ${target.id} at ${target.x},${target.y} (seen ${seenCount}); inventory stacks now ${gained}`;
   });
 
   // ---------------------------------------------------------------- Persistence
@@ -603,26 +617,32 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       { since: mark, timeout: 45_000 },
     );
     const z0 = atFence.monsters.find((m) => m.kind === 'zombie' && Math.hypot(m.x - center.x, m.y - center.y) <= fr + 1.2)!;
-    // A free spot just inside the fence next to the raider (trees / rocks may stand there), reached by BFS.
-    const ang = Math.atan2(z0.y - center.y, z0.x - center.x);
-    const cw = mayor.world!;
-    const spot = [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3]
-      .map((da) => ({ x: center.x + Math.cos(ang + da) * (fr - 0.45), y: center.y + Math.sin(ang + da) * (fr - 0.45) }))
-      .find((p) => !tileBlocked(cw, Math.floor(p.x), Math.floor(p.y), false) && !circleBlocked(cw, p.x, p.y, PLAYER_RADIUS, false));
-    assert(spot, 'no free spot inside the fence next to the raider');
-    const route = planPath(cw, mayor.pos.x, mayor.pos.y, (tx, ty) => tx === Math.floor(spot.x) && ty === Math.floor(spot.y));
-    assert(route, 'no path to the spot next to the raider');
-    await walkPath(mayor, [...route, spot]);
-    assert(insideFence(houseOf(h), mayor.pos.x, mayor.pos.y), 'mayor is not inside the fence');
-
-    // Melee through the fence is refused (both ways: the zombie does not hurt the mayor either).
     const zid = z0.id;
     const zombie = () => mayor.lastSnap!.monsters.find((m) => m.id === zid);
-    await mayor.waitFor('snap', undefined, { since: mayor.mark() });
-    const z1 = zombie();
-    assert(z1, 'the raider vanished');
-    const dist = Math.hypot(z1.x - mayor.pos.x, z1.y - mayor.pos.y);
+    // Walk to a free spot just inside the fence next to the raider (trees / rocks may stand there), by BFS.
+    // The raider may slide along the fence meanwhile: go again to where it is now until it is in melee reach.
+    const cw = mayor.world!;
+    let dist = Infinity;
+    for (let tries = 0; tries < 4 && dist > HIT_RANGE + 0.35; tries++) {
+      const z = tries === 0 ? z0 : zombie();
+      assert(z, 'the raider vanished');
+      const ang = Math.atan2(z.y - center.y, z.x - center.x);
+      const spot = [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3]
+        .map((da) => ({ x: center.x + Math.cos(ang + da) * (fr - 0.45), y: center.y + Math.sin(ang + da) * (fr - 0.45) }))
+        .find((p) => !tileBlocked(cw, Math.floor(p.x), Math.floor(p.y), false) && !circleBlocked(cw, p.x, p.y, PLAYER_RADIUS, false));
+      assert(spot, 'no free spot inside the fence next to the raider');
+      const route = planPath(cw, mayor.pos.x, mayor.pos.y, (tx, ty) => tx === Math.floor(spot.x) && ty === Math.floor(spot.y));
+      assert(route, 'no path to the spot next to the raider');
+      await walkPath(mayor, [...route, spot]);
+      assert(insideFence(houseOf(h), mayor.pos.x, mayor.pos.y), 'mayor is not inside the fence');
+      await mayor.waitFor('snap', undefined, { since: mayor.mark() });
+      const z1 = zombie();
+      assert(z1, 'the raider vanished');
+      dist = Math.hypot(z1.x - mayor.pos.x, z1.y - mayor.pos.y);
+    }
     assert(dist <= HIT_RANGE + 0.35, `raider is ${dist.toFixed(2)} away, not in melee range`);
+
+    // Melee through the fence is refused (both ways: the zombie does not hurt the mayor either).
     const hp0 = mayor.me!.hp;
     const refused = await expectError(mayor, () => mayor.send({ t: 'hit', id: zid }), /xuyên hàng rào/);
     await sleep(3500);

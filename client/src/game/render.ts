@@ -1,8 +1,8 @@
 /**
  * Canvas 2D world renderer.
  * Passes: terrain chunks → water shimmer → ground (nests, lair, safe zone, flat buildings) → y-sorted nodes / houses /
- * fence segments / players / monsters → night layer (+ nest glow) → world-space overlay (hover, telegraphs, shots)
- * → screen-space labels, bars, armor, floating text, edge arrows.
+ * fence segments / players / monsters → night layer → night fog haze → world-space overlay (nest glow, hover,
+ * telegraphs, shots) → screen-space labels, bars, armor, floating text, edge arrows.
  */
 import {
   BUILDINGS,
@@ -11,6 +11,7 @@ import {
   MONSTER_RADIUS,
   MONSTERS,
   NEST_RADIUS,
+  NEST_TIER_BONUS,
   NODES,
   PLAYER_RADIUS,
   coreLevelDef,
@@ -60,6 +61,8 @@ export interface Scene {
   nameOf(username: string): string;
   /** Hidden treasure chests in see range, own opening progress (FE-map, treasures.ts). */
   readonly treasures: Treasures;
+  /** Night fog (màn sương) haze over the screen, 0..1 (eased: the own player is outside every fence at night). */
+  readonly fog: number;
 }
 
 /** Buildings drawn flat under everything else. */
@@ -97,6 +100,7 @@ const EYES: Record<MonsterKind, { fwd: number; side: number; r: number; color: [
   wolf: { fwd: 0.31, side: 0.07, r: 0.032, color: [255, 215, 70] },
   brute: { fwd: 0.32, side: 0.09, r: 0.05, color: [255, 50, 40] },
   guardian: { fwd: 0.6, side: 0.11, r: 0.06, color: [255, 210, 80] },
+  nest_lord: { fwd: 0.35, side: 0.09, r: 0.055, color: [255, 40, 30] },
 };
 
 interface FencePost {
@@ -284,6 +288,11 @@ export class Renderer {
       this.collectLights(sc, now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.lighting.render(ctx, dark * 0.9, this.lights, this.dpr, sc.time.bloodMoon);
+    }
+    // Night fog: outside every fence at night (eyes, hover and labels below stay on top of it).
+    if (sc.fog > 0.01) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.drawFog(sc.fog, now);
     }
 
     // World-space overlay (stays readable at night).
@@ -670,22 +679,51 @@ export class Renderer {
     return c;
   }
 
-  private drawNest(lm: Landmark): void {
-    const size = (NEST_RADIUS + 1) * 2;
-    this.ctx.drawImage(this.nestImage(lm), lm.x + 0.5 - size / 2, lm.y + 0.5 - size / 2, size, size);
+  /** A destroyed nest: the same ground, desaturated and covered in ash (burnt out). */
+  private burntNestImage(lm: Landmark): HTMLCanvasElement {
+    const key = `${lm.id}|burnt`;
+    let c = this.nestImages.get(key);
+    if (c) return c;
+    const src = this.nestImage(lm);
+    c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    const g = c.getContext('2d')!;
+    g.drawImage(src, 0, 0);
+    // Grey out (saturation blend with a grey fill), then put the original alpha back.
+    g.globalCompositeOperation = 'saturation';
+    g.fillStyle = '#808080';
+    g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(src, 0, 0);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = 'rgba(150,145,140,0.35)';
+    g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'source-over';
+    this.nestImages.set(key, c);
+    return c;
   }
 
-  /** Red pulsing glow over nests at night (drawn after the darkness layer). */
+  private drawNest(lm: Landmark): void {
+    const size = (NEST_RADIUS + 1) * 2;
+    const ctx = this.ctx;
+    if (!lm.active) ctx.globalAlpha = 0.6;
+    ctx.drawImage(lm.active ? this.nestImage(lm) : this.burntNestImage(lm), lm.x + 0.5 - size / 2, lm.y + 0.5 - size / 2, size, size);
+    if (!lm.active) ctx.globalAlpha = 1;
+  }
+
+  /** Red pulsing glow over standing nests at night (drawn after the darkness layer); stronger while its boss is out. */
   private drawNestGlow(sc: Scene, now: number, dark: number): void {
     const ctx = this.ctx;
     for (const lm of sc.landmarks.values()) {
-      if (lm.kind !== 'nest' || !this.visible(lm.x, lm.y, NEST_RADIUS + 1)) continue;
+      if (lm.kind !== 'nest' || !lm.active || !this.visible(lm.x, lm.y, NEST_RADIUS + 1)) continue;
       const cx = lm.x + 0.5;
       const cy = lm.y + 0.5;
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.003 + lm.x);
+      const pulse = 0.5 + 0.5 * Math.sin(now * (lm.lord ? 0.007 : 0.003) + lm.x);
+      const k = lm.lord ? 1.6 : 1;
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, NEST_RADIUS + 0.5);
-      g.addColorStop(0, `rgba(255,30,20,${(dark * (0.3 + 0.2 * pulse)).toFixed(3)})`);
-      g.addColorStop(0.6, `rgba(200,10,10,${(dark * (0.14 + 0.1 * pulse)).toFixed(3)})`);
+      g.addColorStop(0, `rgba(255,30,20,${Math.min(1, dark * k * (0.3 + 0.2 * pulse)).toFixed(3)})`);
+      g.addColorStop(0.6, `rgba(200,10,10,${Math.min(1, dark * k * (0.14 + 0.1 * pulse)).toFixed(3)})`);
       g.addColorStop(1, 'rgba(150,0,0,0)');
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = g;
@@ -860,7 +898,102 @@ export class Renderer {
     const phase = now * 0.009 + (m.id.charCodeAt(m.id.length - 1) || 0);
     const eye = EYES[kind];
     const eyeColor = `rgb(${eye.color.join(',')})`;
-    if (kind === 'zombie' || kind === 'brute') {
+    if (kind === 'nest_lord') {
+      // Chúa ổ (nest boss): a crimson brute with a red aura, bone claws, curved horns and a bone crown.
+      const bob = Math.sin(phase * 0.7) * 0.05;
+      const glow = 0.55 + 0.45 * Math.sin(now * 0.006 + phase * 0.3);
+      const aura = ctx.createRadialGradient(0, 0, R * 0.6, 0, 0, R * 1.5);
+      aura.addColorStop(0, `rgba(210,20,20,${(0.32 * glow).toFixed(3)})`);
+      aura.addColorStop(1, 'rgba(210,20,20,0)');
+      ctx.fillStyle = aura;
+      circle(ctx, 0, 0, R * 1.5);
+      ctx.fill();
+      const armW = 0.17;
+      const armL = 0.66;
+      const armY = R - 0.02;
+      for (const sgn of [-1, 1]) {
+        const y0 = sgn < 0 ? -armY + bob : armY - armW - bob;
+        ctx.fillStyle = '#5a1c1c';
+        rrect(ctx, 0.04, y0, armL, armW, 0.05);
+        ctx.fill();
+        ctx.stroke();
+        // bone claws at the fist
+        ctx.fillStyle = '#e8dcc4';
+        for (const k of [0.25, 0.75]) {
+          const cy = y0 + armW * k;
+          ctx.beginPath();
+          ctx.moveTo(0.04 + armL - 0.02, cy - 0.035);
+          ctx.lineTo(0.04 + armL + 0.11, cy);
+          ctx.lineTo(0.04 + armL - 0.02, cy + 0.035);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.fillStyle = def.color;
+      circle(ctx, 0, 0, R - 0.02);
+      ctx.fill();
+      ctx.lineWidth = 0.06;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(40,4,6,0.45)';
+      circle(ctx, -R * 0.3, R * 0.15, R * 0.45);
+      ctx.fill();
+      // spine ridge
+      ctx.fillStyle = '#d9ccb0';
+      ctx.lineWidth = 0.025;
+      for (const x of [-0.36, -0.22, -0.08]) {
+        ctx.beginPath();
+        ctx.moveTo(x - 0.06, -0.045);
+        ctx.lineTo(x - 0.16, 0);
+        ctx.lineTo(x - 0.06, 0.045);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // horns, curving forward and out from the head
+      for (const sgn of [-1, 1]) {
+        ctx.fillStyle = '#d9ccb0';
+        ctx.beginPath();
+        ctx.moveTo(0.12, sgn * 0.13);
+        ctx.quadraticCurveTo(0.18, sgn * 0.4, 0.44, sgn * 0.37);
+        ctx.quadraticCurveTo(0.27, sgn * 0.28, 0.26, sgn * 0.1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.lineWidth = 0.03;
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#8e3a32';
+      circle(ctx, 0.2, 0, 0.21);
+      ctx.fill();
+      ctx.lineWidth = 0.04;
+      ctx.stroke();
+      // bone crown: a band round the head with spikes on its back half
+      ctx.fillStyle = '#efe4cc';
+      for (let i = 0; i < 5; i++) {
+        const a = Math.PI * (0.6 + i * 0.2);
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        ctx.beginPath();
+        ctx.moveTo(0.2 + c * 0.14 - s * 0.045, s * 0.14 + c * 0.045);
+        ctx.lineTo(0.2 + c * 0.29, s * 0.29);
+        ctx.lineTo(0.2 + c * 0.14 + s * 0.045, s * 0.14 - c * 0.045);
+        ctx.closePath();
+        ctx.fill();
+        ctx.lineWidth = 0.02;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#efe4cc';
+      ctx.lineWidth = 0.045;
+      ctx.beginPath();
+      ctx.arc(0.2, 0, 0.14, Math.PI * 0.55, Math.PI * 1.45);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      // eye halo (the eyes themselves are drawn below, like every monster's)
+      ctx.fillStyle = `rgba(255,60,40,${(0.35 * glow).toFixed(3)})`;
+      for (const sgn of [-1, 1]) {
+        circle(ctx, eye.fwd, sgn * eye.side, eye.r * 2.2);
+        ctx.fill();
+      }
+    } else if (kind === 'zombie' || kind === 'brute') {
       const big = kind === 'brute';
       const bob = Math.sin(phase * (big ? 0.7 : 1)) * (big ? 0.05 : 0.035);
       const armW = big ? 0.16 : 0.1;
@@ -1066,6 +1199,40 @@ export class Renderer {
     ctx.restore();
   }
 
+  /**
+   * Night fog (màn sương), device px with an identity transform: a pale wash, thicker toward the screen edges,
+   * plus a few big mist banks that are anchored to the world (they slide past as the player walks) and drift.
+   * Only a handful of gradient fills: no per-pixel work.
+   */
+  private drawFog(level: number, now: number): void {
+    const ctx = this.ctx;
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    const M = Math.max(W, H);
+    ctx.fillStyle = `rgba(188,194,206,${(0.16 * level).toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+    const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.12, W / 2, H / 2, M * 0.72);
+    v.addColorStop(0, 'rgba(206,211,222,0)');
+    v.addColorStop(1, `rgba(206,211,222,${(0.55 * level).toFixed(3)})`);
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, W, H);
+    const t = now * 0.001;
+    for (let i = 0; i < 4; i++) {
+      const r = M * (0.24 + 0.05 * i);
+      // Wrap inside [-r, size + r]: a bank jumps only while it is fully off screen.
+      const spanX = W + 2 * r;
+      const spanY = H + 2 * r;
+      const x = mod(spanX * (0.23 + 0.31 * i) + this.ox + t * (12 + 5 * i) * this.dpr, spanX) - r;
+      const y = mod(spanY * (0.61 + 0.37 * i) + this.oy + Math.sin(t * 0.25 + i * 1.7) * 30 * this.dpr, spanY) - r;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(226,229,236,${(0.16 * level).toFixed(3)})`);
+      g.addColorStop(0.6, `rgba(226,229,236,${(0.07 * level).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(226,229,236,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  }
+
   private drawInteraction(sc: Scene, now: number): void {
     const h = sc.hover;
     if (!h) return;
@@ -1165,16 +1332,40 @@ export class Renderer {
       this.bar(this.sx(n.x + 0.5) - 14, this.sy(top) - 6, 28, n.hp / n.maxHp, '#9ad06a');
     }
     for (const m of sc.monsters.values()) {
-      if (m.state.hp >= m.state.maxHp || !this.visible(m.x, m.y, 1) || MONSTERS[m.state.kind].boss) continue;
+      const def = MONSTERS[m.state.kind];
+      if (def.boss || !this.visible(m.x, m.y, 1)) continue;
       const R = monsterRadius(m.state.kind);
+      const y = this.sy(m.y - R) - 10;
+      // Attacking the own house: a bobbing red marker over its head (the compass points at it when off-screen).
+      if (this.raidsHome(sc, m)) this.drawRaidMarker(this.sx(m.x), y - (m.state.hp < m.state.maxHp || def.nestBoss ? 14 : 0), now);
+      // A nest boss always shows its bar and a crown label; other monsters only once hurt.
+      if (m.state.hp >= m.state.maxHp && !def.nestBoss) continue;
       const w = R > 0.4 ? 44 : 30;
-      this.bar(this.sx(m.x) - w / 2, this.sy(m.y - R) - 10, w, m.state.hp / m.state.maxHp, '#e85040');
+      this.bar(this.sx(m.x) - w / 2, y, w, m.state.hp / m.state.maxHp, '#e85040');
+      if (def.nestBoss) this.label(`👑 ${def.name}`, this.sx(m.x), y - 4, '#ffb4a0', 12, 800);
     }
     for (const lm of sc.landmarks.values()) {
       if (lm.kind === 'nest') {
         if (!this.visible(lm.x, lm.y, NEST_RADIUS)) continue;
-        const pulse = 0.75 + 0.25 * Math.sin(now * 0.004 + lm.y);
-        this.label('☠ Ổ quái', this.sx(lm.x + 0.5), this.sy(lm.y + 0.5 - NEST_RADIUS + 0.4), `rgba(255,${Math.round(90 * pulse)},${Math.round(80 * pulse)},1)`, 14, 800);
+        const x = this.sx(lm.x + 0.5);
+        const y = this.sy(lm.y + 0.5 - NEST_RADIUS + 0.4);
+        if (!lm.active) {
+          this.label('Ổ quái đã bị diệt · sáng mai mọc lại', x, y, '#b8b8b8', 13, 700);
+        } else if (lm.lord) {
+          const p = 0.5 + 0.5 * Math.sin(now * 0.009 + lm.y);
+          this.label('👑 Chúa ổ đã xuất hiện!', x, y, `rgba(255,${Math.round(50 + 90 * p)},${Math.round(40 + 70 * p)},1)`, 15, 800);
+        } else {
+          const pulse = 0.75 + 0.25 * Math.sin(now * 0.004 + lm.y);
+          // rank = times destroyed: its monsters are +NEST_TIER_BONUS each (see nestPower).
+          const name = lm.rank ? `☠ Ổ quái +${Math.round(lm.rank * NEST_TIER_BONUS * 100)}%` : '☠ Ổ quái';
+          const text =
+            lm.left === 0
+              ? `${name} · Chúa ổ sắp ra`
+              : lm.left === undefined
+                ? name
+                : `${name} · còn ${lm.left}${lm.total !== undefined ? `/${lm.total}` : ''}`;
+          this.label(text, x, y, `rgba(255,${Math.round(90 * pulse)},${Math.round(80 * pulse)},1)`, 14, 800);
+        }
         continue;
       }
       if (!this.visible(lm.x, lm.y, 3)) continue;
@@ -1199,7 +1390,9 @@ export class Renderer {
       } else if (h.kind === 'monster') {
         const R = monsterRadius(h.m.state.kind);
         const why = h.blocked === 'fence' ? ' · 🚧 bên kia rào' : h.blocked === 'ammo' ? ' · hết mũi tên' : '';
-        this.label(MONSTERS[h.m.state.kind].name + why, this.sx(h.m.x), this.sy(h.m.y - R) - 16, h.inRange ? '#ffdddd' : '#ffb0b0', 11);
+        const def = MONSTERS[h.m.state.kind];
+        // Above the crown label of a nest boss.
+        this.label(def.name + why, this.sx(h.m.x), this.sy(h.m.y - R) - (def.nestBoss ? 30 : 16), h.inRange ? '#ffdddd' : '#ffb0b0', 11);
       } else {
         let name: string;
         if (h.b.type === 'core') name = h.b.owner === sc.username ? '🏠 Nhà của bạn' : `📦 Kho nhà ${sc.nameOf(h.b.owner)}`;
@@ -1211,7 +1404,38 @@ export class Renderer {
     }
   }
 
-  /** Edge-of-screen arrows: the boss lair, and the own house whenever it is off-screen. */
+  /** The monster is attacking the own house (MonsterState.raid). */
+  private raidsHome(sc: Scene, m: MonsterView): boolean {
+    return !!sc.home && m.state.raid === sc.home.id;
+  }
+
+  /** Bobbing red "⚔ + ▼" over a monster attacking the own house; (x, y) = screen point just above its head. */
+  private drawRaidMarker(x: number, y: number, now: number): void {
+    const ctx = this.ctx;
+    const bob = Math.sin(now * 0.008) * 3;
+    const pulse = 0.65 + 0.35 * Math.sin(now * 0.012);
+    const ty = y - 6 + bob;
+    ctx.save();
+    ctx.fillStyle = `rgba(255,60,45,${pulse.toFixed(3)})`;
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, ty);
+    ctx.lineTo(x - 9, ty - 12);
+    ctx.lineTo(x + 9, ty - 12);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.restore();
+    drawEmoji(ctx, '⚔️', x, ty - 25, 20);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  /**
+   * Edge-of-screen arrows: the boss lair, the own house whenever it is off-screen, and every monster
+   * attacking the own house (red, pulsing) so you know which side of the fence to shoot at.
+   */
   private drawCompass(sc: Scene): void {
     for (const lm of sc.landmarks.values()) {
       if (lm.kind !== 'boss_lair') continue;
@@ -1219,6 +1443,12 @@ export class Renderer {
     }
     const home = sc.home;
     if (home) this.edgeArrow(sc, home.x + 0.5, home.y + 0.5, '🏠', home.hp <= 0 ? '#ff7a5a' : '#7fe07a', 'Nhà · ');
+    if (!home) return;
+    const now = performance.now();
+    const red = `rgba(255,${Math.round(60 + 40 * Math.sin(now * 0.012))},45,1)`;
+    for (const m of sc.monsters.values()) {
+      if (this.raidsHome(sc, m)) this.edgeArrow(sc, m.x, m.y, RAID_EMOJI[m.state.kind], red, '⚔ ');
+    }
   }
 
   private edgeArrow(sc: Scene, wx: number, wy: number, emoji: string, color: string, prefix: string): void {
@@ -1273,4 +1503,12 @@ export class Renderer {
     ctx.textBaseline = 'alphabetic';
     this.label(`${prefix}${dist} m`, px, py + 34, color, 11, 700);
   }
+}
+
+/** Edge-arrow emoji for a monster attacking the own house. */
+const RAID_EMOJI: Record<MonsterKind, string> = { zombie: '🧟', wolf: '🐺', brute: '👹', guardian: '🗿', nest_lord: '👑' };
+
+/** Always-positive remainder. */
+function mod(a: number, n: number): number {
+  return ((a % n) + n) % n;
 }

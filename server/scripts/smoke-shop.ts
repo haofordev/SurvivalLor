@@ -1,0 +1,451 @@
+/**
+ * NPC shop and item upgrade smoke steps (shared/shop.ts), called from smoke.ts after houseMode with the
+ * server still running: shop buy / sell (half price, refusals), stacks above 99, item upgrades (workbench =
+ * inside the house fence, materials, +1 level, more gather power, up to +5), the level kept through house
+ * storage and swaps, the market refusing an upgraded item, and sanitizeSlots keeping lvl across save / load.
+ * Stamina: slow regen after hits, food and the water flask (sold in the shop) restore it, drinking at water.
+ */
+import {
+  DRINK_COOLDOWN_SEC,
+  DRINK_RANGE,
+  HIT_RANGE,
+  HOTBAR_SIZE,
+  ITEMS,
+  ITEM_MAX_LEVEL,
+  ITEM_UPGRADE_XP,
+  SHOP_MAX_QTY,
+  Terrain,
+  countItem,
+  fenceRadius,
+  gatherPowerWith,
+  hitCooldown,
+  hitDamage,
+  houseDist,
+  insideFence,
+  itemUpgradeCost,
+  nearWater,
+  shopBuyPrice,
+  shopSellPrice,
+  slotLevel,
+  staminaRegenPerSec,
+  talentEffects,
+  type BuildingState,
+  type CollisionWorld,
+  type Cost,
+  type ItemId,
+  type Landmark,
+  type NodeKind,
+  type NodeState,
+  type SelfState,
+} from '../../shared/index';
+import { sanitizeSlots } from '../src/util';
+import { ADMIN_PASSWORD, Client, assert, createAccount, login, nodeInReach, planPath, planPathToNode, sleep, step, walkPath } from './smoke-lib';
+
+export interface ShopModeContext {
+  /** Every client opened (closed at the end by smoke.ts). */
+  clients: Client[];
+}
+
+const PASS = 'pass1234';
+const NAME = 'shopper';
+
+const eff = (me: SelfState) => talentEffects(me.talents, me.innate);
+
+export async function shopMode(ctx: ShopModeContext): Promise<void> {
+  const track = (c: Client) => {
+    ctx.clients.push(c);
+    return c;
+  };
+  let admin!: Client;
+  let shopper!: Client;
+  let house!: BuildingState;
+  let tool!: ItemId;
+  let kind!: NodeKind;
+  let node!: NodeState;
+  let plainGain = 0;
+  let landmarks: Landmark[] = [];
+
+  const count = (item: ItemId) => countItem(shopper.me!.inv, item);
+  const toolSlot = () => shopper.me!.inv.findIndex((s) => s?.item === tool);
+
+  /** Admin gives `qty` of `item` to the shopper and waits until it shows up. */
+  async function give(item: ItemId, qty: number): Promise<void> {
+    if (qty <= 0) return;
+    const mark = shopper.mark();
+    const before = count(item);
+    admin.send({ t: 'admin', cmd: 'give', name: NAME, item, qty });
+    await shopper.waitMe((me) => countItem(me.inv, item) >= before + qty, { since: mark });
+  }
+
+  async function topUp(cost: Cost): Promise<void> {
+    for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) await give(item, qty - count(item));
+  }
+
+  async function expectError(c: Client, send: () => void, re: RegExp): Promise<string> {
+    const mark = c.mark();
+    send();
+    const t = await c.waitFor('toast', (m) => m.level === 'error', { since: mark });
+    assert(re.test(t.text), `unexpected toast "${t.text}"`);
+    return t.text;
+  }
+
+  /** Sends a message and waits for the success toast starting with `prefix` (fails on an error toast). */
+  async function expectOk(c: Client, send: () => void, prefix: string): Promise<string> {
+    const mark = c.mark();
+    send();
+    const t = await c.waitFor('toast', (m) => m.level === 'error' || m.text.startsWith(prefix), { since: mark });
+    assert(t.level !== 'error', `error toast "${t.text}"`);
+    return t.text;
+  }
+
+  /** Walks the shopper to the nearest tile whose center satisfies `goal`. */
+  async function walkTo(goal: (cx: number, cy: number) => boolean, what: string): Promise<void> {
+    const path = planPath(shopper.world!, shopper.pos.x, shopper.pos.y, (tx, ty) => goal(tx + 0.5, ty + 0.5));
+    assert(path, `no path to ${what}`);
+    await walkPath(shopper, path);
+  }
+
+  const inFence = (x: number, y: number) => insideFence({ x: house.x, y: house.y, level: house.level ?? 1 }, x, y);
+  const walkInside = () => walkTo((x, y) => houseDist({ x: house.x, y: house.y, level: 1 }, x, y) < fenceRadius(house.level ?? 1) - 1, 'inside the fence');
+
+  /** Walks next to `node`, hits it once with the held tool and returns how many units it dropped. */
+  async function hitNode(): Promise<number> {
+    // Same reach margin as smoke-lib's nodeInReach, for this node only.
+    await walkTo((x, y) => Math.hypot(node.x - Math.floor(x), node.y - Math.floor(y)) <= HIT_RANGE + 0.5 - 0.2, `node ${node.id}`);
+    const drop: ItemId = kind === 'tree' ? 'wood' : 'stone';
+    const before = count(drop);
+    const mark = shopper.mark();
+    shopper.send({ t: 'hit', id: node.id });
+    const me = await shopper.waitMe((x) => countItem(x.inv, drop) > before, { since: mark });
+    await sleep(800); // tool cooldown before any next hit
+    return countItem(me.inv, drop) - before;
+  }
+
+  // ---------------------------------------------------------------- Setup
+
+  await step('shop: admin and a new player join in day time', async () => {
+    admin = track(await Client.open(await login('admin', ADMIN_PASSWORD), 'admin'));
+    const st = await admin.waitFor('status');
+    if (!st.open) admin.send({ t: 'admin', cmd: 'open' });
+    const wel = await admin.waitFor('welcome', undefined, { timeout: 10_000 });
+    const mark = admin.mark();
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'day' });
+    await admin.waitFor('snap', (s) => s.time.t < wel.dayFraction * 0.5, { since: mark });
+    shopper = track(await Client.open(await createAccount(admin, NAME, PASS), NAME));
+    const w = await shopper.waitFor('welcome');
+    const h = w.buildings.find((b) => b.id === w.me.coreId);
+    assert(h, 'shopper has no house');
+    house = h;
+    landmarks = w.landmarks;
+    assert(inFence(w.x, w.y), 'shopper spawned outside the fence');
+    return `house ${h.x},${h.y} (${h.biome}), innate ${w.me.innate}`;
+  });
+
+  // ---------------------------------------------------------------- Shop
+
+  await step('shop: buying takes price × qty coins and adds the items; refused without coins', async () => {
+    await give('coin', 100);
+    const coins0 = count('coin');
+    const wood0 = count('wood');
+    const price = shopBuyPrice('wood')!;
+    const mark = shopper.mark();
+    const text = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'wood', qty: 10 }), 'Đã mua');
+    await shopper.waitMe((me) => countItem(me.inv, 'coin') === coins0 - 10 * price && countItem(me.inv, 'wood') === wood0 + 10, { since: mark });
+    const refused = await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'bandage', qty: SHOP_MAX_QTY }), /Không đủ xu/);
+    const me = await shopper.waitMe(() => true);
+    assert(countItem(me.inv, 'bandage') === 0 && countItem(me.inv, 'coin') === coins0 - 10 * price, 'refused buy changed the inventory');
+    return `"${text}"; "${refused}"`;
+  });
+
+  await step('shop: selling pays half price; coin / ancient_shard / qty 0 / qty 10000 refused', async () => {
+    const sell = shopSellPrice('wood')!;
+    assert(sell * 2 === shopBuyPrice('wood'), `wood sells at ${sell}, buys at ${shopBuyPrice('wood')}`);
+    const coins0 = count('coin');
+    const wood0 = count('wood');
+    assert(wood0 >= 10, `only ${wood0} wood`);
+    const mark = shopper.mark();
+    const text = await expectOk(shopper, () => shopper.send({ t: 'shopSell', item: 'wood', qty: 10 }), 'Đã bán');
+    await shopper.waitMe((me) => countItem(me.inv, 'coin') === coins0 + 10 * sell && countItem(me.inv, 'wood') === wood0 - 10, { since: mark });
+    await give('ancient_shard', 1);
+    const errs = [
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'coin', qty: 1 }), /không mua bán/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'ancient_shard', qty: 1 }), /không mua bán/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'wood', qty: 0 }), /Số lượng/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'wood', qty: SHOP_MAX_QTY + 1 }), /Số lượng/),
+      await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'wood', qty: 0 }), /Số lượng/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'stone', qty: 5 }), /Không đủ/),
+    ];
+    const me = await shopper.waitMe(() => true);
+    assert(countItem(me.inv, 'coin') === coins0 + 10 * sell && countItem(me.inv, 'ancient_shard') === 1, 'a refused sale changed the inventory');
+    return `"${text}"; ${errs.length} refusals, e.g. "${errs[0]}" / "${errs[2]}"`;
+  });
+
+  await step('stacks: admin gives 500 wood into a single slot; give 10000 refused', async () => {
+    const wood0 = count('wood');
+    await give('wood', 500);
+    const stacks = shopper.me!.inv.filter((s) => s?.item === 'wood');
+    assert(stacks.length === 1 && stacks[0]!.qty === wood0 + 500, `wood stacks ${JSON.stringify(stacks)}`);
+    const refused = await expectError(admin, () => admin.send({ t: 'admin', cmd: 'give', name: NAME, item: 'wood', qty: 10_000 }), /9999/);
+    return `one stack of ${stacks[0]!.qty}; "${refused}"`;
+  });
+
+  // ---------------------------------------------------------------- Item upgrades
+
+  await step('upgrade: a plain tool gathers its base power per hit', async () => {
+    // The nearest full tree or rock within the day-1 safe zone; the matching tool.
+    const w = shopper.world!;
+    let found = null as NodeState | null;
+    const path = planPath(w, shopper.pos.x, shopper.pos.y, (tx, ty) => {
+      if (houseDist({ x: house.x, y: house.y, level: 1 }, tx + 0.5, ty + 0.5) > 15) return false;
+      return (found = nodeInReach(w.nodes, w.w, tx, ty, ['tree', 'rock'], 20)) !== null;
+    });
+    assert(path && found, 'no full tree or rock near the house');
+    node = found;
+    kind = node.kind;
+    tool = kind === 'tree' ? 'stone_axe' : 'stone_pickaxe';
+    await give(tool, 1);
+    let slot = toolSlot();
+    if (slot >= HOTBAR_SIZE) {
+      const m0 = shopper.mark();
+      shopper.send({ t: 'swap', from: slot, to: 0 });
+      await shopper.waitMe((me) => me.inv[0]?.item === tool, { since: m0 });
+      slot = 0;
+    }
+    const m1 = shopper.mark();
+    shopper.send({ t: 'select', slot });
+    await shopper.waitMe((me) => me.sel === slot, { since: m1 });
+    plainGain = await hitNode();
+    const want = gatherPowerWith(tool, kind, eff(shopper.me!), 0);
+    assert(plainGain === want, `plain ${tool} gave ${plainGain}, expected ${want}`);
+    return `${tool} on ${kind} ${node.id}: +${plainGain}`;
+  });
+
+  await step('upgrade: refused outside the fence, refused without materials inside it', async () => {
+    await walkTo((x, y) => !inFence(x, y) && houseDist({ x: house.x, y: house.y, level: 1 }, x, y) < fenceRadius(house.level ?? 1) + 3, 'outside the fence');
+    await topUp(itemUpgradeCost(1));
+    const outside = await expectError(shopper, () => shopper.send({ t: 'itemUpgrade', slot: toolSlot() }), /hàng rào nhà/);
+    await walkInside();
+    const stone = count('stone');
+    if (stone >= itemUpgradeCost(1).stone!) {
+      const mark = shopper.mark();
+      shopper.send({ t: 'shopSell', item: 'stone', qty: stone });
+      await shopper.waitMe((me) => countItem(me.inv, 'stone') === 0, { since: mark });
+    }
+    const missing = await expectError(shopper, () => shopper.send({ t: 'itemUpgrade', slot: toolSlot() }), /Thiếu nguyên liệu/);
+    assert(slotLevel(shopper.me!.inv[toolSlot()]) === 0, 'a refused upgrade raised the level');
+    return `"${outside}"; "${missing}"`;
+  });
+
+  await step('upgrade: inside the fence +1 (cost paid, XP, toast)', async () => {
+    const cost = itemUpgradeCost(1);
+    await topUp(cost);
+    const slot = toolSlot();
+    const before = { wood: count('wood'), stone: count('stone'), coin: count('coin'), xp: shopper.me!.xp, level: shopper.me!.level };
+    const mark = shopper.mark();
+    const text = await expectOk(shopper, () => shopper.send({ t: 'itemUpgrade', slot }), 'Đã nâng cấp');
+    const me = await shopper.waitMe((x) => x.inv[slot]?.lvl === 1, { since: mark });
+    for (const item of ['wood', 'stone', 'coin'] as const) {
+      assert(countItem(me.inv, item) === before[item] - cost[item]!, `${item} ${before[item]} -> ${countItem(me.inv, item)}, cost ${cost[item]}`);
+    }
+    assert(me.level > before.level || me.xp === before.xp + ITEM_UPGRADE_XP, `xp ${before.xp} -> ${me.xp}`);
+    const dmg = `${hitDamage(tool, eff(me), 0)} → ${hitDamage(tool, eff(me), 1)}`;
+    assert(text.includes('+1') && text.includes(dmg), `toast "${text}" lacks +1 / ${dmg}`);
+    return text;
+  });
+
+  await step('upgrade: the +1 tool gathers more per hit than the plain one', async () => {
+    const gain = await hitNode();
+    const want = gatherPowerWith(tool, kind, eff(shopper.me!), 1);
+    assert(gain === want && gain > plainGain, `+1 ${tool} gave ${gain} (plain ${plainGain}, expected ${want})`);
+    return `plain +${plainGain} → upgraded +${gain}`;
+  });
+
+  await step('upgrade: the level survives house storage put / take and a swap', async () => {
+    await walkInside();
+    const slot = toolSlot();
+    const m0 = shopper.mark();
+    shopper.send({ t: 'chestOpen', id: house.id });
+    await shopper.waitFor('container', (c) => c.id === house.id, { since: m0 });
+    const m1 = shopper.mark();
+    shopper.send({ t: 'chestPut', id: house.id, invSlot: slot });
+    const c1 = await shopper.waitFor('container', (c) => c.id === house.id && c.slots.some((s) => s?.item === tool), { since: m1 });
+    const at = c1.slots.findIndex((s) => s?.item === tool);
+    assert(c1.slots[at]!.lvl === 1, `stored ${JSON.stringify(c1.slots[at])}`);
+    const m2 = shopper.mark();
+    shopper.send({ t: 'chestTake', id: house.id, chestSlot: at });
+    const me = await shopper.waitMe((x) => x.inv.some((s) => s?.item === tool), { since: m2 });
+    const back = me.inv.find((s) => s?.item === tool)!;
+    assert(back.lvl === 1, `taken back ${JSON.stringify(back)}`);
+    shopper.send({ t: 'chestClose' });
+    const from = toolSlot();
+    const to = from === HOTBAR_SIZE - 1 ? 0 : HOTBAR_SIZE - 1;
+    const m3 = shopper.mark();
+    shopper.send({ t: 'swap', from, to });
+    const me2 = await shopper.waitMe((x) => x.inv[to]?.item === tool, { since: m3 });
+    assert(me2.inv[to]!.lvl === 1, `after swap ${JSON.stringify(me2.inv[to])}`);
+    return `stored ${JSON.stringify(c1.slots[at])}, taken back, swapped ${from} → ${to}`;
+  });
+
+  await step(`upgrade: up to +${ITEM_MAX_LEVEL} (shards from +4), then refused at max`, async () => {
+    let text = '';
+    for (let lvl = 2; lvl <= ITEM_MAX_LEVEL; lvl++) {
+      await topUp(itemUpgradeCost(lvl));
+      const slot = toolSlot();
+      const mark = shopper.mark();
+      text = await expectOk(shopper, () => shopper.send({ t: 'itemUpgrade', slot }), 'Đã nâng cấp');
+      await shopper.waitMe((x) => x.inv[slot]?.lvl === lvl, { since: mark });
+    }
+    const dmg = hitDamage(tool, eff(shopper.me!), ITEM_MAX_LEVEL);
+    assert(text.includes(`+${ITEM_MAX_LEVEL}`) && text.includes(`→ ${dmg}`), `last toast "${text}" (damage ${dmg})`);
+    await topUp(itemUpgradeCost(ITEM_MAX_LEVEL));
+    const max = await expectError(shopper, () => shopper.send({ t: 'itemUpgrade', slot: toolSlot() }), /tối đa/);
+    return `"${text}"; "${max}"`;
+  });
+
+  await step('market: posting the only, upgraded copy is refused', async () => {
+    assert(countItem(shopper.me!.inv, tool) === 1, `shopper holds ${countItem(shopper.me!.inv, tool)} ${tool}`);
+    const refused = await expectError(
+      shopper,
+      () => shopper.send({ t: 'marketPost', give: { item: tool, qty: 1 }, want: { item: 'coin', qty: 5 } }),
+      /đã nâng cấp/,
+    );
+    const me = await shopper.waitMe(() => true);
+    assert(slotLevel(me.inv.find((s) => s?.item === tool)) === ITEM_MAX_LEVEL, 'the upgraded item left the inventory');
+    return refused;
+  });
+
+  await step('save / load: sanitizeSlots keeps a valid lvl only on upgradeable items', async () => {
+    const raw = [
+      { item: 'stone_axe', qty: 1, lvl: 3 },
+      { item: 'wood', qty: 5, lvl: 2 },
+      { item: 'stone_sword', qty: 1, lvl: 99 },
+      { item: 'spear', qty: 1, lvl: 0 },
+      { item: 'bow', qty: 1, lvl: '2' },
+      { item: 'stone_pickaxe', qty: 1, lvl: 2.7 },
+      { item: 'wood', qty: 12_000 },
+    ];
+    const out = sanitizeSlots(raw, raw.length);
+    const lv = out.map((s) => s?.lvl);
+    assert(lv[0] === 3 && lv[2] === ITEM_MAX_LEVEL && lv[5] === 2, `levels ${JSON.stringify(lv)}`);
+    assert(!('lvl' in out[1]!) && !('lvl' in out[3]!) && !('lvl' in out[4]!), `stray lvl ${JSON.stringify(out)}`);
+    assert(out[6]!.qty === 9999, `stack cap ${out[6]!.qty}`);
+    return JSON.stringify(lv);
+  });
+
+  // ---------------------------------------------------------------- Stamina: slow regen, food, water
+
+  /** Hits nearby nodes (walking to the next one when needed) until stamina is at most `goal`. */
+  async function spendStamina(goal: number): Promise<SelfState> {
+    for (let i = 0; i < 80; i++) {
+      const me = await shopper.waitMe(() => true);
+      if (me.stamina <= goal) return me;
+      const w = shopper.world!;
+      let n = nodeInReach(w.nodes, w.w, Math.floor(shopper.pos.x), Math.floor(shopper.pos.y));
+      if (!n) {
+        const plan = planPathToNode(w, w.nodes, shopper.pos.x, shopper.pos.y);
+        assert(plan, 'no node left to hit');
+        await walkPath(shopper, plan.path);
+        n = plan.node;
+      }
+      shopper.send({ t: 'hit', id: n.id });
+      await sleep(hitCooldown(me.inv[me.sel]?.item ?? null, eff(me)) * 1000 + 60);
+    }
+    throw new Error(`stamina stayed above ${goal}`);
+  }
+
+  async function ensureAlive(): Promise<void> {
+    if (!(await shopper.waitMe(() => true)).dead) return;
+    const mark = shopper.mark();
+    shopper.send({ t: 'respawn' });
+    await shopper.waitFor('correct', undefined, { since: mark });
+    await shopper.waitMe((x) => !x.dead, { since: mark });
+  }
+
+  /** Uses one `item` from the inventory and returns the state once it is gone from the stack. */
+  async function useOne(item: ItemId): Promise<SelfState> {
+    const slot = shopper.me!.inv.findIndex((s) => s?.item === item);
+    assert(slot >= 0, `no ${item}`);
+    const before = count(item);
+    const mark = shopper.mark();
+    shopper.send({ t: 'use', slot });
+    return shopper.waitMe((x) => countItem(x.inv, item) === before - 1, { since: mark });
+  }
+
+  await step('stamina: spent by hits, not back to full 3 s later (refills in about a minute)', async () => {
+    await walkInside();
+    const max = (await shopper.waitMe(() => true)).maxStamina;
+    const me1 = await spendStamina(max - 40);
+    await sleep(3000);
+    const me2 = await shopper.waitMe(() => true);
+    const rate = staminaRegenPerSec(eff(me2));
+    assert(me2.stamina < max - 5, `stamina back to ${me2.stamina}/${max} 3 s after hitting`);
+    assert(me2.stamina - me1.stamina <= rate * 3.5 + 1, `regen ${me1.stamina} -> ${me2.stamina} in ~3 s (rate ${rate.toFixed(2)}/s)`);
+    return `${me1.stamina} -> ${me2.stamina} of ${max} in 3 s (${rate.toFixed(2)}/s)`;
+  });
+
+  await step('stamina: cooked meat restores it; the shop sells water; the flask restores it, refused when full', async () => {
+    await give('cooked_meat', 1);
+    const s0 = shopper.me!.stamina;
+    const max = shopper.me!.maxStamina;
+    const meat = await useOne('cooked_meat');
+    const meatWant = Math.min(ITEMS.cooked_meat.stamina!, max - s0);
+    assert(meat.stamina >= s0 + meatWant - 0.5, `cooked meat: stamina ${s0} -> ${meat.stamina}, expected +${meatWant}`);
+
+    const price = shopBuyPrice('water');
+    assert(price !== null, 'the shop does not sell water');
+    await give('coin', 2 * price);
+    const coins0 = count('coin');
+    const m1 = shopper.mark();
+    const bought = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 2 }), 'Đã mua');
+    await shopper.waitMe((x) => countItem(x.inv, 'water') === 2 && countItem(x.inv, 'coin') === coins0 - 2 * price, { since: m1 });
+
+    const s1 = (await spendStamina(max - 40)).stamina;
+    const water = await useOne('water');
+    assert(water.stamina >= Math.min(max, s1 + ITEMS.water.stamina!) - 0.5, `water flask: stamina ${s1} -> ${water.stamina}`);
+    assert(water.stamina >= max - 0.01, `stamina ${water.stamina}/${max} after the flask`);
+    const full = await expectError(shopper, () => shopper.send({ t: 'use', slot: shopper.me!.inv.findIndex((s) => s?.item === 'water') }), /Thể lực đã đầy/);
+    const me = await shopper.waitMe(() => true);
+    assert(countItem(me.inv, 'water') === 1, 'a refused flask was used up');
+    return `meat ${s0} -> ${meat.stamina}; "${bought}"; flask ${s1} -> ${water.stamina}; "${full}"`;
+  });
+
+  await step('drink: refused away from water; at the water stamina is full again', async () => {
+    const m0 = admin.mark();
+    admin.send({ t: 'admin', cmd: 'setDay', day: 3 }); // days 1–2 send hunters after anyone far from home
+    await admin.waitFor('toast', (t) => /Đã đặt ngày 3/.test(t.text), { since: m0 });
+    const w = shopper.world!;
+    if (nearWater(w, shopper.pos.x, shopper.pos.y, DRINK_RANGE + 0.5)) await walkTo((x, y) => !nearWater(w, x, y, DRINK_RANGE + 0.5), 'a dry tile');
+    await spendStamina(shopper.me!.maxStamina - 40);
+    const refused = await expectError(shopper, () => shopper.send({ t: 'drink' }), /Không có nước ở gần/);
+    await sleep(DRINK_COOLDOWN_SEC * 1000 + 100);
+
+    // Path search keeps away from nests and the boss lair (their guards attack): those tiles count as water there.
+    const safe: CollisionWorld = {
+      w: w.w,
+      h: w.h,
+      terrainAt: (x, y) => (landmarks.some((l) => Math.hypot(l.x - x, l.y - y) < 16) ? Terrain.Water : w.terrainAt(x, y)),
+      nodeAt: (x, y) => w.nodeAt(x, y),
+      buildingAt: (x, y) => w.buildingAt(x, y),
+    };
+    let tiles = 0;
+    for (let attempt = 0; ; attempt++) {
+      const path = planPath(safe, shopper.pos.x, shopper.pos.y, (tx, ty) => nearWater(w, tx + 0.5, ty + 0.5, DRINK_RANGE - 0.2));
+      assert(path, 'no water reachable away from the nests');
+      tiles = path.length - 1;
+      try {
+        await walkPath(shopper, path);
+        break;
+      } catch (err) {
+        // Killed on the way (wolves): respawn at home and walk again.
+        if (attempt >= 2 || !(await shopper.waitMe(() => true)).dead) throw err;
+        await ensureAlive();
+      }
+    }
+    const s0 = (await shopper.waitMe(() => true)).stamina;
+    const m1 = shopper.mark();
+    shopper.send({ t: 'drink' });
+    const fx = await shopper.waitFor('fx', (f) => f.kind === 'text' && (f.text ?? '').startsWith('💧'), { since: m1 });
+    const me = await shopper.waitMe((x) => x.stamina >= x.maxStamina - 0.01, { since: m1 });
+    return `"${refused}"; walked ${tiles} tiles to water; stamina ${s0} -> ${me.stamina}; fx "${fx.text}"`;
+  });
+}

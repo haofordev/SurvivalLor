@@ -68,7 +68,7 @@ export class InventoryPanel extends Panel {
     let sig = `${sel}|${this.picked}|`;
     for (let i = 0; i < INV_SIZE; i++) {
       const s = inv[i];
-      sig += s ? `${s.item}:${s.qty},` : '-,';
+      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0},` : '-,';
     }
     if (!force && sig === this.sig) return;
     this.sig = sig;
