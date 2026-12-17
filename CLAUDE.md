@@ -55,6 +55,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Ổ quái có quân canh cố định mỗi ngày (min(10, 4 + ngày)), giết hết thì boss Chúa ổ ra, hạ Chúa ổ là diệt ổ, ai góp ≥5% được xu + 1 mảnh cổ vật + XP. Quái ổ chết thì sáng hôm sau có lại; ổ bị diệt thì sáng hôm sau mọc lại mạnh hơn 50% mỗi lần (`nestPower`), thưởng tăng theo. (Ban đầu người dùng chọn "ổ hồi lại sau 30 phút", rồi đổi thành "hôm sau có lại, +50%".)
 - Chỉnh v3 lần 3, người dùng yêu cầu ngày 2026-12-17 (kèm ảnh chụp game ở zoom gần nhất; chi tiết ở `docs/GAME_RULES.md` §9, §22):
   - Zoom cố định ở mức gần nhất (`ZOOM` 1,6 trong `client/src/game/Game.ts`), "cho giống game hơn". Ban đầu vẫn cho lăn chuột thu nhỏ; sau đó người dùng yêu cầu bỏ hẳn zoom (2026-12-17), con lăn không làm gì nữa.
+  - Rồi người dùng yêu cầu gần hơn nữa ngày 2026-12-17 (kèm ảnh nhà cấp 3 và hàng rào): "full màn hình thì focus nhiêu đây thui, người chơi không nhìn rộng quá". Thay `ZOOM` bằng `VIEW_TILES` 11: cạnh ngắn của màn hình thấy 11 ô, zoom tính theo cỡ cửa sổ (`viewZoom`, kẹp 1–5; màn 1080p khoảng 2,7). Con số 11 do tôi (Claude) chọn theo ảnh (khung ảnh khoảng 10 × 10,7 ô); đổi thì sửa hằng số. Sprite (`SS` 3) và nền đất (`TSS` 2, tối đa 24 mảnh trong bộ nhớ) được vẽ sẵn nét hơn để phóng to không mờ.
   - Quái đánh nhà có mũi tên đỏ "⚔ N m" ở mép màn hình chỉ hướng, và dấu ⚔▼ trên đầu khi thấy nó. Server gửi `MonsterState.raid` = id nhà quái đang nhắm (quái phá nhà, hoặc quái vừa húc rào trong `RAID_MARK_SEC` 6 giây).
   - Hàng rào nhỏ lại: bán kính cấp 1–10 là 3, 4, 4, 5, 5, 6, 6, 7, 7, 8 (trước: 4, 5, 6, 7, 8, 9, 10, 11, 12, 14). Vùng an toàn, tầm tháp, ánh sáng nhà tính theo bán kính nên cũng nhỏ theo. Nhà đang có trên server thật tự nhận bán kính mới khi khởi động lại.
 - Cửa hàng, nâng cấp đồ, cộng dồn, thể lực, người dùng yêu cầu ngày 2026-12-17 (số liệu ở `shared/shop.ts`, chi tiết ở `docs/GAME_RULES.md` §4, §6, §18):
@@ -146,6 +147,10 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - `npm run typecheck` sạch. E2E Chrome headless (cổng 3964) 7/7: không phần tử nào tràn khung ở màn 1400 px và 600 px; nút Reset nằm cạnh Mở thế giới, mở khung RESET, "reset" chữ thường vẫn khóa; "✖ Thôi" đóng và xóa chữ; reset từ phòng chờ: thế giới vẫn đóng, seed mới, có bản sao, bot vào lại ngày 1 sau khi mở; bảng ⚙ Admin trong game vẫn có mục reset; không lỗi console.
 - Trước khi deploy: test-rules 51/51, test-world 178/178, smoke 75/75.
 - Deploy 11:23: thế giới đang đóng, chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:23:03), sao lưu tay `data/backups/manual-pre-waiting-reset-world-20261217-112311.json` và `…-config-…`, build, mở lại cửa sổ. Server nạp thế giới không lỗi (ngày 4, 3 người chơi); thế giới để ĐÓNG như trước khi deploy.
+
+**Camera gần hơn (11 ô theo cạnh ngắn màn hình): xong, đã kiểm tra, CHƯA lên server thật.**
+- Chỉ sửa client (`client/src/game/Game.ts`, `sprites.ts`, `terrain.ts`, `treasures.ts`); server không đổi.
+- `npm run typecheck` sạch. Chrome headless (cổng 3965): chụp 1920×950 ban đêm, ban ngày và 1366×768: chỉ thấy nhà, hàng rào và quanh đó; cây, đá, nhân vật nét; ánh sáng đêm đúng; mũi tên "⚔ N m" vẫn hiện; không lỗi console.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

@@ -243,7 +243,7 @@ export class Treasures {
 
 // ---------------------------------------------------------------- world sprite
 
-const SS = 2;
+const SS = 3;
 const SPR = { ox: -0.15, oy: -0.1, w: 1.3, h: 1.05 };
 const sprites = new Map<TreasureTier, HTMLCanvasElement>();
 

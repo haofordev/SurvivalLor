@@ -6,7 +6,7 @@ import type { BuildingType, NodeKind } from '../../../shared/index';
 import { rng } from '../util/color';
 
 export const TILE = 32;
-const SS = 2; // supersampling so sprites stay crisp up to ~2x zoom
+const SS = 3; // supersampling so sprites stay crisp with the close camera (zoom ≈ 3)
 
 export interface Sprite {
   c: HTMLCanvasElement;

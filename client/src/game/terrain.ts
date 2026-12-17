@@ -7,8 +7,11 @@ import { TILE } from './sprites';
 import type { ClientWorld } from './world';
 
 const CH = 16;
-const CPX = CH * TILE;
-const MAX_CHUNKS = 72;
+/** Chunk canvases are drawn at 2× (64 px per tile) so the ground stays sharp with the close camera (zoom ≈ 3). */
+const TSS = 2;
+const CPX = CH * TILE * TSS;
+/** A screen shows at most about 3×2 chunks with the close camera; 24 chunks of 1024² px ≈ 100 MB. */
+const MAX_CHUNKS = 24;
 const BUILDS_PER_FRAME = 6;
 
 export type RGB = [number, number, number];
@@ -130,6 +133,7 @@ export class TerrainLayer {
     c.width = CPX;
     c.height = CPX;
     const g = c.getContext('2d')!;
+    g.scale(TSS, TSS); // the drawing code below works in 32-px tile units
     const bx = cx * CH;
     const by = cy * CH;
 

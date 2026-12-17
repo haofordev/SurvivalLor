@@ -82,6 +82,7 @@ import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type Pl
 import { FxLayer } from './fx';
 import { Input } from './input';
 import { Renderer, monsterRadius, type HitBlock, type Hover, type Scene } from './render';
+import { TILE } from './sprites';
 import { Treasures } from './treasures';
 import { ClientWorld } from './world';
 
@@ -125,10 +126,20 @@ export interface GameDeps {
 type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'players' | 'trade' | 'market' | 'shop' | 'admin' | 'help' | 'map';
 
 /**
- * Fixed camera zoom: always zoomed in all the way (close camera, more game-like). Since 2026-12-17 the mouse
- * wheel no longer zooms (before: 0.6..1.6, remembered in localStorage 'wso_zoom' / 'wso_zoom2').
+ * Close camera (user request 2026-12-17): the shorter side of the screen shows about VIEW_TILES tiles, roughly
+ * a level-3 house with its fence and a little around it, so players do not see far. The zoom follows the window
+ * size (viewZoom). Before: a fixed zoom of 1.6 (about 21 tiles tall on a 1080p screen); before that the wheel
+ * zoomed 0.6..1.6 (localStorage 'wso_zoom' / 'wso_zoom2'). The mouse wheel does not zoom.
  */
-const ZOOM = 1.6;
+const VIEW_TILES = 11;
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 5;
+
+/** Zoom (screen px per 32-px tile) that fits VIEW_TILES tiles across the shorter side of a cssW × cssH screen. */
+function viewZoom(cssW: number, cssH: number): number {
+  const z = Math.min(cssW, cssH) / (VIEW_TILES * TILE);
+  return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+}
 const MAX_DT = 0.1;
 const POS_INTERVAL = 1 / POS_SEND_HZ;
 const SEL_GRACE_MS = 600;
@@ -196,7 +207,6 @@ export class Game implements Scene {
   private readonly minimap: Minimap;
   private raf = 0;
   private lastFrame = 0;
-  private readonly zoom = ZOOM;
   private paused = false;
   private readonly onResize = () => this.renderer.resize();
 
@@ -686,7 +696,7 @@ export class Game implements Scene {
     for (const m of this.monsters.values()) m.interp.sample(rt, m);
 
     // Camera + mouse.
-    this.renderer.setCamera(this.px, this.py, this.zoom);
+    this.renderer.setCamera(this.px, this.py, viewZoom(this.renderer.cssW, this.renderer.cssH));
     if (this.input.mouseIn) [this.mouseWX, this.mouseWY] = this.renderer.screenToWorld(this.input.mouseX, this.input.mouseY);
     if (this.faceOverride && now < this.faceOverride.until) this.pa = this.faceOverride.a;
     else if (this.input.mouseIn && this.canAct) this.pa = Math.atan2(this.mouseWY - this.py, this.mouseWX - this.px);
@@ -1354,7 +1364,7 @@ export class Game implements Scene {
     this.hitHover();
   }
 
-  /** The zoom is fixed (ZOOM): the wheel does nothing in the game view (input.ts still stops the page from scrolling). */
+  /** The zoom follows the screen size (viewZoom): the wheel does nothing in the game view (input.ts still stops the page from scrolling). */
   private onWheel(_deltaY: number): void {}
 }
 
