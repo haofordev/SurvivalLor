@@ -33,6 +33,8 @@ import {
   emptyInventory,
   fenceSeparates,
   gatherPowerWith,
+  gearAtkMult,
+  gearStats,
   hitCooldown,
   hitDamage,
   nearWater,
@@ -48,10 +50,16 @@ import {
   tileBlocked,
   xpToNext,
   type ChatChannel,
+  type CollisionWorld,
+  type Equipment,
+  type GearPart,
+  type GearTier,
   type Inventory,
   type ItemId,
+  type NodeKind,
   type PlayerState,
   type SelfState,
+  type Slot,
   type StationType,
   type TalentEffects,
   type TalentId,
@@ -62,7 +70,7 @@ import type { Game, Session } from './game';
 import { log } from './log';
 import { monsterRadius } from './monsters';
 import { hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
-import { nodeState, type World } from './world';
+import { nodeState, World } from './world';
 import { giveXp } from './xp';
 
 // Vitals are fractions of the level-based maxima (vitalMax), so they take the same time at every level.
@@ -111,6 +119,8 @@ export interface Player {
   goal: number;
   /** Story: kills since the current goal started. */
   goalKills: number;
+  /** Got the free starter tools (STARTER_TOOLS, starter.ts). Saved. */
+  kit: boolean;
   /**
    * Days 1–2 (runtime): outside the safe radius, last warning (simTime), hunter spawn timer, hunters sent
    * this trip, and when the player last got back inside (simTime; the hunter budget refills after a while).
@@ -133,6 +143,28 @@ export interface Player {
   lastHitToastAt: number;
   /** performance.now() of the last `drink` (DRINK_COOLDOWN_SEC; runtime only, not saved). */
   lastDrinkAt: number;
+  /** Worn gear (trang bị, shared/gear.ts). Saved. */
+  equip: Equipment;
+  /** gearStats(equip), cached: refresh with refreshGear after any change of equip. */
+  gear: { atk: number; def: number; set: GearTier | null };
+  /**
+   * Runtime only: the dungeon floor the player is on (dungeons.ts); missing = the open world. back = where they
+   * stood in the open world when they went in (they come back there; a save stores it as their position).
+   */
+  dungeon?: { id: string; floor: number; backX: number; backY: number };
+}
+
+/** Where a player moves: the open world, or a dungeon floor (dungeonmap.ts). */
+export type PlayerMap = CollisionWorld & { inBounds(tx: number, ty: number): boolean };
+
+/** The zone key of a player: undefined = the open world, `${dungeonId}:${floor}` on a dungeon floor (Monster.zone). */
+export function zoneOf(p: Player): string | undefined {
+  return p.dungeon ? `${p.dungeon.id}:${p.dungeon.floor}` : undefined;
+}
+
+/** Recomputes the cached gear stats (p.gear) from p.equip. */
+export function refreshGear(p: Player): void {
+  p.gear = gearStats(p.equip);
 }
 
 export interface PlayerSave {
@@ -151,9 +183,32 @@ export interface PlayerSave {
   innate: TalentId | null;
   goal: number;
   goalKills: number;
+  /** Worn gear (missing in saves from before 2026-12-17). */
+  equip?: Equipment;
+  /** Got the free starter tools (missing in saves from before 2026-12-17: they get them on their next entry). */
+  kit?: boolean;
 }
 
 let nextPlayerSeq = 1;
+
+const GEAR_PART_KEYS: GearPart[] = ['weapon', 'armor', 'hands', 'feet'];
+
+/** Valid worn gear from a save: each part holds one gear piece made for that part (qty 1, level clamped). */
+export function sanitizeEquip(raw: unknown): Equipment {
+  const out: Equipment = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const part of GEAR_PART_KEYS) {
+    const v = (raw as Record<string, unknown>)[part] as { item?: unknown; lvl?: unknown } | undefined;
+    if (!v || typeof v !== 'object' || !hasKey(ITEMS, v.item)) continue;
+    const item = v.item;
+    if (ITEMS[item].gear?.part !== part) continue;
+    const slot: Slot = { item, qty: 1 };
+    const lvl = slotLevel(v as Slot);
+    if (lvl > 0) slot.lvl = lvl;
+    out[part] = slot;
+  }
+  return out;
+}
 
 /** A uniformly random talent: the innate talent of a new character. */
 export function rollInnate(): TalentId {
@@ -185,6 +240,7 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     eff,
     goal: 0,
     goalKills: 0,
+    kit: false,
     danger: false,
     dangerWarnAt: -1e9,
     hunterAcc: 0,
@@ -197,6 +253,8 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     lastStaminaToastAt: -1e9,
     lastHitToastAt: -1e9,
     lastDrinkAt: -1e9,
+    equip: {},
+    gear: { atk: 0, def: 0, set: null },
   };
 }
 
@@ -240,6 +298,7 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y, innate);
   p.goal = isInt(raw.goal) ? Math.max(0, Math.min(STORY.length, raw.goal)) : 0;
   p.goalKills = isInt(raw.goalKills) ? Math.max(0, raw.goalKills) : 0;
+  p.kit = raw.kit === true;
   p.level = isInt(raw.level) ? Math.max(1, Math.min(MAX_LEVEL, raw.level)) : 1;
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
   let talents = sanitizeTalents(raw.talents);
@@ -253,14 +312,19 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.stamina = clampStat(raw.stamina, p.eff.maxStamina, p.eff.maxStamina);
   p.inv = sanitizeSlots(raw.inv, INV_SIZE);
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
+  p.equip = sanitizeEquip(raw.equip);
+  refreshGear(p);
   return p;
 }
 
 export function playerToSave(p: Player): PlayerSave {
+  // Dungeons are never saved: a player inside is stored where they will come back, at the gate.
+  const x = p.dungeon ? p.dungeon.backX : p.x;
+  const y = p.dungeon ? p.dungeon.backY : p.y;
   return {
     name: p.name,
-    x: round2(p.x),
-    y: round2(p.y),
+    x: round2(x),
+    y: round2(y),
     hp: round2(p.hp),
     hunger: round2(p.hunger),
     stamina: round2(p.stamina),
@@ -273,6 +337,8 @@ export function playerToSave(p: Player): PlayerSave {
     innate: p.innate,
     goal: p.goal,
     goalKills: p.goalKills,
+    equip: p.equip,
+    kit: p.kit,
   };
 }
 
@@ -305,6 +371,7 @@ export function publicState(p: Player, townName: string | null): PlayerState {
     level: p.level,
     town: townName,
     ...(p.display !== p.name ? { nick: p.display } : {}),
+    ...(p.equip.armor ? { armor: p.equip.armor.item } : {}),
   };
 }
 
@@ -331,17 +398,18 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     goal: p.goal,
     goalProgress: base.goalProgress,
     innate: p.innate,
+    equip: p.equip,
   };
 }
 
 // ---------------------------------------------------------------- Placement helpers
 
-export function spotFree(world: World, x: number, y: number): boolean {
+export function spotFree(world: PlayerMap, x: number, y: number): boolean {
   return !circleBlocked(world, x, y, PLAYER_RADIUS, false);
 }
 
 /** Nearest free tile center to (x, y), searching rings outward. */
-export function findFreeSpot(world: World, x: number, y: number, maxR = 40, radius = PLAYER_RADIUS, forMonster = false): { x: number; y: number } | null {
+export function findFreeSpot(world: PlayerMap, x: number, y: number, maxR = 40, radius = PLAYER_RADIUS, forMonster = false): { x: number; y: number } | null {
   const cx = Math.floor(x);
   const cy = Math.floor(y);
   for (let r = 0; r <= maxR; r++) {
@@ -372,11 +440,11 @@ export function worldSpawnPoint(world: World): { x: number; y: number } {
   return findFreeSpot(world, world.spawn.x, world.spawn.y) ?? { ...world.spawn };
 }
 
-/** Moves a player out of anything solid (used when entering the world). */
-export function ensureValidPosition(world: World, p: Player): void {
+/** Moves a player out of anything solid (used when entering the world or a dungeon floor). */
+export function ensureValidPosition(world: PlayerMap, p: Player): void {
   const ok = p.x > 0 && p.y > 0 && p.x < world.w && p.y < world.h && spotFree(world, p.x, p.y);
   if (ok) return;
-  const spot = findFreeSpot(world, p.x, p.y) ?? worldSpawnPoint(world);
+  const spot = findFreeSpot(world, p.x, p.y) ?? (world instanceof World ? worldSpawnPoint(world) : { x: p.x, y: p.y });
   p.x = spot.x;
   p.y = spot.y;
 }
@@ -396,12 +464,13 @@ export function tileHasEntity(game: Game, tx: number, ty: number, players: boole
 
 export function updateVitals(game: Game, dt: number): void {
   const now = game.world.simTime;
-  for (const p of game.worldPlayers()) {
+  // Every player in the game, dungeons included (hunger, regen and stamina keep running down there).
+  for (const p of game.allPlayers()) {
     if (p.dead) continue;
     const eff = p.eff;
     p.hunger = Math.max(0, p.hunger - (eff.maxHunger / HUNGER_EMPTY_SEC) * eff.hungerMult * dt);
     if (p.hunger <= 0) {
-      damagePlayer(game, p, eff.maxHp * STARVE_FRACTION_PER_SEC * dt, { fx: false });
+      damagePlayer(game, p, eff.maxHp * STARVE_FRACTION_PER_SEC * dt, { fx: false, by: 'hunger' });
       if (p.dead) continue;
     }
     if (p.hunger > eff.maxHunger * REGEN_MIN_HUNGER && now - p.lastDamageSim >= REGEN_DELAY_SEC) {
@@ -439,7 +508,7 @@ export function processRegrowth(game: Game): void {
 type Msg = Record<string, unknown>;
 
 /** True if the straight path between two points passes through a player-blocking tile. */
-function pathCrossesSolid(world: World, x0: number, y0: number, x1: number, y1: number): boolean {
+function pathCrossesSolid(world: PlayerMap, x0: number, y0: number, x1: number, y1: number): boolean {
   const d = Math.hypot(x1 - x0, y1 - y0);
   const steps = Math.ceil(d / 0.2);
   for (let i = 1; i < steps; i++) {
@@ -453,7 +522,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   const { x, y, a } = m;
   if (!isNum(x) || !isNum(y)) return;
   if (isNum(a)) p.a = a;
-  const world = game.world;
+  const world = game.mapOf(p);
   if (p.dead) {
     if (Math.abs(x - p.x) > 0.01 || Math.abs(y - p.y) > 0.01) game.send(s, { t: 'correct', x: p.x, y: p.y });
     return;
@@ -498,6 +567,16 @@ function spendStamina(game: Game, s: Session, p: Player, now: number): boolean {
   return true;
 }
 
+/** "Cần cầm 🪓 Rìu đá để chặt cây (phím 1)": the hint for a node the held item cannot gather (no tool). */
+export function needToolText(p: Player, kind: NodeKind): string {
+  const tool = NODES[kind].tool;
+  const verb = kind === 'tree' ? 'chặt cây' : kind === 'rock' ? 'đập đá' : `thu ${NODES[kind].name.toLowerCase()}`;
+  if (!tool) return `Không ${verb} được bằng món đang cầm`;
+  const slot = p.inv.findIndex((sl, i) => i < HOTBAR_SIZE && !!sl && !!ITEMS[sl.item].gather?.[kind]);
+  const where = slot >= 0 ? ` (phím ${slot + 1})` : '';
+  return `Tay không không ${verb} được: cầm ${ITEMS[tool].icon} ${ITEMS[tool].name}${where}`;
+}
+
 /** Error toast for a refused hit, at most every 1.5 s (players hold the mouse button). */
 function hitToast(game: Game, s: Session, p: Player, now: number, text: string): void {
   if (now - p.lastHitToastAt <= 1500) return;
@@ -511,17 +590,24 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   const held = heldItem(p);
   if (now - p.lastHitAt < hitCooldown(held, p.eff) * 1000 - HIT_TOLERANCE_MS) return;
   const world = game.world;
+  const inDungeon = !!p.dungeon;
 
   if (m.id.startsWith('n')) {
+    if (inDungeon) return; // no nodes in a dungeon (and open-world ids must not be gathered from down there)
     const node = world.nodes.get(m.id);
     if (!node) return;
     const cx = node.x + 0.5;
     const cy = node.y + 0.5;
     if (Math.hypot(cx - p.x, cy - p.y) > HIT_RANGE + 0.5) return;
-    if (!spendStamina(game, s, p, now)) return;
-    p.a = Math.atan2(cy - p.y, cx - p.x);
     const def = NODES[node.kind];
     let power = gatherPowerWith(held, node.kind, p.eff, heldLevel(p));
+    if (power <= 0) {
+      // Trees and rocks need their tool (NodeDef.tool): bare hands and weapons do nothing.
+      hitToast(game, s, p, now, needToolText(p, node.kind));
+      return;
+    }
+    if (!spendStamina(game, s, p, now)) return;
+    p.a = Math.atan2(cy - p.y, cx - p.x);
     if (game.fogged(p)) {
       // Night fog: FOG_GATHER_MULT of the power on average (rounded at random, so nodes keep whole hp).
       const f = power * FOG_GATHER_MULT;
@@ -561,7 +647,8 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   }
 
   if (m.id.startsWith('m')) {
-    const mon = game.monsters.get(m.id);
+    // A dungeon player can only hit monsters of their own floor; open-world players only open-world monsters.
+    const mon = inDungeon ? game.dungeons.monsterFor(p, m.id) : game.monsters.get(m.id);
     if (!mon) return;
     const dist = Math.hypot(mon.x - p.x, mon.y - p.y);
     const ranged = rangedOf(held);
@@ -575,12 +662,12 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       if (!spendStamina(game, s, p, now)) return;
       removeItem(p.inv, ranged.ammo, 1);
       p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-      game.sendNear(p.x, p.y, { t: 'fx', kind: 'shot', x: round2(p.x), y: round2(p.y), x2: round2(mon.x), y2: round2(mon.y) });
+      game.sendNear(p.x, p.y, { t: 'fx', kind: 'shot', x: round2(p.x), y: round2(p.y), x2: round2(mon.x), y2: round2(mon.y) }, zoneOf(p));
       damageMonster(game, mon, playerDamage(game, p, held), { player: p, session: s });
       return;
     }
     if (dist > HIT_RANGE + monsterRadius(mon.kind)) return;
-    if (fenceSeparates(world.byType('core'), p.x, p.y, mon.x, mon.y)) {
+    if (!inDungeon && fenceSeparates(world.byType('core'), p.x, p.y, mon.x, mon.y)) {
       hitToast(game, s, p, now, 'Không đánh xuyên hàng rào được: dùng cung 🏹 (ban ngày có thể ra ngoài rào để chém)');
       return;
     }
@@ -590,9 +677,12 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   }
 }
 
-/** Damage of one hit on a monster: weapon × talents, × FOG_DAMAGE_MULT in the night fog (outside every fence). */
+/**
+ * Damage of one hit on a monster: weapon × talents × worn gear công (gearAtkMult), × FOG_DAMAGE_MULT in the night
+ * fog (outside every fence; never in a dungeon).
+ */
 function playerDamage(game: Game, p: Player, held: ItemId | null): number {
-  const dmg = hitDamage(held, p.eff, heldLevel(p));
+  const dmg = hitDamage(held, p.eff, heldLevel(p)) * gearAtkMult(p.gear.atk);
   return game.fogged(p) ? dmg * FOG_DAMAGE_MULT : dmg;
 }
 
@@ -613,7 +703,7 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   // One of each tool / weapon: while you own one (bag or own house storage), upgrade it instead (shared/trade.ts).
   if (craftOnce(recipe.out)) {
     const def = ITEMS[recipe.out];
-    if (ownsItem(p.inv, null, recipe.out)) {
+    if (ownsItem(p.inv, null, recipe.out, p.equip)) {
       game.toast(s, `Bạn đã có ${def.icon} ${def.name}: không chế tạo thêm được, hãy nâng cấp nó (C → ⚒ Nâng cấp)`, 'error');
       return;
     }
@@ -621,6 +711,11 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
       game.toast(s, `${def.icon} ${def.name} của bạn đang ở kho nhà: lấy ra để nâng cấp, không chế tạo thêm được`, 'error');
       return;
     }
+  }
+  // No station in a dungeon (the fence / station checks are open-world positions).
+  if (recipe.station && p.dungeon) {
+    game.toast(s, `Không có ${STATION_NAMES[recipe.station]} trong hầm ngục`, 'error');
+    return;
   }
   // Inside the fence of your own (or a town member's) house every station counts as present.
   if (recipe.station && !nearStation(game.world, p, recipe.station) && !game.houses.insideHomeFence(p)) {
@@ -672,7 +767,7 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   p.stamina += Math.max(0, stamina);
   slot.qty -= 1;
   if (slot.qty <= 0) p.inv[m.slot] = null;
-  if (heal >= 1) game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(heal) });
+  if (heal >= 1) game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(heal) }, zoneOf(p));
   if (stamina >= 1) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `⚡ +${Math.round(stamina)} thể lực` });
 }
 
@@ -682,7 +777,7 @@ export function handleDrink(game: Game, s: Session, p: Player): void {
   const now = performance.now();
   if (now - p.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
   p.lastDrinkAt = now; // also paces the error toast
-  if (!nearWater(game.world, p.x, p.y, DRINK_RANGE)) {
+  if (!nearWater(game.mapOf(p), p.x, p.y, DRINK_RANGE)) {
     game.toast(s, 'Không có nước ở gần: đứng sát bờ sông, hồ để uống', 'error');
     return;
   }
@@ -751,10 +846,11 @@ export function handleChat(game: Game, s: Session, m: Msg): void {
   game.broadcastAll(channel === 'all' ? { t: 'chat', from: s.display, text } : { t: 'chat', from: s.display, text, channel });
 }
 
-/** Respawn always happens at the player's own house. */
+/** Respawn always happens at the player's own house (out of a dungeon too: then the client gets a new `welcome`). */
 export function handleRespawn(game: Game, s: Session, p: Player): void {
   if (!p.dead) return;
   const world = game.world;
+  const fromDungeon = game.dungeons.exitForRespawn(s, p);
   const spot = game.houses.respawnSpot(p);
   p.x = spot.x;
   p.y = spot.y;
@@ -764,6 +860,7 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   p.stamina = p.eff.maxStamina;
   p.lastDamageSim = world.simTime;
   p.lastPosAt = performance.now();
-  game.send(s, { t: 'correct', x: p.x, y: p.y });
-  log(`${p.name} respawned at home`);
+  if (fromDungeon) game.sendWelcome(s, p);
+  else game.send(s, { t: 'correct', x: p.x, y: p.y });
+  log(`${p.name} respawned at home${fromDungeon ? ' (died in a dungeon)' : ''}`);
 }

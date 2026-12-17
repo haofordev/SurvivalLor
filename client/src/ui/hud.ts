@@ -227,9 +227,9 @@ export class Hud {
         this.stamina.root,
         el('div', { class: 'xp-row' }, [this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
         this.story,
+        this.bossBar,
       ]),
       this.dangerText,
-      this.bossBar,
       this.topRight,
       menu,
       this.modeBar,
@@ -418,7 +418,7 @@ export class Hud {
     this.modeBar.classList.toggle('hidden', !t);
   }
 
-  /** Boss health bar top-center (null hides it). */
+  /** Boss health bar in the left column, under the quest card (null hides it). */
   setBoss(boss: { name: string; hp: number; maxHp: number } | null): void {
     const sig = boss ? `${boss.name}|${Math.ceil(boss.hp)}|${boss.maxHp}` : '';
     if (sig === this.bossSig) return;

@@ -870,6 +870,8 @@ function testGame(seed: number, gen: GeneratedMap): void {
     assert(tree, 'no tree on the map');
     pa.dead = false;
     pa.inv = emptyInventory(INV_SIZE);
+    pa.inv[0] = { item: 'stone_axe', qty: 1 }; // trees need an axe since 2026-12-17
+    pa.sel = 0;
     pa.x = tree.x + 0.5;
     pa.y = tree.y + 1.6;
     let hits = 0;

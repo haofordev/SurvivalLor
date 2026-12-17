@@ -1,0 +1,918 @@
+/**
+ * Dungeons (hầm ngục): gates opened by destroyed nests, 10 floors of monsters and bosses, rewards.
+ * The rule book is the doc comment of shared/dungeon.ts; floor maps come from dungeonmap.ts.
+ *
+ * A player on a dungeon floor has Player.dungeon set (players.ts) and moves on that floor's own map. Monsters of a
+ * floor live in the floor's own Map (never in game.monsters) and run the small AI below, so no open-world system
+ * (spawns, nests, towers, hunters, the boss) ever sees them. Game.worldPlayers() leaves dungeon players out;
+ * snapshots, fx (sendNear zone) and broadcasts are per map. Nothing here is saved: a save stores a player inside
+ * at their gate (playerToSave), and closing the world or restarting the server ends every dungeon.
+ */
+import { randomInt } from 'node:crypto';
+import {
+  DUNGEON_BOSS_SLAM,
+  DUNGEON_FINAL_BOSS,
+  DUNGEON_FLOORS,
+  DUNGEON_GATE_SEC,
+  DUNGEON_LOOT_MIN_SHARE,
+  INTERACT_RANGE,
+  ITEMS,
+  MONSTERS,
+  PLAYER_RADIUS,
+  addItem,
+  circleBlocked,
+  dungeonBossReward,
+  dungeonKillBonus,
+  dungeonScale,
+  moveCircle,
+  type DungeonView,
+  type GearTier,
+  type ItemId,
+  type Landmark,
+  type MonsterKind,
+} from '../../shared/index';
+import { closeChestFor } from './chests';
+import { damagePlayer, type Attacker } from './combat';
+import { DungeonFloorMap, generateFloor, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
+import type { Game, Session } from './game';
+import { log } from './log';
+import { monsterRadius, type Monster } from './monsters';
+import { ensureValidPosition, zoneOf, type Player } from './players';
+import { isInt, round2 } from './util';
+import { giveXp } from './xp';
+
+const GATE_NAME = 'Cổng hầm ngục';
+/** Players on a floor get a fresh DungeonView at least this often (gate countdown). */
+const VIEW_PUSH_SEC = 5;
+/** A distance field toward a tile is reused this long. */
+const FIELD_TTL = 0.5;
+/**
+ * Dungeon monsters notice players within min(def.aggroRange, AGGRO_MAX) tiles in a straight line (zombies and brutes
+ * have 20+ in the open world: on a 48-tile floor that would pull half the floor through the walls). A chase is
+ * measured on foot (BFS steps), so a monster walking a long way round a wall never gives up halfway: it keeps its
+ * target while the walk to it is at most max(walk when the chase began, aggro × CHASE_MULT) + CHASE_EXTRA steps.
+ */
+export const AGGRO_MAX = 10;
+const CHASE_MULT = 2;
+const CHASE_EXTRA = 4;
+/** Blocked while walking: turn this much to one side for STEER_SEC to slide around the corner. */
+const STEER_ANGLE = Math.PI / 3;
+const STEER_SEC = 0.4;
+/** Idle monsters wander within this distance of their spawn tile. */
+const WANDER_HOME = 4;
+/**
+ * The boss only goes for players at most this many steps (on foot) from its spawn tile, and walks back home when it
+ * is farther than that + 2 (out of its room into the corridors, never across the floor).
+ */
+export const BOSS_LEASH_STEPS = 20;
+/** The boss heals to full (and forgets who hurt it) when no living player is this close. */
+const BOSS_HEAL_RANGE = 20;
+/**
+ * Against walls a floor monster counts as at most this big (brutes are 0.5, the boss 0.6): a few room/corridor
+ * corners leave a gap of exactly one tile, where a bigger circle would stick for good. Reach and crowding keep the
+ * real radius.
+ */
+const WALL_RADIUS_MAX = 0.45;
+const wallRadius = (m: Monster): number => Math.min(monsterRadius(m.kind), WALL_RADIUS_MAX);
+const NEIGHBOURS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+interface Floor {
+  dungeonId: string;
+  n: number;
+  /** `${dungeonId}:${n}` (Monster.zone, zoneOf). */
+  zone: string;
+  layout: FloorLayout;
+  map: DungeonFloorMap;
+  monsters: Map<string, Monster>;
+  /** Monsters at the start (boss included). */
+  total: number;
+  bossId: string | null;
+  /** The boss is dead: stairs open (last floor: dungeon cleared). */
+  cleared: boolean;
+  /** Damage dealt to the boss, by player key (reward shares). */
+  damage: Map<string, number>;
+  slam: { x: number; y: number; at: number } | null;
+  nextSlam: number;
+  fighting: boolean;
+  /** BFS distance fields toward a tile index (8-way, no corner cutting), cached FIELD_TTL. */
+  fields: Map<number, { at: number; dist: Int32Array }>;
+}
+
+interface Dungeon {
+  id: string;
+  /** Gate tile in the open world. */
+  x: number;
+  y: number;
+  /** Tier of the beaten nest (×nestPower(rank)). */
+  rank: number;
+  /** Day the gate opened (dungeonScale). */
+  day: number;
+  nestId?: string;
+  seed: number;
+  /** simTime at which the gate closes. */
+  until: number;
+  /** The gate is open: new players may come in. */
+  open: boolean;
+  floors: Map<number, Floor>;
+  /** Deepest floor reached by anyone. */
+  reached: number;
+  /** Account keys of the players inside (any floor). */
+  inside: Set<string>;
+  /** simTime of the next periodic DungeonView push. */
+  pushAt: number;
+}
+
+export class DungeonSystem {
+  private readonly dungeons = new Map<string, Dungeon>();
+  /** Steps (on foot) from a monster to its target when the chase began (pickTarget). */
+  private readonly chaseFrom = new WeakMap<Monster, number>();
+  private readonly zones = new Map<string, Floor>();
+  private nextId = 1;
+
+  constructor(private readonly game: Game) {}
+
+  // ---------------------------------------------------------------- Gates
+
+  /** Opens a gate on tile (x, y) for DUNGEON_GATE_SEC; a nest's older open gate closes (players inside go on). */
+  openGate(x: number, y: number, rank: number, nestId?: string): Dungeon {
+    const game = this.game;
+    if (nestId) for (const old of [...this.dungeons.values()]) if (old.nestId === nestId && old.open) this.closeGate(old);
+    const now = game.world.simTime;
+    const d: Dungeon = {
+      id: `dg${this.nextId++}`,
+      x,
+      y,
+      rank: Math.max(0, Math.floor(rank)),
+      day: game.world.day,
+      nestId,
+      seed: randomInt(1, 2 ** 31 - 1),
+      until: now + DUNGEON_GATE_SEC,
+      open: true,
+      floors: new Map(),
+      reached: 0,
+      inside: new Set(),
+      pushAt: now + VIEW_PUSH_SEC,
+    };
+    this.dungeons.set(d.id, d);
+    game.broadcastWorld({ t: 'landmark', lm: this.landmark(d) });
+    game.systemChat(`⛓ ${GATE_NAME} đã mở tại (${x}, ${y}) trong ${Math.round(DUNGEON_GATE_SEC / 60)} phút: ${DUNGEON_FLOORS} tầng quái và boss`);
+    log(`Dungeon ${d.id} gate opened at ${x},${y} (rank ${d.rank}, day ${d.day}${nestId ? `, nest ${nestId}` : ''})`);
+    return d;
+  }
+
+  private closeGate(d: Dungeon): void {
+    if (!d.open) return;
+    d.open = false;
+    this.game.broadcastWorld({ t: 'landmarkGone', id: d.id });
+    for (const key of d.inside) {
+      const s = this.game.sessionOf(key);
+      if (s) this.game.toast(s, `${GATE_NAME} đã đóng: bạn vẫn đi tiếp được, nhưng ra ngoài rồi thì không vào lại được`);
+    }
+    log(`Dungeon ${d.id} gate closed (${d.inside.size} inside)`);
+    if (!d.inside.size) this.remove(d);
+    else this.pushViews(d);
+  }
+
+  private remove(d: Dungeon): void {
+    this.dungeons.delete(d.id);
+    for (const f of d.floors.values()) this.zones.delete(f.zone);
+    log(`Dungeon ${d.id} ended (reached floor ${d.reached})`);
+  }
+
+  landmark(d: Dungeon): Landmark {
+    return {
+      id: d.id,
+      kind: 'dungeon',
+      name: GATE_NAME,
+      x: d.x,
+      y: d.y,
+      active: d.open,
+      rank: d.rank,
+      sec: Math.max(0, Math.round(d.until - this.game.world.simTime)),
+      reached: d.reached,
+      inside: d.inside.size,
+    };
+  }
+
+  /** Open gates, for the open-world welcome. */
+  landmarks(): Landmark[] {
+    return [...this.dungeons.values()].filter((d) => d.open).map((d) => this.landmark(d));
+  }
+
+  // ---------------------------------------------------------------- Lookups (combat, snapshots, movement)
+
+  floorMapOf(p: Player): DungeonFloorMap | undefined {
+    const z = zoneOf(p);
+    return z ? this.zones.get(z)?.map : undefined;
+  }
+
+  monstersOf(zone: string): Map<string, Monster> | undefined {
+    return this.zones.get(zone)?.monsters;
+  }
+
+  /** A monster of the player's own floor. */
+  monsterFor(p: Player, id: string): Monster | undefined {
+    const z = zoneOf(p);
+    return z ? this.zones.get(z)?.monsters.get(id) : undefined;
+  }
+
+  /** What the floor `welcome` needs; null (after putting the player back at their gate) if the floor is gone. */
+  welcomeFloor(p: Player): { w: number; h: number; terrain: string; view: DungeonView } | null {
+    const info = p.dungeon;
+    const d = info ? this.dungeons.get(info.id) : undefined;
+    const f = info ? d?.floors.get(info.floor) : undefined;
+    if (!info || !d || !f) {
+      this.takeOut(p, true);
+      ensureValidPosition(this.game.world, p);
+      return null;
+    }
+    return { w: f.map.w, h: f.map.h, terrain: f.map.terrainString, view: this.view(d, f) };
+  }
+
+  private view(d: Dungeon, f: Floor): DungeonView {
+    const v: DungeonView = {
+      id: d.id,
+      floor: f.n,
+      exit: { x: f.layout.exit.x, y: f.layout.exit.y },
+      cleared: f.cleared,
+      left: f.monsters.size,
+      total: f.total,
+      rank: d.rank,
+      gateSec: d.open ? Math.max(0, Math.round(d.until - this.game.world.simTime)) : 0,
+      reached: d.reached,
+      inside: d.inside.size,
+    };
+    if (f.layout.stairs) v.stairs = { x: f.layout.stairs.x, y: f.layout.stairs.y };
+    return v;
+  }
+
+  /** S2C dungeon to every player inside `d` (each gets the view of their own floor). */
+  private pushViews(d: Dungeon): void {
+    const game = this.game;
+    for (const key of d.inside) {
+      const s = game.sessionOf(key);
+      const p = s?.player;
+      if (!s || !s.inWorld || !p || p.dungeon?.id !== d.id) continue;
+      const f = d.floors.get(p.dungeon.floor);
+      if (f) game.send(s, { t: 'dungeon', d: this.view(d, f) });
+    }
+  }
+
+  /** inside / reached changed: views to the players inside, the gate landmark to the open world. */
+  private changed(d: Dungeon): void {
+    this.pushViews(d);
+    if (d.open) this.game.broadcastWorld({ t: 'landmark', lm: this.landmark(d) });
+  }
+
+  // ---------------------------------------------------------------- Floors
+
+  private ensureFloor(d: Dungeon, n: number): Floor {
+    const have = d.floors.get(n);
+    if (have) return have;
+    const rng = mulberry32((d.seed + n * 7919) >>> 0);
+    const layout = generateFloor(rng, n);
+    const map = new DungeonFloorMap(layout.w, layout.h, layout.terrain);
+    const f: Floor = {
+      dungeonId: d.id,
+      n,
+      zone: `${d.id}:${n}`,
+      layout,
+      map,
+      monsters: new Map(),
+      total: 0,
+      bossId: null,
+      cleared: false,
+      damage: new Map(),
+      slam: null,
+      nextSlam: 0,
+      fighting: false,
+      fields: new Map(),
+    };
+    const scale = dungeonScale(n, d.day, d.rank);
+    layout.spots.forEach((spot, i) => this.spawn(f, kindFor(n, i, rng), spot.x + 0.5, spot.y + 0.5, scale.hp, scale.damage));
+    const last = n >= DUNGEON_FLOORS;
+    const boss = this.spawn(
+      f,
+      'dungeon_lord',
+      layout.boss.x + 0.5,
+      layout.boss.y + 0.5,
+      scale.hp * (last ? DUNGEON_FINAL_BOSS.hp : 1),
+      scale.damage * (last ? DUNGEON_FINAL_BOSS.damage : 1),
+    );
+    f.bossId = boss.id;
+    f.total = f.monsters.size;
+    d.floors.set(n, f);
+    this.zones.set(f.zone, f);
+    log(`Dungeon ${d.id}: floor ${n} generated (${layout.rooms.length} rooms, ${f.total} monsters, boss ${boss.maxHp} HP)`);
+    return f;
+  }
+
+  private spawn(f: Floor, kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number): Monster {
+    const m = this.game.mobs.create(kind, x, y, hpMult, dmgMult);
+    m.zone = f.zone;
+    m.noBurn = true;
+    m.homeX = x;
+    m.homeY = y;
+    f.monsters.set(m.id, m);
+    return m;
+  }
+
+  // ---------------------------------------------------------------- Moving players between maps
+
+  /** Puts the player on floor n of d (entering, or going down) and sends that floor's welcome. */
+  private place(s: Session, p: Player, d: Dungeon, n: number): void {
+    const game = this.game;
+    const f = this.ensureFloor(d, n);
+    game.trades.cancelForMove(p.key);
+    closeChestFor(game, s);
+    if (p.dungeon) {
+      p.dungeon.id = d.id;
+      p.dungeon.floor = n;
+    } else {
+      p.dungeon = { id: d.id, floor: n, backX: p.x, backY: p.y };
+    }
+    p.x = f.layout.exit.x + 0.5;
+    p.y = f.layout.exit.y + 0.5;
+    ensureValidPosition(f.map, p);
+    d.inside.add(p.key);
+    if (n > d.reached) d.reached = n;
+    game.sendWelcome(s, p);
+    const last = n >= DUNGEON_FLOORS;
+    const left = f.monsters.size;
+    const sub = f.cleared
+      ? last
+        ? 'Hầm ngục đã bị chinh phục'
+        : 'Tầng này đã sạch: cầu thang xuống đã mở'
+      : last
+        ? `Tầng cuối · ${left} quái · hạ Chúa hầm ngục để chinh phục hầm ngục`
+        : `${left} quái · hạ Chúa hầm ngục để mở cầu thang xuống tầng ${n + 1}`;
+    game.banner(s, 'info', `⛓ HẦM NGỤC · TẦNG ${n}/${DUNGEON_FLOORS}`, sub);
+    this.changed(d);
+  }
+
+  /** Takes the player off their dungeon (toBack: back to the gate tile). Ends the dungeon if its gate is closed and it is empty. */
+  private takeOut(p: Player, toBack: boolean): void {
+    const info = p.dungeon;
+    if (!info) return;
+    p.dungeon = undefined;
+    if (toBack) {
+      p.x = info.backX;
+      p.y = info.backY;
+    }
+    const d = this.dungeons.get(info.id);
+    if (!d) return;
+    d.inside.delete(p.key);
+    if (!d.open && !d.inside.size) this.remove(d);
+    else this.changed(d);
+  }
+
+  /** C2S dungeonEnter {id, floor?}. */
+  handleEnter(s: Session, p: Player, m: Record<string, unknown>): void {
+    const game = this.game;
+    if (p.dead) return;
+    if (p.dungeon) {
+      game.toast(s, 'Bạn đang ở trong hầm ngục', 'error');
+      return;
+    }
+    const d = typeof m.id === 'string' ? this.dungeons.get(m.id) : undefined;
+    if (!d || !d.open) {
+      game.toast(s, `${GATE_NAME} đã đóng`, 'error');
+      return;
+    }
+    if (Math.hypot(p.x - (d.x + 0.5), p.y - (d.y + 0.5)) > INTERACT_RANGE + 0.5) {
+      game.toast(s, `Hãy lại gần ${GATE_NAME.toLowerCase()} hơn`, 'error');
+      return;
+    }
+    const deepest = Math.max(1, d.reached);
+    let floor = deepest;
+    if (m.floor !== undefined) {
+      if (!isInt(m.floor) || m.floor < 1 || m.floor > deepest) {
+        game.toast(s, deepest > 1 ? `Chỉ vào được tầng 1 đến ${deepest}` : 'Chỉ vào được tầng 1', 'error');
+        return;
+      }
+      floor = m.floor;
+    }
+    log(`${p.name} entered dungeon ${d.id} at floor ${floor}`);
+    this.place(s, p, d, floor);
+  }
+
+  /** C2S dungeonDown: the stairs of a cleared floor. */
+  handleDown(s: Session, p: Player): void {
+    const game = this.game;
+    const info = p.dungeon;
+    if (!info || p.dead) return;
+    const d = this.dungeons.get(info.id);
+    const f = d?.floors.get(info.floor);
+    if (!d || !f) return;
+    const st = f.layout.stairs;
+    if (!st) {
+      game.toast(s, 'Đây là tầng cuối của hầm ngục', 'error');
+      return;
+    }
+    if (!f.cleared) {
+      game.toast(s, 'Cầu thang còn khóa: hạ Chúa hầm ngục của tầng này trước', 'error');
+      return;
+    }
+    if (Math.hypot(p.x - (st.x + 0.5), p.y - (st.y + 0.5)) > INTERACT_RANGE + 0.5) {
+      game.toast(s, 'Hãy lại gần cầu thang hơn', 'error');
+      return;
+    }
+    log(`${p.name} went down to floor ${f.n + 1} of dungeon ${d.id}`);
+    this.place(s, p, d, f.n + 1);
+  }
+
+  /** C2S dungeonLeave: back to the gate in the open world. */
+  handleLeave(s: Session, p: Player): void {
+    const game = this.game;
+    if (!p.dungeon || p.dead) return;
+    game.trades.cancelForMove(p.key);
+    closeChestFor(game, s);
+    const id = p.dungeon.id;
+    this.takeOut(p, true);
+    ensureValidPosition(game.world, p);
+    game.sendWelcome(s, p);
+    game.toast(s, 'Đã rời hầm ngục');
+    log(`${p.name} left dungeon ${id}`);
+  }
+
+  /** A dead player respawns: out of the dungeon (the caller puts them home and sends the open-world welcome). */
+  exitForRespawn(s: Session, p: Player): boolean {
+    if (!p.dungeon) return false;
+    this.game.trades.cancelForMove(p.key);
+    closeChestFor(this.game, s);
+    this.takeOut(p, false);
+    return true;
+  }
+
+  /** The player left the game (disconnect, replaced) while inside: they wait at the gate. */
+  onLeaveGame(p: Player): void {
+    if (!p.dungeon) return;
+    this.takeOut(p, true);
+    ensureValidPosition(this.game.world, p);
+  }
+
+  /** The world closes: everyone inside is put back at their gate and every dungeon and gate ends. */
+  closeAll(): void {
+    for (const d of this.dungeons.values()) {
+      for (const key of d.inside) {
+        const p = this.game.players.get(key);
+        if (!p?.dungeon) continue;
+        p.x = p.dungeon.backX;
+        p.y = p.dungeon.backY;
+        p.dungeon = undefined;
+      }
+    }
+    if (this.dungeons.size) log(`${this.dungeons.size} dungeon(s) ended (world closed)`);
+    this.dungeons.clear();
+    this.zones.clear();
+  }
+
+  // ---------------------------------------------------------------- Tick
+
+  update(dt: number): void {
+    if (!this.dungeons.size) return;
+    const game = this.game;
+    const now = game.world.simTime;
+    for (const d of [...this.dungeons.values()]) {
+      if (d.open && now >= d.until) this.closeGate(d);
+      else if (!d.open && !d.inside.size) this.remove(d);
+    }
+    // Living players per floor: only floors with someone alive on them run.
+    const byZone = new Map<string, Player[]>();
+    for (const p of game.allPlayers()) {
+      if (p.dead || !p.dungeon) continue;
+      const z = zoneOf(p)!;
+      const list = byZone.get(z);
+      if (list) list.push(p);
+      else byZone.set(z, [p]);
+    }
+    for (const [zone, players] of byZone) {
+      const f = this.zones.get(zone);
+      if (f) this.updateFloor(f, players, dt);
+    }
+    for (const d of this.dungeons.values()) {
+      if (now < d.pushAt) continue;
+      d.pushAt = now + VIEW_PUSH_SEC;
+      this.pushViews(d);
+    }
+  }
+
+  private updateFloor(f: Floor, players: Player[], dt: number): void {
+    for (const m of [...f.monsters.values()]) {
+      if (f.monsters.get(m.id) !== m) continue;
+      if (m.id === f.bossId) this.bossAi(f, m, players, dt);
+      else this.mobAi(f, m, players, dt);
+    }
+    this.separate(f);
+  }
+
+  // ---------------------------------------------------------------- AI
+
+  /** Steps on foot from (fx, fy) to the tile of (tx, ty) on floor f; -1 = no way. */
+  private steps(f: Floor, fx: number, fy: number, tx: number, ty: number): number {
+    return this.field(f, Math.floor(tx), Math.floor(ty))[Math.floor(fy) * f.map.w + Math.floor(fx)] ?? -1;
+  }
+
+  /**
+   * The current target while the walk to it is not much longer than when the chase began, else the nearest living
+   * player within aggro range (straight line). `allowed` filters both (the boss's leash).
+   */
+  private pickTarget(f: Floor, m: Monster, players: Player[], allowed?: (p: Player) => boolean): { p: Player; d: number } | null {
+    const aggro = Math.min(MONSTERS[m.kind].aggroRange, AGGRO_MAX);
+    if (m.targetKey) {
+      const p = players.find((q) => q.key === m.targetKey && !q.dead);
+      if (p && (!allowed || allowed(p))) {
+        const d = Math.hypot(p.x - m.x, p.y - m.y);
+        const s = this.steps(f, m.x, m.y, p.x, p.y);
+        const limit = Math.max(this.chaseFrom.get(m) ?? 0, aggro * CHASE_MULT) + CHASE_EXTRA;
+        if (s >= 0 ? s <= limit : d <= aggro * CHASE_MULT + CHASE_EXTRA) return { p, d };
+      }
+      m.targetKey = undefined;
+    }
+    let best: { p: Player; d: number } | null = null;
+    for (const p of players) {
+      if (p.dead || (allowed && !allowed(p))) continue;
+      const d = Math.hypot(p.x - m.x, p.y - m.y);
+      if (d <= aggro && (!best || d < best.d)) best = { p, d };
+    }
+    if (best) {
+      m.targetKey = best.p.key;
+      this.chaseFrom.set(m, Math.max(0, this.steps(f, m.x, m.y, best.p.x, best.p.y)));
+    }
+    return best;
+  }
+
+  private mobAi(f: Floor, m: Monster, players: Player[], dt: number): void {
+    const t = this.pickTarget(f, m, players);
+    if (t) {
+      this.engage(f, m, t.p, t.d, dt);
+      return;
+    }
+    this.wander(f, m, dt);
+  }
+
+  private bossAi(f: Floor, m: Monster, players: Player[], dt: number): void {
+    const game = this.game;
+    const now = game.world.simTime;
+    const def = MONSTERS[m.kind];
+
+    // A telegraphed slam lands after its delay; the boss stands still meanwhile.
+    if (f.slam) {
+      if (now < f.slam.at) return;
+      const { x, y } = f.slam;
+      f.slam = null;
+      f.nextSlam = now + DUNGEON_BOSS_SLAM.every;
+      const dmg = def.damage * m.dmgMult * DUNGEON_BOSS_SLAM.mult;
+      for (const p of players) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= DUNGEON_BOSS_SLAM.radius) damagePlayer(game, p, dmg, { fromMonster: true });
+    }
+
+    if (!players.some((p) => !p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= BOSS_HEAL_RANGE)) {
+      if (m.hp < m.maxHp) {
+        m.hp = m.maxHp;
+        f.damage.clear();
+      }
+      f.fighting = false;
+      m.targetKey = undefined;
+    }
+    const hx = m.homeX ?? m.x;
+    const hy = m.homeY ?? m.y;
+    const dHome = Math.hypot(m.x - hx, m.y - hy);
+    const home = this.field(f, Math.floor(hx), Math.floor(hy));
+    const w = f.map.w;
+    const fromHome = (x: number, y: number) => home[Math.floor(y) * w + Math.floor(x)] ?? -1;
+    const mine = fromHome(m.x, m.y);
+    if (mine < 0 ? dHome > BOSS_LEASH_STEPS : mine > BOSS_LEASH_STEPS + 2) {
+      m.targetKey = undefined;
+      f.fighting = false;
+      this.walkTo(f, m, hx, hy, def.speed * dt);
+      return;
+    }
+    const t = this.pickTarget(f, m, players, (p) => {
+      const s = fromHome(p.x, p.y);
+      return s >= 0 && s <= BOSS_LEASH_STEPS;
+    });
+    if (!t) {
+      f.fighting = false;
+      if (dHome > 1.5) this.walkTo(f, m, hx, hy, def.speed * 0.6 * dt);
+      return;
+    }
+    if (!f.fighting) {
+      f.fighting = true;
+      f.nextSlam = now + DUNGEON_BOSS_SLAM.every;
+    }
+    if (now >= f.nextSlam) {
+      f.slam = { x: m.x, y: m.y, at: now + DUNGEON_BOSS_SLAM.delay };
+      game.sendNear(
+        m.x,
+        m.y,
+        { t: 'fx', kind: 'telegraph', x: round2(m.x), y: round2(m.y), r: DUNGEON_BOSS_SLAM.radius, dur: DUNGEON_BOSS_SLAM.delay },
+        f.zone,
+      );
+      return;
+    }
+    this.engage(f, m, t.p, t.d, dt);
+  }
+
+  /** Melee in reach, otherwise chase (walls are walked around along the distance field). */
+  private engage(f: Floor, m: Monster, target: Player, dist: number, dt: number): void {
+    const def = MONSTERS[m.kind];
+    m.a = Math.atan2(target.y - m.y, target.x - m.x);
+    if (dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4) {
+      const now = this.game.world.simTime;
+      if (now >= m.nextAttack) {
+        m.nextAttack = now + def.attackCooldown;
+        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true });
+      }
+      return;
+    }
+    this.walkTo(f, m, target.x, target.y, def.speed * dt);
+  }
+
+  /** BFS steps toward tile (tx, ty) over floor tiles (8-way, no corner cutting); -1 = unreachable. */
+  private field(f: Floor, tx: number, ty: number): Int32Array {
+    const map = f.map;
+    const key = ty * map.w + tx;
+    const now = this.game.world.simTime;
+    const cached = f.fields.get(key);
+    if (cached && now - cached.at < FIELD_TTL) return cached.dist;
+    const w = map.w;
+    const dist = new Int32Array(w * map.h).fill(-1);
+    if (map.isFloor(tx, ty)) {
+      const q = [tx, ty];
+      dist[key] = 0;
+      for (let i = 0; i < q.length; i += 2) {
+        const x = q[i];
+        const y = q[i + 1];
+        const d = dist[y * w + x];
+        for (const [dx, dy] of NEIGHBOURS) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (!map.isFloor(nx, ny) || dist[ny * w + nx] >= 0) continue;
+          if (dx && dy && (!map.isFloor(x + dx, y) || !map.isFloor(x, y + dy))) continue;
+          dist[ny * w + nx] = d + 1;
+          q.push(nx, ny);
+        }
+      }
+    }
+    if (f.fields.size > 64) f.fields.clear();
+    f.fields.set(key, { at: now, dist });
+    return dist;
+  }
+
+  /** Whether a circle of radius r can slide straight from (x0, y0) to (x1, y1). */
+  private lineClear(map: DungeonFloorMap, x0: number, y0: number, x1: number, y1: number, r: number): boolean {
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(d / 0.25));
+    for (let i = 1; i <= steps; i++) {
+      const k = i / steps;
+      if (circleBlocked(map, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, r, true)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Walks toward (gx, gy): straight when the way is clear, otherwise along the distance field, aiming at the
+   * farthest of the next few tiles on the path that can be reached in a straight line (smooth corners).
+   */
+  private walkTo(f: Floor, m: Monster, gx: number, gy: number, step: number): void {
+    const map = f.map;
+    const r = wallRadius(m);
+    let ax = gx;
+    let ay = gy;
+    if (!this.lineClear(map, m.x, m.y, gx, gy, r)) {
+      const w = map.w;
+      const dist = this.field(f, Math.floor(gx), Math.floor(gy));
+      let cx = Math.floor(m.x);
+      let cy = Math.floor(m.y);
+      let aim: [number, number] | null = null;
+      for (let k = 0; k < 4; k++) {
+        const here = dist[cy * w + cx];
+        if (here <= 0) break;
+        let best: [number, number] | null = null;
+        let bestD = here;
+        for (const [dx, dy] of NEIGHBOURS) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (!map.inBounds(nx, ny)) continue;
+          // Same moves as the field: no cutting a wall corner diagonally (two walls meeting at a point).
+          if (dx && dy && (!map.isFloor(cx + dx, cy) || !map.isFloor(cx, cy + dy))) continue;
+          const nd = dist[ny * w + nx];
+          if (nd < 0 || nd >= bestD) continue;
+          best = [nx, ny];
+          bestD = nd;
+        }
+        if (!best) break;
+        [cx, cy] = best;
+        const pt = aimPoint(map, cx, cy, r);
+        if (!aim || this.lineClear(map, m.x, m.y, pt[0], pt[1], r)) aim = pt;
+        else break;
+      }
+      if (aim) [ax, ay] = aim;
+    }
+    const dx = ax - m.x;
+    const dy = ay - m.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1e-3) return;
+    const s = Math.min(step, d);
+    const ux = dx / d;
+    const uy = dy / d;
+    // Stuck on a corner (no progress): slide off at an angle for a moment.
+    const now = this.game.world.simTime;
+    const steering = now < m.steerUntil;
+    const turn = steering ? m.steerSide * STEER_ANGLE : 0;
+    const mx = ux * Math.cos(turn) - uy * Math.sin(turn);
+    const my = ux * Math.sin(turn) + uy * Math.cos(turn);
+    const res = moveCircle(map, m.x, m.y, mx * s, my * s, r, true);
+    const progress = (res.x - m.x) * ux + (res.y - m.y) * uy;
+    m.x = res.x;
+    m.y = res.y;
+    m.a = Math.atan2(dy, dx);
+    if (!steering && progress < s * 0.35) {
+      m.steerSide = Math.random() < 0.5 ? 1 : -1;
+      m.steerUntil = now + STEER_SEC;
+    }
+  }
+
+  private wander(f: Floor, m: Monster, dt: number): void {
+    const now = this.game.world.simTime;
+    const hx = m.homeX ?? m.x;
+    const hy = m.homeY ?? m.y;
+    if (Math.hypot(m.x - hx, m.y - hy) > WANDER_HOME + 1) {
+      this.walkTo(f, m, hx, hy, MONSTERS[m.kind].speed * 0.5 * dt);
+      return;
+    }
+    if (now >= m.wanderUntil) {
+      m.wanderDir = Math.random() * Math.PI * 2;
+      m.wandering = Math.random() < 0.5;
+      m.wanderUntil = now + 2 + Math.random() * 3;
+    }
+    if (!m.wandering) return;
+    const step = MONSTERS[m.kind].speed * 0.3 * dt;
+    const res = moveCircle(f.map, m.x, m.y, Math.cos(m.wanderDir) * step, Math.sin(m.wanderDir) * step, wallRadius(m), true);
+    if (Math.hypot(res.x - m.x, res.y - m.y) < step * 0.5 || Math.hypot(res.x - hx, res.y - hy) > WANDER_HOME) m.wanderUntil = now;
+    m.x = res.x;
+    m.y = res.y;
+    m.a = m.wanderDir;
+  }
+
+  /** Pushes overlapping monsters of a floor apart. */
+  private separate(f: Floor): void {
+    const list = [...f.monsters.values()];
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i];
+        const b = list[j];
+        const ra = monsterRadius(a.kind);
+        const rb = monsterRadius(b.kind);
+        const min = ra + rb;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2);
+        const push = (min - d) / 2;
+        const ang = d < 1e-4 ? Math.random() * Math.PI * 2 : Math.atan2(dy, dx);
+        const nx = Math.cos(ang) * push;
+        const ny = Math.sin(ang) * push;
+        const resA = moveCircle(f.map, a.x, a.y, -nx, -ny, wallRadius(a), true);
+        const resB = moveCircle(f.map, b.x, b.y, nx, ny, wallRadius(b), true);
+        a.x = resA.x;
+        a.y = resA.y;
+        b.x = resB.x;
+        b.y = resB.y;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- Rewards
+
+  /** A floor boss took damage from a player (reward shares). */
+  recordDamage(m: Monster, key: string, amount: number): void {
+    const f = m.zone ? this.zones.get(m.zone) : undefined;
+    if (f && f.bossId === m.id && amount > 0) f.damage.set(key, (f.damage.get(key) ?? 0) + amount);
+  }
+
+  /** A dungeon monster died (already removed from its floor's map by combat.ts). */
+  onMonsterDeath(m: Monster, attacker?: Attacker): void {
+    const f = m.zone ? this.zones.get(m.zone) : undefined;
+    const d = f ? this.dungeons.get(f.dungeonId) : undefined;
+    if (!f || !d) return;
+    const killer = attacker && 'player' in attacker ? attacker : null;
+    if (m.id === f.bossId) {
+      this.bossDefeated(d, f, m);
+      if (killer) this.game.story.onKill(killer.player);
+      this.pushViews(d);
+      return;
+    }
+    if (killer) {
+      const game = this.game;
+      const { player, session } = killer;
+      const def = MONSTERS[m.kind];
+      const bonus = dungeonKillBonus(f.n);
+      const got: { item: ItemId; qty: number }[] = [];
+      for (const drop of def.drops) if (drop.chance === undefined || Math.random() < drop.chance) got.push({ item: drop.item, qty: drop.qty });
+      if (bonus.coins > 0) got.push({ item: 'coin', qty: bonus.coins });
+      if (Math.random() < bonus.crystalChance) got.push({ item: 'crystal', qty: 1 });
+      const parts: string[] = [];
+      let overflow = false;
+      for (const g of got) {
+        const n = g.qty - addItem(player.inv, g.item, g.qty);
+        if (n > 0) parts.push(`+${n} ${ITEMS[g.item].icon}`);
+        if (n < g.qty) overflow = true;
+      }
+      const xp = Math.round(def.xp * bonus.xpMult);
+      if (xp > 0) parts.push(`· +${xp} XP`);
+      if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
+      if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
+      giveXp(game, player, xp);
+      game.story.onKill(player);
+    }
+    this.pushViews(d);
+  }
+
+  /** The floor boss died: rewards for every helper, the stairs open (last floor: the dungeon is conquered). */
+  private bossDefeated(d: Dungeon, f: Floor, m: Monster): void {
+    const game = this.game;
+    const reward = dungeonBossReward(f.n, d.rank);
+    const ranked = [...f.damage].sort((a, b) => b[1] - a[1]).filter(([, dealt]) => dealt >= DUNGEON_LOOT_MIN_SHARE * m.maxHp);
+    f.damage.clear();
+    f.bossId = null;
+    f.cleared = true;
+    f.slam = null;
+    const names: string[] = [];
+    for (const [key] of ranked) {
+      const p = game.players.get(key);
+      if (!p) continue;
+      names.push(p.display);
+      const lost =
+        addItem(p.inv, 'coin', reward.coins) + addItem(p.inv, 'crystal', reward.crystals) + (reward.shards ? addItem(p.inv, 'ancient_shard', reward.shards) : 0);
+      giveXp(game, p, reward.xp);
+      let gear: ItemId | null = null;
+      let gearLost = false;
+      if (Math.random() < reward.gearChance) {
+        gear = randomGear(reward.gearTier, Math.random);
+        gearLost = addItem(p.inv, gear, 1) > 0;
+      }
+      const s = game.sessionOf(key);
+      if (!s) continue;
+      const text = `+${reward.coins} 🪙 +${reward.crystals} 🔷${reward.shards ? ` +${reward.shards} 💎` : ''} +${reward.xp} XP`;
+      if (zoneOf(p) === f.zone) game.send(s, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text });
+      game.toast(s, `Phần thưởng Chúa hầm ngục tầng ${f.n}: ${text}`);
+      if (gear) {
+        const label = `${ITEMS[gear].icon} ${ITEMS[gear].name}`;
+        if (gearLost) game.toast(s, `Rơi trang bị ${label} nhưng túi đồ đã đầy: trang bị bị mất`, 'error');
+        else game.toast(s, `🎁 Rơi trang bị: ${label}`);
+      }
+      if (lost) game.toast(s, 'Túi đồ đã đầy, một phần phần thưởng bị mất', 'error');
+    }
+    const last = f.n >= DUNGEON_FLOORS;
+    if (last) {
+      const who = names.length ? names.join(', ') : undefined;
+      game.bannerAll('victory', '🏆 Chinh phục hầm ngục!', who);
+      game.systemChat(`🏆 ${who ?? 'Ai đó'} đã chinh phục hầm ngục ${DUNGEON_FLOORS} tầng!`);
+    } else {
+      for (const s of game.sessions.values()) {
+        if (!s.inWorld || !s.player || zoneOf(s.player) !== f.zone) continue;
+        game.banner(s, 'victory', '⬇ Cầu thang đã mở', `Đến cầu thang và bấm E để xuống tầng ${f.n + 1}`);
+      }
+    }
+    log(`Dungeon ${d.id}: floor ${f.n} boss defeated by ${names.join(', ') || 'nobody'}${last ? ' (dungeon conquered)' : ''}`);
+  }
+}
+
+/**
+ * Where a monster of radius r aims for path tile (tx, ty): its centre, moved off a wall on one side when r is too
+ * big to stand there with room to spare (brutes 0.5, the boss 0.6 in 2-tile corridors).
+ */
+function aimPoint(map: DungeonFloorMap, tx: number, ty: number, r: number): [number, number] {
+  let x = tx + 0.5;
+  let y = ty + 0.5;
+  const need = r + 0.05 - 0.5;
+  if (need > 0) {
+    const wl = !map.isFloor(tx - 1, ty);
+    const wr = !map.isFloor(tx + 1, ty);
+    const wu = !map.isFloor(tx, ty - 1);
+    const wd = !map.isFloor(tx, ty + 1);
+    if (wl && !wr) x += need;
+    else if (wr && !wl) x -= need;
+    if (wu && !wd) y += need;
+    else if (wd && !wu) y -= need;
+  }
+  return [x, y];
+}
+
+/** Monster kind for spot i of floor n: a skeleton and a bat on every floor, then zombies from floor 3, brutes from floor 6. */
+function kindFor(n: number, i: number, rng: Rng): MonsterKind {
+  if (i === 0) return 'skeleton';
+  if (i === 1) return 'bat';
+  const r = rng();
+  if (n >= 6 && r < 0.15) return 'brute';
+  if (n >= 3 && r < 0.45) return 'zombie';
+  return rng() < 0.5 ? 'bat' : 'skeleton';
+}
+
+/** A random gear piece (any part) of `tier`. */
+export function randomGear(tier: GearTier, rand: () => number): ItemId {
+  const list = (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].gear?.tier === tier);
+  return list[Math.floor(rand() * list.length)] ?? list[0];
+}

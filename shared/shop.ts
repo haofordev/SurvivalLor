@@ -64,10 +64,10 @@ export const ITEM_LEVEL_GATHER = 1;
 /** XP for an upgrade to level L: ITEM_UPGRADE_XP × L. */
 export const ITEM_UPGRADE_XP = 10;
 
-/** Tools and weapons (maxStack 1) can be upgraded. */
+/** Tools, weapons and gear pieces (maxStack 1) can be upgraded. Gear since 2026-12-17 (each level: GEAR_LEVEL_BONUS, gear.ts). */
 export function isUpgradeable(item: ItemId): boolean {
   const def = ITEMS[item];
-  return (def.kind === 'tool' || def.kind === 'weapon') && def.maxStack === 1;
+  return (def.kind === 'tool' || def.kind === 'weapon' || def.kind === 'gear') && def.maxStack === 1;
 }
 
 /** The upgrade level of a slot: 0..ITEM_MAX_LEVEL (missing or invalid lvl = 0). */
@@ -80,16 +80,20 @@ export function slotLevel(s: Slot | null | undefined): number {
 /**
  * Cost to upgrade an item to level `to` (1..ITEM_MAX_LEVEL): 10·L wood, 10·L stone, 10·L coins, and from
  * level 4 on also L − 3 ancient shards. Total from +0 to +5: 150 wood, 150 stone, 150 coins, 3 shards.
+ * Gear of tier 2 / 3 (gear.ts, pass `item`) also takes 2·(tier − 1)·L crystals (tier 2: 30 for +0 → +5, tier 3: 60).
  */
-export function itemUpgradeCost(to: number): Cost {
+export function itemUpgradeCost(to: number, item?: ItemId): Cost {
   const cost: Cost = { wood: 10 * to, stone: 10 * to, coin: 10 * to };
   if (to >= 4) cost.ancient_shard = to - 3;
+  const tier = item ? ITEMS[item].gear?.tier ?? 0 : 0;
+  if (tier >= 2) cost.crystal = 2 * (tier - 1) * to;
   return cost;
 }
 
-/** Base damage of `held` at upgrade level `lvl` (before talents). Bare hands have no level. */
+/** Base damage of `held` at upgrade level `lvl` (before talents and gear atk, gear.ts). Bare hands have no level. */
 export function leveledDamage(held: ItemId | null, lvl: number): number {
-  return weaponDamage(held) * (1 + ITEM_LEVEL_DAMAGE * (held ? lvl : 0));
+  // Only items with damage of their own get stronger (an upgraded gear piece held in the hand is still a fist).
+  return weaponDamage(held) * (1 + ITEM_LEVEL_DAMAGE * (held && ITEMS[held].damage ? lvl : 0));
 }
 
 /** Base gather power of `held` on `kind` at upgrade level `lvl` (before talents). */

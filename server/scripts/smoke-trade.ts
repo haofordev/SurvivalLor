@@ -137,11 +137,11 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Crafting rule
 
-  await step('craft lock: a second stone axe is refused while one is in the bag; the bag is unchanged', async () => {
+  await step('craft lock: the free starter axe is in the bag, a second stone axe is refused; the bag is unchanged', async () => {
     await topUp(t1, { wood: 12, stone: 8 });
-    const m0 = t1.mark();
-    const ok = await expectOk(t1, () => t1.send({ t: 'craft', recipe: 'stone_axe' }), /^Đã chế tạo/);
-    const me = await t1.waitMe((x) => countItem(x.inv, 'stone_axe') === 1, { since: m0 });
+    // Every character gets a stone axe and pickaxe for free (STARTER_TOOLS) on entering the world.
+    const me = await t1.waitMe((x) => countItem(x.inv, 'stone_axe') === 1 && countItem(x.inv, 'stone_pickaxe') === 1);
+    const ok = 'starter axe and pickaxe in the bag';
     const before = JSON.stringify(me.inv);
     const refused = await expectError(t1, () => t1.send({ t: 'craft', recipe: 'stone_axe' }), /Bạn đã có 🪓 Rìu đá: không chế tạo thêm được/);
     const after = await t1.waitMe(() => true);
@@ -309,8 +309,9 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
   });
 
   await step('both ready: coins + the +1 axe go one way, wood the other; the level is kept; trade closed with a toast', async () => {
-    const b1 = { coin: count(t1, 'coin'), wood: count(t1, 'wood') };
-    const b2 = { coin: count(t2, 'coin'), wood: count(t2, 'wood') };
+    // Both already hold a free starter axe (STARTER_TOOLS): count from what they have now.
+    const b1 = { coin: count(t1, 'coin'), wood: count(t1, 'wood'), axe: count(t1, 'stone_axe') };
+    const b2 = { coin: count(t2, 'coin'), wood: count(t2, 'wood'), axe: count(t2, 'stone_axe') };
     const m1 = t1.mark();
     const m2 = t2.mark();
     t1.send({ t: 'tradeReady', ready: true, rev });
@@ -320,8 +321,8 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
     assert((await tradeMsg(t2, m2, (t) => t === null)) === null, 'no trade: null for trader2');
     const ok1 = await t1.waitFor('toast', (t) => t.text.startsWith('🤝 Giao dịch thành công với trader2'), { since: m1 });
     const ok2 = await t2.waitFor('toast', (t) => t.text.startsWith(`🤝 Giao dịch thành công với ${NICK}`), { since: m2 });
-    const me1 = await t1.waitMe((x) => countItem(x.inv, 'stone_axe') === 0, { since: m1 });
-    const me2 = await t2.waitMe((x) => countItem(x.inv, 'stone_axe') === 1, { since: m2 });
+    const me1 = await t1.waitMe((x) => countItem(x.inv, 'stone_axe') === b1.axe - 1, { since: m1 });
+    const me2 = await t2.waitMe((x) => countItem(x.inv, 'stone_axe') === b2.axe + 1, { since: m2 });
     assert(countItem(me1.inv, 'coin') === b1.coin - 30 && countItem(me1.inv, 'wood') === b1.wood + 45, `trader1 coin ${b1.coin} -> ${countItem(me1.inv, 'coin')}, wood ${b1.wood} -> ${countItem(me1.inv, 'wood')}`);
     assert(countItem(me2.inv, 'coin') === b2.coin + 30 && countItem(me2.inv, 'wood') === b2.wood - 45, `trader2 coin ${b2.coin} -> ${countItem(me2.inv, 'coin')}, wood ${b2.wood} -> ${countItem(me2.inv, 'wood')}`);
     assert(countAtLevel(me2.inv, 'stone_axe', 1) === 1, `trader2 axe ${JSON.stringify(me2.inv.find((s) => s?.item === 'stone_axe'))}`);

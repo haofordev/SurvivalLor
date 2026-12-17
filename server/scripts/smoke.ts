@@ -5,15 +5,15 @@
  * House mode (smoke-v3.ts): houses + biome sites, innate talent, story goals, house upgrade / reinforce /
  * repair / storage, fences vs monsters, days 1–2, nests, towns, market, talents, boss, treasure,
  * persistence across a restart, Blood Moon, and replacing an old v2 world.json by a fresh v3 world.
- * Then the NPC shop and item upgrades (smoke-shop.ts), and the one-tool crafting rule, the player list and
- * direct trade between two players (smoke-trade.ts).
+ * Then the NPC shop and item upgrades (smoke-shop.ts), the one-tool crafting rule, the player list and
+ * direct trade between two players (smoke-trade.ts), and gear + dungeons (smoke-dungeon.ts).
  *
  * Run: npm run smoke -w server   (exit code 1 on any failure)
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CloseCode, NODES, countItem, insideFence, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
+import { CloseCode, HOTBAR_SIZE, ITEMS, NODES, countItem, insideFence, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
 import {
   ADMIN_PASSWORD,
   Client,
@@ -37,6 +37,7 @@ import {
   walkPath,
   type Msg,
 } from './smoke-lib';
+import { dungeonMode } from './smoke-dungeon';
 import { resetMode } from './smoke-reset';
 import { shopMode } from './smoke-shop';
 import { tradeMode } from './smoke-trade';
@@ -166,20 +167,41 @@ async function main(): Promise<void> {
       assert(Math.abs(c.x - welcome.x) < 0.01 && Math.abs(c.y - welcome.y) < 0.01, 'correct pos is not the last accepted pos');
     });
 
-    await step('walk to the nearest node in valid steps', async () => {
+    await step('walk to the nearest tree or rock in valid steps', async () => {
       const { cw, nodeGrid } = collisionFromWelcome(welcome);
-      const plan = planPathToNode(cw, nodeGrid, welcome.x, welcome.y);
+      const plan = planPathToNode(cw, nodeGrid, welcome.x, welcome.y, ['tree', 'rock']);
       assert(plan, 'no reachable node');
       target = plan.node;
       const sent = await walkPath(tester, plan.path);
       return `${plan.path.length - 1} tiles, ${sent} pos msgs, target ${target.kind} ${target.id}`;
     });
 
-    await step('hit the node until its drops show up in inventory', async () => {
+    await step('starter tools: free axe and pickaxe; bare hands cannot gather a tree or rock', async () => {
+      const inv = welcome.me.inv;
+      assert(countItem(inv, 'stone_axe') === 1 && countItem(inv, 'stone_pickaxe') === 1, 'no free stone axe + pickaxe in the welcome inventory');
+      const empty = inv.findIndex((s, i) => i < HOTBAR_SIZE && !s);
+      assert(empty >= 0, 'no empty hotbar slot');
+      const m0 = tester.mark();
+      tester.send({ t: 'select', slot: empty });
+      await tester.waitMe((me) => me.sel === empty, { since: m0 });
+      const m1 = tester.mark();
+      tester.send({ t: 'hit', id: target.id });
+      const t = await tester.waitFor('toast', (m) => m.level === 'error' && /Tay không không (chặt cây|đập đá) được/.test(m.text), { since: m1 });
+      await sleep(200);
+      assert(!tester.msgs.slice(m1).some((m) => m.t === 'node' && m.node.id === target.id), 'bare hands damaged the node');
+      const tool = inv.findIndex((s) => !!s && !!ITEMS[s.item].gather?.[target.kind]);
+      assert(tool >= 0 && tool < HOTBAR_SIZE, `no ${target.kind} tool on the hotbar`);
+      const m2 = tester.mark();
+      tester.send({ t: 'select', slot: tool });
+      await tester.waitMe((me) => me.sel === tool, { since: m2 });
+      return `"${t.text}"; holding ${inv[tool]!.item}`;
+    });
+
+    await step('hit the node with its tool until its drops show up in inventory', async () => {
       dropItem = NODES[target.kind].drops[0].item;
       const before = countItem(tester.me!.inv, dropItem);
       const mark = tester.mark();
-      const cooldown = weaponCooldown(null) * 1000 + 80;
+      const cooldown = weaponCooldown(tester.me!.inv[tester.me!.sel]?.item ?? null) * 1000 + 80;
       let hits = 0;
       for (; hits < 12 && countItem(tester.me!.inv, dropItem) < before + 3; hits++) {
         tester.send({ t: 'hit', id: target.id });
@@ -198,7 +220,7 @@ async function main(): Promise<void> {
 
     await step('craft without materials gives an error toast', async () => {
       const mark = tester.mark();
-      tester.send({ t: 'craft', recipe: 'stone_axe' });
+      tester.send({ t: 'craft', recipe: 'spear' });
       const toast = await tester.waitFor('toast', (m) => m.level === 'error', { since: mark });
       return toast.text;
     });
@@ -267,6 +289,8 @@ async function main(): Promise<void> {
     await shopMode({ clients });
     // Crafting rule, player list and direct trade (smoke-trade.ts), on the same running world.
     await tradeMode({ clients });
+    // Gear and dungeons (smoke-dungeon.ts): the admin wears a set, opens a gate, goes in, fights, comes out.
+    await dungeonMode({ clients });
     // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
     await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
   } catch (err) {

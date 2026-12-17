@@ -98,7 +98,8 @@ export class DayBeats {
       const p = s.player;
       if (!s.inWorld || !p) continue;
       const home = game.world.coreOf(p.key);
-      const outside = !p.dead && w.day <= EARLY_DAYS && !!home && inDangerZone(w.day, houseLike(home), p.x, p.y);
+      // A player on a dungeon floor is not in the open world: no danger zone, no hunters.
+      const outside = !p.dead && !p.dungeon && w.day <= EARLY_DAYS && !!home && inDangerZone(w.day, houseLike(home), p.x, p.y);
       if (!outside) {
         if (p.danger) p.safeSince = now;
         p.danger = false;

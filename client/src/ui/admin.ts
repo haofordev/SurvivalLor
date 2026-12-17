@@ -117,6 +117,14 @@ export class AdminPanel extends Panel {
         el('button', { class: 'btn btn-boss', text: '👹 Gọi boss', onclick: () => this.send({ cmd: 'spawnBoss' }) }),
         this.closeBtn,
       ]),
+      el('div', { class: 'section-title', text: 'Hầm ngục (thử nghiệm)' }),
+      el('div', { class: 'row admin-dungeon' }, [
+        el('button', { class: 'btn btn-small', text: '⛓ Mở cổng hầm ngục tại chỗ', onclick: () => this.send({ cmd: 'dungeonGate' }) }),
+      ]),
+      el('div', {
+        class: 'hint',
+        text: 'Mở một cổng hầm ngục (bậc 0) ngay chỗ bạn đứng ngoài thế giới, như vừa diệt một ổ quái. Không dùng được khi đang ở trong hầm ngục.',
+      }),
       el('div', { class: 'section-title', text: 'Đặt ngày (thử nghiệm)' }),
       el('div', { class: 'row admin-day' }, [
         el('span', { class: 'muted', text: 'Ngày' }),

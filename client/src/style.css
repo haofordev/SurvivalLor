@@ -1589,14 +1589,12 @@ select option {
 /* boss bar */
 
 .boss-bar {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(520px, 46vw);
+  /* In the left HUD column (.bars), under the quest card: the top centre of the square view is too narrow. */
+  margin-top: 4px;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 3px;
 }
 
@@ -1637,9 +1635,6 @@ select option {
   text-shadow: 0 1px 2px #000;
 }
 
-body.boss-active .toasts {
-  top: 64px;
-}
 
 /* town invite cards */
 
@@ -1700,6 +1695,8 @@ body.boss-active .toasts {
 
 .banner {
   position: absolute;
+  /* Inside the square view (side = the window's short side). */
+  max-width: min(92vw, 92vh);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1723,14 +1720,15 @@ body.boss-active .toasts {
 }
 
 .banner-text {
-  font-size: 42px;
+  font-size: clamp(24px, 4.4vmin, 42px);
+  text-wrap: balance;
   font-weight: 900;
   letter-spacing: 1px;
   text-shadow: 0 3px 0 rgba(0, 0, 0, 0.55), 0 0 24px currentColor;
 }
 
 .banner-sub {
-  font-size: 17px;
+  font-size: clamp(13px, 1.9vmin, 17px);
   font-weight: 600;
   color: #f1eadb;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
@@ -2681,9 +2679,6 @@ body.boss-active .toasts {
   animation: dangerpulse 0.8s ease-in-out infinite alternate;
 }
 
-body.boss-active .danger-warning {
-  top: 96px;
-}
 
 /* story tracker (under the stat bars) */
 

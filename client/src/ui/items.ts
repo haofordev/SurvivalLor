@@ -1,9 +1,23 @@
 /** Item / cost presentation helpers shared by HUD and panels. */
-import { ITEMS, ITEM_MAX_LEVEL, countItem, isUpgradeable, itemLabel, leveledDamage, leveledGatherPower, slotLevel } from '../../../shared/index';
+import {
+  GEAR_PART_INFO,
+  GEAR_SET_BONUS,
+  GEAR_TIERS,
+  ITEMS,
+  ITEM_MAX_LEVEL,
+  countItem,
+  gearPieceStats,
+  isUpgradeable,
+  itemLabel,
+  leveledDamage,
+  leveledGatherPower,
+  slotLevel,
+} from '../../../shared/index';
 import type { Cost, Inventory, ItemId, NodeKind, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
 import type { TipContent } from './tooltip';
 import './shop.css';
+import './gear.css';
 
 export const GATHER_LABEL: Record<string, string> = {
   tree: '🌲 Chặt cây',
@@ -29,12 +43,56 @@ export function itemTip(slot: Slot | null | undefined, extra?: string): TipConte
       lines.push(`${GATHER_LABEL[kind] ?? kind} ×${now}${now !== power ? ` (gốc ${power})` : ''}`);
     }
   }
+  if (d.gear) lines.push(...gearTipLines(slot));
   if (isUpgradeable(slot.item)) {
     lines.push(lvl >= ITEM_MAX_LEVEL ? `⚒ Nâng cấp: +${lvl} (tối đa)` : `⚒ Nâng cấp: +${lvl}/${ITEM_MAX_LEVEL} · bảng Chế tạo (C), trong rào nhà`);
   }
   if (d.food || d.heal || d.stamina) lines.push(slot.item === 'water' ? 'F / chuột phải: uống (đứng sát sông, hồ thì F uống nước miễn phí)' : 'F / chuột phải: dùng');
   if (extra) lines.push(extra);
   return { title: `${d.icon} ${itemLabel(slot.item, lvl)}`, lines };
+}
+
+/** "⚔ Công +10% · 🛡 Thủ +4" for gear stats (parts with 0 are left out). */
+export function gearStatText(st: { atk: number; def: number }): string {
+  const parts: string[] = [];
+  if (st.atk > 0) parts.push(`⚔ Công +${st.atk}%`);
+  if (st.def > 0) parts.push(`🛡 Thủ +${st.def}`);
+  return parts.join(' · ') || '—';
+}
+
+/** Tooltip lines of a gear piece (trang bị, shared/gear.ts): set and part, stats at its level, next level, set bonus. */
+export function gearTipLines(slot: Slot): string[] {
+  const g = ITEMS[slot.item].gear;
+  if (!g) return [];
+  const lvl = slotLevel(slot);
+  const lines = [`◆ ${GEAR_TIERS[g.tier].name} · ô ${GEAR_PART_INFO[g.part].name}`, gearStatText(gearPieceStats(slot))];
+  if (lvl < ITEM_MAX_LEVEL) lines.push(`Lên +${lvl + 1}: ${gearStatText(gearPieceStats({ ...slot, lvl: lvl + 1 }))}`);
+  const set = GEAR_SET_BONUS[g.tier];
+  lines.push(`✨ Đủ bộ 4 món ${GEAR_TIERS[g.tier].name}: +${set.atk} công, +${set.def} thủ`);
+  lines.push('Mặc / tháo: chuột phải trong Túi đồ (I) · cầm trên tay thì không có tác dụng');
+  return lines;
+}
+
+/**
+ * Colors a slot-like element by the gear tier of its item (`gear` class + --gear-color), or clears it
+ * (tier 0 = not a gear piece). Used for every slot drawn by renderSlot and for craft icons.
+ */
+export function setGearTier(root: HTMLElement | null, tier: number): void {
+  if (!root) return;
+  const def = tier > 0 ? GEAR_TIERS[tier as 1 | 2 | 3] : undefined;
+  root.classList.toggle('gear', !!def);
+  if (def) {
+    root.style.setProperty('--gear-color', def.color);
+    root.dataset.tier = String(tier);
+  } else {
+    root.style.removeProperty('--gear-color');
+    delete root.dataset.tier;
+  }
+}
+
+/** Gear tier of a slot's item (0 when it is not gear). */
+export function slotGearTier(slot: Slot | null | undefined): number {
+  return slot ? (ITEMS[slot.item].gear?.tier ?? 0) : 0;
 }
 
 /** Ingredient chips "🪵 3/6", green when enough, red otherwise. */
@@ -94,4 +152,5 @@ export function renderSlot(icon: HTMLElement, qty: HTMLElement, slot: Slot | nul
   qty.textContent = n ? String(n) : '';
   qty.classList.toggle('big', n >= 1000);
   setLevelBadge(icon.parentElement, slotLevel(slot));
+  setGearTier(icon.parentElement, slotGearTier(slot));
 }

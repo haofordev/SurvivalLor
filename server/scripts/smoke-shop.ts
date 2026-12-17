@@ -15,6 +15,7 @@ import {
   ITEM_UPGRADE_XP,
   SHOP_MAX_QTY,
   Terrain,
+  canGather,
   countItem,
   fenceRadius,
   gatherPowerWith,
@@ -203,7 +204,8 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     node = found;
     kind = node.kind;
     tool = kind === 'tree' ? 'stone_axe' : 'stone_pickaxe';
-    await give(tool, 1);
+    // Every character already has a free axe and pickaxe (STARTER_TOOLS); keep it to exactly one copy.
+    if (countItem(shopper.me!.inv, tool) === 0) await give(tool, 1);
     let slot = toolSlot();
     if (slot >= HOTBAR_SIZE) {
       const m0 = shopper.mark();
@@ -338,9 +340,32 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   const lowStamina = (max: number) => max - Math.min(40, Math.floor(max / 2));
 
   /** Hits nearby nodes (walking to the next one when needed) until stamina is at most `goal`. */
+  /** Holds an item that gathers `kind` (trees and rocks need their tool): selects it, or swaps it into the selected slot. */
+  async function holdFor(kind: NodeKind): Promise<void> {
+    const me = shopper.me!;
+    if (canGather(me.inv[me.sel]?.item ?? null, kind)) return;
+    const slot = me.inv.findIndex((s) => s !== null && canGather(s.item, kind));
+    assert(slot >= 0, `nothing in the bag gathers ${kind}`);
+    const mark = shopper.mark();
+    if (slot < HOTBAR_SIZE) {
+      shopper.send({ t: 'select', slot });
+      await shopper.waitMe((x) => x.sel === slot, { since: mark });
+    } else {
+      const to = me.sel;
+      shopper.send({ t: 'swap', from: slot, to });
+      await shopper.waitMe((x) => canGather(x.inv[to]?.item ?? null, kind), { since: mark });
+    }
+  }
+
+  /** Hits the nearest node of any kind, holding the matching tool, until stamina drops to `goal`. */
   async function spendStamina(goal: number): Promise<SelfState> {
     for (let i = 0; i < 80; i++) {
-      const me = await shopper.waitMe(() => true);
+      let me = await shopper.waitMe(() => true);
+      if (me.dead) {
+        // Killed while hitting (wolves; a low-level bot just stands there): respawn at home and go on.
+        await ensureAlive();
+        me = await shopper.waitMe(() => true);
+      }
       if (me.stamina <= goal) return me;
       const w = shopper.world!;
       let n = nodeInReach(w.nodes, w.w, Math.floor(shopper.pos.x), Math.floor(shopper.pos.y));
@@ -350,8 +375,10 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
         await walkPath(shopper, plan.path);
         n = plan.node;
       }
+      await holdFor(n.kind);
+      const held = shopper.me!.inv[shopper.me!.sel]?.item ?? null;
       shopper.send({ t: 'hit', id: n.id });
-      await sleep(hitCooldown(me.inv[me.sel]?.item ?? null, eff(me)) * 1000 + 60);
+      await sleep(hitCooldown(held, eff(me)) * 1000 + 60);
     }
     throw new Error(`stamina stayed above ${goal}`);
   }
@@ -375,6 +402,10 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   }
 
   await step('stamina: spent by hits, not back to full 3 s later (refills in about a minute)', async () => {
+    // Days 1–2 send hunters after anyone outside the small safe zone, and the nodes may lie outside it.
+    const m0 = admin.mark();
+    admin.send({ t: 'admin', cmd: 'setDay', day: 3 });
+    await admin.waitFor('toast', (t) => /Đã đặt ngày 3/.test(t.text), { since: m0 });
     await walkInside();
     const max = (await shopper.waitMe(() => true)).maxStamina;
     const me1 = await spendStamina(lowStamina(max));

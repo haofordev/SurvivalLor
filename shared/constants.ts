@@ -8,7 +8,17 @@ export const TICK_HZ = 20; // server simulation rate
 export const SNAPSHOT_HZ = 10; // server -> client snapshot rate
 export const POS_SEND_HZ = 15; // client -> server position rate
 
-export const PLAYER_SPEED = 4.5; // tiles per second
+/**
+ * Tiles per second. 4.5 before 2026-12-17: the user found it too fast ("đi đánh boss hit and run và boss không làm
+ * được gì"). Wolves (3.2) stay a little slower so a player can still run home from them.
+ */
+export const PLAYER_SPEED = 3.5;
+/**
+ * For ATTACK_SLOW_SEC after every hit, gather or shot the player walks at ATTACK_SLOW_MULT of PLAYER_SPEED (client
+ * movement prediction; the server's speed check keeps its tolerance). Hit-and-run is no longer free.
+ */
+export const ATTACK_SLOW_SEC = 0.45;
+export const ATTACK_SLOW_MULT = 0.5;
 export const PLAYER_RADIUS = 0.3;
 /** Default monster radius; MonsterDef.radius overrides it (bigger monsters). */
 export const MONSTER_RADIUS = 0.35;
@@ -86,8 +96,7 @@ export const MARKET_MAX_QTY = 9999;
 export const BOSS_RESPAWN_SEC = 1200;
 /** Boss returns to its lair (and heals) when farther than this from it. */
 export const BOSS_LEASH = 15;
-/** Ground slam: telegraphed for `delay` s, then hits players within `radius`. Repeats every `every` s while fighting. */
-export const BOSS_SLAM = { every: 6, radius: 2.5, delay: 1.2, damage: 30 } as const;
+// The boss's skills (slam, charge, rock throw, summons, rage) are in BOSS_SKILLS (bossSkills.ts).
 /** A player gets boss loot if they dealt at least this fraction of its max HP. */
 export const BOSS_LOOT_MIN_SHARE = 0.05;
 
@@ -105,10 +114,11 @@ export const HOME_LAIR_MIN = 24;
 /** Days 1..EARLY_DAYS: farther than safeRadius(level) from your own house is monster territory (vùng ổ quái). */
 export const EARLY_DAYS = 2;
 /**
- * safeRadius(level) = fence radius + SAFE_MARGIN (level 1: 3 + 6 = 9 tiles, about two close-camera screens).
- * Shrunk from 14 (level 1: 17) on 2026-12-17 at the user's request ("thu nhỏ phạm vi an toàn ban đầu lại").
+ * safeRadius(level) = fence radius × SAFE_SCALE: the safe zone grows with the house level (level 1: 3 × 1.3 = 3.9
+ * tiles, level 10: 8 × 1.3 = 10.4). User requests 2026-12-17: first "thu nhỏ phạm vi an toàn" (fence + 14 → + 6),
+ * then "phạm vi hàng rào + 20 hoặc 30 [%], dựa vào cấp nhà".
  */
-export const SAFE_MARGIN = 6;
+export const SAFE_SCALE = 1.3;
 
 /**
  * Days 1..EARLY_DAYS, outside the safe zone: at most HUNTERS_PER_TRIP_BASE + day hunters are sent after a

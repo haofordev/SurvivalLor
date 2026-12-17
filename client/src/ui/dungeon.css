@@ -1,0 +1,141 @@
+/* Dungeon (hầm ngục): HUD box on a dungeon floor, gate floor chooser. */
+
+.dungeon-hud {
+  width: 230px;
+  padding: 8px 10px 9px;
+  border-radius: 10px;
+  background: linear-gradient(rgba(34, 16, 52, 0.88), rgba(16, 8, 26, 0.88));
+  border: 1px solid rgba(176, 110, 255, 0.6);
+  box-shadow: 0 0 16px rgba(150, 80, 255, 0.3);
+  color: #efe6ff;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.dungeon-hud.cleared {
+  border-color: rgba(255, 210, 90, 0.75);
+  box-shadow: 0 0 16px rgba(255, 200, 80, 0.3);
+}
+
+.dungeon-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #d9b8ff;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+
+.dungeon-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #e4dcf2;
+  text-shadow: 0 1px 2px #000;
+}
+
+.dungeon-boss {
+  color: #ffb8a8;
+  font-weight: 700;
+}
+
+.dungeon-boss.ok {
+  color: #ffe08a;
+}
+
+.dungeon-power {
+  color: #ff9f8a;
+}
+
+.dungeon-gate {
+  font-variant-numeric: tabular-nums;
+  color: #c9d6ff;
+}
+
+.dungeon-gate.closed {
+  color: #a89cb8;
+}
+
+.dungeon-inside {
+  color: #bfb3d4;
+  font-size: 11.5px;
+}
+
+.dungeon-hud .dungeon-leave {
+  margin-top: 5px;
+  background: rgba(60, 26, 90, 0.9);
+  border-color: rgba(176, 110, 255, 0.7);
+  color: #f2e8ff;
+}
+
+.dungeon-hud .dungeon-leave:hover {
+  background: rgba(84, 38, 124, 0.95);
+}
+
+.dungeon-hud .dungeon-leave.confirm {
+  color: #ffd0c8;
+  border-color: var(--red-hi);
+  background: rgba(90, 20, 30, 0.92);
+  animation: pulse 0.8s ease-in-out infinite alternate;
+}
+
+/* Small square views (see the @container view rules in style.css). */
+@container view (max-width: 760px) {
+  .game .dungeon-hud {
+    width: 196px;
+    padding: 6px 8px 7px;
+  }
+  .game .dungeon-title {
+    font-size: 13px;
+  }
+  .game .dungeon-line {
+    font-size: 11.5px;
+  }
+  .game .dungeon-inside {
+    display: none;
+  }
+}
+
+/* gate floor chooser */
+
+.panel-gate {
+  width: 420px;
+  max-width: 96vw;
+}
+
+.gate-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(40, 18, 60, 0.55);
+  border: 1px solid rgba(176, 110, 255, 0.45);
+}
+
+.gate-line {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gate-power {
+  color: #ff9f8a;
+}
+
+.gate-floors {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 6px;
+}
+
+.gate-floors .gate-floor {
+  justify-content: center;
+}
+
+/* player list (P): someone inside a dungeon */
+
+.pl-dist.dungeon {
+  color: #d9b8ff;
+}

@@ -35,8 +35,25 @@
  * lists those in your house storage), a player list (C2S / S2C `players`, key P) and direct trade between two
  * players (tradeInvite / tradeAccept / tradeDecline / tradeOffer / tradeReady / tradeCancel; S2C tradeInvite, trade).
  * Also 2026-12-17: AdminCommand resetWorld (a new world from day 1 without restarting the server; accounts kept).
+ * Also 2026-12-17 (gear.ts, dungeon.ts): gear in four equipment slots (equip / unequip / gearUpgrade, SelfState.equip,
+ * PlayerState.armor), and dungeons: a destroyed nest opens a gate (Landmark kind 'dungeon', S2C landmarkGone when it
+ * closes) to a 10-floor dungeon (dungeonEnter / dungeonDown / dungeonLeave). Each map switch is a new `welcome`; a
+ * dungeon floor's welcome carries `dungeon` (DungeonView), updated by S2C `dungeon` while on that floor.
  */
-import type { BiomeId, BuildingType, ChatChannel, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentRanks, TreasureTier } from './types';
+import type {
+  BiomeId,
+  BuildingType,
+  ChatChannel,
+  Equipment,
+  GearPart,
+  ItemId,
+  MonsterKind,
+  NodeKind,
+  Slot,
+  TalentId,
+  TalentRanks,
+  TreasureTier,
+} from './types';
 
 export const PROTOCOL_VERSION = 3;
 
@@ -124,6 +141,8 @@ export interface PlayerState {
   town: string | null; // town NAME, for display under the player name
   /** Nickname (biệt danh) shown above the character instead of `name`; missing = none. `name` stays the identity. */
   nick?: string;
+  /** Worn armor piece (SelfState.equip.armor), so clients can draw it; missing = none. */
+  armor?: ItemId;
 }
 
 /** Private state of the receiving player. */
@@ -159,6 +178,8 @@ export interface SelfState {
    * With the bag they decide which recipes are locked: you craft a tool only while you own none (trade.ts).
    */
   stored?: ItemId[];
+  /** Worn gear (trang bị, gear.ts): one slot per part; missing (or a missing part) = nothing worn there. */
+  equip?: Equipment;
 }
 
 export interface TimeState {
@@ -171,12 +192,14 @@ export interface TimeState {
 export interface Landmark {
   id: string;
   /**
+   * dungeon = dungeon gate (Cổng hầm ngục, dungeon.ts): opened on the tile of a destroyed nest for DUNGEON_GATE_SEC;
+   * E within INTERACT_RANGE enters (C2S dungeonEnter). active = open; S2C landmarkGone when it closes.
    * nest = monster nest (ổ quái): marked ground of radius NEST_RADIUS whose guards attack anyone near, day and night.
    * Its garrison is fixed for the day (nestGarrison); when all guards are dead its boss Chúa ổ (nest_lord) comes
    * out, and killing the boss destroys the nest until the next dawn, when it comes back one tier stronger
    * (nestPower). The server re-sends the landmark whenever `active`, `left`, `total`, `lord` or `rank` changes.
    */
-  kind: 'boss_lair' | 'nest';
+  kind: 'boss_lair' | 'nest' | 'dungeon';
   name: string;
   x: number; // tile
   y: number;
@@ -191,8 +214,43 @@ export interface Landmark {
   /**
    * Nest: its tier, i.e. times destroyed so far; its monsters have ×nestPower(rank) HP and damage (1 = +50%).
    * (Not named `tier`: that word is kept for treasure chests, which must never appear in a welcome.)
+   * Dungeon gate: the tier of the nest that was beaten when it opened (its monsters have ×nestPower(rank)).
    */
   rank?: number;
+  /** Dungeon gate: seconds of open-world time left before it closes, when this landmark was sent (count down locally). */
+  sec?: number;
+  /** Dungeon gate: deepest floor reached so far in its dungeon (0 = nobody went in yet). */
+  reached?: number;
+  /** Dungeon gate: players inside its dungeon right now (all floors). */
+  inside?: number;
+}
+
+/**
+ * The dungeon floor the receiving player is on (dungeon.ts): in the `welcome` of that floor and in S2C `dungeon`,
+ * which the server sends whenever left / cleared / reached / inside change and at least every 5 s.
+ */
+export interface DungeonView {
+  /** Id of the dungeon = the Landmark id of its gate ("dg<n>"). */
+  id: string;
+  /** 1..DUNGEON_FLOORS. */
+  floor: number;
+  /** Tile of the exit portal, where players arrive: E within INTERACT_RANGE (or the HUD button) leaves (dungeonLeave). */
+  exit: { x: number; y: number };
+  /** Tile of the stairs down, next to the boss; missing on the last floor. */
+  stairs?: { x: number; y: number };
+  /** The floor boss is dead: the stairs are open (on the last floor: the dungeon is cleared). */
+  cleared: boolean;
+  /** Monsters of this floor still alive (boss included), and how many there were. */
+  left: number;
+  total: number;
+  /** Tier of the beaten nest (×nestPower(rank)), as Landmark.rank. */
+  rank: number;
+  /** Seconds of open-world time before the gate closes, when sent (0 = closed: nobody new gets in; you can go on). */
+  gateSec: number;
+  /** Deepest floor reached in this dungeon by anyone. */
+  reached: number;
+  /** Players inside this dungeon right now (all floors). */
+  inside: number;
 }
 
 export interface MarketListing {
@@ -226,6 +284,8 @@ export interface PlayerListEntry {
   /** In a trade right now (cannot be invited until it ends). */
   trading: boolean;
   dead: boolean;
+  /** In a dungeon right now: the floor (then `dist` is missing). */
+  dungeon?: number;
 }
 
 /** The open trade window, as seen by the receiving player (trade.ts). */
@@ -295,7 +355,9 @@ export type AdminCommand =
    * market and trades are gone. Every socket is closed with code 1001, so clients reconnect into the new world
    * (opened again if it was open). Refused unless confirm === RESET_WORLD_CONFIRM.
    */
-  | { cmd: 'resetWorld'; newMap: boolean; confirm: string };
+  | { cmd: 'resetWorld'; newMap: boolean; confirm: string }
+  /** Testing aid: open a dungeon gate (rank 0) on the admin's tile in the open world, as if a nest had been destroyed there. */
+  | { cmd: 'dungeonGate' };
 
 export type C2S =
   /** Own position, sent ~POS_SEND_HZ while moving. Server validates speed + collision, replies `correct` if rejected. */
@@ -316,6 +378,16 @@ export type C2S =
    * Success: slot.lvl + 1, +ITEM_UPGRADE_XP × new level XP, success toast. Otherwise an error toast.
    */
   | { t: 'itemUpgrade'; slot: number }
+  // --- gear (trang bị, gear.ts; usable anywhere, dungeons included)
+  /**
+   * Wear the gear piece in inventory slot `slot` in its part's equipment slot; the piece worn there before (if any)
+   * goes to that inventory slot. Error toast for a non-gear item.
+   */
+  | { t: 'equip'; slot: number }
+  /** Take off the piece worn in `part` into the first free inventory slot. Error toast when the bag is full. */
+  | { t: 'unequip'; part: GearPart }
+  /** Upgrade the piece worn in `part` one level: same rules, cost and XP as itemUpgrade (workbench, itemUpgradeCost(lvl + 1, item)). */
+  | { t: 'gearUpgrade'; part: GearPart }
   /** Disabled since v3 (the house replaces building): the server answers with an error toast. */
   | { t: 'build'; type: BuildingType; x: number; y: number }
   /** Disabled since v3 for players (error toast). Admin may still remove any non-house building. */
@@ -421,6 +493,16 @@ export type C2S =
   | { t: 'tradeReady'; ready: boolean; rev: number }
   /** Cancel the open trade (both sides get `trade: null` and a toast), or withdraw your pending invitation. */
   | { t: 'tradeCancel' }
+  // --- dungeons (dungeon.ts)
+  /**
+   * Enter the dungeon behind gate `id` (Landmark kind 'dungeon', active, within INTERACT_RANGE of its tile, alive).
+   * floor: 1..reached (missing = the deepest floor reached; 1 when nobody went in yet). Reply: a `welcome` with `dungeon`.
+   */
+  | { t: 'dungeonEnter'; id: string; floor?: number }
+  /** Go down the stairs of the current floor: within INTERACT_RANGE of DungeonView.stairs, floor cleared. Reply: `welcome` of the next floor. */
+  | { t: 'dungeonDown' }
+  /** Leave the dungeon (from anywhere inside, alive): back to the gate's tile in the open world. Reply: a plain `welcome`. */
+  | { t: 'dungeonLeave' }
   | ({ t: 'admin' } & AdminCommand)
   | { t: 'ping'; n: number };
 
@@ -459,6 +541,11 @@ export type S2C =
       me: SelfState;
       landmarks: Landmark[];
       town: TownInfo | null;
+      /**
+       * Present = this welcome is a dungeon floor (terrain = the floor map, no nodes, buildings or landmarks).
+       * Missing = the open world. The client builds a fresh game view on every welcome.
+       */
+      dungeon?: DungeonView;
     }
   /**
    * ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE.
@@ -519,4 +606,8 @@ export type S2C =
    */
   | { t: 'trade'; trade: TradeState | null }
   // --- world
-  | { t: 'landmark'; lm: Landmark };
+  | { t: 'landmark'; lm: Landmark }
+  /** A landmark is gone (a dungeon gate closed). */
+  | { t: 'landmarkGone'; id: string }
+  /** The dungeon floor the player is on changed (see DungeonView). Only sent while on a dungeon floor. */
+  | { t: 'dungeon'; d: DungeonView };

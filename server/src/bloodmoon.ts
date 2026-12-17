@@ -129,7 +129,7 @@ export class BloodMoon {
       const held = core.hp > 0;
       const recipients = new Set<string>([core.ownerKey]);
       const town = game.towns.townOf(core.ownerKey);
-      for (const k of town?.members ?? []) if (game.sessionOf(k)?.inWorld) recipients.add(k);
+      for (const k of town?.members ?? []) if (game.present(k)) recipients.add(k);
       for (const k of recipients) {
         const cur = best.get(k);
         if (!cur || Number(held) * 100 + level > Number(cur.held) * 100 + cur.level) best.set(k, { level, held });

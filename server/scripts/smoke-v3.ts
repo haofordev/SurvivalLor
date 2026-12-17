@@ -219,7 +219,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Story + house actions
 
-  await step('story: wood goal progress and reward, then the axe goal', async () => {
+  await step('story: wood goal progress and reward, then the stone goal', async () => {
     const xp0 = mayor.me!.xp;
     await give(mayor, 'mayor', 'wood', 5);
     await mayor.waitMe((me) => me.goal === 0 && me.goalProgress === 5);
@@ -228,12 +228,12 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const t1 = await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[0].title}`), { since: m1 });
     const me1 = await mayor.waitMe((me) => me.goal === 1, { since: m1 });
     assert(me1.xp === xp0 + STORY[0].reward.xp, `xp ${xp0} -> ${me1.xp}`);
-    await give(mayor, 'mayor', 'stone', 4);
+    // Goal 2 (since 2026-12-17, when the axe became a free starter tool): have 10 stone.
     const m2 = mayor.mark();
-    mayor.send({ t: 'craft', recipe: 'stone_axe' });
+    await give(mayor, 'mayor', 'stone', 10);
     const t2 = await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[1].title}`), { since: m2 });
     const me2 = await mayor.waitMe((me) => me.goal === 2, { since: m2 });
-    assert(me2.xp === me1.xp + XP_REWARDS.craft + STORY[1].reward.xp, `xp ${me1.xp} -> ${me2.xp}`);
+    assert(me2.xp === me1.xp + STORY[1].reward.xp, `xp ${me1.xp} -> ${me2.xp}`);
     return `"${t1.text}" / "${t2.text}"`;
   });
 
@@ -474,6 +474,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     // The outsider may still be killed on the way (wolves): respawn and walk again, up to 3 times.
     let target: Target | null = null;
     let seenCount = -1;
+    const deaths: string[] = [];
     for (let attempt = 0; attempt < 3 && seenCount < 0; attempt++) {
       await ensureAlive(c);
       // The nearest chest the outsider can walk to.
@@ -498,9 +499,12 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       } catch (err) {
         await c.waitFor('snap', undefined, { since: c.mark() });
         if (!c.me!.dead) throw err;
+        // What was around at death, for the failure message.
+        const around = (lastOf(c, 'snap')?.monsters ?? []).filter((m) => Math.hypot(m.x - c.pos.x, m.y - c.pos.y) <= 6);
+        deaths.push(around.map((m) => m.kind).join('+') || 'nothing near');
       }
     }
-    assert(target && seenCount >= 0, 'the outsider died on the way to a treasure 3 times');
+    assert(target && seenCount >= 0, `the outsider died on the way to a treasure 3 times (around: ${deaths.join('; ')})`);
     const inv0 = c.me!.inv.map((s) => (s ? { ...s } : null));
     let opened = false;
     for (let attempt = 0; attempt < 3 && !opened; attempt++) {
@@ -611,11 +615,12 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
 
   await step('night 1: one raider; no melee through the fence; a bow shoots over it; the raider leaves after 10 hits', async () => {
     await ensureAlive(mayor);
-    await adminCmd({ cmd: 'setDay', day: 1 }, /Đã đặt ngày 1/);
     let h = houseFor(mayor);
     const center = { x: h.x + 0.5, y: h.y + 0.5 };
     const fr = fenceRadius(h.level ?? 1);
+    // Inside the fence first: on day 1 hunters chase anyone outside the small safe zone.
     if (!insideFence(houseOf(h), mayor.pos.x, mayor.pos.y)) await walkNear(mayor, center.x, center.y + 2, 1.5);
+    await adminCmd({ cmd: 'setDay', day: 1 }, /Đã đặt ngày 1/);
     if (h.hp < h.maxHp) {
       await give(mayor, 'mayor', 'wood', h.maxHp);
       const m0 = mayor.mark();
@@ -648,8 +653,17 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
         .map((da) => ({ x: center.x + Math.cos(ang + da) * (fr - 0.45), y: center.y + Math.sin(ang + da) * (fr - 0.45) }))
         .find((p) => !tileBlocked(cw, Math.floor(p.x), Math.floor(p.y), false) && !circleBlocked(cw, p.x, p.y, PLAYER_RADIUS, false));
       assert(spot, 'no free spot inside the fence next to the raider');
-      const route = planPath(cw, mayor.pos.x, mayor.pos.y, (tx, ty) => tx === Math.floor(spot.x) && ty === Math.floor(spot.y));
-      assert(route, 'no path to the spot next to the raider');
+      // Only through tiles well inside the fence: a tile centre on the rim may lie just outside it, in the night
+      // fog (×3 damage), right next to the raider.
+      const inside: CollisionWorld = {
+        w: cw.w,
+        h: cw.h,
+        terrainAt: (x, y) => (Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y) > fr - 0.3 ? Terrain.Water : cw.terrainAt(x, y)),
+        nodeAt: (x, y) => cw.nodeAt(x, y),
+        buildingAt: (x, y) => cw.buildingAt(x, y),
+      };
+      const route = planPath(inside, mayor.pos.x, mayor.pos.y, (tx, ty) => Math.hypot(tx + 0.5 - spot.x, ty + 0.5 - spot.y) <= 1.2);
+      assert(route, 'no path inside the fence to the spot next to the raider');
       await walkPath(mayor, [...route, spot]);
       assert(insideFence(houseOf(h), mayor.pos.x, mayor.pos.y), 'mayor is not inside the fence');
       await mayor.waitFor('snap', undefined, { since: mayor.mark() });

@@ -204,7 +204,8 @@ export class TreasureSystem {
         continue;
       }
       const c = this.chests.get(o.id);
-      if (!c) this.cancel(o, 'rương đã biến mất');
+      if (p.dungeon) this.cancel(o, null); // went down into a dungeon
+      else if (!c) this.cancel(o, 'rương đã biến mất');
       else if (p.dead) this.cancel(o, 'bạn đã gục ngã');
       else if (this.distTo(p, c) > CANCEL_RANGE) this.cancel(o, 'bạn đã đi quá xa rương');
       else if (now >= o.end) this.complete(o, s, p, c);

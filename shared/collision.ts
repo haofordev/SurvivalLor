@@ -16,7 +16,8 @@ export interface CollisionWorld {
 
 export function tileBlocked(world: CollisionWorld, tx: number, ty: number, forMonster: boolean): boolean {
   if (tx < 0 || ty < 0 || tx >= world.w || ty >= world.h) return true;
-  if (world.terrainAt(tx, ty) === Terrain.Water) return true;
+  const ter = world.terrainAt(tx, ty);
+  if (ter === Terrain.Water || ter === Terrain.DungeonWall) return true;
   const node = world.nodeAt(tx, ty);
   if (node && NODES[node].blocks) return true;
   const b = world.buildingAt(tx, ty);

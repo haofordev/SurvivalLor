@@ -1,6 +1,6 @@
 /**
  * NPC shop (shopBuy / shopSell: resources for coins, usable anywhere, buys back at half price) and
- * tool / weapon upgrades (itemUpgrade: Slot.lvl +1 at the workbench). Rules and numbers: shared/shop.ts.
+ * tool / weapon / gear upgrades (itemUpgrade: Slot.lvl +1 at the workbench; worn gear: gear.ts). Rules and numbers: shared/shop.ts.
  */
 import {
   INV_SIZE,
@@ -13,6 +13,7 @@ import {
   canAfford,
   countItem,
   gatherPowerWith,
+  gearPieceStats,
   hitDamage,
   isUpgradeable,
   itemLabel,
@@ -24,6 +25,7 @@ import {
   slotLevel,
   type ItemId,
   type NodeKind,
+  type Slot,
 } from '../../shared/index';
 import type { Game, Session } from './game';
 import { costLabel } from './houses';
@@ -97,34 +99,53 @@ export function handleItemUpgrade(game: Game, s: Session, p: Player, m: Msg): vo
   if (p.dead || !isInt(m.slot) || m.slot < 0 || m.slot >= INV_SIZE) return;
   const slot = p.inv[m.slot];
   if (!slot) return;
+  upgradeItem(game, s, p, slot);
+}
+
+/**
+ * Upgrades a tool / weapon / gear piece one level in place (an inventory slot, or a worn piece: gear.ts), paying
+ * itemUpgradeCost(next, item) at the workbench. Toasts the result. Returns true on success (the caller refreshes
+ * cached gear stats for a worn piece).
+ */
+export function upgradeItem(game: Game, s: Session, p: Player, slot: Slot): boolean {
+  if (p.dead) return false;
   if (!isUpgradeable(slot.item)) {
-    game.toast(s, 'Chỉ nâng cấp được công cụ và vũ khí', 'error');
-    return;
+    game.toast(s, 'Chỉ nâng cấp được công cụ, vũ khí và trang bị', 'error');
+    return false;
   }
   const from = slotLevel(slot);
   if (from >= ITEM_MAX_LEVEL) {
     game.toast(s, `Đã nâng cấp tối đa (+${ITEM_MAX_LEVEL})`, 'error');
-    return;
+    return false;
   }
   // Needs the workbench, like crafting: near one, or inside your own / a town member's house fence.
-  if (!nearStation(game.world, p, 'workbench') && !game.houses.insideHomeFence(p)) {
+  if (p.dungeon || (!nearStation(game.world, p, 'workbench') && !game.houses.insideHomeFence(p))) {
     game.toast(s, 'Cần đứng trong hàng rào nhà (hoặc gần bàn chế tạo) để nâng cấp', 'error');
-    return;
+    return false;
   }
   const to = from + 1;
-  const cost = itemUpgradeCost(to);
+  const cost = itemUpgradeCost(to, slot.item);
   if (!canAfford(p.inv, cost)) {
     game.toast(s, `Thiếu nguyên liệu: cần ${costLabel(cost)}`, 'error');
-    return;
+    return false;
   }
-  // The cost never includes the item itself (tools / weapons), so `slot` stays in place.
+  // The cost never includes the item itself (tools / weapons / gear), so `slot` stays in place.
   removeCost(p.inv, cost);
   slot.lvl = to;
-  const stats = [`sát thương ${hitDamage(slot.item, p.eff, from)} → ${hitDamage(slot.item, p.eff, to)}`];
-  for (const kind of Object.keys(ITEMS[slot.item].gather ?? {}) as NodeKind[]) {
-    stats.push(`thu thập ${NODES[kind].name.toLowerCase()} ${gatherPowerWith(slot.item, kind, p.eff, from)} → ${gatherPowerWith(slot.item, kind, p.eff, to)}`);
+  const stats: string[] = [];
+  if (ITEMS[slot.item].gear) {
+    const a = gearPieceStats({ ...slot, lvl: from });
+    const b = gearPieceStats(slot);
+    if (a.atk || b.atk) stats.push(`công +${a.atk}% → +${b.atk}%`);
+    if (a.def || b.def) stats.push(`thủ ${a.def} → ${b.def}`);
+  } else {
+    stats.push(`sát thương ${hitDamage(slot.item, p.eff, from)} → ${hitDamage(slot.item, p.eff, to)}`);
+    for (const kind of Object.keys(ITEMS[slot.item].gather ?? {}) as NodeKind[]) {
+      stats.push(`thu thập ${NODES[kind].name.toLowerCase()} ${gatherPowerWith(slot.item, kind, p.eff, from)} → ${gatherPowerWith(slot.item, kind, p.eff, to)}`);
+    }
   }
   game.toast(s, `Đã nâng cấp ${itemLabel(slot.item, to)} (${stats.join(', ')})`);
   log(`${p.name} upgraded ${slot.item} to +${to}`);
   giveXpWithFx(game, p, ITEM_UPGRADE_XP * to);
+  return true;
 }

@@ -11,6 +11,7 @@ import {
   INNATE_BONUS,
   RESET_WORLD_CONFIRM,
   SNAPSHOT_HZ,
+  STARTER_TOOLS,
   TALENTS,
   TICK_HZ,
   VIEW_RANGE,
@@ -33,6 +34,8 @@ import { BossSystem, clearLair } from './boss';
 import { effectiveCoreLevel, handleBuild, handleDemolish } from './buildings';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
 import { PATHS, type GameConfig } from './config';
+import { DungeonSystem } from './dungeons';
+import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
 import { HouseSystem } from './houses';
 import { log, logError } from './log';
 import type { GeneratedMap } from './mapgen';
@@ -57,10 +60,13 @@ import {
   selfState,
   updateVitals,
   worldSpawnPoint,
+  zoneOf,
   type Player,
+  type PlayerMap,
 } from './players';
 import { handleItemUpgrade, handleShopBuy, handleShopSell } from './shop';
 import { SiteManager } from './sites';
+import { giveStarterTools, itemList } from './starter';
 import { StorySystem } from './story';
 import { writeBackup, writeFileAtomic } from './store';
 import { updateTurrets } from './towers';
@@ -102,6 +108,21 @@ const SNAPSHOT_EVERY_TICKS = Math.max(1, Math.round(TICK_HZ / SNAPSHOT_HZ));
 const GIVE_MAX_QTY = 9999;
 const BANNER_GAP_MS = 3000;
 const MAX_DAY = 999;
+/** C2S messages refused (error toast) while the player is on a dungeon floor: they are about open-world places. */
+const DUNGEON_BLOCKED = new Set([
+  'build',
+  'demolish',
+  'chestOpen',
+  'chestPut',
+  'chestTake',
+  'coreUpgrade',
+  'coreRepair',
+  'coreReinforce',
+  'treasureOpen',
+  'drink',
+  'itemUpgrade',
+  'gearUpgrade',
+]);
 
 export interface GameOptions {
   world: World;
@@ -139,6 +160,7 @@ export class Game {
   readonly beats: DayBeats;
   readonly treasures: TreasureSystem;
   readonly trades: TradeSystem;
+  readonly dungeons: DungeonSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private readonly resetHook?: (by: string, newMap: boolean) => Promise<void>;
@@ -169,6 +191,7 @@ export class Game {
     this.beats = new DayBeats(this);
     this.treasures = new TreasureSystem(this);
     this.trades = new TradeSystem(this);
+    this.dungeons = new DungeonSystem(this);
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -207,16 +230,38 @@ export class Game {
     return false;
   }
 
-  /** Night fog (màn sương): it is night and the player is outside every house fence. See FOG_* constants. */
+  /** Night fog (màn sương): it is night and the player is outside every house fence. See FOG_* constants. Never in a dungeon. */
   fogged(p: Player): boolean {
+    if (p.dungeon) return false;
     return inFog(isNight(this.world.t, this.dayFraction), this.world.byType('core'), p.x, p.y);
   }
 
-  /** Players currently in the open world (connected). */
+  /**
+   * Players currently in the open world (connected, in the world, not on a dungeon floor). Every open-world system
+   * (monster spawns and AI, nests, boss, hunters, entity checks) uses this list, so dungeon players never meet them.
+   */
   worldPlayers(): Player[] {
+    const list: Player[] = [];
+    for (const s of this.sessions.values()) if (s.inWorld && s.player && !s.player.dungeon) list.push(s.player);
+    return list;
+  }
+
+  /** Every connected in-world player, dungeon floors included (vitals). */
+  allPlayers(): Player[] {
     const list: Player[] = [];
     for (const s of this.sessions.values()) if (s.inWorld && s.player) list.push(s.player);
     return list;
+  }
+
+  /** The account is in the open world right now (not offline, not in a dungeon): it guards its house (houses.defended). */
+  present(key: string): boolean {
+    const s = this.sessions.get(key);
+    return !!s && s.inWorld && !!s.player && !s.player.dungeon;
+  }
+
+  /** The map a player moves on: their dungeon floor, or the open world. */
+  mapOf(p: Player): PlayerMap {
+    return (p.dungeon && this.dungeons.floorMapOf(p)) || this.world;
   }
 
   /** Connected session of an account key (lower-case username), if online. */
@@ -246,18 +291,22 @@ export class Game {
     for (const s of this.sessions.values()) if (s.ws.readyState === 1) s.ws.send(data);
   }
 
-  /** To everyone currently in the world. */
+  /**
+   * Open-world state (nodes, buildings, landmarks) to everyone in the open world. Players on a dungeon floor are
+   * skipped: they get a fresh `welcome` with the whole open world when they come back.
+   */
   broadcastWorld(msg: S2C): void {
     const data = JSON.stringify(msg);
-    for (const s of this.sessions.values()) if (s.inWorld && s.ws.readyState === 1) s.ws.send(data);
+    for (const s of this.sessions.values()) if (s.inWorld && !s.player?.dungeon && s.ws.readyState === 1) s.ws.send(data);
   }
 
-  /** To in-world players within VIEW_RANGE of (x, y). */
-  sendNear(x: number, y: number, msg: S2C): void {
+  /** To in-world players within VIEW_RANGE of (x, y) in `zone` (undefined = the open world; see zoneOf). */
+  sendNear(x: number, y: number, msg: S2C, zone?: string): void {
     let data: string | null = null;
     for (const s of this.sessions.values()) {
       const p = s.player;
       if (!s.inWorld || !p || s.ws.readyState !== 1) continue;
+      if (zoneOf(p) !== zone) continue;
       if (Math.hypot(p.x - x, p.y - y) > VIEW_RANGE) continue;
       data ??= JSON.stringify(msg);
       s.ws.send(data);
@@ -389,6 +438,7 @@ export class Game {
   disconnect(s: Session): void {
     if (this.sessions.get(s.key) !== s) return; // already replaced or kicked
     this.sessions.delete(s.key);
+    if (s.player) this.dungeons.onLeaveGame(s.player);
     s.inWorld = false;
     s.openChest = null;
     this.trades.onLeave(s.key);
@@ -425,6 +475,8 @@ export class Game {
 
   private enterWorld(s: Session): void {
     const p = this.getOrCreatePlayer(s);
+    // Reconnecting (or replacing an old tab) while on a dungeon floor: back out at the gate first.
+    if (p.dungeon) this.dungeons.onLeaveGame(p);
     let newHouse = false;
     try {
       newHouse = this.houses.ensureHouse(p);
@@ -432,37 +484,60 @@ export class Game {
       logError(`Could not give ${p.name} a house:`, err);
     }
     ensureValidPosition(this.world, p);
-    p.lastPosAt = performance.now();
     p.danger = false;
     p.hunterAcc = 0;
     p.huntersSent = 0;
+    // Free axe and pickaxe, once per character (trees and rocks need tools): before the welcome, so it shows them.
+    const kit = giveStarterTools(p, this.storedTools(p.key));
     s.player = p;
     s.inWorld = true;
     s.openChest = null;
-    this.send(s, {
-      t: 'welcome',
-      you: p.id,
-      w: this.world.w,
-      h: this.world.h,
-      terrain: this.world.terrainString,
-      dayFraction: this.dayFraction,
-      cycleSeconds: this.cycleSeconds,
-      time: this.timeState(),
-      x: p.x,
-      y: p.y,
-      nodes: [...this.world.nodes.values()].map(nodeState),
-      buildings: [...this.world.buildings.values()].map((b) => this.bState(b)),
-      me: this.selfStateFor(p),
-      landmarks: [this.boss.landmark(), ...this.nests.landmarks()],
-      town: this.towns.infoFor(p.key),
-    });
+    this.sendWelcome(s, p);
     if (newHouse) {
       this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Thu gỗ, đá và nâng cấp nhà. Ngày 1–2 đừng đi xa: ngoài kia là ổ quái.');
       if (p.innate) this.banner(s, 'level', '🎲 Thiên phú bẩm sinh', `${innateLabel(p.innate)}: ${TALENTS[p.innate].desc} ×${INNATE_BONUS}`);
       const biome = this.world.coreOf(p.key)?.biome;
       if (biome) this.toast(s, `Vùng nhà bạn: ${BIOMES[biome].icon} ${BIOMES[biome].name} (${BIOMES[biome].desc})`);
     }
+    if (kit.given.length) {
+      this.toast(s, `🎁 Được phát miễn phí ${itemList(kit.given)}: tay không không chặt cây, đập đá được`);
+      log(`${p.name} got the starter tools: ${kit.given.join(', ')}`);
+    }
+    if (kit.full) this.toast(s, `Túi đồ đầy: dọn một ô rồi vào lại để nhận ${itemList(STARTER_TOOLS)} miễn phí`, 'error');
     this.story.check(p);
+  }
+
+  /**
+   * Sends the `welcome` of the map the player is on now: their dungeon floor (with `dungeon`, no nodes, buildings
+   * or landmarks), or the open world. Used on entering the world and on every map switch (dungeons.ts, respawn).
+   */
+  sendWelcome(s: Session, p: Player): void {
+    p.lastPosAt = performance.now();
+    const base = {
+      t: 'welcome' as const,
+      you: p.id,
+      dayFraction: this.dayFraction,
+      cycleSeconds: this.cycleSeconds,
+      time: this.timeState(),
+      x: p.x,
+      y: p.y,
+      me: this.selfStateFor(p),
+      town: this.towns.infoFor(p.key),
+    };
+    const floor = p.dungeon ? this.dungeons.welcomeFloor(p) : null;
+    if (floor) {
+      this.send(s, { ...base, w: floor.w, h: floor.h, terrain: floor.terrain, nodes: [], buildings: [], landmarks: [], dungeon: floor.view });
+      return;
+    }
+    this.send(s, {
+      ...base,
+      w: this.world.w,
+      h: this.world.h,
+      terrain: this.world.terrainString,
+      nodes: [...this.world.nodes.values()].map(nodeState),
+      buildings: [...this.world.buildings.values()].map((b) => this.bState(b)),
+      landmarks: [this.boss.landmark(), ...this.nests.landmarks(), ...this.dungeons.landmarks()],
+    });
   }
 
   // ---------------------------------------------------------------- Open / close
@@ -482,6 +557,8 @@ export class Game {
   async closeWorld(by: string): Promise<boolean> {
     if (!this.open) return true;
     this.trades.closeAll();
+    // Everyone comes back out of the dungeons (at their gate) and every dungeon and gate ends: they are never saved.
+    this.dungeons.closeAll();
     this.open = false;
     for (const s of this.sessions.values()) {
       s.inWorld = false;
@@ -522,6 +599,10 @@ export class Game {
     }
     const p = s.player;
     if (!this.open || !s.inWorld || !p) return;
+    if (p.dungeon && typeof m.t === 'string' && DUNGEON_BLOCKED.has(m.t)) {
+      this.toast(s, 'Không làm được trong hầm ngục', 'error');
+      return;
+    }
     switch (m.t) {
       case 'pos':
         return handlePos(this, s, p, m);
@@ -531,6 +612,20 @@ export class Game {
         return handleCraft(this, s, p, m);
       case 'itemUpgrade':
         return handleItemUpgrade(this, s, p, m);
+      // Gear (trang bị)
+      case 'equip':
+        return handleEquip(this, s, p, m);
+      case 'unequip':
+        return handleUnequip(this, s, p, m);
+      case 'gearUpgrade':
+        return handleGearUpgrade(this, s, p, m);
+      // Dungeons (hầm ngục)
+      case 'dungeonEnter':
+        return this.dungeons.handleEnter(s, p, m);
+      case 'dungeonDown':
+        return this.dungeons.handleDown(s, p);
+      case 'dungeonLeave':
+        return this.dungeons.handleLeave(s, p);
       case 'build':
         return handleBuild(this, s);
       case 'demolish':
@@ -715,6 +810,21 @@ export class Game {
         if (this.open) this.sendSnapshots();
         return;
       }
+      case 'dungeonGate': {
+        const p = s.player;
+        if (!this.open || !s.inWorld || !p) {
+          this.toast(s, 'Thế giới chưa mở', 'error');
+          return;
+        }
+        if (p.dungeon) {
+          this.toast(s, 'Hãy ra khỏi hầm ngục trước', 'error');
+          return;
+        }
+        const d = this.dungeons.openGate(Math.floor(p.x), Math.floor(p.y), 0);
+        log(`Dungeon gate ${d.id} opened by admin ${s.name} at ${d.x},${d.y}`);
+        this.toast(s, `Đã mở cổng hầm ngục tại (${d.x}, ${d.y}): đứng gần và bấm E để vào`);
+        return;
+      }
       case 'spawnBoss': {
         if (!this.open) {
           this.toast(s, 'Thế giới chưa mở', 'error');
@@ -863,6 +973,7 @@ export class Game {
     this.blood.update();
     this.boss.update();
     this.mobs.update(dt);
+    this.dungeons.update(dt);
     updateTurrets(this);
     this.treasures.update(dt);
     this.trades.update();
@@ -884,21 +995,38 @@ export class Game {
     }
   }
 
+  /**
+   * Snapshots per map: open-world players see open-world players, monsters and hidden chests; a player on a dungeon
+   * floor sees the players and monsters of that floor only.
+   */
   private sendSnapshots(): void {
-    const entries: { s: Session; p: Player; st: ReturnType<typeof publicState> }[] = [];
+    const entries: { s: Session; p: Player; zone: string | undefined; st: ReturnType<typeof publicState> }[] = [];
     for (const s of this.sessions.values()) {
       const p = s.player;
-      if (s.inWorld && p && s.ws.readyState === 1) entries.push({ s, p, st: publicState(p, this.towns.townOf(p.key)?.name ?? null) });
+      if (s.inWorld && p && s.ws.readyState === 1) entries.push({ s, p, zone: zoneOf(p), st: publicState(p, this.towns.townOf(p.key)?.name ?? null) });
     }
     if (!entries.length) return;
     const now = this.world.simTime;
-    const mons = [...this.monsters.values()].map((m) => ({ m, st: monsterState(m, now) }));
+    const byZone = new Map<string | undefined, { m: Monster; st: ReturnType<typeof monsterState> }[]>();
+    const monstersIn = (zone: string | undefined) => {
+      let list = byZone.get(zone);
+      if (!list) {
+        const src = zone === undefined ? this.monsters : this.dungeons.monstersOf(zone);
+        list = src ? [...src.values()].map((m) => ({ m, st: monsterState(m, now) })) : [];
+        byZone.set(zone, list);
+      }
+      return list;
+    };
     const time = this.timeState();
     for (const e of entries) {
       this.story.check(e.p);
-      const players = entries.filter((o) => o === e || Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) <= VIEW_RANGE).map((o) => o.st);
-      const monsters = mons.filter((o) => Math.hypot(o.m.x - e.p.x, o.m.y - e.p.y) <= VIEW_RANGE).map((o) => o.st);
-      const treasures = this.treasures.visibleTo(e.p);
+      const players = entries
+        .filter((o) => o === e || (o.zone === e.zone && Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) <= VIEW_RANGE))
+        .map((o) => o.st);
+      const monsters = monstersIn(e.zone)
+        .filter((o) => Math.hypot(o.m.x - e.p.x, o.m.y - e.p.y) <= VIEW_RANGE)
+        .map((o) => o.st);
+      const treasures = e.zone === undefined ? this.treasures.visibleTo(e.p) : [];
       this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}) });
     }
   }

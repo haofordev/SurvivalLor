@@ -19,6 +19,7 @@ import {
   PLAYER_RADIUS,
   RAID_MARK_SEC,
   Terrain,
+  bossReach,
   circleBlocked,
   fenceRadius,
   fenceSeparates,
@@ -31,6 +32,7 @@ import {
   type MonsterKind,
   type MonsterState,
 } from '../../shared/index';
+import { bossRage } from './bossSkills';
 import { damageBuilding, damageMonster, damagePlayer } from './combat';
 import type { Game } from './game';
 import { houseLike } from './houses';
@@ -78,6 +80,16 @@ export interface Monster {
   hitCoreAt?: number;
   /** Gave up on a house: walks away from (leaveX, leaveY) without attacking, despawns at leaveUntil or LEAVE_DIST beyond the fence. */
   leaving?: { x: number; y: number; r: number; until: number };
+  /**
+   * Dungeon monsters (dungeons.ts) only: the floor they live on (`${dungeonId}:${floor}`). They are kept in that
+   * floor's own map, never in game.monsters, and run the dungeon AI. Missing = an open-world monster.
+   */
+  zone?: string;
+  /** Dungeon AI: account key of the player it is chasing. */
+  targetKey?: string;
+  /** Dungeon AI: spawn tile centre (the boss keeps close to it). */
+  homeX?: number;
+  homeY?: number;
 }
 
 export interface SpawnOptions {
@@ -214,14 +226,13 @@ export class MonsterSystem {
 
   // ---------------------------------------------------------------- Spawning
 
-  /** Adds a monster; non-boss monsters are scaled by monsterScale(day, night) now. */
-  add(kind: MonsterKind, x: number, y: number, opts: SpawnOptions = {}): Monster {
-    const def = MONSTERS[kind];
-    const world = this.game.world;
-    const scale = def.boss ? { hp: 1, damage: 1 } : monsterScale(world.day, isNight(world.t, this.game.dayFraction));
-    const power = opts.power && opts.power > 0 ? opts.power : 1;
-    const maxHp = Math.max(1, Math.round(def.maxHp * scale.hp * power));
-    const m: Monster = {
+  /**
+   * A new monster object with a game-wide unique id ("m<n>"), NOT added anywhere: HP = def.maxHp × hpMult,
+   * damage × dmgMult. Open-world monsters go through add(); dungeons.ts keeps its own per-floor maps.
+   */
+  create(kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number): Monster {
+    const maxHp = Math.max(1, Math.round(MONSTERS[kind].maxHp * hpMult));
+    return {
       id: `m${this.nextId++}`,
       kind,
       x,
@@ -229,7 +240,7 @@ export class MonsterSystem {
       a: Math.random() * Math.PI * 2,
       hp: maxHp,
       maxHp,
-      dmgMult: scale.damage * power,
+      dmgMult,
       nextAttack: 0,
       nextFenceHit: 0,
       fenceHits: 0,
@@ -240,6 +251,15 @@ export class MonsterSystem {
       steerUntil: 0,
       fxAcc: 0,
     };
+  }
+
+  /** Adds a monster; non-boss monsters are scaled by monsterScale(day, night) now. */
+  add(kind: MonsterKind, x: number, y: number, opts: SpawnOptions = {}): Monster {
+    const def = MONSTERS[kind];
+    const world = this.game.world;
+    const scale = def.boss ? { hp: 1, damage: 1 } : monsterScale(world.day, isNight(world.t, this.game.dayFraction));
+    const power = opts.power && opts.power > 0 ? opts.power : 1;
+    const m = this.create(kind, x, y, scale.hp * power, scale.damage * power);
     if (opts.raidCoreId) m.raidCoreId = opts.raidCoreId;
     if (opts.noBurn) m.noBurn = true;
     if (opts.nestId) m.nestId = opts.nestId;
@@ -437,16 +457,22 @@ export class MonsterSystem {
     }
 
     // Days 1–2 hunter: goes after its player until they are back in their safe zone (or die / leave / get far).
+    // From day EARLY_DAYS + 1 nobody is hunted any more ("Rừng đã mở"): a night hunter left over from day 2 stops
+    // chasing and burns in the sun like any zombie (before, it kept hunting its player through day 3, unburnt).
+    if (m.huntKey && world.day > EARLY_DAYS) {
+      m.huntKey = undefined;
+      if (!m.nestId) m.noBurn = false;
+    }
     if (m.huntKey) {
       const prey = game.players.get(m.huntKey);
       const d = prey ? Math.hypot(prey.x - m.x, prey.y - m.y) : Infinity;
       const safe = !!prey && this.sheltered.has(prey);
-      if (prey && !prey.dead && !safe && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
+      if (prey && !prey.dead && !safe && !prey.dungeon && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
         this.engage(m, prey, d, dt);
         return;
       }
       m.huntKey = undefined;
-      const home = safe ? world.coreOf(prey!.key) : undefined;
+      const home = safe && prey ? world.coreOf(prey.key) : undefined;
       if (home && !m.nestId) {
         // Back in the safe zone: stop at its edge and walk away (nest guards walk back to their nest instead).
         this.startLeaving(m, home);
@@ -559,14 +585,16 @@ export class MonsterSystem {
     const dy = target.y - m.y;
     m.a = Math.atan2(dy, dx);
     const split = fenceSeparates(this.game.world.byType('core'), m.x, m.y, target.x, target.y);
-    if (!split && dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4) {
+    // Bosses reach further (bossReach) and, enraged, move and attack faster (bossRage); both 0 / 1 for others.
+    const rage = bossRage(m);
+    if (!split && dist <= PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + bossReach(m.kind)) {
       if (this.game.world.simTime >= m.nextAttack) {
-        m.nextAttack = this.game.world.simTime + def.attackCooldown;
-        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true });
+        m.nextAttack = this.game.world.simTime + def.attackCooldown / rage.rate;
+        damagePlayer(this.game, target, def.damage * m.dmgMult, { fromMonster: true, by: m.kind });
       }
       return;
     }
-    if (dist > 1e-6) this.chase(m, dx / dist, dy / dist, def.speed * dt, target.x, target.y);
+    if (dist > 1e-6) this.chase(m, dx / dist, dy / dist, def.speed * rage.speed * dt, target.x, target.y);
   }
 
   /** Walks toward a point (hitting a fence or blocking building in the way). */

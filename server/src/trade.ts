@@ -151,8 +151,10 @@ export class TradeSystem {
       if (core?.biome) e.biome = core.biome;
       const n = e.nick ?? e.name;
       if (on) {
-        const d = Math.round(Math.hypot(pl.x - p.x, pl.y - p.y));
-        e.dist = d;
+        // Distances only between two players in the open world; someone in a dungeon shows its floor instead.
+        if (pl.dungeon) e.dungeon = pl.dungeon.floor;
+        const d = pl === p ? 0 : pl.dungeon || p.dungeon ? Infinity : Math.round(Math.hypot(pl.x - p.x, pl.y - p.y));
+        if (Number.isFinite(d)) e.dist = d;
         online.push({ e, d, n });
       } else offline.push({ e, n });
     }
@@ -392,6 +394,20 @@ export class TradeSystem {
     const other = t.a === key ? t.b : t.a;
     this.toastKey(other, `${this.displayOf(key)} đã rời game, giao dịch bị hủy`);
     log(`Trade ${t.id} cancelled: ${this.nameOf(key)} left`);
+  }
+
+  /**
+   * The player switched maps (went into, down or out of a dungeon, respawned from one): the client rebuilds its
+   * whole view, so the open trade ends (both sides get a toast). Pending invites stay.
+   */
+  cancelForMove(key: string): void {
+    const t = this.byKey.get(key);
+    if (!t) return;
+    this.end(t);
+    const other = t.a === key ? t.b : t.a;
+    this.toastKey(key, 'Giao dịch đã bị hủy vì bạn chuyển bản đồ');
+    this.toastKey(other, `${this.displayOf(key)} đã chuyển bản đồ (hầm ngục), giao dịch bị hủy`);
+    log(`Trade ${t.id} cancelled: ${this.nameOf(key)} changed maps`);
   }
 
   /** The world closed: every trade ends and pending invites are dropped. */

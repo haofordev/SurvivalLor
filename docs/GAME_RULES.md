@@ -3,7 +3,7 @@
 Toàn bộ luật chơi, để người và Claude hiểu game mà không cần đọc code. Số liệu lấy từ code ngày 2026-12-17.
 
 - Nguồn sự thật luôn là code:
-  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`, `shared/trade.ts`;
+  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`, `shared/trade.ts`, `shared/gear.ts`, `shared/dungeon.ts`;
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc.
 - Ký hiệu **(v3)**: luật của bản "chế độ nhà" (protocol v3), lên server thật ngày 2026-12-17. Luật v2 bị thay thế được ghi chú ở từng mục.
@@ -13,7 +13,8 @@ Toàn bộ luật chơi, để người và Claude hiểu game mà không cần 
 1. Lần đầu vào game, mỗi người được cấp sẵn **một ngôi nhà có hàng rào**:
    - ở một chỗ ngẫu nhiên, cách nhà người khác ít nhất 40 ô (bản đồ tính sẵn khoảng 19–20 chỗ như vậy; hết chỗ thì người đến sau được đặt ở chỗ nới lỏng, cách nhà khác khoảng 27 ô);
    - nằm giữa một **vùng tài nguyên** riêng;
-   - kèm một **thiên phú bẩm sinh** ngẫu nhiên +5.
+   - kèm một **thiên phú bẩm sinh** ngẫu nhiên +5;
+   - kèm **Rìu đá và Cuốc đá miễn phí** (từ 2026-12-17, mục 5).
 2. Ban ngày: thu gỗ, đá, sợi; chế tạo công cụ; **nâng cấp, gia cố, sửa nhà**; mua bán với người khác; tìm **rương báu ẩn**.
 3. Ban đêm (ngắn, 3 phút): **1–2 con quái** kéo đến phá nhà. Hàng rào chặn quái nhưng mất giáp sau mỗi đòn; mỗi con đánh tối đa **10 đòn** rồi bỏ đi. **Không đánh xuyên hàng rào được**. Ngoài hàng rào có **màn sương** (mục 7) làm người chơi rất yếu, nên ban đêm ở trong rào: bắn **cung** qua rào và sửa nhà bằng gỗ.
 4. Mỗi ngày quái mạnh hơn. Mỗi ngày thứ 3 là **Đêm trăng máu**.
@@ -53,8 +54,8 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 | Máu | **10 × cấp** (+ thiên phú). Hồi 0,5% máu tối đa mỗi giây (đầy sau 200 giây) khi đói trên một nửa và đã 5 giây không bị đánh |
 | Đói | **10 × cấp**, tụt hết trong 12 phút ở mọi cấp (thiên phú làm chậm). Đói = 0 thì mất 1% máu tối đa mỗi giây (100 giây là chết) |
 | Thể lực | **10 × cấp** (+ thiên phú). Mỗi đòn đánh hoặc thu thập tốn **1** (trước 2026-12-17: 5). Tự hồi từ cạn tới đầy trong **60 giây** (bắt đầu 1 giây sau lần đánh cuối; trước 2026-12-17 hồi 15/giây). Ăn hoặc uống nước để hồi nhanh |
-| Tốc độ | 4,5 ô/giây |
-| Túi đồ | 24 ô, trong đó 6 ô đầu là thanh công cụ (phím 1–6) |
+| Tốc độ | **3,5 ô/giây** (trước 2026-12-17: 4,5). Ngay sau mỗi đòn đánh, thu thập hoặc phát bắn thì chỉ còn **50%** trong **0,45 giây** (`ATTACK_SLOW_*` trong `shared/constants.ts`), để đánh rồi chạy (hit and run) không còn dễ |
+| Túi đồ | 24 ô, trong đó 6 ô đầu là thanh công cụ (phím 1–6); thêm 4 ô trang bị (mục 24) |
 
 - **Chỉ số theo cấp** (từ 2026-12-17, `VITAL_PER_LEVEL` trong `shared/constants.ts`, hàm `vitalMax`): máu, đói, thể lực tối đa là 10 ở cấp 1, mỗi cấp +10 (cấp 10: 100, cấp 30: 300). Trước đó ai cũng 100.
   - Lên cấp: cả ba mức tối đa tăng 10, và giá trị hiện tại cũng tăng 10.
@@ -72,7 +73,9 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 | Bụi cây | 4 | Quả mọng + Sợi |
 
 - Mỗi đòn trừ "sức thu thập" máu của nguồn và cho bấy nhiêu tài nguyên.
-- Sức thu thập = công cụ + thiên phú: Rìu đá 3 với cây, Cuốc đá 3 với đá, còn lại 1.
+- **Cây và đá cần dụng cụ** (từ 2026-12-17, `NodeDef.tool` trong `shared/data.ts`): chặt cây phải cầm rìu, đập đá phải cầm cuốc. Tay không, cầm vũ khí (giáo, kiếm, cung) hay cầm sai dụng cụ thì không thu được gì, không tốn thể lực, và hiện nhắc "Tay không không chặt cây được: cầm 🪓 Rìu đá (phím 1)". Bụi cây hái bằng gì cũng được.
+- **Dụng cụ miễn phí** (từ 2026-12-17, `STARTER_TOOLS`, `server/src/starter.ts`): mỗi nhân vật được phát một lần Rìu đá và Cuốc đá khi vào thế giới (nhân vật mới: ô 1 và 2 của thanh công cụ). Nhân vật cũ nhận ở lần vào kế tiếp. Món đã có (trong túi hoặc kho nhà) thì không phát thêm. Túi đầy thì chờ lần vào sau. Lưu bằng cờ `kit` trong save người chơi.
+- Sức thu thập = công cụ + thiên phú: Rìu đá 3 với cây, Cuốc đá 3 với đá, bụi cây 1 với mọi món. Thiên phú Tiều phu, Thợ mỏ chỉ cộng khi đang cầm đúng dụng cụ.
 - **Tài nguyên không mọc lại** (từ 2026-12-17, cờ `NODES_REGROW` trong `shared/constants.ts`): cây, đá, bụi khai thác hết là mất hẳn. Quanh nhà cạn dần nên người chơi phải đi ngày càng xa.
   - Cả bản đồ lúc tạo có khoảng 2.000 cây (≈ 40.000 gỗ), 1.100 tảng đá (≈ 22.000 đá), 1.200 bụi (≈ 4.800 sợi và 4.800 quả mọng), dùng chung cho mọi người.
   - Nguồn vẫn còn mãi: rương báu (xuất hiện lại sau 15 phút), quái rơi đồ (sói cho thịt, xác sống cho sợi và xu), chợ.
@@ -82,7 +85,7 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 
 | Vật phẩm | Loại | Sát thương / hồi đòn | Khác |
 |---|---|---|---|
-| Tay không | | 5 / 0,5 giây | |
+| Tay không | | 5 / 0,5 giây | không chặt cây, đập đá được (từ 2026-12-17) |
 | Rìu đá | công cụ | 8 / 0,6 giây | chặt cây 3 |
 | Cuốc đá | công cụ | 7 / 0,6 giây | đập đá 3 |
 | Giáo | vũ khí | 12 / 0,7 giây | |
@@ -97,7 +100,7 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 
 - **Uống nước** (từ 2026-12-17): đứng sát sông, hồ (cách ô nước không quá 1,5 ô) và bấm F khi không cầm đồ ăn: thể lực hồi đầy ngay, mỗi giây uống được một lần. Ở xa nước thì uống Bình nước.
 
-Tài nguyên khác: Gỗ, Đá, Sợi, Mũi tên, Xu, Mảnh cổ vật. Mọi vật phẩm cộng dồn được tối đa **9999 mỗi ô** (`STACK_MAX`; trước 2026-12-17: tài nguyên 99, xu 999, mảnh cổ vật 50, đồ ăn 20–30, băng gạc 10). Công cụ và vũ khí không cộng dồn.
+Tài nguyên khác: Gỗ, Đá, Sợi, Mũi tên, Xu, Mảnh cổ vật, 🔷 Tinh thạch (từ 2026-12-17, chỉ có trong hầm ngục, mục 23). Trang bị (áo giáp, găng, giày, vũ khí trang bị) ở mục 24. Mọi vật phẩm cộng dồn được tối đa **9999 mỗi ô** (`STACK_MAX`; trước 2026-12-17: tài nguyên 99, xu 999, mảnh cổ vật 50, đồ ăn 20–30, băng gạc 10). Công cụ và vũ khí không cộng dồn.
 
 | Công thức | Nguyên liệu | Cần |
 |---|---|---|
@@ -116,7 +119,8 @@ Tài nguyên khác: Gỗ, Đá, Sợi, Mũi tên, Xu, Mảnh cổ vật. Mọi v
   - Đang có món đó trong túi đồ hoặc trong kho nhà mình thì công thức bị khóa. Muốn mạnh hơn thì **nâng cấp** món đang có (mục dưới).
   - Bảng Chế tạo hiện "✔ Đã có: chỉ nâng cấp được" kèm nút chuyển sang thẻ "⚒ Nâng cấp". Món nằm trong kho nhà thì phải lấy ra túi mới nâng cấp được.
   - Đồ có được bằng cách khác (rương báu, giao dịch, admin tặng) không bị giới hạn. Đồ tiêu hao (mũi tên, băng gạc, thịt nướng) chế tạo bao nhiêu cũng được.
-  - Nhiệm vụ chế tạo (Rìu đá, Cung tên) tự hoàn thành khi đang có món đó trong túi hoặc kho nhà.
+  - Nhiệm vụ chế tạo (Cung tên) tự hoàn thành khi đang có món đó trong túi hoặc kho nhà.
+  - Rìu đá, Cuốc đá được phát miễn phí (mục 5), nên công thức của chúng thường đã khóa.
 - (v3) Đứng **trong hàng rào nhà mình hoặc nhà một thành viên cùng thị trấn** thì coi như có đủ mọi trạm chế tạo. Trước đây phải đứng cách bàn chế tạo hoặc lửa trại không quá 3 ô.
 
 ### Nâng cấp vật phẩm (từ 2026-12-17)
@@ -136,18 +140,19 @@ Số liệu ở `shared/shop.ts`.
 ## 7. Chiến đấu
 
 - Tầm đánh cận chiến của người chơi là 1,6 ô, tính từ tâm người chơi tới mép mục tiêu.
-- Quái cận chiến chỉ với tới khoảng 1,05 ô từ tâm tới tâm.
+- Quái cận chiến chỉ với tới khoảng 1,05 ô từ tâm tới tâm. Boss với xa hơn (Chúa ổ +0,4 ô, Hộ vệ cổ đại +0,6 ô, mục 14).
+- **Ưu tiên đánh quái** (từ 2026-12-17, client `monsterInReach` trong `client/src/game/Game.ts`): bấm hoặc giữ chuột trái, hay Space, mà có quái đánh được trong tầm thì luôn đánh quái trước, kể cả khi chuột đang chỉ vào cây, đá, bụi hay chỗ trống, và với mọi món đang cầm. Cận chiến chọn con gần mình nhất; cung chọn con gần con trỏ chuột nhất. Không có quái nào đánh được thì mới thu thập thứ dưới chuột.
 - (v3) **Không đánh cận chiến xuyên hàng rào còn giáp**, cả hai chiều (hàm `fenceSeparates`):
   - Người trong rào không đánh được quái ngoài rào (server từ chối, báo "Không đánh xuyên hàng rào được"), và ngược lại.
   - Quái ngoài rào không đánh được người trong rào: nó đánh vào hàng rào.
-  - Muốn đánh thì **ra khỏi rào** (ban ngày), hoặc dùng **Cung gỗ**: bắn quái trong vòng 8 ô (cộng bán kính quái), bắn qua hàng rào được, mỗi phát tốn 1 mũi tên. Hết tên thì không bắn được. Cung vẫn chặt cây, đập đá như tay không.
+  - Muốn đánh thì **ra khỏi rào** (ban ngày), hoặc dùng **Cung gỗ**: bắn quái trong vòng 8 ô (cộng bán kính quái), bắn qua hàng rào được, mỗi phát tốn 1 mũi tên. Hết tên thì không bắn được. Cung không chặt cây, đập đá được (như tay không).
   - Hàng rào đã vỡ (giáp 0) thì không còn chặn gì.
 - **Màn sương ban đêm** (từ 2026-12-17, hằng số `FOG_*` trong `shared/constants.ts`, hàm `inFog`): ban đêm, người chơi đứng **ngoài mọi hàng rào** (của bất kỳ nhà nào) thì:
   - gây sát thương chỉ còn **10%** (cả cận chiến lẫn cung);
   - chặt cây, đập đá, hái bụi chỉ còn **10%** sức (tính trung bình: mỗi đòn làm tròn ngẫu nhiên, nhiều đòn trượt "🌫️ trượt");
   - nhận **×3** sát thương từ quái và boss.
   - Đứng trong hàng rào (kể cả rào đã vỡ) thì không có sương. HUD hiện "🌫️ Màn sương" khi đang trong sương.
-- Sát thương = vũ khí × thiên phú Sức mạnh. Sát thương nhận từ quái × thiên phú Da dày.
+- Sát thương = vũ khí × thiên phú Sức mạnh × Công của trang bị. Sát thương nhận từ quái × thiên phú Da dày × Thủ của trang bị (mục 24).
 - Boss: xem mục 14.
 
 ## 8. Quái vật
@@ -155,10 +160,10 @@ Số liệu ở `shared/shop.ts`.
 | Quái | Máu | Tốc độ | Sát thương / hồi đòn | Khi nào | XP | Rơi đồ |
 |---|---|---|---|---|---|---|
 | Xác sống | 45 | 2,0 | 10 / 1,0 giây | đêm, cháy dưới nắng | 15 | 50% 2 sợi, 1 xu |
-| Sói hoang | 32 | 3,8 | 8 / 0,8 giây | ngày và đêm, sinh trong rừng | 10 | 2 thịt sống, 50% 1 xu |
+| Sói hoang | 32 | 3,2 (trước 2026-12-17: 3,8) | 8 / 0,8 giây | ngày và đêm, sinh trong rừng | 10 | 2 thịt sống, 50% 1 xu |
 | Xác sống khổng lồ | 180 | 1,6 | 22 / 1,5 giây | đêm (trăng máu, ổ quái) | 60 | 5 xu, 3 sợi |
-| Chúa ổ (boss của ổ quái) | 250 | 2,0 | 12 / 1,2 giây | ra khi quân canh của ổ chết hết | 150 × sức mạnh ổ, cho mỗi người góp sức | xem mục 11 |
-| Hộ vệ cổ đại (boss) | 1500 | 1,7 | 22 / 1,3 giây | hang boss | 400 | xem mục 14 |
+| Chúa ổ (boss của ổ quái) | 1000 (trước 2026-12-17: 250) | 2,6 (trước 2,0) | 18 / 1,1 giây (trước 12 / 1,2) | ra khi quân canh của ổ chết hết | 150 × sức mạnh ổ, cho mỗi người góp sức | có kỹ năng, xem mục 14 |
+| Hộ vệ cổ đại (boss) | 5000 (trước 2026-12-17: 1500) | 2,2 (trước 1,7) | 35 / 1,2 giây (trước 22 / 1,3) | hang boss | 400 | có kỹ năng, xem mục 14 |
 
 - (v3) **Quái mạnh dần**: chỉ số được nhân lên lúc quái xuất hiện, `d = ngày − 1` (công thức `monsterScale`).
   - Quái sinh ban **đêm**: máu × (1 + 0,15·d), sát thương × (1,4 + 0,2·d). Ví dụ đêm 1 xác sống đánh 14, đêm 5 đánh 22.
@@ -231,14 +236,21 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
 
 ## 11. Ngày 1–2 và ổ quái (v3)
 
-- **Vùng an toàn** trong ngày 1 và 2 = bán kính hàng rào + 6 ô quanh nhà mình (`SAFE_MARGIN` trong `shared/constants.ts`; cấp 1: 9 ô, cấp 2–3: 10 ô). Bản đồ vẽ vòng đỏ đánh dấu. Trước 2026-12-17 (lần chỉnh thứ hai trong ngày) là hàng rào + 14 ô (cấp 1: 17 ô).
+- **Vùng an toàn** trong ngày 1 và 2 = bán kính hàng rào **× 1,3** quanh nhà mình (`SAFE_SCALE` trong `shared/constants.ts`), nên lớn dần theo cấp nhà. Bản đồ vẽ vòng đỏ đánh dấu.
+
+  | Cấp nhà | 1 | 2–3 | 4–5 | 6–7 | 8–9 | 10 |
+  |---|---|---|---|---|---|---|
+  | Hàng rào (ô) | 3 | 4 | 5 | 6 | 7 | 8 |
+  | Vùng an toàn (ô) | 3,9 | 5,2 | 6,5 | 7,8 | 9,1 | 10,4 |
+
+  Trước đây (đều trong ngày 2026-12-17): hàng rào + 14 ô (cấp 1: 17 ô), rồi hàng rào + 6 ô (cấp 1: 9 ô).
   - (từ 2026-12-17) Trong vùng an toàn **không quái nào đánh mình**, trừ quái được gửi tới phá nhà ban đêm.
 - Ra ngoài vùng an toàn trong ngày 1–2 (từ 2026-12-17, hằng số `HUNT*` trong `shared/constants.ts`):
   - Hiện thông báo "⚠ VÙNG Ổ QUÁI" (tối đa 20 giây một lần).
   - **Mọi quái trong vòng 20 ô** (quái vãng lai, quái săn, quái canh ổ; trừ Chúa ổ, Hộ vệ cổ đại và quái phá nhà) lao theo mình.
   - Quái săn: cứ 4 giây một con xuất hiện cách 10–14 ô (sói ban ngày, xác sống không sợ nắng ban đêm), nhưng **mỗi lần ra ngoài tối đa 2 + ngày con** (ngày 1: 3, ngày 2: 4), và không sinh khi đã có 3 + ngày con quanh bán kính 16 ô. Về vùng an toàn đủ 20 giây thì lượt sau lại được tính từ đầu. Trước đây quái săn sinh vô tận.
   - **Chạy vào vòng đỏ là thoát**: quái đang đuổi dừng ở mép rồi bỏ đi (quái săn và quái vãng lai đi xa rồi biến mất, quái canh về ổ).
-- Sang ngày 3 có thông báo "🌲 Rừng đã mở": hết bị săn khi đi xa, và vùng an toàn không còn.
+- Sang ngày 3 có thông báo "🌲 Rừng đã mở": hết bị săn khi đi xa, và vùng an toàn không còn. Quái săn còn sót từ đêm 2 thôi đuổi và bị nắng đốt như quái thường (sửa ngày 2026-12-17; trước đó chúng đuổi tiếp suốt ngày 3 và không cháy nắng).
 - **Ổ quái** (vùng đất bán kính 5, hiện trên bản đồ):
   - Lúc tạo thế giới có đúng 6 ổ. Khi một nhà được đặt, server thêm ổ để nhà đó có ít nhất 2 ổ trong vòng 38 ô (ưu tiên cách 28–36 ô, không được thì 24–38 ô). Đủ 20 nhà thì có khoảng 18–22 ổ.
   - Luật đặt ổ: cách mọi nhà ≥ 24 ô, cách ổ khác ≥ 20 ô, cách hang boss ≥ 20 ô, cách mép bản đồ ≥ 8 ô. Nhà ở góc bản đồ có thể chỉ có 1 ổ nếu không còn chỗ hợp lệ.
@@ -246,8 +258,9 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
   - Khi có người trong vòng 40 ô, ổ cho ra tối đa min(6, 2 + ⌈ngày/2⌉) quái canh cùng lúc, mỗi 4 giây thêm một con, cho tới khi hết quân.
   - Quái canh: sói ban ngày, xác sống không sợ nắng ban đêm, từ ngày 4 có 20% là khổng lồ.
   - Quái canh tấn công người trong vòng 9 ô, không đi xa ổ quá 14 ô (trừ khi đang đuổi người ngày 1–2, xem trên).
-  - **Chúa ổ**: quân canh chết hết thì Chúa ổ xuất hiện giữa ổ, người trong vòng 40 ô nhận thông báo "👑 Chúa ổ đã xuất hiện!". Chúa ổ đánh người trong vòng 9 ô, không rời ổ quá 14 ô, không còn ai trong vòng 20 ô thì hồi đầy máu.
+  - **Chúa ổ**: quân canh chết hết thì Chúa ổ xuất hiện giữa ổ, người trong vòng 40 ô nhận thông báo "👑 Chúa ổ đã xuất hiện!". Chúa ổ đánh người trong vòng 9 ô, không rời ổ quá 14 ô (bị kéo xa hơn thì vừa về ổ vừa hồi 10% máu mỗi giây), không còn ai trong vòng 20 ô thì hồi đầy máu. Từ 2026-12-17 Chúa ổ có 1000 máu và có kỹ năng (mục 14).
   - **Diệt ổ**: hạ Chúa ổ là ổ bị diệt, cả server nhận thông báo "🔥 Ổ quái đã bị tiêu diệt!". Ai gây ít nhất 5% máu Chúa ổ được: (25–40 xu) × sức mạnh ổ, 1 mảnh cổ vật 💎, 150 XP × sức mạnh ổ.
+  - (từ 2026-12-17) Diệt ổ còn mở một **cổng hầm ngục** ⛓ ngay trên ổ trong 20 phút, mạnh theo ổ vừa diệt (mục 23).
   - Ổ đã diệt hiện xám trên bản đồ. **Sáng hôm sau** (bình minh kế tiếp) ổ mọc lại đúng chỗ cũ, đủ quân theo ngày mới, và **mạnh hơn 50%**: mỗi lần bị diệt, bậc của ổ tăng 1, quái canh và Chúa ổ của ổ có máu và sát thương × (1 + 0,5 × bậc), cộng thêm vào mức tăng theo ngày (hằng số `NEST_TIER_BONUS`, hàm `nestPower`). Ví dụ diệt 2 lần thì ×2. Trên đầu ổ hiện "+50%", "+100%"…
   - Chúa ổ đang ra lúc bình minh thì ổ đó giữ nguyên tới khi Chúa ổ bị hạ hoặc biến mất.
 
@@ -281,12 +294,31 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
 - Giới hạn quái quanh mỗi người gấp đôi.
 - Bình minh sau trăng máu: người canh nhà được 10 xu × cấp nhà và 120 XP. (v3) Nhận đủ nếu nhà còn giáp, một nửa nếu hàng rào đã vỡ.
 
-## 14. Boss: Hộ vệ cổ đại
+## 14. Boss: Hộ vệ cổ đại, và kỹ năng boss
+
+### Kỹ năng boss (từ 2026-12-17)
+
+Người dùng thấy boss quá ít máu, đánh không đau, và bị thả diều (đánh rồi chạy) mà không làm gì được. Từ 2026-12-17 Chúa ổ và Hộ vệ cổ đại nhiều máu hơn, đánh đau hơn, nhanh hơn, với xa hơn, và có kỹ năng. Số liệu ở `shared/bossSkills.ts` (`BOSS_SKILLS`), server chạy ở `server/src/bossSkills.ts`. Sát thương kỹ năng = hệ số × một đòn thường của boss (đã nhân theo ngày và sức mạnh ổ). Mọi kỹ năng đều báo trước bằng **vòng tròn đỏ** và chữ trên đầu boss: chạy ra khỏi vòng là né được.
+
+| Kỹ năng | Chúa ổ | Hộ vệ cổ đại |
+|---|---|---|
+| ⚠ Đập đất: khi mục tiêu ở gần, boss đứng yên, vòng đỏ quanh nó, hết giờ thì ai trong vòng trúng đòn | mỗi 7 giây, bán kính 2,4, báo trước 1 giây, ×1,5 | mỗi 6 giây, bán kính 2,8, báo trước 1,2 giây, ×1,5 |
+| ⚡ Lao tới: mục tiêu đứng xa thì boss đánh dấu chỗ mục tiêu đứng, gồng một chút rồi lao tới đó; ai trong vòng chỗ nó dừng trúng đòn. Sau cú lao boss đứng 0,5 giây | mỗi 6 giây, khi mục tiêu cách 3–9 ô, gồng 0,7 giây, lao 11 ô/giây, bán kính 1,4, ×1,2 | mỗi 7 giây, khi cách 3,5–10 ô, gồng 0,8 giây, lao 10 ô/giây, bán kính 1,6, ×1,2 |
+| Ném đá: vòng đỏ ở chỗ mục tiêu đứng, hết giờ thì ai trong vòng trúng đòn; boss vẫn đi tiếp | không có | mỗi 4,5 giây, khi cách 4–12 ô, bán kính 1,5, báo trước 1,1 giây, ×0,8 |
+| 📯 Gọi quân (xác sống không sợ nắng) | còn 50% máu: 2 con | còn 60% và 30% máu: mỗi lần 4 con |
+| 😡 Cuồng nộ | dưới 30% máu: nhanh ×1,3, đánh và dùng kỹ năng nhanh ×1,3 | như Chúa ổ |
+| Tầm với thêm | +0,4 ô | +0,6 ô |
+
+- Ưu tiên khi đang đánh: đập đất nếu mục tiêu ở gần, không thì lao tới, không thì ném đá; gọi quân và cuồng nộ xảy ra ngay khi máu tụt tới ngưỡng.
+- Boss bị kéo quá xa (Hộ vệ: 15 ô khỏi hang, Chúa ổ: 14 ô khỏi ổ) thì quay về và **hồi 10% máu mỗi giây** trên đường về (`BOSS_RETURN_HEAL_PER_SEC`). Trước đây đánh lúc nó quay về là đánh không mất gì.
+- Boss hồi đầy máu (không còn ai gần) thì gọi quân và cuồng nộ có lại từ đầu.
+- Cùng lúc người chơi chậm hơn (3,5 ô/giây, chậm một nhịp sau mỗi đòn, mục 4).
+- Chúa hầm ngục (mục 23) không dùng bảng này: nó có đòn đập đất riêng.
+
+### Hộ vệ cổ đại
 
 - Hang boss "Hang Hộ vệ cổ đại" hiện trên bản đồ, cách điểm xuất phát ít nhất 45 ô.
-- Boss có 1500 máu.
-  - Cứ 6 giây dậm đất: vòng cảnh báo bán kính 2,5 ô, sau 1,2 giây gây 30 sát thương cho ai trong vòng.
-  - Còn nửa máu thì gọi 4 xác sống không sợ nắng.
+- Boss có 5000 máu (trước 2026-12-17: 1500), đánh 35 mỗi 1,2 giây, đi 2,2 ô/giây. Kỹ năng ở bảng trên. Trước 2026-12-17 nó chỉ có đập đất (mỗi 6 giây, bán kính 2,5, 30 sát thương) và gọi 4 xác sống khi còn nửa máu.
   - Không rời hang quá 15 ô. Không còn ai gần thì về hang hồi đầy máu.
 - Bị hạ: thông báo cho tất cả. Ai gây ít nhất 5% máu boss được:
   - 40–60 xu;
@@ -307,7 +339,8 @@ Mỗi chỗ đặt nhà nằm giữa một vùng bán kính khoảng 22 ô (méo
   - sống tới bình minh (v3): 20 + 10 × số ngày của đêm vừa qua;
   - qua trăng máu: 120;
   - diệt ổ quái (góp ít nhất 5% máu Chúa ổ): 150 × sức mạnh ổ (×1,5 sau lần diệt đầu, ×2 sau lần thứ hai…);
-  - phần thưởng nhiệm vụ.
+  - phần thưởng nhiệm vụ;
+  - quái và Chúa hầm ngục (từ 2026-12-17, mục 23).
 - Mỗi lần lên cấp (từ cấp 2) được 1 điểm thiên phú, và máu, đói, thể lực tối đa +10 (mục 4).
 
 ## 16. Thiên phú
@@ -342,7 +375,7 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 | # | Nhiệm vụ | Điều kiện | Thưởng |
 |---|---|---|---|
 | 1 | Nhặt củi | có 15 gỗ trong túi | 10 XP |
-| 2 | Rìu đá | chế tạo Rìu đá | 15 XP |
+| 2 | Đập đá | có 10 đá trong túi (cầm Cuốc đá). Trước 2026-12-17: "Rìu đá", chế tạo Rìu đá; đổi vì rìu được phát miễn phí | 15 XP |
 | 3 | Nâng cấp nhà | nhà cấp 2 | 30 XP, 10 xu |
 | 4 | Cung tên | chế tạo Cung gỗ | 20 XP |
 | 5 | Đêm đầu tiên | sống tới bình minh | 40 XP, 10 xu |
@@ -427,6 +460,7 @@ Hằng số ở `shared/trade.ts`.
 - Mở hoặc đóng thế giới, bật tự đóng, lưu ngay, kick người chơi.
 - Chuyển ngay sang ngày hoặc đêm, gọi Đêm trăng máu, gọi boss.
 - Tặng vật phẩm (tối đa 9999).
+- (từ 2026-12-17) "⛓ Mở cổng hầm ngục tại chỗ" để thử hầm ngục (mục 23).
 - (v3) Đặt số ngày (để thử nghiệm).
 - Tạo tài khoản, đổi biệt danh, đặt lại mật khẩu.
 - **Reset thế giới** (từ 2026-12-17): chơi lại từ ngày 1 mà không cần tắt server.
@@ -447,7 +481,7 @@ Hằng số ở `shared/trade.ts`.
 | F | Dùng vật phẩm đang cầm (ăn, băng bó, uống Bình nước); không cầm đồ dùng được mà đứng sát nước thì uống nước |
 | I / Tab | Túi đồ |
 | C | Chế tạo |
-| E / chuột phải | Tương tác: bảng Nhà (v3), mở rương báu (v3), kho |
+| E / chuột phải | Tương tác: bảng Nhà (v3), mở rương báu (v3), kho, vào cổng hầm ngục; trong hầm: xuống cầu thang, ra ở lối ra (bấm 2 lần) (từ 2026-12-17) |
 | R | (v3) Sửa nhà nhanh khi đứng trong hàng rào |
 | T | Thiên phú |
 | G | Thị trấn |
@@ -471,3 +505,141 @@ Camera gần, khung chơi vuông (từ 2026-12-17, `VIEW_TILES` trong `client/sr
 
 - Trước đó trong ngày 2026-12-17: khung vuông 11 × 11 ô với HUD bám mép cửa sổ; trước nữa khung phủ cả cửa sổ, cạnh ngắn thấy 11 ô (màn rộng khoảng 11 × 20 ô); trước nữa zoom cố định 1,6 (màn 1080p khoảng 21 ô cao); trước nữa lăn chuột từ 0,6 tới 1,6.
 - Thấy gần nên quái ở xa (cung bắn 8 ô, quái phá nhà sinh cách rào 16–22 ô) thường nằm ngoài màn hình: dùng mũi tên đỏ "⚔ N m" ở mép màn hình và minimap.
+
+## 23. Hầm ngục (từ 2026-12-17)
+
+Luật đầy đủ ở đầu file `shared/dungeon.ts`. Server: `server/src/dungeons.ts`; bản đồ tầng: `server/src/dungeonmap.ts`.
+
+### Cổng hầm ngục
+
+- Hạ Chúa ổ (diệt ổ quái, mục 11) thì một cổng ⛓ mở ngay trên ô của ổ, trong **20 phút** thời gian thế giới mở (`DUNGEON_GATE_SEC`). Cả server được báo trong chat.
+- Cổng hiện trên bản đồ và minimap, kèm thời gian còn lại, tầng sâu nhất đã có người tới và số người đang ở trong.
+- Mỗi ổ có nhiều nhất một cổng. Diệt lại ổ đó thì cổng cũ đóng và cổng mới mở; người đang ở trong hầm cũ vẫn đi tiếp được.
+- Cổng đóng thì không ai vào thêm được, kể cả người vừa ra. Người đang ở trong vẫn chơi tiếp tới khi ra. Người cuối cùng ra khỏi một hầm đã đóng cổng thì hầm đó biến mất.
+- Sức mạnh hầm ngục cố định lúc cổng mở, theo ngày hôm đó và bậc của ổ vừa bị diệt (×1, ×1,5, ×2… như quái ổ, `nestPower`).
+
+### Vào và ra
+
+- Đứng cách cổng không quá 3 ô và bấm E.
+  - Hầm chưa ai xuống quá tầng 1: vào tầng 1 ngay.
+  - Đã có người xuống sâu hơn: hiện bảng chọn tầng, từ tầng 1 tới tầng sâu nhất đã có người tới.
+- Nhiều người vào chung một hầm. Cùng tầng thì thấy nhau và đánh chung.
+- Ra ở bất kỳ tầng nào, về đúng ô cổng ngoài thế giới:
+  - nút "🚪 Rời hầm ngục" trên HUD, bấm 2 lần trong 4 giây; hoặc
+  - đứng ở lối ra, bấm E 2 lần trong 3 giây.
+- Chết trong hầm thì hồi sinh ở nhà, không mất đồ. Thoát game hoặc thế giới đóng cũng đưa về ô cổng.
+- **Hầm ngục không được lưu.** Khởi động lại server là mất hết hầm và cổng; người đang ở trong được lưu ở ô cổng.
+
+### Tầng và quái
+
+- Có **10 tầng**. Mỗi tầng là một bản đồ riêng 48 × 48 ô gồm phòng và hành lang, luôn tối (chỉ sáng quanh người chơi, lối ra và cầu thang).
+  - Lối ra (nơi xuất hiện) nằm ở phòng đầu.
+  - Có 6 + số tầng con quái thường.
+  - **Chúa hầm ngục** đứng ở phòng xa lối ra nhất, cạnh cầu thang xuống.
+- Quái đã chết không sống lại trong hầm đó.
+
+| Quái | Máu | Tốc độ | Sát thương / hồi đòn | Có ở | XP |
+|---|---|---|---|---|---|
+| 💀 Bộ xương | 40 | 2,4 | 8 / 1,0 giây | mọi tầng | 14 |
+| 🦇 Dơi hang | 18 | 3,8 | 4 / 0,7 giây | mọi tầng | 8 |
+| Xác sống (không sợ nắng) | 45 | 2,0 | 10 / 1,0 giây | từ tầng 3 | 15 |
+| Xác sống khổng lồ | 180 | 1,6 | 22 / 1,5 giây | từ tầng 6 | 60 |
+| 👑 Chúa hầm ngục | 320 | 1,9 | 14 / 1,3 giây | mỗi tầng một con | xem phần thưởng |
+
+- Quái mạnh dần theo tầng (`dungeonScale`):
+  - máu × (1 + 0,25·(tầng − 1)) × (1 + 0,08·(ngày − 1));
+  - sát thương × (1 + 0,12·(tầng − 1)) × (1 + 0,1·(ngày − 1));
+  - cả hai nhân thêm sức mạnh ổ.
+- Quái thường nhận ra người chơi trong vòng min(tầm nhìn của loại quái, 10) ô đường thẳng, kể cả qua tường, rồi **đi vòng theo hành lang** để tới.
+  - Nó bỏ cuộc khi người chơi chạy xa: quãng đường phải đi dài hơn max(quãng đường lúc bắt đầu đuổi, 2 × tầm nhìn) + 4 bước.
+  - Không có ai gần thì nó đi lòng vòng quanh chỗ của nó.
+- **Chúa hầm ngục:**
+  - Cứ 7 giây dậm đất một lần: hiện vòng cảnh báo bán kính 2,2 ô, 1,1 giây sau gây ×1,5 sát thương cho ai trong vòng.
+  - Chỉ đuổi người đứng cách chỗ của nó không quá **20 bước đi** (`BOSS_LEASH_STEPS`), tức ra tới hành lang gần phòng chứ không đi khắp tầng. Bị kéo xa hơn thì nó về chỗ.
+  - Không còn ai trong vòng 20 ô thì nó hồi đầy máu và quên ai đã đánh nó.
+  - Tầng 10 là trùm cuối: ×2,5 máu, ×1,3 sát thương.
+- Hạ Chúa hầm ngục thì **cầu thang mở** cho mọi người trong hầm: thông báo "⬇ Cầu thang đã mở", đứng gần cầu thang bấm E để xuống.
+- Hạ Chúa tầng 10 là **chinh phục hầm ngục**: cả server được báo "🏆 Chinh phục hầm ngục!".
+
+### Phần thưởng
+
+- Mỗi con quái thường:
+  - đồ rơi như ngoài thế giới;
+  - XP × (1 + 0,2·(tầng − 1));
+  - thêm ⌈tầng / 2⌉ xu;
+  - cơ hội rơi 1 🔷 Tinh thạch: 15% + 4% mỗi tầng, tối đa 60%.
+- Chúa hầm ngục, cho **mỗi người gây ít nhất 5% máu** của nó:
+  - (20 + 10·tầng) xu × sức mạnh ổ, tầng 10 nhân đôi;
+  - 2 + tầng Tinh thạch;
+  - (60 + 30·tầng) XP × sức mạnh ổ;
+  - mảnh cổ vật: 1 từ tầng 5, 2 ở tầng 10;
+  - cơ hội rơi một món trang bị ngẫu nhiên (mục 24), tỉ lệ 15% + 5% mỗi tầng. Tầng 1–3 rơi bộ Thợ săn, tầng 4–7 bộ Tinh thạch, tầng 8–10 bộ Cổ vương. Tầng 10 chắc chắn rơi một món Cổ vương.
+  - Túi đầy thì phần không vừa bị mất, có thông báo đỏ.
+
+### Luật trong hầm
+
+- Không có màn sương. Không chặt cây, đập đá, uống nước.
+- Không thao tác nhà, không nâng cấp đồ. Chỉ chế tạo được món không cần trạm.
+- Chợ, cửa hàng, giao dịch, chat vẫn dùng được.
+- Người ở trong hầm **không được tính là canh nhà**: nhà coi như chủ vắng mặt (hàng rào vẫn chặn quái nhưng không mất giáp). Vẫn nhận thông báo chiều tối, bình minh và XP bình minh.
+- Chuyển bản đồ (vào, xuống tầng, ra) thì giao dịch đang mở bị hủy và kho đang mở bị đóng.
+- Danh sách người chơi (P) hiện "⛓ Hầm ngục tầng N" thay cho khoảng cách.
+- Admin có nút "⛓ Mở cổng hầm ngục tại chỗ" trong ⚙ Admin để thử: cổng sức mạnh ×1, không gắn với ổ nào, chỉ mở được khi đứng ngoài thế giới.
+
+## 24. Trang bị (từ 2026-12-17)
+
+Số liệu ở `shared/gear.ts` và `shared/data.ts`; server ở `server/src/gear.ts`.
+
+### Mặc và tháo
+
+- Túi đồ (I) có bốn ô trang bị: **Vũ khí, Áo giáp, Găng tay, Giày**.
+- Chuột phải một món trang bị trong túi để mặc; mặc đè thì món cũ về túi. Bấm ô đang mặc để tháo (cần một ô túi trống).
+- Cầm món trang bị trên tay thì nó chỉ như tay không.
+
+### Công và thủ
+
+- **Công** (atk): +atk % sát thương mọi đòn vào quái, cả cận chiến lẫn cung.
+  - Nhân thêm vào vũ khí đang cầm, cấp nâng của nó và thiên phú Sức mạnh.
+  - Không tăng sức thu thập.
+- **Thủ** (def): sát thương nhận từ quái × 100 / (100 + thủ).
+  - Ví dụ: 50 thủ giảm 33%, 100 thủ giảm 50%. Không bao giờ về 0.
+  - Nhân thêm vào thiên phú Da dày và màn sương.
+- Bảng Túi đồ hiện tổng Công, Thủ và phần thưởng đủ bộ.
+
+| Bộ | Vũ khí | Áo giáp | Găng tay | Giày | Đủ bộ 4 món |
+|---|---|---|---|---|---|
+| Thợ săn | 🔪 Dao săn: công 10 | 🦺 Áo da: thủ 10 | 🧤 Găng da: công 4, thủ 4 | 🥾 Ủng da: thủ 6 | +5 công, +5 thủ |
+| Tinh thạch | 🔨 Búa tinh thạch: công 25 | 🥋 Giáp tinh thạch: thủ 25 | 🥊 Găng tinh thạch: công 10, thủ 10 | 👟 Giày tinh thạch: thủ 15 | +10 công, +10 thủ |
+| Cổ vương | 🪄 Trượng cổ vương: công 45 | 🛡️ Giáp cổ vương: thủ 45 | 🦾 Găng cổ vương: công 18, thủ 18 | 👢 Giày cổ vương: thủ 27 | +15 công, +15 thủ |
+
+- "Đủ bộ" là đang mặc đủ 4 món cùng một bộ.
+
+### Chế tạo
+
+| Món | Nguyên liệu | Cần |
+|---|---|---|
+| Dao săn | 8 gỗ, 8 đá, 6 sợi, 10 xu | |
+| Áo da | 20 sợi, 6 gỗ, 15 xu | |
+| Găng da | 10 sợi, 8 xu | |
+| Ủng da | 10 sợi, 4 gỗ, 8 xu | |
+| Búa tinh thạch | 12 Tinh thạch, 30 đá, 10 gỗ, 40 xu | trong rào nhà |
+| Giáp tinh thạch | 15 Tinh thạch, 40 đá, 50 xu | trong rào nhà |
+| Găng, Giày tinh thạch | mỗi món 8 Tinh thạch, 20 đá, 30 xu | trong rào nhà |
+| Trượng cổ vương | 40 Tinh thạch, 3 mảnh cổ vật, 150 xu | trong rào nhà |
+| Giáp cổ vương | 50 Tinh thạch, 3 mảnh cổ vật, 150 xu | trong rào nhà |
+| Găng, Giày cổ vương | mỗi món 25 Tinh thạch, 2 mảnh cổ vật, 100 xu | trong rào nhà |
+
+- Chế tạo một lần như công cụ (mục 6): đang có món đó trong túi, kho nhà hoặc đang mặc thì không chế tạo thêm được.
+- Ngoài chế tạo, trang bị còn rơi từ Chúa hầm ngục (mục 23).
+
+### Nâng cấp
+
+- Từ +1 tới +5, như công cụ (mục 6): trong bảng Chế tạo (C), thẻ "⚒ Nâng cấp", khi đứng trong rào nhà. Nâng được cả món trong túi lẫn món đang mặc.
+- Mỗi cấp +20% công và thủ gốc của món.
+- Giá như công cụ. Bộ Tinh thạch thêm 2·L Tinh thạch, bộ Cổ vương thêm 4·L Tinh thạch mỗi lần nâng lên cấp L.
+
+### Khác
+
+- Chết không mất trang bị. Giao dịch trực tiếp được; chợ chỉ nhận món chưa nâng cấp.
+- 🔷 **Tinh thạch**: tài nguyên mới, chỉ có trong hầm ngục (mục 23). Cửa hàng không bán; mua bán qua chợ hoặc giao dịch.
+- Người khác nhìn thấy áo giáp đang mặc qua màu áo trên nhân vật (theo bộ).

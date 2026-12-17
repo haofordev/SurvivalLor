@@ -55,7 +55,7 @@ export function checkChestViewers(game: Game): void {
     if (!s.openChest) continue;
     const b = chestById(game, s.openChest);
     const p = s.player;
-    if (!b || !p || !s.inWorld || !inRange(game, p, b, 1) || !canAccessContainer(game, s, b)) closeChestFor(game, s);
+    if (!b || !p || !s.inWorld || p.dungeon || !inRange(game, p, b, 1) || !canAccessContainer(game, s, b)) closeChestFor(game, s);
   }
 }
 

@@ -23,7 +23,7 @@
 import { ITEMS } from './data';
 import { addItem } from './inventory';
 import { isUpgradeable, slotLevel } from './shop';
-import type { Inventory, ItemId, Slot } from './types';
+import type { Equipment, Inventory, ItemId, Slot } from './types';
 
 /** Most entries (distinct item + level) in one side's offer. */
 export const TRADE_MAX_SLOTS = 8;
@@ -45,9 +45,13 @@ export function craftOnce(item: ItemId): boolean {
   return isUpgradeable(item);
 }
 
-/** Whether a player owns `item`: in the bag, or listed in `stored` (own house storage, SelfState.stored). */
-export function ownsItem(inv: Inventory, stored: readonly ItemId[] | null | undefined, item: ItemId): boolean {
+/**
+ * Whether a player owns `item`: in the bag, listed in `stored` (own house storage, SelfState.stored), or worn
+ * (`equip`, gear.ts; since 2026-12-17 gear is crafted once like tools).
+ */
+export function ownsItem(inv: Inventory, stored: readonly ItemId[] | null | undefined, item: ItemId, equip?: Equipment | null): boolean {
   for (const s of inv) if (s && s.item === item && s.qty > 0) return true;
+  if (equip) for (const s of Object.values(equip)) if (s && s.item === item) return true;
   return !!stored?.includes(item);
 }
 

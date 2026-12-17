@@ -160,9 +160,13 @@ export class PlayersPanel extends Panel {
     );
 
     r.dist.classList.toggle('off', !p.online);
+    r.dist.classList.toggle('dungeon', p.online && !!p.dungeon);
     if (!p.online) {
       r.dist.textContent = 'Offline';
       r.dist.title = '';
+    } else if (p.dungeon) {
+      r.dist.textContent = `${p.dead ? '💀 ' : ''}⛓ Hầm ngục tầng ${p.dungeon}`;
+      r.dist.title = self ? 'Bạn đang ở trong hầm ngục' : 'Đang ở trong hầm ngục (vẫn giao dịch được)';
     } else if (p.dead) {
       r.dist.textContent = '💀';
       r.dist.title = 'Đã gục ngã';

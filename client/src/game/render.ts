@@ -1,12 +1,17 @@
 /**
  * Canvas 2D world renderer.
- * Passes: terrain chunks → water shimmer → ground (nests, lair, safe zone, flat buildings) → y-sorted nodes / houses /
- * fence segments / players / monsters → night layer → night fog haze → world-space overlay (nest glow, hover,
- * telegraphs, shots) → screen-space labels, bars, armor, floating text, edge arrows.
+ * Passes: terrain chunks → water shimmer → ground (nests, lair, dungeon gates, dungeon exit / stairs, safe zone, flat
+ * buildings) → y-sorted nodes / houses / fence segments / players / monsters → night layer (always dark on a dungeon
+ * floor) → night fog haze → world-space overlay (nest glow, hover, telegraphs, shots) → screen-space labels, bars,
+ * armor, floating text, edge arrows.
  */
 import {
   BUILDINGS,
+  DUNGEON_FLOORS,
+  DUNGEON_LIGHT,
   EARLY_DAYS,
+  GEAR_TIERS,
+  INTERACT_RANGE,
   ITEMS,
   MONSTER_RADIUS,
   MONSTERS,
@@ -20,7 +25,8 @@ import {
   rangedOf,
   safeRadius,
 } from '../../../shared/index';
-import type { BuildingState, BuildingType, Landmark, MonsterKind, NodeKind, NodeState, TimeState, TreasureState } from '../../../shared/index';
+import type { BuildingState, BuildingType, DungeonView, Landmark, MonsterKind, NodeKind, NodeState, TimeState, TreasureState } from '../../../shared/index';
+import { clockText, powerText } from '../ui/dungeon';
 import { hashString, nameColor, rng } from '../util/color';
 import type { MonsterView, PlayerView, RemotePlayer } from './entities';
 import type { FxLayer } from './fx';
@@ -63,7 +69,24 @@ export interface Scene {
   readonly treasures: Treasures;
   /** Night fog (màn sương) haze over the screen, 0..1 (eased: the own player is outside every fence at night). */
   readonly fog: number;
+  /** The dungeon floor shown (welcome.dungeon, updated by S2C dungeon); null in the open world. */
+  readonly dungeon: DungeonView | null;
+  /** performance.now() when each landmark was last received (dungeon gates count `sec` down from there). */
+  readonly landmarkAt: ReadonlyMap<string, number>;
 }
+
+/** Seconds left before dungeon gate `lm` closes, counted down locally from Landmark.sec. */
+export function gateLeft(sc: Pick<Scene, 'landmarkAt'>, lm: Landmark, now: number): number {
+  const at = sc.landmarkAt.get(lm.id) ?? now;
+  return Math.max(0, (lm.sec ?? 0) - Math.max(0, now - at) / 1000);
+}
+
+/** Darkness of a dungeon floor (always night underground; DUNGEON_LIGHT circles around players and portals). */
+const DUNGEON_DARK = 0.94;
+/** Dungeon gate (purple), exit portal (blue) and open stairs (gold) colours. */
+const GATE_RGB: [number, number, number] = [176, 96, 255];
+const EXIT_RGB: [number, number, number] = [90, 170, 255];
+const STAIRS_RGB: [number, number, number] = [255, 205, 90];
 
 /** Buildings drawn flat under everything else. */
 const GROUND: Partial<Record<BuildingType, true>> = { floor_wood: true, bed: true, spikes: true };
@@ -101,6 +124,9 @@ const EYES: Record<MonsterKind, { fwd: number; side: number; r: number; color: [
   brute: { fwd: 0.32, side: 0.09, r: 0.05, color: [255, 50, 40] },
   guardian: { fwd: 0.6, side: 0.11, r: 0.06, color: [255, 210, 80] },
   nest_lord: { fwd: 0.35, side: 0.09, r: 0.055, color: [255, 40, 30] },
+  skeleton: { fwd: 0.2, side: 0.065, r: 0.034, color: [120, 220, 255] },
+  bat: { fwd: 0.13, side: 0.04, r: 0.022, color: [255, 70, 90] },
+  dungeon_lord: { fwd: 0.4, side: 0.085, r: 0.05, color: [210, 110, 255] },
 };
 
 interface FencePost {
@@ -160,12 +186,14 @@ export class Renderer {
   private readonly fences = new Map<string, FenceGeom>();
   private readonly nestImages = new Map<string, HTMLCanvasElement>();
 
+  /** dungeon: the world is a dungeon floor map (dark background, no water). */
   constructor(
     readonly canvas: HTMLCanvasElement,
     private readonly world: ClientWorld,
+    private readonly dungeon = false,
   ) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
-    this.terrain = new TerrainLayer(world);
+    this.terrain = new TerrainLayer(world, dungeon);
     this.resize();
   }
 
@@ -216,7 +244,7 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#28568a';
+    ctx.fillStyle = this.dungeon ? '#0a080d' : '#28568a';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
     const tx0 = Math.max(0, Math.floor(this.vx0) - 1);
@@ -228,13 +256,21 @@ export class Renderer {
     ctx.setTransform(this.s, 0, 0, this.s, this.ox, this.oy);
     this.terrain.drawShimmer(ctx, tx0, ty0, tx1, ty1, now);
 
-    // Ground layer.
+    // Ground layer (dungeon gates over the burnt nest they opened on).
     for (const lm of sc.landmarks.values()) {
       if (lm.kind === 'nest') {
         if (this.visible(lm.x, lm.y, NEST_RADIUS + 1)) this.drawNest(lm);
-      } else if (this.visible(lm.x, lm.y, 4)) this.drawLair(lm, now);
+      } else if (lm.kind === 'boss_lair' && this.visible(lm.x, lm.y, 4)) this.drawLair(lm, now);
     }
-    const early = sc.time.day <= EARLY_DAYS && !!sc.home;
+    for (const lm of sc.landmarks.values()) {
+      if (lm.kind === 'dungeon' && this.visible(lm.x, lm.y, 3)) this.drawVortex(lm.x + 0.5, lm.y + 0.5, 1.1, GATE_RGB, lm.active, now, hashString(lm.id));
+    }
+    const dg = sc.dungeon;
+    if (dg) {
+      if (dg.stairs && this.visible(dg.stairs.x, dg.stairs.y, 3)) this.drawStairs(dg.stairs.x, dg.stairs.y, dg.cleared, now);
+      if (this.visible(dg.exit.x, dg.exit.y, 3)) this.drawVortex(dg.exit.x + 0.5, dg.exit.y + 0.5, 0.95, EXIT_RGB, true, now, 7);
+    }
+    const early = !dg && sc.time.day <= EARLY_DAYS && !!sc.home;
     if (early) this.drawSafeZone(sc.home!, now, 1);
 
     // Ground buildings now; everything with height goes into the y-sorted list.
@@ -295,12 +331,12 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
 
-    // Night.
-    const dark = darkness(sc.time.t, sc.dayFraction);
+    // Night (a dungeon floor is always dark: only players and portals light it).
+    const dark = dg ? DUNGEON_DARK : darkness(sc.time.t, sc.dayFraction);
     if (dark > 0.01) {
       this.collectLights(sc, now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      this.lighting.render(ctx, dark * 0.9, this.lights, this.dpr, sc.time.bloodMoon);
+      this.lighting.render(ctx, dg ? dark : dark * 0.9, this.lights, this.dpr, !dg && sc.time.bloodMoon, !!dg);
     }
     // Night fog: outside every fence at night (eyes, hover and labels below stay on top of it).
     if (sc.fog > 0.01) {
@@ -310,7 +346,7 @@ export class Renderer {
 
     // World-space overlay (stays readable at night).
     ctx.setTransform(this.s, 0, 0, this.s, this.ox, this.oy);
-    if (dark > 0.05) {
+    if (dark > 0.05 && !dg) {
       this.drawNestGlow(sc, now, dark);
       if (early) this.drawSafeZone(sc.home!, now, 0.55 * dark);
     }
@@ -819,6 +855,156 @@ export class Renderer {
     }
   }
 
+  /**
+   * A portal on the ground at (cx, cy), radius R: a ring of standing stones with glowing runes around a swirling
+   * vortex in `rgb` (dungeon gate: purple; dungeon exit: blue). Inactive: dim, no swirl.
+   */
+  private drawVortex(cx: number, cy: number, R: number, rgb: [number, number, number], active: boolean, now: number, seed: number): void {
+    const ctx = this.ctx;
+    const [r, g, b] = rgb;
+    const t = now * 0.001;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + seed);
+    ctx.save();
+    if (!active) ctx.globalAlpha = 0.5;
+    // Outer pulse ring on the ground.
+    if (active) {
+      ctx.strokeStyle = `rgba(${r},${g},${b},${(0.18 + 0.25 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 0.08;
+      circle(ctx, cx, cy, R + 0.42 + 0.12 * pulse);
+      ctx.stroke();
+    }
+    // Pit with the vortex: near black in the middle, bright at the rim.
+    const pit = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    pit.addColorStop(0, 'rgba(3,0,8,0.98)');
+    pit.addColorStop(0.5, `rgba(${Math.round(r * 0.25)},${Math.round(g * 0.12)},${Math.round(b * 0.35)},0.96)`);
+    pit.addColorStop(0.86, `rgba(${r},${g},${b},0.85)`);
+    pit.addColorStop(1, `rgba(${r},${g},${b},0.25)`);
+    ctx.fillStyle = pit;
+    circle(ctx, cx, cy, R);
+    ctx.fill();
+    // Spiral arms turning inward.
+    ctx.lineCap = 'round';
+    const arms = 4;
+    for (let i = 0; i < arms; i++) {
+      const a0 = (active ? t * 1.7 : 0) + (i / arms) * Math.PI * 2 + seed;
+      ctx.strokeStyle = `rgba(${Math.min(255, r + 60)},${Math.min(255, g + 60)},${Math.min(255, b + 40)},${active ? 0.55 : 0.25})`;
+      ctx.lineWidth = 0.055;
+      ctx.beginPath();
+      for (let k = 0; k <= 10; k++) {
+        const f = k / 10;
+        const rr = R * (0.92 - 0.78 * f);
+        const a = a0 + f * 2.6;
+        const x = cx + Math.cos(a) * rr;
+        const y = cy + Math.sin(a) * rr;
+        if (k) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // Ring of stones, every other one with a glowing rune.
+    const n = 10;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + 0.2;
+      const x = cx + Math.cos(a) * (R + 0.18);
+      const y = cy + Math.sin(a) * (R + 0.18);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ellipse(ctx, x + 0.03, y + 0.06, 0.16, 0.08);
+      ctx.fill();
+      ctx.fillStyle = i % 2 ? '#4a4452' : '#575060';
+      rrect(ctx, x - 0.13, y - 0.22, 0.26, 0.3, 0.07);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = 0.025;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(200,190,215,0.25)';
+      ctx.fillRect(x - 0.1, y - 0.2, 0.2, 0.04);
+      if (i % 2 === 0) {
+        const k = active ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3 + i)) : 0.25;
+        ctx.fillStyle = `rgba(${r},${g},${b},${k.toFixed(3)})`;
+        ctx.fillRect(x - 0.03, y - 0.14, 0.06, 0.14);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Stairs down on a dungeon floor (tile x, y): steps sinking into the dark inside a stone frame. Locked (boss alive):
+   * dim, crossed chains and a padlock. Open: a pulsing gold rim.
+   */
+  private drawStairs(x: number, y: number, open: boolean, now: number): void {
+    const ctx = this.ctx;
+    const cx = x + 0.5;
+    const cy = y + 0.5;
+    const S = 1.4;
+    const left = cx - S / 2;
+    const top = cy - S / 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    rrect(ctx, left - 0.1, top - 0.02, S + 0.2, S + 0.2, 0.14);
+    ctx.fill();
+    ctx.fillStyle = '#3e3746';
+    rrect(ctx, left - 0.12, top - 0.12, S + 0.24, S + 0.24, 0.14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = 0.035;
+    ctx.stroke();
+    // Steps, darker the deeper they go (top = highest).
+    const steps = 5;
+    const sh = S / steps;
+    for (let i = 0; i < steps; i++) {
+      const v = 128 - i * 24;
+      ctx.fillStyle = `rgb(${Math.round(v * 0.72)},${Math.round(v * 0.66)},${Math.round(v * 0.8)})`;
+      ctx.fillRect(left, top + i * sh, S, sh);
+      ctx.fillStyle = `rgba(230,220,245,${(0.28 - i * 0.05).toFixed(3)})`;
+      ctx.fillRect(left, top + i * sh, S, 0.035);
+    }
+    const deep = ctx.createLinearGradient(0, top + S * 0.45, 0, top + S);
+    deep.addColorStop(0, 'rgba(0,0,0,0)');
+    deep.addColorStop(1, 'rgba(0,0,0,0.75)');
+    ctx.fillStyle = deep;
+    ctx.fillRect(left, top, S, S);
+    if (open) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
+      ctx.strokeStyle = `rgba(${STAIRS_RGB.join(',')},${(0.55 + 0.4 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 0.07;
+      rrect(ctx, left - 0.08, top - 0.08, S + 0.16, S + 0.16, 0.12);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(${STAIRS_RGB.join(',')},${(0.25 * (1 - pulse)).toFixed(3)})`;
+      ctx.lineWidth = 0.05;
+      rrect(ctx, left - 0.2 - pulse * 0.15, top - 0.2 - pulse * 0.15, S + 0.4 + pulse * 0.3, S + 0.4 + pulse * 0.3, 0.2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(left, top, S, S);
+      // Two chains crossing the opening.
+      for (const [x0, y0, x1, y1] of [
+        [left - 0.05, top + 0.05, left + S + 0.05, top + S - 0.05],
+        [left + S + 0.05, top + 0.05, left - 0.05, top + S - 0.05],
+      ]) {
+        const len = Math.hypot(x1 - x0, y1 - y0);
+        const a = Math.atan2(y1 - y0, x1 - x0);
+        const links = Math.floor(len / 0.13);
+        for (let i = 0; i <= links; i++) {
+          const f = i / links;
+          ctx.save();
+          ctx.translate(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+          ctx.rotate(a);
+          ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+          ctx.lineWidth = 0.05;
+          if (i % 2) ellipse(ctx, 0, 0, 0.085, 0.022);
+          else ellipse(ctx, 0, 0, 0.085, 0.05);
+          ctx.stroke();
+          ctx.strokeStyle = '#a8a6b2';
+          ctx.lineWidth = 0.028;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      drawEmoji(ctx, '🔒', cx, cy, 0.55);
+    }
+    ctx.restore();
+  }
+
   private drawPlayer(p: PlayerView, now: number): void {
     const ctx = this.ctx;
     const st = p.state;
@@ -854,6 +1040,24 @@ export class Renderer {
     ctx.fill();
     ctx.lineWidth = 0.045;
     ctx.stroke();
+    // Worn body armor (PlayerState.armor): a ring and shoulder plates in its set's colour (GEAR_TIERS).
+    const tier = st.armor && !st.dead ? ITEMS[st.armor]?.gear?.tier : undefined;
+    if (tier) {
+      const color = GEAR_TIERS[tier].color;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 0.05;
+      circle(ctx, 0, 0, PLAYER_RADIUS - 0.04);
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 0.025;
+      for (const sgn of [-1, 1]) {
+        const a = p.a + sgn * Math.PI * 0.5;
+        circle(ctx, Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0.075);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
     ctx.fillStyle = 'rgba(255,255,255,0.2)';
     circle(ctx, -0.08, -0.09, 0.12);
     ctx.fill();
@@ -1065,6 +1269,268 @@ export class Renderer {
       ctx.fillStyle = '#151515';
       circle(ctx, 0.51, 0, 0.03);
       ctx.fill();
+    } else if (kind === 'skeleton') {
+      // Bộ xương: bone arms reaching forward, a ribcage along the spine, a skull with dark sockets.
+      const bob = Math.sin(phase * 1.1) * 0.04;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const sgn of [-1, 1]) {
+        const pts: [number, number][] = [
+          [-0.02, sgn * 0.2],
+          [0.16, sgn * 0.3 + bob * sgn],
+          [0.4, sgn * 0.19 - bob * sgn],
+        ];
+        for (const [w, c] of [
+          [0.08, 'rgba(0,0,0,0.55)'],
+          [0.045, '#e6e0cc'],
+        ] as const) {
+          ctx.strokeStyle = c;
+          ctx.lineWidth = w;
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          ctx.lineTo(pts[1][0], pts[1][1]);
+          ctx.lineTo(pts[2][0], pts[2][1]);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#e6e0cc';
+        circle(ctx, pts[2][0], pts[2][1], 0.045);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(30,26,22,0.55)';
+      ellipse(ctx, -0.07, 0, 0.22, 0.25);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = 0.08;
+      ctx.beginPath();
+      ctx.moveTo(-0.3, 0);
+      ctx.lineTo(0.08, 0);
+      ctx.stroke();
+      ctx.strokeStyle = def.color;
+      ctx.lineWidth = 0.045;
+      ctx.stroke();
+      for (const x of [-0.2, -0.11, -0.02]) {
+        for (const sgn of [-1, 1]) {
+          ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+          ctx.lineWidth = 0.06;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.quadraticCurveTo(x + 0.03, sgn * 0.22, x - 0.07, sgn * 0.25);
+          ctx.stroke();
+          ctx.strokeStyle = def.color;
+          ctx.lineWidth = 0.035;
+          ctx.stroke();
+        }
+      }
+      // skull + jaw
+      ctx.fillStyle = '#d6cfba';
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 0.03;
+      rrect(ctx, 0.22, -0.075, 0.12, 0.15, 0.04);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ece6d2';
+      circle(ctx, 0.17, 0, 0.15);
+      ctx.fill();
+      ctx.lineWidth = 0.035;
+      ctx.stroke();
+      ctx.fillStyle = '#1a1420';
+      for (const sgn of [-1, 1]) {
+        circle(ctx, eye.fwd, sgn * eye.side, eye.r * 1.7);
+        ctx.fill();
+      }
+    } else if (kind === 'bat') {
+      // Dơi hang: small dark body, flapping membrane wings, pointed ears.
+      const flap = 0.5 + 0.5 * Math.sin(phase * 3.4);
+      const span = 0.3 + 0.2 * flap;
+      ctx.lineJoin = 'round';
+      for (const sgn of [-1, 1]) {
+        ctx.fillStyle = '#2b2138';
+        ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+        ctx.lineWidth = 0.025;
+        ctx.beginPath();
+        ctx.moveTo(0.05, sgn * 0.05);
+        ctx.lineTo(0.12, sgn * span * 0.72);
+        ctx.lineTo(-0.02, sgn * span);
+        ctx.quadraticCurveTo(-0.06, sgn * span * 0.76, -0.12, sgn * span * 0.62);
+        ctx.quadraticCurveTo(-0.15, sgn * span * 0.4, -0.2, sgn * span * 0.36);
+        ctx.quadraticCurveTo(-0.15, sgn * span * 0.18, -0.08, sgn * 0.05);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(140,112,170,0.55)';
+        ctx.lineWidth = 0.018;
+        ctx.beginPath();
+        ctx.moveTo(0.04, sgn * 0.05);
+        ctx.lineTo(-0.02, sgn * span);
+        ctx.moveTo(0.04, sgn * 0.05);
+        ctx.lineTo(-0.12, sgn * span * 0.62);
+        ctx.moveTo(0.04, sgn * 0.05);
+        ctx.lineTo(-0.2, sgn * span * 0.36);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 0.025;
+      ctx.fillStyle = def.color;
+      ellipse(ctx, -0.02, 0, 0.13, 0.085);
+      ctx.fill();
+      ctx.stroke();
+      for (const sgn of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(0.1, sgn * 0.025);
+        ctx.lineTo(0.2, sgn * 0.085);
+        ctx.lineTo(0.08, sgn * 0.075);
+        ctx.closePath();
+        ctx.fill();
+      }
+      circle(ctx, 0.1, 0, 0.07);
+      ctx.fill();
+      ctx.stroke();
+    } else if (kind === 'dungeon_lord') {
+      // Chúa hầm ngục: a hulking black-armored king in violet: aura, tattered cape, spiked pauldrons, a horned helm
+      // with a golden crown and a runic greatsword.
+      const bob = Math.sin(phase * 0.6) * 0.04;
+      const glow = 0.55 + 0.45 * Math.sin(now * 0.005 + phase * 0.3);
+      const aura = ctx.createRadialGradient(0, 0, R * 0.6, 0, 0, R * 1.65);
+      aura.addColorStop(0, `rgba(150,60,255,${(0.36 * glow).toFixed(3)})`);
+      aura.addColorStop(1, 'rgba(150,60,255,0)');
+      ctx.fillStyle = aura;
+      circle(ctx, 0, 0, R * 1.65);
+      ctx.fill();
+      // cape, behind
+      const wave = Math.sin(phase * 0.8) * 0.05;
+      ctx.fillStyle = '#1b0e28';
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.lineWidth = 0.04;
+      ctx.beginPath();
+      ctx.moveTo(-0.05, -R * 0.86);
+      ctx.quadraticCurveTo(-R * 1.05, -R * 0.95 + wave, -R * 1.2, -R * 0.5);
+      for (let i = 0; i <= 6; i++) {
+        const f = i / 6;
+        const yy = -R * 0.5 + f * R;
+        ctx.lineTo(-R * (1.2 + (i % 2 ? 0.12 : 0)) + (i % 2 ? wave : -wave), yy);
+      }
+      ctx.quadraticCurveTo(-R * 1.05, R * 0.95 - wave, -0.05, R * 0.86);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // greatsword in the right hand
+      ctx.save();
+      ctx.translate(0.12, R * 0.74 - bob);
+      ctx.rotate(-0.14 + Math.sin(phase * 0.6) * 0.07);
+      ctx.fillStyle = '#2a2338';
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.lineWidth = 0.03;
+      ctx.beginPath();
+      ctx.moveTo(0, -0.055);
+      ctx.lineTo(0.86, -0.04);
+      ctx.lineTo(0.98, 0);
+      ctx.lineTo(0.86, 0.04);
+      ctx.lineTo(0, 0.055);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(200,130,255,${glow.toFixed(3)})`;
+      ctx.lineWidth = 0.025;
+      ctx.beginPath();
+      ctx.moveTo(0.12, 0);
+      ctx.lineTo(0.8, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#c9a640';
+      ctx.fillRect(-0.035, -0.14, 0.07, 0.28);
+      ctx.restore();
+      // gauntlets
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 0.04;
+      for (const sgn of [-1, 1]) {
+        ctx.fillStyle = '#251a31';
+        rrect(ctx, 0.02, sgn < 0 ? -R + 0.02 + bob : R - 0.2 - bob, 0.44, 0.18, 0.06);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // body: violet under black plate armor
+      ctx.fillStyle = def.color;
+      circle(ctx, 0, 0, R - 0.02);
+      ctx.fill();
+      ctx.lineWidth = 0.07;
+      ctx.stroke();
+      ctx.fillStyle = '#1d1427';
+      circle(ctx, -0.04, 0, R * 0.78);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(160,110,215,0.5)';
+      ctx.lineWidth = 0.03;
+      for (const rr of [R * 0.42, R * 0.6]) {
+        ctx.beginPath();
+        ctx.arc(-0.04, 0, rr, Math.PI * 0.62, Math.PI * 1.38);
+        ctx.stroke();
+      }
+      // spiked pauldrons
+      for (const sgn of [-1, 1]) {
+        ctx.fillStyle = '#2d2139';
+        ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+        ctx.lineWidth = 0.035;
+        circle(ctx, -0.04, sgn * R * 0.6, 0.2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#9b8bb2';
+        for (const dx of [-0.12, 0, 0.12]) {
+          ctx.beginPath();
+          ctx.moveTo(-0.04 + dx - 0.04, sgn * (R * 0.6 + 0.12));
+          ctx.lineTo(-0.04 + dx, sgn * (R * 0.6 + 0.3));
+          ctx.lineTo(-0.04 + dx + 0.04, sgn * (R * 0.6 + 0.12));
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      // horns
+      for (const sgn of [-1, 1]) {
+        ctx.fillStyle = '#c4b6da';
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.lineWidth = 0.03;
+        ctx.beginPath();
+        ctx.moveTo(0.18, sgn * 0.13);
+        ctx.quadraticCurveTo(0.12, sgn * 0.44, 0.48, sgn * 0.46);
+        ctx.quadraticCurveTo(0.3, sgn * 0.31, 0.32, sgn * 0.1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // helm
+      ctx.fillStyle = '#2a1f36';
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.lineWidth = 0.04;
+      circle(ctx, 0.25, 0, 0.21);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = `rgba(200,120,255,${(0.35 * glow).toFixed(3)})`;
+      for (const sgn of [-1, 1]) {
+        circle(ctx, eye.fwd, sgn * eye.side, eye.r * 2.3);
+        ctx.fill();
+      }
+      // golden crown on the back of the helm, with a violet gem
+      ctx.fillStyle = '#e8c050';
+      ctx.strokeStyle = 'rgba(60,40,0,0.8)';
+      for (let i = 0; i < 5; i++) {
+        const a = Math.PI * (0.6 + i * 0.2);
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        ctx.beginPath();
+        ctx.moveTo(0.25 + c * 0.15 - sn * 0.05, sn * 0.15 + c * 0.05);
+        ctx.lineTo(0.25 + c * 0.31, sn * 0.31);
+        ctx.lineTo(0.25 + c * 0.15 + sn * 0.05, sn * 0.15 - c * 0.05);
+        ctx.closePath();
+        ctx.fill();
+        ctx.lineWidth = 0.018;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#e8c050';
+      ctx.lineWidth = 0.05;
+      ctx.beginPath();
+      ctx.arc(0.25, 0, 0.15, Math.PI * 0.55, Math.PI * 1.45);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(190,90,255,${(0.6 + 0.4 * glow).toFixed(3)})`;
+      circle(ctx, 0.25 - 0.15, 0, 0.045);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
     } else {
       // guardian: octagonal stone colossus, gold-banded fists, glowing runes and a golden aura
       const sway = Math.sin(phase * 0.5) * 0.05;
@@ -1168,6 +1634,31 @@ export class Renderer {
     L.length = 0;
     const tp = this.s / this.dpr;
     const self = sc.self;
+    const dg = sc.dungeon;
+    if (dg) {
+      // Underground: DUNGEON_LIGHT tiles around every player and both portals; nothing else gives light.
+      const flick = 1 + 0.02 * Math.sin(now * 0.006);
+      L.push({ x: this.sx(self.x), y: this.sy(self.y), r: DUNGEON_LIGHT * tp * flick, warm: false });
+      for (const p of sc.players.values()) {
+        if (p.state.dead || !this.visible(p.x, p.y, DUNGEON_LIGHT)) continue;
+        L.push({ x: this.sx(p.x), y: this.sy(p.y), r: DUNGEON_LIGHT * tp * flick, warm: false });
+      }
+      const pulse = 1 + 0.05 * Math.sin(now * 0.003);
+      if (this.visible(dg.exit.x, dg.exit.y, DUNGEON_LIGHT)) {
+        L.push({ x: this.sx(dg.exit.x + 0.5), y: this.sy(dg.exit.y + 0.5), r: DUNGEON_LIGHT * tp * pulse, warm: false, glow: EXIT_RGB });
+      }
+      const st = dg.stairs;
+      if (st && this.visible(st.x, st.y, DUNGEON_LIGHT)) {
+        L.push({
+          x: this.sx(st.x + 0.5),
+          y: this.sy(st.y + 0.5),
+          r: DUNGEON_LIGHT * (dg.cleared ? 1 : 0.6) * tp * pulse,
+          warm: false,
+          glow: dg.cleared ? STAIRS_RGB : [130, 110, 160],
+        });
+      }
+      return;
+    }
     L.push({ x: this.sx(self.x), y: this.sy(self.y), r: 3.5 * tp * (1 + 0.015 * Math.sin(now * 0.004)), warm: false });
     for (const p of sc.players.values()) {
       if (p.state.dead || !this.visible(p.x, p.y, 3)) continue;
@@ -1185,8 +1676,9 @@ export class Renderer {
       L.push({ x: this.sx(cx), y: this.sy(cy), r: radius * tp * f, warm: b.type !== 'core' || (b.level ?? 1) < 4 });
     }
     for (const lm of sc.landmarks.values()) {
-      if (lm.kind !== 'boss_lair' || !lm.active || !this.visible(lm.x, lm.y, 4)) continue;
-      L.push({ x: this.sx(lm.x + 0.5), y: this.sy(lm.y + 0.5), r: 3 * tp, warm: true });
+      if (!lm.active || lm.kind === 'nest' || !this.visible(lm.x, lm.y, 4)) continue;
+      if (lm.kind === 'dungeon') L.push({ x: this.sx(lm.x + 0.5), y: this.sy(lm.y + 0.5), r: 3 * tp * (1 + 0.06 * Math.sin(now * 0.003)), warm: false, glow: GATE_RGB });
+      else L.push({ x: this.sx(lm.x + 0.5), y: this.sy(lm.y + 0.5), r: 3 * tp, warm: true });
     }
   }
 
@@ -1349,13 +1841,17 @@ export class Renderer {
       if (def.boss || !this.visible(m.x, m.y, 1)) continue;
       const R = monsterRadius(m.state.kind);
       const y = this.sy(m.y - R) - 10;
+      const lord = !!(def.nestBoss || def.dungeonBoss);
       // Attacking the own house: a bobbing red marker over its head (the compass points at it when off-screen).
-      if (this.raidsHome(sc, m)) this.drawRaidMarker(this.sx(m.x), y - (m.state.hp < m.state.maxHp || def.nestBoss ? 14 : 0), now);
-      // A nest boss always shows its bar and a crown label; other monsters only once hurt.
-      if (m.state.hp >= m.state.maxHp && !def.nestBoss) continue;
+      if (this.raidsHome(sc, m)) this.drawRaidMarker(this.sx(m.x), y - (m.state.hp < m.state.maxHp || lord ? 14 : 0), now);
+      // A nest / dungeon boss always shows its bar and a crown label; other monsters only once hurt.
+      if (m.state.hp >= m.state.maxHp && !lord) continue;
       const w = R > 0.4 ? 44 : 30;
-      this.bar(this.sx(m.x) - w / 2, y, w, m.state.hp / m.state.maxHp, '#e85040');
-      if (def.nestBoss) this.label(`👑 ${def.name}`, this.sx(m.x), y - 4, '#ffb4a0', 12, 800);
+      this.bar(this.sx(m.x) - w / 2, y, w, m.state.hp / m.state.maxHp, def.dungeonBoss ? '#b060ff' : '#e85040');
+      if (def.dungeonBoss) {
+        const last = !!sc.dungeon && sc.dungeon.floor >= DUNGEON_FLOORS;
+        this.label(`👑 ${def.name}${last ? ' · trùm cuối' : ''}`, this.sx(m.x), y - 4, '#e0b8ff', 12, 800);
+      } else if (def.nestBoss) this.label(`👑 ${def.name}`, this.sx(m.x), y - 4, '#ffb4a0', 12, 800);
     }
     for (const lm of sc.landmarks.values()) {
       if (lm.kind === 'nest') {
@@ -1381,9 +1877,15 @@ export class Renderer {
         }
         continue;
       }
+      if (lm.kind === 'dungeon') {
+        if (!this.visible(lm.x, lm.y, 3)) continue;
+        this.drawGateLabel(sc, lm, now);
+        continue;
+      }
       if (!this.visible(lm.x, lm.y, 3)) continue;
       this.label(lm.name, this.sx(lm.x + 0.5), this.sy(lm.y + 0.5 - 2.9), lm.active ? '#ffd27a' : '#b8b8b8', 13, 700);
     }
+    if (sc.dungeon) this.drawDungeonLabels(sc, sc.dungeon, now);
     for (const h of this.world.cores.values()) {
       const own = h.owner === sc.username;
       if (!this.visible(h.x + 0.5, h.y, 2)) continue;
@@ -1404,8 +1906,8 @@ export class Renderer {
         const R = monsterRadius(h.m.state.kind);
         const why = h.blocked === 'fence' ? ' · 🚧 bên kia rào' : h.blocked === 'ammo' ? ' · hết mũi tên' : '';
         const def = MONSTERS[h.m.state.kind];
-        // Above the crown label of a nest boss.
-        this.label(def.name + why, this.sx(h.m.x), this.sy(h.m.y - R) - (def.nestBoss ? 30 : 16), h.inRange ? '#ffdddd' : '#ffb0b0', 11);
+        // Above the crown label of a nest / dungeon boss.
+        this.label(def.name + why, this.sx(h.m.x), this.sy(h.m.y - R) - (def.nestBoss || def.dungeonBoss ? 30 : 16), h.inRange ? '#ffdddd' : '#ffb0b0', 11);
       } else {
         let name: string;
         if (h.b.type === 'core') name = h.b.owner === sc.username ? '🏠 Nhà của bạn' : `📦 Kho nhà ${sc.nameOf(h.b.owner)}`;
@@ -1413,6 +1915,47 @@ export class Renderer {
         const text = h.inRange ? `${name} — E để mở` : `${name} — lại gần để mở`;
         const y = h.b.type === 'core' ? this.sy(this.houseRect(h.b).top) - 40 : this.sy(this.buildingTop(h.b)) - 12;
         this.label(text, this.sx(h.b.x + 0.5), y, h.inRange ? '#ffe9a8' : '#ffb0b0', 11);
+      }
+    }
+  }
+
+  /** Own player within INTERACT_RANGE of tile (x, y) (same measure as Game.distToTile). */
+  private inReach(sc: Scene, x: number, y: number): boolean {
+    return Math.hypot(x + 0.5 - sc.self.x, y + 0.5 - sc.self.y) <= INTERACT_RANGE;
+  }
+
+  /** Dungeon gate: name (+ strength), time left, deepest floor, players inside; "E" prompt in reach. */
+  private drawGateLabel(sc: Scene, lm: Landmark, now: number): void {
+    const x = this.sx(lm.x + 0.5);
+    const y = this.sy(lm.y + 0.5 - 1.75);
+    const pulse = 0.75 + 0.25 * Math.sin(now * 0.004 + lm.x);
+    const p = powerText(lm.rank);
+    this.label(`⛓ Cổng hầm ngục${p ? ` ${p}` : ''}`, x, y - 14, `rgba(${Math.round(215 * pulse)},${Math.round(170 * pulse)},255,1)`, 14, 800);
+    const reached = lm.reached ?? 0;
+    const parts = [`⏳ ${clockText(gateLeft(sc, lm, now))}`, reached > 0 ? `sâu nhất tầng ${reached}/${DUNGEON_FLOORS}` : 'chưa ai vào'];
+    if (lm.inside) parts.push(`👥 ${lm.inside}`);
+    this.label(parts.join(' · '), x, y, '#e2d4ff', 11, 700);
+    if (lm.active && this.inReach(sc, lm.x, lm.y)) this.label('E: vào hầm ngục', x, this.sy(lm.y + 0.5 + 1.75) + 12, '#fff2a8', 12, 800);
+  }
+
+  /** Dungeon floor: exit portal and stairs labels, "E" prompts in reach. */
+  private drawDungeonLabels(sc: Scene, d: DungeonView, now: number): void {
+    const ex = d.exit;
+    if (this.visible(ex.x, ex.y, 3)) {
+      const x = this.sx(ex.x + 0.5);
+      this.label('🌀 Lối ra', x, this.sy(ex.y + 0.5 - 1.55), '#a8d4ff', 13, 800);
+      if (this.inReach(sc, ex.x, ex.y)) this.label('E: rời hầm ngục', x, this.sy(ex.y + 0.5 + 1.55) + 12, '#d8ecff', 12, 800);
+    }
+    const st = d.stairs;
+    if (st && this.visible(st.x, st.y, 3)) {
+      const x = this.sx(st.x + 0.5);
+      const y = this.sy(st.y + 0.5 - 1.1);
+      if (d.cleared) {
+        const pulse = 0.8 + 0.2 * Math.sin(now * 0.006);
+        this.label(`⬇ Xuống tầng ${d.floor + 1}`, x, y, `rgba(255,${Math.round(214 * pulse)},${Math.round(110 * pulse)},1)`, 14, 800);
+        if (this.inReach(sc, st.x, st.y)) this.label(`E: xuống tầng ${d.floor + 1}`, x, this.sy(st.y + 0.5 + 1.1) + 12, '#fff2a8', 12, 800);
+      } else {
+        this.label('🔒 Cầu thang · hạ Chúa hầm ngục để mở', x, y, '#bdb4c8', 12, 700);
       }
     }
   }
@@ -1450,6 +1993,13 @@ export class Renderer {
    * attacking the own house (red, pulsing) so you know which side of the fence to shoot at.
    */
   private drawCompass(sc: Scene): void {
+    const dg = sc.dungeon;
+    if (dg) {
+      // Open stairs (or, once the last floor is cleared, the exit) when off-screen.
+      if (dg.cleared && dg.stairs) this.edgeArrow(sc, dg.stairs.x + 0.5, dg.stairs.y + 0.5, '⬇️', '#ffd24a', 'Cầu thang · ');
+      else if (dg.cleared) this.edgeArrow(sc, dg.exit.x + 0.5, dg.exit.y + 0.5, '🌀', '#7ab8ff', 'Lối ra · ');
+      return;
+    }
     for (const lm of sc.landmarks.values()) {
       if (lm.kind !== 'boss_lair') continue;
       this.edgeArrow(sc, lm.x + 0.5, lm.y + 0.5, lm.active ? '👹' : '💤', lm.active ? '#ff5a4a' : '#9a9a9a', '');
@@ -1484,7 +2034,7 @@ export class Renderer {
     // stat bars + story card, clock + countdown, side menu, hotbar, minimap (the HUD lives in the square view).
     const avoid: [number, number, number, number][] = [
       [0, 0, 300, 250],
-      [W - 300, 0, W, 170],
+      [W - 300, 0, W, sc.dungeon ? 340 : 170], // + the dungeon box under the top-right buttons
       [W - 170, H / 2 - 150, W, H / 2 + 150],
       [W / 2 - 220, H - 110, W / 2 + 220, H],
       [W - 210, H - 230, W, H],
@@ -1519,7 +2069,16 @@ export class Renderer {
 }
 
 /** Edge-arrow emoji for a monster attacking the own house. */
-const RAID_EMOJI: Record<MonsterKind, string> = { zombie: '🧟', wolf: '🐺', brute: '👹', guardian: '🗿', nest_lord: '👑' };
+const RAID_EMOJI: Record<MonsterKind, string> = {
+  zombie: '🧟',
+  wolf: '🐺',
+  brute: '👹',
+  guardian: '🗿',
+  nest_lord: '👑',
+  skeleton: '💀',
+  bat: '🦇',
+  dungeon_lord: '☠️',
+};
 
 /** Always-positive remainder. */
 function mod(a: number, n: number): number {

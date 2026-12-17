@@ -3,11 +3,12 @@
  * Balance numbers are prototype values; change them here, not in game logic.
  * Talents and XP live in progression.ts.
  */
-import type { BiomeId, BuildingType, Cost, ItemId, MonsterKind, NodeKind, StationType, TreasureTier } from './types';
+import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, NodeKind, StationType, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
 
-export type ItemKind = 'resource' | 'tool' | 'weapon' | 'food' | 'medical';
+/** gear (2026-12-17): worn in an equipment slot (trang bị, gear.ts), not used from the hotbar. */
+export type ItemKind = 'resource' | 'tool' | 'weapon' | 'food' | 'medical' | 'gear';
 
 export interface ItemDef {
   id: ItemId;
@@ -34,6 +35,13 @@ export interface ItemDef {
    * Without `ranged` a weapon is melee: HIT_RANGE, and never across an intact fence (see fenceSeparates).
    */
   ranged?: { range: number; ammo: ItemId };
+  /**
+   * Gear piece (kind 'gear', maxStack 1): worn in equipment slot `part` (C2S equip), it adds `atk` percent to
+   * the damage of every hit on a monster and `def` defense points (damage taken × 100 / (100 + def)). Each upgrade
+   * level adds GEAR_LEVEL_BONUS of the base values; a full set of one tier adds GEAR_SET_BONUS (gear.ts).
+   * Held in the hand a gear piece does nothing (fist damage).
+   */
+  gear?: { part: GearPart; tier: GearTier; atk: number; def: number };
 }
 
 export const FIST = { damage: 5, cooldown: 0.5 } as const;
@@ -61,11 +69,33 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   arrow: { id: 'arrow', name: 'Mũi tên', icon: '🪶', kind: 'resource', maxStack: STACK_MAX },
   // Water flask: drink anywhere (F). Sold in the shop; at a lake or river you can drink for free (C2S drink).
   water: { id: 'water', name: 'Bình nước', icon: '💧', kind: 'food', maxStack: STACK_MAX, stamina: 60 },
+  // 2026-12-17: dungeon resource (hầm ngục, dungeon.ts): dropped by dungeon monsters and floor bosses, used for tier 2 / 3 gear.
+  crystal: { id: 'crystal', name: 'Tinh thạch', icon: '🔷', kind: 'resource', maxStack: STACK_MAX },
+  // Gear sets (trang bị, gear.ts). atk = +% damage on monsters, def = defense points. Tier 1 is crafted from basic
+  // resources, tier 2 needs dungeon crystals, tier 3 also ancient shards (or drops from deep floor bosses).
+  hunter_knife: { id: 'hunter_knife', name: 'Dao săn', icon: '🔪', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 1, atk: 10, def: 0 } },
+  hunter_vest: { id: 'hunter_vest', name: 'Áo da', icon: '🦺', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 1, atk: 0, def: 10 } },
+  hunter_gloves: { id: 'hunter_gloves', name: 'Găng da', icon: '🧤', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 1, atk: 4, def: 4 } },
+  hunter_boots: { id: 'hunter_boots', name: 'Ủng da', icon: '🥾', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 1, atk: 0, def: 6 } },
+  crystal_hammer: { id: 'crystal_hammer', name: 'Búa tinh thạch', icon: '🔨', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 2, atk: 25, def: 0 } },
+  crystal_armor: { id: 'crystal_armor', name: 'Giáp tinh thạch', icon: '🥋', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 2, atk: 0, def: 25 } },
+  crystal_gloves: { id: 'crystal_gloves', name: 'Găng tinh thạch', icon: '🥊', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 2, atk: 10, def: 10 } },
+  crystal_boots: { id: 'crystal_boots', name: 'Giày tinh thạch', icon: '👟', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 2, atk: 0, def: 15 } },
+  royal_scepter: { id: 'royal_scepter', name: 'Trượng cổ vương', icon: '🪄', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 3, atk: 45, def: 0 } },
+  royal_armor: { id: 'royal_armor', name: 'Giáp cổ vương', icon: '🛡️', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 3, atk: 0, def: 45 } },
+  royal_gloves: { id: 'royal_gloves', name: 'Găng cổ vương', icon: '🦾', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 3, atk: 18, def: 18 } },
+  royal_boots: { id: 'royal_boots', name: 'Giày cổ vương', icon: '👢', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 3, atk: 0, def: 27 } },
 };
 
-/** Base gather power from the held item. Talents add to it: see gatherPowerWith in progression.ts. */
+/**
+ * Base gather power from the held item. Talents add to it: see gatherPowerWith in progression.ts.
+ * 0 = the held item cannot gather this kind at all: trees and rocks need a tool (NodeDef.tool) since 2026-12-17,
+ * bushes are picked with anything (power 1).
+ */
 export function gatherPower(held: ItemId | null, kind: NodeKind): number {
-  return (held && ITEMS[held].gather?.[kind]) || 1;
+  const own = held ? ITEMS[held].gather?.[kind] : undefined;
+  if (own) return own;
+  return NODES[kind].tool ? 0 : 1;
 }
 
 /** Base weapon damage. Talents scale it: see hitDamage in progression.ts. */
@@ -83,6 +113,17 @@ export function weaponCooldown(held: ItemId | null): number {
   return (held && ITEMS[held].cooldown) || FIST.cooldown;
 }
 
+/**
+ * Free tools (2026-12-17, user: "khi vào game phát miễn phí 1 cuốc 1 rìu"): given once per character when it enters
+ * the world, each unless the character already owns one (bag, house storage). Trees and rocks need them (NodeDef.tool).
+ */
+export const STARTER_TOOLS: ItemId[] = ['stone_axe', 'stone_pickaxe'];
+
+/** The held item can gather this node kind (power > 0). */
+export function canGather(held: ItemId | null, kind: NodeKind): boolean {
+  return gatherPower(held, kind) > 0;
+}
+
 // ---------------------------------------------------------------- Resource nodes
 
 export interface NodeDef {
@@ -94,12 +135,18 @@ export interface NodeDef {
   /** Seconds of open-world time before a depleted node regrows (only when NODES_REGROW is on; it is off). */
   respawnSec: number;
   drops: { item: ItemId; perPower: number }[];
+  /**
+   * Needs a tool (2026-12-17, user: "tay không không thể chặt đập đá, cần có dụng cụ"): only an item with
+   * `gather[kind]` gathers it (bare hands and weapons cannot). `tool` names the basic one, for hints.
+   * Every character gets a free axe and pickaxe (STARTER_TOOLS).
+   */
+  tool?: ItemId;
   color: string;
 }
 
 export const NODES: Record<NodeKind, NodeDef> = {
-  tree: { kind: 'tree', name: 'Cây', maxHp: 20, blocks: true, respawnSec: 300, drops: [{ item: 'wood', perPower: 1 }], color: '#2f6b2f' },
-  rock: { kind: 'rock', name: 'Đá', maxHp: 20, blocks: true, respawnSec: 420, drops: [{ item: 'stone', perPower: 1 }], color: '#8a8a8a' },
+  tree: { kind: 'tree', name: 'Cây', maxHp: 20, blocks: true, respawnSec: 300, drops: [{ item: 'wood', perPower: 1 }], tool: 'stone_axe', color: '#2f6b2f' },
+  rock: { kind: 'rock', name: 'Đá', maxHp: 20, blocks: true, respawnSec: 420, drops: [{ item: 'stone', perPower: 1 }], tool: 'stone_pickaxe', color: '#8a8a8a' },
   bush: {
     kind: 'bush',
     name: 'Bụi cây',
@@ -133,6 +180,11 @@ export interface MonsterDef {
   boss?: boolean;
   /** Nest boss (Chúa ổ): killing it destroys its nest and rewards everyone who helped (NEST_REWARD); no normal drops. */
   nestBoss?: boolean;
+  /**
+   * Dungeon floor boss (Chúa hầm ngục, dungeon.ts): killing it opens the stairs of its floor (on the last floor it
+   * clears the dungeon) and rewards everyone who helped (dungeonBossReward); no normal drops or XP.
+   */
+  dungeonBoss?: boolean;
   /** XP for the killer (boss: for every player with a loot share). */
   xp: number;
   /** chance missing = 1. */
@@ -145,22 +197,39 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     kind: 'zombie', name: 'Xác sống', maxHp: 45, speed: 2.0, damage: 10, attackCooldown: 1.0, aggroRange: 25, nightOnly: true, xp: 15,
     drops: [{ item: 'fiber', qty: 2, chance: 0.5 }, { item: 'coin', qty: 1 }], color: '#6b8f5e',
   },
+  // Speed 3.2 since 2026-12-17 (was 3.8, when players ran 4.5): still a little slower than a player (3.5).
   wolf: {
-    kind: 'wolf', name: 'Sói hoang', maxHp: 32, speed: 3.8, damage: 8, attackCooldown: 0.8, aggroRange: 7, nightOnly: false, xp: 10,
+    kind: 'wolf', name: 'Sói hoang', maxHp: 32, speed: 3.2, damage: 8, attackCooldown: 0.8, aggroRange: 7, nightOnly: false, xp: 10,
     drops: [{ item: 'raw_meat', qty: 2 }, { item: 'coin', qty: 1, chance: 0.5 }], color: '#7d7d86',
   },
   brute: {
     kind: 'brute', name: 'Xác sống khổng lồ', maxHp: 180, speed: 1.6, damage: 22, attackCooldown: 1.5, aggroRange: 20, nightOnly: true,
     radius: 0.5, buildingMult: 2, xp: 60, drops: [{ item: 'coin', qty: 5 }, { item: 'fiber', qty: 3 }], color: '#4d6b45',
   },
+  // Bosses have skills (BOSS_SKILLS, bossSkills.ts). 2026-12-17: much more HP and damage, faster (user: "máu quái boss
+  // quá ít", "tăng dam"). Before: guardian 1500 HP, 22 damage / 1.3 s, speed 1.7; nest lord 250 HP, 12 / 1.2 s, speed 2.0.
   guardian: {
-    kind: 'guardian', name: 'Hộ vệ cổ đại', maxHp: 1500, speed: 1.7, damage: 22, attackCooldown: 1.3, aggroRange: 12, nightOnly: false,
+    kind: 'guardian', name: 'Hộ vệ cổ đại', maxHp: 5000, speed: 2.2, damage: 35, attackCooldown: 1.2, aggroRange: 12, nightOnly: false,
     radius: 0.9, boss: true, xp: 400, drops: [], color: '#8c7a5a',
   },
   // Stats before monsterScale (it gets stronger every day like other non-boss monsters). XP goes to every helper.
   nest_lord: {
-    kind: 'nest_lord', name: 'Chúa ổ', maxHp: 250, speed: 2.0, damage: 12, attackCooldown: 1.2, aggroRange: 9, nightOnly: false,
-    radius: 0.55, buildingMult: 2, nestBoss: true, xp: 150, drops: [], color: '#7a2f2f',
+    kind: 'nest_lord', name: 'Chúa ổ', maxHp: 1000, speed: 2.6, damage: 18, attackCooldown: 1.1, aggroRange: 9, nightOnly: false,
+    radius: 0.6, buildingMult: 2, nestBoss: true, xp: 150, drops: [], color: '#7a2f2f',
+  },
+  // 2026-12-17: dungeon monsters (hầm ngục). Stats before dungeonScale (floor, day, gate rank). Dungeon kills also
+  // pay dungeonKillBonus (more XP per floor, coins, crystals); see dungeon.ts.
+  skeleton: {
+    kind: 'skeleton', name: 'Bộ xương', maxHp: 40, speed: 2.4, damage: 8, attackCooldown: 1.0, aggroRange: 8, nightOnly: false, xp: 14,
+    drops: [{ item: 'coin', qty: 1, chance: 0.6 }], color: '#d8d2bf',
+  },
+  bat: {
+    kind: 'bat', name: 'Dơi hang', maxHp: 18, speed: 3.8, damage: 4, attackCooldown: 0.7, aggroRange: 9, nightOnly: false, radius: 0.28, xp: 8,
+    drops: [{ item: 'coin', qty: 1, chance: 0.3 }], color: '#4a3d5c',
+  },
+  dungeon_lord: {
+    kind: 'dungeon_lord', name: 'Chúa hầm ngục', maxHp: 320, speed: 1.9, damage: 14, attackCooldown: 1.3, aggroRange: 10, nightOnly: false,
+    radius: 0.6, dungeonBoss: true, xp: 0, drops: [], color: '#5b2a86',
   },
 };
 
@@ -276,6 +345,20 @@ export const RECIPES: RecipeDef[] = [
   { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { ancient_shard: 2, stone: 20, wood: 10 }, station: 'workbench' },
   { id: 'bow', out: 'bow', qty: 1, cost: { wood: 10, fiber: 8 } },
   { id: 'arrow', out: 'arrow', qty: 10, cost: { wood: 3, stone: 2, fiber: 2 } },
+  // 2026-12-17: gear (trang bị, gear.ts). Like tools, one of each (craftOnce counts the bag, house storage and worn gear).
+  // Tier 1 Bộ Thợ săn: anywhere. Tiers 2–3: the workbench (inside the own / a town member's house fence), crystals from dungeons.
+  { id: 'hunter_knife', out: 'hunter_knife', qty: 1, cost: { wood: 8, stone: 8, fiber: 6, coin: 10 } },
+  { id: 'hunter_vest', out: 'hunter_vest', qty: 1, cost: { fiber: 20, wood: 6, coin: 15 } },
+  { id: 'hunter_gloves', out: 'hunter_gloves', qty: 1, cost: { fiber: 10, coin: 8 } },
+  { id: 'hunter_boots', out: 'hunter_boots', qty: 1, cost: { fiber: 10, wood: 4, coin: 8 } },
+  { id: 'crystal_hammer', out: 'crystal_hammer', qty: 1, cost: { crystal: 12, stone: 30, wood: 10, coin: 40 }, station: 'workbench' },
+  { id: 'crystal_armor', out: 'crystal_armor', qty: 1, cost: { crystal: 15, stone: 40, coin: 50 }, station: 'workbench' },
+  { id: 'crystal_gloves', out: 'crystal_gloves', qty: 1, cost: { crystal: 8, stone: 20, coin: 30 }, station: 'workbench' },
+  { id: 'crystal_boots', out: 'crystal_boots', qty: 1, cost: { crystal: 8, stone: 20, coin: 30 }, station: 'workbench' },
+  { id: 'royal_scepter', out: 'royal_scepter', qty: 1, cost: { crystal: 40, ancient_shard: 3, coin: 150 }, station: 'workbench' },
+  { id: 'royal_armor', out: 'royal_armor', qty: 1, cost: { crystal: 50, ancient_shard: 3, coin: 150 }, station: 'workbench' },
+  { id: 'royal_gloves', out: 'royal_gloves', qty: 1, cost: { crystal: 25, ancient_shard: 2, coin: 100 }, station: 'workbench' },
+  { id: 'royal_boots', out: 'royal_boots', qty: 1, cost: { crystal: 25, ancient_shard: 2, coin: 100 }, station: 'workbench' },
 ];
 
 /** Inside the fence of your own house (or a town member's) every station counts as present (see house.ts). */
@@ -322,8 +405,9 @@ export interface StoryGoal {
 }
 
 export const STORY: StoryGoal[] = [
-  { id: 'wood', title: 'Nhặt củi', hint: 'Chặt cây quanh nhà để lấy 15 gỗ', check: { kind: 'have', item: 'wood', qty: 15 }, reward: { xp: 10 } },
-  { id: 'axe', title: 'Rìu đá', hint: 'Mở chế tạo (C) và làm một cây Rìu đá', check: { kind: 'craft', item: 'stone_axe' }, reward: { xp: 15 } },
+  { id: 'wood', title: 'Nhặt củi', hint: 'Cầm Rìu đá 🪓 (phím 1) chặt cây quanh nhà để lấy 15 gỗ', check: { kind: 'have', item: 'wood', qty: 15 }, reward: { xp: 10 } },
+  // Was "Rìu đá: craft a stone axe" until 2026-12-17, when every character got a free axe and pickaxe (STARTER_TOOLS).
+  { id: 'stone', title: 'Đập đá', hint: 'Cầm Cuốc đá ⛏️ (phím 2) đập đá lấy 10 đá. Tay không không chặt cây, đập đá được', check: { kind: 'have', item: 'stone', qty: 10 }, reward: { xp: 15 } },
   { id: 'house2', title: 'Nâng cấp nhà', hint: 'Đến gần nhà, bấm E và nâng lên cấp 2 trước khi trời tối', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 30, coin: 10 } },
   { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): chỉ cung mới bắn được quái từ trong hàng rào', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
   { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá nhà. Ở trong rào bắn cung 🏹 và sửa nhà (R) tới sáng: ngoài rào có màn sương làm bạn rất yếu', check: { kind: 'night' }, reward: { xp: 40, coin: 10 } },

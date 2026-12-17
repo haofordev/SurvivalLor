@@ -160,9 +160,10 @@ export function hitDamage(held: ItemId | null, eff: TalentEffects, lvl = 0): num
   return Math.round(leveledDamage(held, lvl) * eff.damageMult);
 }
 
-/** Gather power of `held` at upgrade level `lvl` on `kind`, talents included. */
+/** Gather power of `held` at upgrade level `lvl` on `kind`, talents included. 0 = cannot gather it (no tool, see gatherPower). */
 export function gatherPowerWith(held: ItemId | null, kind: NodeKind, eff: TalentEffects, lvl = 0): number {
-  return leveledGatherPower(held, kind, lvl) + eff.gatherBonus[kind];
+  const base = leveledGatherPower(held, kind, lvl);
+  return base > 0 ? base + eff.gatherBonus[kind] : 0;
 }
 
 /** House upgrade / reinforce cost after the carpenter talent: each item rounded up, at least 1. */

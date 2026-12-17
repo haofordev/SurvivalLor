@@ -53,6 +53,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Cung gỗ giảm từ 10 xuống 5 sát thương.
   - Ngày 1–2, vùng an toàn (vòng đỏ): ra ngoài thì mọi quái trong 20 ô đuổi theo, quái săn tối đa 2 + ngày con mỗi lần ra (không còn vô tận). Chạy vào vòng đỏ là thoát: quái bỏ đi, trong vòng đỏ không quái nào đánh mình (trừ quái phá nhà ban đêm).
   - Ngày 2026-12-17 (sau khi có camera gần 9 × 9 ô) người dùng yêu cầu "thu nhỏ phạm vi an toàn ban đầu lại": `SAFE_MARGIN` 14 → 6 (nhà cấp 1: 17 → 9 ô). Con số 6 do tôi (Claude) chọn, người dùng chưa duyệt.
+  - Ngay sau đó người dùng yêu cầu "phạm vi an toàn = phạm vi hàng rào + 20 hoặc 30, dựa vào cấp nhà". Tôi (Claude) hiểu là phần trăm (vì vừa yêu cầu thu nhỏ) và chọn 30%: `SAFE_SCALE` 1,3 thay `SAFE_MARGIN`, `safeRadius = fenceRadius × 1,3` (cấp 1: 3,9 ô; cấp 10: 10,4 ô). Người dùng chưa xác nhận cách hiểu này. Ba test vùng an toàn trong `test-rules.ts` chạy với nhà cấp 10 (`withBigHouse`) vì ở cấp 1 dải giữa hàng rào và vòng đỏ dày chưa tới 1 ô.
   - Ổ quái có quân canh cố định mỗi ngày (min(10, 4 + ngày)), giết hết thì boss Chúa ổ ra, hạ Chúa ổ là diệt ổ, ai góp ≥5% được xu + 1 mảnh cổ vật + XP. Quái ổ chết thì sáng hôm sau có lại; ổ bị diệt thì sáng hôm sau mọc lại mạnh hơn 50% mỗi lần (`nestPower`), thưởng tăng theo. (Ban đầu người dùng chọn "ổ hồi lại sau 30 phút", rồi đổi thành "hôm sau có lại, +50%".)
 - Chỉnh v3 lần 3, người dùng yêu cầu ngày 2026-12-17 (kèm ảnh chụp game ở zoom gần nhất; chi tiết ở `docs/GAME_RULES.md` §9, §22):
   - Zoom cố định ở mức gần nhất (`ZOOM` 1,6 trong `client/src/game/Game.ts`), "cho giống game hơn". Ban đầu vẫn cho lăn chuột thu nhỏ; sau đó người dùng yêu cầu bỏ hẳn zoom (2026-12-17), con lăn không làm gì nữa.
@@ -80,6 +81,23 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - AdminCommand `resetWorld { newMap, confirm: 'RESET' }`; làm ngay trong tiến trình đang chạy (`resetWorld` trong `server/src/index.ts` thay Game mới; `net.ts` lấy Game hiện hành qua `getGame`), không cần tắt server.
   - Thế giới cũ biến khỏi game nhưng file được CHUYỂN vào `data/backups/reset-world-<giờ>.json` (giữ theo quyết định cũ "không xóa hẳn"). Tài khoản, mật khẩu, biệt danh, config giữ nguyên; "Bản đồ mới" (mặc định bật) đổi `seed`.
   - Người dùng yêu cầu thêm ngày 2026-12-17 (kèm ảnh phòng chờ): đặt nút "🔄 Reset thế giới" ngay cạnh "🌍 Mở thế giới" ở phòng chờ (khi thế giới đóng); bấm thì mở khung gõ RESET. Phần điều khiển reset dùng chung một module `client/src/ui/resetWorld.ts` cho cả phòng chờ và bảng ⚙ Admin.
+- Hầm ngục và trang bị, người dùng yêu cầu ngày 2026-12-17. Chi tiết ở `docs/GAME_RULES.md` §23, §24; luật đầy đủ ở đầu `shared/dungeon.ts`. Nguyên văn yêu cầu:
+  > "khi diệt ổ quái tạo 1 map mới hầm ngục hầm ngục có 10 tầng có quái có boss diệt quái diệt boss sẽ có thêm phần thương / tạo bộ trang bị vũ kí áo giáp tay chân 4 món tẳng công thủ cho người chơi"
+  - Hầm ngục:
+    - Diệt ổ thì mở một cổng hầm ngục trên ổ trong 20 phút. Hầm có 10 tầng, mỗi tầng là bản đồ riêng 48 × 48 ô với quái và một Chúa hầm ngục canh cầu thang. Thưởng gồm xu, XP, 🔷 Tinh thạch, mảnh cổ vật và trang bị.
+    - Hầm ngục KHÔNG lưu vào `world.json`: khởi động lại server là mất hầm và cổng; người đang ở trong được lưu ở ô cổng.
+  - Trang bị: 4 ô (Vũ khí, Áo giáp, Găng tay, Giày), 3 bộ (Thợ săn, Tinh thạch, Cổ vương), có thưởng đủ bộ.
+    - Công +atk % sát thương vào quái; Thủ: sát thương nhận × 100 / (100 + thủ).
+    - Nâng cấp +1 tới +5 như công cụ; chế tạo một lần như công cụ.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (máu, sát thương quái mới, công thủ từng món, công thức, thưởng, 20 phút, 48 ô, đập đất của Chúa hầm ngục), Tinh thạch là tài nguyên mới chỉ có trong hầm, người trong hầm không được tính là canh nhà, quái nhận ra người qua tường trong tối đa 10 ô, Chúa hầm ngục chỉ đuổi trong 20 bước đi quanh chỗ của nó, túi đầy thì mất phần thưởng không vừa.
+- Công cụ miễn phí, chặt cần dụng cụ, ưu tiên đánh quái, boss mạnh có kỹ năng, người chơi chậm lại, người dùng yêu cầu ngày 2026-12-17 (chi tiết ở `docs/GAME_RULES.md` §4, §5, §7, §8, §14, §17). Nguyên văn:
+  > "khi vào game phát miễn phí 1 cuốc 1 rìu để chặt / tay không không thể chặt đập đá cần có dụng cụ / khi dùng vũ khí ưu tiên đánh quái. khi quái gần ưu tiên đánh quái / tăng dam quái boss hiện tại máu quái boss quá ít. boss cần có skill / tốc độ di chuyển người chơi nhanh quá đi đánh boss hit and run và boss không làm được gì cân bằng"
+  - Phát một lần Rìu đá + Cuốc đá (`STARTER_TOOLS`, `server/src/starter.ts`, cờ `kit` trong save người chơi); nhân vật cũ nhận ở lần vào sau. Cây và đá cần đúng dụng cụ (`NodeDef.tool`, `gatherPower` trả 0); bụi hái bằng gì cũng được.
+  - Client: có quái đánh được trong tầm thì chuột trái và Space luôn đánh quái trước (`monsterInReach` trong `client/src/game/Game.ts`).
+  - Boss: số liệu và kỹ năng ở `shared/bossSkills.ts`, chạy ở `server/src/bossSkills.ts` (gọi từ `boss.ts` và `nests.ts`). Chúa ổ 250 → 1000 máu, Hộ vệ cổ đại 1500 → 5000 máu, đánh đau và nhanh hơn; kỹ năng: đập đất, lao tới, ném đá (chỉ Hộ vệ), gọi quân, cuồng nộ; với xa hơn; bị kéo quá xa thì vừa về vừa hồi 10% máu/giây.
+  - `PLAYER_SPEED` 4,5 → 3,5; sau mỗi đòn chậm còn 50% trong 0,45 giây (chỉ client dự đoán, server giữ kiểm tra tốc độ cũ); sói 3,8 → 3,2 để vẫn chạy thoát được.
+  - Nhiệm vụ 2 "Rìu đá" (chế tạo) đổi thành "Đập đá" (có 10 đá), vì rìu được phát sẵn.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số ở trên, chọn kỹ năng nào cho boss nào, cách chọn mục tiêu (cận chiến: con gần mình nhất; cung: con gần con trỏ nhất), làm chậm sau đòn, hồi máu khi boss bị kéo xa, phần thưởng boss giữ nguyên. Chúa hầm ngục (phần hầm ngục) không đổi.
 
 ## Trạng thái
 
@@ -156,6 +174,11 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Deploy 11:40: thế giới đang mở (người dùng vừa tự reset 2 lần bằng nút lúc 11:24, bản đồ mới, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 11:39:50), sao lưu tay `data/backups/manual-pre-camera-world-20261217-113954.json` và `…-config-…`, build, mở lại cửa sổ, mở lại thế giới bằng script admin lúc 11:40:14. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Trước deploy: typecheck, test-rules 51/51, test-world 178/178; không chạy lại smoke vì server không đổi kể từ lần smoke 75/75 lúc 11:22.
 - `npm run typecheck` sạch. Chrome headless (cổng 3965): chụp 1920×950 ban đêm, ban ngày và 1366×768: chỉ thấy nhà, hàng rào và quanh đó; cây, đá, nhân vật nét; ánh sáng đêm đúng; mũi tên "⚔ N m" vẫn hiện; không lỗi console.
 
+**Vùng an toàn = hàng rào × 1,3 (theo cấp nhà): xong, đã kiểm tra, đã lên server thật 14:57 ngày 2026-12-17 (cùng đợt với hầm ngục).**
+- Đổi `shared/constants.ts` (`SAFE_SCALE`), `shared/house.ts` (`safeRadius`), `server/scripts/test-rules.ts`.
+- Lúc làm, một phiên Claude khác đang sửa dở tính năng hầm ngục + trang bị (ghi ngày 2026-12-18) trong `shared/types.ts`, `shared/collision.ts`: typecheck báo lỗi ở phần của họ (`shared/data.ts`, `client/src/game/render.ts` thiếu quái và vật phẩm mới). Không commit file của họ; khi deploy phải tránh chạy code dở dang của họ.
+- Kiểm tra trong worktree sạch (`git worktree add --detach` ở scratchpad, HEAD `638b4d3` + 3 file trên, `node_modules` là junction tới repo chính): typecheck sạch, test-rules 51/51, test-world 178/178, smoke 75/75 (cổng 3971). Smoke chạy trong working tree chính (có code dở của phiên hầm ngục) từng fail bước "night 1 … server corrected 2 walking steps"; đã báo phiên đó.
+
 **Vùng an toàn ngày 1–2 nhỏ lại (hàng rào + 6 ô): xong, đã kiểm tra, đã lên server thật 12:56 ngày 2026-12-17 (commit `d88ef7f`).**
 - Deploy 12:56: thế giới đang mở (người dùng reset bằng nút lúc 12:50, ngày 1), chỉ admin online nên không báo chat; đóng cửa sổ server (lưu lúc 12:55:52), sao lưu tay `data/backups/manual-pre-safezone-world-20261217-125553.json` và `…-config-…`, build, mở lại cửa sổ. Server nạp thế giới không lỗi (ngày 1, 1 người chơi). Người dùng tự vào lại và mở thế giới lúc 12:56:15, trước script admin (script chỉ thấy "already open" nhưng vẫn thay phiên của họ 1 giây). Lần sau: xem log trước khi chạy script mở thế giới.
 - Chỉ đổi `SAFE_MARGIN` trong `shared/constants.ts`; server (săn người ngày 1–2, quái không đánh trong vùng), vòng đỏ trên màn hình và bản đồ đều đọc `safeRadius`.
@@ -172,6 +195,45 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Chỉ sửa client (`client/src/game/render.ts`, `client/src/game/Game.ts`, `client/src/style.css`); server không đổi.
 - `npm run typecheck` sạch. Chrome headless (cổng 3967): chụp 1692×877 ngày và đêm, 600×900 dọc: khung vuông giữa, nền đen, HUD trên phần đen, mũi tên "⚔ N m" nằm ở mép khung và né thanh công cụ; không lỗi console.
 
+**Hầm ngục + trang bị: xong, đã kiểm tra, đã lên server thật 14:57 ngày 2026-12-17 (người dùng: "ok restart server đưa lên hết đi").**
+- Deploy 14:57, gộp cả phần "Công cụ miễn phí… boss có kỹ năng" và vùng an toàn × 1,3:
+  - thế giới đang đóng, 1 người ở phòng chờ; báo trong chat và "Lưu ngay" bằng script admin;
+  - đóng cửa sổ server (SIGHUP, lưu lúc 14:56:56);
+  - sao lưu tay `data/backups/manual-pre-dungeon-world-20261217-145705.json` và `…-config-…`;
+  - `npm run build`, mở lại cửa sổ cùng tiêu đề.
+  - Server nạp thế giới không lỗi (ngày 4, 2 người chơi, 8 ổ). Thế giới để ĐÓNG như trước khi deploy.
+- Code mới:
+  - `shared/gear.ts`, `shared/dungeon.ts`;
+  - `server/src/dungeons.ts`, `dungeonmap.ts`, `gear.ts`;
+  - `client/src/ui/dungeon.ts`, `gear.ts` và CSS đi kèm;
+  - test `server/scripts/test-dungeon.ts` và `smoke-dungeon.ts` (smoke gọi nó sau phần giao dịch).
+- Kiểm tra trên working tree lúc chỉ có phần này và SAFE_SCALE (trước khi phiên "Cân bằng boss và công cụ" bắt đầu sửa chung file):
+  - `npm run typecheck` sạch; test-world 178/178; test-rules 51/51; smoke 80/80 (cổng 3981);
+  - `npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không lỗi. Mỗi lần chạy bản đồ tầng khác nhau (seed crypto), nên test tự chọn tầng có tường để thử đuổi vòng.
+  - E2E Chrome headless (cổng 3971) 26/26: mặc đồ bằng chuột phải, tổng công thủ, tháo đồ, công thức trang bị, nút admin mở cổng, E vào tầng 1, HUD hầm ngục, bot dọn tầng 1, cầu thang mở, nút Rời hầm ngục, bảng chọn tầng, HUD ở 1366 × 657, E 2 lần ở lối ra; không lỗi console.
+- Sửa sau E2E: thanh máu boss chuyển từ giữa trên xuống dưới ô nhiệm vụ (trước đè thanh Đói, cả với Hộ vệ cổ đại ngoài thế giới); thông báo lớn co theo khung vuông, chữ thông báo hầm ngục ngắn lại.
+- AI quái trong hầm tính đường đi bộ (BFS), không tính đường chim bay: trước đó quái hay bỏ cuộc giữa đường khi phải đi vòng tường.
+- AI quái trong hầm có thêm 2 sửa: bước chọn ô kế tiếp không được lách chéo qua góc hai bức tường; va tường thì bán kính quái tính tối đa 0,45 (`WALL_RADIUS_MAX`), vì vài chỗ chỉ có khe rộng 1 ô.
+- Bài test AI trong `test-dungeon` dùng bản đồ tầng lặp lại được, tính từ seed của test. Chạy 1000 seed không lỗi.
+- Kiểm tra lại trên code gộp với phiên "Cân bằng boss và công cụ" (rìu và cuốc khởi đầu, tốc độ 3,5, kỹ năng boss):
+  - typecheck sạch;
+  - test-world 178/178, test-rules 66/66;
+  - test-dungeon qua hết;
+  - smoke 81/81 (cổng 3986, có 5 bước hầm ngục + trang bị);
+  - E2E 26/26 (cổng 3978).
+
+**Công cụ miễn phí, chặt cần dụng cụ, ưu tiên đánh quái, boss có kỹ năng, người chơi chậm lại: xong, đã kiểm tra, đã lên server thật 14:57 ngày 2026-12-17 (cùng đợt với hầm ngục).**
+- Code mới: `shared/bossSkills.ts`, `server/src/bossSkills.ts`, `server/src/starter.ts`.
+- Sửa thêm một lỗi có từ trước: quái săn sinh lúc đêm 2 không cháy nắng và vẫn đuổi người suốt ngày 3. Giờ từ ngày 3 nó thôi đuổi và cháy nắng (`server/src/monsters.ts`, đoạn `huntKey`).
+- Log server ghi thứ gây chết, ví dụ "mayor died (zombie, in the fog)" (`damagePlayer` có thêm `opts.by`).
+- Kiểm tra trên working tree chung với phần hầm ngục và SAFE_SCALE:
+  - typecheck sạch; test-rules 66/66 (291/291 trên 15 seed trước khi thêm test quái săn ngày 3); test-world 178/178; smoke 81/81 hai lượt liền (cổng 3984).
+  - Chưa chạy E2E Chrome cho phần này. Phiên hầm ngục chạy E2E của họ 26/26 trên code gộp.
+- Smoke từng chập chờn vì nhân vật test cấp thấp bị giết. Đã sửa:
+  - smoke-shop tự cầm đúng dụng cụ, đặt ngày 3 và hồi sinh nếu chết;
+  - smoke-v3: thị trưởng ở bước đêm 1 chỉ đi qua ô nằm hẳn trong rào (ô sát rào có thể nằm ngoài rào, dính màn sương ×3); bước rương báu in quái quanh chỗ chết;
+  - smoke-trade đếm rìu từ số đang có.
+
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
 ## Kiến trúc
@@ -182,6 +244,10 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - `shared/`: hợp đồng chung, import bằng đường dẫn tương đối `../../shared/index`.
 - `shared/protocol.ts` là hợp đồng client ↔ server. Quy trình bắt buộc: sửa `shared/` trước, sau đó server và client làm theo.
 - Server là nguồn sự thật: tick 20 Hz, snapshot 10 Hz. Client dự đoán di chuyển bằng `shared/collision.ts`.
+- Nhiều bản đồ (từ khi có hầm ngục):
+  - Người chơi trong hầm có `Player.dungeon`. Quái của mỗi tầng nằm trong Map riêng của tầng (`Monster.zone`), không nằm trong `game.monsters`.
+  - `worldPlayers()` chỉ trả người ngoài thế giới; `allPlayers()` trả mọi người. `sendNear` nhận thêm zone.
+  - Đổi bản đồ thì server gửi `welcome` mới; client dựng lại `Game` mỗi lần nhận welcome.
 - Kết nối:
   - REST `POST /api/login`;
   - WebSocket `/ws?token=`;
@@ -206,6 +272,7 @@ npm run typecheck         # server + client
 npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
 npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
 npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng an toàn ngày 1–2, cung (không cần server, <1 giây)
+npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần server, ~1 giây; thêm seed: npx tsx scripts/test-dungeon.ts 1 2 3)
 ```
 
 ## Quy tắc làm việc

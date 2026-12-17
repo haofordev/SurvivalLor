@@ -1,10 +1,10 @@
 /** Damage to players, monsters, and buildings (shared by player actions, monsters, house turrets, the boss). */
-import { FOG_DAMAGE_TAKEN_MULT, ITEMS, MONSTERS, addItem } from '../../shared/index';
+import { FOG_DAMAGE_TAKEN_MULT, ITEMS, MONSTERS, addItem, gearDefMult } from '../../shared/index';
 import { removeBuilding } from './buildings';
 import type { Game, Session } from './game';
 import { log } from './log';
 import type { Monster } from './monsters';
-import type { Player } from './players';
+import { zoneOf, type Player } from './players';
 import { round2 } from './util';
 import type { Building } from './world';
 import { giveXp, giveXpWithFx } from './xp';
@@ -13,36 +13,51 @@ import { giveXp, giveXpWithFx } from './xp';
 export type Attacker = { player: Player; session: Session | null } | { towerOwner: string };
 
 /**
- * Damages a player. `fromMonster` applies the toughness talent and the night fog (all monster / boss
- * sources) and cancels a treasure opening; starvation does none of that.
+ * Damages a player. `fromMonster` applies the toughness talent, worn gear thủ (gearDefMult) and the night fog
+ * (all monster / boss sources) and cancels a treasure opening; starvation does none of that.
  */
-export function damagePlayer(game: Game, p: Player, amount: number, opts: { fx?: boolean; fromMonster?: boolean } = {}): void {
+export function damagePlayer(game: Game, p: Player, amount: number, opts: { fx?: boolean; fromMonster?: boolean; by?: string } = {}): void {
   if (p.dead || !(amount > 0)) return;
-  const dmg = opts.fromMonster ? amount * p.eff.damageTakenMult * (game.fogged(p) ? FOG_DAMAGE_TAKEN_MULT : 1) : amount;
+  const dmg = opts.fromMonster
+    ? amount * p.eff.damageTakenMult * gearDefMult(p.gear.def) * (game.fogged(p) ? FOG_DAMAGE_TAKEN_MULT : 1)
+    : amount;
   p.hp -= dmg;
   p.lastDamageSim = game.world.simTime;
   if (opts.fromMonster) game.treasures.onPlayerDamaged(p);
-  if (opts.fx !== false) game.sendNear(p.x, p.y, { t: 'fx', kind: 'dmg', x: round2(p.x), y: round2(p.y), amount: Math.round(dmg) });
+  if (opts.fx !== false) game.sendNear(p.x, p.y, { t: 'fx', kind: 'dmg', x: round2(p.x), y: round2(p.y), amount: Math.round(dmg) }, zoneOf(p));
   if (p.hp <= 0) {
     p.hp = 0;
     p.dead = true;
     game.systemChat(`${p.display} đã gục ngã`);
-    log(`${p.name} died`);
+    // `by` (the monster kind, or what else killed them) only goes to the server log.
+    log(`${p.name} died${opts.by ? ` (${opts.by}${game.fogged(p) ? ', in the fog' : ''})` : ''}`);
   }
 }
 
-/** Damages a monster; on death removes it and rewards the attacker. */
+/**
+ * Damages a monster; on death removes it and rewards the attacker. Works for open-world monsters (game.monsters)
+ * and dungeon monsters (Monster.zone: their floor's own map; dungeons.ts pays their rewards).
+ */
 export function damageMonster(game: Game, m: Monster, amount: number, attacker?: Attacker, showFx = true): void {
-  if (!(amount > 0) || !game.monsters.has(m.id)) return;
+  const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
+  if (!(amount > 0) || !map || map.get(m.id) !== m) return;
   const def = MONSTERS[m.kind];
   const dealt = Math.min(amount, Math.max(0, m.hp));
   m.hp -= amount;
   if (def.boss && attacker && 'player' in attacker) game.boss.recordDamage(attacker.player.key, dealt);
   if (def.nestBoss && attacker && 'player' in attacker) game.nests.recordDamage(m, attacker.player.key, dealt);
+  if (def.dungeonBoss && attacker && 'player' in attacker) game.dungeons.recordDamage(m, attacker.player.key, dealt);
   // Fog hits do tiny damage: show one decimal instead of a rounded 0.
-  if (showFx) game.sendNear(m.x, m.y, { t: 'fx', kind: 'dmg', x: round2(m.x), y: round2(m.y), amount: amount < 1 ? Math.round(amount * 10) / 10 : Math.round(amount) });
+  if (showFx) {
+    const shown = amount < 1 ? Math.round(amount * 10) / 10 : Math.round(amount);
+    game.sendNear(m.x, m.y, { t: 'fx', kind: 'dmg', x: round2(m.x), y: round2(m.y), amount: shown }, m.zone);
+  }
   if (m.hp > 0) return;
-  game.monsters.delete(m.id);
+  map.delete(m.id);
+  if (m.zone) {
+    game.dungeons.onMonsterDeath(m, attacker);
+    return;
+  }
   if (def.boss) {
     game.boss.onDeath(m);
     return;

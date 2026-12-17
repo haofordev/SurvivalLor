@@ -1,31 +1,46 @@
-/** Controls help card (H). */
+/** Controls help card (H), with sections on gear (trang bị, shared/gear.ts) and dungeons (hầm ngục, shared/dungeon.ts). */
 import {
+  ATTACK_SLOW_MULT,
+  ATTACK_SLOW_SEC,
+  DUNGEON_FLOORS,
+  DUNGEON_GATE_SEC,
+  DUNGEON_LOOT_MIN_SHARE,
   EARLY_DAYS,
   FOG_DAMAGE_MULT,
   FOG_DAMAGE_TAKEN_MULT,
   FOG_GATHER_MULT,
+  GEAR_LEVEL_BONUS,
+  GEAR_PARTS,
+  GEAR_PART_INFO,
+  GEAR_SET_BONUS,
+  GEAR_TIERS,
   HUNTERS_PER_TRIP_BASE,
   ITEMS,
+  ITEM_MAX_LEVEL,
   MONSTERS,
   NEST_LOOT_MIN_SHARE,
   NEST_REWARD,
   NEST_TIER_BONUS,
   STAMINA_FULL_REGEN_SEC,
+  dungeonBossReward,
+  gearDefMult,
   nestGarrison,
 } from '../../../shared/index';
+import type { GearTier, ItemDef } from '../../../shared/index';
 import { el } from '../util/dom';
+import './gear.css';
 import { Panel } from './panel';
 
 const CONTROLS: [string, string][] = [
   ['W A S D / Mũi tên', 'Di chuyển'],
   ['Chuột', 'Hướng nhìn'],
-  ['Chuột trái', 'Đánh / thu thập (giữ để đánh liên tục)'],
-  ['Space', 'Đánh mục tiêu gần nhất'],
+  ['Chuột trái', 'Đánh / thu thập (giữ để đánh liên tục) · quái trong tầm luôn được đánh trước cây, đá'],
+  ['Space', 'Đánh mục tiêu gần nhất (quái trước)'],
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, uống Bình nước, băng bó) · đứng sát sông, hồ: uống nước'],
-  ['I / Tab', 'Túi đồ'],
+  ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
   ['C', 'Chế tạo, nâng cấp công cụ / vũ khí (trong hàng rào nhà có sẵn mọi trạm)'],
-  ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ · mở rương báu, rương'],
+  ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ · mở rương báu, rương · vào cổng hầm ngục, xuống cầu thang, ra cổng'],
   ['R', 'Sửa nhà nhanh bằng gỗ (đứng trong hàng rào)'],
   ['M', 'Bản đồ toàn thế giới'],
   ['T', 'Thiên phú (điểm kỹ năng)'],
@@ -40,6 +55,94 @@ const CONTROLS: [string, string][] = [
 ];
 
 const pct = (x: number) => Math.round(x * 100);
+
+/** Gear pieces of a set in slot order, e.g. "🔪 Dao săn (công +10%) · 🦺 Áo da (thủ +10) · …". */
+function setPieces(tier: GearTier): string {
+  const defs = (Object.values(ITEMS) as ItemDef[])
+    .filter((d) => d.gear?.tier === tier)
+    .sort((a, b) => GEAR_PARTS.indexOf(a.gear!.part) - GEAR_PARTS.indexOf(b.gear!.part));
+  return defs
+    .map((d) => {
+      const g = d.gear!;
+      const st = [g.atk ? `công +${g.atk}%` : '', g.def ? `thủ +${g.def}` : ''].filter(Boolean).join(', ');
+      return `${d.icon} ${d.name} (${st})`;
+    })
+    .join(' · ');
+}
+
+/** The gear section of the help card. */
+function gearTips(): HTMLElement {
+  const sets = ([1, 2, 3] as GearTier[]).map((t) => `${GEAR_TIERS[t].name} +${GEAR_SET_BONUS[t].atk}/+${GEAR_SET_BONUS[t].def}`).join(', ');
+  const slots = GEAR_PARTS.map((p) => GEAR_PART_INFO[p].name).join(', ');
+  const crystal = `${ITEMS.crystal.icon} ${ITEMS.crystal.name.toLowerCase()}`;
+  return el('div', { class: 'tips tips-gear' }, [
+    el('div', { class: 'tips-head', text: '🛡️ Trang bị' }),
+    el('div', { text: `4 ô trang bị trong Túi đồ (I): ${slots}. Chuột phải một món trong túi để mặc; bấm hoặc chuột phải ô đang mặc để tháo.` }),
+    el('div', {
+      text:
+        `⚔ Công +X%: mọi đòn đánh quái (cả cung) mạnh thêm X%, cộng thêm vào vũ khí đang cầm. ` +
+        `🛡 Thủ: giảm sát thương nhận từ quái (thủ 50 giảm ${pct(1 - gearDefMult(50))}%, thủ 100 giảm ${pct(1 - gearDefMult(100))}%). Không ảnh hưởng chặt cây, đập đá.`,
+    }),
+    el('div', { text: `🟫 ${GEAR_TIERS[1].name}: ${setPieces(1)}. Chế tạo ở đâu cũng được bằng gỗ, đá, sợi, xu.` }),
+    el('div', { text: `🔷 ${GEAR_TIERS[2].name}: ${setPieces(2)}. Cần ${crystal} (rơi trong hầm ngục), chế tạo trong rào nhà.` }),
+    el('div', {
+      text: `👑 ${GEAR_TIERS[3].name}: ${setPieces(3)}. Cần ${crystal} và ${ITEMS.ancient_shard.icon} mảnh cổ vật, chế tạo trong rào nhà; hoặc rơi từ Chúa hầm ngục các tầng sâu.`,
+    }),
+    el('div', { text: `✨ Mặc đủ 4 món cùng một bộ được thưởng thêm công / thủ: ${sets}.` }),
+    el('div', {
+      text:
+        `⚒ Nâng cấp trang bị +1 đến +${ITEM_MAX_LEVEL} ở bảng Chế tạo (C), thẻ ⚒ Nâng cấp, trong rào nhà: mỗi cấp +${pct(GEAR_LEVEL_BONUS)}% công / thủ gốc ` +
+        `(${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} tốn thêm ${ITEMS.crystal.icon}). Nâng được cả món đang mặc.`,
+    }),
+    el('div', { text: '💀 Chết không mất trang bị. Mỗi món chỉ chế tạo một lần (kể cả món đang mặc). Giao dịch (P) được; Chợ chỉ nhận món chưa nâng cấp.' }),
+  ]);
+}
+
+/** The dungeon section of the help card. */
+function dungeonTips(): HTMLElement {
+  const lord = MONSTERS.dungeon_lord;
+  const nestLord = MONSTERS.nest_lord;
+  const first = dungeonBossReward(1, 0);
+  const last = dungeonBossReward(DUNGEON_FLOORS, 0);
+  // Floor ranges per gear tier and the first floor with ancient shards, read from dungeonBossReward.
+  const ranges: string[] = [];
+  let shardFrom = DUNGEON_FLOORS;
+  for (let f = DUNGEON_FLOORS; f >= 1; f--) if (dungeonBossReward(f, 0).shards > 0) shardFrom = f;
+  for (let f = 1; f <= DUNGEON_FLOORS; f++) {
+    const r = dungeonBossReward(f, 0);
+    let to = f;
+    while (to < DUNGEON_FLOORS && dungeonBossReward(to + 1, 0).gearTier === r.gearTier) to++;
+    ranges.push(`tầng ${f === to ? f : `${f}–${to}`}: ${GEAR_TIERS[r.gearTier].name}`);
+    f = to;
+  }
+  const chanceFrom = pct(dungeonBossReward(1, 0).gearChance);
+  const chanceTo = pct(dungeonBossReward(DUNGEON_FLOORS - 1, 0).gearChance);
+  return el('div', { class: 'tips tips-dungeon' }, [
+    el('div', { class: 'tips-head', text: '⛓ Hầm ngục' }),
+    el('div', {
+      text: `🌀 Hạ ${nestLord.name} (diệt ổ quái) là mở Cổng hầm ngục ngay tại ổ, cổng mở trong ${Math.round(DUNGEON_GATE_SEC / 60)} phút. Đứng gần cổng bấm E để vào; vào tầng 1 hoặc tầng sâu nhất đã có người tới.`,
+    }),
+    el('div', {
+      text: `🪜 Hầm ngục có ${DUNGEON_FLOORS} tầng, mỗi tầng có quái và một ${lord.name} canh cầu thang. Hạ nó thì cầu thang mở cho mọi người: đến cầu thang bấm E để xuống. Tầng ${DUNGEON_FLOORS} là boss cuối.`,
+    }),
+    el('div', { text: '👥 Nhiều người vào chung một hầm ngục, cùng tầng thì thấy nhau. Quái đã chết không sống lại. Càng xuống sâu quái càng mạnh.' }),
+    el('div', {
+      text: `🎁 Mỗi con quái trong hầm: thêm XP theo tầng, thêm xu và có thể rơi ${ITEMS.crystal.icon} ${ITEMS.crystal.name.toLowerCase()} (để làm trang bị).`,
+    }),
+    el('div', {
+      text:
+        `👑 ${lord.name}: ai góp từ ${pct(DUNGEON_LOOT_MIN_SHARE)}% sát thương được xu, ${ITEMS.crystal.icon}, XP ` +
+        `(tầng 1: ${first.coins} xu, ${first.crystals} ${ITEMS.crystal.icon}, ${first.xp} XP … tầng ${DUNGEON_FLOORS}: ${last.coins} xu, ${last.crystals} ${ITEMS.crystal.icon}, ${last.xp} XP), ` +
+        `${ITEMS.ancient_shard.icon} mảnh cổ vật từ tầng ${shardFrom}, và ${chanceFrom}–${chanceTo}% cơ hội rơi một món trang bị (${ranges.join(', ')}). ` +
+        `Boss tầng ${DUNGEON_FLOORS} chắc chắn rơi một món ${GEAR_TIERS[last.gearTier].name}. Ổ quái càng mạnh, thưởng càng nhiều.`,
+    }),
+    el('div', { text: '🚪 Rời hầm ngục bất cứ lúc nào (E ở cổng ra hoặc nút trên màn hình): về lại chỗ cổng. Chết trong hầm thì hồi sinh ở nhà, không mất đồ.' }),
+    el('div', {
+      text: '🏚️ Trong hầm ngục: không có màn sương, không thu thập, không uống nước, không thao tác nhà, chỉ chế tạo đồ không cần trạm. Khi ở trong hầm bạn không canh nhà (nhà không bị quái phá, không mất giáp).',
+    }),
+    el('div', { text: '⌛ Cổng đóng sau thời gian trên: ai đang ở trong vẫn chơi tiếp được, nhưng không ai vào thêm. Rời game thì về lại chỗ cổng.' }),
+  ]);
+}
 
 export class HelpPanel extends Panel {
   /** Tips whose numbers depend on the day (hunters per trip, nest garrison). */
@@ -59,6 +162,12 @@ export class HelpPanel extends Panel {
     this.body.append(
       table,
       el('div', { class: 'tips' }, [
+        el('div', {
+          text: `🪓 Ai cũng được phát miễn phí ${ITEMS.stone_axe.icon} ${ITEMS.stone_axe.name} và ${ITEMS.stone_pickaxe.icon} ${ITEMS.stone_pickaxe.name}. Tay không (hay cầm vũ khí) không chặt cây, đập đá được: cầm rìu để chặt cây, cuốc để đập đá. Bụi cây hái bằng gì cũng được.`,
+        }),
+        el('div', {
+          text: `🏃 Vừa đánh xong thì chạy chậm lại một nhịp (${ATTACK_SLOW_SEC} giây còn ${pct(ATTACK_SLOW_MULT)}% tốc độ): đánh rồi chạy không còn dễ.`,
+        }),
         el('div', {
           text: `⚡ Thể lực hồi đầy sau khoảng ${Math.round(STAMINA_FULL_REGEN_SEC / 60)} phút; ăn hoặc uống nước để hồi nhanh: F khi cầm đồ ăn hoặc ${ITEMS.water.name} ${ITEMS.water.icon}, hoặc F khi đứng sát sông, hồ.`,
         }),
@@ -83,8 +192,15 @@ export class HelpPanel extends Panel {
         el('div', { text: '🛠️ Công cụ, vũ khí mỗi loại chỉ chế tạo một lần: đã có (trong túi hoặc kho nhà) thì chỉ nâng cấp được.' }),
         el('div', { text: '🧰 Rương báu giấu khắp bản đồ, chỉ hiện khi đến thật gần. Bấm E để mở.' }),
         el('div', { text: '🩸 Đêm trăng máu: quái kéo đến nhà 3 đợt, hãy cùng thành phòng thủ.' }),
-        el('div', { text: '👹 Hộ vệ cổ đại canh giữ hang ổ trên bản đồ: tránh vùng tròn đỏ khi nó dậm đất.' }),
+        el('div', {
+          text:
+            `👹 Boss rất trâu và có kỹ năng: ${MONSTERS.nest_lord.name} (${MONSTERS.nest_lord.maxHp} máu) và ${MONSTERS.guardian.name} (${MONSTERS.guardian.maxHp} máu) ` +
+            'đập đất quanh mình, lao tới chỗ bạn đứng, Hộ vệ còn ném đá. Vùng tròn đỏ hiện trước khi đòn rơi: chạy ra khỏi vòng đỏ. ' +
+            'Dưới nửa máu boss gọi quân, gần chết thì cuồng nộ (nhanh hơn). Kéo boss đi quá xa thì nó về hang và hồi máu nhanh. Nên đi đánh cùng nhau.',
+        }),
       ]),
+      gearTips(),
+      dungeonTips(),
       el('div', { class: 'help-footer' }, [el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: logout })]),
     );
     this.refresh(true);

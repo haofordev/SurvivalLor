@@ -60,12 +60,15 @@ export class HouseSystem {
     return [...this.game.world.byType('core')];
   }
 
-  /** Defended = the owner or one of the owner's town members is in the world. Only defended houses lose armor. */
+  /**
+   * Defended = the owner or one of the owner's town members is in the open world (game.present: a player down in a
+   * dungeon counts as away). Only defended houses lose armor.
+   */
   defended(b: Building): boolean {
     const game = this.game;
-    if (game.sessionOf(b.ownerKey)?.inWorld) return true;
+    if (game.present(b.ownerKey)) return true;
     const town = game.towns.townOf(b.ownerKey);
-    return !!town && town.members.some((k) => !!game.sessionOf(k)?.inWorld);
+    return !!town && town.members.some((k) => game.present(k));
   }
 
   /** (x, y) lies within fenceRadius + extra of some house (nothing spawns there). */

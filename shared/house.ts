@@ -5,7 +5,7 @@
  * instead; at 0 armor the fence is broken and monsters walk in. Players always pass freely.
  * The house is never destroyed. Server enforces; the client uses the same helpers for drawing and UI.
  */
-import { EARLY_DAYS, REINFORCE_ARMOR, REINFORCE_PER_LEVEL, SAFE_MARGIN } from './constants';
+import { EARLY_DAYS, REINFORCE_ARMOR, REINFORCE_PER_LEVEL, SAFE_SCALE } from './constants';
 import { coreLevelDef } from './data';
 import type { Cost } from './types';
 
@@ -80,9 +80,9 @@ export function inFog(night: boolean, houses: Iterable<{ x: number; y: number; l
   return night && !insideAnyFence(houses, x, y);
 }
 
-/** Days 1..EARLY_DAYS: beyond this distance from your own house is monster territory. */
+/** Days 1..EARLY_DAYS: beyond this distance from your own house is monster territory (fence radius × SAFE_SCALE). */
 export function safeRadius(level: number): number {
-  return fenceRadius(level) + SAFE_MARGIN;
+  return fenceRadius(level) * SAFE_SCALE;
 }
 
 /** The position is in monster territory (vùng ổ quái) for the owner of `home` on `day`. */

@@ -3,6 +3,7 @@
  * and blitted with rounded device-pixel rectangles (no seams). Water shimmer is drawn live on top.
  */
 import { Terrain } from '../../../shared/index';
+import { tileHash } from '../util/color';
 import { TILE } from './sprites';
 import type { ClientWorld } from './world';
 
@@ -21,6 +22,8 @@ const BASE: Record<number, RGB> = {
   [Terrain.Sand]: [212, 194, 136],
   [Terrain.Forest]: [60, 104, 44],
   [Terrain.Rocky]: [126, 116, 101],
+  [Terrain.DungeonFloor]: [70, 64, 74],
+  [Terrain.DungeonWall]: [34, 30, 40],
 };
 
 /** Flat colours per terrain for the minimap / full map. */
@@ -30,6 +33,8 @@ export const MAP_COLORS: Record<number, RGB> = {
   [Terrain.Sand]: [214, 196, 138],
   [Terrain.Forest]: [50, 92, 38],
   [Terrain.Rocky]: [138, 128, 112],
+  [Terrain.DungeonFloor]: [104, 96, 112],
+  [Terrain.DungeonWall]: [30, 26, 36],
 };
 export const MAP_DEEP_WATER: RGB = [38, 78, 130];
 const SHADES = 8;
@@ -56,7 +61,11 @@ export interface ViewRect {
 export class TerrainLayer {
   private readonly cache = new Map<number, HTMLCanvasElement>();
 
-  constructor(private readonly world: ClientWorld) {}
+  /** dungeon: a dungeon floor map (dark fallback for chunks not built yet). */
+  constructor(
+    private readonly world: ClientWorld,
+    private readonly dungeon = false,
+  ) {}
 
   /** Draws chunks covering tiles [tx0..tx1]×[ty0..ty1]. ctx must have the identity transform (device px). */
   draw(ctx: CanvasRenderingContext2D, v: ViewRect, tx0: number, ty0: number, tx1: number, ty1: number): void {
@@ -88,7 +97,7 @@ export class TerrainLayer {
         const y1 = Math.round((cy + 1) * CH * v.s + v.oy);
         if (c) ctx.drawImage(c, x0, y0, x1 - x0, y1 - y0);
         else {
-          ctx.fillStyle = PALETTE[Terrain.Grass][3];
+          ctx.fillStyle = PALETTE[this.dungeon ? Terrain.DungeonWall : Terrain.Grass][3];
           ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
         }
       }
@@ -235,6 +244,10 @@ export class TerrainLayer {
             g.lineTo(px + 18 + h * 8, py + 16 + h3 * 10);
             g.stroke();
           }
+        } else if (t === Terrain.DungeonFloor) {
+          this.drawFlagstones(g, tx, ty, px, py, h, h2, h3);
+        } else if (t === Terrain.DungeonWall) {
+          this.drawWall(g, tx, ty, px, py, h, h2, h3);
         } else if (t === Terrain.Water) {
           // foam along land edges
           g.fillStyle = 'rgba(230,245,255,0.35)';
@@ -269,6 +282,119 @@ export class TerrainLayer {
       }
     }
     return c;
+  }
+
+  private terrainAt(tx: number, ty: number): number {
+    const w = this.world;
+    if (!w.inBounds(tx, ty)) return Terrain.DungeonWall;
+    return w.terrain[ty * w.w + tx];
+  }
+
+  /**
+   * Dungeon floor: dark stone flagstones (one tile wide, every other row shifted by half a tile, like a brick bond)
+   * with grout lines, a few cracks and moss / blood stains; walls around it cast a shadow onto the floor.
+   */
+  private drawFlagstones(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    const odd = (ty & 1) === 1;
+    // Per-slab shade: on odd rows the left half of the tile belongs to slab tx, the right half to slab tx + 1.
+    const shade = (slab: number) => {
+      const n = tileHash(slab * 7 + 3, ty * 13 + 1);
+      return n < 0.3 ? 'rgba(255,240,255,0.06)' : n > 0.72 ? 'rgba(0,0,0,0.13)' : 'rgba(0,0,0,0.04)';
+    };
+    if (odd) {
+      g.fillStyle = shade(tx);
+      g.fillRect(px, py, T / 2, T);
+      g.fillStyle = shade(tx + 1);
+      g.fillRect(px + T / 2, py, T / 2, T);
+    } else {
+      g.fillStyle = shade(tx);
+      g.fillRect(px, py, T, T);
+    }
+    // Grout: along the top of the row and at the slab joint.
+    g.fillStyle = 'rgba(14,10,18,0.62)';
+    g.fillRect(px, py, T, 1.3);
+    g.fillRect(odd ? px + T / 2 - 0.65 : px, py, 1.3, T);
+    // Light edge on the slab tops.
+    g.fillStyle = 'rgba(200,190,215,0.07)';
+    g.fillRect(px, py + 1.3, T, 1);
+    if (h2 > 0.82) {
+      g.strokeStyle = 'rgba(16,12,20,0.55)';
+      g.lineWidth = 0.9;
+      g.beginPath();
+      g.moveTo(px + 4 + h3 * 10, py + 5 + h * 8);
+      g.lineTo(px + 11 + h * 8, py + 13 + h3 * 6);
+      g.lineTo(px + 15 + h2 * 9, py + 22 + h * 6);
+      g.stroke();
+    }
+    if (h3 > 0.9) {
+      g.fillStyle = h2 > 0.5 ? 'rgba(70,100,60,0.22)' : 'rgba(100,20,30,0.2)';
+      g.beginPath();
+      g.ellipse(px + 8 + h2 * 16, py + 8 + h * 16, 3 + h * 3, 2 + h3 * 2, h * 3, 0, Math.PI * 2);
+      g.fill();
+    }
+    if (h > 0.96) {
+      // a small bone
+      g.strokeStyle = 'rgba(220,212,190,0.7)';
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(px + 9 + h2 * 8, py + 18);
+      g.lineTo(px + 17 + h2 * 8, py + 14 + h3 * 6);
+      g.stroke();
+    }
+    // Shadows cast by walls (strongest from the wall above).
+    if (this.terrainAt(tx, ty - 1) === Terrain.DungeonWall) {
+      const gr = g.createLinearGradient(0, py, 0, py + 12);
+      gr.addColorStop(0, 'rgba(0,0,0,0.55)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.fillRect(px, py, T, 12);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    if (this.terrainAt(tx - 1, ty) === Terrain.DungeonWall) g.fillRect(px, py, 5, T);
+    if (this.terrainAt(tx + 1, ty) === Terrain.DungeonWall) g.fillRect(px + T - 3, py, 3, T);
+  }
+
+  /**
+   * Dungeon wall: dark rock seen from above; where the floor lies below it, the lower part is a lit brick face
+   * (pseudo 3D) with a highlight along the top edge of the face; a pale rim where floor lies above.
+   */
+  private drawWall(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    // rough rock top
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    for (let k = 0; k < 4; k++) g.fillRect(px + ((h3 * (k + 2) * 13.1) % 1) * 28, py + ((h2 * (k + 7) * 7.9) % 1) * 28, 3, 2);
+    g.fillStyle = 'rgba(150,130,170,0.1)';
+    for (let k = 0; k < 3; k++) g.fillRect(px + ((h2 * (k + 4) * 9.7) % 1) * 28, py + ((h * (k + 3) * 5.3) % 1) * 28, 2, 1.5);
+    if (this.terrainAt(tx, ty - 1) === Terrain.DungeonFloor) {
+      g.fillStyle = 'rgba(190,170,215,0.22)';
+      g.fillRect(px, py, T, 1.5);
+    }
+    if (this.terrainAt(tx, ty + 1) !== Terrain.DungeonFloor) return;
+    // Brick face on the lower 45%.
+    const top = py + T * 0.55;
+    const fh = py + T - top;
+    g.fillStyle = '#4e4458';
+    g.fillRect(px, top, T, fh);
+    const rows = 3;
+    const rh = fh / rows;
+    for (let r = 0; r < rows; r++) {
+      const y = top + r * rh;
+      const off = (r + tx) % 2 === 0 ? 0 : T / 4;
+      for (let k = -1; k < 3; k++) {
+        const x0 = px + off + k * (T / 2);
+        const sx = Math.max(px, x0 + 0.6);
+        const ex = Math.min(px + T, x0 + T / 2 - 0.6);
+        if (ex <= sx) continue;
+        const n = (h * (r * 3 + k + 5) * 23.1) % 1;
+        g.fillStyle = n < 0.3 ? '#5c5168' : n > 0.75 ? '#40384a' : '#544a60';
+        g.fillRect(sx, y + 0.6, ex - sx, rh - 1.2);
+      }
+    }
+    g.fillStyle = 'rgba(225,210,245,0.28)';
+    g.fillRect(px, top, T, 1.3);
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(px, py + T - 1.5, T, 1.5);
   }
 
   private deepWater(tx: number, ty: number): boolean {

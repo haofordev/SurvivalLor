@@ -3,6 +3,8 @@
  * Owns the canvas, HUD, panels and input; predicts own movement; interpolates everyone else.
  */
 import {
+  ATTACK_SLOW_MULT,
+  ATTACK_SLOW_SEC,
   BUILDINGS,
   DRINK_COOLDOWN_SEC,
   DRINK_RANGE,
@@ -23,6 +25,8 @@ import {
   STORY,
   TALENTS,
   TRADE_INVITE_SEC,
+  NODES,
+  canGather,
   clockLabel,
   countItem,
   fenceSeparates,
@@ -46,9 +50,11 @@ import type {
   BuildingState,
   C2S,
   ChatChannel,
+  DungeonView,
   Inventory,
   ItemId,
   Landmark,
+  NodeKind,
   PlayerState,
   S2C,
   SelfState,
@@ -62,6 +68,7 @@ import { AdminPanel } from '../ui/admin';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
 import { CraftPanel } from '../ui/craft';
+import { DungeonHud, GatePanel } from '../ui/dungeon';
 import { HelpPanel } from '../ui/help';
 import { HousePanel } from '../ui/house';
 import { Hud, type MenuId, type StoryView } from '../ui/hud';
@@ -81,7 +88,7 @@ import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
 import { FxLayer } from './fx';
 import { Input } from './input';
-import { Renderer, monsterRadius, viewSquare, type HitBlock, type Hover, type Scene } from './render';
+import { Renderer, gateLeft, monsterRadius, viewSquare, type HitBlock, type Hover, type Scene } from './render';
 import { TILE } from './sprites';
 import { Treasures } from './treasures';
 import { ClientWorld } from './world';
@@ -110,7 +117,9 @@ export type GameMsg = Extract<
       | 'opening'
       | 'players'
       | 'tradeInvite'
-      | 'trade';
+      | 'trade'
+      | 'landmarkGone'
+      | 'dungeon';
   }
 >;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -123,7 +132,21 @@ export interface GameDeps {
   logout(): void;
 }
 
-type PanelName = 'inventory' | 'craft' | 'talents' | 'chest' | 'house' | 'town' | 'players' | 'trade' | 'market' | 'shop' | 'admin' | 'help' | 'map';
+type PanelName =
+  | 'inventory'
+  | 'craft'
+  | 'talents'
+  | 'chest'
+  | 'house'
+  | 'town'
+  | 'players'
+  | 'trade'
+  | 'market'
+  | 'shop'
+  | 'admin'
+  | 'help'
+  | 'map'
+  | 'gate';
 
 /**
  * Close camera (user requests 2026-12-17): the game view is a square (viewSquare, black around it, HUD inside)
@@ -153,6 +176,8 @@ const FOG_WARN_MS = 20000;
 /** Night fog damage malus in percent (FOG_DAMAGE_MULT 0.1 → 90). */
 const FOG_PCT = Math.round((1 - FOG_DAMAGE_MULT) * 100);
 const FOG_BADGE = `🌫️ Màn sương: sát thương −${FOG_PCT}%, nhận ×${FOG_DAMAGE_TAKEN_MULT} sát thương · vào trong hàng rào!`;
+/** E at the dungeon exit must be pressed twice within this time (players arrive standing on the exit). */
+const LEAVE_E_MS = 3000;
 
 export class Game implements Scene {
   // ---- Scene (read by the renderer)
@@ -170,6 +195,13 @@ export class Game implements Scene {
   readonly treasures = new Treasures();
   /** Night fog haze level 0..1, eased toward "outside every fence at night" (see updateFog). */
   fog = 0;
+  /**
+   * The dungeon floor this game shows (welcome.dungeon, replaced by S2C dungeon); null in the open world. A map
+   * switch (entering, going down, leaving) is a new `welcome`, i.e. a new Game.
+   */
+  dungeon: DungeonView | null;
+  /** performance.now() when each landmark arrived (gates count Landmark.sec down from there). */
+  readonly landmarkAt = new Map<string, number>();
 
   // ---- own state
   private readonly you: string;
@@ -207,7 +239,14 @@ export class Game implements Scene {
   private readonly marketPanel: MarketPanel;
   private readonly playersPanel: PlayersPanel;
   private readonly tradePanel: TradePanel;
+  private readonly gatePanel: GatePanel;
   private readonly minimap: Minimap;
+  /** Dungeon box under the top-right buttons (only on a dungeon floor). */
+  private readonly dungeonHud: DungeonHud | null = null;
+  /** performance.now() when `dungeon` arrived (its gateSec counts down from there). */
+  private dungeonAt = 0;
+  /** First E press at the dungeon exit (a second one within LEAVE_E_MS leaves). */
+  private leaveEAt = -1e9;
   private raf = 0;
   private lastFrame = 0;
   private paused = false;
@@ -243,7 +282,13 @@ export class Game implements Scene {
     this.world = new ClientWorld(w.w, w.h, w.terrain);
     for (const n of w.nodes) this.world.setNode(n);
     for (const b of w.buildings) this.world.setBuilding(b);
-    for (const lm of w.landmarks ?? []) this.landmarks.set(lm.id, lm);
+    const t0 = performance.now();
+    for (const lm of w.landmarks ?? []) {
+      this.landmarks.set(lm.id, lm);
+      this.landmarkAt.set(lm.id, t0);
+    }
+    this.dungeon = w.dungeon ?? null;
+    this.dungeonAt = t0;
     this.town = w.town ?? null;
     this.you = w.you;
     this.px = w.x;
@@ -288,11 +333,28 @@ export class Game implements Scene {
     this.marketPanel = new MarketPanel({ username: this.status.username, getInv, send }, close);
     this.playersPanel = new PlayersPanel({ username: this.status.username, send }, close);
     this.tradePanel = new TradePanel({ getInv, send }, close);
+    this.gatePanel = new GatePanel((id, floor) => {
+      this.closePanels();
+      this.deps.send({ t: 'dungeonEnter', id, floor });
+    }, close);
     this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
     this.hud.addOverlay(this.minimap.root);
+    if (this.dungeon) {
+      this.dungeonHud = new DungeonHud(() => this.deps.send({ t: 'dungeonLeave' }));
+      this.hud.addTopRight(this.dungeonHud.root);
+    }
     this.panels = {
       inventory: new InventoryPanel(
-        { getInv, getSel: () => this.me.sel, swap: (from, to) => this.deps.send({ t: 'swap', from, to }), use: (slot) => this.useSlot(slot) },
+        {
+          getInv,
+          getSel: () => this.me.sel,
+          swap: (from, to) => this.deps.send({ t: 'swap', from, to }),
+          use: (slot) => this.useSlot(slot),
+          // Gear (trang bị, shared/gear.ts): worn pieces and the equip / unequip requests.
+          getEquip: () => this.me.equip,
+          equip: (slot) => this.deps.send({ t: 'equip', slot }),
+          unequip: (part) => this.deps.send({ t: 'unequip', part }),
+        },
         close,
       ),
       craft: new CraftPanel(
@@ -304,6 +366,9 @@ export class Game implements Scene {
           craft: (recipe) => this.deps.send({ t: 'craft', recipe }),
           getEffects: () => this.effects,
           upgrade: (slot) => this.deps.send({ t: 'itemUpgrade', slot }),
+          // Gear: worn pieces lock their recipe too (ownsItem) and can be upgraded while worn (gearUpgrade).
+          getEquip: () => this.me.equip,
+          gearUpgrade: (part) => this.deps.send({ t: 'gearUpgrade', part }),
         },
         close,
       ),
@@ -350,6 +415,7 @@ export class Game implements Scene {
       admin: this.adminPanel,
       help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day),
       map: this.minimap.panel,
+      gate: this.gatePanel,
     };
     // The square game view (canvas + HUD + chat) sits centered on a black stage; panels float over the whole window.
     this.view = el('div', { class: 'game' }, [this.canvas, this.hud.root, this.chat.root]);
@@ -360,7 +426,7 @@ export class Game implements Scene {
     parent.append(this.root);
     this.layoutView();
 
-    this.renderer = new Renderer(this.canvas, this.world);
+    this.renderer = new Renderer(this.canvas, this.world, !!this.dungeon);
     this.input = new Input(this.canvas, {
       keyDown: (e) => this.onKeyDown(e),
       mouseDown: (b) => this.onMouseDown(b),
@@ -386,6 +452,7 @@ export class Game implements Scene {
     window.removeEventListener('resize', this.onResize);
     this.chat.destroy();
     this.hud.destroy();
+    this.dungeonHud?.destroy();
     this.tradePanel.serverClosed(); // the server ends the trade when the player leaves: no tradeCancel
     for (const p of Object.values(this.panels)) if (p.isOpen && p !== this.chestPanel) p.hide();
     hideTip();
@@ -486,6 +553,22 @@ export class Game implements Scene {
         break;
       case 'landmark':
         this.landmarks.set(m.lm.id, m.lm);
+        this.landmarkAt.set(m.lm.id, now);
+        break;
+      case 'landmarkGone':
+        this.landmarks.delete(m.id);
+        this.landmarkAt.delete(m.id);
+        if (this.gatePanel.isOpen && this.gatePanel.gateId === m.id) {
+          this.gatePanel.hide();
+          toast('⛓ Cổng hầm ngục đã đóng', 'info');
+        }
+        break;
+      case 'dungeon':
+        // Only meaningful on the floor this game shows (a floor change always comes as a new welcome).
+        if (this.dungeon) {
+          this.dungeon = m.d;
+          this.dungeonAt = now;
+        }
         break;
       case 'opening':
         this.treasures.onOpening(m.id, m.dur);
@@ -642,8 +725,10 @@ export class Game implements Scene {
     const night = isNight(time.t, this.dayFraction);
     const evening = this.isEvening(time.t);
     const blood = !!time.bloodMoon;
-    if (blood && !this.wasBloodMoon && !evening) toast('🩸 Đêm nay sẽ có Trăng máu — hãy chuẩn bị phòng thủ!', 'error', 6000);
-    if (evening && !this.wasEvening) {
+    if (this.dungeon) {
+      // Underground: no house warnings (a player inside does not guard the house).
+    } else if (blood && !this.wasBloodMoon && !evening) toast('🩸 Đêm nay sẽ có Trăng máu — hãy chuẩn bị phòng thủ!', 'error', 6000);
+    if (evening && !this.wasEvening && !this.dungeon) {
       if (blood) toast('🩸 Trăng máu đang lên… quái sẽ kéo đến nhà 3 đợt!', 'error', 6000);
       else toast(`🌙 Trời sắp tối: quái sẽ đến phá nhà. Ở trong hàng rào: ngoài rào có màn sương (−${FOG_PCT}% sát thương). Bắn cung 🏹 qua rào, sửa nhà (R).`, 'info', 6000);
     }
@@ -690,7 +775,9 @@ export class Game implements Scene {
       if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
       if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
       if (dx !== 0 || dy !== 0) {
-        const step = (PLAYER_SPEED * dt) / Math.hypot(dx, dy);
+        // Slower for a moment after every hit, gather or shot (ATTACK_SLOW_*): no free hit-and-run.
+        const speed = now - this.lastHitAt < ATTACK_SLOW_SEC * 1000 ? PLAYER_SPEED * ATTACK_SLOW_MULT : PLAYER_SPEED;
+        const step = (speed * dt) / Math.hypot(dx, dy);
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false);
         this.px = r.x;
         this.py = r.y;
@@ -747,6 +834,12 @@ export class Game implements Scene {
    * shows the HUD badge, and warns once (rate-limited) when the player steps out of a fence into it.
    */
   private updateFog(dt: number, now: number): void {
+    if (this.dungeon) {
+      // No night fog underground.
+      this.fog = 0;
+      this.hud.setFog(null);
+      return;
+    }
     const night = isNight(this.localT(now), this.dayFraction);
     const fogged = !this.me.dead && inFog(night, this.world.cores.values(), this.px, this.py);
     const step = dt / FOG_FADE_SEC;
@@ -797,7 +890,11 @@ export class Game implements Scene {
     const cls = night ? (blood ? 'blood' : 'night') : 'day';
     const icon = night ? (blood ? '🩸' : '🌙') : '☀️';
     this.hud.setClock(`${icon} Ngày ${this.time.day} · ${clockLabel(t, this.dayFraction)}`, cls);
-    if (this.cycleSeconds > 0) {
+    const dg = this.dungeon;
+    if (dg) {
+      // Underground: the dungeon box instead of the house countdown, Blood Moon badge and safe-zone warning.
+      this.dungeonHud?.update(dg, dg.gateSec - Math.max(0, now - this.dungeonAt) / 1000);
+    } else if (this.cycleSeconds > 0) {
       const hit = houseHitDamage('zombie', this.time.day);
       if (night) {
         const left = (1 - t) * this.cycleSeconds;
@@ -807,13 +904,13 @@ export class Game implements Scene {
         this.hud.setCountdown(`🌙 Trời tối sau ${mmss(left)}`, `${blood ? '🩸 Đêm nay Trăng máu · ' : 'Đêm nay: '}−${hit} giáp/đòn`, blood ? 'blood' : left < 60 ? 'night' : 'day');
       }
     }
-    this.hud.setBloodBadge(blood ? (night ? '🩸 Trăng máu — hãy cố thủ đến bình minh!' : '🩸 Đêm nay: Trăng máu') : null);
+    this.hud.setBloodBadge(blood && !dg ? (night ? '🩸 Trăng máu — hãy cố thủ đến bình minh!' : '🩸 Đêm nay: Trăng máu') : null);
     this.hud.setPing(this.deps.getPing());
     this.hud.setDead(me.dead);
     this.hud.setBoss(this.bossInView());
 
     // Days 1–2: monster territory beyond the safe ring.
-    const home = this.home;
+    const home = dg ? null : this.home;
     if (!me.dead && home && inDangerZone(this.time.day, { x: home.x, y: home.y, level: home.level ?? 1 }, this.px, this.py)) {
       this.hud.setDanger(`⚠ VÙNG Ổ QUÁI: quái sẽ đuổi theo, chạy về trong vòng đỏ (cách nhà ${Math.round(houseDist({ x: home.x, y: home.y, level: home.level ?? 1 }, this.px, this.py))} m)`);
     } else this.hud.setDanger(null);
@@ -829,6 +926,12 @@ export class Game implements Scene {
         const b = this.world.buildings.get(chestId);
         const ok = !!b && (b.type === 'core' ? this.houseReach(b, 1.2) : this.distToTile(b.x, b.y) <= INTERACT_RANGE + 1.2);
         if (!ok) this.chestPanel.hide();
+      }
+      // Gate floor chooser: walked away from the gate.
+      const gateId = this.gatePanel.gateId;
+      if (gateId) {
+        const lm = this.landmarks.get(gateId);
+        if (!lm || this.distToTile(lm.x, lm.y) > INTERACT_RANGE + 1.2) this.gatePanel.hide();
       }
       for (const p of Object.values(this.panels)) if (p.isOpen) p.refresh();
     }
@@ -857,7 +960,7 @@ export class Game implements Scene {
   private bossInView(): { name: string; hp: number; maxHp: number } | null {
     for (const m of this.monsters.values()) {
       const d = MONSTERS[m.state.kind];
-      if (d?.boss) return { name: d.name, hp: m.state.hp, maxHp: m.state.maxHp };
+      if (d?.boss || d?.dungeonBoss) return { name: d.name, hp: m.state.hp, maxHp: m.state.maxHp };
     }
     return null;
   }
@@ -894,6 +997,7 @@ export class Game implements Scene {
 
   /** Inside the fence of the own house or a town member's house: every crafting station counts as present. */
   private atHome(): boolean {
+    if (this.dungeon) return false;
     for (const c of this.world.cores.values()) {
       if (c.owner !== this.status.username && !(this.me.townId && c.town === this.me.townId)) continue;
       if (insideFence(this.houseLike(c), this.px, this.py)) return true;
@@ -992,11 +1096,17 @@ export class Game implements Scene {
     return { dist, reach: HIT_RANGE + r, blocked: fenceSeparates(this.world.cores.values(), this.px, this.py, l.x, l.y) ? 'fence' : null };
   }
 
-  /** Space: the nearest monster the held item can hit, else the nearest node in melee range, else why a monster in reach can't be hit. */
-  private nearestTarget(): { id: string; x: number; y: number } | { blocked: HitBlock } | null {
-    let best: { id: string; x: number; y: number } | null = null;
+  /**
+   * The monster the held item can hit right now (in reach, nothing in the way), and why one in reach can't be hit
+   * (fence, no arrows). Melee: the nearest to the player. Bow (`aim` = the mouse): the nearest to the cursor.
+   * Monsters come before trees, rocks and bushes for every item (2026-12-17, user: "khi dùng vũ khí ưu tiên đánh quái,
+   * khi quái gần ưu tiên đánh quái").
+   */
+  private monsterInReach(aim: boolean): { target: { id: string; x: number; y: number } | null; blocked: HitBlock | null } {
+    let target: { id: string; x: number; y: number } | null = null;
     let bestD = Infinity;
     let blocked: HitBlock | null = null;
+    const byCursor = aim && this.input.mouseIn && !!rangedOf(this.held);
     for (const m of this.monsters.values()) {
       const r = this.monsterReach(m);
       if (r.dist > r.reach) continue;
@@ -1004,14 +1114,26 @@ export class Game implements Scene {
         blocked ??= r.blocked;
         continue;
       }
-      const d = r.dist - monsterRadius(m.state.kind);
+      const l = m.interp.latest;
+      const d = byCursor ? Math.hypot(l.x - this.mouseWX, l.y - this.mouseWY) : r.dist - monsterRadius(m.state.kind);
       if (d < bestD) {
-        const l = m.interp.latest;
-        best = { id: m.id, x: l.x, y: l.y };
+        target = { id: m.id, x: l.x, y: l.y };
         bestD = d;
       }
     }
-    if (best) return best;
+    return { target, blocked };
+  }
+
+  /**
+   * Space: the monster the held item can hit, else the nearest node in melee range it can gather, else why a monster
+   * in reach can't be hit (or which tool a tree / rock in reach needs).
+   */
+  private nearestTarget(): { id: string; x: number; y: number } | { blocked: HitBlock } | null {
+    const { target, blocked } = this.monsterInReach(false);
+    if (target) return target;
+    let best: { id: string; x: number; y: number } | null = null;
+    let bestD = Infinity;
+    let needTool: NodeKind | null = null;
     const range = Math.ceil(HIT_RANGE + 1);
     const cx = Math.floor(this.px);
     const cy = Math.floor(this.py);
@@ -1020,15 +1142,28 @@ export class Game implements Scene {
         const n = this.world.nodeOnTile(tx, ty);
         if (!n) continue;
         const d = this.distToTile(tx, ty);
-        if (d <= HIT_RANGE + 0.5 && d < bestD) {
-          best = { id: n.id, x: tx + 0.5, y: ty + 0.5 };
-          bestD = d;
+        if (d > HIT_RANGE + 0.5 || d >= bestD) continue;
+        if (!canGather(this.held, n.kind)) {
+          needTool ??= n.kind;
+          continue;
         }
+        best = { id: n.id, x: tx + 0.5, y: ty + 0.5 };
+        bestD = d;
       }
     }
     // A monster in reach that can't be hit (fence, no arrows): say why, even when Space hits a node instead.
     if (best && blocked) this.warnBlocked(blocked);
+    if (!best && !blocked && needTool) this.warnTool(needTool);
     return best ?? (blocked ? { blocked } : null);
+  }
+
+  /** Trees and rocks need their tool (NodeDef.tool): which one, and on which hotbar key it is. */
+  private warnTool(kind: NodeKind): void {
+    const tool = NODES[kind].tool;
+    if (!tool) return;
+    const slot = this.me.inv.findIndex((s, i) => i < HOTBAR_SIZE && !!s && !!ITEMS[s.item].gather?.[kind]);
+    const verb = kind === 'tree' ? 'chặt cây' : 'đập đá';
+    this.warn(`${ITEMS[tool].icon} Tay không không ${verb} được: cầm ${ITEMS[tool].name}${slot >= 0 ? ` (phím ${slot + 1})` : ''}`);
   }
 
   /** Nearest chest / house that opens with E within INTERACT_RANGE (houses: of the house tile). */
@@ -1060,13 +1195,30 @@ export class Game implements Scene {
     return best ? { b: best, dist: bestD } : null;
   }
 
-  private hitHover(): void {
+  /**
+   * Left mouse (held): the hovered monster if it can be hit, else any monster in reach (monsters first, see
+   * monsterInReach), else the hovered node if the held item gathers it. `click` = a fresh press: say "too far".
+   */
+  private hitHover(click = false): void {
     const h = this.hover;
+    if (h?.kind === 'monster' && h.inRange) {
+      this.tryHit(h.m.id, h.m.x, h.m.y, true);
+      return;
+    }
+    const { target } = this.monsterInReach(true);
+    if (target) {
+      this.tryHit(target.id, target.x, target.y, true);
+      return;
+    }
     if (!h) return;
     if (h.kind === 'monster' && h.blocked) this.warnBlocked(h.blocked);
-    if (!h.inRange) return;
-    if (h.kind === 'monster') this.tryHit(h.m.id, h.m.x, h.m.y, true);
-    else if (h.kind === 'node') this.tryHit(h.node.id, h.node.x + 0.5, h.node.y + 0.5);
+    if (!h.inRange) {
+      if (click && h.kind !== 'building') this.warn('Quá xa — hãy lại gần hơn');
+      return;
+    }
+    if (h.kind !== 'node') return;
+    if (!canGather(this.held, h.node.kind)) this.warnTool(h.node.kind);
+    else this.tryHit(h.node.id, h.node.x + 0.5, h.node.y + 0.5);
   }
 
   /** Hint for a monster in reach that the held item cannot hit (rate-limited, nothing is sent). */
@@ -1105,8 +1257,12 @@ export class Game implements Scene {
   /** E / right click. fromMouse: a right click far from home does nothing instead of opening the house panel. */
   private interact(fromMouse = false): void {
     if (!this.canAct || this.tradeBusy()) return;
-    if (this.chestPanel.isOpen || this.panels.house.isOpen) {
+    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen) {
       this.closePanels();
+      return;
+    }
+    if (this.dungeon) {
+      this.dungeonInteract(this.dungeon, fromMouse);
       return;
     }
     const h = this.hover;
@@ -1117,6 +1273,8 @@ export class Game implements Scene {
     }
     // Everything in reach; the nearest wins.
     const cands: { dist: number; run: () => void }[] = [];
+    const gate = this.nearestGate();
+    if (gate) cands.push({ dist: gate.dist, run: () => this.enterGate(gate.lm) });
     const near = this.nearestInteractable();
     if (near) cands.push({ dist: near.dist, run: () => this.openBuilding(near.b) });
     const tr = this.treasures.nearest(this.px, this.py);
@@ -1136,6 +1294,50 @@ export class Game implements Scene {
     const home = this.home;
     if (fromMouse && !(home && this.houseReach(home))) return;
     this.togglePanel('house');
+  }
+
+  /** E / right click on a dungeon floor: the exit (twice: players arrive standing on it) or the stairs. */
+  private dungeonInteract(d: DungeonView, fromMouse: boolean): void {
+    const ex = this.distToTile(d.exit.x, d.exit.y);
+    const st = d.stairs ? this.distToTile(d.stairs.x, d.stairs.y) : Infinity;
+    const now = performance.now();
+    if (st <= INTERACT_RANGE && st <= ex) {
+      if (d.cleared) this.deps.send({ t: 'dungeonDown' });
+      else this.warn('🔒 Hạ Chúa hầm ngục để mở cầu thang');
+      return;
+    }
+    if (ex <= INTERACT_RANGE) {
+      if (now - this.leaveEAt < LEAVE_E_MS) {
+        this.leaveEAt = -1e9;
+        this.deps.send({ t: 'dungeonLeave' });
+      } else {
+        this.leaveEAt = now;
+        toast('🌀 Bấm E lần nữa để rời hầm ngục', 'info', LEAVE_E_MS);
+      }
+      return;
+    }
+    if (!fromMouse) this.warn('⛓ Đến 🌀 lối ra để rời hầm ngục, hoặc cầu thang ⬇ (sau khi hạ Chúa hầm ngục) để xuống tầng');
+  }
+
+  /** The nearest open dungeon gate within INTERACT_RANGE (open world). */
+  private nearestGate(): { lm: Landmark; dist: number } | null {
+    let best: { lm: Landmark; dist: number } | null = null;
+    for (const lm of this.landmarks.values()) {
+      if (lm.kind !== 'dungeon' || !lm.active) continue;
+      const d = this.distToTile(lm.x, lm.y);
+      if (d <= INTERACT_RANGE && (!best || d < best.dist)) best = { lm, dist: d };
+    }
+    return best;
+  }
+
+  /** E at a gate: floor 1 at once, or the floor chooser when its dungeon already went deeper. */
+  private enterGate(lm: Landmark): void {
+    if ((lm.reached ?? 0) <= 1) {
+      this.deps.send({ t: 'dungeonEnter', id: lm.id });
+      return;
+    }
+    this.closePanels();
+    this.gatePanel.openFor(lm, gateLeft(this, lm, performance.now()));
   }
 
   private openBuilding(b: BuildingState): void {
@@ -1168,6 +1370,7 @@ export class Game implements Scene {
 
   /** R: repair the own house with wood, from inside its fence. */
   private quickRepair(): void {
+    if (this.dungeon) return;
     const h = this.home;
     if (!h) return;
     if (!this.houseReach(h)) {
@@ -1215,6 +1418,7 @@ export class Game implements Scene {
 
   /** A water tile within DRINK_RANGE of the own player (same helper as the server). */
   private get nearWater(): boolean {
+    if (this.dungeon) return false; // no drinking underground
     return nearWater(this.world, this.px, this.py, DRINK_RANGE);
   }
 
@@ -1253,6 +1457,7 @@ export class Game implements Scene {
   }
 
   private stationNear(station: StationType): boolean {
+    if (this.dungeon) return false;
     const r = Math.ceil(STATION_RANGE);
     const cx = Math.floor(this.px);
     const cy = Math.floor(this.py);
@@ -1280,8 +1485,12 @@ export class Game implements Scene {
     this.closePanels();
     if (wasOpen) return;
     if (name === 'admin' && !this.status.isAdmin) return;
-    if (name === 'chest') return; // opened through interact()
+    if (name === 'chest' || name === 'gate') return; // opened through interact()
     if (name === 'trade') return; // opened by the server (S2C trade)
+    if (name === 'house' && this.dungeon) {
+      this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
+      return;
+    }
     if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'map' && !this.canAct) return;
     this.panels[name].show();
   }
@@ -1366,9 +1575,7 @@ export class Game implements Scene {
       return;
     }
     if (button !== 0) return;
-    const h = this.hover;
-    if (h && h.kind !== 'building' && !h.inRange) this.warn('Quá xa — hãy lại gần hơn');
-    this.hitHover();
+    this.hitHover(true);
   }
 
   /** Places the square game view (viewSquare) in the window. */

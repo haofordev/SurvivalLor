@@ -1,22 +1,22 @@
-/** World boss: lair placement, spawning / respawning, AI (leash, slam, summon) and loot. */
+/** World boss: lair placement, spawning / respawning, AI (leash, skills: bossSkills.ts) and loot. */
 import { randomInt } from 'node:crypto';
 import {
   BOSS_LEASH,
   BOSS_LOOT_MIN_SHARE,
   BOSS_RESPAWN_SEC,
-  BOSS_SLAM,
+  BOSS_RETURN_HEAL_PER_SEC,
   MONSTERS,
   Terrain,
   addItem,
   type Landmark,
 } from '../../shared/index';
-import { damagePlayer } from './combat';
+import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
 import type { Game } from './game';
 import { log } from './log';
 import { mulberry32 } from './mapgen';
 import { monsterRadius, type Monster } from './monsters';
 import { findFreeSpot, type Player } from './players';
-import { isNum, round2 } from './util';
+import { isNum } from './util';
 import type { World } from './world';
 import { giveXp } from './xp';
 
@@ -92,14 +92,10 @@ export class BossSystem {
   deadUntil: number | null = null;
   private bossId: string | null = null;
   private readonly damage = new Map<string, number>();
-  private summoned = false;
-  private fighting = false;
   private returning = false;
   /** While returning: best distance to the lair so far and when it last improved. */
   private returnBest = Infinity;
   private returnProgressAt = 0;
-  private nextSlam = 0;
-  private slam: { x: number; y: number; at: number } | null = null;
 
   constructor(private readonly game: Game) {}
 
@@ -158,10 +154,7 @@ export class BossSystem {
     this.bossId = m.id;
     this.deadUntil = null;
     this.damage.clear();
-    this.summoned = false;
-    this.fighting = false;
     this.returning = false;
-    this.slam = null;
     game.broadcastWorld({ t: 'landmark', lm: this.landmark() });
     if (announce) {
       game.bannerAll('boss', '👹 Hộ vệ cổ đại đã thức tỉnh!', `${LAIR_NAME} (${world.lair.x}, ${world.lair.y})`);
@@ -177,7 +170,6 @@ export class BossSystem {
     const game = this.game;
     const def = MONSTERS.guardian;
     this.bossId = null;
-    this.slam = null;
     this.deadUntil = game.world.simTime + BOSS_RESPAWN_SEC;
     const ranked = [...this.damage].sort((a, b) => b[1] - a[1]);
     this.damage.clear();
@@ -215,19 +207,12 @@ export class BossSystem {
     const ly = game.world.lair.y + 0.5;
     const dLair = Math.hypot(m.x - lx, m.y - ly);
 
-    // A telegraphed slam lands after its delay; the boss stands still meanwhile.
-    if (this.slam) {
-      if (now < this.slam.at) return;
-      const { x, y } = this.slam;
-      this.slam = null;
-      this.nextSlam = now + BOSS_SLAM.every;
-      for (const p of players) {
-        if (!p.dead && Math.hypot(p.x - x, p.y - y) <= BOSS_SLAM.radius) damagePlayer(game, p, BOSS_SLAM.damage, { fromMonster: true });
-      }
-    }
+    // Warned hits land; a slam wind-up or a charge in progress takes the whole tick.
+    if (tickBossSkills(game, m, players, dt)) return;
 
     if (this.returning) {
       if (dLair > 2) {
+        m.hp = Math.min(m.maxHp, m.hp + m.maxHp * BOSS_RETURN_HEAL_PER_SEC * dt);
         if (dLair < this.returnBest - RETURN_PROGRESS) {
           this.returnBest = dLair;
           this.returnProgressAt = now;
@@ -250,7 +235,6 @@ export class BossSystem {
       this.returning = true;
       this.returnBest = dLair;
       this.returnProgressAt = now;
-      this.fighting = false;
       return;
     }
 
@@ -268,30 +252,17 @@ export class BossSystem {
     }
 
     if (!target) {
-      this.fighting = false;
       if (!anyNear && m.hp < m.maxHp) {
         m.hp = m.maxHp;
         this.damage.clear();
-        this.summoned = false;
+        resetBossSkills(m); // summons and rage come again
       }
       if (dLair > 2) mobs.moveTo(m, lx, ly, def.speed * 0.6 * dt);
       return;
     }
 
-    if (!this.fighting) {
-      this.fighting = true;
-      this.nextSlam = now + BOSS_SLAM.every;
-    }
-    if (!this.summoned && m.hp <= m.maxHp / 2) {
-      this.summoned = true;
-      const n = mobs.spawnAround('zombie', m.x, m.y, 4, 2, 4, { noBurn: true });
-      log(`World boss summoned ${n} zombies`);
-    }
-    if (now >= this.nextSlam) {
-      this.slam = { x: m.x, y: m.y, at: now + BOSS_SLAM.delay };
-      game.sendNear(m.x, m.y, { t: 'fx', kind: 'telegraph', x: round2(m.x), y: round2(m.y), r: BOSS_SLAM.radius, dur: BOSS_SLAM.delay });
-      return;
-    }
+    // Skills (bossSkills.ts): slam when close, charge or rock throw when the target keeps its distance, summons, rage.
+    if (startBossSkill(game, m, target, targetDist)) return;
     mobs.engage(m, target, targetDist, dt);
   }
 }

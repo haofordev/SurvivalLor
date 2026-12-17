@@ -11,6 +11,8 @@
  */
 import { randomInt } from 'node:crypto';
 import {
+  BOSS_RETURN_HEAL_PER_SEC,
+  DUNGEON_GATE_SEC,
   MONSTERS,
   NEST_LEASH,
   NEST_LOOT_MIN_SHARE,
@@ -24,6 +26,7 @@ import {
   type Landmark,
   type MonsterKind,
 } from '../../shared/index';
+import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
 import type { Game } from './game';
 import { log } from './log';
 import { nestSpotsNearHouse } from './mapgen';
@@ -304,6 +307,8 @@ export class NestSystem {
     n.lordId = null;
     n.left = 0;
     n.destroyed = true;
+    // A dungeon gate opens on the nest (dungeon.ts), as strong as the nest that was just beaten.
+    const gate = game.dungeons.openGate(n.x, n.y, n.tier, n.id);
     n.tier++;
     const names: string[] = [];
     for (const [key] of ranked) {
@@ -323,7 +328,12 @@ export class NestSystem {
       }
     }
     const bonus = Math.round(NEST_TIER_BONUS * 100);
-    game.bannerAll('victory', '🔥 Ổ quái đã bị tiêu diệt!', `${names.length ? `${names.join(', ')} · ` : ''}sáng mai ổ mọc lại, mạnh hơn ${bonus}%`);
+    const gateMin = Math.round(DUNGEON_GATE_SEC / 60);
+    game.bannerAll(
+      'victory',
+      '🔥 Ổ quái đã bị tiêu diệt!',
+      `${names.length ? `${names.join(', ')} · ` : ''}⛓ Cổng hầm ngục đã mở tại (${gate.x}, ${gate.y}) trong ${gateMin} phút · sáng mai ổ mọc lại, mạnh hơn ${bonus}%`,
+    );
     this.broadcast(n);
     log(`Nest ${n.id} destroyed by ${names.join(', ') || 'nobody'}; back at dawn as tier ${n.tier} (×${nestPower(n.tier)})`);
   }
@@ -351,10 +361,14 @@ export class NestSystem {
     if (lord && m.hp < m.maxHp && !players.some((p) => !p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= LORD_HEAL_RANGE)) {
       m.hp = m.maxHp;
       n.damage.clear();
+      resetBossSkills(m); // summons and rage come again
     }
+    // Boss skills (bossSkills.ts): warned hits land; a slam wind-up or a charge in progress takes the whole tick.
+    if (lord && tickBossSkills(game, m, players, dt)) return true;
 
     if (m.returning) {
       if (dHome > NEST_RADIUS - 1) {
+        if (lord) m.hp = Math.min(m.maxHp, m.hp + m.maxHp * BOSS_RETURN_HEAL_PER_SEC * dt);
         if (now - (m.returnSince ?? now) > RETURN_GIVE_UP_SEC) {
           if (lord) {
             // Never lose the boss: put it back in its nest.
@@ -393,6 +407,7 @@ export class NestSystem {
       }
     }
     if (target) {
+      if (lord && startBossSkill(game, m, target, targetDist)) return true;
       mobs.engage(m, target, targetDist, dt);
       return true;
     }

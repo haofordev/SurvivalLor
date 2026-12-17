@@ -220,7 +220,8 @@ class App {
         this.ping = Math.max(0, Math.round(performance.now() - m.n));
         break;
       default:
-        // world state, chests, market, town, landmarks
+        // world state, chests, market, town, landmarks (+ landmarkGone), dungeon floor updates (a map switch is a
+        // new `welcome`, handled above: enterGame builds a fresh Game for the dungeon floor or the open world)
         this.game?.handle(m);
     }
   }
