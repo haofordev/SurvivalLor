@@ -62,7 +62,7 @@ const TARGET_TEXT: Record<SkillDef['target'], string> = {
 const NEEDS_TEXT: Record<'melee' | 'bow' | 'staff', string> = {
   melee: '🗡️ Cần vũ khí cận chiến (không dùng với cung, gậy)',
   bow: '🏹 Cần cầm cung',
-  staff: '🪄 Cần cầm gậy phép',
+  staff: '🔮 Cần cầm gậy phép',
 };
 
 const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/0+$/, '').replace('.', ','));
@@ -139,7 +139,7 @@ export function skillRankLine(d: SkillDef, rank: number, staminaMult = 1): strin
   return parts.join(' · ');
 }
 
-/** Cost of a cast at `rank` for the skill bar corner: "3⚡", "3⚡ 3🪶". */
+/** Cost of a cast at `rank` for the skill bar corner: "3⚡", "3⚡ 3➶". */
 export function skillCostText(d: SkillDef, rank: number, staminaMult = 1): string {
   const st = Math.round(atRank(d.stamina, rank) * staminaMult * 10) / 10;
   const ammo = atRank(d.ammo, rank);

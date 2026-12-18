@@ -639,6 +639,7 @@ export class Game implements Scene {
           getInv,
           getSel: () => this.me.sel,
           swap: (from, to) => this.deps.send({ t: 'swap', from, to }),
+          discard: (slot, qty) => this.deps.send({ t: 'discard', slot, qty }),
           use: (slot) => this.useSlot(slot),
           // Gear (trang bị, shared/gear.ts): worn pieces and the equip / unequip requests.
           getEquip: () => this.me.equip,
@@ -1675,7 +1676,7 @@ export class Game implements Scene {
       ...Object.entries(rw.items ?? {}).map(([i, n]) => `${n} ${ITEMS[i as ItemId].icon}`),
       ...(rw.blueprints ?? []).map((b) => `📘 ${BLUEPRINTS[b].name}`),
     ];
-    const reward = `+${rw.xp} XP${rw.coin ? ` · +${rw.coin} 🪙` : ''}${extra.length ? ` · ${extra.join(' · ')}` : ''}`;
+    const reward = `+${rw.xp} XP${rw.coin ? ` · +${rw.coin} 🟡` : ''}${extra.length ? ` · ${extra.join(' · ')}` : ''}`;
     const ch = CHAPTERS.find((c) => c.n === (goal.chapter ?? 1));
     const chapter = ch ? `📖 Chương ${ch.n}: ${ch.name}` : undefined;
     return { index: g + 1, total: STORY.length, title: goal.title, hint: goal.hint, progress, reward, chapter };
@@ -2268,7 +2269,7 @@ export class Game implements Scene {
     if (now < this.slowUntil && !this.me.dead) {
       out.push({ key: 'slow', icon: '🐢', text: 'Chậm', cls: 'info', tip: `Vừa đánh: chạy còn ${Math.round(ATTACK_SLOW_MULT * 100)}% tốc độ trong ${ATTACK_SLOW_SEC} giây` });
     }
-    if (!this.me.dead && this.me.stamina < 1) out.push({ key: 'tired', icon: '😮‍💨', text: 'Kiệt sức', cls: 'bad', tip: 'Hết thể lực: không đánh được. Nghỉ, ăn hoặc uống nước (F).' });
+    if (!this.me.dead && this.me.stamina < 1) out.push({ key: 'tired', icon: '💨', text: 'Kiệt sức', cls: 'bad', tip: 'Hết thể lực: không đánh được. Nghỉ, ăn hoặc uống nước (F).' });
     return out;
   }
 
@@ -2621,7 +2622,7 @@ export class Game implements Scene {
     const water = this.waterNear(DRINK_RANGE);
     if (held === 'empty_bottle') {
       if (water !== 'fresh') {
-        this.warn(water === 'sea' ? '🌊 Nước biển mặn: tìm hồ, sông trong đất liền để múc nước' : '🫙 Đứng sát hồ, sông và bấm F để múc nước vào bình');
+        this.warn(water === 'sea' ? '🌊 Nước biển mặn: tìm hồ, sông trong đất liền để múc nước' : '🍶 Đứng sát hồ, sông và bấm F để múc nước vào bình');
         return;
       }
       if (now - this.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
@@ -2656,7 +2657,7 @@ export class Game implements Scene {
     const held = this.held;
     if (held && ITEMS[held].rod) return this.waterNear(FISH_RANGE) === 'fresh' ? '🎣 F: thả câu' : null;
     if (!this.nearWater) return null;
-    if (held === 'empty_bottle') return '🫙 F: múc nước vào bình (nước chưa lọc)';
+    if (held === 'empty_bottle') return '🍶 F: múc nước vào bình (nước chưa lọc)';
     if (held && usable(held)) return null;
     if (me.stamina >= me.maxStamina && (me.thirst ?? 0) >= (me.maxThirst ?? 0)) return null;
     return '💧 F: uống nước hồ (chưa lọc, có thể đau bụng)';

@@ -4,6 +4,14 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-18 · Bỏ đồ, đồ ăn lâu hỏng hơn, tủ lạnh
+
+- **🗑 Bỏ đồ**: trong túi đồ bấm một ô rồi bấm "🗑 Bỏ" (hai lần để chắc chắn), chọn được số lượng.
+- Đồ ăn **lâu hỏng gấp 3** (ví dụ thịt sống ~60 phút, thịt nướng ~3 giờ).
+- **🧊 Tủ lạnh** (thẻ Công trình, không cần bản thiết kế): 16 ô, đồ ăn và nước cất trong đó **không bao giờ hỏng**. Làm từ sắt vụn, quặng sắt, quặng đồng, đá.
+- Rương tự xây giờ cũng làm đồ ăn hỏng như túi đồ: muốn giữ lâu thì dùng tủ lạnh.
+- **Sửa icon bị hiện thành ô vuông** trên Windows 10: gỗ 🌳, đá ⛰️, xu 🟡, quả mọng 🍇, mũi tên ➶, bình rỗng 🍶, sỏi 🔘, củ giống khoai 🟤, thẻ từ 💳, lõi người đá 🗿, tường đá 🏯, trượng cổ vương ⚜️, thùng hứng mưa ☔.
+
 ## 2026-12-18 · Tự tạo tài khoản, thế giới luôn mở
 
 - Ở màn đăng nhập bấm **"Tạo tài khoản"** để tự tạo tài khoản (tên, mật khẩu, biệt danh) và vào game ngay, không cần nhờ admin.
@@ -66,7 +74,7 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 ### Nước
 - Thanh **💧 Khát** mới. Hồ nước chưa lọc: uống trực tiếp có thể bị đau bụng. Nước biển (sát mép bản đồ) không uống được.
-- Cầm **🫙 Bình rỗng** đứng sát hồ bấm F để múc nước. Nước chưa lọc → **Bộ lọc nước** → nước lọc. Nồi đun nước, giếng, máy lọc tiên tiến cho nước sạch hơn.
+- Cầm **🍶 Bình rỗng** đứng sát hồ bấm F để múc nước. Nước chưa lọc → **Bộ lọc nước** → nước lọc. Nồi đun nước, giếng, máy lọc tiên tiến cho nước sạch hơn.
 - Ai cũng biết sẵn bản thiết kế **Bộ lọc nước cơ bản** và được tặng vài bình nước, đồ ăn.
 
 ### Đồ ăn, trồng trọt

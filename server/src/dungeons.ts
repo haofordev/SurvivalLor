@@ -1487,7 +1487,7 @@ export class DungeonSystem {
       }
       const s = game.sessionOf(key);
       if (!s) continue;
-      const text = `+${coins} 🪙 +${reward.crystals} 🔷${reward.shards ? ` +${reward.shards} 💎` : ''} +${reward.xp} XP`;
+      const text = `+${coins} 🟡 +${reward.crystals} 🔷${reward.shards ? ` +${reward.shards} 💎` : ''} +${reward.xp} XP`;
       if (zoneOf(p) === f.zone) game.send(s, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text });
       game.toast(s, `Phần thưởng Chúa hầm ngục tầng ${f.n}: ${text}`);
       if (gear) {

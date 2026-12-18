@@ -249,9 +249,18 @@ export function weatherWeights(day: number): Record<WeatherKind, number> {
 // ---------------------------------------------------------------- spoilage, fishing
 
 export const SPOIL_CHECK_SEC = 30;
+/**
+ * Food lasts SPOIL_TIME_MULT × ItemDef.spoilMin minutes on average (user request 2026-12-18: "rotten too fast";
+ * was ×1). A 🧊 Tủ lạnh (fridge) keeps food from spoiling at all.
+ */
+export const SPOIL_TIME_MULT = 3;
+/** Average minutes before one unit of a perishable item spoils (outside a fridge). */
+export function spoilMinutes(spoilMin: number): number {
+  return spoilMin * SPOIL_TIME_MULT;
+}
 /** Chance that one unit of a perishable item spoils at one check. */
 export function spoilChance(spoilMin: number): number {
-  return spoilMin > 0 ? Math.min(1, SPOIL_CHECK_SEC / (spoilMin * 60)) : 0;
+  return spoilMin > 0 ? Math.min(1, SPOIL_CHECK_SEC / (spoilMinutes(spoilMin) * 60)) : 0;
 }
 
 /** C2S fish: holding a fishing rod within FISH_RANGE of a lake tile; a bite comes after FISH_MIN..MAX_SEC if the player stays. */
@@ -405,6 +414,7 @@ export const STRUCTURE_TYPES: BuildingType[] = [
   'farm_plot',
   'compost_bin',
   'medical_station',
+  'fridge',
 ];
 
 /**

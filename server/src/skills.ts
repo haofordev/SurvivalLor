@@ -243,13 +243,13 @@ export function handleSkillUpgrade(game: Game, s: Session, p: Player, m: Msg): v
   const frags = countItem(p.inv, 'skill_fragment');
   const coins = countItem(p.inv, 'coin');
   if (frags < cost.fragments || coins < cost.coins) {
-    game.toast(s, `Cần ${cost.fragments} 🧩 và ${cost.coins} 🪙 (bạn có ${frags} 🧩, ${coins} 🪙)`, 'error');
+    game.toast(s, `Cần ${cost.fragments} 🧩 và ${cost.coins} 🟡 (bạn có ${frags} 🧩, ${coins} 🟡)`, 'error');
     return;
   }
   removeItem(p.inv, 'skill_fragment', cost.fragments);
   removeItem(p.inv, 'coin', cost.coins);
   p.skills = { ...p.skills, [id]: level + 1 };
-  game.toast(s, `⬆ ${d.icon} ${d.name} lên cấp ${level + 1} (−${cost.fragments} 🧩 −${cost.coins} 🪙)`);
+  game.toast(s, `⬆ ${d.icon} ${d.name} lên cấp ${level + 1} (−${cost.fragments} 🧩 −${cost.coins} 🟡)`);
   log(`${p.name} upgraded skill ${id} to ${level + 1}`);
 }
 
@@ -344,7 +344,7 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
     return;
   }
   if (d.needs === 'staff' && !weapon.ranged?.magic) {
-    refuse(game, s, p, `${d.icon} ${d.name} cần cầm gậy phép 🪄`);
+    refuse(game, s, p, `${d.icon} ${d.name} cần cầm gậy phép 🔮`);
     return;
   }
   if (d.needs === 'melee' && weapon.ranged) {

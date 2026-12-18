@@ -17,12 +17,12 @@ export interface QuestLogDeps {
   abandon(id: string): void;
 }
 
-/** "⭐ 120 XP · 🪙 40 xu · 🪵 Gỗ ×10 · 📘 Cần câu · 🗺️ 1 địa điểm". */
+/** "⭐ 120 XP · 🟡 40 xu · 🌳 Gỗ ×10 · 📘 Cần câu · 🗺️ 1 địa điểm". */
 export function questRewardText(q: Pick<QuestView, 'reward'>): string {
   const r = q.reward;
   const parts: string[] = [];
   if (r.xp) parts.push(`⭐ ${r.xp} XP`);
-  if (r.coins) parts.push(`🪙 ${r.coins} xu`);
+  if (r.coins) parts.push(`🟡 ${r.coins} xu`);
   for (const [id, n] of Object.entries(r.items ?? {}) as [ItemId, number][]) {
     const d = ITEMS[id];
     if (d) parts.push(`${d.icon} ${d.name} ×${n}`);

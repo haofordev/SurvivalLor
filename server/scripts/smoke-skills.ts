@@ -89,7 +89,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     mark = pl.mark();
     pl.send({ t: 'skillUpgrade', id: 'heavy_strike' });
     me = await pl.waitMe((m) => m.skills?.heavy_strike === 2, { since: mark });
-    assert(count(me, 'skill_fragment') === frags && count(me, 'coin') === coins0, `upgrade cost: ${count(me, 'skill_fragment')} 🧩 ${count(me, 'coin')} 🪙`);
+    assert(count(me, 'skill_fragment') === frags && count(me, 'coin') === coins0, `upgrade cost: ${count(me, 'skill_fragment')} 🧩 ${count(me, 'coin')} 🟡`);
     return `${locked}; skills ${JSON.stringify(me.skills)}`;
   });
 

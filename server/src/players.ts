@@ -1332,6 +1332,21 @@ export function handleSwap(p: Player, m: Msg): void {
   if (from === p.sel || to === p.sel) refreshPower(p);
 }
 
+/** C2S discard: throw items away for good (user request 2026-12-18). */
+export function handleDiscard(game: Game, s: Session, p: Player, m: Msg): void {
+  const { slot } = m;
+  if (!isInt(slot) || slot < 0 || slot >= INV_SIZE) return;
+  const st = p.inv[slot];
+  if (!st) return;
+  const qty = m.qty === undefined ? st.qty : m.qty;
+  if (!isInt(qty) || qty <= 0) return;
+  const n = Math.min(qty, st.qty);
+  st.qty -= n;
+  if (st.qty <= 0) p.inv[slot] = null;
+  if (slot === p.sel) refreshPower(p);
+  game.toast(s, `🗑️ Đã bỏ ${n} ${ITEMS[st.item].icon} ${ITEMS[st.item].name}`, 'info');
+}
+
 export function handleChat(game: Game, s: Session, m: Msg): void {
   if (typeof m.text !== 'string') return;
   const channel: ChatChannel = m.channel === 'trade' || m.channel === 'town' ? m.channel : 'all';

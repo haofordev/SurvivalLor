@@ -637,6 +637,8 @@ export type C2S =
   | { t: 'drink' }
   /** Swap two inventory slots; same item stacks merge up to maxStack. */
   | { t: 'swap'; from: number; to: number }
+  /** Throw away `qty` (default all) of the item in inventory slot `slot` (2026-12-18). Gone for good. */
+  | { t: 'discard'; slot: number; qty?: number }
   /**
    * channel missing = 'all'. 'town' only reaches town members.
    * "/nick <biệt danh>" sets your own nickname ("/nick" alone clears it) and is not broadcast.
@@ -857,7 +859,7 @@ export type S2C =
   | { t: 'chat'; from: string; text: string; system?: boolean; channel?: ChatChannel }
   /**
    * Visual effect.
-   * dmg / heal: floating number at x,y. text: floating text (e.g. "+3 🪵", "+15 XP"), usually only to the actor.
+   * dmg / heal: floating number at x,y. text: floating text (e.g. "+3 🌳", "+15 XP"), usually only to the actor.
    * telegraph: warning circle of radius r at x,y for dur seconds (boss slam), then the hit lands.
    * shot: projectile from x,y to x2,y2 (house turret or a player's bow).
    */

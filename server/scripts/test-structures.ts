@@ -12,6 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
+  SPOIL_CHECK_SEC,
+  SPOIL_TIME_MULT,
+  spoilChance,
   BLUEPRINTS,
   BUILDINGS,
   DEFAULT_DAY_SECONDS,
@@ -393,6 +396,33 @@ function testSeed(seed: number): void {
     const cost = BUILDINGS.water_barrel.cost;
     assert(countItem(A.p.inv, 'wood') === cost.wood && countItem(A.p.inv, 'clay') === cost.clay && countItem(A.p.inv, 'water') === 3, 'refund: cost + contents');
     assert(A.msgs.some((m) => m.t === 'buildingGone' && m.id === barrel.id), 'no buildingGone');
+  });
+
+  check(`${tag} fridge: anyone can build it, takes only food, keeps it fresh; food spoils ×SPOIL_TIME_MULT slower; discard`, () => {
+    clearStructures();
+    const tiles = freeTiles(ha);
+    give(A.p, [['scrap_metal', 20], ['iron_ore', 10], ['copper_ore', 10], ['stone', 10], ['raw_meat', 2000], ['wood', 5]]);
+    const fridge = place(A, 'fridge', tiles[0])!;
+    assert(fridge && fridge.slots?.length === BUILDINGS.fridge.container, 'no fridge');
+    game.handleMessage(A.s, { t: 'chestPut', id: fridge.id, invSlot: slotOf(A.p, 'wood') });
+    assert(!fridge.slots!.some((s) => s?.item === 'wood'), 'fridge took wood');
+    game.handleMessage(A.s, { t: 'chestPut', id: fridge.id, invSlot: slotOf(A.p, 'raw_meat') });
+    const inFridge = () => fridge.slots!.reduce((n, s) => n + (s?.item === 'raw_meat' ? s.qty : 0), 0);
+    assert(inFridge() === 2000, `fridge has ${inFridge()} meat`);
+    for (let i = 0; i < 40; i++) stepStructures(game, SPOIL_CHECK_SEC, true);
+    assert(inFridge() === 2000 && !fridge.slots!.some((s) => s?.item === 'spoiled_food'), 'meat spoiled in the fridge');
+    assert(Math.abs(spoilChance(20) - SPOIL_CHECK_SEC / (20 * SPOIL_TIME_MULT * 60)) < 1e-12 && SPOIL_TIME_MULT >= 3, 'spoil time multiplier');
+    // Discard: part of a stack, then the rest; bad input ignored.
+    give(A.p, [['stone', 10]]);
+    const st = slotOf(A.p, 'stone');
+    game.handleMessage(A.s, { t: 'discard', slot: st, qty: 4 });
+    assert(countItem(A.p.inv, 'stone') === 6, `discard 4 left ${countItem(A.p.inv, 'stone')}`);
+    game.handleMessage(A.s, { t: 'discard', slot: st, qty: -3 });
+    game.handleMessage(A.s, { t: 'discard', slot: 999 });
+    assert(countItem(A.p.inv, 'stone') === 6, 'bad discard changed the bag');
+    game.handleMessage(A.s, { t: 'discard', slot: st });
+    assert(countItem(A.p.inv, 'stone') === 0 && A.p.inv[st] === null, 'discard all');
+    return `${inFridge()} meat kept fresh over ${40 * SPOIL_CHECK_SEC} s`;
   });
 
   check(`${tag} structure state survives save → load (proc, container)`, () => {

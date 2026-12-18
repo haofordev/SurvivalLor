@@ -140,12 +140,12 @@ function skillScrollItems(): Record<`sk_${SkillId}`, ItemDef> {
 export const STACK_MAX = 9999;
 
 export const ITEMS: Record<ItemId, ItemDef> = {
-  wood: { id: 'wood', name: 'Gỗ', icon: '🪵', kind: 'resource', maxStack: STACK_MAX },
-  stone: { id: 'stone', name: 'Đá', icon: '🪨', kind: 'resource', maxStack: STACK_MAX },
+  wood: { id: 'wood', name: 'Gỗ', icon: '🌳', kind: 'resource', maxStack: STACK_MAX },
+  stone: { id: 'stone', name: 'Đá', icon: '⛰️', kind: 'resource', maxStack: STACK_MAX },
   fiber: { id: 'fiber', name: 'Sợi', icon: '🌿', kind: 'resource', maxStack: STACK_MAX },
-  coin: { id: 'coin', name: 'Xu', icon: '🪙', kind: 'resource', maxStack: STACK_MAX },
+  coin: { id: 'coin', name: 'Xu', icon: '🟡', kind: 'resource', maxStack: STACK_MAX },
   ancient_shard: { id: 'ancient_shard', name: 'Mảnh cổ vật', icon: '💎', kind: 'resource', maxStack: STACK_MAX },
-  berries: { id: 'berries', name: 'Quả mọng', icon: '🫐', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 15, thirst: 0.05, spoilMin: 40 },
+  berries: { id: 'berries', name: 'Quả mọng', icon: '🍇', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 15, thirst: 0.05, spoilMin: 40 },
   raw_meat: { id: 'raw_meat', name: 'Thịt sống', icon: '🥩', kind: 'food', maxStack: STACK_MAX, food: 5, stamina: 10, illness: 0.3, spoilMin: 20 },
   cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: STACK_MAX, food: 30, heal: 10, stamina: 50, spoilMin: 60 },
   bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 30, cures: ['bleed'] },
@@ -158,7 +158,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   guardian_sword: { id: 'guardian_sword', name: 'Kiếm hộ vệ', icon: '⚔️', kind: 'weapon', maxStack: 1, damage: 30, cooldown: 0.6, reach: 1.8, hitStamina: 2, crit: 0.12, animMs: 260 },
   // Damage 5 since 2026-12-17 (was 10: too strong from behind the fence).
   bow: { id: 'bow', name: 'Cung gỗ', icon: '🏹', kind: 'weapon', maxStack: 1, damage: 6, cooldown: 0.8, ranged: { range: 8, ammo: 'arrow', speed: 14 }, crit: 0.1, animMs: 250 },
-  arrow: { id: 'arrow', name: 'Mũi tên', icon: '🪶', kind: 'resource', maxStack: STACK_MAX },
+  arrow: { id: 'arrow', name: 'Mũi tên', icon: '➶', kind: 'resource', maxStack: STACK_MAX },
   // Water flask: drink anywhere (F). Sold in the shop; at a lake or river you can drink for free (C2S drink).
   // Survival 2026-12-18: "Nước sạch" (boiled quality; shop, boiling pot, well), drinking gives the bottle back.
   water: { id: 'water', name: 'Nước sạch', icon: '💧', kind: 'food', maxStack: STACK_MAX, stamina: 60, thirst: 0.5, returns: 'empty_bottle' },
@@ -174,7 +174,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   crystal_armor: { id: 'crystal_armor', name: 'Giáp tinh thạch', icon: '🥋', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 2, atk: 0, def: 25 } },
   crystal_gloves: { id: 'crystal_gloves', name: 'Găng tinh thạch', icon: '🥊', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 2, atk: 10, def: 10 } },
   crystal_boots: { id: 'crystal_boots', name: 'Giày tinh thạch', icon: '👟', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 2, atk: 0, def: 15 } },
-  royal_scepter: { id: 'royal_scepter', name: 'Trượng cổ vương', icon: '🪄', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 3, atk: 45, def: 0 } },
+  royal_scepter: { id: 'royal_scepter', name: 'Trượng cổ vương', icon: '⚜️', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 3, atk: 45, def: 0 } },
   royal_armor: { id: 'royal_armor', name: 'Giáp cổ vương', icon: '🛡️', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 3, atk: 0, def: 45 } },
   royal_gloves: { id: 'royal_gloves', name: 'Găng cổ vương', icon: '🦾', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 3, atk: 18, def: 18 } },
   royal_boots: { id: 'royal_boots', name: 'Giày cổ vương', icon: '👢', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 3, atk: 0, def: 27 } },
@@ -187,7 +187,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   wolf_pelt: { id: 'wolf_pelt', name: 'Da sói hóa ác', icon: '🐺', kind: 'resource', maxStack: STACK_MAX },
   venom_sac: { id: 'venom_sac', name: 'Túi độc', icon: '🧪', kind: 'resource', maxStack: STACK_MAX },
   shadow_essence: { id: 'shadow_essence', name: 'Tinh chất bóng tối', icon: '🌑', kind: 'resource', maxStack: STACK_MAX },
-  golem_core: { id: 'golem_core', name: 'Lõi người đá', icon: '🪨', kind: 'resource', maxStack: STACK_MAX },
+  golem_core: { id: 'golem_core', name: 'Lõi người đá', icon: '🗿', kind: 'resource', maxStack: STACK_MAX },
   bone_dust: { id: 'bone_dust', name: 'Bột xương', icon: '🦴', kind: 'resource', maxStack: STACK_MAX },
   /** Antidote: removes poison, bleed and burn from the user (C2S use). */
   antidote: { id: 'antidote', name: 'Thuốc giải', icon: '🧴', kind: 'medical', maxStack: STACK_MAX, heal: 10, cleanse: true },
@@ -197,12 +197,12 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // Class scrolls (Cuộn lớp): one per class, generated from CLASSES (round B 2026-12-18; hidden classes bound).
   ...classScrollItems(),
   // ---- Survival 2026-12-18 (survival.ts). Water ladder: dirty < filtered < water (clean) < pure.
-  empty_bottle: { id: 'empty_bottle', name: 'Bình rỗng', icon: '🫙', kind: 'resource', maxStack: STACK_MAX },
+  empty_bottle: { id: 'empty_bottle', name: 'Bình rỗng', icon: '🍶', kind: 'resource', maxStack: STACK_MAX },
   water_dirty: { id: 'water_dirty', name: 'Nước chưa lọc', icon: '🥤', kind: 'food', maxStack: STACK_MAX, thirst: 0.4, stamina: 20, illness: 0.25, returns: 'empty_bottle' },
   water_filtered: { id: 'water_filtered', name: 'Nước lọc', icon: '🚰', kind: 'food', maxStack: STACK_MAX, thirst: 0.45, stamina: 40, illness: 0.03, returns: 'empty_bottle' },
   water_pure: { id: 'water_pure', name: 'Nước tinh khiết', icon: '🧊', kind: 'food', maxStack: STACK_MAX, thirst: 0.6, stamina: 80, heal: 5, returns: 'empty_bottle' },
   sand: { id: 'sand', name: 'Cát', icon: '⏳', kind: 'resource', maxStack: STACK_MAX },
-  gravel: { id: 'gravel', name: 'Sỏi', icon: '🪨', kind: 'resource', maxStack: STACK_MAX },
+  gravel: { id: 'gravel', name: 'Sỏi', icon: '🔘', kind: 'resource', maxStack: STACK_MAX },
   clay: { id: 'clay', name: 'Đất sét', icon: '🟤', kind: 'resource', maxStack: STACK_MAX },
   charcoal: { id: 'charcoal', name: 'Than củi', icon: '⚫', kind: 'resource', maxStack: STACK_MAX },
   cloth: { id: 'cloth', name: 'Vải', icon: '🧵', kind: 'resource', maxStack: STACK_MAX },
@@ -228,7 +228,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   },
   spoiled_food: { id: 'spoiled_food', name: 'Đồ ôi', icon: '🤮', kind: 'food', maxStack: STACK_MAX, food: 2, illness: 0.8 },
   carrot_seed: { id: 'carrot_seed', name: 'Hạt cà rốt', icon: '🌰', kind: 'resource', maxStack: STACK_MAX, seed: true },
-  potato_seed: { id: 'potato_seed', name: 'Củ giống khoai', icon: '🫘', kind: 'resource', maxStack: STACK_MAX, seed: true },
+  potato_seed: { id: 'potato_seed', name: 'Củ giống khoai', icon: '🟤', kind: 'resource', maxStack: STACK_MAX, seed: true },
   herb_seed: { id: 'herb_seed', name: 'Hạt thảo dược', icon: '🌾', kind: 'resource', maxStack: STACK_MAX, seed: true },
   herbal_medicine: { id: 'herbal_medicine', name: 'Thuốc thảo dược', icon: '🍵', kind: 'medical', maxStack: STACK_MAX, heal: 15, cures: ['sick', 'poison'] },
   antiseptic: { id: 'antiseptic', name: 'Thuốc sát trùng', icon: '🧪', kind: 'medical', maxStack: STACK_MAX, heal: 5, cures: ['infected', 'bleed'], buff: { status: 'clean', sec: 300 } },
@@ -256,7 +256,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   /** In the bag: deep water and broken bridges are walkable (collision.ts Mover.boat). */
   boat: { id: 'boat', name: 'Thuyền gỗ', icon: '🛶', kind: 'tool', maxStack: 1 },
   /** Opens the locked doors of the research lab (CollisionWorld.doorKey). Bound: no trade, market or shop. */
-  lab_keycard: { id: 'lab_keycard', name: 'Thẻ từ phòng thí nghiệm', icon: '🪪', kind: 'resource', maxStack: 1, bound: true },
+  lab_keycard: { id: 'lab_keycard', name: 'Thẻ từ phòng thí nghiệm', icon: '💳', kind: 'resource', maxStack: 1, bound: true },
   /** Using it reveals one undiscovered hidden location (atlas.ts) and is used up. */
   old_map: { id: 'old_map', name: 'Bản đồ cũ', icon: '🗺️', kind: 'resource', maxStack: STACK_MAX },
 };
@@ -629,9 +629,15 @@ export interface BuildingDef {
   fire?: boolean;
   /** Sleep here (C2S struct sleep, bed quality). */
   sleep?: boolean;
+  /** Food stored inside never spoils (fridge, 2026-12-18). Other containers (chest, core storage) spoil like the bag. */
+  keepsFresh?: boolean;
 }
 
 const WATERS: ItemId[] = ['water_dirty', 'water_filtered', 'water', 'water_pure', 'empty_bottle'];
+/** What a fridge takes: everything that can spoil, plus any food or drink (kind 'food'). */
+function fridgeItems(): ItemId[] {
+  return (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].spoilMin || ITEMS[id].kind === 'food');
+}
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   /** The player's home core (build mode 2026-12-18, build.ts): given for free, never damaged, placed or demolished by players. */
@@ -639,7 +645,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   floor_wood: { type: 'floor_wood', name: 'Sàn gỗ', icon: '🟫', maxHp: 50, cost: { wood: 2 }, blocksPlayer: false, blocksMonster: false, color: '#9c7a4f' },
   wall_wood: { type: 'wall_wood', name: 'Tường gỗ', icon: '🧱', maxHp: 200, cost: { wood: 6 }, blocksPlayer: true, blocksMonster: true, color: '#7a5230' },
   door_wood: { type: 'door_wood', name: 'Cửa gỗ', icon: '🚪', maxHp: 150, cost: { wood: 8 }, blocksPlayer: false, blocksMonster: true, color: '#a0703c' },
-  wall_stone: { type: 'wall_stone', name: 'Tường đá', icon: '🪨', maxHp: 500, cost: { stone: 8, wood: 2 }, blocksPlayer: true, blocksMonster: true, color: '#6e6e78' },
+  wall_stone: { type: 'wall_stone', name: 'Tường đá', icon: '🏯', maxHp: 500, cost: { stone: 8, wood: 2 }, blocksPlayer: true, blocksMonster: true, color: '#6e6e78' },
   chest: { type: 'chest', name: 'Rương', icon: '📦', maxHp: 200, cost: { wood: 20 }, blocksPlayer: true, blocksMonster: true, container: 12, color: '#8a5a2b' },
   campfire: {
     type: 'campfire', name: 'Lửa trại', icon: '🔥', maxHp: 80, cost: { wood: 8, stone: 4 }, blocksPlayer: true, blocksMonster: true, light: 6, station: 'campfire',
@@ -675,8 +681,12 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     process: { recipes: [{ in: 'water_dirty', out: 'water_filtered', sec: 6 }], capacity: 20, fuel: [{ item: 'charcoal', units: 20 }] },
   },
   rain_collector: {
-    type: 'rain_collector', name: 'Thùng hứng mưa', icon: '🪣', maxHp: 50, cost: { wood: 15, cloth: 4, clay: 6 }, blocksPlayer: false, blocksMonster: false,
+    type: 'rain_collector', name: 'Thùng hứng mưa', icon: '☔', maxHp: 50, cost: { wood: 15, cloth: 4, clay: 6 }, blocksPlayer: false, blocksMonster: false,
     color: '#6b8fa8', place: true, blueprint: 'rain_collector', rain: { out: 'water_filtered', sec: 25, capacity: 10 },
+  },
+  fridge: {
+    type: 'fridge', name: 'Tủ lạnh', icon: '🧊', maxHp: 120, cost: { scrap_metal: 12, iron_ore: 6, copper_ore: 4, stone: 6 }, blocksPlayer: true, blocksMonster: true,
+    color: '#dfe7ee', place: true, container: 16, accepts: fridgeItems(), keepsFresh: true,
   },
   water_barrel: {
     type: 'water_barrel', name: 'Thùng chứa nước', icon: '🛢️', maxHp: 80, cost: { wood: 20, clay: 4 }, blocksPlayer: false, blocksMonster: false, color: '#7d5a36',

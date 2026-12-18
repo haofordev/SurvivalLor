@@ -1133,3 +1133,8 @@
 .ch-cls-btn.current {
   outline: 2px solid var(--cls);
 }
+
+.inv-discard-qty {
+  width: 64px;
+  padding: 2px 4px;
+}

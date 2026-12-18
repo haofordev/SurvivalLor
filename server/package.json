@@ -18,7 +18,8 @@
     "test-classes": "tsx scripts/test-classes.ts",
     "test-talents": "tsx scripts/test-talents.ts",
     "test-lairs": "tsx scripts/test-lairs.ts",
-    "test-atlas": "tsx scripts/test-atlas.ts"
+    "test-atlas": "tsx scripts/test-atlas.ts",
+    "check-emoji": "tsx scripts/check-emoji.ts"
   },
   "dependencies": {
     "tsx": "^4.19.0",

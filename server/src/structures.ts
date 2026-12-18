@@ -413,7 +413,8 @@ export function stepStructures(game: Game, sec: number, spoil = false): void {
           game.broadcastBuilding(b);
         }
       }
-      if (spoil && b.slots && spoilStacks(b.slots, Math.random) > 0) pushContainer(game, b);
+      // A fridge (keepsFresh) keeps its food fresh; other containers spoil like the bag.
+      if (spoil && b.slots && !def.keepsFresh && spoilStacks(b.slots, Math.random) > 0) pushContainer(game, b);
     }
   }
 }

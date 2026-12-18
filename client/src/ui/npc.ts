@@ -68,7 +68,7 @@ export class NpcPanel extends Panel {
         disabled: poor,
         title: poor ? `Cần ${s.cost} xu (bạn có ${coins})` : '',
         onclick: () => this.deps.service(d.npc, s.id),
-      }, [el('span', { text: `${icon} ${s.label}` }), s.cost !== undefined ? el('span', { class: 'npc-cost', text: `🪙 ${s.cost}` }) : null]);
+      }, [el('span', { text: `${icon} ${s.label}` }), s.cost !== undefined ? el('span', { class: 'npc-cost', text: `🟡 ${s.cost}` }) : null]);
     });
     this.sList.replaceChildren(...(svc.length ? [el('div', { class: 'npc-sec', text: '🤝 Dịch vụ' }), el('div', { class: 'npc-svc-row' }, svc)] : []));
   }

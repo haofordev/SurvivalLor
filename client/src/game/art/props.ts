@@ -224,6 +224,7 @@ const PROP_TYPES: BuildingType[] = [
   'farm_plot',
   'compost_bin',
   'medical_station',
+  'fridge',
 ];
 const PROP_INDEX = new Map<BuildingType, number>(PROP_TYPES.map((t, i) => [t, i]));
 
@@ -550,6 +551,18 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     const lvl = 0.06 + (L.inN + (L.outN ? 1 : 0)) * 0.11;
     box(R, -0.33, 0.33, -0.33, 0.33, 0, lvl, P.compost, (s) => (s.nu > 0.5 && hn(s.f * 30, s.r * 30, 4) > 0.86 ? (L.outN ? P.leafDark : P.soilDry) : undefined));
     R.quad([-0.42, -0.36, 0.55], [-0.42, 0.36, 0.55], [-0.5, 0.36, 0.0], [-0.5, -0.36, 0.0], P.plank, (s) => (Math.floor(s.t * 5) % 2 ? P.wood : undefined));
+  },
+
+  fridge(R) {
+    // a tall white-blue cabinet with two doors, a metal handle on each and a frosty cyan light
+    box(R, -0.3, 0.3, -0.28, 0.28, 0, 0.98, mat('#dfe7ee'), (s) => {
+      if (s.u < 0.04) return P.metalDark;
+      if (Math.abs(s.u - 0.62) < 0.015) return P.metalDark; // door gap
+      return undefined;
+    });
+    box(R, -0.31, 0.31, -0.29, 0.29, 0.98, 1.02, mat('#c8d4de'));
+    for (const u of [0.72, 0.4]) stick(R, [0.31, 0.18, u], [0.31, 0.18, u + 0.16], 0.016, P.metal);
+    R.dot(0.31, -0.16, 0.86, P.cyan, 2, 2, 2, 0.6, 0.9, 1);
   },
 
   medical_station(R) {

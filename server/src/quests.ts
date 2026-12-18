@@ -568,7 +568,7 @@ export class QuestSystem {
     if (r.coins > 0) {
       const left = addItem(p.inv, 'coin', r.coins);
       if (left > 0) lost = true;
-      parts.push(`+${r.coins - left} 🪙`);
+      parts.push(`+${r.coins - left} 🟡`);
     }
     for (const [item, qty] of Object.entries(r.items ?? {}) as [ItemId, number][]) {
       const left = addItem(p.inv, item, qty);

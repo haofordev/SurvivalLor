@@ -193,7 +193,7 @@ export class BossSystem {
       game.story.onBossShare(p);
       const s = game.sessionOf(key);
       if (s) {
-        game.toast(s, `Phần thưởng hạ boss: +${coins} 🪙 +${shards} 💎 +${def.xp} XP`);
+        game.toast(s, `Phần thưởng hạ boss: +${coins} 🟡 +${shards} 💎 +${def.xp} XP`);
         if (lostCoins || lostShards) game.toast(s, 'Túi đồ đã đầy, một phần phần thưởng bị mất', 'error');
       }
     }

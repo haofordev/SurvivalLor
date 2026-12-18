@@ -63,7 +63,7 @@ export function handleShopBuy(game: Game, s: Session, p: Player, m: Msg): void {
   const cost = shopBuyPriceFor(t.item, p.eff)! * t.qty;
   const coins = countItem(p.inv, 'coin');
   if (coins < cost) {
-    game.toast(s, `Không đủ xu: cần ${cost} 🪙, bạn có ${coins} 🪙`, 'error');
+    game.toast(s, `Không đủ xu: cần ${cost} 🟡, bạn có ${coins} 🟡`, 'error');
     return;
   }
   // Simulate on a copy: paying may free the slot the goods need; nothing changes unless all of it fits.
@@ -74,7 +74,7 @@ export function handleShopBuy(game: Game, s: Session, p: Player, m: Msg): void {
     return;
   }
   p.inv.splice(0, p.inv.length, ...next);
-  game.toast(s, `Đã mua ${qtyLabel(t.item, t.qty)} (−${cost} 🪙)`);
+  game.toast(s, `Đã mua ${qtyLabel(t.item, t.qty)} (−${cost} 🟡)`);
   log(`Shop: ${p.name} bought ${t.qty} ${t.item} for ${cost} coins`);
 }
 
@@ -99,7 +99,7 @@ export function handleShopSell(game: Game, s: Session, p: Player, m: Msg): void 
     return;
   }
   p.inv.splice(0, p.inv.length, ...next);
-  game.toast(s, `Đã bán ${qtyLabel(t.item, t.qty)} (+${gain} 🪙)`);
+  game.toast(s, `Đã bán ${qtyLabel(t.item, t.qty)} (+${gain} 🟡)`);
   log(`Shop: ${p.name} sold ${t.qty} ${t.item} for ${gain} coins`);
 }
 

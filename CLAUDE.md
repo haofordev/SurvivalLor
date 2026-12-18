@@ -140,7 +140,9 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Ai cũng biết sẵn bản thiết kế Bộ lọc nước cơ bản (`STARTER_BLUEPRINTS`). Bản thiết kế khác: nhiệm vụ, rương báu, ổ quái, hầm ngục, cửa hàng.
   - Cây, đá, bụi mọc lại (giữ mật độ theo `NodeDef.regrowSec`), thay quyết định cũ "không mọc lại", vì bản yêu cầu muốn nguồn tài nguyên tái tạo.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số trong `shared/survival.ts` và `data.ts` (tốc độ khát, mệt, nhiệt độ, thời tiết, thời gian chế biến, giá bản thiết kế), nước biển không uống được, đồ ôi kiểu ngẫu nhiên theo phút, khe áo khoác (cloak) thứ 5 cho quần áo.
+- Bỏ đồ, đồ ăn lâu hỏng hơn, tủ lạnh, người dùng yêu cầu ngày 2026-12-18 ("add can remove item to inventory and rework rotten food time, rotten too fast. add refridge"): C2S `discard`, nút 🗑 Bỏ trong túi đồ (bấm hai lần); `SPOIL_TIME_MULT` 3 trong `shared/survival.ts`; công trình `fridge` (`BuildingDef.keepsFresh`). Do tôi (Claude) tự chọn, người dùng chưa duyệt: ×3, tủ 16 ô chỉ chứa đồ ăn / nước, không cần bản thiết kế, giá 12 sắt vụn 6 quặng sắt 4 quặng đồng 6 đá, rương tự xây giờ cũng hỏng đồ như túi (trước không hỏng, trái với luật ghi).
 - Changelog, người dùng yêu cầu ngày 2026-12-18 ("please add change logs each update"; chọn "File + bảng trong game"): **mỗi lần cập nhật thêm một mục ở đầu `CHANGELOG.md`** (định dạng ghi trong file). Bảng "📰 Có gì mới" trong game đọc file đó và tự mở một lần sau mỗi bản mới.
+- Icon hiện thành ô vuông, người dùng báo ngày 2026-12-18 ("some item do not show icon, it show as a box"): Windows 10 chỉ vẽ được emoji tới Emoji 12.0. Đã thay mọi emoji 13+ (🪵 🪨 🪙 🫐 🫙 🪶 🪄 🪪 🪣 🪤 🫘 🫀 🛖 🪜, 😮‍💨) bằng emoji cũ hơn; `npm run check-emoji -w server` báo nếu có ai thêm lại. Emoji thay thế do tôi (Claude) chọn.
 - Chơi trên điện thoại / iPad bằng web, người dùng yêu cầu ngày 2026-12-18 ("test cho có thể thao tác trên điện thoại ipad ở web"; chi tiết ở `docs/GAME_RULES.md` §22):
   - `client/src/game/touch.ts`: joystick, nút ⚔ E F R Q Z X ☰ 🗺 🎒 💬, chạm màn hình = chuột trái, hai ngón = zoom, giữ lâu = chuột phải trong bảng. Chỉ bật khi `pointer: coarse` (hoặc `localStorage.wso_touch`).
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiết bị cảm ứng bỏ khung vuông, dùng cả màn hình; ẩn minimap và menu phải; vị trí và cỡ nút.
@@ -395,6 +397,7 @@ npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
 npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
 npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng an toàn ngày 1–2, cung (không cần server, <1 giây)
 npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần server, ~1 giây; thêm seed: npx tsx scripts/test-dungeon.ts 1 2 3)
+npm run check-emoji -w server   # báo emoji Windows 10 không vẽ được (Emoji 13+, hiện thành ô vuông); chỉ dùng emoji ≤ 12.0
 ```
 
 ## Quy tắc làm việc

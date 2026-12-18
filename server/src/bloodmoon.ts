@@ -139,7 +139,7 @@ export class BloodMoon {
         const coins = BLOOD_MOON_COINS - addItem(p.inv, 'coin', BLOOD_MOON_COINS);
         giveXp(game, p, xp);
         const s = game.sessionOf(k);
-        if (s) game.banner(s, 'victory', 'Đã sống sót qua Đêm trăng máu!', `+${xp} XP${coins > 0 ? ` · +${coins} 🪙` : ''}`);
+        if (s) game.banner(s, 'victory', 'Đã sống sót qua Đêm trăng máu!', `+${xp} XP${coins > 0 ? ` · +${coins} 🟡` : ''}`);
       }
     }
     log(`Blood Moon over: ${rewarded.size} defender(s) rewarded`);

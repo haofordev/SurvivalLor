@@ -406,7 +406,7 @@ export const SKILLS: Record<SkillId, SkillDef> = {
   },
   // ---------------------------------------------------------------- hunter (round B, 2026-12-18)
   snare_trap: {
-    id: 'snare_trap', tree: 'hunter', name: 'Bẫy thú', icon: '🪤', tier: 'E', kind: 'utility',
+    id: 'snare_trap', tree: 'hunter', name: 'Bẫy thú', icon: '🕸️', tier: 'E', kind: 'utility',
     desc: 'Đặt bẫy ở chỗ ngắm: quái trong vùng bị trói chân và trầy xước.',
     unlockLevel: 1, maxRank: 3, needs: null, target: 'point', range: 7,
     cooldown: [14, 13, 12], stamina: [3, 3, 3], mult: [0.4, 0.5, 0.6],
@@ -456,7 +456,7 @@ export const SKILLS: Record<SkillId, SkillDef> = {
     dmgType: 'melee', selfStatus: { id: 'gather_boost', dur: [20, 25, 30], power: [0.5, 0.75, 1] }, castMs: 400,
   },
   rock_toss: {
-    id: 'rock_toss', tree: 'gatherer', name: 'Ném đá', icon: '🪨', tier: 'D', kind: 'active',
+    id: 'rock_toss', tree: 'gatherer', name: 'Ném đá', icon: '🥌', tier: 'D', kind: 'active',
     desc: 'Ném một tảng đá thẳng về phía trước, làm chậm con quái trúng đòn.',
     unlockLevel: 5, maxRank: 3, needs: null, target: 'direction', range: 8,
     cooldown: [9, 8, 7], stamina: [3, 3, 3], mult: [1.4, 1.6, 1.8],

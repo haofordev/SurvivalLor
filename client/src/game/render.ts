@@ -2055,9 +2055,9 @@ const RAID_EMOJI: Record<MonsterKind, string> = {
   shadow_stalker: '👤',
   poison_crawler: '🕷️',
   necromancer: '🧙',
-  rock_golem: '🪨',
+  rock_golem: '🗿',
   deer: '🦌',
-  lair_core: '🫀',
+  lair_core: '💓',
   lair_egg: '🥚',
   lair_totem: '🗿',
 };

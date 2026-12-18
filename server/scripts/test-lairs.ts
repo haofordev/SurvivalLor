@@ -537,7 +537,7 @@ async function testGame(seed: number): Promise<void> {
     game.handleMessage(C.s, { t: 'lairClaim', id: 'lr2' });
     assert(game.lairs.view('lr2', C.p)?.claimed && countItem(C.p.inv, 'coin') > 0, 'C claim after emptying');
     void claimA;
-    return `A got ${coins} 🪙`;
+    return `A got ${coins} 🟡`;
   });
 
   check(`${tag} save / load: cleared status, eligible, claimed and reached survive; garbage dropped`, () => {

@@ -102,7 +102,8 @@ export type BuildingType =
   | 'food_dryer'
   | 'farm_plot'
   | 'compost_bin'
-  | 'medical_station';
+  | 'medical_station'
+  | 'fridge';
 
 export type ItemId =
   | 'wood'

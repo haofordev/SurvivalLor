@@ -197,7 +197,7 @@ export function applyTrade(a: Inventory, giveA: readonly Slot[], b: Inventory, g
   return { ok: true, a: na, b: nb };
 }
 
-/** "3 🪵 Gỗ", "1 ⚔️ Kiếm đá +2", "1 ⚔️ Kiếm đá (Hiếm)". */
+/** "3 🌳 Gỗ", "1 ⚔️ Kiếm đá +2", "1 ⚔️ Kiếm đá (Hiếm)". */
 export function offerLabel(s: Slot): string {
   const lvl = offerLevel(s);
   const rar = s.rar && s.rar > 0 ? RARITIES[s.rar as Rarity]?.name : '';

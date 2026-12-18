@@ -198,7 +198,7 @@ function testMaps(): void {
       for (let i = 0; i < 200; i++) got.add(randomGear(tier, rng));
       assert(got.size === 4 && [...got].every((id) => ITEMS[id].gear?.tier === tier), `tier ${tier}: ${[...got].join(', ')}`);
     }
-    return `floor 10 ×${s10.hp} hp ×${s10.damage} dmg; boss 10: ${r10.coins} 🪙 ${r10.crystals} 🔷 ${r10.xp} XP`;
+    return `floor 10 ×${s10.hp} hp ×${s10.damage} dmg; boss 10: ${r10.coins} 🟡 ${r10.crystals} 🔷 ${r10.xp} XP`;
   });
 }
 
@@ -816,7 +816,7 @@ function testGame(seed: number): void {
       assert(v && v.cleared && v.stairs, `${c.p.name}: view ${json(v)}`);
     }
     assert(toasts(A, ma).some((t) => t.startsWith('Phần thưởng Chúa hầm ngục tầng 1')), 'no reward toast');
-    return `+${reward.coins} 🪙 +${reward.crystals} 🔷 +${reward.xp} XP${toasts(A, ma).some((t) => t.startsWith('🎁')) ? ' + gear' : ''}`;
+    return `+${reward.coins} 🟡 +${reward.crystals} 🔷 +${reward.xp} XP${toasts(A, ma).some((t) => t.startsWith('🎁')) ? ' + gear' : ''}`;
   });
 
   check(`${tag} stairs: refused far away; next to them → floor 2 welcome; newcomers start at the deepest floor or any floor above it`, () => {

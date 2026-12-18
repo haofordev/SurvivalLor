@@ -262,7 +262,7 @@ function testSeed(seed: number): void {
     assert(p.skills.heavy_strike === SKILL_MAX_LEVEL && countItem(p.inv, 'coin') === 9999, 'upgraded past the max');
     handleSkillUpgrade(game, A.s, p, { id: 'whirlwind' });
     assert(!p.skills.whirlwind && countItem(p.inv, 'coin') === 9999, 'upgraded a skill not owned');
-    return `${frags} 🧩 + ${coins} 🪙 for 1→${SKILL_MAX_LEVEL}`;
+    return `${frags} 🧩 + ${coins} 🟡 for 1→${SKILL_MAX_LEVEL}`;
   });
 
   check(`${tag} craft: locked class / too few fragments / full bag refused untouched; enough fragments make the scroll`, () => {

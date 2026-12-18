@@ -174,7 +174,7 @@ export const LOCATION_KINDS: Record<LocationKind, { name: string; icon: string; 
   lab: { name: 'Phòng thí nghiệm', icon: '🧪', rank: 3 },
   water_plant: { name: 'Nhà máy nước', icon: '🚰', rank: 2 },
   farm: { name: 'Trang trại', icon: '🚜', rank: 2 },
-  cabin: { name: 'Cabin', icon: '🛖', rank: 1 },
+  cabin: { name: 'Cabin', icon: '🏚️', rank: 1 },
   radio_tower: { name: 'Trạm phát sóng', icon: '📡', rank: 3 },
   ruin: { name: 'Phế tích', icon: '🏛️', rank: 2 },
   bridge: { name: 'Cầu', icon: '🌉', rank: 1 },

@@ -40,7 +40,7 @@ const CONTROLS: [string, string][] = [
   ['Space', 'Đánh mục tiêu gần nhất (quái trước)'],
   ['Q · Z · X · V', 'Dùng kỹ năng trên thanh kỹ năng (ngắm theo con trỏ chuột / quái dưới chuột)'],
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
-  ['F', 'Dùng vật phẩm đang cầm (ăn, uống, băng bó, học bản thiết kế, dựng lều) · đứng sát hồ: uống nước; cầm 🫙 bình rỗng thì múc nước; cầm 🎣 cần câu thì câu cá'],
+  ['F', 'Dùng vật phẩm đang cầm (ăn, uống, băng bó, học bản thiết kế, dựng lều) · đứng sát hồ: uống nước; cầm 🍶 bình rỗng thì múc nước; cầm 🎣 cần câu thì câu cá'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
   ['O', 'Nhân vật: lớp đã mở (đổi lớp), chỉ số (cộng điểm), sức mạnh, ngoại hình, Cuộn lớp'],
   ['C', 'Chế tạo, nâng cấp công cụ / vũ khí, thẻ 🏗 Xây dựng (tường, cửa, đuốc, bàn chế tạo…)'],
@@ -67,7 +67,7 @@ const pct = (x: number) => Math.round(x * 100);
 function survivalTips(): HTMLElement {
   return el('div', { class: 'tips tips-survival' }, [
     el('div', { class: 'tips-head', text: '🏕️ Sinh tồn' }),
-    el('div', { text: '💧 Khát: nước hồ chưa lọc dễ gây đau bụng; nước biển (mép bản đồ) không uống được. Cầm 🫙 bình rỗng đứng sát hồ bấm F để múc, rồi cho vào Bộ lọc nước (E). Nồi đun, giếng, máy lọc cho nước sạch hơn.' }),
+    el('div', { text: '💧 Khát: nước hồ chưa lọc dễ gây đau bụng; nước biển (mép bản đồ) không uống được. Cầm 🍶 bình rỗng đứng sát hồ bấm F để múc, rồi cho vào Bộ lọc nước (E). Nồi đun, giếng, máy lọc cho nước sạch hơn.' }),
     el('div', { text: '🍖 Thịt, cá, nấm sống dễ gây bệnh và đồ ăn để lâu bị ôi: nấu trên Lửa trại (E vào lửa, cho đồ và chất đốt vào), phơi khô trên Giàn phơi. Món ăn bổ dưỡng cho trạng thái No đủ chất.' }),
     el('div', { text: '🥱 Mệt: ngủ ở nhà (E vào nhà → 💤 Ngủ), trên giường, hoặc dựng lều ngoài hoang dã (ban ngày). Mọi người cùng ngủ thì đêm trôi nhanh (trừ trăng máu). Bấm phím bất kỳ để dậy.' }),
     el('div', { text: '🌡️ Thân nhiệt: mưa làm ướt và lạnh, rét đậm, bão rất lạnh, nắng nóng làm khát nhanh. Mặc áo khoác (ô thứ 5 trong Túi đồ), đứng gần lửa trại hoặc Lõi nhà.' }),
@@ -175,7 +175,7 @@ function dungeonTips(): HTMLElement {
       text: `🌀 Dọn xong một ổ quái là mở Cổng hầm ngục ở cửa ổ, mãi mãi (cổng admin mở thử chỉ ${Math.round(DUNGEON_GATE_SEC / 60)} phút). Hầm của ổ càng nguy hiểm càng mạnh. Đứng gần cổng bấm E để vào; vào tầng 1 hoặc tầng sâu nhất đã có người tới.`,
     }),
     el('div', {
-      text: `🪜 Hầm ngục có ${DUNGEON_FLOORS} tầng, mỗi tầng có quái và một ${lord.name} canh cầu thang. Hạ nó thì cầu thang mở cho mọi người: đến cầu thang bấm E để xuống. Tầng ${DUNGEON_FLOORS} là boss cuối.`,
+      text: `⬇️ Hầm ngục có ${DUNGEON_FLOORS} tầng, mỗi tầng có quái và một ${lord.name} canh cầu thang. Hạ nó thì cầu thang mở cho mọi người: đến cầu thang bấm E để xuống. Tầng ${DUNGEON_FLOORS} là boss cuối.`,
     }),
     el('div', { text: '👥 Nhiều người vào chung một hầm ngục, cùng tầng thì thấy nhau. Quái đã chết không sống lại. Càng xuống sâu quái càng mạnh.' }),
     el('div', {
@@ -236,7 +236,7 @@ export class HelpPanel extends Panel {
         el('div', { text: '⚠ Biểu tượng cảnh báo hiện ở góc trên màn hình (quái đánh nhà, vùng nguy hiểm, đói, khát…): rê chuột hoặc chạm vào để xem chi tiết. Viền đỏ mờ quanh màn hình nghĩa là đang nguy hiểm.' }),
         el('div', { text: '🗺️ Bản đồ (M) chỉ hiện những chỗ bạn hoặc người cùng thành đã đi qua. Đi tới gần một địa điểm (làng, mỏ, tàn tích…) là khám phá nó. Quái khác nhau theo vùng: rừng, núi, sông, đồng cỏ, thành phố hoang, vùng hoang dã.' }),
         el('div', {
-          text: `🧑‍🌾 NPC ở các khu định cư: bấm E để nói chuyện, nhận nhiệm vụ phụ (tối đa ${QUEST_MAX_ACTIVE} cùng lúc), trả nhiệm vụ, chữa thương, mua bản đồ vùng, rèn đồ. ❗ trên đầu là có nhiệm vụ mới, ❓ là có nhiệm vụ để trả.`,
+          text: `👨‍🌾 NPC ở các khu định cư: bấm E để nói chuyện, nhận nhiệm vụ phụ (tối đa ${QUEST_MAX_ACTIVE} cùng lúc), trả nhiệm vụ, chữa thương, mua bản đồ vùng, rèn đồ. ❗ trên đầu là có nhiệm vụ mới, ❓ là có nhiệm vụ để trả.`,
         }),
         el('div', {
           text: `🌉 Cầu gãy (dấu X đỏ trên bản đồ): đứng sát bấm E để sửa (${Object.entries(BRIDGE_REPAIR_COST).map(([k, n]) => `${n} ${ITEMS[k as keyof typeof ITEMS]?.name.toLowerCase() ?? k}`).join(', ')}). ⛵ Thuyền (chế tạo khi có bản thiết kế) để qua sông, ra đảo. 🗝️ Thẻ từ mở cửa phòng thí nghiệm.`,

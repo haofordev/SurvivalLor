@@ -283,7 +283,7 @@ export function rollTierDrop(tier: MonsterTier, day: number, cls: Player['cls'],
 /**
  * Extra rewards of an elite / champion killed by a player: XP × (MONSTER_TIERS.xp − 1) of the kind's XP (the base is
  * paid by the normal kill path), coins, and a gearChance roll for a rolled item. Minions give nothing here.
- * `parts` collects the "+N 🪙" texts. Returns whether the bag overflowed.
+ * `parts` collects the "+N 🟡" texts. Returns whether the bag overflowed.
  */
 export function tierKillBonus(game: Game, m: Monster, player: Player, parts: string[]): boolean {
   if (!m.tier || m.minionOf) return false;

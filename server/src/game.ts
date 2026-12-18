@@ -57,6 +57,7 @@ import {
   handleRespawn,
   handleSelect,
   handleSwap,
+  handleDiscard,
   handleUse,
   loadSkills,
   processRegrowth,
@@ -720,6 +721,8 @@ export class Game {
         return handleStruct(this, s, p, m);
       case 'swap':
         return handleSwap(p, m);
+      case 'discard':
+        return handleDiscard(this, s, p, m);
       case 'respawn':
         return handleRespawn(this, s, p);
       // Chests

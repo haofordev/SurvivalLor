@@ -706,8 +706,11 @@ export function runSpoilCheck(game: Game): void {
       if (s) game.toast(s, `🤮 ${n} món ăn trong túi đã ôi thiu`, 'error');
     }
   }
-  for (const b of game.world.byType('core')) {
-    if (b.slots && spoilStacks(b.slots) > 0) pushContainer(game, b);
+  // House storage and built chests spoil like the bag (only a fridge keeps food fresh, 2026-12-18).
+  for (const type of ['core', 'chest'] as const) {
+    for (const b of game.world.byType(type)) {
+      if (b.slots && spoilStacks(b.slots) > 0) pushContainer(game, b);
+    }
   }
 }
 

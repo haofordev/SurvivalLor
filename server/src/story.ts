@@ -152,7 +152,7 @@ export class StorySystem {
     const lost = coin > 0 ? addItem(p.inv, 'coin', coin) : 0;
     const s = game.sessionOf(p.key);
     if (s) {
-      game.toast(s, `🎯 Hoàn thành: ${g.title} (+${g.reward.xp} XP${coin ? `, +${coin} 🪙` : ''})`);
+      game.toast(s, `🎯 Hoàn thành: ${g.title} (+${g.reward.xp} XP${coin ? `, +${coin} 🟡` : ''})`);
       if (lost) game.toast(s, 'Túi đồ đã đầy, một phần xu thưởng bị mất', 'error');
     }
     // Survival 2026-12-18: item and blueprint rewards.

@@ -155,7 +155,7 @@ export interface TalentDef {
 export const TALENTS: Record<TalentId, TalentDef> = {
   lumberjack: { id: 'lumberjack', name: 'Tiều phu', icon: '🪓', branch: 'gather', maxRank: 3, minLevel: 1, desc: '+1 sức chặt cây' },
   miner: { id: 'miner', name: 'Thợ mỏ', icon: '⛏️', branch: 'gather', maxRank: 3, minLevel: 1, desc: '+1 sức đập đá' },
-  forager: { id: 'forager', name: 'Hái lượm', icon: '🫐', branch: 'gather', maxRank: 2, minLevel: 3, desc: '+1 sức hái bụi cây' },
+  forager: { id: 'forager', name: 'Hái lượm', icon: '🍇', branch: 'gather', maxRank: 2, minLevel: 3, desc: '+1 sức hái bụi cây' },
   strength: { id: 'strength', name: 'Sức mạnh', icon: '💪', branch: 'combat', maxRank: 3, minLevel: 1, desc: '+15% sát thương' },
   agility: { id: 'agility', name: 'Nhanh nhẹn', icon: '💨', branch: 'combat', maxRank: 3, minLevel: 3, desc: '-8% thời gian hồi đòn' },
   toughness: { id: 'toughness', name: 'Da dày', icon: '🛡️', branch: 'combat', maxRank: 3, minLevel: 5, desc: '-10% sát thương nhận vào' },
@@ -175,7 +175,7 @@ export const TALENTS: Record<TalentId, TalentDef> = {
   lucky_gather: { id: 'lucky_gather', name: 'Nhặt nhạnh', icon: '🍀', branch: 'gather', maxRank: 3, minLevel: 4, desc: '3% cơ hội thu gấp đôi mỗi đòn' },
   treasure_sense: { id: 'treasure_sense', name: 'Thính báu', icon: '🧰', branch: 'loot', maxRank: 3, minLevel: 2, desc: 'Thấy rương báu xa hơn 0,5 ô' },
   scavenger: { id: 'scavenger', name: 'Lục lọi', icon: '🦴', branch: 'loot', maxRank: 3, minLevel: 3, desc: 'Quái rơi đồ nhiều hơn 8%' },
-  coin_finder: { id: 'coin_finder', name: 'Nhặt xu', icon: '🪙', branch: 'loot', maxRank: 3, minLevel: 1, desc: '+10% xu từ quái và rương' },
+  coin_finder: { id: 'coin_finder', name: 'Nhặt xu', icon: '🟡', branch: 'loot', maxRank: 3, minLevel: 1, desc: '+10% xu từ quái và rương' },
   scroll_seeker: { id: 'scroll_seeker', name: 'Duyên cuộn', icon: '📃', branch: 'loot', maxRank: 3, minLevel: 8, desc: 'Cơ hội rơi cuộn kỹ năng ×1,1' },
   camel: { id: 'camel', name: 'Lạc đà', icon: '🐪', branch: 'survival', maxRank: 3, minLevel: 1, desc: '−10% tốc độ khát' },
   night_owl: { id: 'night_owl', name: 'Cú đêm', icon: '🦉', branch: 'survival', maxRank: 3, minLevel: 3, desc: '−10% tốc độ mệt' },

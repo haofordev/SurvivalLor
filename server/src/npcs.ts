@@ -208,7 +208,7 @@ export class NpcSystem {
 
   private pay(s: Session, p: Player, cost: number): boolean {
     if (countItem(p.inv, 'coin') < cost) {
-      this.game.toast(s, `Cần ${cost} 🪙`, 'error');
+      this.game.toast(s, `Cần ${cost} 🟡`, 'error');
       return false;
     }
     removeItem(p.inv, 'coin', cost);
@@ -228,7 +228,7 @@ export class NpcSystem {
     p.hp = p.eff.maxHp;
     cleanseStatus(p, CURED);
     if (healed >= 1) this.game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(healed) }, zoneOf(p));
-    this.game.toast(s, `⚕️ ${n.name} đã chữa cho bạn (−${cost} 🪙)`);
+    this.game.toast(s, `⚕️ ${n.name} đã chữa cho bạn (−${cost} 🟡)`);
     log(`${p.name} healed by ${n.name} for ${cost} coins`);
   }
 
@@ -254,7 +254,7 @@ export class NpcSystem {
     }
     if (!this.pay(s, p, SCOUT_REVEAL_COST)) return;
     this.game.explore.reveal(p, loc.id, n.name);
-    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(n.x, n.y, loc.x, loc.y)}." (−${SCOUT_REVEAL_COST} 🪙)`);
+    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(n.x, n.y, loc.x, loc.y)}." (−${SCOUT_REVEAL_COST} 🟡)`);
   }
 
   /** Re-sends S2C npcs to sessions whose marks changed. */

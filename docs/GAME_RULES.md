@@ -104,6 +104,8 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 
 Tài nguyên khác: Gỗ, Đá, Sợi, Mũi tên, Xu, Mảnh cổ vật, 🔷 Tinh thạch (từ 2026-12-17, chỉ có trong hầm ngục, mục 23), 📜 Cuộn lớp (từ 2026-12-18, mục 26). Trang bị (áo giáp, găng, giày, vũ khí trang bị) ở mục 24. Mọi vật phẩm cộng dồn được tối đa **9999 mỗi ô** (`STACK_MAX`; trước 2026-12-17: tài nguyên 99, xu 999, mảnh cổ vật 50, đồ ăn 20–30, băng gạc 10). Công cụ và vũ khí không cộng dồn.
 
+- **Bỏ đồ** (từ 2026-12-18): trong túi đồ (I) bấm một ô, nhập số lượng (mặc định cả chồng) rồi bấm **🗑 Bỏ** hai lần. Đồ bị vứt hẳn, không lấy lại được (C2S `discard`).
+
 | Công thức | Nguyên liệu | Cần |
 |---|---|---|
 | Rìu đá | 6 gỗ, 4 đá | |
@@ -365,7 +367,7 @@ Người dùng thấy boss quá ít máu, đánh không đau, và bị thả di�
 |---|---|---|---|---|
 | Thu thập | 🪓 Tiều phu | +1 sức chặt cây | 3 | 1 |
 | | ⛏️ Thợ mỏ | +1 sức đập đá | 3 | 1 |
-| | 🫐 Hái lượm | +1 sức hái bụi cây | 2 | 3 |
+| | 🍇 Hái lượm | +1 sức hái bụi cây | 2 | 3 |
 | Chiến đấu | 💪 Sức mạnh | +15% sát thương | 3 | 1 |
 | | 💨 Nhanh nhẹn | −8% thời gian hồi đòn | 3 | 3 |
 | | 🛡️ Da dày | −10% sát thương nhận vào | 3 | 5 |
@@ -661,7 +663,7 @@ Số liệu ở `shared/gear.ts` và `shared/data.ts`; server ở `server/src/ge
 |---|---|---|---|---|---|
 | Thợ săn | 🔪 Dao săn: công 10 | 🦺 Áo da: thủ 10 | 🧤 Găng da: công 4, thủ 4 | 🥾 Ủng da: thủ 6 | +5 công, +5 thủ |
 | Tinh thạch | 🔨 Búa tinh thạch: công 25 | 🥋 Giáp tinh thạch: thủ 25 | 🥊 Găng tinh thạch: công 10, thủ 10 | 👟 Giày tinh thạch: thủ 15 | +10 công, +10 thủ |
-| Cổ vương | 🪄 Trượng cổ vương: công 45 | 🛡️ Giáp cổ vương: thủ 45 | 🦾 Găng cổ vương: công 18, thủ 18 | 👢 Giày cổ vương: thủ 27 | +15 công, +15 thủ |
+| Cổ vương | 🔮 Trượng cổ vương: công 45 | 🛡️ Giáp cổ vương: thủ 45 | 🦾 Găng cổ vương: công 18, thủ 18 | 👢 Giày cổ vương: thủ 27 | +15 công, +15 thủ |
 
 - "Đủ bộ" là đang mặc đủ 4 món cùng một bộ.
 
@@ -847,7 +849,7 @@ Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `
   - Tỉ lệ: tinh anh 2% ngày 1, +1,2% mỗi ngày (+1,5% mỗi tầng hầm ngục), tối đa 22%; vô địch từ ngày 4 (hoặc tầng 3), tối đa 6%. Quân canh ổ nửa tỉ lệ. Không bao giờ: boss, quân gọi, quái phá nhà / quái săn ngày 1–2.
   - Thuộc tính đặc biệt: 💨 Nhanh (+30% tốc độ), 🛡️ Bọc giáp (+40 giáp), 🧛 Hút máu (hồi 30% sát thương gây ra), ☠️ Có độc (40% gây độc), ⚡ Điên cuồng (đánh nhanh hơn 40%), 💚 Tự hồi (2% máu/giây sau 3 giây không bị đánh).
 - Quái bắn xa và pháp sư dưới 20% máu chạy lùi 2,5 giây. Sói báo động bầy trong 6 ô.
-- **Nguyên liệu từ quái:** 🐺 da sói hóa ác, 🧪 túi độc, 🌑 tinh chất bóng tối, 🪨 lõi người đá, 🦴 bột xương; dùng chế Thuốc giải và Đá rèn. Cửa hàng không bán.
+- **Nguyên liệu từ quái:** 🐺 da sói hóa ác, 🧪 túi độc, 🌑 tinh chất bóng tối, ⛰️ lõi người đá, 🦴 bột xương; dùng chế Thuốc giải và Đá rèn. Cửa hàng không bán.
 
 ### Boss nhiều giai đoạn (từ 2026-12-18)
 
@@ -864,7 +866,7 @@ Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `
 Đợt 1 của bản yêu cầu "Major Survival Expansion". Luật và số liệu ở đầu `shared/survival.ts`; vật phẩm, công trình, công thức ở `shared/data.ts`; server `server/src/survival.ts`, `weather.ts`, `structures.ts`. Mọi tốc độ dưới đây tính theo thời gian thế giới mở.
 
 - Thanh **💧 Khát**: tối đa bằng thanh đói (10 × cấp). Cạn trong **16 phút** (nắng nóng ×1,5, cơ thể nóng ×1,6, đau bụng ×1,5). Khát = 0 thì mất 1% máu tối đa mỗi giây.
-- Đồ uống hồi theo **phần trăm** thanh khát, nên cấp nào một bình cũng đáng như nhau. Uống xong được trả lại **🫙 Bình rỗng**.
+- Đồ uống hồi theo **phần trăm** thanh khát, nên cấp nào một bình cũng đáng như nhau. Uống xong được trả lại **🍶 Bình rỗng**.
 
 | Nước | Khát | Thể lực | Rủi ro đau bụng | Có từ |
 |---|---|---|---|---|
@@ -880,7 +882,7 @@ Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `
 ## 32. Đồ ăn, hỏng, câu cá, săn, trồng trọt (từ 2026-12-18)
 
 - Đồ ăn sống dễ gây **🤢 Đau bụng**: thịt sống 30%, cá sống 20%, nấm 15%, đồ ôi 80%.
-- **Đồ hỏng dần**: đồ ăn tươi trong túi, kho nhà, công trình hóa **🤮 Đồ ôi** sau trung bình: cá sống 15 phút, thịt sống 20, nấm 30, quả mọng 40, cá nướng và các món canh 45, thịt nướng và khoai nướng 60, thảo dược và cà rốt 90, khoai tây 120. **Thịt khô, cá hun khói không bao giờ hỏng.** Đồ đang rao ở Chợ hoặc đang trong giao dịch không hỏng.
+- **Đồ hỏng dần**: đồ ăn tươi trong túi, kho nhà, rương tự xây, công trình hóa **🤮 Đồ ôi** sau trung bình (từ 2026-12-18 lâu gấp 3, `SPOIL_TIME_MULT` trong `shared/survival.ts`, người dùng thấy hỏng quá nhanh): cá sống 45 phút, thịt sống 60, nấm 90, quả mọng 120, cá nướng và các món canh 135, thịt nướng và khoai nướng 180, thảo dược và cà rốt 270, khoai tây 360. Mỗi món trong chồng hỏng riêng lẻ, nên chồng lớn vơi dần. **🧊 Tủ lạnh**: đồ cất trong đó không bao giờ hỏng (mục 36). **Thịt khô, cá hun khói không bao giờ hỏng.** Đồ đang rao ở Chợ hoặc đang trong giao dịch không hỏng.
 - **Nấu ăn mất thời gian** trong công trình (không còn công thức "Thịt nướng" tức thì): lửa trại nướng thịt, cá, khoai; giàn phơi làm thịt khô, cá hun khói.
 - **Món bổ dưỡng** (bản thiết kế "Món ăn bổ dưỡng"): Súp rau, Canh cá (và Khoai nướng) cho **😋 No đủ chất**: hồi máu ×1,5, hồi thể lực ×1,25 trong 3–6 phút.
 - **Câu cá**: cầm 🎣 Cần câu, đứng cách hồ không quá 2 ô, bấm F rồi đứng yên 4–9 giây. Thường được 1 cá (đôi khi 2, bình rỗng, xương). Không bao giờ hết cá.
@@ -966,7 +968,7 @@ Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `
 | 🛏️ Giường | 12 gỗ, 10 sợi | ngủ |
 | 🚰 Bộ lọc nước | 6 gỗ, 2 vải, 4 cát, 4 sỏi, 2 than | nước chưa lọc → nước lọc, 15 giây, chứa 5, 1 than lọc 6 bình |
 | 🚰 Bộ lọc than | 12 gỗ, 4 vải, 10 cát, 10 sỏi, 6 than, 4 đất sét | 6 giây, chứa 20, 1 than lọc 20 bình |
-| 🪣 Thùng hứng mưa | 15 gỗ, 4 vải, 6 đất sét | khi mưa: 1 nước lọc mỗi 25 giây (mưa to, bão ×2), chứa 10 |
+| ☔ Thùng hứng mưa | 15 gỗ, 4 vải, 6 đất sét | khi mưa: 1 nước lọc mỗi 25 giây (mưa to, bão ×2), chứa 10 |
 | 🛢️ Thùng chứa nước | 20 gỗ, 4 đất sét | kho 8 ô, chỉ chứa bình nước |
 | 🍲 Nồi đun nước | 8 đất sét, 10 đá, 6 gỗ | nước chưa lọc → nước sạch, 8 giây; chất đốt gỗ (3) hoặc than (8) |
 | ⚗️ Máy lọc tiên tiến | 30 đá, 15 đất sét, 15 than, 20 cát, 20 sỏi, 1 mảnh cổ vật | → nước tinh khiết, 5 giây, 1 than 30 bình |
@@ -975,6 +977,7 @@ Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `
 | 🟫 Luống đất | 4 gỗ, 4 sợi | trồng cây (mục 32) |
 | 🗑️ Thùng ủ phân | 12 gỗ | đồ ôi, xương (30 giây), bột xương (20) → phân bón |
 | 🏥 Trạm y tế | 30 gỗ, 10 vải, 20 đá, 10 thảo dược | trạm chế thuốc, bộ sơ cứu |
+| 🧊 Tủ lạnh (từ 2026-12-18, không cần bản thiết kế) | 12 sắt vụn, 6 quặng sắt, 4 quặng đồng, 6 đá | kho 16 ô chỉ chứa đồ ăn, nước; **đồ trong tủ không bao giờ hỏng** |
 
 ### Tài nguyên mới và mọc lại
 
@@ -1110,8 +1113,8 @@ Mỗi lớp 4 kỹ năng thường và 1 tuyệt kỹ (cấp mở 15), học b�
 
 | Lớp | Kỹ năng |
 |---|---|
-| Thợ săn | 🪤 Bẫy thú (E, cấp 1); 🏹 Tên tẩm độc (E, cấp 3); 🐕 Gọi chó săn (D, cấp 6); 🎯 Loạt tên (D, cấp 9); 🐺 Kẻ săn mồi đỉnh cao (B, cấp 15, tuyệt kỹ) |
-| Thợ khai thác | 🪓 Bổ củi (E, cấp 1); ⛏️ Đào sâu (E, cấp 2); 🪨 Ném đá (D, cấp 5); 🦶 Dậm đất (D, cấp 8); 🏔️ Lở núi (B, cấp 15, tuyệt kỹ) |
+| Thợ săn | 🕸️ Bẫy thú (E, cấp 1); 🏹 Tên tẩm độc (E, cấp 3); 🐕 Gọi chó săn (D, cấp 6); 🎯 Loạt tên (D, cấp 9); 🐺 Kẻ săn mồi đỉnh cao (B, cấp 15, tuyệt kỹ) |
+| Thợ khai thác | 🪓 Bổ củi (E, cấp 1); ⛏️ Đào sâu (E, cấp 2); ⛰️ Ném đá (D, cấp 5); 🦶 Dậm đất (D, cấp 8); 🏔️ Lở núi (B, cấp 15, tuyệt kỹ) |
 | Kỹ sư | 💣 Bom lửa (D, cấp 1); 🗼 Máy bắn tự động (D, cấp 3); ⚡ Bẫy điện (C, cấp 6); 🔩 Giáp gia cố (C, cấp 9); 💥 Pháo kích (A, cấp 15, tuyệt kỹ) |
 | Thầy lang | 💗 Chữa thương (D, cấp 1); ✨ Thanh tẩy (D, cấp 3); ☁️ Khí độc (C, cấp 6); 💞 Vòng sinh mệnh (C, cấp 9); 🌟 Thánh địa (A, cấp 15, tuyệt kỹ) |
 | Sát thủ | 🗡️ Đâm lén (C, cấp 1); 👤 Bước bóng (C, cấp 2); 🔪 Phi dao (B, cấp 5); 🧪 Tẩm độc (B, cấp 8); 💀 Vũ điệu tử thần (A, cấp 15, tuyệt kỹ) |
@@ -1131,7 +1134,7 @@ Mỗi cấp bên dưới là hiệu ứng của 1 cấp: bậc F = 1 … SSS = 8
 |---|---|
 | ⚔️ Chiến đấu | 🎯 Mắt tinh (3): +2% chí mạng; 🩸 Khát máu (6): hạ quái hồi 1% máu; 👑 Diệt boss (10): +5% sát thương lên boss |
 | 🪓 Thu thập | 🎣 Ngư phủ (1): câu cá nhanh hơn 8%; 🏖️ Thợ đào (1): +1 sức đào cát, đất sét; 🍀 Nhặt nhạnh (4): 3% thu gấp đôi |
-| 💰 Chiến lợi phẩm | 🧰 Thính báu (2): thấy rương báu xa hơn 0,5 ô; 🦴 Lục lọi (3): quái rơi đồ nhiều hơn 8%; 🪙 Nhặt xu (1): +10% xu; 📃 Duyên cuộn (8): cơ hội rơi cuộn kỹ năng ×1,1 |
+| 💰 Chiến lợi phẩm | 🧰 Thính báu (2): thấy rương báu xa hơn 0,5 ô; 🦴 Lục lọi (3): quái rơi đồ nhiều hơn 8%; 🟡 Nhặt xu (1): +10% xu; 📃 Duyên cuộn (8): cơ hội rơi cuộn kỹ năng ×1,1 |
 | ❤️ Sinh tồn | 🐪 Lạc đà (1): −10% khát; 🦉 Cú đêm (3): −10% mệt; 🧊 Chịu rét (3): lúc lạnh ấm hơn 1,5 °C; 🛡 Miễn dịch (5): −10% cơ hội mắc bệnh |
 | 🛠️ Chế tạo | ♻️ Tiết kiệm (3): 5% chế tạo không mất nguyên liệu; ⚒️ Thợ rèn (5): −8% giá nâng cấp đồ; 💎 Nghệ nhân (8): đồ chế tạo dễ ra độ hiếm cao; 🍳 Đầu bếp (1): công trình nấu, lọc, phơi nhanh hơn 8% |
 | 🧭 Thám hiểm | 👟 Lanh lẹ (4): +2% tốc độ chạy; 🗝️ Mở khóa nhanh (2): mở rương báu nhanh hơn 10%; ☂️ Chống ướt (2): −10% độ ướt; 📚 Ham học (6): +4% XP |
@@ -1145,7 +1148,7 @@ Mỗi cấp bên dưới là hiệu ứng của 1 cấp: bậc F = 1 … SSS = 8
 Luật ở đầu `shared/atlas.ts`; sinh bản đồ `server/src/mapgen.ts`; khám phá, NPC, nhiệm vụ, ghi chép, cầu ở `server/src/explore.ts`, `npcs.ts`, `quests.ts`, `notes.ts`, `bridges.ts`.
 
 - Bản đồ **384 × 384** ô, sinh từ seed: các vùng Rừng, Núi, Ven sông, Đồng cỏ, Thành phố (82 × 82, 7 khu: bệnh viện, siêu thị, cảnh sát, nhà máy, kho, trường, ga tàu…), Hoang dã; thị trấn, làng, trại, hang, mỏ, nhà máy nước, phòng thí nghiệm, trang trại, nhà gỗ, đài phát thanh, đảo giữa hồ.
-- **Địa hình mới:** núi (không đi qua, có đèo), nước nông (lội được, chậm ×0,6), nước sâu (cần 🛶 Thuyền), đường, vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường nhà đổ nát, cửa khóa (phòng thí nghiệm, cần 🪪 Thẻ từ), ruộng.
+- **Địa hình mới:** núi (không đi qua, có đèo), nước nông (lội được, chậm ×0,6), nước sâu (cần 🛶 Thuyền), đường, vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường nhà đổ nát, cửa khóa (phòng thí nghiệm, cần 💳 Thẻ từ), ruộng.
 - **Cầu gãy:** 1–2 cầu gãy lúc đầu. Đứng gần, bấm E: tốn 60 gỗ, 30 đá, 8 quặng sắt, +80 XP, cả server đi qua được.
 - **Thuyền** (bản thiết kế từ nhiệm vụ ven sông; 60 gỗ, 20 sợi, 10 quặng sắt, 6 sắt vụn): có trong túi thì đi được trên nước sâu (chậm ×0,8). Đảo giữa hồ chỉ tới được bằng thuyền.
 - Tài nguyên theo vùng; **quặng sắt, quặng đồng** trên đá núi (cần cuốc); Rìu sắt, Cuốc sắt ở bàn chế tạo. Quái hoang dã chọn theo vùng (`server/src/ecology.ts`).
@@ -1164,7 +1167,7 @@ Thay ổ quái và cổng hầm ngục 20 phút của mục 11, 23. Luật ở `
 - 8 kiểu theo nơi: hang, mỏ, nhà máy, hầm bệnh viện, cống ngầm, phế tích, tổ, ga tàu. Bấm E ở cửa để **vào bên trong** (bản đồ riêng 40 × 40, tối).
 - **Mục tiêu** mỗi ổ: hạ Chúa ổ, phá Lõi ổ (gọi xác sống), đập 4 trứng (nở sói), hoặc phá 3 cột tà thuật (mỗi cột còn đứng làm quái khác chịu ít hơn 20% sát thương). Ổ nguy hiểm từ 2 có Chúa ổ canh mục tiêu. HUD hiện mục tiêu và số còn lại.
 - **Dọn xong là xong mãi:** ổ không bao giờ mọc lại, cả server được báo, người trong ổ được đưa ra sau 20 giây. Ổ trống người 10 phút khi chưa dọn xong thì bên trong làm lại từ đầu.
-- **Phần thưởng riêng từng người:** ai gây ít nhất 5% sát thương vào mục tiêu + Chúa ổ (hoặc đang ở trong và đã đánh) được nhận **một lần** ở cửa ổ (E), lúc nào cũng được, kể cả sau khi khởi động lại. Túi phải đủ chỗ, không thì chưa nhận (không mất gì). Thưởng tăng theo nguy hiểm: xu, XP, tinh hoa, mảnh cổ vật, tinh thạch, cơ hội cuộn kỹ năng, cuộn lớp, bản thiết kế, trang bị. Ổ dưới bệnh viện luôn cho 🪪 Thẻ từ.
+- **Phần thưởng riêng từng người:** ai gây ít nhất 5% sát thương vào mục tiêu + Chúa ổ (hoặc đang ở trong và đã đánh) được nhận **một lần** ở cửa ổ (E), lúc nào cũng được, kể cả sau khi khởi động lại. Túi phải đủ chỗ, không thì chưa nhận (không mất gì). Thưởng tăng theo nguy hiểm: xu, XP, tinh hoa, mảnh cổ vật, tinh thạch, cơ hội cuộn kỹ năng, cuộn lớp, bản thiết kế, trang bị. Ổ dưới bệnh viện luôn cho 💳 Thẻ từ.
 - Dọn xong, ổ mở **cổng hầm ngục vĩnh viễn** (10 tầng như mục 23, không hết giờ, nhớ tầng sâu nhất đã tới).
 - Admin: "Dọn ổ ngay", "Tới cửa ổ", "Mở hết bản đồ", dịch chuyển tới tọa độ.
 
@@ -1188,7 +1191,7 @@ Người dùng yêu cầu: "bỏ nâng cấp nhà và hàng rào, quay lại t�
 |---|---|---|---|
 | 🧱 Tường gỗ | 6 gỗ | 200 | chặn người và quái |
 | 🚪 Cửa gỗ | 8 gỗ | 150 | người đi qua, quái không |
-| 🪨 Tường đá | 8 đá, 2 gỗ | 500 | |
+| ⛰️ Tường đá | 8 đá, 2 gỗ | 500 | |
 | 🟫 Sàn gỗ | 2 gỗ | 50 | |
 | 🕯️ Đuốc | 2 gỗ, 1 sợi | 40 | sáng 4 ô |
 | 🛠️ Bàn chế tạo | 15 gỗ, 5 đá | 120 | trạm chế tạo, nâng cấp đồ |

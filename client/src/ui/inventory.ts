@@ -16,6 +16,8 @@ export interface InventoryDeps {
   getInv(): Inventory;
   getSel(): number;
   swap(from: number, to: number): void;
+  /** Throw away `qty` of the item in slot `slot` (C2S discard). */
+  discard(slot: number, qty: number): void;
   use(slot: number): void;
   /** Worn gear (SelfState.equip). */
   getEquip(): Equipment | undefined;
@@ -40,6 +42,11 @@ export class InventoryPanel extends Panel {
   private readonly gear: EquipView;
   private picked = -1;
   private sig = '';
+  /** Slot whose 🗑️ button was pressed once (second press within 4 s confirms). */
+  private discardArm = -1;
+  private discardArmAt = 0;
+  /** Quantity typed in the discard box (kept across re-renders while the same slot is picked). */
+  private discardQty: { slot: number; n: number } | null = null;
   /** Picked-item action bar (reforge). */
   private readonly actions = el('div', { class: 'inv-actions hidden' });
 
@@ -84,7 +91,7 @@ export class InventoryPanel extends Panel {
       el('div', { class: 'inv-caption', text: `Hàng đầu (1–${HOTBAR_SIZE}) là thanh công cụ` }),
       grid,
       this.actions,
-      el('div', { class: 'hint', text: 'Bấm một ô rồi bấm ô khác để đổi chỗ / gộp · Chuột phải để dùng, hoặc mặc trang bị · Viền màu = độ hiếm' }),
+      el('div', { class: 'hint', text: 'Bấm một ô rồi bấm ô khác để đổi chỗ / gộp · Bấm một ô rồi 🗑️ Bỏ để vứt đi · Chuột phải để dùng, hoặc mặc trang bị · Viền màu = độ hiếm' }),
     );
   }
 
@@ -116,18 +123,19 @@ export class InventoryPanel extends Panel {
     this.renderActions(inv, picked ?? null, home);
   }
 
-  /** Under the bag: what can be done with the picked item (reforge for items with rarity ≥ 1). */
+  /** Under the bag: what can be done with the picked item: throw it away (🗑️), and reforge for items with rarity ≥ 1. */
   private renderActions(inv: Inventory, picked: Inventory[number], home: boolean): void {
-    if (!picked || slotRarity(picked) < 1) {
+    if (!picked) {
       this.actions.classList.add('hidden');
       return;
     }
-    const stones = countItem(inv, 'reforge_stone');
     const slot = this.picked;
-    const why = stones <= 0 ? `Cần ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name} (chế tạo từ nguyên liệu quái)` : !home ? 'Đứng gần bàn chế tạo để rèn lại' : '';
     this.actions.classList.remove('hidden');
-    this.actions.replaceChildren(
-      slotNameEl(picked, 'inv-act-name'),
+    this.actions.replaceChildren(slotNameEl(picked, 'inv-act-name'), ...this.discardControls(slot, picked.qty));
+    if (slotRarity(picked) < 1) return;
+    const stones = countItem(inv, 'reforge_stone');
+    const why = stones <= 0 ? `Cần ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name} (chế tạo từ nguyên liệu quái)` : !home ? 'Đứng gần bàn chế tạo để rèn lại' : '';
+    this.actions.append(
       el('span', { class: 'muted', text: why || `Có ${stones} ${ITEMS.reforge_stone.icon}` }),
       el('button', {
         class: 'btn btn-small btn-reforge',
@@ -141,6 +149,36 @@ export class InventoryPanel extends Panel {
         },
       }),
     );
+  }
+
+  /** 🗑️ Bỏ: a quantity box (stacks) and a button that needs a second press within 4 s. */
+  private discardControls(slot: number, have: number): HTMLElement[] {
+    const kept = this.discardQty?.slot === slot ? Math.min(have, this.discardQty.n) : have;
+    const qty = el('input', { type: 'number', class: 'inv-discard-qty', min: '1', max: String(have), value: String(kept), title: 'Số lượng bỏ đi' });
+    qty.addEventListener('input', () => {
+      this.discardQty = { slot, n: Math.max(1, Math.floor(Number(qty.value) || have)) };
+    });
+    const armed = this.discardArm === slot && performance.now() - this.discardArmAt < 4000;
+    const btn = el('button', {
+      class: `btn btn-small btn-discard${armed ? ' btn-danger' : ''}`,
+      text: armed ? '🗑️ Bấm lần nữa để bỏ' : '🗑️ Bỏ',
+      title: 'Vứt bỏ hẳn (không lấy lại được)',
+      onclick: () => {
+        const n = Math.max(1, Math.min(have, Math.floor(Number(qty.value) || have)));
+        if (this.discardArm === slot && performance.now() - this.discardArmAt < 4000) {
+          this.deps.discard(slot, n);
+          this.discardArm = -1;
+          this.discardQty = null;
+          this.picked = -1;
+        } else {
+          this.discardArm = slot;
+          this.discardArmAt = performance.now();
+          this.discardQty = { slot, n };
+        }
+        this.refresh(true);
+      },
+    });
+    return have > 1 ? [qty, btn] : [btn];
   }
 
   private onCell(i: number): void {

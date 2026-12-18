@@ -6,6 +6,7 @@
  * piece with the worn one (green / red deltas). Game registers what is held / worn with setItemContext.
  */
 import {
+  spoilMinutes,
   CLASSES,
   AFFIXES,
   GEAR_PART_INFO,
@@ -47,7 +48,7 @@ import './rpg.css';
 
 export const GATHER_LABEL: Record<string, string> = {
   tree: '🌲 Chặt cây',
-  rock: '🪨 Đập đá',
+  rock: '⛏️ Đập đá',
   bush: '🌿 Hái bụi cây',
   herb: '🌱 Hái thảo dược',
   mushroom: '🍄 Hái nấm',
@@ -96,7 +97,7 @@ function survivalLines(d: (typeof ITEMS)[keyof typeof ITEMS]): TipLine[] {
   if (d.buff && STATUSES[d.buff.status]) out.push({ text: `${STATUSES[d.buff.status].icon} ${STATUSES[d.buff.status].name} ${Math.round(d.buff.sec / 60)} phút`, cls: 'good' });
   if (d.cures?.length) out.push({ text: `💊 Chữa: ${d.cures.map((c) => STATUSES[c]?.name ?? c).join(', ')}`, cls: 'good' });
   if (d.returns) out.push(`↩ Dùng xong còn lại ${ITEMS[d.returns].icon} ${ITEMS[d.returns].name}`);
-  if (d.spoilMin) out.push({ text: `🕒 Hỏng dần (~${d.spoilMin} phút), thành ${ITEMS.spoiled_food.icon} ${ITEMS.spoiled_food.name}`, cls: 'muted' });
+  if (d.spoilMin) out.push({ text: `🕒 Hỏng dần (~${spoilMinutes(d.spoilMin)} phút, cất 🧊 Tủ lạnh thì không hỏng), thành ${ITEMS.spoiled_food.icon} ${ITEMS.spoiled_food.name}`, cls: 'muted' });
   if (d.warmth) out.push(`🧥 Ấm +${d.warmth}°C`);
   if (d.rain !== undefined) out.push(d.rain <= 0.3 ? `🌧️ Gần như không ướt mưa (×${d.rain})` : `🌧️ Ướt mưa ×${d.rain}`);
   if (d.seed) {
@@ -383,7 +384,7 @@ export function slotGearTier(slot: Slot | null | undefined): number {
   return slot ? (ITEMS[slot.item].gear?.tier ?? 0) : 0;
 }
 
-/** Ingredient chips "🪵 3/6", green when enough, red otherwise. */
+/** Ingredient chips "🌳 3/6", green when enough, red otherwise. */
 export function costChips(cost: Cost, inv: Inventory): HTMLElement {
   const wrap = el('span', { class: 'cost' });
   for (const [item, need] of Object.entries(cost) as [ItemId, number][]) {
@@ -399,7 +400,7 @@ export function costChips(cost: Cost, inv: Inventory): HTMLElement {
   return wrap;
 }
 
-/** Short plain-text cost "🪵6 🪨4". */
+/** Short plain-text cost "🌳6 ⛰️4". */
 export function costText(cost: Cost): string {
   return (Object.entries(cost) as [ItemId, number][]).map(([item, n]) => `${ITEMS[item].icon}${n}`).join(' ');
 }
