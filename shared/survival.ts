@@ -7,7 +7,7 @@
  * The server is authoritative (server/src/survival.ts, structures.ts); the client only shows these numbers.
  *
  * Vitals (SelfState)
- * - thirst 0..maxThirst (= vitalMax(level), like hunger). Empties in THIRST_EMPTY_SEC, × weather (heat), × illness.
+ * - thirst 0..maxThirst (= SURVIVAL_MAX, fixed 100 like hunger since the fix round 2026-12-18). Empties in THIRST_EMPTY_SEC, × weather (heat), × illness.
  *   At 0 the player loses THIRST_DAMAGE_FRAC of max hp per second (like starvation). Drinks restore a FRACTION of
  *   the max (ItemDef.thirst), so a bottle is worth the same at every level. Drinking at a lake (C2S drink) fills it.
  * - rest 0..100 (fatigue: 100 = rested). Falls to 0 in REST_EMPTY_SEC awake; sleeping (C2S sleep) refills it.
@@ -19,7 +19,7 @@
  *   down to FREEZE_HP_FLOOR of max hp. Hot (> BODY_HOT): thirst drain × HOT_THIRST. Heatstroke (> BODY_HEATSTROKE):
  *   stamina regen × 0.5 and hp loss down to HEAT_HP_FLOOR. Nobody dies from weather alone.
  * - wet 0..100: rises in the rain when not sheltered (WEATHERS[k].wetPerSec × clothing rain factor), dries at
- *   DRY_PER_SEC (faster inside a fence and near a campfire). Each 100 wet is −WET_FEELS_PENALTY °C of feels.
+ *   DRY_PER_SEC (faster indoors and near a campfire). Each 100 wet is −WET_FEELS_PENALTY °C of feels.
  *
  * Illness (statuses in status.ts, StatusId 'sick' / 'infected'; buff 'well_fed')
  * - sick (Đau bụng): from untreated water, raw meat / fish, raw mushrooms, spoiled food (ItemDef.illness chance).
@@ -31,8 +31,7 @@
  * - well_fed (No đủ chất): cooked meals (ItemDef.buff); hp regen × 1.5, stamina regen × 1.25.
  *
  * Sleep (C2S sleep / wake; SelfState.sleeping)
- * - In the own fence within INTERACT_RANGE of the house or a bed: rest refills in SLEEP_FULL_SEC.BED. Anywhere out of
- *   the fence with a tent in the bag (not at night, no monster within SLEEP_MONSTER_RANGE): SLEEP_FULL_SEC.TENT.
+ * - Within reach of the own core or a bed: rest refills in SLEEP_FULL_SEC.BED. Anywhere else with a tent in the bag (not at night, no monster within SLEEP_MONSTER_RANGE): SLEEP_FULL_SEC.TENT.
  * - Moving, attacking, being hit, or a monster coming within SLEEP_MONSTER_RANGE wakes the player. Sleeping heals hp
  *   × SLEEP_REGEN_MULT.
  * - Night skip: at night, while every online player in the open world (at least one) is asleep and it is not a Blood
@@ -49,19 +48,21 @@
  * - Lakes are untreated (LAKE_SICK_CHANCE when drinking straight from them). The sea (the map border) is salt water:
  *   it cannot be drunk or filled (isSeaWater). Not every source is equally risky: rain water is already filtered.
  *
- * Food: ItemDef.food (hunger, fixed amount as before), thirst, heal, stamina, illness, buff, spoilMin.
- * - Spoilage: a perishable item (ItemDef.spoilMin) in a bag, house storage or structure turns into spoiled_food
- *   on average after spoilMin minutes (server checks every SPOIL_CHECK_SEC, each unit with chance
- *   SPOIL_CHECK_SEC / (spoilMin × 60)). Preserved food (dried meat, smoked fish) never spoils. Market escrow and
- *   trade offers do not spoil.
+ * Food: ItemDef.food, thirst, heal, stamina are PERCENTAGES of the max (fix round 2026-12-18: hunger and thirst are a
+ * fixed 100, hp and stamina scale with the level), plus illness, buff, spoilMin.
+ * - Freshness (fix round 2026-12-18, shared/freshness.ts): every perishable stack (ItemDef.spoilMin) carries Slot.fresh,
+ *   active-world seconds left (a new stack: freshMax = spoilMin × SPOIL_TIME_MULT minutes). It ticks down (× the
+ *   container's spoil multiplier, CONTAINER_SPOIL) and at 0 the WHOLE stack becomes spoiled_food. Merging two stacks
+ *   keeps the lower freshness (older wins). Trades and market listings carry the freshness; market escrow does not
+ *   tick. Preserved food (dried meat, smoked fish) never spoils. Before: each unit spoiled at random.
  *
  * Blueprints (Bản thiết kế): BLUEPRINTS. A recipe (RecipeDef.blueprint) or a structure (BuildingDef.blueprint) needs
  * the blueprint learned (SelfState.blueprints, saved). Every character knows STARTER_BLUEPRINTS. Others come as items
  * (blueprintItem(id)): story rewards, treasure chests, nest and dungeon drops, the shop. Using one (C2S use) learns it
  * and uses it up; already known = refused, kept (tradeable).
  *
- * Structures (Công trình sinh tồn): BuildingDef with `place` (data.ts). Placed only inside the own house fence
- * (C2S place), one per tile, not on the house tile, at most structureLimit(houseLevel); paid and created in one step
+ * Structures (Công trình sinh tồn): BuildingDef with `place` (data.ts). Placed where building is allowed (build.ts,
+ * buildRules.ts; C2S place), one per tile, counted in BUILD_LIMIT; paid and created in one step
  * (if creating fails the cost is given back). C2S struct ops: put / take / plant / water / fertilize / harvest /
  * pickup (pickup gives back the full cost and the contents, refused if they do not fit). Processing (BuildingDef.process):
  * an input stack, an output stack, fuel units, progress; runs while the world is open, whether the owner is online or not.
@@ -114,14 +115,14 @@ export function bodyTarget(feels: number): number {
 
 export const WET_MAX = 100;
 export const DRY_PER_SEC = 0.5;
-export const DRY_IN_FENCE_PER_SEC = 1.5;
+export const DRY_INDOORS_PER_SEC = 1.5;
 export const DRY_NEAR_FIRE_PER_SEC = 4;
 export const WET_FEELS_PENALTY = 8;
 /** Standing within this distance of a burning campfire: +CAMPFIRE_WARMTH °C feels, dries faster. */
 export const CAMPFIRE_RANGE = 4;
 export const CAMPFIRE_WARMTH = 10;
-/** Inside any house fence: +FENCE_WARMTH °C feels (shelter from the wind). Within HOUSE_ROOF_RANGE of a house: no rain. */
-export const FENCE_WARMTH = 5;
+/** Indoors (Floor tile, wooden floor, the core's roof): +SHELTER_WARMTH °C feels. Within HOUSE_ROOF_RANGE of a core: no rain. */
+export const SHELTER_WARMTH = 5;
 export const HOUSE_ROOF_RANGE = 1.6;
 
 /** Environment temperature (°C) before clothing / shelter: day 22, night 10 (smooth at dusk / dawn), + weather. */
@@ -134,12 +135,12 @@ export interface FeelsInputs {
   /** Sum of worn clothing warmth (ItemDef.warmth). */
   warmth: number;
   wet: number;
-  inFence: boolean;
+  indoors: boolean;
   nearFire: boolean;
 }
 
 export function feelsLike(i: FeelsInputs): number {
-  return i.env + i.warmth + (i.inFence ? FENCE_WARMTH : 0) + (i.nearFire ? CAMPFIRE_WARMTH : 0) - (Math.max(0, Math.min(WET_MAX, i.wet)) / WET_MAX) * WET_FEELS_PENALTY;
+  return i.env + i.warmth + (i.indoors ? SHELTER_WARMTH : 0) + (i.nearFire ? CAMPFIRE_WARMTH : 0) - (Math.max(0, Math.min(WET_MAX, i.wet)) / WET_MAX) * WET_FEELS_PENALTY;
 }
 
 // ---------------------------------------------------------------- illness
@@ -152,9 +153,6 @@ export const INFECT_CHANCE = 0.15;
 export const INFECT_SEC = 600;
 export const INFECT_DAMAGE_FRAC = 0.002;
 export const INFECT_HP_FLOOR = 0.4;
-/** Antiseptic protects from infection for this long (status 'clean'). */
-export const CLEAN_SEC = 300;
-export const WELL_FED_SEC = 300;
 export const WELL_FED_REGEN = 1.5;
 export const WELL_FED_STAMINA = 1.25;
 
@@ -187,7 +185,7 @@ export const COND_INFO: Record<SurvivalCond, { icon: string; name: string; bad: 
   starving: { icon: '💀', name: 'Chết đói', bad: true, desc: 'Đang mất máu mỗi giây. Ăn ngay' },
   tired: { icon: '🥱', name: 'Mệt', bad: true, desc: 'Thể lực hồi chậm. Ngủ ở nhà, trên giường hoặc trong lều' },
   exhausted: { icon: '😵', name: 'Kiệt sức', bad: true, desc: 'Đánh yếu và đi chậm hơn. Đi ngủ' },
-  cold: { icon: '🥶', name: 'Lạnh', bad: true, desc: 'Thể lực hồi chậm. Mặc áo ấm, đứng gần lửa trại hoặc vào trong rào' },
+  cold: { icon: '🥶', name: 'Lạnh', bad: true, desc: 'Thể lực hồi chậm. Mặc áo ấm, đứng gần lửa trại hoặc vào trong nhà' },
   freezing: { icon: '🧊', name: 'Hạ thân nhiệt', bad: true, desc: 'Mất máu dần. Sưởi ấm ngay' },
   hot: { icon: '🌡️', name: 'Nóng', bad: true, desc: 'Khát nhanh hơn. Uống nhiều nước' },
   heatstroke: { icon: '☀️', name: 'Say nắng', bad: true, desc: 'Mất máu dần, thể lực hồi chậm. Vào bóng râm, uống nước' },
@@ -248,19 +246,14 @@ export function weatherWeights(day: number): Record<WeatherKind, number> {
 
 // ---------------------------------------------------------------- spoilage, fishing
 
-export const SPOIL_CHECK_SEC = 30;
 /**
- * Food lasts SPOIL_TIME_MULT × ItemDef.spoilMin minutes on average (user request 2026-12-18: "rotten too fast";
- * was ×1). A 🧊 Tủ lạnh (fridge) keeps food from spoiling at all.
+ * Food lasts SPOIL_TIME_MULT × ItemDef.spoilMin minutes (user request 2026-12-18: "rotten too fast"; was ×1), longer in
+ * a preserving container (freshness.ts CONTAINER_SPOIL, BuildingDef.spoilMult).
  */
 export const SPOIL_TIME_MULT = 3;
-/** Average minutes before one unit of a perishable item spoils (outside a fridge). */
+/** Minutes a fresh stack of a perishable item lasts in the bag (freshMax / 60). */
 export function spoilMinutes(spoilMin: number): number {
   return spoilMin * SPOIL_TIME_MULT;
-}
-/** Chance that one unit of a perishable item spoils at one check. */
-export function spoilChance(spoilMin: number): number {
-  return spoilMin > 0 ? Math.min(1, SPOIL_CHECK_SEC / (spoilMinutes(spoilMin) * 60)) : 0;
 }
 
 /** C2S fish: holding a fishing rod within FISH_RANGE of a lake tile; a bite comes after FISH_MIN..MAX_SEC if the player stays. */
@@ -330,7 +323,11 @@ export type BlueprintId =
   | 'purifier'
   | 'well'
   | 'medical_station'
-  | 'winter_coat';
+  | 'winter_coat'
+  // Electricity (agent S, fix round 2026-12-18; electric.ts): generator tier 2, solar panel and powered fridge tier 3.
+  | 'generator'
+  | 'solar_panel'
+  | 'fridge';
 
 export interface BlueprintDef {
   id: BlueprintId;
@@ -363,6 +360,9 @@ export const BLUEPRINTS: Record<BlueprintId, BlueprintDef> = {
   well: { id: 'well', name: 'Giếng', tier: 3, desc: 'Công trình: tự có nước sạch' },
   medical_station: { id: 'medical_station', name: 'Trạm y tế', tier: 3, desc: 'Công trình: chế tạo thuốc tốt, bộ sơ cứu' },
   winter_coat: { id: 'winter_coat', name: 'Áo lông mùa đông', tier: 3, desc: 'Chế tạo áo lông (rất ấm)' },
+  generator: { id: 'generator', name: 'Máy phát điện', tier: 2, desc: 'Công trình: đốt gỗ, than, can xăng để phát điện' },
+  solar_panel: { id: 'solar_panel', name: 'Tấm pin mặt trời', tier: 3, desc: 'Công trình: phát điện ban ngày, không cần chất đốt' },
+  fridge: { id: 'fridge', name: 'Tủ lạnh', tier: 3, desc: 'Công trình: có điện thì đồ ăn gần như không hỏng' },
 };
 
 export const BLUEPRINT_IDS = Object.keys(BLUEPRINTS) as BlueprintId[];
@@ -394,12 +394,7 @@ export function blueprintsOfTiers(tiers: (1 | 2 | 3)[]): BlueprintId[] {
 
 // ---------------------------------------------------------------- structures
 
-/** Max survival structures on one house (by house level). */
-export function structureLimit(houseLevel: number): number {
-  return 4 + 2 * Math.max(1, Math.floor(houseLevel));
-}
-
-/** Survival structure types (placed with C2S place inside the own fence). */
+/** Survival structure types (placed with C2S place). */
 export const STRUCTURE_TYPES: BuildingType[] = [
   'campfire',
   'bed',
@@ -415,6 +410,12 @@ export const STRUCTURE_TYPES: BuildingType[] = [
   'compost_bin',
   'medical_station',
   'fridge',
+  // Preservation and electricity (agent S, fix round 2026-12-18).
+  'clay_jar',
+  'insulated_box',
+  'generator',
+  'solar_panel',
+  'battery',
 ];
 
 /**
@@ -424,14 +425,22 @@ export const STRUCTURE_TYPES: BuildingType[] = [
  * - rain_collector / well: `out` stack.
  */
 export interface ProcState {
-  in?: { item: ItemId; qty: number };
-  out?: { item: ItemId; qty: number };
+  /** `fresh`: freshness of a perishable stack (freshness.ts), like Slot.fresh. */
+  in?: { item: ItemId; qty: number; fresh?: number };
+  out?: { item: ItemId; qty: number; fresh?: number };
   fuel?: number;
   prog?: number;
   crop?: ItemId;
   grow?: number;
   water?: number;
   fert?: boolean;
+  // ---- Electricity (agent S, fix round 2026-12-18; electric.ts). Generator: `fuel` = seconds of running left.
+  /** Consumer (fridge): 1 = powered this second, 0 = not. Producer: current output (⚡). Missing = 0. */
+  pw?: number;
+  /** Battery: stored energy (⚡·s). */
+  chg?: number;
+  /** Every power building: its network's [production ⚡/s, use ⚡/s, stored ⚡·s, capacity ⚡·s] (structure panel). */
+  net?: [number, number, number, number];
 }
 
 /** C2S struct ops (see protocol.ts). */
@@ -449,4 +458,4 @@ export const CHAPTERS: { n: number; name: string }[] = [
 
 /** First journal page, shown once to a new character (and to old characters on their next login). */
 export const JOURNAL_INTRO =
-  'Nhật ký của người đi trước: "Nếu bạn đọc được những dòng này, nghĩa là bạn đã tìm thấy căn lều của tôi. Nước ở đây không còn sạch nữa: hồ nào cũng nhiễm bẩn từ sau thảm họa. Tôi để lại bản thiết kế bộ lọc nước, vài cái bình và chút đồ ăn. Lọc nước trước, rồi dựng chỗ trú. Ban đêm đừng ra khỏi hàng rào."';
+  'Nhật ký của người đi trước: "Nếu bạn đọc được những dòng này, nghĩa là bạn đã tìm thấy căn lều của tôi. Nước ở đây không còn sạch nữa: hồ nào cũng nhiễm bẩn từ sau thảm họa. Tôi để lại bản thiết kế bộ lọc nước, vài cái bình và chút đồ ăn. Lọc nước trước, rồi dựng chỗ trú. Ban đêm đừng đi xa nhà."';

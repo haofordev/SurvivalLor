@@ -103,14 +103,21 @@ export type BuildingType =
   | 'farm_plot'
   | 'compost_bin'
   | 'medical_station'
-  | 'fridge';
+  | 'fridge'
+  // Preservation and electricity (agent S, fix round 2026-12-18; shared/electric.ts).
+  | 'clay_jar'
+  | 'insulated_box'
+  | 'generator'
+  | 'solar_panel'
+  | 'battery';
 
 export type ItemId =
   | 'wood'
   | 'stone'
   | 'fiber'
   | 'coin'
-  | 'ancient_shard'
+  // Economy round (2026-12-18): one rare currency 'relic' (💎 Di vật) replaces ancient_shard and crystal.
+  | 'relic'
   | 'berries'
   | 'raw_meat'
   | 'cooked_meat'
@@ -123,8 +130,7 @@ export type ItemId =
   | 'bow'
   | 'arrow'
   | 'water'
-  // 2026-12-17: dungeon resource and the three gear sets (gear.ts). Tier 1 Thợ săn, tier 2 Tinh thạch, tier 3 Cổ vương.
-  | 'crystal'
+  // 2026-12-17: the three gear sets (gear.ts). Tier 1 Thợ săn, tier 2 Tinh thạch, tier 3 Cổ vương.
   | 'hunter_knife'
   | 'hunter_vest'
   | 'hunter_gloves'
@@ -203,7 +209,11 @@ export type ItemId =
   | 'iron_pickaxe'
   | 'boat'
   | 'lab_keycard'
-  | 'old_map';
+  | 'old_map'
+  // Electricity (agent S, fix round 2026-12-18; shared/electric.ts): parts found in city / industrial chests.
+  | 'copper_wire'
+  | 'electronic_parts'
+  | 'fuel_can';
 
 /** Equipment slots (trang bị, gear.ts): weapon (vũ khí), armor (áo giáp), hands (găng tay), feet (giày). */
 /** cloak (áo khoác, 2026-12-18): clothing for warmth / rain (ItemDef.warmth, rainproof); not part of gear sets. */
@@ -283,6 +293,12 @@ export interface Slot {
   rar?: Rarity;
   /** Random secondary stats of a weapon / gear piece (rarity.ts). Missing = none. */
   aff?: Affix[];
+  /**
+   * Freshness of a perishable stack (agent S, fix round 2026-12-18; shared/freshness.ts): active-world seconds left
+   * before the whole stack turns into spoiled_food. Missing on a perishable = full (freshMax). Merging two stacks keeps
+   * the LOWER value (older wins).
+   */
+  fresh?: number;
 }
 
 /** Item rarity (rarity.ts): 0 Thường, 1 Tốt, 2 Hiếm, 3 Sử thi, 4 Huyền thoại, 5 Thần thoại. */

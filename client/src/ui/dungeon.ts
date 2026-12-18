@@ -168,7 +168,7 @@ export class GatePanel extends Panel {
       this.floors,
       el('div', {
         class: 'hint',
-        text: `Hầm ngục có ${DUNGEON_FLOORS} tầng. Mỗi tầng có quái và một Chúa hầm ngục 👑 canh cầu thang: hạ nó để mở đường xuống tầng sau. Càng sâu quái càng mạnh, thưởng càng lớn (xu, Tinh thạch 🔷, trang bị). Chết trong hầm thì hồi sinh ở giường hoặc Lõi nhà, không mất đồ.`,
+        text: `Hầm ngục có ${DUNGEON_FLOORS} tầng. Mỗi tầng có quái và một Chúa hầm ngục 👑 canh cầu thang: hạ nó để mở đường xuống tầng sau. Càng sâu quái càng mạnh, thưởng càng lớn (xu, Di vật 💎, trang bị). Chết trong hầm thì hồi sinh ở giường hoặc Lõi nhà, không mất đồ.`,
       }),
     );
   }

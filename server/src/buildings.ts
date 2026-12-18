@@ -19,6 +19,7 @@ import {
   addItem,
   adjustedBuildCost,
   blockingClaim,
+  buildRestriction,
   canAfford,
   canPlaceOnTile,
   inClaim,
@@ -31,6 +32,7 @@ import {
   type StationType,
 } from '../../shared/index';
 import { noteWallDown } from './alerts';
+import { buildSpotsOf } from './buildSpots';
 import { closeChestViewers } from './chests';
 import { classRepairBonus } from './classes';
 import type { Game, Session } from './game';
@@ -52,7 +54,7 @@ export const REPAIR_HP_PER_XP = 20;
 /** Every core as a claim, with the owner's current town id. */
 export function claimCores(game: Game): ClaimCore[] {
   const out: ClaimCore[] = [];
-  for (const b of game.world.byType('core')) out.push({ x: b.x, y: b.y, owner: b.owner, level: 1, town: game.towns.townIdOf(b.ownerKey) });
+  for (const b of game.world.byType('core')) out.push({ x: b.x, y: b.y, owner: b.owner, town: game.towns.townIdOf(b.ownerKey) });
   return out;
 }
 
@@ -118,10 +120,12 @@ function atlasEntities(game: Game): { x: number; y: number }[] {
  */
 export function placementError(game: Game, p: Player, type: BuildingType, x: number, y: number, isAdmin = false): string | null {
   const world = game.world;
-  void type;
   if (p.dead) return 'Bạn đã gục ngã';
   if (p.dungeon) return 'Không xây được trong hầm ngục';
   if (Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) > BUILD_RANGE) return 'Quá xa để xây';
+  // Roads, bridges, fords, passes, settlements, NPCs, lair entrances, notes, chest spots, sealing a route (agent W, shared/buildRules.ts).
+  const rule = buildRestriction(world, x, y, buildSpotsOf(game), !!BUILDINGS[type].blocksPlayer);
+  if (rule) return rule;
   if (!canPlaceOnTile(world, x, y)) return 'Không xây được ở đây';
   if (tileHasEntity(game, x, y, true, true)) return 'Có người hoặc quái vật đang đứng ở đó';
   if (game.treasures.occupies(x, y)) return 'Không xây được ở đây';
@@ -192,7 +196,7 @@ export function handleDemolish(game: Game, s: Session, p: Player, m: Msg): void 
     if (p.dead) return;
     if (b.ownerKey !== p.key) {
       const core = game.world.coreOf(p.key);
-      const inOwnClaim = !!core && inClaim({ x: core.x, y: core.y, owner: core.owner, level: 1 }, b.x, b.y);
+      const inOwnClaim = !!core && inClaim({ x: core.x, y: core.y, owner: core.owner }, b.x, b.y);
       if (!sharedWith(game, b, p.key) || !inOwnClaim) {
         game.toast(s, 'Đây không phải công trình của bạn', 'error');
         return;

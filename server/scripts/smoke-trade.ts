@@ -228,10 +228,10 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
     const e2 = list.find((e) => e.name === 'trader2');
     const e3 = list.find((e) => e.name === 'trader3');
     assert(e1 && e2 && e3, `missing entries: ${list.map((e) => e.name).join(', ')}`);
-    assert(e1.online && e1.dist === 0 && e1.nick === NICK && e1.houseLevel === 1 && !!e1.biome && !e1.trading && !e1.dead, `trader1 ${JSON.stringify(e1)}`);
+    assert(e1.online && e1.dist === 0 && e1.nick === NICK && e1.home && !!e1.biome && !e1.trading && !e1.dead, `trader1 ${JSON.stringify(e1)}`);
     const d = Math.round(Math.hypot(t1.pos.x - t2.pos.x, t1.pos.y - t2.pos.y));
-    assert(e2.online && Math.abs((e2.dist ?? -9) - d) <= 1 && e2.houseLevel === 1 && !!e2.biome && !('nick' in e2), `trader2 ${JSON.stringify(e2)} (expected dist ${d})`);
-    assert(!e3.online && !('dist' in e3) && e3.houseLevel === 1 && e3.town === null, `trader3 ${JSON.stringify(e3)}`);
+    assert(e2.online && Math.abs((e2.dist ?? -9) - d) <= 1 && e2.home && !!e2.biome && !('nick' in e2), `trader2 ${JSON.stringify(e2)} (expected dist ${d})`);
+    assert(!e3.online && !('dist' in e3) && e3.home && e3.town === null, `trader3 ${JSON.stringify(e3)}`);
     const firstOffline = list.findIndex((e) => !e.online);
     assert(list.slice(firstOffline).every((e) => !e.online), 'an online player after an offline one');
     const online = list.slice(0, firstOffline);
@@ -372,8 +372,10 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
     assert(t2.me!.inv.every((s) => !!s), 'trader2 bag not full');
     const { a } = await openTrade(t1, t2);
     const s1 = await offer(t1, t2, [{ item: 'clay', qty: 5 }], a.rev + 1);
-    const inv1 = JSON.stringify(t1.me!.inv);
-    const inv2 = JSON.stringify(t2.me!.inv);
+    // Compare without Slot.fresh: food freshness ticks every FRESH_TICK_SEC while the swap is tried.
+    const bagKey = (inv: (Slot | null)[]): string => JSON.stringify(inv.map((s) => (s ? { ...s, fresh: undefined } : null)));
+    const inv1 = bagKey(t1.me!.inv);
+    const inv2 = bagKey(t2.me!.inv);
     const m1 = t1.mark();
     const m2 = t2.mark();
     t1.send({ t: 'tradeReady', ready: true, rev: s1.rev });
@@ -387,7 +389,7 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
     await sleep(250);
     const me1 = await t1.waitMe(() => true);
     const me2 = await t2.waitMe(() => true);
-    assert(JSON.stringify(me1.inv) === inv1 && JSON.stringify(me2.inv) === inv2, 'a failed swap moved items');
+    assert(bagKey(me1.inv) === inv1 && bagKey(me2.inv) === inv2, 'a failed swap moved items');
     // Cancel: both windows close, each side gets its toast.
     const c1 = t1.mark();
     const c2 = t2.mark();

@@ -176,7 +176,7 @@ function testMaps(): void {
     return `${floors} floors, ${fmt(rooms / floors)} rooms avg, boss ≥ ${minBossSteps} steps, ${fmt(ms / floors, 2)} ms/floor`;
   });
 
-  check('tables: dungeonScale / kill bonus / boss reward grow with floor and rank; last floor: tier 3 gear for sure, ×2 coins, 2 shards', () => {
+  check('tables: dungeonScale / kill bonus / boss reward grow with floor and rank; last floor: tier 3 gear for sure, ×2 coins, more relics', () => {
     const s1 = dungeonScale(1, 1, 0);
     const K = DUNGEON_POWER;
     assert(s1.hp === K && s1.damage === K, json(s1));
@@ -186,19 +186,19 @@ function testMaps(): void {
     const r1 = dungeonBossReward(1, 0);
     const r5 = dungeonBossReward(5, 0);
     const r10 = dungeonBossReward(10, 1);
-    assert(r1.gearTier === 1 && r1.shards === 0 && r1.gearChance < 1, json(r1));
-    assert(r5.gearTier === 2 && r5.shards === 1, json(r5));
-    assert(r10.gearTier === 3 && r10.gearChance === 1 && r10.shards === 2 && r10.coins === Math.round(120 * nestPower(1) * 2), json(r10));
+    assert(r1.gearTier === 1 && r1.relics === 1 && r1.gearChance < 1, json(r1));
+    assert(r5.gearTier === 2 && r5.relics === 3, json(r5));
+    assert(r10.gearTier === 3 && r10.gearChance === 1 && r10.relics === 8 && r10.coins === Math.round(120 * nestPower(1) * 2), json(r10));
     const k1 = dungeonKillBonus(1);
     const k10 = dungeonKillBonus(10);
-    assert(k1.xpMult === 1 && k10.xpMult > k1.xpMult && k10.coins > k1.coins && k10.crystalChance <= 0.6, `${json(k1)} ${json(k10)}`);
+    assert(k1.xpMult === 1 && k10.xpMult > k1.xpMult && k10.coins > k1.coins && k10.relicChance <= 0.2 && k1.relicChance > 0, `${json(k1)} ${json(k10)}`);
     for (const tier of [1, 2, 3] as const) {
       const rng = mulberry32(tier);
       const got = new Set<ItemId>();
       for (let i = 0; i < 200; i++) got.add(randomGear(tier, rng));
       assert(got.size === 4 && [...got].every((id) => ITEMS[id].gear?.tier === tier), `tier ${tier}: ${[...got].join(', ')}`);
     }
-    return `floor 10 ×${s10.hp} hp ×${s10.damage} dmg; boss 10: ${r10.coins} 🟡 ${r10.crystals} 🔷 ${r10.xp} XP`;
+    return `floor 10 ×${s10.hp} hp ×${s10.damage} dmg; boss 10: ${r10.coins} 🟡 ${r10.relics} 💎 ${r10.xp} XP`;
   });
 }
 
@@ -679,7 +679,6 @@ function testGame(seed: number): void {
           amount: MONSTERS.dungeon_lord.damage * boss.dmgMult * DUNGEON_BOSS_SLAM.mult,
           toughnessMult: C.p.eff.damageTakenMult,
           def: C.p.power.def,
-          envMult: 1,
           maxHp: C.p.eff.maxHp,
           boss: true,
         }),
@@ -791,7 +790,7 @@ function testGame(seed: number): void {
     }
   });
 
-  check(`${tag} boss reward: helpers ≥5% get coins, crystals, XP (and maybe a tier-1 gear piece); the stairs open for everyone on the floor`, () => {
+  check(`${tag} boss reward: helpers ≥5% get coins, relics, XP (and maybe a tier-1 gear piece); the stairs open for everyone on the floor`, () => {
     // B joins A on floor 1 (co-op): the default floor is the deepest reached.
     heal(B.p);
     const mb = enter(game, B, gateId);
@@ -801,22 +800,22 @@ function testGame(seed: number): void {
     const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(1, 3, gate.rank ?? 0).hp * DUNGEON_BOSS.hpMult);
     assert(boss.maxHp === want, `boss hp ${boss.maxHp}, want ${want}`);
     const reward = dungeonBossReward(1, gate.rank ?? 0);
-    const a0 = { coin: countItem(A.p.inv, 'coin'), crystal: countItem(A.p.inv, 'crystal'), xp: totalXp(A.p) };
-    const b0 = { coin: countItem(B.p.inv, 'coin'), crystal: countItem(B.p.inv, 'crystal') };
+    const a0 = { coin: countItem(A.p.inv, 'coin'), relic: countItem(A.p.inv, 'relic'), xp: totalXp(A.p) };
+    const b0 = { coin: countItem(B.p.inv, 'coin'), relic: countItem(B.p.inv, 'relic') };
     const ma = A.msgs.length;
     damageMonster(game, boss, boss.maxHp * 0.03, { player: B.p, session: B.s });
     damageMonster(game, boss, boss.maxHp, { player: A.p, session: A.s });
     assert(!f.monsters.has(boss.id) && f.cleared, 'boss alive / floor not cleared');
-    assert(countItem(A.p.inv, 'coin') - a0.coin === reward.coins && countItem(A.p.inv, 'crystal') - a0.crystal === reward.crystals, `A got ${countItem(A.p.inv, 'coin') - a0.coin} coins, ${countItem(A.p.inv, 'crystal') - a0.crystal} crystals`);
+    assert(countItem(A.p.inv, 'coin') - a0.coin === reward.coins && countItem(A.p.inv, 'relic') - a0.relic === reward.relics, `A got ${countItem(A.p.inv, 'coin') - a0.coin} coins, ${countItem(A.p.inv, 'relic') - a0.relic} relics`);
     assert(totalXp(A.p) - a0.xp === reward.xp, `A xp +${totalXp(A.p) - a0.xp}, want +${reward.xp}`);
-    assert(countItem(B.p.inv, 'coin') === b0.coin && countItem(B.p.inv, 'crystal') === b0.crystal, 'B (3%) got a reward');
+    assert(countItem(B.p.inv, 'coin') === b0.coin && countItem(B.p.inv, 'relic') === b0.relic, 'B (3%) got a reward');
     for (const c of [A, B]) {
       assert(banners(c, c === A ? ma : mb).includes('⬇ Cầu thang đã mở'), `${c.p.name}: no stairs banner`);
       const v = lastView(c, c === A ? ma : mb);
       assert(v && v.cleared && v.stairs, `${c.p.name}: view ${json(v)}`);
     }
     assert(toasts(A, ma).some((t) => t.startsWith('Phần thưởng Chúa hầm ngục tầng 1')), 'no reward toast');
-    return `+${reward.coins} 🟡 +${reward.crystals} 🔷 +${reward.xp} XP${toasts(A, ma).some((t) => t.startsWith('🎁')) ? ' + gear' : ''}`;
+    return `+${reward.coins} 🟡 +${reward.relics} 💎 +${reward.xp} XP${toasts(A, ma).some((t) => t.startsWith('🎁')) ? ' + gear' : ''}`;
   });
 
   check(`${tag} stairs: refused far away; next to them → floor 2 welcome; newcomers start at the deepest floor or any floor above it`, () => {
@@ -915,7 +914,7 @@ function testGame(seed: number): void {
     const gear = A.p.inv.filter((s) => s && ITEMS[s.item].gear);
     assert(gear.length === 1 && ITEMS[gear[0]!.item].gear!.tier === 3, `gear ${json(gear)}`);
     assert(toasts(A, ma).some((t) => t.startsWith('🎁 Rơi trang bị')), 'no gear toast');
-    assert(countItem(A.p.inv, 'ancient_shard') === 2, `shards ${countItem(A.p.inv, 'ancient_shard')}`);
+    assert(countItem(A.p.inv, 'relic') === dungeonBossReward(DUNGEON_FLOORS, gate.rank ?? 0).relics, `relics ${countItem(A.p.inv, 'relic')}`);
     for (const [c, m] of [[A, ma], [B, mb]] as const) assert(banners(c, m).includes('🏆 Chinh phục hầm ngục!'), `${c.p.name}: no victory banner`);
     assert(msgsOf(B, 'chat', mb).some((m) => m.text.includes('chinh phục')), 'no chat line');
     assert(lastView(A, ma)?.cleared, 'view not cleared');
@@ -990,7 +989,7 @@ function testGame(seed: number): void {
     return `T1 set atk ${10 + 4 + 5} def ${10 + 4 + 6 + 5}`;
   });
 
-  check(`${tag} gear: a worn piece is upgraded near a smith (tier ≥ 2 costs crystals too); saves keep it, bad saves are cleaned`, () => {
+  check(`${tag} gear: a worn piece is upgraded near a smith (tier ≥ 2 costs relics too); saves keep it, bad saves are cleaned`, () => {
     const p = A.p;
     // Upgrades need a workbench or a smith nearby (build mode): a smith stand-in.
     const gn = game as unknown as { npcs?: { nearSmith?: (p: Player) => boolean } };
@@ -1000,12 +999,12 @@ function testGame(seed: number): void {
     p.gear = gearStats(p.equip);
     p.inv = emptyInventory(INV_SIZE);
     const cost = itemUpgradeCost(1, 'crystal_armor');
-    assert(cost.crystal === 2, `cost ${json(cost)}`);
+    assert(cost.relic === 1, `cost ${json(cost)}`);
     for (const [id, q] of Object.entries(cost) as [ItemId, number][]) addItem(p.inv, id, q + 1);
     const mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'gearUpgrade', part: 'armor' as GearPart });
     assert(p.equip.armor?.lvl === 1, `lvl ${p.equip.armor?.lvl}: ${toasts(A, mark)}`);
-    assert(countItem(p.inv, 'crystal') === 1, `crystals left ${countItem(p.inv, 'crystal')}`);
+    assert(countItem(p.inv, 'relic') === 1, `relics left ${countItem(p.inv, 'relic')}`);
     assert(p.gear.def === Math.round(25 * 1.2), `def ${p.gear.def}`);
     const raw = JSON.parse(JSON.stringify(playerToSave(p)));
     const back = playerFromSave(p.key, raw, world);

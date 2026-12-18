@@ -19,6 +19,8 @@ export class Input {
   /** Touch joystick (game/touch.ts), screen directions in -1..1 (x right, y down); 0 when released. */
   stickX = 0;
   stickY = 0;
+  /** Touch 🏃 toggle (game/touch.ts): sprint like holding Shift (agent W 2026-12-18, shared/movement.ts). */
+  sprintToggle = false;
   /** Fingers on the canvas (pointerId → position), for tap-to-hit and two-finger zoom. */
   private readonly touches = new Map<number, { x: number; y: number }>();
   private pinch = 0;

@@ -10,7 +10,7 @@
  *   druid int / heal) but any affix can appear, so items stay useful for other builds.
  * - Upgrades (+1..+5, shop.ts) are unchanged: rarity does not raise the cap, so there is no unlimited inflation.
  * - A Đá rèn (reforge_stone, crafted from monster materials) re-rolls the affixes of one item, keeping item, rarity and
- *   upgrade level (C2S reforge, inside the own fence like upgrades).
+ *   upgrade level (C2S reforge, at a workbench like upgrades).
  * - Stacking: items with rarity or affixes have maxStack 1 anyway (weapons, gear). Market: only plain items (rar 0,
  *   no aff, lvl 0) can be listed, like upgraded items before; direct trade keeps everything.
  */

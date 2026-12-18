@@ -224,3 +224,38 @@
 .shop-price.discount {
   color: #8fe07a;
 }
+
+/* ------------------------------------------------------------ trader (economy round 2026-12-18) */
+
+.shop-trader {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.shop-trader-name {
+  font-weight: 800;
+  font-size: 16px;
+  color: #ffd27a;
+}
+
+.shop-trader-loc {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.shop-stock {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.shop-stock.low {
+  color: #e8a948;
+}
+
+.shop-price.pricey {
+  color: #ff9a7a;
+}

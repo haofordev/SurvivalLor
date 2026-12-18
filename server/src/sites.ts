@@ -165,7 +165,6 @@ export class SiteManager {
         removed.push(n.id);
       }
     }
-    world.regrow = world.regrow.filter((g) => tileDist(g.x, g.y, spot.x, spot.y) > HOME_CLAIM_RADIUS);
     log(`Dynamic home site at ${site.x},${site.y} (${biome}) for ${key}: ${removed.length} nodes removed`);
     return { x: site.x, y: site.y, biome, removedNodes: removed, addedNodes: [] };
   }

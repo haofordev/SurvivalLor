@@ -39,6 +39,7 @@ import {
   type Slot,
 } from '../../shared/index';
 import { noteRaidHit } from './alerts';
+import { onMonsterKilled, onPlayerDeath } from './lifecycle';
 import { removeBuilding } from './buildings';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -128,8 +129,7 @@ export interface PlayerHitOpts {
 /**
  * One hit of player `p` with the item it holds, through playerHitDamage: weapon base × rarity × upgrade, Strength
  * talent, class + attributes of the damage type (× warrior crowd bonus for melee), gear Attack, `skillMult`, statuses
- * (rage, mark), target armor − penetration, and a crit roll unless `forceCrit` decides it. No night fog any more
- * (build mode 2026-12-18): envMult is always 1.
+ * (rage, mark), target armor − penetration, and a crit roll unless `forceCrit` decides it.
  */
 export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: boolean, opts: PlayerHitOpts = {}): { amount: number; crit: boolean } {
   const now = game.world.simTime;
@@ -170,7 +170,6 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
     statusMult,
     armor: t && !opts.ignoreArmor ? monsterArmor(t) : 0,
     pen: p.power.pen,
-    envMult: 1,
     crit,
     critMult: p.power.critMult,
   });
@@ -180,7 +179,7 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
 
 /**
  * Damages a player. `fromMonster` = a monster or boss hit: monsterHitOnPlayer (toughness talent and class passive,
- * defense from power, statuses, per-hit cap (no night fog since build mode 2026-12-18); `boss` = the boss cap) and it cancels a treasure opening.
+ * defense from power, statuses, per-hit cap; `boss` = the boss cap) and it cancels a treasure opening.
  * Starvation, damage over time and the like do none of that. Returns the damage dealt.
  */
 export function damagePlayer(
@@ -198,7 +197,6 @@ export function damagePlayer(
         def: p.power.def,
         // Round B: night warden takes × nightTaken at night.
         statusMult: statusTakenMult(p.status, now) * (wardenNight(game, p) ? CLASS_PASSIVES.night_warden.nightTaken : 1),
-        envMult: 1,
         maxHp: p.eff.maxHp,
         boss: !!opts.boss,
       })
@@ -215,7 +213,8 @@ export function damagePlayer(
     p.hp = 0;
     p.dead = true;
     p.status = []; // every status ends with death (Battle Focus too; skill cooldowns keep running)
-    game.systemChat(`${p.display} đã gục ngã`);
+    // Permadeath (lifecycle.ts, agent T): the character ends here (its own chat line); otherwise the old line.
+    if (!onPlayerDeath(game, p, opts.by)) game.systemChat(`${p.display} đã gục ngã`);
     // `by` (the monster kind, or what else killed them) only goes to the server log.
     log(`${p.name} died${opts.by ? ` (${opts.by})` : ''}`);
   }
@@ -267,7 +266,7 @@ export { COMBAT };
 const DROP_WEAPONS: ItemId[] = ['spear', 'stone_sword', 'bow', 'wood_staff'];
 const DROP_GEAR_T1: ItemId[] = ['hunter_knife', 'hunter_vest', 'hunter_gloves', 'hunter_boots'];
 const DROP_GEAR_T2: ItemId[] = ['crystal_hammer', 'crystal_armor', 'crystal_gloves', 'crystal_boots'];
-/** From this day elite / champion gear drops are crystal pieces instead of hunter pieces. */
+/** From this day elite / champion gear drops are tier-2 (Tinh thạch set) pieces instead of hunter pieces. */
 export const CRYSTAL_DROP_DAY = 6;
 
 /**
@@ -327,6 +326,7 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   if (def.boss && attacker && 'player' in attacker) game.boss.recordDamage(attacker.player.key, dealt);
   if (m.zone && attacker && 'player' in attacker) game.lairs.recordDamage(m, attacker.player.key, dealt); // lair eligibility (lairs.ts)
   if (def.dungeonBoss && attacker && 'player' in attacker) game.dungeons.recordDamage(m, attacker.player.key, dealt);
+  if (!m.zone && attacker && 'player' in attacker) game.events?.recordDamage(m, attacker.player.key, dealt); // world events (agent W)
   // Tiny hits (passive damage): show one decimal instead of a rounded 0.
   if (showFx) {
     const shown = amount < 1 ? Math.round(amount * 10) / 10 : Math.round(amount);
@@ -334,6 +334,7 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   }
   if (m.hp > 0) return;
   map.delete(m.id);
+  onMonsterKilled(game, m, attacker); // lifecycle.ts (agent T): raid log, kills of this life
   if (attacker && 'player' in attacker) onTalentKill(game, attacker.player); // bloodlust talent
   // Skill scrolls / fragments (scrollDrops.ts): the killer of a normal / elite / champion monster (not minions, not bosses).
   if (attacker && 'player' in attacker && !m.minionOf && !def.boss && !def.nestBoss && !def.dungeonBoss) {

@@ -100,7 +100,7 @@ export function blueprintSources(id: BlueprintId): string[] {
   if ([1, 2, 3, 4, 5].some((d) => lairReward(d).blueprintTiers.includes(tier))) out.push('Phần thưởng ổ quái');
   if (BLUEPRINT_DROP.dungeon.tiers.includes(tier)) out.push('Chúa hầm ngục');
   const price = BLUEPRINTS[id].price;
-  if (price) out.push(`Cửa hàng (B): ${price} xu`);
+  if (price) out.push(`💰 Thương nhân ở thị trấn: từ ${price} xu`);
   return out;
 }
 
@@ -229,7 +229,7 @@ export class CraftPanel extends Panel {
       el('div', { class: 'hint', text: 'Công cụ, vũ khí và trang bị: mỗi loại chỉ chế tạo được khi chưa có (kể cả món đang mặc); có rồi thì nâng cấp ở thẻ ⚒ Nâng cấp.' }),
       el('div', {
         class: 'hint',
-        text: `🛡️ Trang bị mặc ở Túi đồ (I). ${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} cần ${ITEMS.crystal.icon} ${ITEMS.crystal.name.toLowerCase()} (rơi trong hầm ngục) và bàn chế tạo.`,
+        text: `🛡️ Trang bị mặc ở Túi đồ (I). ${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} cần ${ITEMS.relic.icon} ${ITEMS.relic.name.toLowerCase()} (từ boss, ổ quái, hầm ngục) và bàn chế tạo.`,
       }),
       el('div', { class: 'hint', text: `🛠️ Món cần trạm: đứng trong ${STATION_RANGE} ô quanh trạm thật (bàn chế tạo, lửa trại, trạm y tế). Xây trạm ở thẻ 🏗 Xây dựng.` }),
     ]);
@@ -240,8 +240,8 @@ export class CraftPanel extends Panel {
         class: 'hint',
         text:
           `Mỗi cấp: +${Math.round(ITEM_LEVEL_DAMAGE * 100)}% sát thương gốc; rìu, cuốc thêm +${ITEM_LEVEL_GATHER} sức chặt cây / đập đá; ` +
-          `trang bị +${Math.round(GEAR_LEVEL_BONUS * 100)}% công / thủ gốc (${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} cần thêm ${ITEMS.crystal.icon}). ` +
-          `Tối đa +${ITEM_MAX_LEVEL}, từ +4 cần thêm mảnh cổ vật ${ITEMS.ancient_shard.icon}. Cấp nâng cấp đi theo món đồ (đổi ô, cất kho, mặc vào vẫn giữ); Chợ không nhận đồ đã nâng cấp.`,
+          `trang bị +${Math.round(GEAR_LEVEL_BONUS * 100)}% công / thủ gốc (${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} cần thêm ${ITEMS.relic.icon}). ` +
+          `Tối đa +${ITEM_MAX_LEVEL}, từ +4 cần thêm ${ITEMS.relic.icon} ${ITEMS.relic.name.toLowerCase()}. Cấp nâng cấp đi theo món đồ (đổi ô, cất kho, mặc vào vẫn giữ); Chợ không nhận đồ đã nâng cấp.`,
       }),
     ]);
     const buildView = el('div', { class: 'craft-view' }, [

@@ -1,4 +1,5 @@
 /** Player state, vitals, and handlers for basic player gameplay messages. */
+import { sprintCapMult, sprintDrain } from './sprint'; // agent W (2026-12-18)
 import {
   CHAT_MAX_LEN,
   HIT_RANGE,
@@ -8,7 +9,6 @@ import {
   ITEMS,
   MAX_LEVEL,
   NODES,
-  NODES_REGROW,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   RECIPES,
@@ -23,7 +23,8 @@ import {
   SICK_DRAIN,
   BLUEPRINTS,
   hasStatus,
-  vitalMax,
+  SURVIVAL_MAX,
+  mergeFresh,
   type StatusId,
   DRINK_RANGE,
   BUILDINGS,
@@ -39,7 +40,6 @@ import {
   emptyInventory,
   gatherPowerWith,
   gearStats,
-  nearWater,
   ownsItem,
   removeCost,
   removeItem,
@@ -139,11 +139,12 @@ import { craftIsFree, gatherYieldMult } from './talentHooks';
 import { classGatherPower, classGatherXp, classItemHeal, useClassScroll } from './classes';
 import { featAdd, sanitizeBiomeMask, sanitizeFeats, tickFeats } from './feats';
 import { atlasFromSave, atlasToSave, newAtlasFields } from './explore';
+import { lifeFromSave, lifeToSave, permadeathRestart, type LifeSave } from './lifecycle';
 import { useSkillScroll } from './skills';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
 
-// Vitals are fractions of the level-based maxima (vitalMax), so they take the same time at every level.
+// Vitals are fractions of the maxima (hunger / thirst fixed SURVIVAL_MAX, hp / stamina by level), so they take the same time at every level.
 /** Hunger goes from full to empty in this many seconds (iron_stomach slows it). */
 const HUNGER_EMPTY_SEC = 12 * 60;
 /** At 0 hunger: this fraction of max hp lost per second (full to dead in 100 s). */
@@ -158,7 +159,6 @@ const HIT_TOLERANCE_MS = 50;
 const CHAT_INTERVAL_MS = 500;
 const NICK_INTERVAL_MS = 5000;
 const lastNickAt = new WeakMap<Session, number>();
-const REGROW_RETRY_SEC = 30;
 
 export interface Player {
   readonly id: string;
@@ -387,6 +387,8 @@ export interface PlayerSave {
   lore?: string[];
   quests?: Record<string, number>;
   questsDone?: string[];
+  /** Lifecycle (agent T, lifecycle.ts): birth day, kills of this life, unread raid reports, the death screen. */
+  life?: LifeSave;
 }
 
 /** Index of the story goal "Chọn con đường" (class scroll). */
@@ -662,6 +664,7 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.feats = sanitizeFeats(raw.feats);
   p.featBiomes = sanitizeBiomeMask(raw.featBiomes);
   atlasFromSave(p, raw); // atlas (agent N)
+  lifeFromSave(p, raw.life); // lifecycle (agent T)
   return p;
 }
 
@@ -707,6 +710,7 @@ export function playerToSave(p: Player): PlayerSave {
     feats: p.feats,
     featBiomes: p.featBiomes,
     ...atlasToSave(p), // atlas (agent N)
+    life: lifeToSave(p), // lifecycle (agent T)
   };
 }
 
@@ -896,28 +900,6 @@ export function updateVitals(game: Game, dt: number): void {
   updateSpoilage(game, dt);
 }
 
-/** Brings back depleted nodes whose timer ran out (retrying later if the tile is occupied). No-op unless NODES_REGROW. */
-export function processRegrowth(game: Game): void {
-  const world = game.world;
-  if (!NODES_REGROW || !world.regrow.length) return;
-  const now = world.simTime;
-  const keep = [];
-  for (const r of world.regrow) {
-    if (r.at > now) {
-      keep.push(r);
-      continue;
-    }
-    if (world.nodeObjAt(r.x, r.y) || world.buildingObjAt(r.x, r.y) || game.treasures.occupies(r.x, r.y) || tileHasEntity(game, r.x, r.y, true, true)) {
-      r.at = now + REGROW_RETRY_SEC;
-      keep.push(r);
-      continue;
-    }
-    const node = world.addNode(r.kind, r.x, r.y, undefined, r.id);
-    game.broadcastWorld({ t: 'node', node: nodeState(node) });
-  }
-  world.regrow = keep;
-}
-
 // ---------------------------------------------------------------- Message handlers
 
 type Msg = Record<string, unknown>;
@@ -950,7 +932,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
     y > 0 &&
     x < world.w &&
     y < world.h &&
-    moved <= PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * elapsed * 1.25 + 0.25 &&
+    moved <= PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * sprintCapMult(game, p, m) * elapsed * 1.25 + 0.25 &&
     !circleBlocked(world, x, y, PLAYER_RADIUS, false) &&
     !pathCrossesSolid(world, p.x, p.y, x, y);
   if (!ok) {
@@ -965,6 +947,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   p.x = x;
   p.y = y;
   p.lastPosAt = now;
+  sprintDrain(game, p, m, elapsed, moved); // agent W: sprint stamina
 }
 
 function spendStamina(game: Game, s: Session, p: Player, now: number, cost = HIT_STAMINA_COST): boolean {
@@ -1065,8 +1048,6 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     if (node.hp <= 0) {
       world.removeNode(node);
       if (node.kind === 'tree') featAdd(p, 'trees', 1); // round B: hidden class feat (feats.ts)
-      // Gone for good unless regrowth is turned on (NODES_REGROW).
-      if (NODES_REGROW) world.regrow.push({ id: node.id, kind: node.kind, x: node.x, y: node.y, at: world.simTime + def.respawnSec });
       game.broadcastWorld({ t: 'nodeGone', id: node.id });
     } else {
       game.broadcastWorld({ t: 'node', node: nodeState(node) });
@@ -1238,12 +1219,14 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   }
   const now = game.world.simTime;
   const sv = p.surv;
-  const maxThirst = vitalMax(p.level);
-  const hunger = def.food ? Math.min(def.food, p.eff.maxHunger - p.hunger) : 0;
-  const heal = def.heal ? Math.min(classItemHeal(p, def.heal), p.eff.maxHp - p.hp) : 0;
-  const stamina = def.stamina ? Math.min(def.stamina, p.eff.maxStamina - p.stamina) : 0;
+  // Fix round 2026-12-18 (agent S): food, heal, stamina and thirst are PERCENTAGES of the max.
+  const maxThirst = SURVIVAL_MAX;
+  const hunger = def.food ? Math.min((def.food / 100) * p.eff.maxHunger, p.eff.maxHunger - p.hunger) : 0;
+  const heal = def.heal ? Math.min(classItemHeal(p, (def.heal / 100) * p.eff.maxHp), p.eff.maxHp - p.hp) : 0;
+  const stamina = def.stamina ? Math.min((def.stamina / 100) * p.eff.maxStamina, p.eff.maxStamina - p.stamina) : 0;
   // Thirst is a fraction of the max; negative (dried meat) makes thirstier and never counts as a reason to use.
-  const thirst = def.thirst ? (def.thirst > 0 ? Math.min(def.thirst * maxThirst, maxThirst - sv.thirst) : Math.max(def.thirst * maxThirst, -sv.thirst)) : 0;
+  const thirstAmt = ((def.thirst ?? 0) / 100) * maxThirst;
+  const thirst = def.thirst ? (def.thirst > 0 ? Math.min(thirstAmt, maxThirst - sv.thirst) : Math.max(thirstAmt, -sv.thirst)) : 0;
   // Antidote (cleanse) and medicine (cures) remove statuses: usable at full hp while one of them is on.
   const cureIds: StatusId[] = [...(def.cleanse ? (['poison', 'bleed', 'burn'] as StatusId[]) : []), ...(def.cures ?? [])];
   const curable = cureIds.some((id) => hasStatus(p.status, id, now));
@@ -1299,7 +1282,7 @@ export function handleDrink(game: Game, s: Session, p: Player): void {
     return;
   }
   const gain = Math.max(0, p.eff.maxStamina - p.stamina);
-  const maxThirst = vitalMax(p.level);
+  const maxThirst = SURVIVAL_MAX;
   const thirstGain = Math.max(0, maxThirst - p.surv.thirst);
   p.stamina = p.eff.maxStamina;
   p.surv.thirst = maxThirst;
@@ -1323,6 +1306,9 @@ export function handleSwap(p: Player, m: Msg): void {
     if (move > 0) {
       b.qty += move;
       a.qty -= move;
+      // Freshness (agent S): the merged stack keeps the lower freshness (older wins).
+      const f = mergeFresh(b.item, a.fresh, b.fresh);
+      if (f !== undefined) b.fresh = f;
       if (a.qty <= 0) p.inv[from] = null;
       return;
     }
@@ -1391,6 +1377,7 @@ export function handleChat(game: Game, s: Session, m: Msg): void {
  */
 export function handleRespawn(game: Game, s: Session, p: Player): void {
   if (!p.dead) return;
+  if (permadeathRestart(game, s, p)) return; // permadeath (lifecycle.ts, agent T): a brand-new character instead
   const world = game.world;
   const fromDungeon = game.dungeons.exitForRespawn(s, p);
   const spot = game.houses.respawnSpot(p);
@@ -1402,7 +1389,7 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   p.stamina = p.eff.maxStamina;
   // Survival: like hunger, thirst comes back to at least half; dry and warm again at home.
   clearActivity(p);
-  p.surv.thirst = Math.max(p.surv.thirst, vitalMax(p.level) * RESPAWN_MIN_HUNGER);
+  p.surv.thirst = Math.max(p.surv.thirst, SURVIVAL_MAX * RESPAWN_MIN_HUNGER);
   p.surv.wet = 0;
   p.surv.temp = BODY_NORMAL;
   p.lastDamageSim = world.simTime;

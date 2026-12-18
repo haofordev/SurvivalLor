@@ -1,8 +1,5 @@
 /** Towns: creation, invites, membership, town info broadcasts, persistence. */
-import { TOWN_MAX_MEMBERS, TOWN_NAME_RE, type S2C, type TownInfo } from '../../shared/index';
-
-/** Build mode 2026-12-18: founding a town needs this character level (was: a level 2 house). */
-export const TOWN_MIN_LEVEL = 3;
+import { TOWN_MAX_MEMBERS, TOWN_MIN_LEVEL, TOWN_NAME_RE, type S2C, type TownInfo } from '../../shared/index';
 import { checkChestViewers } from './chests';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -104,7 +101,6 @@ export class TownSystem {
       name: t.name,
       mayor: this.nameOf(t.mayorKey),
       members: t.members.map((k) => this.nameOf(k)),
-      hallLevel: this.game.world.coreOf(t.mayorKey) ? 1 : 0, // no house levels since build mode: 1 = the mayor has a core
     };
   }
 

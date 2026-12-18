@@ -7,7 +7,7 @@
  *   by the quest state), the NPC's quests for the player (quests.ts) and its services.
  * - Services: medic 'heal' (MEDIC_COST_PER_LEVEL × level coins: full hp, cures sick / infected / poison / bleed / burn),
  *   scout 'reveal' (SCOUT_REVEAL_COST coins: one undiscovered hidden location, preferring one with an active lair, then
- *   the nearest), trader 'shop' (the client opens the global shop), smith 'smith' (the client opens the upgrade tab;
+ *   the nearest), trader 'shop' (the client sends traderOpen: traders.ts), smith 'smith' (the client opens the upgrade tab;
  *   nearSmith(p) allows item / gear upgrades within SMITH_RANGE).
  * - S2C npcs is re-sent when a player's marks change (checked once a second).
  */
@@ -123,15 +123,20 @@ export class NpcSystem {
     return this.sites().find((n) => n.id === id);
   }
 
+  /** Hidden by a world event (events.ts: an infected settlement). */
+  hidden(n: NpcSite): boolean {
+    return !!this.game.events?.npcHidden(n.loc);
+  }
+
   /** Within SMITH_RANGE of a smith NPC in the open world: item / gear upgrades allowed. */
   nearSmith(p: Player): boolean {
     if (p.dungeon) return false;
-    return this.sites().some((n) => n.role === 'smith' && Math.hypot(p.x - n.x, p.y - n.y) <= SMITH_RANGE);
+    return this.sites().some((n) => n.role === 'smith' && !this.hidden(n) && Math.hypot(p.x - n.x, p.y - n.y) <= SMITH_RANGE);
   }
 
   /** In talking range of NPC `n` (open world). */
   inRange(p: Player, n: NpcSite): boolean {
-    return !p.dungeon && Math.hypot(p.x - n.x, p.y - n.y) <= NPC_TALK_RANGE + NPC_RANGE_SLACK;
+    return !p.dungeon && !this.hidden(n) && Math.hypot(p.x - n.x, p.y - n.y) <= NPC_TALK_RANGE + NPC_RANGE_SLACK;
   }
 
   state(n: NpcSite, p: Player): NpcState {
@@ -143,7 +148,7 @@ export class NpcSystem {
   views(p: Player): NpcState[] {
     return this.sites()
       .filter((n) => this.game.explore.knows(p, n.loc))
-      .map((n) => this.state(n, p));
+      .map((n) => (this.hidden(n) ? { ...this.state(n, p), gone: true as const } : this.state(n, p)));
   }
 
   services(n: NpcSite, p: Player): Service[] {
@@ -186,6 +191,10 @@ export class NpcSystem {
   handleTalk(s: Session, p: Player, m: Record<string, unknown>): void {
     const n = typeof m.id === 'string' ? this.site(m.id) : undefined;
     if (!n || p.dead) return;
+    if (this.hidden(n)) {
+      this.game.toast(s, 'Người dân đã trốn đi: dẹp quái ở đây trước', 'error');
+      return;
+    }
     if (!this.inRange(p, n)) {
       this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
       return;
@@ -198,6 +207,10 @@ export class NpcSystem {
   handleService(s: Session, p: Player, m: Record<string, unknown>): void {
     const n = typeof m.npc === 'string' ? this.site(m.npc) : undefined;
     if (!n || p.dead) return;
+    if (this.hidden(n)) {
+      this.game.toast(s, 'Người dân đã trốn đi: dẹp quái ở đây trước', 'error');
+      return;
+    }
     if (!this.inRange(p, n)) {
       this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
       return;
@@ -282,5 +295,5 @@ export class NpcSystem {
 }
 
 function markSig(list: NpcState[]): string {
-  return list.map((n) => `${n.id}${n.mark ?? ''}`).join(',');
+  return list.map((n) => `${n.id}${n.mark ?? ''}${n.gone ? '-' : ''}`).join(',');
 }

@@ -24,7 +24,7 @@
  * constants.ts: weak outside every fence at night), nests with a daily garrison and a boss (Landmark left /
  * total / lord / rank, monster kind nest_lord, destroyed nests have active false until the next dawn and come
  * back stronger), days 1–2 hunters limited per trip and the safe zone really safe, bow damage 5.
- * Also 2026-12-17 (shop.ts): NPC shop (shopBuy / shopSell, buys back at half price), tool / weapon upgrades
+ * Also 2026-12-17 (shop.ts): NPC shop (shopBuy / shopSell; at trader NPCs since 2026-12-18, traders.ts), tool / weapon upgrades
  * (itemUpgrade, Slot.lvl), stacks up to STACK_MAX = 9999. Stamina refills slowly (STAMINA_FULL_REGEN_SEC = 60):
  * eat (ItemDef.stamina), drink a water flask (item 'water', sold in the shop) or drink at water (C2S drink).
  * Also 2026-12-17: smaller fences (CORE_LEVELS claimRadius 3..8, was 4..14), MonsterState.raid (monsters attacking
@@ -81,8 +81,11 @@ import type {
 import type { SkillId, SkillRanks } from './skills';
 import type { Tier } from './tiers';
 import type { BlueprintId, ProcState, StructOp, SurvivalCond, WeatherKind } from './survival';
-import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView } from './atlas';
+import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView, RegionId } from './atlas';
+import type { TraderStockEntry } from './traders';
 import type { AlertId } from './build';
+import type { WorldEventKind } from './events';
+import type { DeathInfo, InviteView, PendingAccountView, RaidReport, RegistrationMode } from './lifecycle';
 
 /**
  * 4 (atlas, 2026-12-18; atlas.ts): 384 × 384 world with regions, real rivers, mountains, roads, bridges, a city, towns,
@@ -122,17 +125,12 @@ export interface BuildingState {
   type: BuildingType;
   x: number; // tile
   y: number; // tile
-  /** House (core): current armor (giáp). 0 = fence broken; the house itself is never destroyed. */
+  /** Current hp (a core always has 1 / 1: it is never damaged). */
   hp: number;
-  /** House (core): houseMaxArmor(level, reinforce). */
   maxHp: number;
   owner: string; // username
-  /** Core only: level 1..MAX_CORE_LEVEL. */
-  level?: number;
   /** Core only: owner's town id (null if none). The server re-sends the core when it changes. */
   town?: string | null;
-  /** Core only: reinforcements made so far (0..maxReinforce(level)). */
-  reinforce?: number;
   /** Core only: resource biome of the home site. */
   biome?: BiomeId;
   /** Survival structure state (survival.ts ProcState); re-sent when it changes (at most once a second per structure). */
@@ -219,11 +217,11 @@ export interface PlayerState {
 export interface SelfState {
   id: string;
   hp: number;
-  maxHp: number; // vitalMax(level) + talents
+  maxHp: number; // hpMax(level) + talents (fix round 2026-12-18: 40 + 10 × level)
   hunger: number;
-  maxHunger: number; // vitalMax(level)
+  maxHunger: number; // SURVIVAL_MAX (fixed 100 since the fix round 2026-12-18)
   stamina: number;
-  maxStamina: number; // vitalMax(level) + talents
+  maxStamina: number; // staminaMax(level) + talents (40 + 5 × level)
   inv: (Slot | null)[]; // length INV_SIZE; slots 0..HOTBAR_SIZE-1 are the hotbar
   sel: number; // selected hotbar slot
   dead: boolean;
@@ -338,7 +336,8 @@ export interface Landmark {
    * out, and killing the boss destroys the nest until the next dawn, when it comes back one tier stronger
    * (nestPower). The server re-sends the landmark whenever `active`, `left`, `total`, `lord` or `rank` changes.
    */
-  kind: 'boss_lair' | 'dungeon';
+  /** event (agent W 2026-12-18, events.ts): a world event (`ev`), `sec` left, `left` / `total` monsters. */
+  kind: 'boss_lair' | 'dungeon' | 'event';
   /**
    * Atlas 2026-12-18: nests are gone (lairs are LairState, S2C lair). Dungeon gate of a cleared lair: permanent
    * (never closes, no `sec`), id "dg_<lairId>", `lair` = that lair, rank = lairDungeonRank(danger). Only the admin's
@@ -369,6 +368,8 @@ export interface Landmark {
   reached?: number;
   /** Dungeon gate: players inside its dungeon right now (all floors). */
   inside?: number;
+  /** World event (kind 'event', agent W 2026-12-18): which one (shared/events.ts). */
+  ev?: WorldEventKind;
 }
 
 /**
@@ -431,8 +432,8 @@ export interface PlayerListEntry {
   online: boolean;
   /** Online: tiles from the requesting player, rounded (0 for yourself). Missing when offline. */
   dist?: number;
-  /** Own house level (0 = no house yet). */
-  houseLevel: number;
+  /** Has a home core (false right after a permadeath until the new core is placed). */
+  home: boolean;
   /** Resource biome of the player's home site: tells others what they have plenty of. */
   biome?: BiomeId;
   /** In a trade right now (cannot be invited until it ends). */
@@ -464,8 +465,6 @@ export interface TownInfo {
   name: string;
   mayor: string;
   members: string[]; // usernames, mayor included
-  /** The mayor's core level (0 if the mayor has no core). */
-  hallLevel: number;
 }
 
 /**
@@ -504,11 +503,14 @@ export interface RegisterRequest {
   password: string;
   /** Optional nickname shown over the character and in chat. */
   nick?: string;
+  /** Lifecycle (agent T): invite code, required when GET /api/registration says mode 'invite'. */
+  invite?: string;
 }
 
 export type AuthResponse =
   | { ok: true; token: string; username: string; isAdmin: boolean }
-  | { ok: false; error: string };
+  /** pending (agent T, registration 'approval'): the account was created and waits for the admin; not an error. */
+  | { ok: false; error: string; pending?: boolean };
 
 // ---------------------------------------------------------------- Client -> Server
 
@@ -560,12 +562,25 @@ export type AdminCommand =
   | { cmd: 'revealMap' }
   /** Clear a lair at once (as if its objective and boss died), the admin eligible for its reward. */
   | { cmd: 'clearLair'; id: string }
-  /** Teleport the admin to a tile of the open world (nearest walkable). */
-  | { cmd: 'teleport'; x: number; y: number };
+  /** Teleport the admin (or online player `name`, economy round: smoke tests) to a tile of the open world (nearest walkable). */
+  | { cmd: 'teleport'; x: number; y: number; name?: string }
+  // Lifecycle (agent T, 2026-12-18): registration controls. Each answers with S2C adminAccounts (to every admin).
+  /** Ask for the registration mode, invite codes and accounts waiting for approval. */
+  | { cmd: 'accounts' }
+  /** Switch the registration mode (saved to config.json). */
+  | { cmd: 'registrationMode'; mode: RegistrationMode }
+  /** New invite code: 1..INVITE_MAX_USES uses, expires after `days` (1..INVITE_MAX_DAYS; 0 / missing = never). */
+  | { cmd: 'inviteCreate'; maxUses: number; days?: number }
+  | { cmd: 'inviteRevoke'; code: string }
+  /** Approve / reject (delete) an account waiting for approval. */
+  | { cmd: 'accountApprove'; username: string }
+  | { cmd: 'accountReject'; username: string }
+  /** Testing aid (agent T, smoke): kill an online player at once, as if a monster did (permadeath applies). */
+  | { cmd: 'kill'; name: string };
 
 export type C2S =
   /** Own position, sent ~POS_SEND_HZ while moving. Server validates speed + collision, replies `correct` if rejected. */
-  | { t: 'pos'; x: number; y: number; a: number }
+  | { t: 'pos'; x: number; y: number; a: number; /** Sprint held (movement.ts, agent W 2026-12-18). */ sp?: 1 }
   /**
    * Hit a node or monster by id with the held item. Server checks range, cooldown, stamina.
    * Melee (held item without `ranged`, or bare hands): within HIT_RANGE, and never across an intact fence
@@ -713,13 +728,14 @@ export type C2S =
   | { t: 'marketCancel'; id: string }
   /** Seller collects `want` from a sold listing, which is then removed. */
   | { t: 'marketClaim'; id: string }
-  // --- shop (NPC, usable anywhere; shop.ts). qty 1..SHOP_MAX_QTY, item must be in SHOP_ITEMS. Success / error toasts.
-  /** Buy qty units for shopBuyPrice × qty coins. Refused without the coins or when it does not fit in the inventory. */
-  | { t: 'shopBuy'; item: ItemId; qty: number }
-  /** Sell qty units for shopSellPrice × qty coins (half price). Refused when not held or the coins do not fit. */
-  | { t: 'shopSell'; item: ItemId; qty: number }
+  // --- shop at a trader NPC (economy round 2026-12-18, traders.ts): within NPC_TALK_RANGE of trader `npc`, item in
+  // its goods. qty 1..SHOP_MAX_QTY. Success / error toasts; the trader's S2C `trader` is re-sent after a trade.
+  /** Buy qty units (≤ its stock) for traderBuyTotal coins. Refused without the coins or when it does not fit in the inventory. */
+  | { t: 'shopBuy'; item: ItemId; qty: number; npc: string }
+  /** Sell qty units for traderSellTotal coins. Refused when not held, the trader is overstocked, or the coins do not fit. */
+  | { t: 'shopSell'; item: ItemId; qty: number; npc: string }
   // --- towns
-  /** Create a town; own core must be ≥ TOWN_MIN_CORE_LEVEL; it becomes the town hall. */
+  /** Create a town; needs character level ≥ TOWN_MIN_LEVEL. */
   | { t: 'townCreate'; name: string }
   /** Mayor only; the player must be online and not in a town. */
   | { t: 'townInvite'; name: string }
@@ -784,7 +800,9 @@ export type C2S =
   /** Read a lore note (INTERACT_RANGE): S2C lore. */
   | { t: 'noteRead'; id: string }
   | ({ t: 'admin' } & AdminCommand)
-  | { t: 'ping'; n: number };
+  | { t: 'ping'; n: number }
+  // Economy round 2026-12-18 (agent E, traders.ts): open the shop of trader NPC `npc` (in talk range): S2C trader.
+  | { t: 'traderOpen'; npc: string };
 
 // ---------------------------------------------------------------- Server -> Client
 
@@ -941,4 +959,14 @@ export type S2C =
   /** A lore note's text (reply to noteRead). */
   | { t: 'lore'; id: string; title: string; text: string }
   /** NPC changes (facing, quest marks for the receiver). */
-  | { t: 'npcs'; list: NpcState[] };
+  | { t: 'npcs'; list: NpcState[] }
+  // Lifecycle (agent T, 2026-12-18; shared/lifecycle.ts)
+  /** Permadeath: this character is dead for good; the death screen (C2S respawn = start over as a new character). */
+  | { t: 'death'; info: DeathInfo }
+  /** Night raid reports of the own home (at dawn when online, else on the next login), oldest first. */
+  | { t: 'raidReport'; reports: RaidReport[] }
+  /** Admin: registration mode, invite codes, accounts waiting for approval. */
+  | { t: 'adminAccounts'; mode: RegistrationMode; invites: InviteView[]; pending: PendingAccountView[] }
+  // Economy round 2026-12-18 (agent E, traders.ts): a trader's shop (reply to traderOpen, re-sent after trades and
+  // restocks while open). region = region of its settlement; locName = settlement name.
+  | { t: 'trader'; npc: string; name: string; region: RegionId; locName: string; stock: TraderStockEntry[] };

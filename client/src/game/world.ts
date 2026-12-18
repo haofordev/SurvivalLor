@@ -140,7 +140,7 @@ export class ClientWorld implements CollisionWorld {
   /** Cores in the shape the shared claim helpers expect (cached until a core changes). */
   claimCores(): ClaimCore[] {
     if (!this.claimCache) {
-      this.claimCache = [...this.cores.values()].map((b) => ({ x: b.x, y: b.y, owner: b.owner, level: 1, town: b.town ?? null }));
+      this.claimCache = [...this.cores.values()].map((b) => ({ x: b.x, y: b.y, owner: b.owner, town: b.town ?? null }));
     }
     return this.claimCache;
   }

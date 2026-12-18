@@ -7,7 +7,8 @@
  * - C2S struct: put / take / plant / water / fertilize / harvest / pickup / sleep on one structure (owner or a town
  *   member of the owner; pickup only the owner), within INTERACT_RANGE + 0.5.
  * - updateStructures: once a second while the world is open (whether the owner is online or not): processing with
- *   fuel, rain collectors, wells, farm growth, spoilage of the contents. Changed states go out as `building`.
+ *   fuel, rain collectors, wells, farm growth, electricity (electric.ts), freshness of the contents (freshness.ts:
+ *   containers × their spoil multiplier, inputs / outputs ×1). Changed states go out as `building`.
  * - Blueprint drops (treasure chests, nest and dungeon bosses): rollBlueprintDrop / giveBlueprintDrop.
  */
 import {
@@ -19,9 +20,14 @@ import {
   INV_SIZE,
   ITEMS,
   PLOT_WATER_SEC,
-  SPOIL_CHECK_SEC,
   STRUCTURE_TYPES,
   addItem,
+  ageStack,
+  ageStacks,
+  containerSpoilMult,
+  freshOf,
+  mergeFresh,
+  perishable,
   adjustedBuildCost,
   blueprintItem,
   blueprintsOfTiers,
@@ -42,7 +48,8 @@ import { randomRound, talentRandom } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
 import type { Player } from './players';
-import { knowsBlueprint, spoilStacks, startSleep } from './survival';
+import { isPowered, putPowerFuel, stepPower } from './electric';
+import { knowsBlueprint, startSleep } from './survival';
 import { addSlot, hasKey, isInt } from './util';
 import { procWire, type Building } from './world';
 
@@ -195,6 +202,7 @@ function put(game: Game, s: Session, p: Player, b: Building, def: BuildingDef, s
     pushContainer(game, b);
     return;
   }
+  if (def.power?.fuel && putPowerFuel(game, s, p, b, idx, want)) return pushStructure(game, b); // generator fuel (agent S)
   const proc = def.process;
   if (!proc || !b.proc) return err(`Không cho đồ vào ${def.name} được`);
   const recipe = proc.recipes.find((r) => r.in === item);
@@ -218,7 +226,10 @@ function put(game: Game, s: Session, p: Player, b: Building, def: BuildingDef, s
   if (n <= 0) return err(`${def.name} đã đầy`);
   st.qty -= n;
   if (st.qty <= 0) p.inv[idx] = null;
-  pr.in = { item, qty: (pr.in?.qty ?? 0) + n };
+  // Freshness (agent S): the waiting input keeps the lower freshness.
+  const prev = pr.in;
+  pr.in = { item, qty: (prev?.qty ?? 0) + n };
+  if (perishable(item)) pr.in.fresh = prev && prev.qty > 0 ? mergeFresh(item, prev.fresh, st.fresh) : freshOf(st);
   const needFuel = proc.fuel && !(pr.fuel ?? 0) && !proc.fuel.some((f) => f.item === item);
   game.toast(s, `Cho ${n} ${ITEMS[item].icon} ${ITEMS[item].name} vào ${def.name}${needFuel ? ' (cần thêm chất đốt)' : ''}`);
   pushStructure(game, b);
@@ -242,7 +253,7 @@ function take(game: Game, s: Session, p: Player, b: Building, def: BuildingDef, 
   const which: 'out' | 'in' | null = pr.out && pr.out.qty > 0 ? 'out' : pr.in && pr.in.qty > 0 ? 'in' : null;
   if (!which) return err(`${def.name} đang trống`);
   const st = pr[which]!;
-  const left = addItem(p.inv, st.item, st.qty);
+  const left = addItem(p.inv, st.item, st.qty, st.fresh);
   if (left === st.qty) return err('Túi đồ đã đầy');
   const got = st.qty - left;
   if (left > 0) st.qty = left;
@@ -327,7 +338,7 @@ function pickupItems(b: Building): Slot[] {
   const out: Slot[] = [];
   for (const [item, qty] of Object.entries(b.paid) as [ItemId, number][]) if (qty > 0) out.push({ item, qty });
   const pr = b.proc;
-  if (pr?.in) out.push({ ...pr.in });
+  if (pr?.in) out.push({ ...pr.in }); // keeps `fresh`
   if (pr?.out) out.push({ ...pr.out });
   if (pr?.crop && (pr.grow ?? 0) < 1) out.push({ item: pr.crop, qty: 1 });
   if (pr?.crop && (pr.grow ?? 0) >= 1) {
@@ -355,7 +366,6 @@ function pickup(game: Game, s: Session, p: Player, b: Building, def: BuildingDef
 
 interface TickState {
   acc: number;
-  spoilAcc: number;
   /** Last proc JSON sent per structure. */
   sent: Map<string, string>;
 }
@@ -364,7 +374,7 @@ const states = new WeakMap<Game, TickState>();
 function stateOf(game: Game): TickState {
   let st = states.get(game);
   if (!st) {
-    st = { acc: 0, spoilAcc: 0, sent: new Map() };
+    st = { acc: 0, sent: new Map() };
     states.set(game, st);
   }
   return st;
@@ -377,16 +387,14 @@ export function updateStructures(game: Game, dt: number): void {
   if (st.acc < TICK_SEC) return;
   const step = st.acc;
   st.acc = 0;
-  st.spoilAcc += step;
-  const spoil = st.spoilAcc >= SPOIL_CHECK_SEC;
-  if (spoil) st.spoilAcc = 0;
-  stepStructures(game, step, spoil);
+  stepStructures(game, step);
 }
 
-/** One structure step of `sec` seconds (tests call it directly). `spoil`: run a spoilage check too. */
-export function stepStructures(game: Game, sec: number, spoil = false): void {
+/** One structure step of `sec` seconds (tests call it directly): power first, then processing and freshness. */
+export function stepStructures(game: Game, sec: number): void {
   const st = stateOf(game);
   const weather = rainNow(game);
+  stepPower(game, sec); // electricity (agent S, electric.ts)
   for (const type of STRUCTURE_TYPES) {
     for (const b of game.world.byType(type)) {
       const def = BUILDINGS[b.type];
@@ -398,23 +406,20 @@ export function stepStructures(game: Game, sec: number, spoil = false): void {
         if (def.rain) stepCollector(pr, def.rain, weather.rain ? sec * (weather.heavy ? 2 : 1) : 0);
         if (def.produce) stepCollector(pr, def.produce, sec);
         if (def.farm) stepFarm(pr, sec, weather.rain, eff?.cropGrowMult ?? 1, eff?.waterDurMult ?? 1);
-        if (spoil) {
-          const arr: (Slot | null)[] = [pr.in ?? null, pr.out ?? null];
-          if (spoilStacks(arr, Math.random) > 0) {
-            if (arr[0]) pr.in = arr[0] as { item: ItemId; qty: number };
-            else delete pr.in;
-            if (arr[1]) pr.out = arr[1] as { item: ItemId; qty: number };
-            else delete pr.out;
-          }
-        }
+        // Freshness of the waiting input and the output (×1); a spoiled stack stays as spoiled food.
+        if (pr.in) ageStack(pr.in, sec);
+        if (pr.out) ageStack(pr.out, sec);
         const wire = JSON.stringify(procWire(pr));
         if (st.sent.get(b.id) !== wire) {
           st.sent.set(b.id, wire);
           game.broadcastBuilding(b);
         }
       }
-      // A fridge (keepsFresh) keeps its food fresh; other containers spoil like the bag.
-      if (spoil && b.slots && !def.keepsFresh && spoilStacks(b.slots, Math.random) > 0) pushContainer(game, b);
+      // Containers age × their spoil multiplier (clay jar, insulated box, fridge with / without power; freshness.ts).
+      if (b.slots && b.slots.some((x) => x && perishable(x.item))) {
+        ageStacks(b.slots, sec, containerSpoilMult(b.type, isPowered(b)));
+        pushContainer(game, b);
+      }
     }
   }
 }
@@ -456,7 +461,9 @@ function stepProcess(def: BuildingDef, pr: ProcState, sec: number): void {
     left -= need;
     input.qty -= 1;
     if (input.qty <= 0) delete pr.in;
+    const oldFresh = pr.out?.fresh; // a new unit joins the older output: the lower freshness stays (agent S)
     pr.out = { item: recipe.out, qty: (pr.out?.qty ?? 0) + 1 };
+    if (oldFresh !== undefined) pr.out.fresh = oldFresh;
     delete pr.prog;
   }
 }

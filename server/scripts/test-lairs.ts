@@ -615,7 +615,7 @@ async function testGame(seed: number): Promise<void> {
     assert(!dg(B.p), 'B still inside');
   });
 
-  check(`${tag} rollLairClaim: story lair keycard only without one; loot by danger (gear tier, crystals / shards from danger 3)`, () => {
+  check(`${tag} rollLairClaim: story lair keycard only without one; loot by danger (gear tier, relics)`, () => {
     const story = site('lr4');
     let withKey = 0;
     let noKey = 0;
@@ -656,7 +656,8 @@ async function testGame(seed: number): Promise<void> {
           const bp = blueprintOfItem(s.item);
           if (bp) {
             bps++;
-            assert(BLUEPRINTS[bp].tier === 1, `${t}: blueprint ${bp} tier ${BLUEPRINTS[bp].tier}`);
+            // Random blueprint rolls are tier 1; a blueprint listed in the chest's own loot (agent S: power / fridge by purpose) may be higher.
+            assert(BLUEPRINTS[bp].tier === 1 || TREASURES[t].loot.some((e) => e.item === s.item), `${t}: blueprint ${bp} tier ${BLUEPRINTS[bp].tier}`);
           }
           if (s.rar !== undefined || slotRarity(s)) {
             gear++;

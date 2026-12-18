@@ -21,7 +21,8 @@ import {
   talentRank,
   talentRefund,
   tierStep,
-  vitalMax,
+  hpMax,
+  staminaMax,
 } from '../../../shared/index';
 import type { SelfState, TalentBranch, TalentId } from '../../../shared/index';
 import { el } from '../util/dom';
@@ -203,13 +204,12 @@ export class TalentPanel extends Panel {
     }
 
     const e = talentEffects(talents, me.level);
-    const base = vitalMax(me.level);
     const rows: [string, string, boolean][] = [
       ['⚔ Sát thương', pct(e.damageMult - 1), e.damageMult !== 1],
       ['💨 Thời gian hồi đòn', pct(e.cooldownMult - 1), e.cooldownMult !== 1],
       ['🛡️ Sát thương nhận', pct(e.damageTakenMult - 1), e.damageTakenMult !== 1],
-      ['❤ Máu tối đa', String(e.maxHp), e.maxHp !== base],
-      ['⚡ Thể lực tối đa', String(e.maxStamina), e.maxStamina !== base],
+      ['❤ Máu tối đa', String(e.maxHp), e.maxHp !== hpMax(me.level)],
+      ['⚡ Thể lực tối đa', String(e.maxStamina), e.maxStamina !== staminaMax(me.level)],
       ['⚡ Hồi thể lực', pct(e.staminaRegenMult - 1), e.staminaRegenMult !== 1],
       ['🍗 Tốc độ đói', pct(e.hungerMult - 1), e.hungerMult !== 1],
       ['✨ Hồi máu', pct(e.regenMult - 1), e.regenMult !== 1],
@@ -248,8 +248,8 @@ export class TalentPanel extends Panel {
       ['🧺 Sản lượng thu hoạch', pct(e.harvestMult - 1), e.harvestMult !== 1],
       ['🌰 Cơ hội trả lại hạt', `+${Math.round(e.seedReturn * 100)}%`, e.seedReturn > 0],
       ['💦 Thời gian mỗi lần tưới', pct(e.waterDurMult - 1), e.waterDurMult !== 1],
-      ['🏷️ Giá mua ở cửa hàng', pct(e.shopBuyMult - 1), e.shopBuyMult !== 1],
-      ['💹 Giá bán cho cửa hàng', pct(e.shopSellMult - 1), e.shopSellMult !== 1],
+      ['🏷️ Giá mua của thương nhân', pct(e.shopBuyMult - 1), e.shopBuyMult !== 1],
+      ['💹 Giá bán cho thương nhân', pct(e.shopSellMult - 1), e.shopSellMult !== 1],
       ['🏪 Đơn mở thêm ở Chợ', `+${e.marketSlots}`, e.marketSlots > 0],
     ];
     for (const r of extra) if (r[2]) rows.push(r);

@@ -17,6 +17,8 @@
  * snapshots, fx (sendNear zone) and broadcasts are per map. Nothing here is saved: a save stores a player inside
  * at their gate (playerToSave), and closing the world or restarting the server ends every dungeon.
  */
+import { DUNGEON_NORMAL_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
+import { leashAllows, leashGiveUp, leashReturning } from './eliteDash'; // agent W (2026-12-18)
 import { randomInt } from 'node:crypto';
 import {
   LAIR_BOSS_DANGER,
@@ -1067,14 +1069,22 @@ export class DungeonSystem {
       return;
     }
     if (ambushCheck(f.host, m, players)) return; // hidden until someone comes close
-    const t = this.pickTarget(f, m, players);
-    if (t) {
+    // Chase leash (agent W, eliteDash.ts): a player chased CHASE_LEASH_SEC without being reached is ignored a moment.
+    const now = game.world.simTime;
+    const t = this.pickTarget(f, m, players, (p) => leashAllows(m, p.key, now));
+    const gap = t ? this.steps(f, m.x, m.y, t.p.x, t.p.y) : -1;
+    if (t && !leashGiveUp(m, t.p, t.d, now, gap >= 0 ? gap : t.d)) {
       m.idleSince = undefined;
       this.engage(f, m, t.p, t.d, dt);
       return;
     }
-    onIdle(m, game.world.simTime);
+    onIdle(m, now);
     m.ai = 'patrol';
+    if (leashReturning(m, now) && m.homeX !== undefined && m.homeY !== undefined && Math.hypot(m.x - m.homeX, m.y - m.homeY) > 1.5) {
+      m.ai = 'return';
+      this.walkTo(f, m, m.homeX, m.homeY, this.speedOf(f, m) * dt);
+      return;
+    }
     this.wander(f, m, dt);
   }
 
@@ -1084,7 +1094,9 @@ export class DungeonSystem {
     const kindSpeed = f.lair ? MONSTERS[m.kind].speed : dungeonSpeed(MONSTERS[m.kind].speed);
     const bossSpeed = f.lair ? MONSTERS[m.kind].speed : DUNGEON_BOSS.speed;
     const base = m.id !== f.bossId ? kindSpeed : bossSpeed * (this.enraged(m) ? DUNGEON_BOSS.enrage.speed : 1);
-    return moveSpeed(m, base, this.game.world.simTime);
+    const speed = moveSpeed(m, base, this.game.world.simTime);
+    // Normal monsters never outrun a walking player (agent W, shared/movement.ts); elites dash instead (eliteDash.ts).
+    return m.id !== f.bossId ? Math.min(DUNGEON_NORMAL_SPEED_MAX, speed) : speed;
   }
 
   /** Phase 3 (below PHASE_3 of its hp) = enraged. */
@@ -1426,13 +1438,13 @@ export class DungeonSystem {
       const def = MONSTERS[m.kind];
       const bonus = dungeonKillBonus(f.n);
       const got: { item: ItemId; qty: number }[] = [];
-      // Summoned minions (boss / necromancer skeletons): half XP, no drops, coins or crystals (as in the open world).
+      // Summoned minions (boss / necromancer skeletons): half XP, no drops, coins or relics (as in the open world).
       const minion = !!m.minionOf;
       if (!minion) {
         // Round B: scavenger / coin_finder talents (talentHooks rollMonsterDrops, talentCoins).
         got.push(...rollMonsterDrops(player, def.drops));
         if (bonus.coins > 0) got.push({ item: 'coin', qty: talentCoins(player, bonus.coins) });
-        if (Math.random() < bonus.crystalChance) got.push({ item: 'crystal', qty: 1 });
+        if (Math.random() < bonus.relicChance) got.push({ item: 'relic', qty: 1 });
       }
       const parts: string[] = [];
       let overflow = false;
@@ -1469,7 +1481,7 @@ export class DungeonSystem {
       names.push(p.display);
       const coins = talentCoins(p, reward.coins); // coin_finder talent
       const lost =
-        addItem(p.inv, 'coin', coins) + addItem(p.inv, 'crystal', reward.crystals) + (reward.shards ? addItem(p.inv, 'ancient_shard', reward.shards) : 0);
+        addItem(p.inv, 'coin', coins) + addItem(p.inv, 'relic', reward.relics);
       giveXp(game, p, reward.xp);
       giveBlueprintDrop(game, p, 'dungeon'); // survival 2026-12-18
       giveScrollDrop(game, p, 'dungeon_boss', f.n); // tiered progression 2026-12-18
@@ -1487,7 +1499,7 @@ export class DungeonSystem {
       }
       const s = game.sessionOf(key);
       if (!s) continue;
-      const text = `+${coins} 🟡 +${reward.crystals} 🔷${reward.shards ? ` +${reward.shards} 💎` : ''} +${reward.xp} XP`;
+      const text = `+${coins} 🟡 +${reward.relics} 💎 +${reward.xp} XP`;
       if (zoneOf(p) === f.zone) game.send(s, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text });
       game.toast(s, `Phần thưởng Chúa hầm ngục tầng ${f.n}: ${text}`);
       if (gear) {

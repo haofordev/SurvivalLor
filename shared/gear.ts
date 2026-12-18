@@ -13,8 +13,8 @@
  * Held in the hand a gear piece is just a fist. Gear is kept on death, can be traded (the market takes it only
  * at +0, like tools), and is crafted once like tools (ownsItem counts worn gear).
  *
- * Tiers: 1 Bộ Thợ săn (crafted from wood, stone, fiber, coins), 2 Bộ Tinh thạch (dungeon crystals, workbench),
- * 3 Bộ Cổ vương (crystals and ancient shards, workbench; also dropped by deep dungeon floor bosses, dungeon.ts).
+ * Tiers: 1 Bộ Thợ săn (crafted from wood, stone, fiber, coins), 2 Bộ Tinh thạch (relics, workbench),
+ * 3 Bộ Cổ vương (more relics, workbench; also dropped by deep dungeon floor bosses, dungeon.ts).
  */
 import { ITEMS } from './data';
 import { slotLevel } from './shop';

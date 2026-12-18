@@ -327,7 +327,7 @@ check('healer: items heal +50%; sick / infected last half as long', () => {
   become(p, 'healer', 15, 'bandage');
   p.hp = 1;
   game.handleMessage(A.s, { t: 'use', slot: 0 });
-  assert(near(p.hp - 1, ITEMS.bandage.heal! * 1.5, 0.001), `healed ${p.hp - 1}`);
+  assert(near(p.hp - 1, Math.min(p.eff.maxHp - 1, (ITEMS.bandage.heal! / 100) * p.eff.maxHp * 1.5), 0.001), `healed ${p.hp - 1}`); // fix round: heal is % of max hp
   applyStatus(game, { kind: 'player', p }, 'sick', SICK_SEC, 1, '');
   const s = p.status.find((x) => x.id === 'sick');
   assert(s && near(s.until - world.simTime, SICK_SEC * CLASS_PASSIVES.healer.illness, 0.001), `sick ${s && s.until - world.simTime}`);

@@ -43,12 +43,11 @@ import {
   itemUpgradeCost,
   itemUpgradeCostFor,
   marketOrderLimit,
-  shopBuyPrice,
-  shopBuyPriceFor,
-  shopSellPrice,
-  shopSellPriceFor,
+  traderBasePrice,
+  traderBuyTotal,
+  traderSellTotal,
   talentEffects,
-  vitalMax,
+  SURVIVAL_MAX,
   type ItemId,
   type MonsterKind,
   type S2C,
@@ -58,6 +57,7 @@ import {
 } from '../../shared/index';
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
+import { atTrader } from './traderLib';
 import type { Player } from '../src/players';
 import type { Building } from '../src/world';
 
@@ -191,7 +191,7 @@ function testSeed(seed: number): void {
     p.hp = p.eff.maxHp;
     p.hunger = p.eff.maxHunger;
     p.stamina = p.eff.maxStamina;
-    p.surv.thirst = vitalMax(p.level);
+    p.surv.thirst = SURVIVAL_MAX;
     p.surv.rest = REST_MAX;
     p.surv.temp = BODY_NORMAL;
     p.surv.wet = 0;
@@ -326,10 +326,10 @@ function testSeed(seed: number): void {
     placeAt(B.p, dry);
     game.weather.set('rain', false);
     vitals(20);
-    const max = vitalMax(1);
-    const dA = vitalMax(A.p.level) - A.p.surv.thirst;
-    const dB = vitalMax(B.p.level) - B.p.surv.thirst;
-    assert(dB > 0 && near(dA / vitalMax(A.p.level) / (dB / vitalMax(B.p.level)), 0.3, 0.01), `thirst ${fmt(dA)} vs ${fmt(dB)}`);
+    const max = SURVIVAL_MAX;
+    const dA = SURVIVAL_MAX - A.p.surv.thirst;
+    const dB = SURVIVAL_MAX - B.p.surv.thirst;
+    assert(dB > 0 && near(dA / SURVIVAL_MAX / (dB / SURVIVAL_MAX), 0.3, 0.01), `thirst ${fmt(dA)} vs ${fmt(dB)}`);
     const rA = REST_MAX - A.p.surv.rest;
     const rB = REST_MAX - B.p.surv.rest;
     assert(near(rB, (REST_MAX / REST_EMPTY_SEC) * 20, 0.01) && near(rA / rB, 0.3, 0.01), `rest ${fmt(rA)} vs ${fmt(rB)}`);
@@ -540,20 +540,27 @@ function testSeed(seed: number): void {
 
   // ---------------------------------------------------------------- shop, market
 
-  check(`${tag} bargainer / merchant: shop prices`, ['shopBuyMult', 'shopSellMult'], () => {
+  check(`${tag} bargainer / merchant: trader prices`, ['shopBuyMult', 'shopSellMult'], () => {
     reset(A.p, { bargainer: 'SSS', merchant: 'SSS' });
-    assert(shopBuyPriceFor('bandage', A.p.eff) === Math.ceil(shopBuyPrice('bandage')! * 0.76) && shopSellPriceFor('bandage', A.p.eff) === Math.floor(shopSellPrice('bandage')! * 1.3), 'helpers');
     for (const it of ['wood', 'stone', 'bandage', 'water'] as ItemId[]) {
-      assert(shopSellPriceFor(it, A.p.eff)! < shopBuyPriceFor(it, A.p.eff)!, `sell < buy for ${it}`);
+      const base = traderBasePrice(it)!;
+      for (const stock of [0, 5, 20]) {
+        assert(traderSellTotal(base, stock, 20, 1, A.p.eff.shopSellMult) < traderBuyTotal(base, stock, 20, 1, A.p.eff.shopBuyMult), `sell < buy for ${it} at ${stock}`);
+      }
     }
+    // Economy round: at a trader NPC (traders.ts), full stock.
+    const npc = atTrader(game, A.p, 'bandage');
+    const max = game.traders.info(npc)!.goods.find((g) => g.item === 'bandage')!.max;
+    const base = traderBasePrice('bandage')!;
     give(A.p, [['coin', 100]]);
-    game.handleMessage(A.s, { t: 'shopBuy', item: 'bandage', qty: 1 });
+    game.handleMessage(A.s, { t: 'shopBuy', item: 'bandage', qty: 1, npc });
     const paid = 100 - countItem(A.p.inv, 'coin');
-    assert(paid === shopBuyPriceFor('bandage', A.p.eff), `paid ${paid}: ${lastToast(A)}`);
-    game.handleMessage(A.s, { t: 'shopSell', item: 'bandage', qty: 1 });
+    assert(paid === traderBuyTotal(base, max, max, 1, A.p.eff.shopBuyMult) && paid < traderBuyTotal(base, max, max, 1), `paid ${paid}: ${lastToast(A)}`);
+    const stock = game.traders.stockOf(npc, 'bandage')!;
+    game.handleMessage(A.s, { t: 'shopSell', item: 'bandage', qty: 1, npc });
     const back = countItem(A.p.inv, 'coin') - (100 - paid);
-    assert(back === shopSellPriceFor('bandage', A.p.eff) && back > shopSellPrice('bandage')!, `sold for ${back}`);
-    return `bandage ${paid} / ${back} (base ${shopBuyPrice('bandage')} / ${shopSellPrice('bandage')})`;
+    assert(back === traderSellTotal(base, stock, max, 1, A.p.eff.shopSellMult) && back > traderSellTotal(base, stock, max, 1), `sold for ${back}`);
+    return `bandage ${paid} / ${back} (base ${base})`;
   });
 
   check(`${tag} stall_keeper: more open market orders`, ['marketSlots'], () => {

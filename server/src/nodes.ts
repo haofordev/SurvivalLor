@@ -20,8 +20,6 @@ import { nodeState, type World } from './world';
 
 /** Regrown nodes stay this far outside every home claim. */
 export const REGROW_CLAIM_GAP = 1;
-/** @deprecated fences are gone; kept for old imports (same meaning as REGROW_CLAIM_GAP). */
-export const REGROW_FENCE_GAP = REGROW_CLAIM_GAP;
 /** Random tiles tried per regrowth attempt. */
 const REGROW_TRIES = 80;
 /** At most this much regrowth progress is banked per kind (seconds), so a long failure streak cannot flood later. */

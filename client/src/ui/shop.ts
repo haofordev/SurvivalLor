@@ -1,10 +1,26 @@
 /**
- * Shop (Cửa hàng, key B): buy SHOP_ITEMS for coins and sell them back at half price (shopSellPrice).
- * Round B (2026-12-18): prices shown and checked are the player's own (shopBuyPriceFor / shopSellPriceFor with the
- * Trả giá / Thương nhân talents), the same helpers the server uses. Usable anywhere. The server is authoritative; buttons are disabled when the request could not succeed.
+ * Shop (Cửa hàng, key B) at a trader NPC. Economy round 2026-12-18 (shared/traders.ts, server traders.ts): no more
+ * global shop. Opening (B, the 🛍️ menu, the trader's "Mua bán" service) sends C2S traderOpen for the nearest trader
+ * within NPC_TALK_RANGE; the panel shows once S2C trader arrives (name, region, stock). Prices follow the stock
+ * (traderBuyTotal / traderSellTotal, with the Trả giá / Thương nhân talents), the same helpers the server uses.
+ * The panel closes when the player walks away from the trader. The server is authoritative.
  */
-import { ITEMS, SHOP_ITEMS, SHOP_MAX_QTY, addItem, countItem, removeItem, shopBuyPriceFor, shopSellPriceFor } from '../../../shared/index';
-import type { C2S, Inventory, ItemId, TalentEffects } from '../../../shared/index';
+import {
+  ITEMS,
+  NPC_TALK_RANGE,
+  REGIONS,
+  SHOP_MAX_QTY,
+  TRADER_OVERSTOCK,
+  addItem,
+  countItem,
+  removeItem,
+  traderBasePrice,
+  traderBuyTotal,
+  traderBuyUnit,
+  traderSellTotal,
+  traderSellUnit,
+} from '../../../shared/index';
+import type { C2S, Inventory, ItemId, NpcState, S2C, TalentEffects, TraderStockEntry } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip } from './items';
 import { Panel } from './panel';
@@ -12,26 +28,34 @@ import { toast } from './toast';
 import { bindTip } from './tooltip';
 import './shop.css';
 
+export type TraderMsg = Extract<S2C, { t: 'trader' }>;
+
 export interface ShopDeps {
   getInv(): Inventory;
   send(msg: C2S): void;
   /** Own talent effects (shop prices: shopBuyMult, shopSellMult). Missing = list prices. */
   getEffects?(): Pick<TalentEffects, 'shopBuyMult' | 'shopSellMult'>;
+  /** Known NPCs (atlas). */
+  npcs(): Iterable<NpcState>;
+  /** Own position (tiles). */
+  pos(): { x: number; y: number };
+  /** Open the panel through Game (closes the others). */
+  open(): void;
 }
 
 const NO_TALENTS = { shopBuyMult: 1, shopSellMult: 1 };
-
 /** Quick quantities for the buy / sell buttons. */
-const QUICK = [1, 10, 100];
+const QUICK = [1, 10];
 const COIN = ITEMS.coin.icon;
+/** Client-side range (a bit of slack over NPC_TALK_RANGE so the panel does not flicker). */
+const RANGE = NPC_TALK_RANGE + 0.5;
 
 interface Row {
   item: ItemId;
-  /** Coins per unit to buy. */
-  buy: number;
-  /** Coins per unit the shop pays. */
-  sell: number;
+  entry: TraderStockEntry;
+  base: number;
   have: HTMLElement;
+  stock: HTMLElement;
   buyBtns: HTMLButtonElement[];
   qty: HTMLInputElement;
   buyQty: HTMLButtonElement;
@@ -43,30 +67,6 @@ interface Row {
 
 function cloneInv(inv: Inventory): Inventory {
   return inv.map((s) => (s ? { ...s } : null));
-}
-
-/** Why buying qty units would fail, or null when it would succeed (coins held, the result fits the bag). */
-function buyError(inv: Inventory, item: ItemId, qty: number, price: number): string | null {
-  if (!(qty >= 1)) return 'Số lượng phải từ 1 trở lên';
-  if (qty > SHOP_MAX_QTY) return `Mỗi lần mua tối đa ${SHOP_MAX_QTY}`;
-  const cost = qty * price;
-  const coins = countItem(inv, 'coin');
-  if (coins < cost) return `Không đủ xu: cần ${cost} ${COIN}, bạn có ${coins}`;
-  const next = cloneInv(inv);
-  removeItem(next, 'coin', cost);
-  if (addItem(next, item, qty) > 0) return 'Túi đồ không đủ chỗ';
-  return null;
-}
-
-/** Why selling qty units would fail, or null when it would succeed (items held, the coins fit the bag). */
-function sellError(inv: Inventory, item: ItemId, qty: number, price: number): string | null {
-  if (!(qty >= 1)) return `Bạn không có ${ITEMS[item].name}`;
-  const have = countItem(inv, item);
-  if (have < qty) return `Bạn chỉ có ${have} ${ITEMS[item].name}`;
-  const next = cloneInv(inv);
-  removeItem(next, item, qty);
-  if (addItem(next, 'coin', qty * price) > 0) return 'Túi đồ không đủ chỗ cho xu';
-  return null;
 }
 
 /** Keeps game keys out of the quantity field; Esc blurs, Enter runs `onEnter`. */
@@ -87,86 +87,231 @@ function setBtn(b: HTMLButtonElement, err: string | null, okTitle: string): void
 }
 
 export class ShopPanel extends Panel {
-  private readonly rows: Row[] = [];
+  private rows: Row[] = [];
+  private trader: TraderMsg | null = null;
+  private readonly title = el('div', { class: 'shop-trader' });
   private readonly coins = el('span', { class: 'shop-coins' });
+  private readonly list = el('div', { class: 'shop-list' });
   private sig = '';
+  /** show() called by setTrader: display without asking the server again. */
+  private direct = false;
+  /** A traderOpen was sent: the next S2C trader opens the panel (later updates never reopen it). */
+  private pending = false;
 
   constructor(
     private readonly deps: ShopDeps,
     onClose: () => void,
   ) {
-    super('🛍️ Cửa hàng', 'panel-shop', onClose);
-    const list = el('div', { class: 'shop-list' });
-    for (const entry of SHOP_ITEMS) {
-      const d = ITEMS[entry.item];
-      const sell = shopSellPriceFor(entry.item, NO_TALENTS) ?? 0;
+    super('🛍️ Thương nhân', 'panel-shop', onClose);
+    this.body.append(
+      this.title,
+      el('div', { class: 'shop-head' }, [
+        this.coins,
+        el('span', { class: 'shop-note', text: 'Hàng càng ít càng đắt; thương nhân càng nhiều hàng càng mua rẻ. Hàng về dần theo thời gian.' }),
+      ]),
+      this.list,
+      el('div', {
+        class: 'hint',
+        text: `Mỗi thương nhân bán đồ của vùng mình: đi nhiều nơi để có giá tốt. Mỗi lần mua hoặc bán tối đa ${SHOP_MAX_QTY} cái. Mua bán với người chơi khác thì vào Chợ (K).`,
+      }),
+    );
+  }
+
+  /** The nearest trader NPC within talk range, if any. */
+  private nearestTrader(): NpcState | null {
+    const p = this.deps.pos();
+    let best: NpcState | null = null;
+    let bd = Infinity;
+    for (const n of this.deps.npcs()) {
+      if (n.role !== 'trader') continue;
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      if (d <= RANGE && d < bd) {
+        bd = d;
+        best = n;
+      }
+    }
+    return best;
+  }
+
+  private traderPos(): { x: number; y: number } | null {
+    if (!this.trader) return null;
+    for (const n of this.deps.npcs()) if (n.id === this.trader.npc) return n;
+    return null;
+  }
+
+  /** B / menu / NPC service: ask the nearest trader for its shop; the panel opens when S2C trader arrives. */
+  override show(): void {
+    if (this.direct) {
+      this.direct = false;
+      super.show();
+      return;
+    }
+    const n = this.nearestTrader();
+    if (!n) {
+      toast('Tìm 💰 thương nhân ở làng / trại / thành phố để mua bán', 'error');
+      return;
+    }
+    this.pending = true;
+    this.deps.send({ t: 'traderOpen', npc: n.id });
+    if (this.trader?.npc === n.id) super.show();
+  }
+
+  /** S2C trader: (re)build the rows and open the panel when it is closed. */
+  setTrader(m: TraderMsg): void {
+    const same = this.trader?.npc === m.npc && this.trader.stock.map((e) => e.item).join() === m.stock.map((e) => e.item).join();
+    this.trader = m;
+    if (!same) this.build();
+    else for (const r of this.rows) r.entry = m.stock.find((e) => e.item === r.item) ?? r.entry;
+    if (!this.isOpen) {
+      if (!this.pending) return;
+      this.pending = false;
+      this.direct = true;
+      this.deps.open();
+      this.direct = false;
+    } else this.refresh(true);
+  }
+
+  private build(): void {
+    const m = this.trader!;
+    const r = REGIONS[m.region];
+    this.title.replaceChildren(
+      el('span', { class: 'shop-trader-name', text: `💰 ${m.name}` }),
+      el('span', { class: 'shop-trader-loc', text: `${r.icon} ${r.name}${m.locName ? ` · ${m.locName}` : ''}` }),
+    );
+    this.rows = [];
+    this.list.replaceChildren();
+    for (const entry of m.stock) {
+      const base = traderBasePrice(entry.item);
+      if (base === null) continue;
+      const item = entry.item;
+      const d = ITEMS[item];
       const buyLabel = el('span', { class: 'shop-price buy' });
       const sellLabel = el('span', { class: 'shop-price sell' });
       const icon = el('div', { class: 'shop-icon', text: d.icon });
-      bindTip(icon, () => itemTip({ item: entry.item, qty: 1 }));
+      bindTip(icon, () => itemTip({ item, qty: 1 }));
       const have = el('span', { class: 'shop-have' });
-      const buyBtns = QUICK.map((n) => el('button', { class: 'btn btn-small', text: `×${n}`, onclick: () => this.buy(entry.item, n) }));
+      const stock = el('span', { class: 'shop-stock' });
+      const buyBtns = QUICK.map((n) => el('button', { class: 'btn btn-small', text: `×${n}`, onclick: () => this.buy(item, n) }));
       const qty = el('input', { type: 'number', min: 1, max: SHOP_MAX_QTY, value: 1, class: 'shop-qty', title: 'Số lượng muốn mua' });
-      const buyQty = el('button', { class: 'btn btn-primary btn-small', onclick: () => this.buy(entry.item, this.inputQty(qty)) });
-      guardKeys(qty, () => this.buy(entry.item, this.inputQty(qty)));
+      const buyQty = el('button', { class: 'btn btn-primary btn-small', onclick: () => this.buy(item, this.inputQty(qty)) });
+      guardKeys(qty, () => this.buy(item, this.inputQty(qty)));
       qty.addEventListener('input', () => this.refresh(true));
-      const sellBtns = QUICK.map((n) => el('button', { class: 'btn btn-small', text: `×${n}`, onclick: () => this.sell(entry.item, n) }));
-      const sellAll = el('button', {
-        class: 'btn btn-small',
-        text: 'Bán hết',
-        onclick: () => this.sell(entry.item, Math.min(SHOP_MAX_QTY, countItem(this.deps.getInv(), entry.item))),
-      });
-      list.append(
+      const sellBtns = QUICK.map((n) => el('button', { class: 'btn btn-small', text: `×${n}`, onclick: () => this.sell(item, n) }));
+      const sellAll = el('button', { class: 'btn btn-small', text: 'Bán hết', onclick: () => this.sell(item, this.sellAllQty(item)) });
+      this.list.append(
         el('div', { class: 'shop-row' }, [
           icon,
-          el('div', { class: 'shop-info' }, [el('span', { class: 'shop-name', text: d.name }), have]),
+          el('div', { class: 'shop-info' }, [el('span', { class: 'shop-name', text: d.name }), stock, have]),
           el('div', { class: 'shop-actions' }, [
             el('div', { class: 'shop-group' }, [buyLabel, ...buyBtns, qty, buyQty]),
             el('div', { class: 'shop-group' }, [sellLabel, ...sellBtns, sellAll]),
           ]),
         ]),
       );
-      this.rows.push({ item: entry.item, buy: entry.price, sell, have, buyBtns, qty, buyQty, sellBtns, sellAll, buyLabel, sellLabel });
+      this.rows.push({ item, entry, base, have, stock, buyBtns, qty, buyQty, sellBtns, sellAll, buyLabel, sellLabel });
     }
-    this.body.append(
-      el('div', { class: 'shop-head' }, [this.coins, el('span', { class: 'shop-note', text: 'Cửa hàng mua lại bằng một nửa giá bán' })]),
-      list,
-      el('div', { class: 'hint', text: `Dùng được ở mọi nơi. Mỗi lần mua hoặc bán tối đa ${SHOP_MAX_QTY} cái. Mua bán với người chơi khác thì vào Chợ (K).` }),
-    );
+    if (!this.rows.length) this.list.append(el('div', { class: 'hint', text: 'Thương nhân này chưa có hàng.' }));
+    this.sig = '';
   }
 
   private inputQty(input: HTMLInputElement): number {
     return Math.floor(Number(input.value));
   }
 
+  private row(item: ItemId): Row | undefined {
+    return this.rows.find((r) => r.item === item);
+  }
+
+  private eff(): Pick<TalentEffects, 'shopBuyMult' | 'shopSellMult'> {
+    return this.deps.getEffects?.() ?? NO_TALENTS;
+  }
+
+  /** Coins to buy qty units now, or null when qty is not valid / not in stock. */
+  private buyCost(r: Row, qty: number): number | null {
+    if (!(qty >= 1) || qty > SHOP_MAX_QTY || qty > r.entry.stock) return null;
+    return traderBuyTotal(r.base, r.entry.stock, r.entry.max, qty, this.eff().shopBuyMult);
+  }
+
+  private sellGain(r: Row, qty: number): number {
+    return traderSellTotal(r.base, r.entry.stock, r.entry.max, qty, this.eff().shopSellMult);
+  }
+
+  /** Units the trader still buys (up to TRADER_OVERSTOCK × max). */
+  private room(r: Row): number {
+    return Math.max(0, Math.floor(r.entry.max * TRADER_OVERSTOCK - r.entry.stock));
+  }
+
+  private sellAllQty(item: ItemId): number {
+    const r = this.row(item);
+    if (!r) return 0;
+    return Math.min(SHOP_MAX_QTY, countItem(this.deps.getInv(), item), this.room(r));
+  }
+
+  /** Why buying qty units would fail, or null when it would succeed. */
+  private buyError(inv: Inventory, r: Row, qty: number): string | null {
+    if (!(qty >= 1)) return 'Số lượng phải từ 1 trở lên';
+    if (qty > SHOP_MAX_QTY) return `Mỗi lần mua tối đa ${SHOP_MAX_QTY}`;
+    if (qty > r.entry.stock) return r.entry.stock > 0 ? `Chỉ còn ${r.entry.stock}` : 'Hết hàng, chờ hàng về';
+    const cost = this.buyCost(r, qty)!;
+    const coins = countItem(inv, 'coin');
+    if (coins < cost) return `Không đủ xu: cần ${cost} ${COIN}, bạn có ${coins}`;
+    const next = cloneInv(inv);
+    removeItem(next, 'coin', cost);
+    if (addItem(next, r.item, qty) > 0) return 'Túi đồ không đủ chỗ';
+    return null;
+  }
+
+  /** Why selling qty units would fail, or null when it would succeed. */
+  private sellError(inv: Inventory, r: Row, qty: number): string | null {
+    const name = ITEMS[r.item].name;
+    if (!(qty >= 1)) return `Bạn không có ${name}`;
+    const have = countItem(inv, r.item);
+    if (have < qty) return `Bạn chỉ có ${have} ${name}`;
+    const room = this.room(r);
+    if (room < qty) return room > 0 ? `Thương nhân chỉ mua thêm ${room}` : 'Thương nhân không cần thêm';
+    const next = cloneInv(inv);
+    removeItem(next, r.item, qty);
+    if (addItem(next, 'coin', this.sellGain(r, qty)) > 0) return 'Túi đồ không đủ chỗ cho xu';
+    return null;
+  }
+
   private buy(item: ItemId, qty: number): void {
-    const price = this.rows.find((r) => r.item === item)?.buy ?? 0;
-    const err = buyError(this.deps.getInv(), item, qty, price);
+    const r = this.row(item);
+    if (!r || !this.trader) return;
+    const err = this.buyError(this.deps.getInv(), r, qty);
     if (err) {
       toast(err, 'error');
       return;
     }
-    this.deps.send({ t: 'shopBuy', item, qty });
+    this.deps.send({ t: 'shopBuy', item, qty, npc: this.trader.npc });
   }
 
   private sell(item: ItemId, qty: number): void {
-    const price = this.rows.find((r) => r.item === item)?.sell ?? 0;
-    const err = sellError(this.deps.getInv(), item, qty, price);
+    const r = this.row(item);
+    if (!r || !this.trader) return;
+    const err = this.sellError(this.deps.getInv(), r, qty);
     if (err) {
       toast(err, 'error');
       return;
     }
-    this.deps.send({ t: 'shopSell', item, qty });
+    this.deps.send({ t: 'shopSell', item, qty, npc: this.trader.npc });
   }
 
   refresh(force = false): void {
-    if (!this.isOpen) return;
+    if (!this.isOpen || !this.trader) return;
+    // Walked away from the trader: close.
+    const tp = this.traderPos();
+    const p = this.deps.pos();
+    if (!tp || Math.hypot(tp.x - p.x, tp.y - p.y) > RANGE + 1) {
+      this.hide();
+      toast('Đã rời xa thương nhân', 'info');
+      return;
+    }
     const inv = this.deps.getInv();
-    // Whether a request fits depends on the slot layout, not only on the counts.
     let sig = '';
     for (const s of inv) sig += s ? `${s.item}:${s.qty},` : '-,';
-    for (const r of this.rows) sig += `|${r.qty.value}`;
-    const eff = this.deps.getEffects?.() ?? NO_TALENTS;
+    for (const r of this.rows) sig += `|${r.qty.value}:${r.entry.stock}`;
+    const eff = this.eff();
     sig += `|${eff.shopBuyMult}|${eff.shopSellMult}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
@@ -174,28 +319,29 @@ export class ShopPanel extends Panel {
     this.coins.textContent = `${COIN} Xu của bạn: ${countItem(inv, 'coin')}`;
     for (const r of this.rows) {
       const name = ITEMS[r.item].name;
-      const list = SHOP_ITEMS.find((e) => e.item === r.item)?.price ?? r.buy;
-      r.buy = shopBuyPriceFor(r.item, eff) ?? list;
-      r.sell = shopSellPriceFor(r.item, eff) ?? 0;
-      r.buyLabel.textContent = `Mua ${r.buy} ${COIN}/cái`;
-      r.buyLabel.classList.toggle('discount', r.buy < list);
-      r.buyLabel.title = r.buy < list ? `Giá gốc ${list} ${COIN}, rẻ hơn nhờ thiên phú Trả giá` : '';
-      const base = shopSellPriceFor(r.item, NO_TALENTS) ?? 0;
-      r.sellLabel.textContent = `Bán ${r.sell} ${COIN}/cái`;
-      r.sellLabel.classList.toggle('discount', r.sell > base);
-      r.sellLabel.title = r.sell > base ? `Giá gốc ${base} ${COIN}, đắt hơn nhờ thiên phú Thương nhân` : '';
+      const e = r.entry;
+      const unitBuy = Math.max(1, Math.ceil(traderBuyUnit(r.base, e.stock, e.max) * eff.shopBuyMult - 1e-9));
+      const unitSell = Math.max(1, Math.floor(traderSellUnit(r.base, e.stock, e.max) * eff.shopSellMult + 1e-9));
+      r.stock.textContent = `Kho: ${e.stock}/${e.max}`;
+      r.stock.classList.toggle('low', e.stock < e.max * 0.25);
+      r.buyLabel.textContent = e.stock > 0 ? `Mua ${unitBuy} ${COIN}` : 'Hết hàng';
+      r.buyLabel.title = `Giá gốc ${r.base} ${COIN}. Hàng càng ít càng đắt (tối đa gấp đôi).${eff.shopBuyMult < 1 ? ' Rẻ hơn nhờ thiên phú Trả giá.' : ''}`;
+      r.buyLabel.classList.toggle('pricey', unitBuy > r.base);
+      r.sellLabel.textContent = `Bán ${unitSell} ${COIN}`;
+      r.sellLabel.title = `Thương nhân trả tối đa một nửa giá gốc, ít hơn khi kho đã nhiều.${eff.shopSellMult > 1 ? ' Đắt hơn nhờ thiên phú Thương nhân.' : ''}`;
       const have = countItem(inv, r.item);
       r.have.textContent = `Đang có: ${have}`;
       QUICK.forEach((n, i) => {
-        setBtn(r.buyBtns[i], buyError(inv, r.item, n, r.buy), `Mua ${n} ${name}: ${n * r.buy} ${COIN}`);
-        setBtn(r.sellBtns[i], sellError(inv, r.item, n, r.sell), `Bán ${n} ${name}: +${n * r.sell} ${COIN}`);
+        const c = this.buyCost(r, n);
+        setBtn(r.buyBtns[i]!, this.buyError(inv, r, n), `Mua ${n} ${name}: ${c ?? '?'} ${COIN}`);
+        setBtn(r.sellBtns[i]!, this.sellError(inv, r, n), `Bán ${n} ${name}: +${this.sellGain(r, n)} ${COIN}`);
       });
       const q = this.inputQty(r.qty);
-      const valid = q >= 1 && q <= SHOP_MAX_QTY;
-      r.buyQty.textContent = valid ? `Mua (${q * r.buy} ${COIN})` : 'Mua';
-      setBtn(r.buyQty, buyError(inv, r.item, q, r.buy), valid ? `Mua ${q} ${name}: ${q * r.buy} ${COIN}` : '');
-      const all = Math.min(SHOP_MAX_QTY, have);
-      setBtn(r.sellAll, all > 0 ? sellError(inv, r.item, all, r.sell) : `Bạn không có ${name}`, `Bán ${all} ${name}: +${all * r.sell} ${COIN}`);
+      const c = this.buyCost(r, q);
+      r.buyQty.textContent = c !== null ? `Mua (${c} ${COIN})` : 'Mua';
+      setBtn(r.buyQty, this.buyError(inv, r, q), c !== null ? `Mua ${q} ${name}: ${c} ${COIN}` : '');
+      const all = this.sellAllQty(r.item);
+      setBtn(r.sellAll, all > 0 ? this.sellError(inv, r, all) : have > 0 ? 'Thương nhân không cần thêm' : `Bạn không có ${name}`, `Bán ${all} ${name}: +${this.sellGain(r, all)} ${COIN}`);
     }
   }
 }

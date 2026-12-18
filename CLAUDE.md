@@ -162,6 +162,15 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Giữa lúc làm, người dùng yêu cầu thêm: "remove the house upgrade and fences, we should back to build freely, remove [outside the fences] decrease dmg and take more dmg, remove all the text warning or make the warning UX/UI". Người dùng chọn: giữ Lõi nhà (hồi sinh, kho, ngủ) không rào, không cấp; tự xây ở đâu cũng được; quái đêm phá tường, cửa tự xây; có đất riêng quanh Lõi nhà; cảnh báo chữ đổi thành biểu tượng HUD.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số trong `atlas.ts`, `build.ts` (384 × 384, 28 ổ, nguy hiểm 1–5, thưởng ổ, đất riêng 9 ô, vùng an toàn ngày 1–2 10 ô, 15 đòn phá công trình, giá sửa…), quặng sắt / đồng, thuyền, thẻ từ phòng thí nghiệm, nhiệm vụ cốt truyện mới (Thám hiểm, Dọn ổ quái, Dựng tường, Cửa gỗ, Bàn chế tạo, Tường đá, Tháp canh thay các nhiệm vụ nâng nhà).
 
+- Sửa 13 điểm lạ, người dùng yêu cầu ngày 2026-12-18 (dán bản đánh giá 13 mục của tôi; luật ở `docs/GAME_RULES.md`, viết lại thành một bản luật duy nhất). Người dùng chọn: làm hết 13 mục; **chết là mất hết, làm lại từ cấp 1** (giữ tài khoản); gộp Mảnh cổ vật + Tinh thạch thành **💎 Di vật**. Nội dung:
+  - Đồng hồ thế giới chỉ chạy khi có người trong thế giới (`clockPaused`). Quái phá nhà vẫn đánh khi chủ thoát, nhưng khi không ai canh thì công trình không tụt dưới 25% máu, không bị phá; báo cáo đêm khi vào lại (`shared/lifecycle.ts`, `server/src/lifecycle.ts`).
+  - Chết vĩnh viễn (config `permadeath`, mặc định bật; env `PERMADEATH=0` tắt, smoke tắt sẵn): mất nhân vật, công trình, Lõi nhà, thị trấn, đơn chợ, quyền nhận thưởng ổ; màn hình chết, "Bắt đầu lại".
+  - Đăng ký: chế độ mở / mã mời / chờ duyệt / đóng trong ⚙ Admin.
+  - Đói, khát luôn 100; máu 40 + 10 × cấp, thể lực 40 + 5 × cấp; đồ ăn, nước, thuốc hồi theo %. Hạn dùng theo chồng (`Slot.fresh`, gộp lấy hạn ngắn hơn); Hũ sành, Thùng đá, Tủ lạnh cần điện (tủ lạnh giờ cần bản thiết kế bậc 3, thay quyết định cũ "không cần"); điện: máy phát, pin mặt trời, ắc quy (`shared/electric.ts`).
+  - Không còn cửa hàng chung: phím B chỉ dùng cạnh thương nhân NPC, kho theo vùng có hạn, tự bổ sung, giá theo lượng hàng (`shared/traders.ts`).
+  - Sự kiện thế giới lặp lại (ổ dịch, tinh anh lang thang, boss du hành, làng bị nhiễm; `server/src/events.ts`, không lưu khi khởi động lại). Luật cấm xây trên đường, cầu, chỗ lội, đèo, cạnh NPC / cửa ổ / ghi chép / rương, không chặn kín đường (`shared/buildRules.ts`). Chạy nhanh Shift, quái thường trong hầm chậm hơn người đi bộ, bỏ đuổi sau 10 giây, tinh anh có cú lao báo trước.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số của đợt này.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -334,7 +343,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - E2E Chrome headless của agent giao diện 34/34 (HUD, Nhật ký, Có gì mới, thẻ Công trình, đặt lửa trại, nấu, ngủ). Chưa thử bằng trình duyệt: trồng trọt, câu cá, múc nước, thùng nước. Đồ họa chỉ kiểm bằng trang thử; hiệu ứng rét đậm / nắng nóng rất nhạt.
 - Khi đưa lên server thật: chỉ đổi code; thế giới cũ được thêm thảo dược, nấm, sét, cát một lần; tiến độ nhiệm vụ chuyển sang lưu theo id (người cũ bỏ qua nhiệm vụ chương 1 chen trước); cần khởi động lại server và mọi người F5.
 
-**Bậc F → SSS, đợt A (vòng quay thiên phú, cuộn kỹ năng, nhiều lớp): xong, đã kiểm tra ngày 2026-12-18; CHƯA commit, CHƯA lên server thật.**
+**Bậc F → SSS, đợt A (vòng quay thiên phú, cuộn kỹ năng, nhiều lớp): xong, đã kiểm tra ngày 2026-12-18; đã commit và push lên `ether`; CHƯA lên server thật.**
 - Làm bằng 3 agent song song: S1 (server: `players.ts` save và chuyển save cũ `talentV: 2`, `classes.ts` mở lớp / đổi lớp, `xp.ts` tinh hoa, `progression.ts` mới cho vòng quay và lệnh admin, `game.ts`), S2 (server: `skills.ts` dùng cuộn, nâng cấp, chế cuộn, cấp 4–5, tuyệt kỹ; `scrollDrops.ts` mới, rơi cuộn gắn ở `combat.ts damageMonster`, `treasures.ts`, `nests.ts`, `dungeons.ts`, `boss.ts`; chặn đồ gắn nhân vật ở `trade.ts`, `market.ts`, `shop.ts`), giao diện (`ui/wheel.ts`, `ui/tier.ts`, `ui/progress.css` mới; viết lại `ui/talents.ts`, `ui/skills.ts`; `ui/character.ts`, `ui/items.ts`, `ui/admin.ts`, `Game.ts`).
 - Vòng quay: server lưu thế giới (`game.save`) rồi mới gửi S2C `wheel`.
 - `npm run typecheck` sạch; test-rules 126/126; test-world 178/178 (thêm cuộn, mảnh vào đồ rương hợp lệ); test-progression (mới) 8/8; test-scrolls (mới) 35/35; test-dungeon 38/38; test-monsters 30/30; test-survival 30/30; test-structures 26/26; smoke đầy đủ qua một lượt (cổng 3941).
@@ -356,6 +365,11 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - E2E Chrome headless của C2 20/20 với server thật (cổng tạm); C1 kiểm tra đồ họa bằng trang thử 11 cảnh. Ảnh ở scratchpad của phiên.
 - `smoke-lib.ts` `LiveWorld` giờ giải mã địa hình bằng `charTerrain` (trước dùng `Number(char)`, sai với ký tự base-36).
 - Khi đưa lên server thật: file thế giới bản 4 nên thế giới cũ được tự sao lưu (`backups/pre-v4-*`) và tạo thế giới mới (chơi lại từ ngày 1, giữ tài khoản, như người dùng đã chọn); cần khởi động lại server và mọi người F5.
+
+**Sửa 13 điểm lạ: xong ngày 2026-12-18; đã commit và push lên `ether`; CHƯA lên server thật.**
+- Làm bằng 4 agent song song (T: thời gian, quái phá nhà khi vắng, chết vĩnh viễn, đăng ký; S: chỉ số %, hạn dùng, bảo quản, điện; E: Di vật, thương nhân; W: sự kiện, luật xây, chạy nhanh, quái hầm) rồi agent X dọn code cũ và viết lại `docs/GAME_RULES.md` từ code.
+- `npm run typecheck` sạch; mọi test-* qua (thêm test-lifecycle 16, test-traders 15, test-events 28); check-emoji OK. Smoke đầy đủ qua 108 bước (cổng 3936); các lượt trước hỏng một bước chập chờn khác nhau (bot bị giết, chờ thông báo đêm 2); bước giao dịch hỏng vì test so cả `fresh` đã sửa.
+- Khi đưa lên: thế giới vẫn bản 4 nên server thật (đang chạy bản cũ) sẽ tạo thế giới mới; bật chết vĩnh viễn mặc định.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

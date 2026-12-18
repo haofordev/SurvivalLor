@@ -28,10 +28,6 @@ export interface HouseDeps {
   repair?(): void;
 }
 
-export function houseIcon(_level?: number): string {
-  return '🏠';
-}
-
 function stat(label: string, value: string): HTMLElement {
   return el('div', { class: 'house-stat' }, [el('span', { class: 'muted', text: label }), el('b', { text: value })]);
 }

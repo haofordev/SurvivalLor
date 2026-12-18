@@ -86,7 +86,6 @@ export function clearLair(world: World): number {
       }
     }
   }
-  world.regrow = world.regrow.filter((r) => (r.x - x) ** 2 + (r.y - y) ** 2 > r2);
   return n;
 }
 
@@ -184,9 +183,9 @@ export class BossSystem {
       const p = game.players.get(key);
       if (!p) continue;
       const coins = talentCoins(p, 40 + randomInt(0, 21)); // coin_finder talent
-      const shards = key === topKey ? 2 : 1;
+      const shards = key === topKey ? 3 : 2; // relics (economy round 2026-12-18)
       const lostCoins = addItem(p.inv, 'coin', coins);
-      const lostShards = addItem(p.inv, 'ancient_shard', shards);
+      const lostShards = addItem(p.inv, 'relic', shards);
       giveXp(game, p, def.xp);
       giveScrollDrop(game, p, 'world_boss'); // tiered progression 2026-12-18
       giveEssence(game, p, BOSS_ESSENCE.world);

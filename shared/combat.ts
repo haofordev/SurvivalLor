@@ -12,14 +12,13 @@
  *   × skill multiplier (skills.ts, 1 for a normal hit)
  *   × statuses (attacker's rage, target's mark + the ranger's mark bonus; status.ts)
  *   × target armor (armorMult(monster armor, PowerStats.pen))
- *   × environment (night fog FOG_DAMAGE_MULT outside every fence, 1 otherwise)
  *   × critical (PowerStats.critMult on a crit, 1 otherwise)
  *   → rounded, at least COMBAT.minDamage.
  *
  * Incoming (monster → player, monsterHitOnPlayer):
  *   monster damage (MonsterDef.damage × spawn and tier multipliers) × Thick Skin talent and guardian passive
  *   (TalentEffects.damageTakenMult after withPower) × Defense: 100 / (100 + PowerStats.def)
- *   × statuses (guard, iron, rage: statusTakenMult) × environment (fog FOG_DAMAGE_TAKEN_MULT)
+ *   × statuses (guard, iron, rage: statusTakenMult)
  *   → capped at COMBAT.hitCapFraction (boss: bossHitCapFraction) of the player's max hp, so no single monster hit
  *     kills a full-health player. Hunger and other non-monster damage are not capped.
  *
@@ -41,7 +40,7 @@ export const COMBAT = {
   critMult: 1.75,
   /** A hit that lands deals at least this much. */
   minDamage: 1,
-  /** One normal monster hit takes at most this fraction of the player's max hp (after defense and fog). */
+  /** One normal monster hit takes at most this fraction of the player's max hp (after defense). */
   hitCapFraction: 0.6,
   /** Same for bosses (nest lord, guardian, dungeon lord) and boss skills. */
   bossHitCapFraction: 0.85,
@@ -111,8 +110,6 @@ export interface HitInputs {
   /** Target monster armor and the attacker's penetration (armorMult); missing = 0. */
   armor?: number;
   pen?: number;
-  /** Environment: FOG_DAMAGE_MULT in the night fog, else 1. */
-  envMult: number;
   crit: boolean;
   /** Crit multiplier (PowerStats.critMult); missing = COMBAT.critMult. */
   critMult?: number;
@@ -130,7 +127,6 @@ export function playerHitDamage(h: HitInputs): number {
     h.skillMult *
     (h.statusMult ?? 1) *
     armorMult(h.armor ?? 0, h.pen ?? 0) *
-    h.envMult *
     (h.crit ? (h.critMult ?? COMBAT.critMult) : 1);
   return Math.max(COMBAT.minDamage, Math.round(raw));
 }
@@ -164,15 +160,13 @@ export interface TakenInputs {
   def: number;
   /** statusTakenMult of the player (guard, iron, rage); missing = 1. */
   statusMult?: number;
-  /** FOG_DAMAGE_TAKEN_MULT in the night fog, else 1. */
-  envMult: number;
   maxHp: number;
   boss: boolean;
 }
 
-/** Damage = incoming × talent × 100 / (100 + def) × statuses × fog, capped per hit (COMBAT.hitCapFraction). Not rounded. */
+/** Damage = incoming × talent × 100 / (100 + def) × statuses, capped per hit (COMBAT.hitCapFraction). Not rounded. */
 export function monsterHitOnPlayer(t: TakenInputs): number {
-  const dmg = t.amount * t.toughnessMult * gearDefMult(t.def) * (t.statusMult ?? 1) * t.envMult;
+  const dmg = t.amount * t.toughnessMult * gearDefMult(t.def) * (t.statusMult ?? 1);
   const cap = t.maxHp * (t.boss ? COMBAT.bossHitCapFraction : COMBAT.hitCapFraction);
   return Math.max(0, Math.min(dmg, cap));
 }

@@ -3,6 +3,7 @@ import { CLASSES, CLASS_IDS, ITEMS, SKILLS, SKILL_IDS, SKILL_MAX_LEVEL, STACK_MA
 import type { AdminCommand, ClassId, ItemId, LairState, S2C, SkillId, TalentId, Tier } from '../../../shared/index';
 import { el } from '../util/dom';
 import { accountTools } from './accounts';
+import { RegistrationTools } from './registration';
 import { resetWorldTools, type ResetWorldTools } from './resetWorld';
 import { Panel } from './panel';
 import { toast } from './toast';
@@ -21,6 +22,8 @@ export class AdminPanel extends Panel {
   private confirmTimer = 0;
   private readonly resetTools: ResetWorldTools;
   private readonly inspectOut = el('div', { class: 'admin-inspect' });
+  /** Registration mode, invite codes, approvals (agent T, registration.ts). */
+  private readonly regTools = new RegistrationTools((cmd) => this.send(cmd));
 
   constructor(
     private readonly send: (cmd: AdminCommand) => void,
@@ -141,6 +144,7 @@ export class AdminPanel extends Panel {
       el('div', { class: 'row admin-give' }, [this.giveName, this.giveItem, this.giveQty, el('button', { class: 'btn btn-primary btn-small', text: '🎁 Tặng', onclick: give })]),
       this.progressionTools(),
       accountTools((cmd) => this.send(cmd)),
+      this.regTools.root,
       this.resetTools.root,
     );
   }
@@ -288,6 +292,16 @@ export class AdminPanel extends Panel {
       el('div', { class: 'hint', text: 'Cuộn kỹ năng 📃 và Mảnh kỹ năng 🧩 tặng ở mục "Tặng vật phẩm". Đặt cấp kỹ năng bỏ qua yêu cầu lớp và cấp; bậc thiên phú đặt cũng là bậc gốc.' }),
       this.inspectOut,
     ]);
+  }
+
+  /** S2C adminAccounts (agent T). */
+  showAccounts(m: Extract<S2C, { t: 'adminAccounts' }>): void {
+    this.regTools.update(m.mode, m.invites, m.pending);
+  }
+
+  show(): void {
+    super.show();
+    this.regTools.request();
   }
 
   update(s: Status): void {

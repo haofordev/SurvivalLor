@@ -7,6 +7,10 @@
  */
 import {
   spoilMinutes,
+  freshFrac,
+  freshOf,
+  freshText,
+  perishable,
   CLASSES,
   AFFIXES,
   GEAR_PART_INFO,
@@ -37,6 +41,7 @@ import {
   TIERS,
   skillLearnBlock,
   skillOfScroll,
+  CURRENCY_USES,
 } from '../../../shared/index';
 import type { AffixId, ClassId, Cost, Equipment, Inventory, ItemId, NodeKind, Slot, SkillRanks } from '../../../shared/index';
 import { el } from '../util/dom';
@@ -45,6 +50,7 @@ import type { TipContent, TipLine } from './tooltip';
 import './shop.css';
 import './gear.css';
 import './rpg.css';
+import './fresh.css';
 
 export const GATHER_LABEL: Record<string, string> = {
   tree: '🌲 Chặt cây',
@@ -92,12 +98,15 @@ function blueprintUnlocks(id: string): string[] {
 /** Survival lines of an item (thirst, illness, buff, cures, spoilage, clothing, seed, blueprint, rod, tent). */
 function survivalLines(d: (typeof ITEMS)[keyof typeof ITEMS]): TipLine[] {
   const out: TipLine[] = [];
-  if (d.thirst) out.push(d.thirst > 0 ? `💧 +${Math.round(d.thirst * 100)}% nước` : { text: `💧 −${Math.round(-d.thirst * 100)}% nước (mặn, khát hơn)`, cls: 'bad' });
+  if (d.thirst) out.push(d.thirst > 0 ? `💧 +${d.thirst}% nước` : { text: `💧 −${-d.thirst}% nước (mặn, khát hơn)`, cls: 'bad' });
   if (d.illness) out.push({ text: `🤢 ${Math.round(d.illness * 100)}% bị đau bụng${d.illness >= 0.5 ? ': đừng ăn!' : ''}`, cls: 'bad' });
   if (d.buff && STATUSES[d.buff.status]) out.push({ text: `${STATUSES[d.buff.status].icon} ${STATUSES[d.buff.status].name} ${Math.round(d.buff.sec / 60)} phút`, cls: 'good' });
   if (d.cures?.length) out.push({ text: `💊 Chữa: ${d.cures.map((c) => STATUSES[c]?.name ?? c).join(', ')}`, cls: 'good' });
   if (d.returns) out.push(`↩ Dùng xong còn lại ${ITEMS[d.returns].icon} ${ITEMS[d.returns].name}`);
-  if (d.spoilMin) out.push({ text: `🕒 Hỏng dần (~${spoilMinutes(d.spoilMin)} phút, cất 🧊 Tủ lạnh thì không hỏng), thành ${ITEMS.spoiled_food.icon} ${ITEMS.spoiled_food.name}`, cls: 'muted' });
+  if (d.spoilMin) {
+    out.push({ text: `🕒 Tươi ${spoilMinutes(d.spoilMin)} phút trong túi, hết hạn thì cả chồng thành ${ITEMS.spoiled_food.icon} ${ITEMS.spoiled_food.name}`, cls: 'muted' });
+    out.push({ text: '🏺 Hũ sành ×0,6 · 🧳 Thùng đá ×0,3 · ❄️ Tủ lạnh có điện ×0,05 (chậm hỏng hơn)', cls: 'muted' });
+  }
   if (d.warmth) out.push(`🧥 Ấm +${d.warmth}°C`);
   if (d.rain !== undefined) out.push(d.rain <= 0.3 ? `🌧️ Gần như không ướt mưa (×${d.rain})` : `🌧️ Ướt mưa ×${d.rain}`);
   if (d.seed) {
@@ -268,9 +277,16 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   const rar = slotRarity(slot);
   const lines: TipLine[] = [];
   if (slot.qty > 1) lines.push(`Số lượng: ${slot.qty}`);
-  if (d.food) lines.push(`🍗 +${d.food} no`);
-  if (d.heal) lines.push(`❤ +${d.heal} máu`);
-  if (d.stamina) lines.push(`⚡ +${d.stamina} thể lực`);
+  // Freshness of this stack (agent S, freshness.ts).
+  if (perishable(slot.item)) {
+    const f = freshFrac(slot);
+    lines.push({ text: `🕒 Hạn dùng: ${freshText(freshOf(slot))}`, cls: f < 0.25 ? 'bad' : f < 0.5 ? 'muted' : 'good' });
+    lines.push({ text: 'Gộp chồng: lấy hạn dùng ngắn hơn', cls: 'muted' });
+  }
+  // Fix round 2026-12-18: percentages of the max.
+  if (d.food) lines.push(`🍗 +${d.food}% no`);
+  if (d.heal) lines.push(`❤ +${d.heal}% máu`);
+  if (d.stamina) lines.push(`⚡ +${d.stamina}% thể lực`);
   lines.push(...survivalLines(d));
   if (d.cleanse) lines.push('🧴 Giải độc, cầm máu, dập lửa (hết Trúng độc, Chảy máu, Bỏng)');
   if (d.classScroll) {
@@ -284,7 +300,9 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
     if (d.bound) lines.push({ text: '🔒 Khóa với nhân vật: không giao dịch, không bán', cls: 'bad' });
   }
   if (d.skillScroll) lines.push(...scrollLines(slot.item));
-  if (slot.item === 'skill_fragment') lines.push('🧩 Nâng cấp kỹ năng hoặc chế Cuộn kỹ năng (bảng Kỹ năng, phím J)');
+  // Economy round (agent E): what each currency-like item is for (shared/traders.ts CURRENCY_USES).
+  const uses = CURRENCY_USES[slot.item];
+  if (uses) lines.push(uses);
   // Item stats at its rarity and upgrade level (talents, class and attributes not included).
   if (d.damage) {
     const dmg = slotDamage(slot);
@@ -408,7 +426,9 @@ export function costText(cost: Cost): string {
 /** Signature of a slot's identity beyond item and count (level, rarity, affixes). */
 export function slotExtraSig(s: Slot | null | undefined): string {
   if (!s) return '';
-  return `${s.lvl ?? 0}${s.rar ? `r${s.rar}` : ''}${s.aff ? `a${s.aff.map((a) => `${a.id}${a.v}`).join('')}` : ''}`;
+  // Freshness bucket (agent S): re-render the fresh bar about every 2 %.
+  const f = perishable(s.item) ? `f${Math.round(freshFrac(s) * 50)}` : '';
+  return `${s.lvl ?? 0}${s.rar ? `r${s.rar}` : ''}${s.aff ? `a${s.aff.map((a) => `${a.id}${a.v}`).join('')}` : ''}${f}`;
 }
 
 /** Signature of item counts, upgrade levels and rarities, used to skip redundant re-renders. */
@@ -450,4 +470,23 @@ export function renderSlot(icon: HTMLElement, qty: HTMLElement, slot: Slot | nul
   setGearTier(icon.parentElement, slotGearTier(slot));
   setRarity(icon.parentElement, slotRarity(slot));
   setScrollTier(icon.parentElement, slot);
+  setFreshBar(icon.parentElement, slot);
+}
+
+/** A thin bar at the bottom of a slot holding perishable food: green when fresh, red near spoiling (agent S). */
+export function setFreshBar(root: HTMLElement | null, slot: Slot | null | undefined): void {
+  if (!root) return;
+  let bar = root.querySelector<HTMLElement>(':scope > .slot-fresh');
+  if (!slot || !perishable(slot.item)) {
+    bar?.remove();
+    return;
+  }
+  if (!bar) {
+    bar = el('div', { class: 'slot-fresh' }, [el('div', { class: 'slot-fresh-fill' })]);
+    root.append(bar);
+  }
+  const f = Math.max(0, Math.min(1, freshFrac(slot)));
+  const fill = bar.firstElementChild as HTMLElement;
+  fill.style.width = `${Math.round(f * 100)}%`;
+  fill.style.background = f < 0.25 ? '#e0533a' : f < 0.5 ? '#e0b43a' : '#6ac84a';
 }

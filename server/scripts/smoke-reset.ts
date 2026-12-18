@@ -75,7 +75,7 @@ export async function resetMode(ctx: ResetModeContext): Promise<void> {
     assert(seed !== before.seed, 'seed did not change');
     assert(aw.time.day === 1 && pw.time.day === 1, `day ${aw.time.day}`);
     assert(pw.me.level === 1 && pw.me.goal === 0, `player level ${pw.me.level}, goal ${pw.me.goal}`);
-    assert(pw.me.coreId && pw.buildings.some((b) => b.id === pw.me.coreId && b.type === 'core' && b.level === 1), 'player has no new level-1 house');
+    assert(pw.me.coreId && pw.buildings.some((b) => b.id === pw.me.coreId && b.type === 'core'), 'player has no new home core');
     assert(!pw.me.inv.some((s) => s && s.item === 'coin' && s.qty > 100), 'old coins survived');
     const copies = resetCopies(ctx.dataDir);
     assert(copies.length === before.copies + 1, `reset copies ${copies.length}`);

@@ -105,7 +105,7 @@ export function lairGear(danger: number): { tier: GearTier; weights: number[] } 
 }
 
 /**
- * Rolls one claim: lairReward(danger) (coins with the coin_finder talent, XP, essence, shards, crystals, a skill scroll
+ * Rolls one claim: lairReward(danger) (coins with the coin_finder talent, XP, essence, relics, a skill scroll
  * (scrollTiers, chance × scroll_seeker), a class scroll (CLASS_SCROLL_DROPS.nest_boss tiers), a blueprint
  * (blueprintTiers), a gear piece (lairGear)) + LAIR_THEMES.extra, and the story lair's lab_keycard unless `hasKeycard`.
  */
@@ -117,8 +117,7 @@ export function rollLairClaim(site: LairSite, p: Player, hasKeycard: boolean, ra
   };
   const coins = talentCoins(p, r.coins);
   add('coin', coins);
-  add('crystal', r.crystals);
-  add('ancient_shard', r.shards);
+  add('relic', r.relics);
   const classes: ClassId[] = classesOf(p);
   if (rand() < r.scrollChance * (p.eff.scrollChanceMult ?? 1)) {
     const skill = pickScrollSkill(rollTier(r.scrollTiers, rand), classes, rand);

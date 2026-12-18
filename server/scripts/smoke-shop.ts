@@ -1,6 +1,6 @@
 /**
  * NPC shop and item upgrade smoke steps (shared/shop.ts), called from smoke.ts after houseMode with the
- * server still running: shop buy / sell (half price, refusals), stacks above 99, item upgrades (build mode: next to
+ * server still running: buy / sell at a trader NPC (stock-based prices, refusals; traders.ts), stacks above 99, item upgrades (build mode: next to
  * an own workbench the shopper builds by the core; materials, +1 level, more gather power, up to +5), the level kept
  * through core storage and swaps, the market refusing an upgraded item, and sanitizeSlots keeping lvl across save / load.
  * Stamina: slow regen after hits, food and the water flask (sold in the shop) restore it, drinking at water.
@@ -29,8 +29,9 @@ import {
   insideClaim,
   itemUpgradeCost,
   nearWater,
-  shopBuyPrice,
-  shopSellPrice,
+  traderBasePrice,
+  traderBuyTotal,
+  traderSellTotal,
   slotLevel,
   staminaRegenPerSec,
   talentEffects,
@@ -41,10 +42,11 @@ import {
   type Landmark,
   type NodeKind,
   type NodeState,
+  type NpcState,
   type SelfState,
 } from '../../shared/index';
 import { sanitizeSlots } from '../src/util';
-import { ADMIN_PASSWORD, Client, assert, createAccount, login, nodeInReach, planPath, planPathToNode, selfEffects, sleep, step, walkPath } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, type Msg, createAccount, login, nodeInReach, planPath, planPathToNode, selfEffects, sleep, step, walkPath } from './smoke-lib';
 
 export interface ShopModeContext {
   /** Every client opened (closed at the end by smoke.ts). */
@@ -69,6 +71,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   let node!: NodeState;
   let plainGain = 0;
   let landmarks: Landmark[] = [];
+  let shopperWelcome!: Msg<'welcome'>;
 
   const count = (item: ItemId) => countItem(shopper.me!.inv, item);
   const toolSlot = () => shopper.me!.inv.findIndex((s) => s?.item === tool);
@@ -146,6 +149,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     await admin.waitFor('snap', (s) => s.time.t < wel.dayFraction * 0.5, { since: mark });
     shopper = track(await Client.open(await createAccount(admin, NAME, PASS), NAME));
     const w = await shopper.waitFor('welcome');
+    shopperWelcome = w;
     const h = w.buildings.find((b) => b.id === w.me.coreId);
     assert(h, 'shopper has no house');
     house = h;
@@ -156,40 +160,69 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Shop
 
-  await step('shop: buying takes price × qty coins and adds the items; refused without coins', async () => {
-    await give('coin', 100);
-    const coins0 = count('coin');
-    const wood0 = count('wood');
-    const price = shopBuyPrice('wood')!;
+  // Economy round (2026-12-18): the shop is a trader NPC's (traders.ts). The shopper is admin-teleported next to a
+  // trader it knows (welcome.npcs), trades water (every trader sells it), then is teleported back home.
+  let trader!: NpcState;
+  /** Admin teleports the shopper to (x, y) and waits for the correction. */
+  async function teleportShopper(x: number, y: number): Promise<void> {
     const mark = shopper.mark();
-    const text = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'wood', qty: 10 }), 'Đã mua');
-    await shopper.waitMe((me) => countItem(me.inv, 'coin') === coins0 - 10 * price && countItem(me.inv, 'wood') === wood0 + 10, { since: mark });
-    const refused = await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'bandage', qty: SHOP_MAX_QTY }), /Không đủ xu/);
+    admin.send({ t: 'admin', cmd: 'teleport', x, y, name: NAME });
+    await shopper.waitFor('correct', (m) => Math.hypot(m.x - x, m.y - y) < 3, { since: mark });
+  }
+  async function openTrader(): Promise<Msg<'trader'>> {
+    const mark = shopper.mark();
+    shopper.send({ t: 'traderOpen', npc: trader.id });
+    return shopper.waitFor('trader', (m) => m.npc === trader.id, { since: mark });
+  }
+  const waterOf = (v: Msg<'trader'>) => v.stock.find((e) => e.item === 'water')!;
+
+  await step('shop: refused away from a trader; next to one, buying costs traderBuyTotal and takes from its stock', async () => {
+    const t = shopperWelcome.npcs?.find((n) => n.role === 'trader');
+    assert(t, 'the shopper knows no trader');
+    trader = t;
+    await give('coin', 100);
+    const far = await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 1, npc: trader.id }), /Lại gần/);
+    await teleportShopper(trader.x + 1, trader.y);
+    const v = await openTrader();
+    const w = waterOf(v);
+    assert(w && w.stock > 2, `water stock ${JSON.stringify(w)}`);
+    const base = traderBasePrice('water')!;
+    const cost = traderBuyTotal(base, w.stock, w.max, 2, eff(shopper.me!).shopBuyMult);
+    const coins0 = count('coin');
+    const water0 = count('water');
+    const mark = shopper.mark();
+    const text = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 2, npc: trader.id }), 'Đã mua');
+    await shopper.waitMe((me) => countItem(me.inv, 'coin') === coins0 - cost && countItem(me.inv, 'water') === water0 + 2, { since: mark });
+    const v2 = await shopper.waitFor('trader', (m) => m.npc === trader.id && waterOf(m).stock === w.stock - 2, { since: mark });
+    const refused = await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: SHOP_MAX_QTY, npc: trader.id }), /chỉ còn/);
     const me = await shopper.waitMe(() => true);
-    assert(countItem(me.inv, 'bandage') === 0 && countItem(me.inv, 'coin') === coins0 - 10 * price, 'refused buy changed the inventory');
-    return `"${text}"; "${refused}"`;
+    assert(countItem(me.inv, 'coin') === coins0 - cost, 'refused buy changed the inventory');
+    return `${trader.name} (${v.region}): "${far}"; "${text}"; stock ${w.stock} → ${waterOf(v2).stock}; "${refused}"`;
   });
 
-  await step('shop: selling pays half price; coin / ancient_shard / qty 0 / qty 10000 refused', async () => {
-    const sell = shopSellPrice('wood')!;
-    assert(sell * 2 === shopBuyPrice('wood'), `wood sells at ${sell}, buys at ${shopBuyPrice('wood')}`);
+  await step('shop: selling pays less than buying and refills the stock; coin / relic / qty 0 / qty 10000 / not held refused', async () => {
+    const v = await openTrader();
+    const w = waterOf(v);
+    const gain = traderSellTotal(traderBasePrice('water')!, w.stock, w.max, 2, eff(shopper.me!).shopSellMult);
     const coins0 = count('coin');
-    const wood0 = count('wood');
-    assert(wood0 >= 10, `only ${wood0} wood`);
+    const water0 = count('water');
+    assert(water0 >= 2, `only ${water0} water`);
     const mark = shopper.mark();
-    const text = await expectOk(shopper, () => shopper.send({ t: 'shopSell', item: 'wood', qty: 10 }), 'Đã bán');
-    await shopper.waitMe((me) => countItem(me.inv, 'coin') === coins0 + 10 * sell && countItem(me.inv, 'wood') === wood0 - 10, { since: mark });
-    await give('ancient_shard', 1);
+    const text = await expectOk(shopper, () => shopper.send({ t: 'shopSell', item: 'water', qty: 2, npc: trader.id }), 'Đã bán');
+    await shopper.waitMe((me) => countItem(me.inv, 'coin') === coins0 + gain && countItem(me.inv, 'water') === water0 - 2, { since: mark });
+    await give('relic', 1);
+    const npc = trader.id;
     const errs = [
-      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'coin', qty: 1 }), /không mua bán/),
-      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'ancient_shard', qty: 1 }), /không mua bán/),
-      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'wood', qty: 0 }), /Số lượng/),
-      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'wood', qty: SHOP_MAX_QTY + 1 }), /Số lượng/),
-      await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'wood', qty: 0 }), /Số lượng/),
-      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'stone', qty: 5 }), /Không đủ/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'coin', qty: 1, npc }), /không mua bán/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'relic', qty: 1, npc }), /không mua bán/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'water', qty: 0, npc }), /Số lượng/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'water', qty: SHOP_MAX_QTY + 1, npc }), /Số lượng/),
+      await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 0, npc }), /Số lượng/),
+      await expectError(shopper, () => shopper.send({ t: 'shopSell', item: 'bandage', qty: 5, npc }), /Không đủ/),
     ];
     const me = await shopper.waitMe(() => true);
-    assert(countItem(me.inv, 'coin') === coins0 + 10 * sell && countItem(me.inv, 'ancient_shard') === 1, 'a refused sale changed the inventory');
+    assert(countItem(me.inv, 'coin') === coins0 + gain && countItem(me.inv, 'relic') === 1, 'a refused sale changed the inventory');
+    await teleportShopper(house.x + 1.5, house.y + 0.5);
     return `"${text}"; ${errs.length} refusals, e.g. "${errs[0]}" / "${errs[2]}"`;
   });
 
@@ -264,8 +297,11 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     await topUp(itemUpgradeCost(1));
     const stone = count('stone');
     if (stone >= itemUpgradeCost(1).stone!) {
+      // Economy round: no shop here (traders only), so the shopper throws its stone away (C2S discard).
       const mark = shopper.mark();
-      shopper.send({ t: 'shopSell', item: 'stone', qty: stone });
+      shopper.me!.inv.forEach((sl, i) => {
+        if (sl?.item === 'stone') shopper.send({ t: 'discard', slot: i, qty: sl.qty });
+      });
       await shopper.waitMe((me) => countItem(me.inv, 'stone') === 0, { since: mark });
     }
     const missing = await expectError(shopper, () => shopper.send({ t: 'itemUpgrade', slot: toolSlot() }), /Thiếu nguyên liệu/);
@@ -323,7 +359,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     return `stored ${JSON.stringify(c1.slots[at])}, taken back, swapped ${from} → ${to}`;
   });
 
-  await step(`upgrade: up to +${ITEM_MAX_LEVEL} (shards from +4), then refused at max`, async () => {
+  await step(`upgrade: up to +${ITEM_MAX_LEVEL} (relics from +4), then refused at max`, async () => {
     let text = '';
     for (let lvl = 2; lvl <= ITEM_MAX_LEVEL; lvl++) {
       await topUp(itemUpgradeCost(lvl));
@@ -462,27 +498,24 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     return `${me1.stamina} -> ${me2.stamina} of ${max} in 3 s (${rate.toFixed(2)}/s)`;
   });
 
-  await step('stamina: cooked meat restores it; the shop sells water; the flask restores it and gives the bottle back', async () => {
+  await step('stamina: cooked meat restores it; the flask restores it and gives the bottle back', async () => {
     await give('cooked_meat', 1);
     const s0 = shopper.me!.stamina;
     const max = shopper.me!.maxStamina;
     const meat = await useOne('cooked_meat');
-    const meatWant = Math.min(ITEMS.cooked_meat.stamina!, max - s0);
+    const meatWant = Math.min((ITEMS.cooked_meat.stamina! / 100) * max, max - s0); // fix round: % of max
     assert(meat.stamina >= s0 + meatWant - 0.5, `cooked meat: stamina ${s0} -> ${meat.stamina}, expected +${meatWant}`);
 
-    const price = shopBuyPrice('water');
-    assert(price !== null, 'the shop does not sell water');
-    await give('coin', 2 * price);
-    const coins0 = count('coin');
+    // Economy round: water is bought at traders (shop steps above); here the admin gives it.
+    assert(traderBasePrice('water') !== null, 'traders do not sell water');
     const water0 = count('water'); // new characters get 2 clean water in the survival kit
-    const m1 = shopper.mark();
-    const bought = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 2 }), 'Đã mua');
-    await shopper.waitMe((x) => countItem(x.inv, 'water') === water0 + 2 && countItem(x.inv, 'coin') === coins0 - 2 * price, { since: m1 });
+    await give('water', 2);
+    const bought = `${count('water')} water`;
 
     const s1 = (await spendStamina(lowStamina(max))).stamina;
     const bottles0 = count('empty_bottle');
     const water = await useOne('water');
-    assert(water.stamina >= Math.min(max, s1 + ITEMS.water.stamina!) - 0.5, `water flask: stamina ${s1} -> ${water.stamina}`);
+    assert(water.stamina >= Math.min(max, s1 + (ITEMS.water.stamina! / 100) * max) - 0.5, `water flask: stamina ${s1} -> ${water.stamina}`);
     // Survival 2026-12-18: clean water also quenches thirst and gives the empty bottle back; it is refused only when
     // both stamina and thirst are full, so the old "refused when stamina is full" check is gone.
     assert(countItem(water.inv, 'empty_bottle') === bottles0 + 1, 'no empty bottle back after drinking');

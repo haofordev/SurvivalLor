@@ -4,6 +4,7 @@
  * Feature logic lives in its own module (players, houses, sites, nests, story, beats, treasures,
  * chests, towns, market, trade, xp, monsters, boss, bloodmoon, towers); this file wires them together.
  */
+import { EventSystem } from './events'; // agent W (2026-12-18)
 import type { WebSocket } from 'ws';
 import {
   BIOMES,
@@ -60,7 +61,6 @@ import {
   handleDiscard,
   handleUse,
   loadSkills,
-  processRegrowth,
   publicState,
   refreshEffects,
   selfState,
@@ -85,6 +85,7 @@ import { WeatherSystem } from './weather';
 // Atlas 2026-12-18 (agent N)
 import { handleAtlasAdmin } from './atlasAdmin';
 import { BridgeSystem } from './bridges';
+import { TraderSystem } from './traders'; // economy round (agent E)
 import { ExploreSystem } from './explore';
 import { NodeStream } from './nodestream';
 import { NoteSystem } from './notes';
@@ -92,6 +93,7 @@ import { NpcSystem } from './npcs';
 import { QuestSystem } from './quests';
 import { clockMult, giveSurvivalKit, handleFish, handleSleep, handleWake, nightSkipActive, stopFishing, wake, worldEnv } from './survival';
 import { isInt, isItemId, itemLabel } from './util';
+import { clockPaused, deliverRaidReports, handleLifecycleAdmin, onEnterWorld } from './lifecycle';
 import { buildingState, type Building, type World } from './world';
 import { handleTalent, handleTalentReset } from './xp';
 
@@ -195,13 +197,15 @@ export class Game {
   readonly quests: QuestSystem;
   readonly notes: NoteSystem;
   readonly bridges: BridgeSystem;
+  /** World events (agent W 2026-12-18, events.ts). */
+  readonly events: EventSystem;
+  readonly traders: TraderSystem; // economy round (agent E): NPC trader stock
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private readonly resetHook?: (by: string, newMap: boolean) => Promise<void>;
   private timers: NodeJS.Timeout[] = [];
   private lastStep = performance.now();
   private tickCount = 0;
-  private regrowAcc = 0;
   private autosaveAcc = 0;
   private backupAcc = 0;
   private adminGoneSince: number | null = null;
@@ -234,6 +238,8 @@ export class Game {
     this.quests = new QuestSystem(this);
     this.notes = new NoteSystem(this);
     this.bridges = new BridgeSystem(this);
+    this.events = new EventSystem(this); // agent W
+    this.traders = new TraderSystem(this); // economy round (agent E)
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -251,6 +257,7 @@ export class Game {
     loadPart('treasures', () => this.treasures.load(ex.treasures));
     loadPart('bridges', () => this.bridges.load(ex.bridges)); // atlas (agent N)
     loadPart('quests', () => this.quests.load(ex.quests)); // atlas (agent N)
+    loadPart('traders', () => this.traders.load(ex.traders)); // economy round (agent E)
     this.boss.setup();
     if (opts.generated) {
       this.sites.init(opts.generated.sites);
@@ -525,7 +532,8 @@ export class Game {
     return p;
   }
 
-  private enterWorld(s: Session): void {
+  /** Public for the permadeath restart (lifecycle.ts). */
+  enterWorld(s: Session): void {
     const p = this.getOrCreatePlayer(s);
     // Reconnecting (or replacing an old tab) while on a dungeon floor: back out at the gate first.
     if (p.dungeon) this.dungeons.onLeaveGame(p);
@@ -548,6 +556,7 @@ export class Game {
     s.inWorld = true;
     s.openChest = null;
     this.sendWelcome(s, p);
+    onEnterWorld(this, s, p); // lifecycle.ts (agent T): pending raid reports, the death screen, birth day
     if (newHouse) {
       this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Đây là Lõi nhà: hồi sinh, cất đồ, ngủ. Thu gỗ, đá rồi xây tường quanh nhà trước khi trời tối.');
       const biome = this.world.coreOf(p.key)?.biome;
@@ -592,7 +601,7 @@ export class Game {
       terrain: this.world.terrainString,
       ...this.nodeStream.welcome(s, p.x, p.y), // atlas: nodes + chunks around the player (agent N)
       buildings: [...this.world.buildings.values()].map((b) => this.bState(b)),
-      landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks()],
+      landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks(), ...this.events.landmarks()],
       ...this.explore.welcomeFields(s, p), // atlas fields (agent N)
     });
   }
@@ -785,6 +794,8 @@ export class Game {
         return handleShopBuy(this, s, p, m);
       case 'shopSell':
         return handleShopSell(this, s, p, m);
+      case 'traderOpen': // economy round (agent E)
+        return this.traders.handleOpen(s, p, m);
       // Towns
       case 'townCreate':
         return this.towns.handleCreate(s, p, m);
@@ -837,6 +848,7 @@ export class Game {
       return;
     }
     if (handleProgressionAdmin(this, s, m)) return;
+    if (handleLifecycleAdmin(this, s, m)) return; // registration modes, invites, approvals (agent T)
     if (handleAtlasAdmin(this, s, m)) return; // revealMap, teleport (agent N)
     switch (m.cmd) {
       case 'open':
@@ -1099,6 +1111,7 @@ export class Game {
     this.beats.onDawn(prevDay);
     this.blood.onDawn(prevDay);
     this.story.onDawn(wasBloodMoon);
+    deliverRaidReports(this); // lifecycle.ts (agent T): "Báo cáo đêm N"
   }
 
   private step(): void {
@@ -1107,6 +1120,8 @@ export class Game {
     this.lastStep = now;
     for (const s of this.sessions.values()) this.flushBanners(s);
     if (!this.open) return;
+    // Active world time (lifecycle.ts, agent T): nothing runs while nobody is in the world; no catch-up later.
+    if (clockPaused(this)) return;
     const dt = Math.min(Math.max(rawDt, 0), 0.25);
     if (dt <= 0) return;
 
@@ -1123,15 +1138,11 @@ export class Game {
 
     this.weather.update(dt);
     updateVitals(this, dt);
-    this.regrowAcc += dt;
-    if (this.regrowAcc >= 0.5) {
-      this.regrowAcc = 0;
-      processRegrowth(this);
-    }
     this.beats.update(dt);
     this.blood.update();
     this.boss.update();
     this.mobs.update(dt);
+    this.events.update(dt); // agent W: world events
     this.dungeons.update(dt);
     this.lairs.update(dt);
     this.projectiles.update();
@@ -1144,6 +1155,7 @@ export class Game {
     this.explore.tick(dt);
     this.nodeStream.tick(dt);
     this.npcs.tick(dt);
+    this.traders.tick(dt); // economy round (agent E): restock in active time
     this.quests.tick(dt);
 
     if (++this.tickCount % SNAPSHOT_EVERY_TICKS === 0) {

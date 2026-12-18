@@ -1,5 +1,5 @@
 /** Small validation / math helpers. */
-import { ITEMS, addSlot as addSlotShared, isUpgradeable, sanitizeRarity, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
+import { ITEMS, addSlot as addSlotShared, freshMax, isUpgradeable, perishable, sanitizeRarity, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
 
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -66,6 +66,8 @@ export function sanitizeSlots(raw: unknown, size: number): (Slot | null)[] {
     const r = raw[i] as Slot;
     if (r.rar !== undefined) slot.rar = r.rar;
     if (r.aff !== undefined) slot.aff = r.aff;
+    // Freshness (agent S, freshness.ts): kept on perishables; missing = full.
+    if (perishable(s.item) && isNum(r.fresh) && r.fresh >= 0) slot.fresh = Math.min(freshMax(s.item), r.fresh);
     out[i] = sanitizeRarity(slot);
   }
   return out;

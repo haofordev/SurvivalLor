@@ -10,6 +10,7 @@ import { ALWAYS_ON, Game } from './game';
 import { createRequestHandler } from './http';
 import { log, logError, warn } from './log';
 import { attachWebSocket } from './net';
+import { notifyPendingAccount } from './lifecycle';
 import { WORLD_FILE_VERSION, loadWorld, type LoadedWorld } from './persist';
 import { fileStamp, flushWrites } from './store';
 
@@ -163,7 +164,8 @@ async function main(): Promise<void> {
     await game.save(false, loaded.replacedVersion !== undefined ? `new world (replaced v${loaded.replacedVersion})` : loaded.source === 'new' ? 'new world' : 'restored from backup');
   }
 
-  const server = http.createServer(createRequestHandler({ accounts }));
+  // Registration mode from config.json, and a toast to the admins when an account waits for approval (agent T).
+  const server = http.createServer(createRequestHandler({ accounts, cfg, onPendingAccount: (name) => notifyPendingAccount(host.game, name) }));
   attachWebSocket(server, () => host.game, accounts);
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') logError(`Port ${PORT} is already in use. Is another server running? (set PORT=... to change)`);

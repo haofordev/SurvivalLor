@@ -23,7 +23,7 @@ import {
   BUILDINGS,
   CAMPFIRE_RANGE,
   COLD_STAMINA_REGEN,
-  DRY_IN_FENCE_PER_SEC,
+  DRY_INDOORS_PER_SEC,
   DRY_NEAR_FIRE_PER_SEC,
   DRY_PER_SEC,
   FISH_CATCH,
@@ -54,7 +54,6 @@ import {
   SLEEP_MONSTER_RANGE,
   SLEEP_REGEN_MULT,
   SLEEP_TIME_MULT,
-  SPOIL_CHECK_SEC,
   STARTER_BLUEPRINTS,
   STORY,
   TIRED_STAMINA_REGEN,
@@ -77,12 +76,13 @@ import {
   insideAnyClaim,
   isNight,
   isSeaWater,
-  spoilChance,
-  vitalMax,
+  SURVIVAL_MAX,
+  FRESH_TICK_SEC,
+  ageStacks,
+  perishable,
   type BlueprintId,
   type CollisionWorld,
   type ItemId,
-  type Slot,
   type SurvivalCond,
   type WeatherKind,
 } from '../../shared/index';
@@ -138,8 +138,8 @@ export interface SurvState {
   fishing?: { until: number; since: number; x: number; y: number; sel: number; item: ItemId };
 }
 
-export function newSurvState(level = 1): SurvState {
-  const max = vitalMax(level);
+export function newSurvState(_level = 1): SurvState {
+  const max = SURVIVAL_MAX; // fixed 100 at every level (fix round 2026-12-18)
   return {
     thirst: max,
     rest: REST_MAX,
@@ -240,7 +240,7 @@ function nearHouse(game: Game, x: number, y: number, range: number): boolean {
 
 /**
  * Indoors (build mode 2026-12-18): on a Floor tile of an atlas building, or on a built wooden floor (floor_wood).
- * Shelter from the rain; counts as "in the fence" for warmth and drying.
+ * Shelter from the rain; counts as indoors for warmth and drying.
  */
 export function indoors(game: Game, x: number, y: number): boolean {
   const tx = Math.floor(x);
@@ -510,7 +510,7 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
   const sv = p.surv;
   const now = game.world.simTime;
   const inDungeon = !!p.dungeon;
-  const max = vitalMax(p.level);
+  const max = SURVIVAL_MAX;
   if (max > sv.maxThirst) sv.thirst += max - sv.maxThirst;
   sv.maxThirst = max;
   sv.thirst = Math.min(sv.thirst, max);
@@ -549,17 +549,16 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
 
   // Shelter (indoors: Floor tile or wooden floor; the core's roof; a tent), fire; wetness; felt and body temperature.
   const inside = !inDungeon && indoors(game, p.x, p.y);
-  const inFence = inside; // feelsLike / drying: "in the fence" = indoors since build mode 2026-12-18
   const fire = !inDungeon && nearFire(game, p.x, p.y);
   const sheltered = !inDungeon && (sleeping?.kind === 'tent' || inside || nearHouse(game, p.x, p.y, HOUSE_ROOF_RANGE));
   const cloth = clothing(p);
   if (!inDungeon && weather.wetPerSec > 0 && !sheltered) sv.wet = Math.min(WET_MAX, sv.wet + weather.wetPerSec * cloth.rain * p.eff.wetMult * dt); // waterproof talent
-  else sv.wet = Math.max(0, sv.wet - (fire ? DRY_NEAR_FIRE_PER_SEC : inFence ? DRY_IN_FENCE_PER_SEC : DRY_PER_SEC) * dt);
+  else sv.wet = Math.max(0, sv.wet - (fire ? DRY_NEAR_FIRE_PER_SEC : inside ? DRY_INDOORS_PER_SEC : DRY_PER_SEC) * dt);
   let target = BODY_NORMAL;
   if (inDungeon) sv.feels = 22;
   else {
     // cold_blood talent: warmer while it feels cold (talentHooks feelsWithColdResist).
-    sv.feels = feelsWithColdResist(feelsLike({ env: worldEnv(game), warmth: cloth.warmth, wet: sv.wet, inFence, nearFire: fire }), p.eff);
+    sv.feels = feelsWithColdResist(feelsLike({ env: worldEnv(game), warmth: cloth.warmth, wet: sv.wet, indoors: inside, nearFire: fire }), p.eff);
     target = bodyTarget(sv.feels);
   }
   const step = BODY_DRIFT * dt;
@@ -631,7 +630,7 @@ export function survSelfState(p: Player, now: number) {
   const sv = p.surv;
   return {
     thirst: round1(sv.thirst),
-    maxThirst: vitalMax(p.level),
+    maxThirst: SURVIVAL_MAX,
     rest: round1(sv.rest),
     temp: round1(sv.temp),
     feels: round1(sv.feels),
@@ -644,72 +643,37 @@ export function survSelfState(p: Player, now: number) {
   };
 }
 
-// ---------------------------------------------------------------- spoilage
+// ---------------------------------------------------------------- freshness (agent S, fix round 2026-12-18; shared/freshness.ts)
 
-/** Units out of `n` that spoil with chance `c` each (exact for small stacks, normal approximation for big ones). */
-function binomial(n: number, c: number, rand: () => number): number {
-  if (c <= 0 || n <= 0) return 0;
-  if (c >= 1) return n;
-  if (n <= 60) {
-    let k = 0;
-    for (let i = 0; i < n; i++) if (rand() < c) k++;
-    return k;
-  }
-  const mean = n * c;
-  const sd = Math.sqrt(n * c * (1 - c));
-  const u1 = Math.max(1e-12, rand());
-  const u2 = rand();
-  const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-  return Math.max(0, Math.min(n, Math.round(mean + sd * z)));
-}
+/** Seconds since the last freshness tick, per game. */
+const freshAcc = new WeakMap<Game, number>();
 
-/**
- * One spoilage check (SPOIL_CHECK_SEC) on a list of slots (bag, storage, structure contents), in place: each unit
- * of a perishable item (ItemDef.spoilMin) turns into spoiled_food with spoilChance. Spoiled food goes into the same
- * slots (stacks stay valid); what does not fit is lost. Returns the number of units that spoiled.
- */
-export function spoilStacks(slots: (Slot | null)[], rand: () => number = rng): number {
-  let total = 0;
-  for (let i = 0; i < slots.length; i++) {
-    const sl = slots[i];
-    if (!sl) continue;
-    const min = ITEMS[sl.item]?.spoilMin;
-    if (!min) continue;
-    const k = binomial(sl.qty, spoilChance(min), rand);
-    if (k <= 0) continue;
-    sl.qty -= k;
-    if (sl.qty <= 0) slots[i] = null;
-    total += k;
-  }
-  if (total > 0) addItem(slots, 'spoiled_food', total);
-  return total;
-}
-
-/** Seconds since the last spoilage check, per game. */
-const spoilAcc = new WeakMap<Game, number>();
-
-/** Spoilage of online bags and house storages, every SPOIL_CHECK_SEC of open-world time. */
+/** Ages online bags, house storages and chests every FRESH_TICK_SEC of active world time (structures: structures.ts). */
 export function updateSpoilage(game: Game, dt: number): void {
-  const acc = (spoilAcc.get(game) ?? 0) + dt;
-  spoilAcc.set(game, acc >= SPOIL_CHECK_SEC ? acc - SPOIL_CHECK_SEC : acc);
-  if (acc < SPOIL_CHECK_SEC) return;
-  runSpoilCheck(game);
+  const acc = (freshAcc.get(game) ?? 0) + dt;
+  if (acc < FRESH_TICK_SEC) {
+    freshAcc.set(game, acc);
+    return;
+  }
+  freshAcc.set(game, 0);
+  runSpoilCheck(game, acc);
 }
 
-/** One spoilage check now (exported for tests). */
-export function runSpoilCheck(game: Game): void {
+/** Ages every online bag (×1) and house storage / chest (×1) by `sec` (exported for tests). */
+export function runSpoilCheck(game: Game, sec = FRESH_TICK_SEC): void {
   for (const p of game.allPlayers()) {
     if (p.dead) continue;
-    const n = spoilStacks(p.inv);
+    const n = ageStacks(p.inv, sec, 1);
     if (n > 0) {
       const s = game.sessionOf(p.key);
       if (s) game.toast(s, `🤮 ${n} món ăn trong túi đã ôi thiu`, 'error');
     }
   }
-  // House storage and built chests spoil like the bag (only a fridge keeps food fresh, 2026-12-18).
   for (const type of ['core', 'chest'] as const) {
     for (const b of game.world.byType(type)) {
-      if (b.slots && spoilStacks(b.slots) > 0) pushContainer(game, b);
+      if (!b.slots || !b.slots.some((x) => x && perishable(x.item))) continue;
+      ageStacks(b.slots, sec, 1);
+      pushContainer(game, b);
     }
   }
 }

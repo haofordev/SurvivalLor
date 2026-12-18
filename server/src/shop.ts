@@ -1,5 +1,5 @@
 /**
- * NPC shop (shopBuy / shopSell: resources for coins, usable anywhere, buys back at half price) and
+ * NPC shop (shopBuy / shopSell: at trader NPCs since the economy round, server traders.ts) and
  * tool / weapon / gear upgrades (itemUpgrade: Slot.lvl +1 at the workbench; worn gear: gear.ts). Rules and numbers: shared/shop.ts.
  */
 import {
@@ -8,10 +8,7 @@ import {
   ITEM_MAX_LEVEL,
   ITEM_UPGRADE_XP,
   NODES,
-  SHOP_MAX_QTY,
-  addItem,
   canAfford,
-  countItem,
   gatherPowerWith,
   gearPieceStats,
   hitDamage,
@@ -19,12 +16,7 @@ import {
   itemLabel,
   itemUpgradeCostFor,
   removeCost,
-  removeItem,
-  shopBuyPrice,
-  shopBuyPriceFor,
-  shopSellPriceFor,
   slotLevel,
-  type ItemId,
   type NodeKind,
   type Slot,
 } from '../../shared/index';
@@ -32,75 +24,20 @@ import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
 import { canUpgradeHere } from './buildings';
-import { cloneInventory, type Player } from './players';
-import { isInt, isItemId } from './util';
+import type { Player } from './players';
+import { isInt } from './util';
 import { giveXpWithFx } from './xp';
 
 type Msg = Record<string, unknown>;
 
-function qtyLabel(item: ItemId, qty: number): string {
-  return `${qty} ${ITEMS[item].icon} ${ITEMS[item].name}`;
-}
-
-/** Validated item and quantity of a shopBuy / shopSell message, or null (after an error toast). */
-function parseTrade(game: Game, s: Session, p: Player, m: Msg): { item: ItemId; qty: number } | null {
-  if (p.dead) return null;
-  if (!isItemId(m.item) || shopBuyPrice(m.item) === null) {
-    game.toast(s, 'Cửa hàng không mua bán vật phẩm này', 'error');
-    return null;
-  }
-  if (!isInt(m.qty) || m.qty < 1 || m.qty > SHOP_MAX_QTY) {
-    game.toast(s, `Số lượng phải từ 1 đến ${SHOP_MAX_QTY}`, 'error');
-    return null;
-  }
-  return { item: m.item, qty: m.qty };
-}
-
+/** C2S shopBuy at a trader NPC (economy round 2026-12-18: traders.ts; no more global shop). */
 export function handleShopBuy(game: Game, s: Session, p: Player, m: Msg): void {
-  const t = parseTrade(game, s, p, m);
-  if (!t) return;
-  // Round B: bargainer talent (shopBuyPriceFor, same price as the client shows).
-  const cost = shopBuyPriceFor(t.item, p.eff)! * t.qty;
-  const coins = countItem(p.inv, 'coin');
-  if (coins < cost) {
-    game.toast(s, `Không đủ xu: cần ${cost} 🟡, bạn có ${coins} 🟡`, 'error');
-    return;
-  }
-  // Simulate on a copy: paying may free the slot the goods need; nothing changes unless all of it fits.
-  const next = cloneInventory(p.inv);
-  removeItem(next, 'coin', cost);
-  if (addItem(next, t.item, t.qty) > 0) {
-    game.toast(s, 'Túi đồ đã đầy', 'error');
-    return;
-  }
-  p.inv.splice(0, p.inv.length, ...next);
-  game.toast(s, `Đã mua ${qtyLabel(t.item, t.qty)} (−${cost} 🟡)`);
-  log(`Shop: ${p.name} bought ${t.qty} ${t.item} for ${cost} coins`);
+  game.traders.handleBuy(s, p, m);
 }
 
+/** C2S shopSell at a trader NPC (traders.ts). */
 export function handleShopSell(game: Game, s: Session, p: Player, m: Msg): void {
-  const t = parseTrade(game, s, p, m);
-  if (!t) return;
-  if (ITEMS[t.item].bound) {
-    game.toast(s, 'Vật phẩm khóa theo nhân vật không bán được', 'error');
-    return;
-  }
-  const have = countItem(p.inv, t.item);
-  if (have < t.qty) {
-    game.toast(s, `Không đủ ${ITEMS[t.item].icon} ${ITEMS[t.item].name} để bán (bạn có ${have})`, 'error');
-    return;
-  }
-  // Round B: merchant talent (shopSellPriceFor).
-  const gain = shopSellPriceFor(t.item, p.eff)! * t.qty;
-  const next = cloneInventory(p.inv);
-  removeItem(next, t.item, t.qty);
-  if (addItem(next, 'coin', gain) > 0) {
-    game.toast(s, 'Túi đồ đã đầy', 'error');
-    return;
-  }
-  p.inv.splice(0, p.inv.length, ...next);
-  game.toast(s, `Đã bán ${qtyLabel(t.item, t.qty)} (+${gain} 🟡)`);
-  log(`Shop: ${p.name} sold ${t.qty} ${t.item} for ${gain} coins`);
+  game.traders.handleSell(s, p, m);
 }
 
 export function handleItemUpgrade(game: Game, s: Session, p: Player, m: Msg): void {

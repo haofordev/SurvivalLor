@@ -6,7 +6,7 @@
  * sends C2S struct ops: put (a bag slot that fits: an input or a fuel), take, plant / water / fertilize / harvest,
  * sleep (bed), pickup (asks twice). The server decides everything; the buttons only mirror it.
  */
-import { BUILDINGS, CAMPFIRE_RANGE, CAMPFIRE_WARMTH, FERTILIZER_SPEED, ITEMS, PLOT_WATER_SEC, SLEEP_FULL_SEC, STATION_NAMES, countItem, cropOf } from '../../../shared/index';
+import { BUILDINGS, CAMPFIRE_RANGE, CAMPFIRE_WARMTH, FERTILIZER_SPEED, ITEMS, PLOT_WATER_SEC, POWER_RANGE, SLEEP_FULL_SEC, STATION_NAMES, countItem, cropOf } from '../../../shared/index';
 import type { BuildingDef, BuildingState, Inventory, ItemId, ProcState, StructOp } from '../../../shared/index';
 import { el } from '../util/dom';
 import { costText, invCountsSig } from './items';
@@ -18,6 +18,10 @@ import './survival.css';
 export const WATER_ITEMS: ItemId[] = ['water_dirty', 'water_filtered', 'water', 'water_pure'];
 
 const it = (id: ItemId) => `${ITEMS[id].icon} ${ITEMS[id].name}`;
+
+function fmtMult(m: number): string {
+  return String(m).replace('.', ',');
+}
 
 function secText(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -38,7 +42,20 @@ export function structureLines(def: BuildingDef): string[] {
   if (def.rain) out.push(`Trời mưa: 1 ${it(def.rain.out)} mỗi ${secText(def.rain.sec)} (mưa to, bão ×2), chứa ${def.rain.capacity}`);
   if (def.produce) out.push(`Tự có 1 ${it(def.produce.out)} mỗi ${secText(def.produce.sec)}, chứa ${def.produce.capacity}`);
   if (def.farm) out.push('Gieo hạt, tưới nước (bình nước), bón phân, thu hoạch');
-  if (def.accepts) out.push(`Kho ${def.container ?? 0} ô, chỉ chứa: ${def.accepts.map((i) => ITEMS[i].icon).join(' ')}`);
+  if (def.accepts) out.push(`Kho ${def.container ?? 0} ô, chỉ chứa: ${def.accepts.length > 12 ? 'đồ ăn, nước uống' : def.accepts.map((i) => ITEMS[i].icon).join(' ')}`);
+  // Preservation and electricity (agent S, freshness.ts / electric.ts).
+  if (def.spoilMult !== undefined) {
+    out.push(
+      def.spoilMultUnpowered !== undefined
+        ? `🕒 Đồ ăn bên trong hỏng chậm: ×${fmtMult(def.spoilMult)} khi có điện, ×${fmtMult(def.spoilMultUnpowered)} khi mất điện`
+        : `🕒 Đồ ăn bên trong hỏng chậm: ×${fmtMult(def.spoilMult)} so với trong túi`,
+    );
+  }
+  if (def.power?.produce) out.push(`⚡ Phát ${def.power.produce} điện${def.power.solar ? ' khi có nắng (ít hơn khi mưa, sương; ban đêm không phát)' : ''}`);
+  if (def.power?.fuel) out.push(`⛽ Nhiên liệu: ${def.power.fuel.map((f) => `${it(f.item)} = ${secText(f.sec)}`).join(', ')}. Chỉ đốt khi có nơi dùng điện`);
+  if (def.power?.use) out.push(`🔌 Cần ${def.power.use} điện (máy phát, pin mặt trời, ắc quy trong ${POWER_RANGE} ô)`);
+  if (def.power?.store) out.push(`🔋 Chứa ${def.power.store} điện, sạc bằng điện dư`);
+  if (def.power) out.push(`Công trình điện cách nhau tối đa ${POWER_RANGE} ô thì nối thành một mạng (của bạn và thị trấn)`);
   if (def.fire) out.push(`🔥 Khi đang cháy: sưởi ấm +${CAMPFIRE_WARMTH}°C và hong khô trong vòng ${CAMPFIRE_RANGE} ô`);
   if (def.sleep) out.push(`💤 Ngủ ở đây: hồi đầy tỉnh táo trong ${SLEEP_FULL_SEC.BED} giây`);
   if (def.station) out.push(`Trạm: ${STATION_NAMES[def.station]} (đứng gần để chế tạo)`);
@@ -131,6 +148,7 @@ export class StructurePanel extends Panel {
       out.push(box);
     }
     if (def.farm) out.push(this.farmBox(p, inv));
+    if (def.power) out.push(this.powerBox(def, p, inv));
     if (def.accepts && def.container) {
       out.push(
         el('div', { class: 'struct-section' }, [
@@ -255,6 +273,43 @@ export class StructurePanel extends Panel {
           text: `Túi không có gì dùng được. Nhận: ${[...inputs].map((x) => ITEMS[x].icon).join(' ')}${fuels.size ? ` · chất đốt ${[...fuels].map((x) => ITEMS[x].icon).join(' ')}` : ''}`,
         }),
       );
+    return box;
+  }
+
+  /** Electricity (agent S): status of this building and its network; generator fuel buttons. */
+  private powerBox(def: BuildingDef, p: ProcState, inv: Inventory): HTMLElement {
+    const pw = def.power!;
+    const box = el('div', { class: 'struct-section' }, [el('div', { class: 'section-title', text: '⚡ Điện' })]);
+    const row = (label: string, text: string, warn = false) =>
+      el('div', { class: `struct-row${warn ? ' warn' : ''}` }, [el('span', { class: 'struct-label', text: label }), el('span', { class: 'struct-stack', text })]);
+    if (pw.use) box.append(row('Trạng thái:', (p.pw ?? 0) > 0 ? '✅ Có điện' : '❌ Mất điện', !((p.pw ?? 0) > 0)));
+    if (pw.produce) box.append(row('Đang phát:', (p.pw ?? 0) > 0 ? `${p.pw} ⚡` : pw.fuel && !(p.fuel ?? 0) ? 'tắt (hết nhiên liệu)' : 'nghỉ (không cần điện)', !((p.pw ?? 0) > 0)));
+    if (pw.fuel) box.append(row('⛽ Nhiên liệu:', (p.fuel ?? 0) > 0 ? `còn ${secText(p.fuel ?? 0)}` : 'hết', !((p.fuel ?? 0) > 0)));
+    if (pw.store) box.append(row('🔋 Đang chứa:', `${Math.round(p.chg ?? 0)} / ${pw.store}`));
+    if (p.net) {
+      const [prod, use, stored, cap] = p.net;
+      box.append(el('div', { class: 'muted', text: `Mạng điện: phát ${prod} · dùng ${use}${cap ? ` · ắc quy ${stored}/${cap}` : ''}` }));
+    }
+    if (pw.fuel) {
+      const fuels = new Set(pw.fuel.map((f) => f.item));
+      const seen = new Set<ItemId>();
+      const rows: HTMLElement[] = [];
+      inv.forEach((s, slot) => {
+        if (!s || !fuels.has(s.item) || seen.has(s.item)) return;
+        seen.add(s.item);
+        rows.push(
+          el('div', { class: 'struct-put' }, [
+            el('span', { class: 'struct-put-name', text: `${ITEMS[s.item].icon} ${ITEMS[s.item].name} (${countItem(inv, s.item)})` }),
+            el('button', { class: 'btn btn-small', text: '+1', onclick: () => this.send('put', slot, 1, 'fuel') }),
+            el('button', { class: 'btn btn-small', text: '+5', disabled: s.qty < 2, onclick: () => this.send('put', slot, Math.min(5, s.qty), 'fuel') }),
+            el('button', { class: 'btn btn-small btn-primary', text: `Cả ô (${s.qty})`, onclick: () => this.send('put', slot, undefined, 'fuel') }),
+          ]),
+        );
+      });
+      box.append(el('div', { class: 'section-title', text: '➕ Thêm nhiên liệu' }));
+      if (rows.length) box.append(...rows);
+      else box.append(el('div', { class: 'muted', text: `Túi không có nhiên liệu: ${[...fuels].map((x) => ITEMS[x].icon).join(' ')}` }));
+    }
     return box;
   }
 

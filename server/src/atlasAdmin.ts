@@ -10,8 +10,14 @@ import { findFreeSpot } from './players';
 /** Handles the atlas admin commands; false = not one of them. */
 export function handleAtlasAdmin(game: Game, s: Session, m: Record<string, unknown>): boolean {
   if (m.cmd !== 'revealMap' && m.cmd !== 'teleport') return false;
-  const p = s.player;
-  if (!game.open || !s.inWorld || !p) {
+  // Economy round (agent E): teleport may name another online player (smoke tests put a shopper next to a trader).
+  const target = m.cmd === 'teleport' && typeof m.name === 'string' ? game.sessionOf(m.name.toLowerCase()) : s;
+  if (!target) {
+    game.toast(s, 'Người chơi không online', 'error');
+    return true;
+  }
+  const p = target.player;
+  if (!game.open || !target.inWorld || !p) {
     game.toast(s, 'Thế giới chưa mở', 'error');
     return true;
   }
@@ -40,8 +46,8 @@ export function handleAtlasAdmin(game: Game, s: Session, m: Record<string, unkno
   p.x = spot.x;
   p.y = spot.y;
   p.lastPosAt = performance.now();
-  game.send(s, { t: 'correct', x: p.x, y: p.y });
-  log(`Admin ${s.name} teleported to ${spot.x},${spot.y}`);
+  game.send(target, { t: 'correct', x: p.x, y: p.y });
+  log(`Admin ${s.name} teleported ${target === s ? '' : `${p.name} `}to ${spot.x},${spot.y}`);
   game.toast(s, `Đã dịch chuyển tới (${Math.floor(spot.x)}, ${Math.floor(spot.y)})`);
   return true;
 }

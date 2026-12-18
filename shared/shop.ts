@@ -1,14 +1,12 @@
 /**
  * NPC shop (cửa hàng) and item upgrades (nâng cấp vật phẩm). Added 2026-12-17, same protocol version.
  *
- * Shop: usable anywhere (key B), no stock limit. It sells each SHOP_ITEMS entry at `price` coins per unit
- * and buys it back from players at shopSellPrice = price × SHOP_BUYBACK (half: the shop sells wood at 2,
- * buys it at 1). Only SHOP_ITEMS can be bought or sold there; coins and ancient shards never.
+ * Shop: since the economy round (2026-12-18) there is no global shop: trading happens at trader NPCs with their own
+ * stock (traders.ts). SHOP_ITEMS is the base price list of traders (traderBasePrice, plus TRADER_EXTRA_PRICES).
  *
  * Upgrades: a crafted tool or weapon (ITEMS kind 'tool' / 'weapon', maxStack 1) carries an upgrade level in
  * its inventory slot (Slot.lvl, 0..ITEM_MAX_LEVEL; missing = 0). Upgrading to level L pays itemUpgradeCost(L)
- * and needs the workbench, like crafting: within STATION_RANGE of one, or inside the fence of your own (or a
- * town member's) house. Each level adds ITEM_LEVEL_DAMAGE × base damage and, for a tool, ITEM_LEVEL_GATHER
+ * and needs the workbench, like crafting: within STATION_RANGE of one, or near a blacksmith NPC. Each level adds ITEM_LEVEL_DAMAGE × base damage and, for a tool, ITEM_LEVEL_GATHER
  * gather power on the node kinds it is made for (the axe on trees, the pickaxe on rocks). Talents still apply
  * on top (see hitDamage / gatherPowerWith in progression.ts). The level stays with the item through swaps,
  * house storage and saves. The market never takes an upgraded item: removeItem uses plain copies first, and
@@ -23,18 +21,16 @@ import { MARKET_MAX_LISTINGS } from './constants';
 
 // ---------------------------------------------------------------- Shop
 
-/** The shop buys back at this fraction of its selling price (rounded down, at least 1 coin). */
-export const SHOP_BUYBACK = 0.5;
-/** Most units per shopBuy / shopSell request. */
+/** Most units per shopBuy / shopSell request (traders). */
 export const SHOP_MAX_QTY = 9999;
 
 export interface ShopEntry {
   item: ItemId;
-  /** Coins per unit the player pays to buy it from the shop. */
+  /** Base coins per unit (a trader's price at full stock). */
   price: number;
 }
 
-/** What the shop trades, in display order. Prices are even, so the buy-back is exactly half. */
+/** Base price list of traders, in display order (traders.ts picks what each trader carries). */
 export const SHOP_ITEMS: ShopEntry[] = [
   { item: 'wood', price: 2 },
   { item: 'stone', price: 4 },
@@ -56,35 +52,6 @@ export const SHOP_ITEMS: ShopEntry[] = [
   // Round B (2026-12-18): tier E class scrolls (classes.ts CLASS_SCROLL_SHOP).
   ...(Object.entries(CLASS_SCROLL_SHOP) as [ClassId, number][]).map(([c, price]) => ({ item: CLASS_SCROLLS[c], price })),
 ];
-
-/** Coins per unit to buy `item` from the shop, or null when the shop does not trade it. */
-export function shopBuyPrice(item: ItemId): number | null {
-  return SHOP_ITEMS.find((e) => e.item === item)?.price ?? null;
-}
-
-/** Coins per unit the shop pays for `item` (half its price), or null when the shop does not trade it. */
-export function shopSellPrice(item: ItemId): number | null {
-  const price = shopBuyPrice(item);
-  return price === null ? null : Math.max(1, Math.floor(price * SHOP_BUYBACK));
-}
-
-/**
- * Round B (2026-12-18): price a player pays per unit after the bargainer talent (TalentEffects.shopBuyMult):
- * ceil(price × mult), at least 1. null when the shop does not trade it. Server and client both use this.
- */
-export function shopBuyPriceFor(item: ItemId, eff: Pick<TalentEffects, 'shopBuyMult'>): number | null {
-  const price = shopBuyPrice(item);
-  return price === null ? null : Math.max(1, Math.ceil(price * eff.shopBuyMult - 1e-9));
-}
-
-/**
- * Round B (2026-12-18): coins per unit the shop pays a player after the merchant talent (TalentEffects.shopSellMult):
- * floor(buy-back × mult), at least 1. The talent caps (buy ≥ 0.7, sell ≤ 1.3 × half) keep it below the buy price.
- */
-export function shopSellPriceFor(item: ItemId, eff: Pick<TalentEffects, 'shopSellMult'>): number | null {
-  const back = shopSellPrice(item);
-  return back === null ? null : Math.max(1, Math.floor(back * eff.shopSellMult + 1e-9));
-}
 
 /** Round B (2026-12-18): open market orders a player may have: MARKET_MAX_LISTINGS + the stall_keeper talent. */
 export function marketOrderLimit(eff: Pick<TalentEffects, 'marketSlots'>): number {
@@ -116,14 +83,14 @@ export function slotLevel(s: Slot | null | undefined): number {
 
 /**
  * Cost to upgrade an item to level `to` (1..ITEM_MAX_LEVEL): 10·L wood, 10·L stone, 10·L coins, and from
- * level 4 on also L − 3 ancient shards. Total from +0 to +5: 150 wood, 150 stone, 150 coins, 3 shards.
- * Gear of tier 2 / 3 (gear.ts, pass `item`) also takes 2·(tier − 1)·L crystals (tier 2: 30 for +0 → +5, tier 3: 60).
+ * level 4 on also L − 3 relics. Total from +0 to +5: 150 wood, 150 stone, 150 coins, 3 relics.
+ * Gear of tier 2 / 3 (gear.ts, pass `item`) also takes (tier − 1)·⌈L/2⌉ more relics (tier 2: 9 for +0 → +5, tier 3: 18).
  */
 export function itemUpgradeCost(to: number, item?: ItemId): Cost {
   const cost: Cost = { wood: 10 * to, stone: 10 * to, coin: 10 * to };
-  if (to >= 4) cost.ancient_shard = to - 3;
   const tier = item ? ITEMS[item].gear?.tier ?? 0 : 0;
-  if (tier >= 2) cost.crystal = 2 * (tier - 1) * to;
+  const relic = (to >= 4 ? to - 3 : 0) + (tier >= 2 ? (tier - 1) * Math.ceil(to / 2) : 0);
+  if (relic > 0) cost.relic = relic;
   return cost;
 }
 

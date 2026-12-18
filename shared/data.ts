@@ -27,16 +27,16 @@ export interface ItemDef {
   cooldown?: number;
   /** Gather power against node kinds when held. Missing kind = 1. */
   gather?: Partial<Record<NodeKind, number>>;
-  /** Hunger restored when used. */
+  /** Hunger restored when used: PERCENT of max hunger (fix round 2026-12-18; 25 = 25 %). */
   food?: number;
-  /** HP restored when used. */
+  /** HP restored when used: PERCENT of max hp (fix round 2026-12-18). */
   heal?: number;
-  /** Stamina restored when used (eating, drinking from a water flask). */
+  /** Stamina restored when used: PERCENT of max stamina (fix round 2026-12-18). */
   stamina?: number;
   /**
    * Ranged weapon (bow): hits monsters within `range` tiles (player center to monster center, minus the
-   * monster radius) and over house fences; every shot takes one `ammo` from the inventory.
-   * Without `ranged` a weapon is melee: HIT_RANGE, and never across an intact fence (see fenceSeparates).
+   * monster radius); every shot takes one `ammo` from the inventory.
+   * Without `ranged` a weapon is melee: HIT_RANGE.
    */
   ranged?: {
     range: number;
@@ -44,7 +44,7 @@ export interface ItemDef {
     ammo?: ItemId;
     /** Projectile tiles / s (COMBAT.arrowSpeed if missing). */
     speed?: number;
-    /** Magic bolt (staff): magic damage type (INT), cannot gather, shoots over fences like a bow. */
+    /** Magic bolt (staff): magic damage type (INT), cannot gather, shoots like a bow. */
     magic?: boolean;
   };
   /** Weapon tuning (combat.ts weaponStats; 2026-12-17): melee reach (HIT_RANGE if missing), stamina per hit
@@ -66,7 +66,7 @@ export interface ItemDef {
   /** Class scroll (Cuộn lớp): using it (F / right click) makes the player this class and uses up the scroll (classes.ts). */
   classScroll?: ClassId;
   // ---- Survival 2026-12-18 (survival.ts)
-  /** Thirst restored when used, as a FRACTION of max thirst (0.4 = 40 %). */
+  /** Thirst restored when used: PERCENT of max thirst (fix round 2026-12-18, was a fraction); negative = thirstier. */
   thirst?: number;
   /** Using it gives this item back (a drunk bottle gives an empty bottle). */
   returns?: ItemId;
@@ -76,7 +76,7 @@ export interface ItemDef {
   buff?: { status: StatusId; sec: number };
   /** Statuses removed on use (medicine). bleed for bandages. */
   cures?: StatusId[];
-  /** Perishable: on average turns into spoiled_food after this many minutes (survival.ts spoilChance). Missing = never. */
+  /** Perishable: a fresh stack lasts spoilMin × SPOIL_TIME_MULT minutes in the bag (freshness.ts). Missing = never spoils. */
   spoilMin?: number;
   /** Clothing (gear part 'cloak'): + °C felt; and wetness gain × rain (0.2 = raincoat). */
   warmth?: number;
@@ -87,7 +87,7 @@ export interface ItemDef {
   fertilizer?: boolean;
   /** Learning item of a blueprint (bp_*; blueprintOfItem). */
   blueprint?: BlueprintId;
-  /** Tent: lets the player sleep out of the fence (C2S sleep). Not used up. */
+  /** Tent: lets the player sleep away from home (C2S sleep). Not used up. */
   tent?: boolean;
   /** Fishing rod (C2S fish). */
   rod?: boolean;
@@ -144,11 +144,13 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   stone: { id: 'stone', name: 'Đá', icon: '⛰️', kind: 'resource', maxStack: STACK_MAX },
   fiber: { id: 'fiber', name: 'Sợi', icon: '🌿', kind: 'resource', maxStack: STACK_MAX },
   coin: { id: 'coin', name: 'Xu', icon: '🟡', kind: 'resource', maxStack: STACK_MAX },
-  ancient_shard: { id: 'ancient_shard', name: 'Mảnh cổ vật', icon: '💎', kind: 'resource', maxStack: STACK_MAX },
-  berries: { id: 'berries', name: 'Quả mọng', icon: '🍇', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 15, thirst: 0.05, spoilMin: 40 },
-  raw_meat: { id: 'raw_meat', name: 'Thịt sống', icon: '🥩', kind: 'food', maxStack: STACK_MAX, food: 5, stamina: 10, illness: 0.3, spoilMin: 20 },
-  cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: STACK_MAX, food: 30, heal: 10, stamina: 50, spoilMin: 60 },
-  bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 30, cures: ['bleed'] },
+  // Economy round (2026-12-18): the one rare currency (replaces Mảnh cổ vật and Tinh thạch). Only from bosses, lair
+  // claims, dungeon floors and rare chests; traders never sell it (traders.ts).
+  relic: { id: 'relic', name: 'Di vật', icon: '💎', kind: 'resource', maxStack: STACK_MAX },
+  berries: { id: 'berries', name: 'Quả mọng', icon: '🍇', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 10, thirst: 3, spoilMin: 40 },
+  raw_meat: { id: 'raw_meat', name: 'Thịt sống', icon: '🥩', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 5, illness: 0.3, spoilMin: 20 },
+  cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: STACK_MAX, food: 25, heal: 10, stamina: 30, spoilMin: 60 },
+  bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 25, cures: ['bleed'] },
   stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3 } },
   stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3, iron_vein: 1, copper_vein: 1 } },
   // Weapon balance 2026-12-17 (combat.ts): sword = balanced, spear = reach + knockback but slow, guardian sword = high
@@ -161,11 +163,9 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   arrow: { id: 'arrow', name: 'Mũi tên', icon: '➶', kind: 'resource', maxStack: STACK_MAX },
   // Water flask: drink anywhere (F). Sold in the shop; at a lake or river you can drink for free (C2S drink).
   // Survival 2026-12-18: "Nước sạch" (boiled quality; shop, boiling pot, well), drinking gives the bottle back.
-  water: { id: 'water', name: 'Nước sạch', icon: '💧', kind: 'food', maxStack: STACK_MAX, stamina: 60, thirst: 0.5, returns: 'empty_bottle' },
-  // 2026-12-17: dungeon resource (hầm ngục, dungeon.ts): dropped by dungeon monsters and floor bosses, used for tier 2 / 3 gear.
-  crystal: { id: 'crystal', name: 'Tinh thạch', icon: '🔷', kind: 'resource', maxStack: STACK_MAX },
+  water: { id: 'water', name: 'Nước sạch', icon: '💧', kind: 'food', maxStack: STACK_MAX, stamina: 15, thirst: 20, returns: 'empty_bottle' },
   // Gear sets (trang bị, gear.ts). atk = +% damage on monsters, def = defense points. Tier 1 is crafted from basic
-  // resources, tier 2 needs dungeon crystals, tier 3 also ancient shards (or drops from deep floor bosses).
+  // resources, tiers 2 / 3 need relics (or drops from deep floor bosses).
   hunter_knife: { id: 'hunter_knife', name: 'Dao săn', icon: '🔪', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 1, atk: 10, def: 0 } },
   hunter_vest: { id: 'hunter_vest', name: 'Áo da', icon: '🦺', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 1, atk: 0, def: 10 } },
   hunter_gloves: { id: 'hunter_gloves', name: 'Găng da', icon: '🧤', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 1, atk: 4, def: 4 } },
@@ -178,7 +178,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   royal_armor: { id: 'royal_armor', name: 'Giáp cổ vương', icon: '🛡️', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 3, atk: 0, def: 45 } },
   royal_gloves: { id: 'royal_gloves', name: 'Găng cổ vương', icon: '🦾', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 3, atk: 18, def: 18 } },
   royal_boots: { id: 'royal_boots', name: 'Giày cổ vương', icon: '👢', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 3, atk: 0, def: 27 } },
-  // RPG overhaul 2026-12-18. Druid staff: magic bolts (magic damage from INT), no ammo, shoots over fences like a bow.
+  // RPG overhaul 2026-12-18. Druid staff: magic bolts (magic damage from INT), no ammo, shoots like a bow.
   wood_staff: {
     id: 'wood_staff', name: 'Gậy gỗ', icon: '🔮', kind: 'weapon', maxStack: 1, damage: 7, cooldown: 0.9,
     ranged: { range: 7, speed: 11, magic: true }, crit: 0.06, animMs: 300,
@@ -198,9 +198,9 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   ...classScrollItems(),
   // ---- Survival 2026-12-18 (survival.ts). Water ladder: dirty < filtered < water (clean) < pure.
   empty_bottle: { id: 'empty_bottle', name: 'Bình rỗng', icon: '🍶', kind: 'resource', maxStack: STACK_MAX },
-  water_dirty: { id: 'water_dirty', name: 'Nước chưa lọc', icon: '🥤', kind: 'food', maxStack: STACK_MAX, thirst: 0.4, stamina: 20, illness: 0.25, returns: 'empty_bottle' },
-  water_filtered: { id: 'water_filtered', name: 'Nước lọc', icon: '🚰', kind: 'food', maxStack: STACK_MAX, thirst: 0.45, stamina: 40, illness: 0.03, returns: 'empty_bottle' },
-  water_pure: { id: 'water_pure', name: 'Nước tinh khiết', icon: '🧊', kind: 'food', maxStack: STACK_MAX, thirst: 0.6, stamina: 80, heal: 5, returns: 'empty_bottle' },
+  water_dirty: { id: 'water_dirty', name: 'Nước chưa lọc', icon: '🥤', kind: 'food', maxStack: STACK_MAX, thirst: 15, stamina: 5, illness: 0.25, returns: 'empty_bottle' },
+  water_filtered: { id: 'water_filtered', name: 'Nước lọc', icon: '🚰', kind: 'food', maxStack: STACK_MAX, thirst: 18, stamina: 10, illness: 0.03, returns: 'empty_bottle' },
+  water_pure: { id: 'water_pure', name: 'Nước tinh khiết', icon: '🧊', kind: 'food', maxStack: STACK_MAX, thirst: 40, stamina: 25, heal: 5, returns: 'empty_bottle' },
   sand: { id: 'sand', name: 'Cát', icon: '⏳', kind: 'resource', maxStack: STACK_MAX },
   gravel: { id: 'gravel', name: 'Sỏi', icon: '🔘', kind: 'resource', maxStack: STACK_MAX },
   clay: { id: 'clay', name: 'Đất sét', icon: '🟤', kind: 'resource', maxStack: STACK_MAX },
@@ -210,23 +210,23 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   hide: { id: 'hide', name: 'Da thú', icon: '🟫', kind: 'resource', maxStack: STACK_MAX },
   bone: { id: 'bone', name: 'Xương', icon: '🦴', kind: 'resource', maxStack: STACK_MAX },
   fertilizer: { id: 'fertilizer', name: 'Phân bón', icon: '💩', kind: 'resource', maxStack: STACK_MAX, fertilizer: true },
-  fish_raw: { id: 'fish_raw', name: 'Cá sống', icon: '🐟', kind: 'food', maxStack: STACK_MAX, food: 6, stamina: 10, illness: 0.2, spoilMin: 15 },
-  fish_cooked: { id: 'fish_cooked', name: 'Cá nướng', icon: '🍣', kind: 'food', maxStack: STACK_MAX, food: 25, heal: 10, stamina: 40, spoilMin: 45 },
-  smoked_fish: { id: 'smoked_fish', name: 'Cá hun khói', icon: '🐠', kind: 'food', maxStack: STACK_MAX, food: 22, heal: 5, stamina: 30 },
-  dried_meat: { id: 'dried_meat', name: 'Thịt khô', icon: '🥓', kind: 'food', maxStack: STACK_MAX, food: 25, heal: 5, stamina: 30, thirst: -0.05 },
-  mushroom: { id: 'mushroom', name: 'Nấm', icon: '🍄', kind: 'food', maxStack: STACK_MAX, food: 5, stamina: 10, illness: 0.15, spoilMin: 30 },
-  carrot: { id: 'carrot', name: 'Cà rốt', icon: '🥕', kind: 'food', maxStack: STACK_MAX, food: 10, stamina: 15, thirst: 0.05, spoilMin: 90 },
-  potato: { id: 'potato', name: 'Khoai tây', icon: '🥔', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 10, spoilMin: 120 },
-  baked_potato: { id: 'baked_potato', name: 'Khoai nướng', icon: '🍠', kind: 'food', maxStack: STACK_MAX, food: 28, heal: 8, stamina: 40, spoilMin: 60, buff: { status: 'well_fed', sec: 180 } },
+  fish_raw: { id: 'fish_raw', name: 'Cá sống', icon: '🐟', kind: 'food', maxStack: STACK_MAX, food: 7, stamina: 5, illness: 0.2, spoilMin: 15 },
+  fish_cooked: { id: 'fish_cooked', name: 'Cá nướng', icon: '🍣', kind: 'food', maxStack: STACK_MAX, food: 22, heal: 8, stamina: 25, spoilMin: 45 },
+  smoked_fish: { id: 'smoked_fish', name: 'Cá hun khói', icon: '🐠', kind: 'food', maxStack: STACK_MAX, food: 18, heal: 5, stamina: 20 },
+  dried_meat: { id: 'dried_meat', name: 'Thịt khô', icon: '🥓', kind: 'food', maxStack: STACK_MAX, food: 20, heal: 5, stamina: 20, thirst: -5 },
+  mushroom: { id: 'mushroom', name: 'Nấm', icon: '🍄', kind: 'food', maxStack: STACK_MAX, food: 5, stamina: 5, illness: 0.15, spoilMin: 30 },
+  carrot: { id: 'carrot', name: 'Cà rốt', icon: '🥕', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 8, thirst: 3, spoilMin: 90 },
+  potato: { id: 'potato', name: 'Khoai tây', icon: '🥔', kind: 'food', maxStack: STACK_MAX, food: 6, stamina: 5, spoilMin: 120 },
+  baked_potato: { id: 'baked_potato', name: 'Khoai nướng', icon: '🍠', kind: 'food', maxStack: STACK_MAX, food: 22, heal: 8, stamina: 25, spoilMin: 60, buff: { status: 'well_fed', sec: 180 } },
   vegetable_soup: {
-    id: 'vegetable_soup', name: 'Súp rau', icon: '🥣', kind: 'food', maxStack: STACK_MAX, food: 35, heal: 15, stamina: 60, thirst: 0.3, spoilMin: 45,
+    id: 'vegetable_soup', name: 'Súp rau', icon: '🥣', kind: 'food', maxStack: STACK_MAX, food: 35, heal: 15, stamina: 35, thirst: 15, spoilMin: 45,
     buff: { status: 'well_fed', sec: 300 },
   },
   fish_stew: {
-    id: 'fish_stew', name: 'Canh cá', icon: '🍲', kind: 'food', maxStack: STACK_MAX, food: 40, heal: 20, stamina: 60, thirst: 0.25, spoilMin: 45,
+    id: 'fish_stew', name: 'Canh cá', icon: '🍲', kind: 'food', maxStack: STACK_MAX, food: 35, heal: 18, stamina: 35, thirst: 12, spoilMin: 45,
     buff: { status: 'well_fed', sec: 360 },
   },
-  spoiled_food: { id: 'spoiled_food', name: 'Đồ ôi', icon: '🤮', kind: 'food', maxStack: STACK_MAX, food: 2, illness: 0.8 },
+  spoiled_food: { id: 'spoiled_food', name: 'Đồ ôi', icon: '🤮', kind: 'food', maxStack: STACK_MAX, food: 3, illness: 0.8 },
   carrot_seed: { id: 'carrot_seed', name: 'Hạt cà rốt', icon: '🌰', kind: 'resource', maxStack: STACK_MAX, seed: true },
   potato_seed: { id: 'potato_seed', name: 'Củ giống khoai', icon: '🟤', kind: 'resource', maxStack: STACK_MAX, seed: true },
   herb_seed: { id: 'herb_seed', name: 'Hạt thảo dược', icon: '🌾', kind: 'resource', maxStack: STACK_MAX, seed: true },
@@ -234,7 +234,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   antiseptic: { id: 'antiseptic', name: 'Thuốc sát trùng', icon: '🧪', kind: 'medical', maxStack: STACK_MAX, heal: 5, cures: ['infected', 'bleed'], buff: { status: 'clean', sec: 300 } },
   medicine: { id: 'medicine', name: 'Thuốc', icon: '💊', kind: 'medical', maxStack: STACK_MAX, heal: 30, cures: ['sick', 'infected', 'poison', 'bleed', 'burn'] },
   medkit: {
-    id: 'medkit', name: 'Bộ sơ cứu', icon: '🧰', kind: 'medical', maxStack: STACK_MAX, heal: 80, cures: ['sick', 'infected', 'poison', 'bleed', 'burn'],
+    id: 'medkit', name: 'Bộ sơ cứu', icon: '🧰', kind: 'medical', maxStack: STACK_MAX, heal: 60, cures: ['sick', 'infected', 'poison', 'bleed', 'burn'],
     buff: { status: 'clean', sec: 300 },
   },
   fishing_rod: { id: 'fishing_rod', name: 'Cần câu', icon: '🎣', kind: 'tool', maxStack: 1, damage: 3, cooldown: 0.8, rod: true },
@@ -259,6 +259,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   lab_keycard: { id: 'lab_keycard', name: 'Thẻ từ phòng thí nghiệm', icon: '💳', kind: 'resource', maxStack: 1, bound: true },
   /** Using it reveals one undiscovered hidden location (atlas.ts) and is used up. */
   old_map: { id: 'old_map', name: 'Bản đồ cũ', icon: '🗺️', kind: 'resource', maxStack: STACK_MAX },
+  // Electricity (agent S, fix round 2026-12-18; electric.ts): copper wire is smelted from copper ore at a campfire;
+  // electronic parts and fuel cans come from city / industrial chests and factory lairs.
+  copper_wire: { id: 'copper_wire', name: 'Dây đồng', icon: '🔌', kind: 'resource', maxStack: STACK_MAX },
+  electronic_parts: { id: 'electronic_parts', name: 'Linh kiện điện tử', icon: '📟', kind: 'resource', maxStack: STACK_MAX },
+  fuel_can: { id: 'fuel_can', name: 'Can xăng', icon: '⛽', kind: 'resource', maxStack: STACK_MAX },
 };
 
 /**
@@ -306,15 +311,13 @@ export interface NodeDef {
   /** Node hp. Each hit removes `gatherPower` hp and gives drops = removed hp × perPower. */
   maxHp: number;
   blocks: boolean;
-  /** Seconds of open-world time before a depleted node regrows (only when NODES_REGROW is on; it is off). */
-  respawnSec: number;
   drops: { item: ItemId; perPower: number }[];
   /** Survival 2026-12-18: extra drops, each hit that removes hp has `chance` to give `qty` more (gravel from rock, seeds from bushes). */
   bonus?: { item: ItemId; qty: number; chance: number }[];
   /**
    * Survival 2026-12-18: renewable. Gathered-out nodes of this kind come back (the server keeps each kind near its
    * target count): one new node at a random fitting spot every regrowSec / missing nodes of world time, never within
-   * REGROW_PLAYER_MIN of a player or inside a fence. Missing = never (none: the user wanted renewable sources).
+   * REGROW_PLAYER_MIN of a player or inside a home claim. Missing = never (none: the user wanted renewable sources).
    */
   regrowSec?: number;
   /** Terrain the node is generated / regrown on (survival.ts nodes; trees, rocks, bushes keep the mapgen rules). */
@@ -329,9 +332,9 @@ export interface NodeDef {
 }
 
 export const NODES: Record<NodeKind, NodeDef> = {
-  tree: { kind: 'tree', name: 'Cây', maxHp: 20, blocks: true, respawnSec: 300, drops: [{ item: 'wood', perPower: 1 }], tool: 'stone_axe', regrowSec: 1800, color: '#2f6b2f' },
+  tree: { kind: 'tree', name: 'Cây', maxHp: 20, blocks: true, drops: [{ item: 'wood', perPower: 1 }], tool: 'stone_axe', regrowSec: 1800, color: '#2f6b2f' },
   rock: {
-    kind: 'rock', name: 'Đá', maxHp: 20, blocks: true, respawnSec: 420, drops: [{ item: 'stone', perPower: 1 }], bonus: [{ item: 'gravel', qty: 1, chance: 0.4 }],
+    kind: 'rock', name: 'Đá', maxHp: 20, blocks: true, drops: [{ item: 'stone', perPower: 1 }], bonus: [{ item: 'gravel', qty: 1, chance: 0.4 }],
     tool: 'stone_pickaxe', regrowSec: 3600, color: '#8a8a8a',
   },
   bush: {
@@ -339,7 +342,7 @@ export const NODES: Record<NodeKind, NodeDef> = {
     name: 'Bụi cây',
     maxHp: 4,
     blocks: false,
-    respawnSec: 180,
+   
     drops: [
       { item: 'berries', perPower: 1 },
       { item: 'fiber', perPower: 1 },
@@ -353,22 +356,22 @@ export const NODES: Record<NodeKind, NodeDef> = {
   },
   // Survival 2026-12-18: gathered by hand or any tool.
   herb: {
-    kind: 'herb', name: 'Bụi thảo dược', maxHp: 3, blocks: false, respawnSec: 1200, drops: [{ item: 'herb', perPower: 1 }],
+    kind: 'herb', name: 'Bụi thảo dược', maxHp: 3, blocks: false, drops: [{ item: 'herb', perPower: 1 }],
     bonus: [{ item: 'herb_seed', qty: 1, chance: 0.2 }], regrowSec: 1200, on: ['grass', 'forest'], color: '#5fbf6a',
   },
   mushroom: {
-    kind: 'mushroom', name: 'Cụm nấm', maxHp: 2, blocks: false, respawnSec: 1200, drops: [{ item: 'mushroom', perPower: 1 }], regrowSec: 1200,
+    kind: 'mushroom', name: 'Cụm nấm', maxHp: 2, blocks: false, drops: [{ item: 'mushroom', perPower: 1 }], regrowSec: 1200,
     on: ['forest'], color: '#c9624a',
   },
-  clay: { kind: 'clay', name: 'Mỏ đất sét', maxHp: 8, blocks: false, respawnSec: 1800, drops: [{ item: 'clay', perPower: 1 }], regrowSec: 1800, on: ['shore'], color: '#b07a52' },
-  sand: { kind: 'sand', name: 'Đống cát', maxHp: 8, blocks: false, respawnSec: 1200, drops: [{ item: 'sand', perPower: 1 }], regrowSec: 1200, on: ['sand'], color: '#e0cf8f' },
+  clay: { kind: 'clay', name: 'Mỏ đất sét', maxHp: 8, blocks: false, drops: [{ item: 'clay', perPower: 1 }], regrowSec: 1800, on: ['shore'], color: '#b07a52' },
+  sand: { kind: 'sand', name: 'Đống cát', maxHp: 8, blocks: false, drops: [{ item: 'sand', perPower: 1 }], regrowSec: 1200, on: ['sand'], color: '#e0cf8f' },
   // Atlas 2026-12-18: ore veins in the mountain region (mapgen; regrow like rocks). Any pickaxe.
   iron_vein: {
-    kind: 'iron_vein', name: 'Mạch quặng sắt', maxHp: 12, blocks: true, respawnSec: 3600, drops: [{ item: 'iron_ore', perPower: 1 }],
+    kind: 'iron_vein', name: 'Mạch quặng sắt', maxHp: 12, blocks: true, drops: [{ item: 'iron_ore', perPower: 1 }],
     bonus: [{ item: 'stone', qty: 1, chance: 0.5 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky'], color: '#8f6a5a',
   },
   copper_vein: {
-    kind: 'copper_vein', name: 'Mạch quặng đồng', maxHp: 12, blocks: true, respawnSec: 3600, drops: [{ item: 'copper_ore', perPower: 1 }],
+    kind: 'copper_vein', name: 'Mạch quặng đồng', maxHp: 12, blocks: true, drops: [{ item: 'copper_ore', perPower: 1 }],
     bonus: [{ item: 'stone', qty: 1, chance: 0.5 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky'], color: '#c07a3a',
   },
 };
@@ -395,7 +398,7 @@ export interface MonsterDef {
   nightOnly: boolean; // burns in daylight (unless summoned by a boss)
   /** Collision / hit radius. Missing = MONSTER_RADIUS. */
   radius?: number;
-  /** Multiplier on house-fence hits (see houseHitDamage in progression.ts). Missing = 1. */
+  /** Multiplier on raid hits against buildings (raidBuildingDamage in build.ts). Missing = 1. */
   buildingMult?: number;
   /** World boss: special AI and loot (see BOSS_* constants). */
   boss?: boolean;
@@ -469,7 +472,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     radius: 0.6, buildingMult: 2, nestBoss: true, xp: 150, drops: [], color: '#7a2f2f',
   },
   // 2026-12-17: dungeon monsters (hầm ngục). Stats before dungeonScale (floor, day, gate rank). Dungeon kills also
-  // pay dungeonKillBonus (more XP per floor, coins, crystals); see dungeon.ts.
+  // pay dungeonKillBonus (more XP per floor, coins, a relic chance); see dungeon.ts.
   // RPG overhaul 2026-12-18: skeletons are archers (keep distance, shoot bone arrows that fly and can be dodged).
   skeleton: {
     kind: 'skeleton', name: 'Bộ xương', maxHp: 40, speed: 2.4, damage: 8, attackCooldown: 1.4, aggroRange: 9, nightOnly: false, xp: 14,
@@ -607,7 +610,7 @@ export interface BuildingDef {
   /** At most one per player (core). */
   unique?: boolean;
   color: string;
-  // ---- Survival structures (2026-12-18, survival.ts). Placed with C2S place inside the own fence.
+  // ---- Survival structures (2026-12-18, survival.ts). Placed with C2S place (build rules: build.ts).
   /** Can be placed (C2S place). Cost = `cost`; pickup gives it all back. */
   place?: boolean;
   /** Needs this blueprint learned to place. */
@@ -629,12 +632,21 @@ export interface BuildingDef {
   fire?: boolean;
   /** Sleep here (C2S struct sleep, bed quality). */
   sleep?: boolean;
-  /** Food stored inside never spoils (fridge, 2026-12-18). Other containers (chest, core storage) spoil like the bag. */
-  keepsFresh?: boolean;
+  /**
+   * Preservation (agent S, fix round 2026-12-18; freshness.ts): food inside ages × spoilMult (missing = 1, like the
+   * bag). spoilMultUnpowered: used instead while the building has no power (fridge).
+   */
+  spoilMult?: number;
+  spoilMultUnpowered?: number;
+  /**
+   * Electricity (electric.ts): produce ⚡/s while running (solar: × solarFactor; fuel: generator, each item runs it
+   * `sec` seconds), use ⚡/s, store ⚡·s (battery).
+   */
+  power?: { produce?: number; use?: number; store?: number; solar?: boolean; fuel?: { item: ItemId; sec: number }[] };
 }
 
 const WATERS: ItemId[] = ['water_dirty', 'water_filtered', 'water', 'water_pure', 'empty_bottle'];
-/** What a fridge takes: everything that can spoil, plus any food or drink (kind 'food'). */
+/** What a food container (fridge, clay jar, insulated box) takes: everything that can spoil, plus any food or drink (kind 'food'). */
 function fridgeItems(): ItemId[] {
   return (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].spoilMin || ITEMS[id].kind === 'food');
 }
@@ -669,7 +681,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     type: 'tower', name: 'Tháp canh', icon: '🗼', maxHp: 400, cost: { wood: 40, stone: 30, iron_ore: 6 }, blocksPlayer: true, blocksMonster: true, light: 3,
     attack: { range: 7, damage: 10, cooldown: 1.0 }, color: '#7c6a55',
   },
-  // ---- Survival structures (2026-12-18). Non-blocking, 1 tile, inside the own fence only.
+  // ---- Survival structures (2026-12-18). Non-blocking, 1 tile.
   water_filter: {
     type: 'water_filter', name: 'Bộ lọc nước', icon: '🚰', maxHp: 50, cost: { wood: 6, cloth: 2, sand: 4, gravel: 4, charcoal: 2 }, blocksPlayer: false, blocksMonster: false,
     color: '#7a9cb0', place: true, blueprint: 'water_filter',
@@ -684,9 +696,33 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     type: 'rain_collector', name: 'Thùng hứng mưa', icon: '☔', maxHp: 50, cost: { wood: 15, cloth: 4, clay: 6 }, blocksPlayer: false, blocksMonster: false,
     color: '#6b8fa8', place: true, blueprint: 'rain_collector', rain: { out: 'water_filtered', sec: 25, capacity: 10 },
   },
+  // Preservation tiers (agent S, fix round 2026-12-18; freshness.ts): bag / storage / chest ×1, clay jar ×0.6,
+  // insulated box ×0.3, fridge ×0.05 with power (×0.3 without). Electricity: generator, solar panel, battery.
   fridge: {
-    type: 'fridge', name: 'Tủ lạnh', icon: '🧊', maxHp: 120, cost: { scrap_metal: 12, iron_ore: 6, copper_ore: 4, stone: 6 }, blocksPlayer: true, blocksMonster: true,
-    color: '#dfe7ee', place: true, container: 16, accepts: fridgeItems(), keepsFresh: true,
+    type: 'fridge', name: 'Tủ lạnh', icon: '❄️', maxHp: 120, cost: { scrap_metal: 12, copper_wire: 6, electronic_parts: 3, stone: 6 }, blocksPlayer: true,
+    blocksMonster: true, color: '#dfe7ee', place: true, blueprint: 'fridge', container: 16, accepts: fridgeItems(), spoilMult: 0.05, spoilMultUnpowered: 0.3,
+    power: { use: 2 },
+  },
+  clay_jar: {
+    type: 'clay_jar', name: 'Hũ sành', icon: '🏺', maxHp: 40, cost: { clay: 6, wood: 2 }, blocksPlayer: false, blocksMonster: false, color: '#b06a44',
+    place: true, container: 8, accepts: fridgeItems(), spoilMult: 0.6,
+  },
+  insulated_box: {
+    type: 'insulated_box', name: 'Thùng đá cách nhiệt', icon: '🧳', maxHp: 60, cost: { wood: 12, fiber: 8, cloth: 4, clay: 4 }, blocksPlayer: false,
+    blocksMonster: false, color: '#9ab8c8', place: true, container: 12, accepts: fridgeItems(), spoilMult: 0.3,
+  },
+  generator: {
+    type: 'generator', name: 'Máy phát điện', icon: '🎛️', maxHp: 150, cost: { scrap_metal: 15, iron_ore: 10, copper_wire: 6, electronic_parts: 1 }, blocksPlayer: true,
+    blocksMonster: true, color: '#7a6a3a', place: true, blueprint: 'generator',
+    power: { produce: 4, fuel: [{ item: 'wood', sec: 30 }, { item: 'charcoal', sec: 90 }, { item: 'fuel_can', sec: 600 }] },
+  },
+  solar_panel: {
+    type: 'solar_panel', name: 'Tấm pin mặt trời', icon: '☀️', maxHp: 60, cost: { scrap_metal: 8, copper_wire: 4, electronic_parts: 3, sand: 10 }, blocksPlayer: false,
+    blocksMonster: false, color: '#2a4a7a', place: true, blueprint: 'solar_panel', power: { produce: 3, solar: true },
+  },
+  battery: {
+    type: 'battery', name: 'Ắc quy', icon: '🔋', maxHp: 60, cost: { scrap_metal: 6, copper_wire: 4, electronic_parts: 2 }, blocksPlayer: false, blocksMonster: false,
+    color: '#3a7a4a', place: true, power: { store: 600 },
   },
   water_barrel: {
     type: 'water_barrel', name: 'Thùng chứa nước', icon: '🛢️', maxHp: 80, cost: { wood: 20, clay: 4 }, blocksPlayer: false, blocksMonster: false, color: '#7d5a36',
@@ -698,7 +734,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     process: { recipes: [{ in: 'water_dirty', out: 'water', sec: 8 }], capacity: 15, fuel: [{ item: 'wood', units: 3 }, { item: 'charcoal', units: 8 }] },
   },
   purifier: {
-    type: 'purifier', name: 'Máy lọc tiên tiến', icon: '⚗️', maxHp: 80, cost: { stone: 30, clay: 15, charcoal: 15, sand: 20, gravel: 20, ancient_shard: 1 },
+    type: 'purifier', name: 'Máy lọc tiên tiến', icon: '⚗️', maxHp: 80, cost: { stone: 30, clay: 15, charcoal: 15, sand: 20, gravel: 20, relic: 1 },
     blocksPlayer: false, blocksMonster: false, color: '#5aa0c8', place: true, blueprint: 'purifier',
     process: { recipes: [{ in: 'water_dirty', out: 'water_pure', sec: 5 }], capacity: 30, fuel: [{ item: 'charcoal', units: 30 }] },
   },
@@ -765,11 +801,13 @@ export const RECIPES: RecipeDef[] = [
   { id: 'spear', out: 'spear', qty: 1, cost: { wood: 8, fiber: 4, stone: 2 } },
   { id: 'bandage', out: 'bandage', qty: 1, cost: { fiber: 6 } },
   { id: 'stone_sword', out: 'stone_sword', qty: 1, cost: { wood: 5, stone: 12, fiber: 4 }, station: 'workbench' },
-  { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { ancient_shard: 2, stone: 20, wood: 10 }, station: 'workbench' },
+  { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { relic: 2, stone: 20, wood: 10 }, station: 'workbench' },
   { id: 'bow', out: 'bow', qty: 1, cost: { wood: 10, fiber: 8 } },
   // Atlas 2026-12-18: iron tools (mountain ores) and the boat (blueprint from quests / the shop).
   { id: 'iron_axe', out: 'iron_axe', qty: 1, cost: { wood: 10, iron_ore: 12, copper_ore: 4 }, station: 'workbench' },
   { id: 'iron_pickaxe', out: 'iron_pickaxe', qty: 1, cost: { wood: 10, iron_ore: 14, copper_ore: 4 }, station: 'workbench' },
+  // Electricity (agent S, fix round 2026-12-18): copper wire smelted at a campfire.
+  { id: 'copper_wire', out: 'copper_wire', qty: 2, cost: { copper_ore: 1, charcoal: 1 }, station: 'campfire' },
   { id: 'boat', out: 'boat', qty: 1, cost: { wood: 60, fiber: 20, iron_ore: 10, scrap_metal: 6 }, station: 'workbench', blueprint: 'boat' },
   // RPG overhaul 2026-12-18: druid staff, and what monster materials make.
   { id: 'wood_staff', out: 'wood_staff', qty: 1, cost: { wood: 12, fiber: 6, berries: 4 } },
@@ -777,19 +815,19 @@ export const RECIPES: RecipeDef[] = [
   { id: 'reforge_stone', out: 'reforge_stone', qty: 1, cost: { golem_core: 1, shadow_essence: 1, bone_dust: 2, coin: 20 }, station: 'workbench' },
   { id: 'arrow', out: 'arrow', qty: 10, cost: { wood: 3, stone: 2, fiber: 2 } },
   // 2026-12-17: gear (trang bị, gear.ts). Like tools, one of each (craftOnce counts the bag, house storage and worn gear).
-  // Tier 1 Bộ Thợ săn: anywhere. Tiers 2–3: the workbench (inside the own / a town member's house fence), crystals from dungeons.
+  // Tier 1 Bộ Thợ săn: anywhere. Tiers 2–3: the workbench, relics.
   { id: 'hunter_knife', out: 'hunter_knife', qty: 1, cost: { wood: 8, stone: 8, fiber: 6, coin: 10 } },
   { id: 'hunter_vest', out: 'hunter_vest', qty: 1, cost: { fiber: 20, wood: 6, coin: 15 } },
   { id: 'hunter_gloves', out: 'hunter_gloves', qty: 1, cost: { fiber: 10, coin: 8 } },
   { id: 'hunter_boots', out: 'hunter_boots', qty: 1, cost: { fiber: 10, wood: 4, coin: 8 } },
-  { id: 'crystal_hammer', out: 'crystal_hammer', qty: 1, cost: { crystal: 12, stone: 30, wood: 10, coin: 40 }, station: 'workbench' },
-  { id: 'crystal_armor', out: 'crystal_armor', qty: 1, cost: { crystal: 15, stone: 40, coin: 50 }, station: 'workbench' },
-  { id: 'crystal_gloves', out: 'crystal_gloves', qty: 1, cost: { crystal: 8, stone: 20, coin: 30 }, station: 'workbench' },
-  { id: 'crystal_boots', out: 'crystal_boots', qty: 1, cost: { crystal: 8, stone: 20, coin: 30 }, station: 'workbench' },
-  { id: 'royal_scepter', out: 'royal_scepter', qty: 1, cost: { crystal: 40, ancient_shard: 3, coin: 150 }, station: 'workbench' },
-  { id: 'royal_armor', out: 'royal_armor', qty: 1, cost: { crystal: 50, ancient_shard: 3, coin: 150 }, station: 'workbench' },
-  { id: 'royal_gloves', out: 'royal_gloves', qty: 1, cost: { crystal: 25, ancient_shard: 2, coin: 100 }, station: 'workbench' },
-  { id: 'royal_boots', out: 'royal_boots', qty: 1, cost: { crystal: 25, ancient_shard: 2, coin: 100 }, station: 'workbench' },
+  { id: 'crystal_hammer', out: 'crystal_hammer', qty: 1, cost: { relic: 3, stone: 30, wood: 10, coin: 40 }, station: 'workbench' },
+  { id: 'crystal_armor', out: 'crystal_armor', qty: 1, cost: { relic: 4, stone: 40, coin: 50 }, station: 'workbench' },
+  { id: 'crystal_gloves', out: 'crystal_gloves', qty: 1, cost: { relic: 2, stone: 20, coin: 30 }, station: 'workbench' },
+  { id: 'crystal_boots', out: 'crystal_boots', qty: 1, cost: { relic: 2, stone: 20, coin: 30 }, station: 'workbench' },
+  { id: 'royal_scepter', out: 'royal_scepter', qty: 1, cost: { relic: 10, coin: 150 }, station: 'workbench' },
+  { id: 'royal_armor', out: 'royal_armor', qty: 1, cost: { relic: 12, coin: 150 }, station: 'workbench' },
+  { id: 'royal_gloves', out: 'royal_gloves', qty: 1, cost: { relic: 7, coin: 100 }, station: 'workbench' },
+  { id: 'royal_boots', out: 'royal_boots', qty: 1, cost: { relic: 7, coin: 100 }, station: 'workbench' },
   // ---- Survival 2026-12-18 (survival.ts). Cooking food, boiling, charcoal and drying are done in structures over time
   // (BuildingDef.process); the instant "Thịt nướng" recipe is gone (a campfire cooks it).
   { id: 'cloth', out: 'cloth', qty: 1, cost: { fiber: 3 } },
@@ -807,7 +845,7 @@ export const RECIPES: RecipeDef[] = [
   { id: 'fish_stew', out: 'fish_stew', qty: 1, cost: { fish_cooked: 1, carrot: 1, potato: 1, water: 1 }, returns: { empty_bottle: 1 }, blueprint: 'hearty_meals', station: 'campfire' },
 ];
 
-/** Inside the fence of your own house (or a town member's) every station counts as present (see house.ts). */
+/** Display names of crafting stations (a real station building must be within STATION_RANGE). */
 export const STATION_NAMES: Record<StationType, string> = {
   workbench: 'Bàn chế tạo',
   campfire: 'Lửa trại',
@@ -894,7 +932,7 @@ export const STORY: StoryGoal[] = [
   // Build mode 2026-12-18: walls and a door replace the house upgrade (house2).
   { id: 'walls', title: 'Dựng tường', hint: 'Bảng Chế tạo (C), thẻ "🏗 Xây dựng": dựng 8 Tường gỗ quanh Lõi nhà trước khi trời tối', check: { kind: 'place', building: 'wall_wood', qty: 8 }, reward: { xp: 30, coin: 10 } },
   { id: 'door', title: 'Cửa gỗ', hint: 'Đặt một Cửa gỗ vào tường: người đi qua được, quái thì không', check: { kind: 'place', building: 'door_wood' }, reward: { xp: 20 } },
-  { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): chỉ cung mới bắn được quái từ trong hàng rào', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
+  { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): bắn quái từ xa, từ sau tường', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
   { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá tường. Giữ nhà, bắn cung 🏹 và sửa tường (R) tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
     journal: 'Đêm đầu tiên đã qua. Tôi để lại bản vẽ cần câu: hồ còn nhiều cá, và cá thì không bao giờ hết.' },
   // 2026-12-18: characters start without a class ("Người sống sót"); this goal gives the scroll of one class.
@@ -904,7 +942,7 @@ export const STORY: StoryGoal[] = [
     check: { kind: 'have', item: 'fish_raw', qty: 1 }, reward: { xp: 25, blueprints: ['food_dryer'] },
   },
   {
-    id: 'sleep', title: 'Giấc ngủ', hint: 'Mệt thì thể lực hồi chậm. Đặt Giường trong rào hoặc bấm E vào nhà, chọn "Ngủ"',
+    id: 'sleep', title: 'Giấc ngủ', hint: 'Mệt thì thể lực hồi chậm. Đặt Giường hoặc bấm E vào Lõi nhà, chọn "Ngủ"',
     check: { kind: 'sleep' }, reward: { xp: 20, blueprints: ['warm_cloak'] },
     journal: 'Đêm ở đây lạnh hơn tôi tưởng, nhất là khi mưa. Một chiếc áo ấm bằng da thú sẽ cứu mạng bạn.',
   },
@@ -1014,6 +1052,7 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'cloth', min: 3, max: 6 }, { item: 'coin', min: 10, max: 20 }, { item: 'water_pure', min: 1, max: 2 }, { item: 'baked_potato', min: 1, max: 3 },
       { item: 'scrap_metal', min: 1, max: 3 }, { item: 'tent', min: 1, max: 1, chance: 0.1 }, { item: 'old_map', min: 1, max: 1, chance: 0.15 },
+      { item: 'electronic_parts', min: 1, max: 1, chance: 0.2 },
     ],
   },
   medical: {
@@ -1021,6 +1060,7 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'bandage', min: 2, max: 4 }, { item: 'herbal_medicine', min: 1, max: 2 }, { item: 'antiseptic', min: 1, max: 1, chance: 0.5 },
       { item: 'antidote', min: 1, max: 2 }, { item: 'medicine', min: 1, max: 1, chance: 0.25 }, { item: 'water_pure', min: 1, max: 2 },
+      { item: 'bp_fridge', min: 1, max: 1, chance: 0.05 },
     ],
   },
   food: {
@@ -1028,6 +1068,7 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'dried_meat', min: 2, max: 4 }, { item: 'smoked_fish', min: 1, max: 3 }, { item: 'water_pure', min: 1, max: 3 },
       { item: 'potato', min: 2, max: 5 }, { item: 'carrot', min: 2, max: 5 }, { item: 'carrot_seed', min: 2, max: 4 }, { item: 'potato_seed', min: 1, max: 3 },
+      { item: 'bp_fridge', min: 1, max: 1, chance: 0.06 },
     ],
   },
   tools: {
@@ -1035,6 +1076,7 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'scrap_metal', min: 2, max: 5 }, { item: 'iron_ore', min: 2, max: 5 }, { item: 'wood', min: 10, max: 20 }, { item: 'arrow', min: 10, max: 20 },
       { item: 'stone_sword', min: 1, max: 1, chance: 0.2 }, { item: 'fishing_rod', min: 1, max: 1, chance: 0.2 }, { item: 'reforge_stone', min: 1, max: 1, chance: 0.1 },
+      { item: 'electronic_parts', min: 1, max: 2, chance: 0.35 }, { item: 'copper_wire', min: 2, max: 4, chance: 0.5 }, { item: 'bp_generator', min: 1, max: 1, chance: 0.08 },
     ],
   },
   industrial: {
@@ -1042,6 +1084,8 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'scrap_metal', min: 4, max: 8 }, { item: 'iron_ore', min: 3, max: 6 }, { item: 'copper_ore', min: 2, max: 5 }, { item: 'charcoal', min: 3, max: 6 },
       { item: 'cloth', min: 2, max: 4 }, { item: 'coin', min: 8, max: 16 },
+      { item: 'electronic_parts', min: 1, max: 3, chance: 0.6 }, { item: 'fuel_can', min: 1, max: 2, chance: 0.5 }, { item: 'copper_wire', min: 2, max: 5, chance: 0.5 },
+      { item: 'bp_generator', min: 1, max: 1, chance: 0.1 }, { item: 'bp_solar_panel', min: 1, max: 1, chance: 0.05 },
     ],
   },
   police: {
@@ -1049,14 +1093,14 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'arrow', min: 15, max: 25 }, { item: 'bandage', min: 2, max: 3 }, { item: 'coin', min: 15, max: 30 },
       { item: 'hunter_vest', min: 1, max: 1, chance: 0.25 }, { item: 'hunter_boots', min: 1, max: 1, chance: 0.25 }, { item: 'hunter_gloves', min: 1, max: 1, chance: 0.25 },
-      { item: 'spear', min: 1, max: 1, chance: 0.2 },
+      { item: 'spear', min: 1, max: 1, chance: 0.2 }, { item: 'electronic_parts', min: 1, max: 2, chance: 0.3 },
     ],
   },
   water: {
     tier: 'water', name: 'Kho nhà máy nước', icon: '🚰', rolls: 2, xp: 15, count: 6, announce: false, scrollChance: 0.02, blueprintChance: 0.3,
     loot: [
       { item: 'water_pure', min: 2, max: 4 }, { item: 'charcoal', min: 3, max: 6 }, { item: 'sand', min: 4, max: 8 }, { item: 'gravel', min: 4, max: 8 },
-      { item: 'empty_bottle', min: 2, max: 4 },
+      { item: 'empty_bottle', min: 2, max: 4 }, { item: 'electronic_parts', min: 1, max: 2, chance: 0.3 }, { item: 'bp_solar_panel', min: 1, max: 1, chance: 0.06 },
     ],
   },
 };

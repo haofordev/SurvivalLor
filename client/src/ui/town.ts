@@ -1,5 +1,5 @@
 /** Town (thành) panel: create / invites when townless; members, invite, kick, leave when in a town. */
-import { TOWN_MAX_MEMBERS, TOWN_NAME_RE } from '../../../shared/index';
+import { TOWN_MAX_MEMBERS, TOWN_MIN_LEVEL, TOWN_NAME_RE } from '../../../shared/index';
 import type { C2S, TownInfo } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
@@ -17,10 +17,8 @@ export interface TownDeps {
   getTown(): TownInfo | null;
   getInvites(): PendingInvite[];
   removeInvite(id: string): void;
-  /** Character level (build mode 2026-12-18: founding a town needs TOWN_MIN_PLAYER_LEVEL). */
-  playerLevel?(): number;
-  /** Obsolete (cores have no levels any more); used only when playerLevel is missing. */
-  ownCoreLevel?(): number;
+  /** Character level (founding a town needs TOWN_MIN_LEVEL). */
+  playerLevel(): number;
   isOnline(name: string): boolean;
   send(msg: C2S): void;
 }
@@ -37,9 +35,6 @@ function textInput(placeholder: string, maxLength: number, onEnter: () => void):
   });
   return input;
 }
-
-/** Character level needed to found a town (build mode: cores have no levels; the server checks the same). */
-export const TOWN_MIN_PLAYER_LEVEL = 3;
 
 export class TownPanel extends Panel {
   // no-town view
@@ -115,8 +110,8 @@ export class TownPanel extends Panel {
 
   private renderNoTown(invites: PendingInvite[]): void {
     const lvl = this.level();
-    const ok = lvl >= TOWN_MIN_PLAYER_LEVEL;
-    this.requirement.textContent = `${ok ? '✔' : '✘'} Yêu cầu: nhân vật cấp ≥ ${TOWN_MIN_PLAYER_LEVEL} (hiện tại: cấp ${lvl})`;
+    const ok = lvl >= TOWN_MIN_LEVEL;
+    this.requirement.textContent = `${ok ? '✔' : '✘'} Yêu cầu: nhân vật cấp ≥ ${TOWN_MIN_LEVEL} (hiện tại: cấp ${lvl})`;
     this.requirement.className = `town-req ${ok ? 'ok' : 'bad'}`;
     this.createBtn.disabled = !ok;
     this.inviteList.replaceChildren(
@@ -182,7 +177,7 @@ export class TownPanel extends Panel {
   }
 
   private level(): number {
-    return this.deps.playerLevel?.() ?? this.deps.ownCoreLevel?.() ?? 0;
+    return this.deps.playerLevel();
   }
 
   private create(): void {
@@ -191,8 +186,8 @@ export class TownPanel extends Panel {
       toast('Tên thành dài 3–20 ký tự, chỉ gồm chữ, số và khoảng trắng', 'error');
       return;
     }
-    if (this.level() < TOWN_MIN_PLAYER_LEVEL) {
-      toast(`Cần nhân vật cấp ${TOWN_MIN_PLAYER_LEVEL} để lập thị trấn`, 'error');
+    if (this.level() < TOWN_MIN_LEVEL) {
+      toast(`Cần nhân vật cấp ${TOWN_MIN_LEVEL} để lập thị trấn`, 'error');
       return;
     }
     this.deps.send({ t: 'townCreate', name });

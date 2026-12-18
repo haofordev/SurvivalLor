@@ -49,11 +49,11 @@ function addXp(game: Game, p: Player, gainedXp: number): void {
   if (p.level >= MAX_LEVEL) p.xp = 0;
   if (!gained) return;
   p.essence += gained * ESSENCE_PER_LEVEL;
-  // Max hp / hunger / stamina grow by VITAL_PER_LEVEL per level; the current values rise by as much.
+  // Max hp (+HP_PER_LEVEL) and stamina (+STAMINA_PER_LEVEL) grow per level; the current values rise by as much.
   refreshEffects(p);
   log(`${p.name} reached level ${p.level}`);
   const s = game.sessionOf(p.key);
-  if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained * ESSENCE_PER_LEVEL} ✨ tinh hoa thiên phú · ❤ ${p.eff.maxHp} · 🍗 ${p.eff.maxHunger} · ⚡ ${p.eff.maxStamina}`);
+  if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained * ESSENCE_PER_LEVEL} ✨ tinh hoa thiên phú · ❤ ${p.eff.maxHp} · ⚡ ${p.eff.maxStamina}`);
 }
 
 /** XP with a floating "+N XP" over the player (when online). */

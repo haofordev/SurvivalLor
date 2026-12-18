@@ -23,7 +23,7 @@ function chestById(game: Game, id: unknown): Building | undefined {
   return b && b.slots && (b.type === 'core' || BUILDINGS[b.type].container) ? b : undefined;
 }
 
-/** A chest: within INTERACT_RANGE. A house: inside its fence or within INTERACT_RANGE. */
+/** A chest or a core: within INTERACT_RANGE. */
 function inRange(game: Game, p: Player, b: Building, extra = 0): boolean {
   if (b.type === 'core') return game.houses.inReach(p, b, extra);
   return Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= INTERACT_RANGE + extra;

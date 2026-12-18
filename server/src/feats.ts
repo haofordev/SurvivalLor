@@ -201,7 +201,3 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
   checkHiddenUnlocks(game, p);
 }
 
-/** Runtime seconds outside every claim of the current Blood Moon night (tests). */
-export function featFogSec(p: Player): number {
-  return rt(p).fogSec;
-}

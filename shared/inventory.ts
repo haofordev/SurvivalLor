@@ -1,5 +1,6 @@
 /** Pure inventory helpers shared by server (authoritative) and client (UI checks). */
 import { ITEMS } from './data';
+import { freshOf, mergeFresh, perishable } from './freshness';
 import type { Cost, Inventory, ItemId } from './types';
 
 export function countItem(inv: Inventory, item: ItemId): number {
@@ -15,9 +16,15 @@ export function canAfford(inv: Inventory, cost: Cost): boolean {
   return true;
 }
 
-/** Adds qty of item, filling existing stacks first, then empty slots. Mutates inv. Returns the amount that did not fit. */
-export function addItem(inv: Inventory, item: ItemId, qty: number): number {
+/**
+ * Adds qty of item, filling existing stacks first, then empty slots. Mutates inv. Returns the amount that did not fit.
+ * Perishable items (freshness.ts): new stacks get `fresh` (default: full, freshMax); a stack it merges into keeps the
+ * lower freshness (older wins).
+ */
+export function addItem(inv: Inventory, item: ItemId, qty: number, fresh?: number): number {
   const max = ITEMS[item].maxStack;
+  const per = perishable(item);
+  const f = per ? freshOf({ item, fresh }) : undefined;
   let left = qty;
   for (const s of inv) {
     if (left <= 0) break;
@@ -25,12 +32,13 @@ export function addItem(inv: Inventory, item: ItemId, qty: number): number {
       const put = Math.min(max - s.qty, left);
       s.qty += put;
       left -= put;
+      if (per) s.fresh = mergeFresh(item, s.fresh, f);
     }
   }
   for (let i = 0; i < inv.length && left > 0; i++) {
     if (!inv[i]) {
       const put = Math.min(max, left);
-      inv[i] = { item, qty: put };
+      inv[i] = per ? { item, qty: put, fresh: f } : { item, qty: put };
       left -= put;
     }
   }

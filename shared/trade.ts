@@ -22,6 +22,7 @@
  */
 import { ITEMS } from './data';
 import { addItem } from './inventory';
+import { minFresh, perishable } from './freshness';
 import { RARITIES } from './rarity';
 import { isUpgradeable, slotLevel } from './shop';
 import type { Equipment, Inventory, ItemId, Rarity, Slot } from './types';
@@ -95,7 +96,7 @@ export function addSlot(inv: Inventory, s: Slot): number {
   const lvl = slotLevel(s);
   const rar = s.rar && s.rar > 0 ? s.rar : 0;
   const aff = s.aff && s.aff.length ? s.aff : null;
-  if (lvl <= 0 && !rar && !aff) return addItem(inv, s.item, s.qty);
+  if (lvl <= 0 && !rar && !aff) return addItem(inv, s.item, s.qty, s.fresh); // freshness travels with the stack
   let left = s.qty;
   for (let i = 0; i < inv.length && left > 0; i++) {
     if (inv[i]) continue;
@@ -190,6 +191,9 @@ export function applyTrade(a: Inventory, giveA: readonly Slot[], b: Inventory, g
   const nb = b.map((s) => (s ? { ...s } : null));
   if (!holdsOffer(na, giveA)) return { ok: false, error: 'missing', side: 'a' };
   if (!holdsOffer(nb, giveB)) return { ok: false, error: 'missing', side: 'b' };
+  // Freshness (agent S): perishables carry the lowest freshness the giver holds of that item.
+  giveA = giveA.map((s) => (perishable(s.item) ? { ...s, fresh: minFresh(na, s.item) } : s));
+  giveB = giveB.map((s) => (perishable(s.item) ? { ...s, fresh: minFresh(nb, s.item) } : s));
   for (const s of giveA) removeVariant(na, s, s.qty);
   for (const s of giveB) removeVariant(nb, s, s.qty);
   for (const s of giveB) if (addSlot(na, s) > 0) return { ok: false, error: 'full', side: 'a' };

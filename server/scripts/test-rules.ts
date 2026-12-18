@@ -101,7 +101,9 @@ import {
   isPlainSlot,
   sanitizeRarity,
   typeMult,
-  vitalMax,
+  hpMax,
+  staminaMax,
+  SURVIVAL_MAX,
   warriorCrowdBonus,
   withPower,
   xpToNext,
@@ -183,7 +185,6 @@ const fmt = (n: number, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : String(n)
 
 interface WantOpts {
   crit?: boolean;
-  env?: number;
   upgrade?: number;
   /** Damage type (default melee). */
   type?: 'melee' | 'ranged' | 'magic';
@@ -213,7 +214,6 @@ function wantHit(p: Player, base: number, skillMult = 1, o: WantOpts = {}): numb
     statusMult: o.statusMult ?? 1,
     armor: o.armor ?? 0,
     pen: p.power.pen,
-    envMult: o.env ?? 1,
     crit: !!o.crit,
     critMult: p.power.critMult,
   });
@@ -352,7 +352,7 @@ function testSeed(seed: number): void {
     p.eff = { ...p.eff, maxHp: 1e7 };
   };
   // ---- Vitals by level (2026-12-17: 10 × level, was 100 for everyone)
-  check(`${tag} vitals: max hp / hunger / stamina = 10 × level (+ talents); level up raises them; drain and regen scale with the max`, () => {
+  check(`${tag} vitals: hp 40 + 10 × level, stamina 40 + 5 × level, hunger fixed SURVIVAL_MAX (+ talents); level up raises hp / stamina; drain and regen scale with the max`, () => {
     reset();
     setNight(game, false);
     const p = A.p;
@@ -365,20 +365,20 @@ function testSeed(seed: number): void {
       const t1 = talentEffects({}, 1);
       // RPG overhaul: the class power (VIT / END) multiplies max hp / stamina on top (withPower).
       const e1 = withPower(t1, p.power);
-      assert(vitalMax(1) === 10 && vitalMax(2) === 20 && vitalMax(30) === 300, `vitalMax ${vitalMax(1)} ${vitalMax(2)} ${vitalMax(30)}`);
-      assert(p.eff.maxHunger === 10 && p.eff.maxHp === e1.maxHp && p.eff.maxStamina === e1.maxStamina, `level 1 eff ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`);
-      assert(t1.maxHp === 10 && t1.maxStamina === 10, `no talents: ${t1.maxHp} hp ${t1.maxStamina} stamina`);
+      assert(hpMax(1) === 50 && hpMax(2) === 60 && hpMax(30) === 340 && staminaMax(1) === 45 && staminaMax(30) === 190, `hpMax ${hpMax(1)} ${hpMax(30)} staminaMax ${staminaMax(1)} ${staminaMax(30)}`);
+      assert(p.eff.maxHunger === SURVIVAL_MAX && p.eff.maxHp === e1.maxHp && p.eff.maxStamina === e1.maxStamina, `level 1 eff ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`);
+      assert(t1.maxHp === 50 && t1.maxStamina === 45, `no talents: ${t1.maxHp} hp ${t1.maxStamina} stamina`);
       assert(HIT_STAMINA_COST === 1, `hit cost ${HIT_STAMINA_COST}`);
-      // Level up: max +10 each, current values rise by as much.
+      // Level up: max hp +10, max stamina +5, current values rise by as much; hunger max stays SURVIVAL_MAX.
       p.hp = p.eff.maxHp - 3;
       p.hunger = 4;
       p.stamina = 2;
       giveXp(game, p, xpToNext(1));
-      const e2: ReturnType<typeof talentEffects> = p.eff; // fresh type: TS still narrows p.eff.maxHunger to 10
+      const e2: ReturnType<typeof talentEffects> = p.eff; // fresh type: TS still narrows p.eff.maxHunger
       const w2 = withPower(talentEffects({}, 2), p.power);
-      assert(p.level === 2 && e2.maxHunger === 20 && e2.maxHp === w2.maxHp && e2.maxHp >= e1.maxHp + 10 && e2.maxStamina === w2.maxStamina, `level ${p.level}: ${e2.maxHp}/${e2.maxHunger}/${e2.maxStamina}`);
+      assert(p.level === 2 && e2.maxHunger === SURVIVAL_MAX && e2.maxHp === w2.maxHp && e2.maxHp >= e1.maxHp + 10 && e2.maxStamina === w2.maxStamina, `level ${p.level}: ${e2.maxHp}/${e2.maxHunger}/${e2.maxStamina}`);
       const dSt = e2.maxStamina - e1.maxStamina;
-      assert(Math.abs(p.hp - (p.eff.maxHp - 3)) < 1e-9 && Math.abs(p.hunger - 14) < 1e-9 && Math.abs(p.stamina - (2 + dSt)) < 1e-9, `after level up ${p.hp}/${p.hunger}/${p.stamina}`);
+      assert(Math.abs(p.hp - (p.eff.maxHp - 3)) < 1e-9 && Math.abs(p.hunger - 4) < 1e-9 && Math.abs(p.stamina - (2 + dSt)) < 1e-9, `after level up ${p.hp}/${p.hunger}/${p.stamina}`);
       // Hunger empties in 12 minutes at every level (hungerMult 1 unless the innate is iron_stomach).
       p.hunger = p.eff.maxHunger;
       updateVitals(game, 60);
@@ -410,7 +410,7 @@ function testSeed(seed: number): void {
       p.lastHitAt = -1e9;
       game.handleMessage(A.s, { t: 'hit', id: tree.id });
       assert(Math.abs(p.stamina - (5 - HIT_STAMINA_COST)) < 1e-9, `stamina after a hit ${p.stamina}`);
-      return `level 1 ${e1.maxHp}/10/${e1.maxStamina}, level 2 ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`;
+      return `level 1 ${e1.maxHp}/${SURVIVAL_MAX}/${e1.maxStamina}, level 2 ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`;
     } finally {
       p.level = saved.level;
       p.xp = saved.xp;
@@ -1314,7 +1314,7 @@ function testSeed(seed: number): void {
       notes.push(`${night ? 'night' : 'day'}${crit ? ' crit' : ''} ${dealt}`);
     }
     // A tiny hit (×0.1) still does at least minDamage.
-    assert(playerHitDamage({ base: 5, upgrade: 0, strengthMult: 1, gearAtk: 0, skillMult: 1, envMult: 0.1, crit: false }) === COMBAT.minDamage, 'min damage');
+    assert(playerHitDamage({ base: 5, upgrade: 0, strengthMult: 1, gearAtk: 0, skillMult: 0.1, crit: false }) === COMBAT.minDamage, 'min damage');
     assert(critChance(weaponStats('stone_sword'), 0) === ITEMS.stone_sword.crit && critChance(weaponStats(null), 0) === COMBAT.baseCritChance, 'crit chances');
     assert(critChance(weaponStats('guardian_sword'), 5) === COMBAT.maxCritChance, 'crit cap');
     setNight(game, false);
@@ -1333,7 +1333,7 @@ function testSeed(seed: number): void {
     heal(A.p);
     const small = max * 0.1;
     damagePlayer(game, A.p, small, { fromMonster: true });
-    const wantSmall = monsterHitOnPlayer({ amount: small, toughnessMult: A.p.eff.damageTakenMult, def: A.p.power.def, envMult: 1, maxHp: max, boss: false });
+    const wantSmall = monsterHitOnPlayer({ amount: small, toughnessMult: A.p.eff.damageTakenMult, def: A.p.power.def, maxHp: max, boss: false });
     assert(Math.abs(max - A.p.hp - wantSmall) < 1e-6, `small hit ${max - A.p.hp}, want ${wantSmall}`);
     heal(A.p);
     damagePlayer(game, A.p, max * 0.9, { by: 'hunger' });

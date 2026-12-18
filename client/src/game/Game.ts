@@ -2,6 +2,8 @@
  * One game session (from `welcome` until the world closes / the socket drops).
  * Owns the canvas, HUD, panels and input; predicts own movement; interpolates everyone else.
  */
+import { NO_BUILD_KINDS, NO_BUILD_MARGIN, SPRINT_MULT, SPRINT_STAMINA_FRAC, buildRestriction, type BuildSpots } from '../../../shared/index'; // agent W (2026-12-18)
+import { Sprint } from './sprint'; // agent W (2026-12-18)
 import {
   ATTACK_SLOW_MULT,
   ATTACK_SLOW_SEC,
@@ -43,7 +45,8 @@ import {
   countItem,
   gameHour,
   hitCooldown,
-  houseHitDamage,
+  monsterScale,
+  raidBuildingDamage,
   talentLabel,
   talentBlock,
   TALENT_ORDER,
@@ -167,6 +170,7 @@ import { screenDirToWorld } from './iso';
 import { Renderer, gateLeft, monsterRadius, viewSquare, type HitBlock, type Hover, type Scene } from './render';
 import { TouchControls, isTouchDevice } from './touch';
 import { Treasures } from './treasures';
+import { showDeathScreen, showRaidReports } from '../ui/lifecycle';
 import { ClientWorld } from './world';
 
 export type Welcome = Extract<S2C, { t: 'welcome' }>;
@@ -207,7 +211,11 @@ export type GameMsg = Extract<
       | 'npcDialog'
       | 'quests'
       | 'lore'
-      | 'npcs';
+      | 'npcs'
+      | 'trader' // economy round (agent E)
+      | 'death' // lifecycle (agent T)
+      | 'raidReport' // lifecycle (agent T)
+      | 'adminAccounts'; // lifecycle (agent T)
   }
 >;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -404,6 +412,8 @@ export class Game implements Scene {
   private sentY = NaN;
   private sentA = NaN;
   private lastHitAt = -1e9;
+  /** Sprint state (agent W, shared/movement.ts). */
+  private readonly sprint = new Sprint();
   /** Movement slowed (ATTACK_SLOW_*) until then: after a hit, gather, shot or skill. */
   private slowUntil = -1e9;
   /** A skill cast also starts the normal hit cooldown (skills.ts): no hits before this. */
@@ -476,7 +486,7 @@ export class Game implements Scene {
         explored: w.explored ? decodeBits(w.explored, bytes) : new Uint8Array(bytes),
         locations: new Map((w.locations ?? []).map((l) => [l.id, l])),
         lairs: new Map((w.lairs ?? []).map((l) => [l.id, l])),
-        npcs: new Map((w.npcs ?? []).map((n) => [n.id, n])),
+        npcs: new Map((w.npcs ?? []).filter((n) => !n.gone).map((n) => [n.id, n])), // gone: hidden by a world event (agent W)
         bridges: new Map((w.bridges ?? []).map((b) => [b.id, b])),
         notes: new Map(),
         quests: [],
@@ -711,7 +721,6 @@ export class Game implements Scene {
           getTown: () => this.town,
           getInvites: () => this.invites,
           removeInvite: (id) => this.removeInvite(id),
-          ownCoreLevel: () => (this.home || this.me.coreId ? 1 : 0),
           playerLevel: () => this.me.level,
           isOnline: (name) => this.isOnline(name),
           send,
@@ -721,7 +730,20 @@ export class Game implements Scene {
       players: this.playersPanel,
       trade: this.tradePanel,
       market: this.marketPanel,
-      shop: new ShopPanel({ getInv, send, getEffects: () => this.talents }, close),
+      // Economy round (agent E): the shop is a trader NPC's (C2S traderOpen → S2C trader).
+      shop: new ShopPanel(
+        {
+          getInv,
+          send,
+          getEffects: () => this.talents,
+          npcs: () => this.atlas.npcs.values(),
+          pos: () => ({ x: this.px, y: this.py }),
+          open: () => {
+            if (!this.panels.shop.isOpen) this.togglePanel('shop');
+          },
+        },
+        close,
+      ),
       admin: this.adminPanel,
       help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day, () => this.togglePanel('changelog')),
       map: this.minimap.panel,
@@ -949,7 +971,7 @@ export class Game implements Scene {
       case 'locationFound':
         this.atlas.locations.set(m.loc.id, m.loc);
         for (const l of m.lairs ?? []) this.atlas.lairs.set(l.id, l);
-        for (const n of m.npcs ?? []) this.atlas.npcs.set(n.id, n);
+        for (const n of m.npcs ?? []) n.gone ? this.atlas.npcs.delete(n.id) : this.atlas.npcs.set(n.id, n);
         this.bumpAtlas();
         onLocationFound(this, m);
         break;
@@ -962,8 +984,11 @@ export class Game implements Scene {
         this.atlas.bridges.set(m.b.id, m.b);
         this.bumpAtlas();
         break;
+      case 'trader': // economy round (agent E)
+        (this.panels.shop as ShopPanel).setTrader(m);
+        break;
       case 'npcs':
-        for (const n of m.list) this.atlas.npcs.set(n.id, n);
+        for (const n of m.list) n.gone ? this.atlas.npcs.delete(n.id) : this.atlas.npcs.set(n.id, n); // gone: agent W events
         this.bumpAtlas();
         break;
       case 'npcDialog':
@@ -976,6 +1001,16 @@ export class Game implements Scene {
         break;
       case 'lore':
         onLore(this, m);
+        break;
+      // Lifecycle (agent T, ui/lifecycle.ts): permadeath screen, night raid reports, registration admin.
+      case 'death':
+        showDeathScreen(this.root, m.info, () => this.deps.send({ t: 'respawn' }));
+        break;
+      case 'raidReport':
+        showRaidReports(this.root, m.reports);
+        break;
+      case 'adminAccounts':
+        this.adminPanel.showAccounts(m);
         break;
     }
   }
@@ -1402,13 +1437,6 @@ export class Game implements Scene {
     this.panels.changelog.show();
   }
 
-  /** Inside the own home claim (HOME_CLAIM_RADIUS around the core). */
-  private atOwnHome(): boolean {
-    if (this.dungeon) return false;
-    const h = this.home;
-    return !!h && h.owner === this.status.username && Math.hypot(h.x + 0.5 - this.px, h.y + 0.5 - this.py) <= HOME_CLAIM_RADIUS;
-  }
-
   private update(dt: number, now: number): void {
     const typing = isTyping();
     const keys = this.input.keys;
@@ -1432,6 +1460,8 @@ export class Game implements Scene {
         sy = this.input.stickY;
       }
       const [dx, dy] = screenDirToWorld(sx, sy);
+      // Sprint (agent W, shared/movement.ts): Shift held or the touch 🏃 toggle, while moving and with stamina.
+      const sprinting = this.sprint.update(keys.has('ShiftLeft') || keys.has('ShiftRight') || this.input.sprintToggle, dx !== 0 || dy !== 0, this.me, dt);
       // No mouse (touch): face where we walk.
       if ((dx !== 0 || dy !== 0) && !this.input.mouseIn && this.touch) this.pa = Math.atan2(dy, dx);
       if (dx !== 0 || dy !== 0) {
@@ -1443,7 +1473,7 @@ export class Game implements Scene {
         const ty = Math.floor(this.py);
         const ter = this.world.inBounds(tx, ty) ? this.world.terrain[ty * this.world.w + tx] : Terrain.Grass;
         const base = PLAYER_SPEED * this.powerStats.moveMult * this.talents.moveMult * this.statusMove(now) * tiredMult * terrainSpeed(ter as Terrain);
-        const speed = now < this.slowUntil ? base * ATTACK_SLOW_MULT : base;
+        const speed = (now < this.slowUntil ? base * ATTACK_SLOW_MULT : base) * (sprinting ? SPRINT_MULT : 1);
         const step = speed * dt;
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false, this.mover);
         this.px = r.x;
@@ -1487,7 +1517,7 @@ export class Game implements Scene {
     if (this.posTimer >= POS_INTERVAL) {
       this.posTimer = Math.min(this.posTimer - POS_INTERVAL, POS_INTERVAL);
       if (this.canAct && (this.px !== this.sentX || this.py !== this.sentY || Math.abs(angleDiff(this.pa, this.sentA)) > 0.02)) {
-        this.deps.send({ t: 'pos', x: this.px, y: this.py, a: this.pa });
+        this.deps.send({ t: 'pos', x: this.px, y: this.py, a: this.pa, ...(this.sprint.active ? { sp: 1 as const } : {}) });
         this.sentX = this.px;
         this.sentY = this.py;
         this.sentA = this.pa;
@@ -1611,7 +1641,8 @@ export class Game implements Scene {
       // Underground: the dungeon box instead of the house countdown, Blood Moon badge and safe-zone warning.
       this.dungeonHud?.update(dg, dg.gateSec - Math.max(0, now - this.dungeonAt) / 1000);
     } else if (this.cycleSeconds > 0) {
-      const hit = houseHitDamage('zombie', this.time.day);
+      // What one night zombie's hit takes from a wall tonight (server: raidBuildingDamage of its scaled damage).
+      const hit = raidBuildingDamage(MONSTERS.zombie.damage * monsterScale(this.time.day, true).damage, MONSTERS.zombie.buildingMult);
       if (night) {
         const left = (1 - t) * this.cycleSeconds;
         this.hud.setCountdown(`☀️ Trời sáng sau ${mmss(left)}`, `${blood ? '🩸 ' : ''}Đêm ${this.time.day}: quái phá tường −${hit}/đòn`, cls);
@@ -1815,7 +1846,7 @@ export class Game implements Scene {
   private monsterHover(m: MonsterView): Hover {
     const r = this.monsterReach(m);
     const near = r.dist <= r.reach;
-    // No arrows: say so at any distance. Fence: only when the monster would otherwise be in reach.
+    // No arrows: say so at any distance; other blocks only when the monster would otherwise be in reach.
     const blocked = r.blocked === 'ammo' || (near && r.blocked) ? r.blocked : null;
     return { kind: 'monster', m, inRange: near && !r.blocked, blocked };
   }
@@ -1844,7 +1875,7 @@ export class Game implements Scene {
 
   /**
    * The held item against a monster (newest known position): center distance, reach (center to center),
-   * and what blocks the hit even in reach (melee across an intact fence, a bow without arrows).
+   * and what blocks the hit even in reach (a bow without arrows).
    */
   private monsterReach(m: MonsterView): { dist: number; reach: number; blocked: HitBlock | null } {
     const l = m.interp.latest;
@@ -1860,7 +1891,7 @@ export class Game implements Scene {
 
   /**
    * The monster the held item can hit right now (in reach, nothing in the way), and why one in reach can't be hit
-   * (fence, no arrows). Melee: the nearest to the player. Bow (`aim` = the mouse): the nearest to the cursor.
+   * (no arrows). Melee: the nearest to the player. Bow (`aim` = the mouse): the nearest to the cursor.
    * Monsters come before trees, rocks and bushes for every item (2026-12-17, user: "khi dùng vũ khí ưu tiên đánh quái,
    * khi quái gần ưu tiên đánh quái").
    */
@@ -1914,7 +1945,7 @@ export class Game implements Scene {
         bestD = d;
       }
     }
-    // A monster in reach that can't be hit (fence, no arrows): say why, even when Space hits a node instead.
+    // A monster in reach that can't be hit (no arrows): say why, even when Space hits a node instead.
     if (best && blocked) this.warnBlocked(blocked);
     if (!best && !blocked && needTool) this.warnTool(needTool);
     return best ?? (blocked ? { blocked } : null);
@@ -2098,7 +2129,7 @@ export class Game implements Scene {
 
   /**
    * The monster an 'enemy' skill hits: the hovered one if valid, else the nearest valid one to the player. Valid =
-   * within the skill's range (0 = the held weapon's reach) + radius, and melee skills never across an intact fence.
+   * within the skill's range (0 = the held weapon's reach) + radius.
    */
   private skillTarget(id: SkillId): { id: string; x: number; y: number } | null {
     const d = SKILLS[id];
@@ -2240,7 +2271,7 @@ export class Game implements Scene {
     };
   }
 
-  /** Combat status chips: Battle Focus, night fog, attack slowdown, exhausted. */
+  /** Combat status chips: Battle Focus, attack slowdown, exhausted. */
   private statusChips(now: number): StatusChip[] {
     const out: StatusChip[] = [];
     // Own statuses (SelfState.status), counted down locally between snapshots; one chip per status id.
@@ -2269,6 +2300,7 @@ export class Game implements Scene {
     if (now < this.slowUntil && !this.me.dead) {
       out.push({ key: 'slow', icon: '🐢', text: 'Chậm', cls: 'info', tip: `Vừa đánh: chạy còn ${Math.round(ATTACK_SLOW_MULT * 100)}% tốc độ trong ${ATTACK_SLOW_SEC} giây` });
     }
+    if (this.sprint.active) out.push({ key: 'sprint', icon: '🏃', text: 'Chạy nhanh', cls: 'info', tip: `Giữ Shift: chạy nhanh ×${SPRINT_MULT}, tốn ${Math.round(SPRINT_STAMINA_FRAC * 100)}% thể lực mỗi giây` }); // agent W
     if (!this.me.dead && this.me.stamina < 1) out.push({ key: 'tired', icon: '💨', text: 'Kiệt sức', cls: 'bad', tip: 'Hết thể lực: không đánh được. Nghỉ, ăn hoặc uống nước (F).' });
     return out;
   }
@@ -2491,7 +2523,7 @@ export class Game implements Scene {
     const h = this.home;
     if (!h) return;
     if (!this.houseReach(h)) {
-      this.warn('Hãy vào trong hàng rào nhà để mở kho');
+      this.warn('Hãy lại gần Lõi nhà để mở kho');
       return;
     }
     this.closePanels();
@@ -2729,11 +2761,29 @@ export class Game implements Scene {
     for (const t of this.treasures.visible.values()) if (t.x === tx && t.y === ty) return 'Có rương ở ô này';
     for (const n of this.atlas.notes.values()) if (n.x === tx && n.y === ty) return 'Có ghi chép ở ô này';
     for (const n of this.atlas.npcs.values()) if (onTile(n.x, n.y)) return 'Có người ở ô này';
+    // Roads, bridges, fords, passes, settlements, NPCs, lair entrances, notes, chests, sealing a route (agent W, shared/buildRules.ts).
+    const rule = buildRestriction(w, tx, ty, this.buildSpots(), !!def.blocksPlayer);
+    if (rule) return rule;
     const claim = blockingClaim(w.claimCores(), tx, ty, this.status.username, this.me.townId ?? null);
     if (claim) return `Đất riêng của ${this.nameOf(claim.owner)}`;
     if ((this.me.built ?? 0) >= BUILD_LIMIT) return `Đã đủ ${BUILD_LIMIT} công trình`;
     if (!canAfford(this.me.inv, adjustedBuildCost(def.cost, this.talents))) return 'Không đủ nguyên liệu';
     return '';
+  }
+
+  /** What the client knows of the places shared/buildRules.ts keeps free (agent W; the server checks everything). */
+  private buildSpots(): BuildSpots {
+    const locs = [...this.atlas.locations.values()];
+    return {
+      npcs: this.atlas.npcs.values(),
+      entrances: [
+        ...[...this.atlas.lairs.values()].map((l) => ({ x: l.x + 0.5, y: l.y + 0.5 })),
+        ...[...this.landmarks.values()].filter((lm) => lm.kind === 'dungeon').map((lm) => ({ x: lm.x + 0.5, y: lm.y + 0.5 })),
+      ],
+      spots: [...this.atlas.notes.values(), ...this.treasures.visible.values()],
+      passes: locs.filter((l) => l.kind === 'pass'),
+      zones: locs.filter((l) => NO_BUILD_KINDS.includes(l.kind)).map((l) => ({ x: l.x, y: l.y, r: l.r + NO_BUILD_MARGIN })),
+    };
   }
 
   /** Placement ghost on the hovered tile (every frame while placing). */

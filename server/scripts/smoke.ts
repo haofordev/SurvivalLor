@@ -42,6 +42,7 @@ import { atlasMode } from './smoke-atlas';
 import { classesMode } from './smoke-classes';
 import { dungeonMode } from './smoke-dungeon';
 import { lairsMode } from './smoke-lairs';
+import { lifecycleMode } from './smoke-lifecycle';
 import { resetMode } from './smoke-reset';
 import { shopMode } from './smoke-shop';
 import { skillsMode } from './smoke-skills';
@@ -322,6 +323,8 @@ async function main(): Promise<void> {
     if (want('lairs')) await lairsMode({ clients });
     // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
     if (want('reset')) await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
+    // Permadeath and invite registration (smoke-lifecycle.ts, agent T): restarts on a fresh dir with PERMADEATH=1.
+    if (want('lifecycle')) await lifecycleMode({ clients, extraDirs });
   } catch (err) {
     if (!(err instanceof StepFailed)) {
       countFailure();

@@ -68,12 +68,16 @@ function tsxLoader(): string {
   }
 }
 
-export async function startServer(dataDir: string): Promise<void> {
+/**
+ * extraEnv: more environment for the server. Permadeath is off unless asked for (PERMADEATH '1'): the smoke modes
+ * rely on respawning (lifecycle, agent T).
+ */
+export async function startServer(dataDir: string, extraEnv: Record<string, string> = {}): Promise<void> {
   serverLog = [];
   // Run node with the tsx loader directly (one process), so killing it never leaves an orphan behind.
   const proc = spawn(process.execPath, ['--import', tsxLoader(), 'src/index.ts'], {
     cwd: SERVER_DIR,
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, ADMIN_PASSWORD },
+    env: { ...process.env, PERMADEATH: '0', PORT: String(PORT), DATA_DIR: dataDir, ADMIN_PASSWORD, ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });

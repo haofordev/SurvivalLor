@@ -8,6 +8,8 @@ import {
   countItem,
   countPlain,
   removeItem,
+  minFresh,
+  perishable,
   type MarketListing,
   type Slot,
 } from '../../shared/index';
@@ -54,6 +56,11 @@ export class Market {
       const give = parseSlot(l.give);
       const want = parseSlot(l.want);
       if (!give || !want || (l.status !== 'open' && l.status !== 'sold')) continue;
+      // Freshness (agent S): escrow keeps it, it does not tick.
+      for (const [dst, src] of [[give, l.give], [want, l.want]] as const) {
+        const f = (src as { fresh?: unknown } | undefined)?.fresh;
+        if (perishable(dst.item) && typeof f === 'number' && Number.isFinite(f) && f >= 0) dst.fresh = f;
+      }
       const listing: Listing = {
         id: l.id,
         sellerKey: l.sellerKey.toLowerCase(),
@@ -131,6 +138,7 @@ export class Market {
       this.game.toast(s, `Bạn chỉ có thể đăng tối đa ${limit} đơn`, 'error');
       return;
     }
+    if (perishable(give.item)) give.fresh = minFresh(p.inv, give.item); // freshness travels with the listing (agent S)
     removeItem(p.inv, give.item, give.qty);
     const listing: Listing = { id: `l${this.nextId++}`, sellerKey: p.key, seller: p.name, give, want, created: Date.now(), status: 'open' };
     this.listings.set(listing.id, listing);
@@ -158,8 +166,9 @@ export class Market {
       return;
     }
     const next = cloneInventory(p.inv);
+    if (perishable(l.want.item)) l.want.fresh = minFresh(next, l.want.item); // agent S
     removeItem(next, l.want.item, l.want.qty);
-    if (addItem(next, l.give.item, l.give.qty) > 0) {
+    if (addItem(next, l.give.item, l.give.qty, l.give.fresh) > 0) {
       this.game.toast(s, 'Túi đồ đã đầy', 'error');
       return;
     }
@@ -187,7 +196,7 @@ export class Market {
       this.game.toast(s, 'Túi đồ đã đầy', 'error');
       return;
     }
-    addItem(p.inv, l.give.item, l.give.qty);
+    addItem(p.inv, l.give.item, l.give.qty, l.give.fresh);
     this.listings.delete(l.id);
     this.dirty();
     this.game.toast(s, 'Đã hủy đơn, hàng đã trả về túi');
@@ -203,7 +212,7 @@ export class Market {
       this.game.toast(s, 'Túi đồ đã đầy', 'error');
       return;
     }
-    addItem(p.inv, l.want.item, l.want.qty);
+    addItem(p.inv, l.want.item, l.want.qty, l.want.fresh);
     this.listings.delete(l.id);
     this.dirty();
     this.game.toast(s, `Đã nhận ${shortLabel(l.want)}`);

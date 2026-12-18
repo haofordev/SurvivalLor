@@ -260,13 +260,7 @@ function blockSprite(top: string, front: string, edge: string, detail: (g: G) =>
   });
 }
 
-// ---- core (nhà chính): one look per level, drawn larger than its 1×1 footprint
-
-function logLines(g: G, x0: number, x1: number, y0: number, y1: number, step: number, color: string): void {
-  g.strokeStyle = color;
-  g.lineWidth = 0.02;
-  for (let y = y0 + step; y < y1 - 0.01; y += step) line(g, x0, y, x1, y);
-}
+// ---- core (Lõi nhà): a tent, drawn larger than its 1×1 footprint
 
 function roof(g: G, x0: number, x1: number, yBase: number, yTop: number, color: string, shade: string): void {
   const mid = (x0 + x1) / 2;
@@ -294,148 +288,43 @@ function roof(g: G, x0: number, x1: number, yBase: number, yTop: number, color: 
   g.stroke();
 }
 
-function windowLit(g: G, x: number, y: number, w: number, h: number): void {
-  g.fillStyle = '#3a2a18';
-  g.fillRect(x - 0.02, y - 0.02, w + 0.04, h + 0.04);
-  g.fillStyle = '#f2d27a';
-  g.fillRect(x, y, w, h);
-  g.strokeStyle = '#5a3a20';
-  g.lineWidth = 0.02;
-  line(g, x + w / 2, y, x + w / 2, y + h);
-  line(g, x, y + h / 2, x + w, y + h / 2);
-}
-
-function coreSprite(level: number): Sprite {
-  switch (level) {
-    case 1: // tent
-      return makeSprite(-0.2, -0.5, 1.4, 1.55, (g) => {
-        shadow(g, 0.5, 0.95, 0.62, 0.13);
-        g.fillStyle = '#c8a060';
-        g.beginPath();
-        g.moveTo(0.5, -0.38);
-        g.lineTo(-0.08, 0.95);
-        g.lineTo(1.08, 0.95);
-        g.closePath();
-        g.fill();
-        g.fillStyle = '#a8803f';
-        g.beginPath();
-        g.moveTo(0.5, -0.38);
-        g.lineTo(1.08, 0.95);
-        g.lineTo(0.5, 0.95);
-        g.closePath();
-        g.fill();
-        g.fillStyle = '#3a2a18';
-        g.beginPath();
-        g.moveTo(0.5, 0.3);
-        g.lineTo(0.3, 0.95);
-        g.lineTo(0.7, 0.95);
-        g.closePath();
-        g.fill();
-        g.strokeStyle = '#5d3f24';
-        g.lineWidth = 0.05;
-        line(g, 0.5, -0.38, 0.38, -0.5);
-        line(g, 0.5, -0.38, 0.62, -0.5);
-        g.strokeStyle = 'rgba(0,0,0,0.4)';
-        g.lineWidth = 0.03;
-        g.beginPath();
-        g.moveTo(0.5, -0.38);
-        g.lineTo(-0.08, 0.95);
-        g.lineTo(1.08, 0.95);
-        g.closePath();
-        g.stroke();
-      });
-    case 2: // log cabin
-    case 3: // reinforced cabin
-      return makeSprite(-0.25, -0.75, 1.5, 1.8, (g) => {
-        const reinforced = level === 3;
-        shadow(g, 0.5, 0.98, 0.68, 0.13);
-        if (reinforced) {
-          g.fillStyle = '#76767e';
-          g.fillRect(-0.12, 0.78, 1.24, 0.2);
-          g.strokeStyle = 'rgba(30,30,36,0.5)';
-          g.lineWidth = 0.02;
-          for (let x = 0.08; x < 1.1; x += 0.25) line(g, x, 0.78, x, 0.98);
-        }
-        g.fillStyle = '#8f6337';
-        g.fillRect(-0.08, 0.05, 1.16, reinforced ? 0.75 : 0.92);
-        logLines(g, -0.08, 1.08, 0.05, reinforced ? 0.8 : 0.97, 0.15, 'rgba(60,36,16,0.6)');
-        if (reinforced) {
-          g.fillStyle = '#50505a';
-          g.fillRect(-0.08, 0.3, 1.16, 0.05);
-          g.fillRect(-0.08, 0.6, 1.16, 0.05);
-        }
-        g.fillStyle = '#4a2e18';
-        g.fillRect(0.38, 0.5, 0.24, reinforced ? 0.3 : 0.47);
-        g.fillStyle = '#e8c860';
-        circle(g, 0.57, 0.68, 0.025);
-        g.fill();
-        windowLit(g, 0.74, 0.3, 0.18, 0.16);
-        if (reinforced) windowLit(g, 0.08, 0.3, 0.18, 0.16);
-        roof(g, -0.2, 1.2, 0.12, -0.68, reinforced ? '#7a3a2a' : '#6a3f22', reinforced ? '#5e2c20' : '#55311a');
-        g.strokeStyle = 'rgba(0,0,0,0.45)';
-        g.lineWidth = 0.03;
-        g.strokeRect(-0.08, 0.05, 1.16, reinforced ? 0.75 : 0.92);
-      });
-    case 4: // stone house
-      return makeSprite(-0.3, -0.95, 1.6, 2.0, (g) => {
-        shadow(g, 0.5, 0.99, 0.74, 0.14);
-        g.fillStyle = '#8a8a92';
-        g.fillRect(-0.15, 0.0, 1.3, 0.98);
-        g.strokeStyle = 'rgba(40,40,48,0.5)';
-        g.lineWidth = 0.02;
-        for (let row = 0; row < 5; row++) {
-          const y = row * 0.196;
-          line(g, -0.15, y, 1.15, y);
-          const off = row % 2 ? 0.16 : 0;
-          for (let x = -0.15 + off; x < 1.15; x += 0.32) line(g, x, y, x, y + 0.196);
-        }
-        g.fillStyle = '#5a4030';
-        g.fillRect(0.36, 0.5, 0.28, 0.48);
-        windowLit(g, 0.0, 0.25, 0.2, 0.18);
-        windowLit(g, 0.8, 0.25, 0.2, 0.18);
-        g.fillStyle = '#6e6e78';
-        g.fillRect(0.8, -0.72, 0.16, 0.4);
-        roof(g, -0.25, 1.25, 0.06, -0.82, '#4a5060', '#3a3f4c');
-        g.strokeStyle = 'rgba(0,0,0,0.45)';
-        g.lineWidth = 0.03;
-        g.strokeRect(-0.15, 0.0, 1.3, 0.98);
-      });
-    default: // 5: fortress (the flag is drawn live)
-      return makeSprite(-0.35, -1.2, 1.7, 2.25, (g) => {
-        shadow(g, 0.5, 1.0, 0.8, 0.15);
-        const stone = '#8c8c96';
-        const dark = '#6a6a74';
-        // side towers
-        for (const tx of [-0.3, 0.92]) {
-          g.fillStyle = dark;
-          g.fillRect(tx, -0.45, 0.38, 1.43);
-          for (let i = 0; i < 3; i++) g.fillRect(tx + i * 0.14, -0.58, 0.1, 0.13);
-          g.fillStyle = '#2a2a30';
-          g.fillRect(tx + 0.15, -0.2, 0.08, 0.2);
-        }
-        // keep
-        g.fillStyle = stone;
-        g.fillRect(-0.02, -0.25, 1.04, 1.23);
-        for (let i = 0; i < 5; i++) g.fillRect(-0.02 + i * 0.22, -0.4, 0.14, 0.15);
-        g.strokeStyle = 'rgba(40,40,48,0.45)';
-        g.lineWidth = 0.02;
-        for (let row = 0; row < 6; row++) line(g, -0.02, -0.25 + row * 0.2, 1.02, -0.25 + row * 0.2);
-        g.fillStyle = '#3e2a1c';
-        rrect(g, 0.34, 0.5, 0.32, 0.48, 0.14);
-        g.fill();
-        windowLit(g, 0.12, 0.05, 0.16, 0.2);
-        windowLit(g, 0.72, 0.05, 0.16, 0.2);
-        g.fillStyle = '#d4a840';
-        g.fillRect(-0.02, 0.38, 1.04, 0.05);
-        g.strokeStyle = 'rgba(0,0,0,0.5)';
-        g.lineWidth = 0.03;
-        g.strokeRect(-0.02, -0.25, 1.04, 1.23);
-        // flag pole
-        g.strokeStyle = '#3a2a18';
-        g.lineWidth = 0.04;
-        line(g, 0.5, -0.4, 0.5, -1.15);
-      });
-  }
+function coreSprite(): Sprite {
+  return makeSprite(-0.2, -0.5, 1.4, 1.55, (g) => {
+    shadow(g, 0.5, 0.95, 0.62, 0.13);
+    g.fillStyle = '#c8a060';
+    g.beginPath();
+    g.moveTo(0.5, -0.38);
+    g.lineTo(-0.08, 0.95);
+    g.lineTo(1.08, 0.95);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#a8803f';
+    g.beginPath();
+    g.moveTo(0.5, -0.38);
+    g.lineTo(1.08, 0.95);
+    g.lineTo(0.5, 0.95);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#3a2a18';
+    g.beginPath();
+    g.moveTo(0.5, 0.3);
+    g.lineTo(0.3, 0.95);
+    g.lineTo(0.7, 0.95);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = '#5d3f24';
+    g.lineWidth = 0.05;
+    line(g, 0.5, -0.38, 0.38, -0.5);
+    line(g, 0.5, -0.38, 0.62, -0.5);
+    g.strokeStyle = 'rgba(0,0,0,0.4)';
+    g.lineWidth = 0.03;
+    g.beginPath();
+    g.moveTo(0.5, -0.38);
+    g.lineTo(-0.08, 0.95);
+    g.lineTo(1.08, 0.95);
+    g.closePath();
+    g.stroke();
+  });
 }
 
 /** Vector building sprites; survival structures are pixel props (art/props.ts), others missing here get genericSprite. */
@@ -706,29 +595,12 @@ function genericSprite(color: string): Sprite {
 
 const buildingCache = new Map<string, Sprite>();
 
-/** Sprite for a building type; `level` only matters for the core. */
-/**
- * Visual tier of a house level (10 levels, 5 looks): 1 tent, 2–3 wooden hut, 4 reinforced cabin,
- * 5–6 stone house, 7–10 fortress.
- */
-export function houseTier(level: number): number {
-  if (level <= 1) return 1;
-  if (level <= 3) return 2;
-  if (level <= 4) return 3;
-  if (level <= 6) return 4;
-  return 5;
-}
-
-/** Houses are drawn bigger than their tile as they grow (scaled around the bottom center). */
-export const HOUSE_SCALE = [1, 1, 1.12, 1.24, 1.36, 1.5];
-
-export function buildingSprite(type: BuildingType, level = 1): Sprite {
-  const tier = type === 'core' ? houseTier(level) : 0;
-  const key = type === 'core' ? `core${tier}` : type;
-  let s = buildingCache.get(key);
+/** Sprite for a building type. */
+export function buildingSprite(type: BuildingType): Sprite {
+  let s = buildingCache.get(type);
   if (!s) {
-    s = type === 'core' ? coreSprite(tier) : (BUILDING_DRAW[type] ?? (() => genericSprite(BUILDINGS[type].color)))();
-    buildingCache.set(key, s);
+    s = type === 'core' ? coreSprite() : (BUILDING_DRAW[type] ?? (() => genericSprite(BUILDINGS[type].color)))();
+    buildingCache.set(type, s);
   }
   return s;
 }

@@ -145,7 +145,7 @@ export class TradeSystem {
         town: game.towns.townOf(key)?.name ?? null,
         admin: acc?.isAdmin ?? pl.isAdmin,
         online: on,
-        houseLevel: core?.level ?? 0,
+        home: !!core,
         trading: this.byKey.has(key),
         dead: pl.dead,
       };

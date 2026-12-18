@@ -3,7 +3,7 @@
  * (trang bị, shared/gear.ts): right-click a gear piece in the bag to wear it, or pick it and click its slot;
  * click or right-click a worn slot to take the piece off.
  */
-import { GEAR_PART_INFO, HOTBAR_SIZE, INV_SIZE, ITEMS, countItem, gearPart, slotRarity } from '../../../shared/index';
+import { GEAR_PART_INFO, HOTBAR_SIZE, INV_SIZE, ITEMS, countItem, freshOf, gearPart, perishable, slotRarity } from '../../../shared/index';
 import type { Equipment, GearPart, Inventory } from '../../../shared/index';
 import { el } from '../util/dom';
 import { EquipView, equipSig } from './gear';
@@ -27,7 +27,7 @@ export interface InventoryDeps {
   unequip(part: GearPart): void;
   /** Re-roll the affixes of the item in slot `slot` with a reforge stone (C2S reforge). */
   reforge(slot: number): void;
-  /** Inside the own / a town member's fence (reforge needs the workbench, like upgrades). */
+  /** Inside the own / a town member's claim (the reforge button shows there; the server checks the workbench). */
   atHome(): boolean;
 }
 
@@ -188,6 +188,10 @@ export class InventoryPanel extends Panel {
     } else if (this.picked === i) {
       this.picked = -1;
     } else {
+      // Freshness (agent S): merging two stacks of perishable food keeps the shorter shelf life.
+      const a = inv[this.picked];
+      const b = inv[i];
+      if (a && b && a.item === b.item && perishable(a.item) && Math.abs(freshOf(a) - freshOf(b)) >= 60) toast('Gộp: lấy hạn dùng ngắn hơn', 'info');
       this.deps.swap(this.picked, i);
       this.picked = -1;
     }

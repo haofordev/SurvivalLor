@@ -166,7 +166,7 @@ export function generateQuests(atlas: Atlas, seed: number): QuestDef[] {
       const last = i === steps.length - 1;
       const id = nextId();
       const reward: QuestDef['reward'] = last
-        ? { xp: STORY_FINAL_XP, coins: STORY_FINAL_COINS, items: { ancient_shard: 2 }, ...(tier3.length ? { blueprints: [tier3[Math.floor(rng() * tier3.length)]!] } : {}) }
+        ? { xp: STORY_FINAL_XP, coins: STORY_FINAL_COINS, items: { relic: 2 }, ...(tier3.length ? { blueprints: [tier3[Math.floor(rng() * tier3.length)]!] } : {}) }
         : { xp: 120 + 80 * i, coins: 30 + 20 * i };
       if (st.kind === 'clear_lair') reward.items = { medicine: 2, bandage: 4 };
       out.push({ id, giver: radio.id, ...st, reward, ...(prev ? { after: prev } : {}), story: true });

@@ -301,7 +301,7 @@ export const CLASS_SCROLL_DROPS: Record<'treasure' | 'nest_boss' | 'dungeon_boss
 };
 export const CLASS_SCROLL_FLOOR_BONUS = 0.01;
 
-/** Class scrolls sold by the shop (coins each); only tier E. Buy-back follows SHOP_BUYBACK. */
+/** Class scrolls city traders sell (base coins each); only tier E. */
 export const CLASS_SCROLL_SHOP: Partial<Record<ClassId, number>> = { hunter: 800, gatherer: 800 };
 
 /** A non-hidden enabled class of `tier` (the next lower tier that has one), or null. */

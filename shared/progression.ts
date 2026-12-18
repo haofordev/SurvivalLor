@@ -17,9 +17,9 @@
  * (cooldowns, build costs, stat display), so both always agree.
  */
 import { MONSTER_SCALING, scaleCurve } from './combat';
-import { STAMINA_FULL_REGEN_SEC, VITAL_PER_LEVEL } from './constants';
+import { HP_BASE, HP_PER_LEVEL, STAMINA_BASE, STAMINA_FULL_REGEN_SEC, STAMINA_PER_LEVEL, SURVIVAL_MAX } from './constants';
 import { buildCostMult, repairCostMult } from './build';
-import { MONSTERS, weaponCooldown } from './data';
+import { weaponCooldown } from './data';
 import { leveledDamage, leveledGatherPower } from './shop';
 import { TIER_IDS, WHEEL_ODDS, rollTier, tierIndex, type Tier } from './tiers';
 import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks, TalentTiers } from './types';
@@ -36,10 +36,8 @@ export const XP_REWARDS = {
   /** Per resource unit gathered from a node. */
   gatherPerUnit: 1,
   craft: 4,
-  /** Per building placed (v2 only: players no longer build). */
+  /** Per building placed. */
   build: 2,
-  /** House upgrade. */
-  coreUpgrade: 50,
   /** Alive in the world at dawn: nightSurvived + nightSurvivedPerDay × the day whose night ended. */
   nightSurvived: 20,
   nightSurvivedPerDay: 10,
@@ -47,9 +45,16 @@ export const XP_REWARDS = {
   bloodMoonSurvived: 120,
 } as const;
 
-/** Max hp, hunger and stamina at `level` before talents: 10 at level 1, +10 per level (VITAL_PER_LEVEL). */
-export function vitalMax(level: number): number {
-  return VITAL_PER_LEVEL * Math.max(1, Math.min(MAX_LEVEL, Math.floor(level) || 1));
+function clampLevel(level: number): number {
+  return Math.max(1, Math.min(MAX_LEVEL, Math.floor(level) || 1));
+}
+/** Max hp at `level` before talents and attributes: HP_BASE + HP_PER_LEVEL × level (level 1: 50). */
+export function hpMax(level: number): number {
+  return HP_BASE + HP_PER_LEVEL * clampLevel(level);
+}
+/** Max stamina at `level` before talents and attributes: STAMINA_BASE + STAMINA_PER_LEVEL × level (level 1: 45). */
+export function staminaMax(level: number): number {
+  return STAMINA_BASE + STAMINA_PER_LEVEL * clampLevel(level);
 }
 
 /** Sum of an OLD save's learned talent ranks (migration only). */
@@ -193,8 +198,8 @@ export const TALENTS: Record<TalentId, TalentDef> = {
   harvester: { id: 'harvester', name: 'Bội thu', icon: '🧺', branch: 'farm', maxRank: 3, minLevel: 3, desc: '+10% sản lượng thu hoạch' },
   seed_saver: { id: 'seed_saver', name: 'Giữ giống', icon: '🌰', branch: 'farm', maxRank: 3, minLevel: 2, desc: '+5% cơ hội trả lại hạt giống' },
   irrigator: { id: 'irrigator', name: 'Tưới tiêu', icon: '💦', branch: 'farm', maxRank: 3, minLevel: 4, desc: 'Mỗi lần tưới đủ lâu hơn 15%' },
-  bargainer: { id: 'bargainer', name: 'Trả giá', icon: '🏷️', branch: 'trade', maxRank: 3, minLevel: 2, desc: 'Mua ở cửa hàng rẻ hơn 3%' },
-  merchant: { id: 'merchant', name: 'Thương nhân', icon: '💹', branch: 'trade', maxRank: 3, minLevel: 4, desc: 'Bán cho cửa hàng đắt hơn 4%' },
+  bargainer: { id: 'bargainer', name: 'Trả giá', icon: '🏷️', branch: 'trade', maxRank: 3, minLevel: 2, desc: 'Mua của thương nhân rẻ hơn 3%' },
+  merchant: { id: 'merchant', name: 'Thương nhân', icon: '💹', branch: 'trade', maxRank: 3, minLevel: 4, desc: 'Bán cho thương nhân đắt hơn 4%' },
   stall_keeper: { id: 'stall_keeper', name: 'Sạp hàng', icon: '🏪', branch: 'trade', maxRank: 3, minLevel: 3, desc: '+1 đơn được mở ở Chợ' },
 };
 
@@ -220,11 +225,11 @@ export interface TalentEffects {
   damageMult: number;
   cooldownMult: number;
   damageTakenMult: number;
-  /** vitalMax(level) + vitality talent. */
+  /** hpMax(level) + vitality talent. */
   maxHp: number;
-  /** vitalMax(level). */
+  /** SURVIVAL_MAX (fixed 100 at every level). */
   maxHunger: number;
-  /** vitalMax(level) + endurance talent. */
+  /** staminaMax(level) + endurance talent. */
   maxStamina: number;
   staminaRegenMult: number;
   hungerMult: number;
@@ -311,15 +316,14 @@ export function craftRarityWeights(base: number[], ranks: number): number[] {
  */
 export function talentEffects(t: TalentTiers, level: number): TalentEffects {
   const r = (id: TalentId) => (TALENTS[id].enabled === false ? 0 : talentRank(t[id]));
-  const base = vitalMax(level);
   return {
     gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: r('digger'), sand: r('digger'), iron_vein: r('miner'), copper_vein: r('miner') },
     damageMult: 1 + 0.15 * r('strength'),
     cooldownMult: Math.max(0.55, 1 - 0.08 * r('agility')),
     damageTakenMult: Math.max(0.4, 1 - 0.1 * r('toughness')),
-    maxHp: base + 15 * r('vitality'),
-    maxHunger: base,
-    maxStamina: base + 25 * r('endurance'),
+    maxHp: hpMax(level) + 15 * r('vitality'),
+    maxHunger: SURVIVAL_MAX,
+    maxStamina: staminaMax(level) + 25 * r('endurance'),
     staminaRegenMult: 1 + 0.2 * r('endurance'),
     hungerMult: Math.max(0.3, 1 - 0.2 * r('iron_stomach')),
     regenMult: 1 + 0.5 * r('regeneration'),
@@ -423,7 +427,7 @@ export function monsterScale(day: number, night: boolean): { hp: number; damage:
 /**
  * Raiders sent against each defended house on a normal night, one per wave (see the server's raid waves):
  * as many zombies as the day number (night 1: 1, night 2: 2, night 3: 3…, at most MAX_NIGHT_RAIDERS; user request
- * 2026-12-17, before: 1 then 2). Each gives up after RAID_HITS_BEFORE_LEAVE fence hits.
+ * 2026-12-17, before: 1 then 2). Each gives up after RAID_BUILDING_HITS building hits (build.ts).
  */
 export const MAX_NIGHT_RAIDERS = 10;
 export function nightRaiders(day: number): MonsterKind[] {
@@ -444,7 +448,3 @@ export function bloodMoonWave(day: number): { zombie: number; brute: number } {
   return { zombie: Math.max(2, Math.ceil(day / 3)), brute: day >= 6 ? 1 : 0 };
 }
 
-/** Armor a house loses from one fence hit: the day number (day 1 = 1, day 2 = 2, …) × MonsterDef.buildingMult. */
-export function houseHitDamage(kind: MonsterKind, day: number): number {
-  return Math.max(1, Math.floor(day)) * (MONSTERS[kind].buildingMult ?? 1);
-}

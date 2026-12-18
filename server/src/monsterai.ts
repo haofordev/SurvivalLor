@@ -31,6 +31,7 @@ import {
 } from '../../shared/index';
 import { MONSTER_ECOLOGY } from '../../shared/index';
 import { isBossKind, monsterHitsPlayer } from './combat';
+import { eliteDashBusy, tryEliteDash } from './eliteDash';
 import type { Game } from './game';
 import { monsterRadius, type Monster } from './monsters';
 import { zoneOf, type Player } from './players';
@@ -364,6 +365,7 @@ function landSlam(host: Host, m: Monster, players: Iterable<Player>): void {
  */
 export function archetypeBusy(host: Host, m: Monster, players: Iterable<Player>, dt: number): boolean {
   const now = host.game.world.simTime;
+  if (eliteDashBusy(host, m, players, dt)) return true; // agent W: elite / champion dash (eliteDash.ts)
   if (m.slam) {
     if (now < m.slam.at) return true;
     landSlam(host, m, players);
@@ -502,6 +504,7 @@ export function archetypeEngage(host: Host, m: Monster, target: Player, dist: nu
   const def = MONSTERS[m.kind];
   const beh = behaviorOf(m.kind);
   const separated = host.separated(m, target);
+  if (!separated && tryEliteDash(host, m, target, dist)) return true; // agent W: elite / champion dash (eliteDash.ts)
 
   if (def.slam && !separated) {
     if (m.nextSlam === undefined) m.nextSlam = now + def.slam.every * 0.4;

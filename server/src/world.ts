@@ -12,8 +12,8 @@ import {
   BUILDINGS,
   HOME_STORAGE,
   ITEMS,
+  perishable,
   NODES,
-  NODES_REGROW,
   NODE_CHUNK,
   REGION_ORDER,
   charTerrain,
@@ -58,10 +58,6 @@ export interface Building {
   ownerKey: string;
   /** Cost actually paid when placed (after talents); demolish refunds a share of this. */
   paid: Cost;
-  /** Cores only: always 1 (build mode 2026-12-18: no core levels). */
-  level?: number;
-  /** @deprecated v3 house reinforcements; never set any more. */
-  reinforce?: number;
   /** Cores (houses) only: resource biome of the home site. */
   biome?: BiomeId;
   /** Containers: chest slots, or the core's storage (HOME_STORAGE slots). */
@@ -72,14 +68,6 @@ export interface Building {
   proc?: ProcState;
 }
 
-export interface PendingRegrow {
-  id: string;
-  kind: NodeKind;
-  x: number;
-  y: number;
-  /** simTime at which the node comes back. */
-  at: number;
-}
 
 export interface BuildingSave {
   id: string;
@@ -90,8 +78,6 @@ export interface BuildingSave {
   maxHp: number;
   owner: string;
   paid: Cost;
-  level?: number;
-  reinforce?: number;
   biome?: BiomeId;
   slots?: (Slot | null)[];
   proc?: ProcState;
@@ -115,7 +101,6 @@ export interface WorldSaveData {
   nextNodeId: number;
   nextBuildingId: number;
   nodes: { id: string; kind: NodeKind; x: number; y: number; hp: number }[];
-  regrow: PendingRegrow[];
   /** v1 saves lack maxHp / paid (filled with defaults on load). */
   buildings: Partial<BuildingSave>[];
   /** Boss lair tile (v2+; recomputed from the seed when missing). */
@@ -136,17 +121,9 @@ export interface AddBuildingOptions {
   hp?: number;
   maxHp?: number;
   paid?: Cost;
-  level?: number;
-  reinforce?: number;
   biome?: BiomeId;
   slots?: (Slot | null)[];
   proc?: ProcState;
-}
-
-/** Storage slot count of a home core (no levels any more: always HOME_STORAGE). */
-export function houseStorage(level = 1): number {
-  void level;
-  return HOME_STORAGE;
 }
 
 export class World implements CollisionWorld {
@@ -169,13 +146,12 @@ export class World implements CollisionWorld {
   private readonly chunkNodes: Set<ResourceNode>[];
   /** Boss lair tile; set by boss.ts right after loading. */
   lair: { x: number; y: number } = { x: 0, y: 0 };
-  /** Seconds of open-world time ever simulated (drives respawns, and regrowth when NODES_REGROW). */
+  /** Seconds of open-world time ever simulated (drives respawns and node regrowth). */
   simTime = 0;
   day = 1;
   t = 0;
   readonly nodes = new Map<string, ResourceNode>();
   readonly buildings = new Map<string, Building>();
-  regrow: PendingRegrow[] = [];
   /** Survival nodes present (see WorldSaveData.survivalV). */
   survivalV = 0;
   /** Renewable node targets and regrowth progress per kind (nodes.ts). */
@@ -254,12 +230,6 @@ export class World implements CollisionWorld {
       const hp = isNum(n.hp) ? Math.max(1, Math.min(NODES[n.kind].maxHp, n.hp)) : NODES[n.kind].maxHp;
       world.addNode(n.kind, n.x, n.y, hp, typeof n.id === 'string' ? n.id : undefined);
     }
-    for (const r of Array.isArray(d.regrow) ? d.regrow : []) {
-      if (!r || !hasKey(NODES, r.kind) || !validTile(r.x, r.y) || typeof r.id !== 'string') continue;
-      world.bumpNodeId(r.id);
-      // Without regrowth, nodes still waiting from an older save are dropped: they never come back.
-      if (NODES_REGROW) world.regrow.push({ id: r.id, kind: r.kind, x: r.x, y: r.y, at: isNum(r.at) ? r.at : world.simTime });
-    }
     for (const b of Array.isArray(d.buildings) ? d.buildings : []) {
       if (!b || !hasKey(BUILDINGS, b.type) || !validTile(b.x, b.y) || world.buildingGrid[b.y! * w + b.x!]) continue;
       if (typeof b.owner !== 'string' || !b.owner) continue;
@@ -297,7 +267,6 @@ export class World implements CollisionWorld {
       nodeTargets: { ...this.nodeTargets },
       nodeRegrowAcc: { ...this.nodeRegrowAcc },
       nodes: [...this.nodes.values()].map((n) => ({ id: n.id, kind: n.kind, x: n.x, y: n.y, hp: n.hp })),
-      regrow: this.regrow.map((r) => ({ ...r })),
       buildings: [...this.buildings.values()].map((b) => {
         const out: BuildingSave = { id: b.id, type: b.type, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp, owner: b.owner, paid: b.paid };
         if (b.biome) out.biome = b.biome;
@@ -485,11 +454,10 @@ export class World implements CollisionWorld {
       paid: opts.paid ?? { ...def.cost },
     };
     if (isCore) {
-      b.level = 1;
       if (opts.biome) b.biome = opts.biome;
       b.slots = sanitizeSlots(opts.slots, HOME_STORAGE);
     } else if (def.container) b.slots = sanitizeSlots(opts.slots, def.container);
-    if (def.place && (def.process || def.rain || def.produce || def.farm)) b.proc = opts.proc ?? {};
+    if (def.place && (def.process || def.rain || def.produce || def.farm || def.power)) b.proc = opts.proc ?? {}; // power: agent S
     this.buildings.set(bid, b);
     this.buildingGrid[y * this.w + x] = b;
     (this.byType(type) as Set<Building>).add(b);
@@ -527,7 +495,11 @@ export function sanitizeProc(raw: unknown): ProcState | undefined {
   const out: ProcState = {};
   const stack = (v: unknown) => {
     const s = parseSlot(v);
-    return s ? { item: s.item, qty: Math.min(s.qty, ITEMS[s.item].maxStack) } : undefined;
+    if (!s) return undefined;
+    const out: { item: ItemId; qty: number; fresh?: number } = { item: s.item, qty: Math.min(s.qty, ITEMS[s.item].maxStack) };
+    const f = (v as { fresh?: unknown }).fresh; // freshness (agent S)
+    if (perishable(s.item) && isNum(f) && f > 0) out.fresh = f;
+    return out;
   };
   const inS = stack(r.in);
   if (inS) out.in = inS;
@@ -539,6 +511,8 @@ export function sanitizeProc(raw: unknown): ProcState | undefined {
   if (isNum(r.grow) && r.grow > 0) out.grow = Math.min(1, r.grow);
   if (isNum(r.water) && r.water > 0) out.water = r.water;
   if (r.fert === true) out.fert = true;
+  // Electricity (agent S): battery charge; pw / net are recomputed every second.
+  if (isNum(r.chg) && r.chg > 0) out.chg = Math.min(1e6, r.chg);
   return out;
 }
 
@@ -550,7 +524,6 @@ export function nodeState(n: ResourceNode): NodeState {
 export function buildingState(b: Building, town: string | null = null): BuildingState {
   const st: BuildingState = { id: b.id, type: b.type, x: b.x, y: b.y, hp: Math.ceil(b.hp), maxHp: Math.round(b.maxHp), owner: b.owner };
   if (b.type === 'core') {
-    st.level = 1;
     st.town = town;
     if (b.biome) st.biome = b.biome;
   }
@@ -567,5 +540,10 @@ export function procWire(p: ProcState): ProcState {
   if (p.grow !== undefined) out.grow = Math.round(p.grow * 100) / 100;
   if (p.water !== undefined) out.water = Math.round(p.water);
   if (p.fuel !== undefined) out.fuel = Math.round(p.fuel * 10) / 10;
+  // Agent S: freshness to whole seconds, battery charge to 5 ⚡·s (fewer re-sends while charging).
+  if (p.in?.fresh !== undefined) out.in!.fresh = Math.round(p.in.fresh);
+  if (p.out?.fresh !== undefined) out.out!.fresh = Math.round(p.out.fresh);
+  if (p.chg !== undefined) out.chg = Math.round(p.chg / 5) * 5;
+  if (p.net) out.net = [p.net[0], p.net[1], Math.round(p.net[2] / 5) * 5, p.net[3]];
   return out;
 }

@@ -25,3 +25,11 @@ export * from './survival';
 export * from './atlas';
 export * from './build';
 export * from './lore';
+export * from './lifecycle'; // agent T (2026-12-18): clock, raids, permadeath, registration
+export * from './traders';
+// Agent S, fix round 2026-12-18: per-stack food freshness and electricity.
+export * from './freshness';
+export * from './electric';
+export * from './movement'; // agent W (2026-12-18): sprint, dungeon speed cap, chase leash, elite dash
+export * from './events'; // agent W (2026-12-18): world events
+export * from './buildRules'; // agent W (2026-12-18): build restrictions

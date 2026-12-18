@@ -4,6 +4,32 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-18 · Sửa 13 điểm lạ: chết là hết, thời gian dừng khi vắng, thương nhân, điện, sự kiện
+
+### Sống và chết
+- **💀 Chết là mất hết**: nhân vật, đồ, công trình, Lõi nhà đều mất; bấm "🌱 Bắt đầu lại" để làm lại từ cấp 1 (giữ tài khoản, biệt danh). Màn hình chết ghi lại thành tích, tài khoản nhớ kỷ lục.
+- **⏸ Thời gian dừng khi không ai online**: ngày đêm, đồ hỏng, sự kiện chỉ chạy khi có người chơi.
+- Thoát game lúc quái phá nhà thì quái **vẫn đánh**, nhưng khi không ai canh, công trình không tụt dưới 25% và không bị phá. Vào lại có **🛡️ Báo cáo đêm**.
+- Máu 40 + 10 × cấp, thể lực 40 + 5 × cấp; **đói, khát luôn tối đa 100**. Đồ ăn, nước, thuốc hồi theo **%** (thịt nướng 25% đói, nước sạch 20% khát…).
+- **🏃 Chạy nhanh**: giữ Shift (điện thoại: nút 🏃), nhanh ×1,35, tốn thể lực.
+- Quái thường trong hầm ngục và ổ quái **chậm hơn người đi bộ**, đuổi không tới thì bỏ cuộc sau 10 giây. Quái tinh anh có cú lao báo trước bằng vòng đỏ.
+
+### Đồ ăn, bảo quản, điện
+- Mỗi chồng đồ ăn có **hạn dùng** (thanh dưới ô). Hết hạn thì cả chồng thành đồ ôi. Gộp hai chồng thì lấy hạn ngắn hơn.
+- Bảo quản: **🏺 Hũ sành** (hỏng chậm hơn), **🧳 Thùng đá cách nhiệt** (chậm hơn nữa, không cần điện), **❄️ Tủ lạnh** (cần điện, gần như không hỏng; cần bản thiết kế bậc 3).
+- **Điện**: 🎛️ máy phát (đốt gỗ, than, can xăng), ☀️ pin mặt trời, 🔋 ắc quy. Dây đồng, 📟 linh kiện điện tử, ⛽ can xăng tìm ở thành phố và nhà máy.
+
+### Kinh tế
+- **💎 Di vật** thay cho Mảnh cổ vật và Tinh thạch (một loại hiếm duy nhất, từ boss, ổ quái, hầm ngục).
+- **Không còn cửa hàng ở mọi nơi**: phím B chỉ dùng khi đứng cạnh **💰 thương nhân** ở làng, trại, thị trấn. Mỗi thương nhân bán hàng theo vùng, **hàng có hạn** và tự bổ sung dần, **giá lên khi hàng sắp hết**.
+
+### Thế giới
+- **Sự kiện** hiện trên bản đồ: 🧟 Ổ dịch bùng phát, 💀 Tinh anh lang thang, 👑 Boss du hành, 🏚️ Làng bị nhiễm. Ai góp sức được thưởng.
+- **Không xây** trên đường, cầu, chỗ lội, đèo, trong làng / trại / thành phố, sát NPC, cửa ổ quái, ghi chép, rương; tường không được chặn kín đường. Bóng công trình báo lý do.
+
+### Đăng ký
+- Admin chọn chế độ đăng ký: mở, **mã mời**, chờ duyệt, hoặc đóng.
+
 ## 2026-12-18 · Bỏ đồ, đồ ăn lâu hỏng hơn, tủ lạnh
 
 - **🗑 Bỏ đồ**: trong túi đồ bấm một ô rồi bấm "🗑 Bỏ" (hai lần để chắc chắn), chọn được số lượng.

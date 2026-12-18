@@ -43,6 +43,7 @@ import {
   type MonsterState,
 } from '../../shared/index';
 import { pickWildKind } from './ecology';
+import { OPEN_WORLD_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
 import type { CcMemory, MonsterMod, MonsterTier, StatusId, StatusInst } from '../../shared/index';
 import { bossRage, isEnraged } from './bossSkills';
 import {
@@ -66,8 +67,9 @@ import {
   tauntedBy,
   type Host,
 } from './monsterai';
-import { damageBuilding, damageMonster, isBossKind, monsterHitsPlayer } from './combat';
+import { damageMonster, isBossKind, monsterHitsPlayer } from './combat';
 import type { Game } from './game';
+import { raidCoreHit, raidDamage } from './lifecycle';
 import { zoneOf, type Player } from './players';
 import { round1, round2 } from './util';
 import type { Building } from './world';
@@ -307,7 +309,9 @@ export class MonsterSystem {
 
   /** Walking speed of an open-world monster this tick: tier, swift mod, statuses (slow, root, stun), boss rage. */
   speedOf(m: Monster): number {
-    return moveSpeed(m, MONSTERS[m.kind].speed * bossRage(m).speed, this.game.world.simTime);
+    const speed = moveSpeed(m, MONSTERS[m.kind].speed * bossRage(m).speed, this.game.world.simTime);
+    // A sprinting player outruns every normal monster (agent W, shared/movement.ts OPEN_WORLD_SPEED_MAX).
+    return isBossKind(m.kind) || isPassive(m) ? speed : Math.min(OPEN_WORLD_SPEED_MAX, speed);
   }
 
   get cap(): number {
@@ -725,6 +729,8 @@ export class MonsterSystem {
     if (!BOSS_SKILLS[m.kind] && this.tickWindup(m)) return;
     // A telegraphed slam or an ambusher's leap in progress (monsterai.ts).
     if (archetypeBusy(this.host, m, players, dt)) return;
+    // World event monsters (agent W, events.ts): own leash / route / boss AI, never despawn.
+    if (game.events?.monsterTick(m, dt, players)) return;
 
     if (m.leaving) {
       m.ai = 'retreat';
@@ -971,8 +977,9 @@ export class MonsterSystem {
       m.hitCoreId = core.id;
       m.hitCoreAt = now;
     }
-    if (b.type !== 'core') damageBuilding(game, b, raidBuildingDamage(def.damage * m.dmgMult, def.buildingMult), true);
-    else game.sendNear(b.x + 0.5, b.y + 0.5, { t: 'fx', kind: 'text', x: b.x + 0.5, y: b.y + 0.2, text: '💢' });
+    // Lifecycle (agent T): raid log + the offline cap (no guardian online: no building below 25%, none destroyed).
+    if (b.type !== 'core') raidDamage(game, m, b, raidBuildingDamage(def.damage * m.dmgMult, def.buildingMult));
+    else if (raidCoreHit(game, m, b)) game.sendNear(b.x + 0.5, b.y + 0.5, { t: 'fx', kind: 'text', x: b.x + 0.5, y: b.y + 0.2, text: '💢' });
     if (m.raidHits >= RAID_BUILDING_HITS && game.monsters.get(m.id) === m) this.startLeaving(m, b);
   }
 

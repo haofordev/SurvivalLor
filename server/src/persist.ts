@@ -32,6 +32,8 @@ export interface WorldExtras {
   bridges?: unknown;
   sites?: unknown;
   treasures?: unknown;
+  /** NPC trader stock (traders.ts), economy round (agent E). */
+  traders?: unknown;
 }
 
 interface WorldFile extends WorldSaveData, WorldExtras {
@@ -87,6 +89,7 @@ function parseWorldFile(text: string): Omit<LoadedWorld, 'source'> {
     bridges: data.bridges,
     sites: data.sites,
     treasures: data.treasures,
+    traders: data.traders,
   };
   return { world, players, extras, version: fileVersion };
 }
@@ -161,6 +164,7 @@ export function serializeWorld(game: Game): string {
     bridges: game.bridges.toSave(),
     sites: game.sites.toSave(),
     treasures: game.treasures.toSave(),
+    traders: game.traders.toSave(),
   };
   return JSON.stringify(out);
 }

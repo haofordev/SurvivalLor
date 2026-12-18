@@ -2,7 +2,7 @@
 import { randomInt } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_BLOOD_MOON_EVERY, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS } from '../../shared/index';
+import { DEFAULT_BLOOD_MOON_EVERY, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS, isRegistrationMode, type RegistrationMode } from '../../shared/index';
 import { readJsonSync, writeFileAtomic } from './store';
 
 export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -43,6 +43,25 @@ export interface GameConfig {
   seed: number;
   /** Every Nth day has a Blood Moon night (day % N === 0). 0 = never (admin can still force one). */
   bloodMoonEvery: number;
+  /**
+   * Lifecycle (agent T, 2026-12-18; shared/lifecycle.ts). Optional so in-memory test configs may omit them: a missing
+   * `permadeath` counts as off there, while config.json gets the defaults written (permadeath true, registration open).
+   * Read permadeath through permadeathOn (env PERMADEATH=0 / 1 overrides the file).
+   */
+  permadeath?: boolean;
+  registration?: RegistrationMode;
+}
+
+/** Permadeath is on: env PERMADEATH ('0' / '1') wins over config.json (test servers turn it off without the file). */
+export function permadeathOn(cfg: GameConfig): boolean {
+  const env = process.env.PERMADEATH;
+  if (env === '0' || env === 'false') return false;
+  if (env === '1' || env === 'true') return true;
+  return cfg.permadeath === true;
+}
+
+export function registrationMode(cfg: GameConfig): RegistrationMode {
+  return cfg.registration ?? 'open';
 }
 
 /** Loads config.json, filling in anything missing. `changed` = must be written back. */
@@ -70,6 +89,8 @@ export function loadGameConfig(): { cfg: GameConfig; changed: boolean } {
       raw.bloodMoonEvery as number,
       () => DEFAULT_BLOOD_MOON_EVERY,
     ),
+    permadeath: pick(typeof raw.permadeath === 'boolean', raw.permadeath as boolean, () => true),
+    registration: pick(isRegistrationMode(raw.registration), raw.registration as RegistrationMode, () => 'open' as RegistrationMode),
   };
   return { cfg, changed };
 }

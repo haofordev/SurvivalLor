@@ -26,9 +26,8 @@
  * back at the gate's tile in the open world. Dungeons are not saved: a server restart ends them.
  *
  * Rewards: every dungeon kill pays the monster's drops and def.xp × dungeonKillBonus(floor).xpMult, plus coins and a
- * chance of a crystal (Tinh thạch 🔷, for tier 2 / 3 gear). A floor boss rewards everyone who dealt at least
- * DUNGEON_LOOT_MIN_SHARE of its max HP with dungeonBossReward(floor, rank): coins, crystals, XP, ancient shards from
- * floor 5, and a chance of a random gear piece (gear.ts) whose tier grows with the floor; the final boss always drops
+ * small chance of a relic (💎 Di vật, for tier 2 / 3 gear). A floor boss rewards everyone who dealt at least
+ * DUNGEON_LOOT_MIN_SHARE of its max HP with dungeonBossReward(floor, rank): coins, relics, XP, and a chance of a random gear piece (gear.ts) whose tier grows with the floor; the final boss always drops
  * a tier 3 piece and is announced to everyone.
  */
 import { nestPower } from './constants';
@@ -101,17 +100,17 @@ export function dungeonScale(floor: number, day: number, rank: number): { hp: nu
   return { hp: (1 + 0.25 * f) * (1 + 0.08 * d) * p * k, damage: (1 + 0.12 * f) * (1 + 0.1 * d) * p * k };
 }
 
-/** Extra pay for each dungeon kill (not the bosses): def.xp × xpMult, `coins` coins, a crystal with `crystalChance`. */
-export function dungeonKillBonus(floor: number): { xpMult: number; coins: number; crystalChance: number } {
+/** Extra pay for each dungeon kill (not the bosses): def.xp × xpMult, `coins` coins, a relic with `relicChance`. */
+export function dungeonKillBonus(floor: number): { xpMult: number; coins: number; relicChance: number } {
   const f = Math.max(1, Math.floor(floor));
-  return { xpMult: 1 + 0.2 * (f - 1), coins: Math.ceil(f / 2), crystalChance: Math.min(0.6, 0.15 + 0.04 * f) };
+  return { xpMult: 1 + 0.2 * (f - 1), coins: Math.ceil(f / 2), relicChance: Math.min(0.2, 0.03 + 0.015 * f) };
 }
 
 export interface DungeonBossReward {
   coins: number;
-  crystals: number;
+  /** Relics (💎 Di vật; economy round 2026-12-18 replaces crystals + shards). */
+  relics: number;
   xp: number;
-  shards: number;
   /** Tier of the gear piece that may drop (a random part of that tier). */
   gearTier: GearTier;
   /** Chance of the gear piece, per helper (1 on the last floor). */
@@ -120,8 +119,7 @@ export interface DungeonBossReward {
 
 /**
  * Reward of a floor boss for each helper (≥ DUNGEON_LOOT_MIN_SHARE of its HP): (20 + 10·floor) × power coins
- * (doubled on the last floor), 2 + floor crystals, (60 + 30·floor) × power XP, ancient shards (1 from floor 5,
- * 2 on the last floor), and a gear piece: tier 1 on floors 1–3, tier 2 on 4–7, tier 3 on 8–10, with chance
+ * (doubled on the last floor), 1 + ⌊floor/2⌋ relics (+2 on the last floor), (60 + 30·floor) × power XP, and a gear piece: tier 1 on floors 1–3, tier 2 on 4–7, tier 3 on 8–10, with chance
  * 0.15 + 0.05·floor (always on the last floor). power = nestPower(rank).
  */
 export function dungeonBossReward(floor: number, rank: number): DungeonBossReward {
@@ -130,9 +128,8 @@ export function dungeonBossReward(floor: number, rank: number): DungeonBossRewar
   const last = f >= DUNGEON_FLOORS;
   return {
     coins: Math.round((20 + 10 * f) * p * (last ? 2 : 1)),
-    crystals: 2 + f,
+    relics: 1 + Math.floor(f / 2) + (last ? 2 : 0),
     xp: Math.round((60 + 30 * f) * p),
-    shards: last ? 2 : f >= 5 ? 1 : 0,
     gearTier: f <= 3 ? 1 : f <= 7 ? 2 : 3,
     gearChance: last ? 1 : Math.min(1, 0.15 + 0.05 * f),
   };

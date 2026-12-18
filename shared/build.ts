@@ -41,7 +41,7 @@
  * - Days 1..EARLY_DAYS the safe zone is SAFE_RADIUS around the own core (was fence × 1.3). Hunting rules unchanged.
  * - At night outside every claim, night stalkers come as before (NIGHT_STALK_*). There is NO fog penalty any more:
  *   damage dealt, gathering and damage taken are normal everywhere. Melee is never blocked by anything but walls.
- * - Ambient night spawns stay away from cores (HOME_CLAIM_RADIUS + NIGHT_QUIET_MARGIN, as before with the fence).
+ * - Ambient night spawns stay away from cores (HOME_CLAIM_RADIUS + NIGHT_QUIET_MARGIN).
  *
  * ALERTS (SelfState.alerts): conditions the HUD shows as icons with a tooltip and, for danger ones, a soft red screen
  * edge. The server no longer toasts / banners these ("⚠ VÙNG Ổ QUÁI", "🧟 Xác sống đánh hơi thấy bạn", fog, "không

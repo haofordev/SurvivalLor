@@ -1,5 +1,6 @@
 /** Login screen with self-registration (since 2026-12-18 players create their own accounts). */
-import { login, register } from '../net/api';
+import type { RegistrationMode } from '../../../shared/index';
+import { login, register, registrationInfo } from '../net/api';
 import { el } from '../util/dom';
 
 export interface LoginResult {
@@ -31,6 +32,10 @@ export class LoginScreen {
   private readonly tabLogin: HTMLButtonElement;
   private readonly tabRegister: HTMLButtonElement;
   private readonly hint: HTMLElement;
+  /** Registration mode (agent T, GET /api/registration): the invite field, approval note, closed = no register tab. */
+  private regMode: RegistrationMode = 'open';
+  private readonly invite: HTMLInputElement;
+  private readonly inviteField: HTMLElement;
 
   constructor(
     parent: HTMLElement,
@@ -47,10 +52,13 @@ export class LoginScreen {
     this.tabLogin.addEventListener('click', () => this.setMode('login'));
     this.tabRegister.addEventListener('click', () => this.setMode('register'));
     this.hint = el('p', { class: 'muted login-hint' });
+    this.invite = el('input', { type: 'text', maxLength: 16, autocomplete: 'off', placeholder: 'Mã mời từ admin (vd: K7PQ2MXA)' });
+    this.inviteField = el('label', { class: 'field hidden' }, [el('span', { text: 'Mã mời' }), this.invite]);
 
     this.registerFields = el('div', { class: 'register-fields hidden' }, [
       el('label', { class: 'field' }, [el('span', { text: 'Nhập lại mật khẩu' }), this.pass2]),
       el('label', { class: 'field' }, [el('span', { text: 'Biệt danh' }), this.nick]),
+      this.inviteField,
     ]);
 
     const form = el('form', { class: 'login-form', novalidate: true }, [
@@ -79,6 +87,12 @@ export class LoginScreen {
     parent.append(this.root);
     this.setMode('login');
     (this.user.value ? this.pass : this.user).focus();
+    void registrationInfo().then((mode) => {
+      this.regMode = mode;
+      this.tabRegister.classList.toggle('hidden', mode === 'closed');
+      if (mode === 'closed' && this.mode === 'register') this.setMode('login');
+      else this.setMode(this.mode);
+    });
   }
 
   destroy(): void {
@@ -93,9 +107,13 @@ export class LoginScreen {
     this.tabRegister.classList.toggle('btn-primary', reg);
     this.pass.autocomplete = reg ? 'new-password' : 'current-password';
     this.submit.textContent = reg ? 'Tạo tài khoản và vào game' : 'Đăng nhập';
+    this.inviteField.classList.toggle('hidden', !(reg && this.regMode === 'invite'));
     this.hint.textContent = reg
-      ? 'Tên đăng nhập 3–16 ký tự: chữ không dấu, số hoặc dấu _. Mật khẩu ít nhất 4 ký tự.'
-      : 'Chưa có tài khoản? Bấm "Tạo tài khoản".';
+      ? 'Tên đăng nhập 3–16 ký tự: chữ không dấu, số hoặc dấu _. Mật khẩu ít nhất 4 ký tự.' +
+        (this.regMode === 'invite' ? ' Cần mã mời từ admin.' : this.regMode === 'approval' ? ' Admin duyệt xong mới đăng nhập được.' : '')
+      : this.regMode === 'closed'
+        ? 'Máy chủ không nhận đăng ký mới. Nhờ admin tạo tài khoản cho bạn.'
+        : 'Chưa có tài khoản? Bấm "Tạo tài khoản".';
     this.showError('');
   }
 
@@ -112,16 +130,23 @@ export class LoginScreen {
     if (!username) return this.showError('Vui lòng nhập tên đăng nhập');
     if (!password) return this.showError('Vui lòng nhập mật khẩu');
     if (reg && password !== this.pass2.value) return this.showError('Hai mật khẩu không khớp');
+    if (reg && this.regMode === 'invite' && !this.invite.value.trim()) return this.showError('Vui lòng nhập mã mời');
     this.busy = true;
     this.submit.disabled = true;
     const label = this.submit.textContent;
     this.submit.textContent = 'Đang xử lý…';
     this.showError('');
-    const res = reg ? await register({ username, password, nick: this.nick.value.trim() || undefined }) : await login({ username, password });
+    const invite = reg && this.regMode === 'invite' ? this.invite.value.trim() : undefined;
+    const res = reg ? await register({ username, password, nick: this.nick.value.trim() || undefined, ...(invite ? { invite } : {}) }) : await login({ username, password });
     this.busy = false;
     this.submit.disabled = false;
     this.submit.textContent = label;
     if (res.ok) this.opts.onSuccess({ token: res.token, username: res.username, isAdmin: res.isAdmin });
-    else this.showError(res.error);
+    else if (res.pending) {
+      // Registration 'approval': created, waits for the admin (agent T).
+      this.setMode('login');
+      this.pass.value = '';
+      this.hint.textContent = `✅ ${res.error}`;
+    } else this.showError(res.error);
   }
 }

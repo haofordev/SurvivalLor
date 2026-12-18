@@ -38,12 +38,18 @@ export const INTERACT_RANGE = 3;
 export const VIEW_RANGE = 30;
 
 /**
- * Max hp, hunger and stamina grow with the character level: VITAL_PER_LEVEL × level before talents (vitalMax in
- * progression.ts), so level 1 has 10 of each, level 10 has 100 and level 30 has 300. Before 2026-12-17 every
- * character had 100 of each. Hunger drain, hp regen and starvation are fractions of the max (server players.ts),
- * so they take the same time at every level; monster damage and food are fixed amounts.
+ * Vitals (fix round 2026-12-18, survival vs combat progression): hunger and thirst are a fixed SURVIVAL_MAX (100)
+ * at every level, so food and drinks restore a PERCENTAGE of the max (ItemDef.food / thirst / heal / stamina are
+ * percentages). Max hp = HP_BASE + HP_PER_LEVEL × level and max stamina = STAMINA_BASE + STAMINA_PER_LEVEL × level
+ * before talents and attributes (hpMax / staminaMax in progression.ts): level 1 has 50 hp and 45 stamina, level 30
+ * 340 / 190. Before: everything was 10 × level. Hunger / thirst drain, hp regen and starvation are
+ * fractions of the max (server players.ts, survival.ts), so they take the same time at every level.
  */
-export const VITAL_PER_LEVEL = 10;
+export const SURVIVAL_MAX = 100;
+export const HP_BASE = 40;
+export const HP_PER_LEVEL = 10;
+export const STAMINA_BASE = 40;
+export const STAMINA_PER_LEVEL = 5;
 /** Stamina per hit or gather. Was 5 when everyone had 100 stamina; level 1 (10 stamina) gets 10 hits. */
 export const HIT_STAMINA_COST = 1;
 /**
@@ -60,7 +66,6 @@ export const DRINK_COOLDOWN_SEC = 1;
 export const INV_SIZE = 24;
 /** Inventory slots 0..HOTBAR_SIZE-1 are the hotbar. */
 export const HOTBAR_SIZE = 6;
-export const CHEST_SIZE = 12;
 
 /** Default day / night lengths in real seconds (server may override from config). */
 export const DEFAULT_DAY_SECONDS = 780; // 13 min
@@ -83,11 +88,9 @@ export function normalizeNick(raw: string): string {
 
 // ---------------------------------------------------------------- Bases, towns, market
 
-/** v2 rule for placing a core by hand (v3 places houses itself; see HOME_MIN_DISTANCE). */
-export const CORE_MIN_DISTANCE = 12;
 export const TOWN_MAX_MEMBERS = 12;
-/** The town creator's house must be at least this level. */
-export const TOWN_MIN_CORE_LEVEL = 2;
+/** Founding a town needs this character level. */
+export const TOWN_MIN_LEVEL = 3;
 /** Town names: 3–20 chars, letters (incl. Vietnamese), digits, spaces. Trimmed before checking. */
 export const TOWN_NAME_RE = /^[\p{L}\p{N} ]{3,20}$/u;
 export const MARKET_MAX_LISTINGS = 10; // open listings per player
@@ -103,11 +106,10 @@ export const BOSS_LEASH = 15;
 /** A player gets boss loot if they dealt at least this fraction of its max HP. */
 export const BOSS_LOOT_MIN_SHARE = 0.05;
 
-// ---------------------------------------------------------------- Houses, nests, early days (v3)
-// Every player gets a house (the `core` building) with a fence the first time they enter a world.
-// Players no longer build: they gather, upgrade / reinforce / repair the house, and survive the nights.
+// ---------------------------------------------------------------- Home cores, early days, night hunts
+// Every player gets a home core (the `core` building, build.ts) the first time they enter a world.
 
-/** Two players' houses are at least this far apart (tile centers) when the server picks a home site. */
+/** Two players' cores are at least this far apart (tile centers) when the server picks a home site. */
 /** Atlas 2026-12-18: 40 → 56 on the 384 map. */
 export const HOME_MIN_DISTANCE = 56;
 /** Home sites keep at least this far from the map edge. */
@@ -130,11 +132,11 @@ export const HUNTER_REFILL_SEC = 20;
 export const HUNT_ALERT_RANGE = 20;
 
 /**
- * Night stalkers (xác sống săn đêm), user request 2026-12-17: at night, a player standing outside every house
- * fence is hunted. Every NIGHT_STALK_EVERY s a zombie spawns NIGHT_STALK_MIN..MAX tiles away and chases them,
- * at most nightStalkers(day) per trip (refills after NIGHT_STALK_REFILL_SEC back inside a fence); ambient
- * monsters within HUNT_ALERT_RANGE join in. When the player gets back inside a fence the stalkers do not give
- * up: they follow to that house and hit its fence like a night raider (RAID_HITS_BEFORE_LEAVE hits, then leave).
+ * Night stalkers (xác sống săn đêm): at night, a player standing outside every home claim is hunted. Every
+ * NIGHT_STALK_EVERY s a zombie spawns NIGHT_STALK_MIN..MAX tiles away and chases them, at most nightStalkers(day)
+ * per trip (refills after NIGHT_STALK_REFILL_SEC back inside a claim); ambient monsters within HUNT_ALERT_RANGE
+ * join in. When the player gets back inside a claim the stalkers do not give up: they follow to that core and
+ * attack it like night raiders (walls and doors in the way, RAID_HITS_BEFORE_LEAVE hits, then leave).
  * Days 1..EARLY_DAYS the day-1–2 hunters already cover the area beyond the safe zone; at night they too follow
  * the player home instead of walking away. At dawn the stalkers stop and burn in the sun.
  */
@@ -153,25 +155,16 @@ export function nestPower(tier: number): number {
 }
 
 
-/** A monster that hit a house fence counts as attacking it (MonsterState.raid) for this many seconds after the hit. */
+/** A monster that hit a building of a home counts as attacking that home (MonsterState.raid) for this many seconds after the hit. */
 export const RAID_MARK_SEC = 6;
 export const LEAVE_SEC = 20;
 export const LEAVE_DIST = 20;
 /**
- * Ambient night monsters (zombies, wolves) do not spawn for a player within fenceRadius + NIGHT_QUIET_MARGIN
- * of any house, and none spawn on tiles that close to a house: at home the only night attackers are the
- * raiders sent against the house (see nightRaiders / bloodMoonWave in progression.ts).
+ * Ambient night monsters (zombies, wolves) do not spawn for a player within HOME_CLAIM_RADIUS + NIGHT_QUIET_MARGIN
+ * of any core, and none spawn on tiles that close to a core: at home the only night attackers are the
+ * raiders sent against the home (see nightRaiders / bloodMoonWave in progression.ts).
  */
 export const NIGHT_QUIET_MARGIN = 25;
-/**
- * Whether depleted resource nodes (trees, rocks, bushes) grow back. Off since 2026-12-17: a node that is
- * used up is gone for good, so players have to travel further and further for resources. Turning it back on
- * makes nodes regrow after NODES[kind].respawnSec of open-world time.
- * Survival 2026-12-18: leave this off. Renewable kinds (NodeDef.regrowSec) now come back by density instead: the
- * world keeps each kind near a target count, regrowing at random fitting spots away from players and fences
- * (server/src/nodes.ts), not on the tile that was used up.
- */
-export const NODES_REGROW = false;
 
 /** Each home site shapes the terrain and nodes within this radius to its biome (see BIOMES). */
 export const HOME_BIOME_RADIUS = 22;

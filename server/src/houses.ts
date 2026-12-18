@@ -133,7 +133,6 @@ export class HouseSystem {
         else gone.add(n.id);
       }
     }
-    world.regrow = world.regrow.filter((r) => Math.abs(r.x - site.x) > 1 || Math.abs(r.y - site.y) > 1);
     const blocker = world.buildingObjAt(site.x, site.y);
     if (blocker) throw new Error(`home site ${site.x},${site.y} is taken by ${blocker.id}`);
     const b = world.addBuilding('core', site.x, site.y, p.name, { biome: site.biome });
@@ -152,8 +151,6 @@ export class HouseSystem {
   /** A core always has HOME_STORAGE slots, hp = maxHp = 1 (never damaged). */
   private fixStorage(b: Building): void {
     b.hp = b.maxHp = 1;
-    b.level = 1;
-    b.reinforce = undefined;
     if (!b.slots) b.slots = [];
     while (b.slots.length < HOME_STORAGE) b.slots.push(null);
   }

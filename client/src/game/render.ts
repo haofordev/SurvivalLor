@@ -32,7 +32,6 @@ import {
   STATUSES,
   ITEMS,
   NODES,
-  PLAYER_RADIUS,
   HOME_CLAIM_RADIUS,
   LAIR_THEMES,
   NPC_ROLES,
@@ -66,12 +65,12 @@ import { WeatherFx } from './weather';
 import { clockText, powerText } from '../ui/dungeon';
 import { hashString } from '../util/color';
 import { BUILD_MAT, WallBlocks } from './blocks';
-import { FLY_HEIGHT, Figures, MONSTER_HALF_W, MONSTER_TOP, PLAYER_TOP, VIEW_PER_PX, monsterTop, tierScale, type EyeSink } from './characters';
+import { FLY_HEIGHT, Figures, MONSTER_HALF_W, PLAYER_TOP, VIEW_PER_PX, monsterTop, tierScale, type EyeSink } from './characters';
 import type { MonsterView, PlayerView, RemotePlayer } from './entities';
 import type { FxLayer } from './fx';
 import { ISO_H, ISO_LIFT, ISO_W, UPRIGHT_SCALE, isoMatrix, isoX, isoY, unIso } from './iso';
 import { Lighting, type Light } from './lighting';
-import { HOUSE_SCALE, buildingSprite, circle, drawEmoji, drawFlame, ellipse, houseTier, nodeSprite, rrect, type Sprite } from './sprites';
+import { buildingSprite, circle, drawEmoji, drawFlame, ellipse, nodeSprite, rrect, type Sprite } from './sprites';
 import { TerrainLayer, type ViewRect } from './terrain';
 import { CHEST_BOX, drawTreasure, type Treasures } from './treasures';
 import type { ClientWorld } from './world';
@@ -170,7 +169,7 @@ export const NODE_TOP: Record<NodeKind, number> = { tree: 1.72, rock: 0.78, bush
 const HOUSE_ISO = 1.2;
 const UI_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
 /** Other players' home labels are shown within this distance. */
-const ARMOR_LABEL_RANGE = 16;
+const HOME_LABEL_RANGE = 16;
 /** Light radius of a home core, tiles. */
 const CORE_LIGHT = 4;
 /** Alpha of tall things in front of the own player. */
@@ -982,9 +981,8 @@ export class Renderer implements EyeSink {
 
   /** House sprite box into this.hb (device px), plus its scale u (device px per sprite tile) and foot (ax, ay). */
   private houseBox(b: BuildingState): void {
-    const level = 1;
-    const sp = buildingSprite('core', level);
-    const u = UPRIGHT_SCALE * this.s * HOUSE_SCALE[houseTier(level)] * HOUSE_ISO;
+    const sp = buildingSprite('core');
+    const u = UPRIGHT_SCALE * this.s * HOUSE_ISO;
     const ax = this.dx(b.x + 0.5, b.y + 0.5);
     const ay = this.dy(b.x + 0.5, b.y + 0.5);
     const hb = this.hb;
@@ -999,9 +997,8 @@ export class Renderer implements EyeSink {
 
   /** Height of a house's top above the ground, tiles. */
   private houseTop(_b: BuildingState): number {
-    const level = 1;
-    const sp = buildingSprite('core', level);
-    return (1 - sp.oy) * HOUSE_SCALE[houseTier(level)] * HOUSE_ISO;
+    const sp = buildingSprite('core');
+    return (1 - sp.oy) * HOUSE_ISO;
   }
 
   /** The house whose sprite covers world point (x, y) on screen, if any (hover / right click). */
@@ -1019,7 +1016,7 @@ export class Renderer implements EyeSink {
 
   private drawHouse(sc: Scene, b: BuildingState, key: number, wob: number, now: number): void {
     const ctx = this.ctx;
-    const sp = buildingSprite('core', 1);
+    const sp = buildingSprite('core');
     this.houseBox(b);
     const { x0, y0, x1, y1, u, ax, ay } = this.hb;
     const alpha = this.seeThrough(key, x0 + (x1 - x0) * 0.1, y0, x1 - (x1 - x0) * 0.1, y1 - 0.25 * u);
@@ -1615,7 +1612,7 @@ export class Renderer implements EyeSink {
     } else {
       const pulse = 0.6 + 0.4 * Math.sin(now * 0.008);
       if (h.inRange) ctx.strokeStyle = `rgba(255,225,130,${pulse.toFixed(3)})`;
-      if (h.b.type === 'core') circle(ctx, h.b.x + 0.5, h.b.y + 0.5, 1.15 * HOUSE_SCALE[houseTier(1)]);
+      if (h.b.type === 'core') circle(ctx, h.b.x + 0.5, h.b.y + 0.5, 1.15);
       else rrect(ctx, h.b.x + 0.02, h.b.y + 0.02, 0.96, 0.96, 0.12);
       ctx.stroke();
     }
@@ -1665,7 +1662,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Owner line above a home core. */
-  private drawHouseArmor(sc: Scene, b: BuildingState, own: boolean): void {
+  private drawHouseOwner(sc: Scene, b: BuildingState, own: boolean): void {
     const [x, top] = this.project(b.x + 0.5, b.y + 0.5, this.houseTop(b));
     const owner = own ? '🏠 Nhà của bạn' : `🏠 ${sc.nameOf(b.owner)}`;
     this.label(owner, x, top - 8, own ? '#ffe9a8' : sc.townId && b.town === sc.townId ? '#9be08a' : '#e8e0d0', 11, 600);
@@ -1776,8 +1773,8 @@ export class Renderer implements EyeSink {
     for (const h of this.world.cores.values()) {
       const own = h.owner === sc.username;
       if (!this.visible(h.x + 0.5, h.y + 0.5, 3)) continue;
-      if (!own && Math.hypot(h.x + 0.5 - sc.self.x, h.y + 0.5 - sc.self.y) > ARMOR_LABEL_RANGE) continue;
-      this.drawHouseArmor(sc, h, own);
+      if (!own && Math.hypot(h.x + 0.5 - sc.self.x, h.y + 0.5 - sc.self.y) > HOME_LABEL_RANGE) continue;
+      this.drawHouseOwner(sc, h, own);
     }
 
     for (const p of sc.players.values()) this.drawPlayerLabel(p);
@@ -1959,7 +1956,7 @@ export class Renderer implements EyeSink {
 
   /**
    * Edge-of-screen arrows: the boss lair, the own house whenever it is off-screen, and every monster
-   * attacking the own house (red, pulsing) so you know which side of the fence to shoot at.
+   * attacking the own home (red, pulsing) so you know where the raid comes from.
    */
   private drawCompass(sc: Scene): void {
     const dg = sc.dungeon;

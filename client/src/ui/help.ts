@@ -54,7 +54,7 @@ const CONTROLS: [string, string][] = [
   ['G', 'Thành (lập thành, mời bạn bè)'],
   ['P', 'Danh sách người chơi, mời giao dịch'],
   ['K', 'Chợ (đổi đồ với người chơi khác)'],
-  ['B', 'Cửa hàng (mua tài nguyên bằng xu, bán lại nửa giá)'],
+  ['B', 'Mua bán với 💰 thương nhân đứng gần (làng, trại, thị trấn): giá theo hàng còn trong kho'],
   ['Enter', 'Trò chuyện (Tab: đổi kênh Tất cả / Chợ / Thành)'],
   ['/nick <biệt danh>', 'Gõ trong chat để đổi biệt danh (/nick để xóa)'],
   ['H', 'Ẩn / hiện bảng này'],
@@ -69,10 +69,11 @@ function survivalTips(): HTMLElement {
     el('div', { class: 'tips-head', text: '🏕️ Sinh tồn' }),
     el('div', { text: '💧 Khát: nước hồ chưa lọc dễ gây đau bụng; nước biển (mép bản đồ) không uống được. Cầm 🍶 bình rỗng đứng sát hồ bấm F để múc, rồi cho vào Bộ lọc nước (E). Nồi đun, giếng, máy lọc cho nước sạch hơn.' }),
     el('div', { text: '🍖 Thịt, cá, nấm sống dễ gây bệnh và đồ ăn để lâu bị ôi: nấu trên Lửa trại (E vào lửa, cho đồ và chất đốt vào), phơi khô trên Giàn phơi. Món ăn bổ dưỡng cho trạng thái No đủ chất.' }),
+    el('div', { text: '🕒 Mỗi chồng đồ ăn có hạn dùng (thanh nhỏ dưới ô). Hết hạn thì cả chồng thành đồ ôi. Gộp chồng: lấy hạn dùng ngắn hơn. Cất trong 🏺 Hũ sành (×0,6), 🧳 Thùng đá (×0,3) hoặc ❄️ Tủ lạnh có điện (×0,05) để lâu hỏng hơn. Đồ ăn, nước, thuốc hồi theo % thanh tối đa; đói và khát luôn tối đa 100.' }),
     el('div', { text: '🥱 Mệt: ngủ ở nhà (E vào nhà → 💤 Ngủ), trên giường, hoặc dựng lều ngoài hoang dã (ban ngày). Mọi người cùng ngủ thì đêm trôi nhanh (trừ trăng máu). Bấm phím bất kỳ để dậy.' }),
     el('div', { text: '🌡️ Thân nhiệt: mưa làm ướt và lạnh, rét đậm, bão rất lạnh, nắng nóng làm khát nhanh. Mặc áo khoác (ô thứ 5 trong Túi đồ), đứng gần lửa trại hoặc Lõi nhà.' }),
     el('div', { text: '🤢 Đau bụng: uống thuốc thảo dược. 🦠 Nhiễm trùng (vết thương chảy máu): thuốc sát trùng. Trạm y tế làm thuốc tốt hơn.' }),
-    el('div', { text: '🏗 Công trình (C → 🏗 Công trình): đặt ở đâu cũng được (trừ đất người khác), nhiều loại cần 📘 bản thiết kế (rương báu, ổ quái, hầm ngục, nhiệm vụ, NPC, cửa hàng). Thu lại được, trả đủ nguyên liệu.' }),
+    el('div', { text: '🏗 Công trình (C → 🏗 Công trình): đặt ở đâu cũng được (trừ đất người khác), nhiều loại cần 📘 bản thiết kế (rương báu, ổ quái, hầm ngục, nhiệm vụ, NPC, thương nhân ở thị trấn). Thu lại được, trả đủ nguyên liệu.' }),
     el('div', { text: '🎣 Câu cá: cầm cần câu sát hồ bấm F, đứng yên. 🦌 Nai cho thịt, da, xương. 🌱 Trồng rau trên Luống đất: gieo hạt, tưới nước, bón phân.' }),
   ]);
 }
@@ -114,7 +115,7 @@ function classTips(): HTMLElement {
   return el('div', { class: 'tips tips-classes' }, [
     el('div', { class: 'tips-head', text: '🧙 Lớp nhân vật, chỉ số, độ hiếm' }),
     el('div', {
-      text: `${CLASS_IDS.filter((c) => !CLASSES[c].hidden).length} lớp: ${CLASS_IDS.filter((c) => !CLASSES[c].hidden).map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].tier})`).join(', ')}, và ${CLASS_IDS.filter((c) => CLASSES[c].hidden).length} lớp bí ẩn ❔. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 bậc F tự chọn; dùng cuộn (F hoặc chuột phải) để mở khóa lớp. Cuộn lớp khác rơi từ rương báu, Chúa ổ, Chúa hầm ngục, Hộ vệ cổ đại; cuộn Thợ săn, Thợ khai thác có bán ở Cửa hàng (B); mua bán, giao dịch được. Lớp bí ẩn không có cuộn: xem lời gợi ý ở bảng Nhân vật (O), làm được thì lớp tự mở. Mở nhiều lớp thì đổi qua lại miễn phí ở bảng O.`,
+      text: `${CLASS_IDS.filter((c) => !CLASSES[c].hidden).length} lớp: ${CLASS_IDS.filter((c) => !CLASSES[c].hidden).map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].tier})`).join(', ')}, và ${CLASS_IDS.filter((c) => CLASSES[c].hidden).length} lớp bí ẩn ❔. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 bậc F tự chọn; dùng cuộn (F hoặc chuột phải) để mở khóa lớp. Cuộn lớp khác rơi từ rương báu, Chúa ổ, Chúa hầm ngục, Hộ vệ cổ đại; cuộn Thợ săn, Thợ khai thác có bán ở 💰 thương nhân thị trấn (B khi đứng gần); mua bán, giao dịch được. Lớp bí ẩn không có cuộn: xem lời gợi ý ở bảng Nhân vật (O), làm được thì lớp tự mở. Mở nhiều lớp thì đổi qua lại miễn phí ở bảng O.`,
     }),
     el('div', { text: `🎡 Thiên phú có bậc F → SSS (${TIER_IDS.join(' ')}), chia 9 nhánh (chiến đấu, thu thập, chiến lợi phẩm, sinh tồn, chế tạo, thám hiểm, trồng trọt, buôn bán, nhà cửa; mỗi nhánh một thẻ trong bảng T). Mỗi nhân vật quay Vòng quay thiên phú một lần. Mỗi cấp lên được ${ESSENCE_PER_LEVEL} ✨ tinh hoa để học thiên phú mới hoặc nâng bậc (tới ${TALENT_ESSENCE_CAP}); tẩy miễn phí, hoàn lại tinh hoa.` }),
     el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),
@@ -127,7 +128,7 @@ function gearTips(): HTMLElement {
   const sets = ([1, 2, 3] as GearTier[]).map((t) => `${GEAR_TIERS[t].name} +${GEAR_SET_BONUS[t].atk}/+${GEAR_SET_BONUS[t].def}`).join(', ');
   const slots = GEAR_PARTS.map((p) => GEAR_PART_INFO[p].name).join(', ');
   const nSlots = GEAR_PARTS.length;
-  const crystal = `${ITEMS.crystal.icon} ${ITEMS.crystal.name.toLowerCase()}`;
+  const relic = `${ITEMS.relic.icon} ${ITEMS.relic.name.toLowerCase()}`;
   return el('div', { class: 'tips tips-gear' }, [
     el('div', { class: 'tips-head', text: '🛡️ Trang bị' }),
     el('div', { text: `${nSlots} ô trang bị trong Túi đồ (I): ${slots} (áo khoác giữ ấm, chống mưa, không thuộc bộ nào). Chuột phải một món trong túi để mặc; bấm hoặc chuột phải ô đang mặc để tháo.` }),
@@ -137,15 +138,15 @@ function gearTips(): HTMLElement {
         `🛡 Thủ: giảm sát thương nhận từ quái (thủ 50 giảm ${pct(1 - gearDefMult(50))}%, thủ 100 giảm ${pct(1 - gearDefMult(100))}%). Không ảnh hưởng chặt cây, đập đá.`,
     }),
     el('div', { text: `🟫 ${GEAR_TIERS[1].name}: ${setPieces(1)}. Chế tạo ở đâu cũng được bằng gỗ, đá, sợi, xu.` }),
-    el('div', { text: `🔷 ${GEAR_TIERS[2].name}: ${setPieces(2)}. Cần ${crystal} (rơi trong hầm ngục), chế tạo gần bàn chế tạo.` }),
+    el('div', { text: `🔷 ${GEAR_TIERS[2].name}: ${setPieces(2)}. Cần ${relic} (từ boss, ổ quái, hầm ngục), chế tạo gần bàn chế tạo.` }),
     el('div', {
-      text: `👑 ${GEAR_TIERS[3].name}: ${setPieces(3)}. Cần ${crystal} và ${ITEMS.ancient_shard.icon} mảnh cổ vật, chế tạo gần bàn chế tạo; hoặc rơi từ Chúa hầm ngục các tầng sâu.`,
+      text: `👑 ${GEAR_TIERS[3].name}: ${setPieces(3)}. Cần nhiều ${relic} hơn, chế tạo gần bàn chế tạo; hoặc rơi từ Chúa hầm ngục các tầng sâu.`,
     }),
     el('div', { text: `✨ Mặc đủ 4 món cùng một bộ được thưởng thêm công / thủ: ${sets}.` }),
     el('div', {
       text:
         `⚒ Nâng cấp trang bị +1 đến +${ITEM_MAX_LEVEL} ở bảng Chế tạo (C), thẻ ⚒ Nâng cấp, gần bàn chế tạo hoặc thợ rèn: mỗi cấp +${pct(GEAR_LEVEL_BONUS)}% công / thủ gốc ` +
-        `(${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} tốn thêm ${ITEMS.crystal.icon}). Nâng được cả món đang mặc.`,
+        `(${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} tốn thêm ${ITEMS.relic.icon}). Nâng được cả món đang mặc.`,
     }),
     el('div', { text: '💀 Chết không mất trang bị. Mỗi món chỉ chế tạo một lần (kể cả món đang mặc). Giao dịch (P) được; Chợ chỉ nhận món chưa nâng cấp.' }),
   ]);
@@ -156,10 +157,8 @@ function dungeonTips(): HTMLElement {
   const lord = MONSTERS.dungeon_lord;
   const first = dungeonBossReward(1, 0);
   const last = dungeonBossReward(DUNGEON_FLOORS, 0);
-  // Floor ranges per gear tier and the first floor with ancient shards, read from dungeonBossReward.
+  // Floor ranges per gear tier, read from dungeonBossReward.
   const ranges: string[] = [];
-  let shardFrom = DUNGEON_FLOORS;
-  for (let f = DUNGEON_FLOORS; f >= 1; f--) if (dungeonBossReward(f, 0).shards > 0) shardFrom = f;
   for (let f = 1; f <= DUNGEON_FLOORS; f++) {
     const r = dungeonBossReward(f, 0);
     let to = f;
@@ -179,13 +178,13 @@ function dungeonTips(): HTMLElement {
     }),
     el('div', { text: '👥 Nhiều người vào chung một hầm ngục, cùng tầng thì thấy nhau. Quái đã chết không sống lại. Càng xuống sâu quái càng mạnh.' }),
     el('div', {
-      text: `🎁 Mỗi con quái trong hầm: thêm XP theo tầng, thêm xu và có thể rơi ${ITEMS.crystal.icon} ${ITEMS.crystal.name.toLowerCase()} (để làm trang bị).`,
+      text: `🎁 Mỗi con quái trong hầm: thêm XP theo tầng, thêm xu và đôi khi rơi ${ITEMS.relic.icon} ${ITEMS.relic.name.toLowerCase()} (để làm trang bị).`,
     }),
     el('div', {
       text:
-        `👑 ${lord.name}: ai góp từ ${pct(DUNGEON_LOOT_MIN_SHARE)}% sát thương được xu, ${ITEMS.crystal.icon}, XP ` +
-        `(tầng 1: ${first.coins} xu, ${first.crystals} ${ITEMS.crystal.icon}, ${first.xp} XP … tầng ${DUNGEON_FLOORS}: ${last.coins} xu, ${last.crystals} ${ITEMS.crystal.icon}, ${last.xp} XP), ` +
-        `${ITEMS.ancient_shard.icon} mảnh cổ vật từ tầng ${shardFrom}, và ${chanceFrom}–${chanceTo}% cơ hội rơi một món trang bị (${ranges.join(', ')}). ` +
+        `👑 ${lord.name}: ai góp từ ${pct(DUNGEON_LOOT_MIN_SHARE)}% sát thương được xu, ${ITEMS.relic.icon}, XP ` +
+        `(tầng 1: ${first.coins} xu, ${first.relics} ${ITEMS.relic.icon}, ${first.xp} XP … tầng ${DUNGEON_FLOORS}: ${last.coins} xu, ${last.relics} ${ITEMS.relic.icon}, ${last.xp} XP), ` +
+        `và ${chanceFrom}–${chanceTo}% cơ hội rơi một món trang bị (${ranges.join(', ')}). ` +
         `Boss tầng ${DUNGEON_FLOORS} chắc chắn rơi một món ${GEAR_TIERS[last.gearTier].name}. Ổ quái càng nguy hiểm, thưởng càng nhiều.`,
     }),
     el('div', { text: '🚪 Rời hầm ngục bất cứ lúc nào (E ở cổng ra hoặc nút trên màn hình): về lại chỗ cổng. Chết trong hầm thì hồi sinh ở nhà, không mất đồ.' }),
@@ -246,7 +245,7 @@ export class HelpPanel extends Panel {
         el('div', {
           text: `👹 Ổ quái: mỗi ổ có độ nguy hiểm (💀 1–5) và mục tiêu riêng (phá lõi ổ, đập trứng, phá cột tà thuật, hạ Chúa ổ). Bấm E ở cửa ổ để vào. Dọn xong thì ổ không bao giờ mọc lại; ai góp từ ${pct(LAIR_REWARD_MIN_SHARE)}% sức được rương thưởng riêng ở cửa ổ (E để nhận), và cổng hầm ngục ở đó mở mãi mãi.`,
         }),
-        el('div', { text: '🧭 Mỗi vùng có tài nguyên riêng (rừng nhiều gỗ, núi nhiều đá và quặng, đồng cỏ nhiều sợi): thiếu gì thì giao dịch với người khác (P), đổi ở Chợ (K), hoặc mua ở Cửa hàng (B).' }),
+        el('div', { text: '🧭 Mỗi vùng có tài nguyên riêng (rừng nhiều gỗ, núi nhiều đá và quặng, đồng cỏ nhiều sợi): thiếu gì thì giao dịch với người khác (P), đổi ở Chợ (K), hoặc mua của 💰 thương nhân (B khi đứng gần): mỗi thương nhân bán đồ của vùng mình, hàng về dần theo thời gian.' }),
         el('div', {
           text: '🤝 Giao dịch (P): mời người đang online, ở đâu trên bản đồ cũng được. Mỗi bên chọn đồ đưa ra; giao dịch chỉ xong khi cả hai cùng bấm Sẵn sàng (đổi gì cũng phải bấm lại). Đồ đã nâng cấp giữ nguyên cấp.',
         }),

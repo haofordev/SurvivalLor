@@ -3157,3 +3157,9 @@ select option {
     width: 70cqw;
   }
 }
+
+/* Agent W (2026-12-18): touch sprint toggle 🏃 (shared/movement.ts) and the sprint HUD chip. */
+.tc-btn.tc-sprint.on {
+  background: rgba(60, 160, 80, 0.75);
+  border-color: rgba(170, 255, 170, 0.8);
+}

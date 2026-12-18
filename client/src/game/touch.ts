@@ -62,6 +62,7 @@ export class TouchControls {
       btn('🎒', 'KeyI', 'tc-small'),
       btn('🧙', 'KeyO', 'tc-small'),
       btn('💬', 'Enter', 'tc-small'),
+      btn('🏃', 'Sprint', 'tc-small tc-sprint'), // agent W: sprint toggle (shared/movement.ts)
     ]);
     this.root = el('div', { class: 'touch-controls' }, [stick, actions, menu]);
     this.bindLongPress();
@@ -153,6 +154,10 @@ export class TouchControls {
       b.classList.add('down');
       if (hold) keys.add(code);
       else if (code === 'Menu') this.toggleMenu();
+      else if (code === 'Sprint') {
+        this.deps.input.sprintToggle = !this.deps.input.sprintToggle;
+        b.classList.toggle('on', this.deps.input.sprintToggle);
+      }
       else this.deps.press(code);
     });
     const up = (ev: Event): void => {

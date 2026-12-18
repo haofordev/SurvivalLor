@@ -206,6 +206,12 @@ export function propLook(b: BuildingState): PropLook {
   L.stage = ci < 0 ? 0 : g >= 1 ? 2 : g >= 0.4 ? 1 : 0;
   L.wet = (p?.water ?? 0) > 0;
   L.fert = !!p?.fert;
+  // Electricity (agent S): busy = running / powered; a battery's charge as outN 0..3.
+  if (def.power) {
+    L.busy = (p?.pw ?? 0) > 0;
+    L.lit = b.type === 'generator' && L.busy;
+    if (def.power.store) L.outN = bucket(p?.chg ?? 0, def.power.store);
+  }
   return L;
 }
 
@@ -225,6 +231,12 @@ const PROP_TYPES: BuildingType[] = [
   'compost_bin',
   'medical_station',
   'fridge',
+  // Agent S, fix round 2026-12-18: preservation and electricity.
+  'clay_jar',
+  'insulated_box',
+  'generator',
+  'solar_panel',
+  'battery',
 ];
 const PROP_INDEX = new Map<BuildingType, number>(PROP_TYPES.map((t, i) => [t, i]));
 
@@ -261,6 +273,13 @@ function propKey(type: BuildingType, L: PropLook): number {
       break;
     case 'compost_bin':
       keys.add(L.inN, 2).add(L.outN > 0 ? 1 : 0, 1);
+      break;
+    case 'fridge':
+    case 'generator':
+      keys.add(L.busy ? 1 : 0, 1);
+      break;
+    case 'battery':
+      keys.add(L.outN, 2);
       break;
   }
   return keys.key;
@@ -553,8 +572,8 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     R.quad([-0.42, -0.36, 0.55], [-0.42, 0.36, 0.55], [-0.5, 0.36, 0.0], [-0.5, -0.36, 0.0], P.plank, (s) => (Math.floor(s.t * 5) % 2 ? P.wood : undefined));
   },
 
-  fridge(R) {
-    // a tall white-blue cabinet with two doors, a metal handle on each and a frosty cyan light
+  fridge(R, L) {
+    // a tall white-blue cabinet with two doors, a metal handle on each and a frosty cyan light (dark without power)
     box(R, -0.3, 0.3, -0.28, 0.28, 0, 0.98, mat('#dfe7ee'), (s) => {
       if (s.u < 0.04) return P.metalDark;
       if (Math.abs(s.u - 0.62) < 0.015) return P.metalDark; // door gap
@@ -562,7 +581,53 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     });
     box(R, -0.31, 0.31, -0.29, 0.29, 0.98, 1.02, mat('#c8d4de'));
     for (const u of [0.72, 0.4]) stick(R, [0.31, 0.18, u], [0.31, 0.18, u + 0.16], 0.016, P.metal);
-    R.dot(0.31, -0.16, 0.86, P.cyan, 2, 2, 2, 0.6, 0.9, 1);
+    R.dot(0.31, -0.16, 0.86, L.busy ? P.cyan : P.metalDark, 2, 2, 2, 0.6, 0.9, 1);
+  },
+
+  // ---- Preservation and electricity (agent S, fix round 2026-12-18)
+  clay_jar(R) {
+    // a round clay jar with a narrow neck, a wooden lid and a rope tie
+    R.sphere(0, 0, 0.22, 0.24, P.clay, (s) => (s.u < 0 ? null : Math.abs(s.u - 0.3) < 0.02 ? P.clayDark : undefined));
+    cyl(R, 0, 0, 0.4, 0.5, 0.11, P.clay, null, undefined, 12, 0.12);
+    disc(R, 0, 0, 0.5, 0.13, P.plank);
+    cyl(R, 0, 0, 0.42, 0.45, 0.125, P.rope, null, undefined, 12);
+  },
+
+  insulated_box(R) {
+    // a wooden crate lined with straw and cloth, a thick lid, blue frost marks
+    box(R, -0.34, 0.34, -0.26, 0.26, 0, 0.46, P.plank, (s) => {
+      if (s.u < 0.04 || Math.abs(s.u - 0.23) < 0.02) return P.woodDark;
+      if (s.nu < 0.5 && hn(s.f * 40, s.r * 40, s.u * 40) > 0.93) return P.glass;
+      return undefined;
+    });
+    box(R, -0.36, 0.36, -0.28, 0.28, 0.46, 0.54, P.cloth, (s) => (hn(s.f * 30, s.r * 30, 3) > 0.8 ? P.clothDark : undefined));
+    stick(R, [0.36, -0.1, 0.36], [0.36, 0.1, 0.36], 0.018, P.metal);
+  },
+
+  generator(R, L) {
+    // a metal engine block on skids, a fuel tank on top, an exhaust pipe and a status light
+    box(R, -0.38, 0.38, -0.24, 0.24, 0, 0.06, P.metalDark);
+    box(R, -0.32, 0.3, -0.2, 0.2, 0.06, 0.48, mat('#c8a030'), (s) => (Math.abs(s.u - 0.27) < 0.02 ? P.metalDark : undefined));
+    box(R, -0.24, 0.12, -0.15, 0.15, 0.48, 0.62, mat('#b03a2a'));
+    stick(R, [0.22, 0.12, 0.48], [0.22, 0.12, 0.78], 0.03, P.metalDark);
+    for (let i = 0; i < 4; i++) box(R, 0.3, 0.32, -0.15 + i * 0.09, -0.11 + i * 0.09, 0.12, 0.42, P.metal);
+    R.dot(0.3, -0.18, 0.4, L.busy ? P.ember : P.emberDim, 2, 2, 2, 0.6, 0.9, 1);
+  },
+
+  solar_panel(R) {
+    // a tilted dark-blue panel on a metal stand, cell grid lines
+    stick(R, [0, 0, 0], [0, 0, 0.4], 0.03, P.metal);
+    stick(R, [-0.2, 0, 0], [0.2, 0, 0], 0.025, P.metalDark);
+    const blue = mat('#2a4a8a', { shiny: true });
+    R.quad([-0.4, -0.34, 0.3], [-0.4, 0.34, 0.3], [0.3, 0.34, 0.62], [0.3, -0.34, 0.62], blue, (s) => (Math.abs(((s.t ?? 0) * 4) % 1) < 0.06 ? P.metal : undefined));
+    R.quad([-0.4, -0.34, 0.28], [0.3, -0.34, 0.6], [0.3, 0.34, 0.6], [-0.4, 0.34, 0.28], P.metalDark);
+  },
+
+  battery(R, L) {
+    // a squat dark box with two terminals and a charge gauge (green bars by charge)
+    box(R, -0.26, 0.26, -0.2, 0.2, 0, 0.4, mat('#2e3a34'), (s) => (s.u < 0.04 ? P.metalDark : undefined));
+    for (const r of [-0.1, 0.1]) cyl(R, 0.0, r, 0.4, 0.47, 0.04, r < 0 ? P.red : P.metal, r < 0 ? P.red : P.metal, undefined, 8);
+    for (let i = 0; i < 3; i++) box(R, 0.26, 0.27, -0.12 + i * 0.09, -0.05 + i * 0.09, 0.14, 0.3, i < L.outN ? P.leafLight : P.metalDark);
   },
 
   medical_station(R) {

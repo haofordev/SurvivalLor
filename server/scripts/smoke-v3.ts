@@ -33,7 +33,7 @@ import {
   repairCost,
   tierIndex,
   talentEffects,
-  vitalMax,
+  SURVIVAL_MAX,
   tileBlocked,
   type BuildingState,
   type BuildingType,
@@ -61,7 +61,7 @@ import {
   walkPath,
   type Msg,
 } from './smoke-lib';
-import { TOWN_MIN_LEVEL } from '../src/towns';
+import { TOWN_MIN_LEVEL } from '../../shared/index';
 import { BLOOD_MOON_COINS } from '../src/bloodmoon';
 
 export interface HouseModeContext {
@@ -188,7 +188,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(wel.cycleSeconds > 0, 'cycleSeconds');
       const e = selfEffects(me);
       assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina && me.maxHunger === e.maxHunger, `${name}: effects not applied to max hp / stamina`);
-      assert(me.maxHunger === vitalMax(1) && me.hunger === me.maxHunger && me.hp === me.maxHp, `${name}: level 1 vitals ${me.hp}/${me.maxHp} ${me.hunger}/${me.maxHunger}`);
+      assert(me.maxHunger === SURVIVAL_MAX && me.hunger === me.maxHunger && me.hp === me.maxHp, `${name}: level 1 vitals ${me.hp}/${me.maxHp} ${me.hunger}/${me.maxHunger}`);
       const b1 = await c.waitFor('banner', (b) => b.text === '🏠 NHÀ CỦA BẠN');
       assert(b1.kind === 'info', `${name}: banner kind`);
       // The Talent Wheel: one spin; the result arrives after the server saved; a second spin is refused.
@@ -618,7 +618,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     assert(chests.length, 'world.json has no treasures');
     const c = outsider;
     type Target = { id: string; x: number; y: number; tier: string; path: { x: number; y: number }[] };
-    // A level-1 character has 10 hp (vitalMax): lair guards and the boss kill it at once. Keep the chest and the
+    // A level-1 character has only 50 hp (hpMax): lair guards and the boss kill it fast. Keep the chest and the
     // walk away from them (tiles near a landmark (lair, boss lair) count as water for the path search).
     const lw = c.world!;
     const lms = [...(lastOf(c, 'welcome')?.landmarks ?? []), ...c.msgs.flatMap((m) => (m.t === 'landmark' ? [m.lm] : []))];

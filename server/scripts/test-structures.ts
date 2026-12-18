@@ -12,9 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
-  SPOIL_CHECK_SEC,
-  SPOIL_TIME_MULT,
-  spoilChance,
+  freshMax,
+  freshOf,
   BLUEPRINTS,
   BUILDINGS,
   DEFAULT_DAY_SECONDS,
@@ -38,8 +37,9 @@ import {
   HOME_CLAIM_RADIUS,
   adjustedBuildCost,
   houseDist,
-  shopBuyPrice,
-  shopSellPrice,
+  traderBasePrice,
+  traderBuyTotal,
+  traderSellTotal,
   tileBlocked,
   type BlueprintId,
   type BuildingType,
@@ -49,6 +49,7 @@ import {
 } from '../../shared/index';
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
+import { atTrader } from './traderLib';
 import type { Player } from '../src/players';
 import type { Building } from '../src/world';
 
@@ -74,6 +75,7 @@ const { Accounts } = await import('../src/auth');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
 const { learnBlueprint } = await import('../src/survival');
 const { stepStructures, rollBlueprintDrop, giveBlueprintDrop, structuresOf } = await import('../src/structures');
+const { isPowered } = await import('../src/electric');
 const { backfillSurvivalNodes, regrowNodes } = await import('../src/nodes');
 const { isPassive } = await import('../src/monsters');
 
@@ -398,20 +400,50 @@ function testSeed(seed: number): void {
     assert(A.msgs.some((m) => m.t === 'buildingGone' && m.id === barrel.id), 'no buildingGone');
   });
 
-  check(`${tag} fridge: anyone can build it, takes only food, keeps it fresh; food spoils ×SPOIL_TIME_MULT slower; discard`, () => {
+  check(`${tag} preservation: fridge takes only food; clay jar ×0.6, insulated box ×0.3, fridge ×0.3 unpowered / ×0.05 powered; discard`, () => {
     clearStructures();
     const tiles = freeTiles(ha);
-    give(A.p, [['scrap_metal', 20], ['iron_ore', 10], ['copper_ore', 10], ['stone', 10], ['raw_meat', 2000], ['wood', 5]]);
+    assert(tiles.length >= 4, `only ${tiles.length} free tiles`);
+    give(A.p, [['scrap_metal', 40], ['copper_wire', 20], ['electronic_parts', 10], ['stone', 20], ['clay', 20], ['wood', 40], ['fiber', 20], ['cloth', 10], ['sand', 20]]);
+    assert(!place(A, 'fridge', tiles[0]) && /bản thiết kế/.test(lastToast(A)), `fridge without the blueprint: ${lastToast(A)}`);
+    learn(A.p, 'fridge');
     const fridge = place(A, 'fridge', tiles[0])!;
-    assert(fridge && fridge.slots?.length === BUILDINGS.fridge.container, 'no fridge');
+    assert(fridge && fridge.slots?.length === BUILDINGS.fridge.container, `no fridge: ${lastToast(A)}`);
+    const jar = place(A, 'clay_jar', tiles[1])!;
+    assert(jar && jar.slots?.length === BUILDINGS.clay_jar.container, `no clay jar: ${lastToast(A)}`);
+    const box = place(A, 'insulated_box', tiles[2])!;
+    assert(box && box.slots?.length === BUILDINGS.insulated_box.container, `no insulated box: ${lastToast(A)}`);
+    const putMeat = (b: Building) => {
+      addItem(A.p.inv, 'raw_meat', 10);
+      game.handleMessage(A.s, { t: 'chestPut', id: b.id, invSlot: slotOf(A.p, 'raw_meat') });
+    };
     game.handleMessage(A.s, { t: 'chestPut', id: fridge.id, invSlot: slotOf(A.p, 'wood') });
     assert(!fridge.slots!.some((s) => s?.item === 'wood'), 'fridge took wood');
-    game.handleMessage(A.s, { t: 'chestPut', id: fridge.id, invSlot: slotOf(A.p, 'raw_meat') });
-    const inFridge = () => fridge.slots!.reduce((n, s) => n + (s?.item === 'raw_meat' ? s.qty : 0), 0);
-    assert(inFridge() === 2000, `fridge has ${inFridge()} meat`);
-    for (let i = 0; i < 40; i++) stepStructures(game, SPOIL_CHECK_SEC, true);
-    assert(inFridge() === 2000 && !fridge.slots!.some((s) => s?.item === 'spoiled_food'), 'meat spoiled in the fridge');
-    assert(Math.abs(spoilChance(20) - SPOIL_CHECK_SEC / (20 * SPOIL_TIME_MULT * 60)) < 1e-12 && SPOIL_TIME_MULT >= 3, 'spoil time multiplier');
+    putMeat(fridge);
+    putMeat(jar);
+    putMeat(box);
+    const fr = (b: Building) => {
+      const s = b.slots!.find((x) => x?.item === 'raw_meat');
+      return s ? freshOf(s) : -1;
+    };
+    const max = freshMax('raw_meat');
+    assert(fr(fridge) === max && fr(jar) === max && fr(box) === max, `not full when stored: ${fr(fridge)} ${fr(jar)} ${fr(box)} / ${max}`);
+    stepStructures(game, 100);
+    const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+    assert(near(max - fr(jar), 60) && near(max - fr(box), 30) && near(max - fr(fridge), 30), `100 s aged jar ${max - fr(jar)}, box ${max - fr(box)}, unpowered fridge ${max - fr(fridge)}`);
+    assert(!isPowered(fridge), 'fridge powered without a source');
+    // Power it: solar panel by day.
+    learn(A.p, 'solar_panel');
+    world.t = 0.2;
+    game.weather.set('clear', false);
+    const panel = place(A, 'solar_panel', tiles[3])!;
+    assert(panel, `no solar panel: ${lastToast(A)}`);
+    const before = fr(fridge);
+    stepStructures(game, 100);
+    assert(isPowered(fridge) && near(before - fr(fridge), 5), `powered fridge aged ${before - fr(fridge)} in 100 s (powered ${isPowered(fridge)})`);
+    // Whole stack spoils at 0 (a very long unpowered wait in the jar).
+    stepStructures(game, max / 0.6 + 10);
+    assert(!jar.slots!.some((s) => s?.item === 'raw_meat') && jar.slots!.some((s) => s?.item === 'spoiled_food' && s.qty === 10), 'jar stack did not spoil whole');
     // Discard: part of a stack, then the rest; bad input ignored.
     give(A.p, [['stone', 10]]);
     const st = slotOf(A.p, 'stone');
@@ -422,7 +454,57 @@ function testSeed(seed: number): void {
     assert(countItem(A.p.inv, 'stone') === 6, 'bad discard changed the bag');
     game.handleMessage(A.s, { t: 'discard', slot: st });
     assert(countItem(A.p.inv, 'stone') === 0 && A.p.inv[st] === null, 'discard all');
-    return `${inFridge()} meat kept fresh over ${40 * SPOIL_CHECK_SEC} s`;
+    return `100 s: jar −60, box −30, fridge −30 unpowered, −5 powered`;
+  });
+
+  check(`${tag} electricity: solar day/night, battery charge/drain, generator fuel burns only when used, networks by range and owner`, () => {
+    clearStructures();
+    world.t = 0.2;
+    game.weather.set('clear', false);
+    const tiles = freeTiles(ha);
+    give(A.p, [['scrap_metal', 60], ['copper_wire', 30], ['electronic_parts', 12], ['iron_ore', 20], ['stone', 20], ['sand', 20], ['wood', 40], ['charcoal', 10]]);
+    learn(A.p, 'fridge', 'solar_panel', 'generator');
+    const panel = place(A, 'solar_panel', tiles[0])!;
+    const battery = place(A, 'battery', tiles[1])!;
+    assert(panel && battery, `no panel/battery: ${lastToast(A)}`);
+    // Day, no consumer: the panel charges the battery.
+    stepStructures(game, 10);
+    const prod = BUILDINGS.solar_panel.power!.produce!;
+    assert(Math.abs((P(battery).chg ?? 0) - prod * 10) < 0.01, `battery charged ${P(battery).chg} in 10 s by day`);
+    // Night: the panel gives nothing.
+    world.t = game.dayFraction + (1 - game.dayFraction) / 2;
+    const chg = P(battery).chg ?? 0;
+    stepStructures(game, 10);
+    assert((P(battery).chg ?? 0) === chg && !P(panel).pw, `panel produced at night: chg ${P(battery).chg} pw ${P(panel).pw}`);
+    // A fridge at night runs on the battery and drains it.
+    const fridge = place(A, 'fridge', tiles[2])!;
+    assert(fridge, `no fridge: ${lastToast(A)}`);
+    const use = BUILDINGS.fridge.power!.use!;
+    stepStructures(game, 10);
+    assert(isPowered(fridge) && Math.abs((P(battery).chg ?? 0) - (chg - use * 10)) < 0.01, `battery drain: ${P(battery).chg} (was ${chg}), powered ${isPowered(fridge)}`);
+    assert(P(fridge).net?.[1] === use, `network line ${JSON.stringify(P(fridge).net)}`);
+    // Drain the battery dry: the fridge loses power.
+    for (let i = 0; i < chg / use + 5; i++) stepStructures(game, 1); // the server steps power once a second
+    assert(!isPowered(fridge) && !(P(battery).chg ?? 0), `battery empty but fridge powered (chg ${P(battery).chg})`);
+    // A generator with charcoal powers it again and burns fuel only while running.
+    const gen2 = place(A, 'generator', tiles[3])!;
+    assert(gen2, `no generator: ${lastToast(A)}`);
+    struct(A, gen2, 'put', { slot: slotOf(A.p, 'charcoal'), qty: 2, as: 'fuel' });
+    const charcoalSec = BUILDINGS.generator.power!.fuel!.find((f) => f.item === 'charcoal')!.sec;
+    assert(P(gen2).fuel === 2 * charcoalSec && countItem(A.p.inv, 'charcoal') === 8, `fuel ${P(gen2).fuel}, charcoal left ${countItem(A.p.inv, 'charcoal')}`);
+    stepStructures(game, 10);
+    assert(isPowered(fridge) && P(gen2).fuel === 2 * charcoalSec - 10 && (P(gen2).pw ?? 0) > 0, `generator: fuel ${P(gen2).fuel}, fridge ${isPowered(fridge)}`);
+    // Nothing to feed (fridge gone, battery full): the generator idles and keeps its fuel.
+    world.removeBuilding(fridge);
+    battery.proc!.chg = BUILDINGS.battery.power!.store!;
+    const f0 = P(gen2).fuel!;
+    stepStructures(game, 10);
+    assert(P(gen2).fuel === f0 && !P(gen2).pw, `idle generator burned fuel: ${f0} → ${P(gen2).fuel}`);
+    // Wrong fuel is refused.
+    struct(A, gen2, 'put', { slot: slotOf(A.p, 'stone'), as: 'fuel' });
+    assert(countItem(A.p.inv, 'stone') > 0 && P(gen2).fuel === f0, 'generator took stone');
+    world.t = 0.2;
+    return `solar ${prod}/s, fridge ${use}/s, charcoal ${charcoalSec} s`;
   });
 
   check(`${tag} structure state survives save → load (proc, container)`, () => {
@@ -555,20 +637,26 @@ function testSeed(seed: number): void {
     assert(got && countItem(A.p.inv, got) === 1, 'not given');
   });
 
-  check(`${tag} shop: bottles, seeds, cloth, charcoal and priced blueprints; buy and sell back at half`, () => {
+  check(`${tag} traders: bottles, seeds, cloth, charcoal and priced blueprints have base prices; buy and sell at a town trader (city goods)`, () => {
     for (const [item, price] of [['empty_bottle', 5], ['carrot_seed', 4], ['potato_seed', 6], ['herb_seed', 6], ['cloth', 8], ['charcoal', 6]] as [ItemId, number][]) {
-      assert(shopBuyPrice(item) === price, `${item} price ${shopBuyPrice(item)}`);
+      assert(traderBasePrice(item) === price, `${item} price ${traderBasePrice(item)}`);
     }
     for (const id of Object.keys(BLUEPRINTS) as BlueprintId[]) {
       const item = `bp_${id}` as ItemId;
-      assert(shopBuyPrice(item) === (BLUEPRINTS[id].price ?? null), `${item} price ${shopBuyPrice(item)}`);
+      assert(traderBasePrice(item) === (BLUEPRINTS[id].price ?? null), `${item} price ${traderBasePrice(item)}`);
       assert(ITEMS[item], `no item ${item}`);
     }
-    give(A.p, [['coin', 500]]);
-    game.handleMessage(A.s, { t: 'shopBuy', item: 'bp_fishing_rod', qty: 1 });
-    assert(countItem(A.p.inv, 'bp_fishing_rod') === 1 && countItem(A.p.inv, 'coin') === 500 - BLUEPRINTS.fishing_rod.price!, `buy: ${lastToast(A)}`);
-    game.handleMessage(A.s, { t: 'shopSell', item: 'bp_fishing_rod', qty: 1 });
-    assert(countItem(A.p.inv, 'coin') === 500 - BLUEPRINTS.fishing_rod.price! + shopSellPrice('bp_fishing_rod')!, `sell: ${lastToast(A)}`);
+    // Economy round: the shop is a trader NPC's; blueprints are city goods (also at town traders).
+    const npc = atTrader(game, A.p, 'bp_fishing_rod');
+    const max = game.traders.info(npc)!.goods.find((g) => g.item === 'bp_fishing_rod')!.max;
+    const base = BLUEPRINTS.fishing_rod.price!;
+    give(A.p, [['coin', 5000]]);
+    const cost = traderBuyTotal(base, max, max, 1);
+    game.handleMessage(A.s, { t: 'shopBuy', item: 'bp_fishing_rod', qty: 1, npc });
+    assert(countItem(A.p.inv, 'bp_fishing_rod') === 1 && countItem(A.p.inv, 'coin') === 5000 - cost, `buy: ${lastToast(A)}`);
+    const gain = traderSellTotal(base, game.traders.stockOf(npc, 'bp_fishing_rod')!, max, 1);
+    game.handleMessage(A.s, { t: 'shopSell', item: 'bp_fishing_rod', qty: 1, npc });
+    assert(countItem(A.p.inv, 'coin') === 5000 - cost + gain && gain < cost, `sell: ${lastToast(A)}`);
   });
 
   check(`${tag} no server errors`, () => {

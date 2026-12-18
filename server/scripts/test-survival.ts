@@ -42,8 +42,13 @@ import {
   hasStatus,
   insideAnyClaim,
   isNight,
-  spoilChance,
-  vitalMax,
+  SPOIL_TIME_MULT,
+  ageStacks,
+  applyTrade,
+  freshMax,
+  mergeFresh,
+  type Slot,
+  SURVIVAL_MAX,
   weatherWeights,
   type ItemId,
   type S2C,
@@ -169,7 +174,7 @@ function testSeed(seed: number): void {
     p.hp = p.eff.maxHp;
     p.hunger = p.eff.maxHunger;
     p.stamina = p.eff.maxStamina;
-    p.surv.thirst = vitalMax(p.level);
+    p.surv.thirst = SURVIVAL_MAX;
     p.surv.rest = REST_MAX;
     p.surv.temp = BODY_NORMAL;
     p.surv.wet = 0;
@@ -236,7 +241,7 @@ function testSeed(seed: number): void {
     reset(A.p);
     place(A.p, dry);
     setNight(false);
-    const max = vitalMax(A.p.level);
+    const max = SURVIVAL_MAX;
     vitals(60);
     const want = max * (1 - 60 / THIRST_EMPTY_SEC);
     assert(Math.abs(A.p.surv.thirst - want) < 0.02, `thirst after 60 s ${fmt(A.p.surv.thirst, 3)} want ${fmt(want, 3)}`);
@@ -263,7 +268,7 @@ function testSeed(seed: number): void {
     A.p.stamina = 0;
     sv.setSurvivalRandom(() => 0);
     drink(A);
-    assert(A.p.surv.thirst === vitalMax(A.p.level) && A.p.stamina === A.p.eff.maxStamina, `thirst ${A.p.surv.thirst} stamina ${A.p.stamina}`);
+    assert(A.p.surv.thirst === SURVIVAL_MAX && A.p.stamina === A.p.eff.maxStamina, `thirst ${A.p.surv.thirst} stamina ${A.p.stamina}`);
     assert(hasStatus(A.p.status, 'sick', world.simTime), 'lake water at rng 0 did not make sick');
     // Bottles: the whole held stack.
     reset(A.p);
@@ -286,12 +291,12 @@ function testSeed(seed: number): void {
 
   check(`${tag} use: water gives the bottle back; illness by rng; full thirst refused; cures; buffs`, () => {
     reset(A.p);
-    const max = vitalMax(A.p.level);
+    const max = SURVIVAL_MAX;
     A.p.surv.thirst = 0;
     addItem(A.p.inv, 'water_dirty', 2);
     sv.setSurvivalRandom(() => 0.99);
     use(A, 'water_dirty');
-    assert(Math.abs(A.p.surv.thirst - ITEMS.water_dirty.thirst! * max) < 1e-6 && countItem(A.p.inv, 'empty_bottle') === 1, `thirst ${A.p.surv.thirst}, bottles ${countItem(A.p.inv, 'empty_bottle')}`);
+    assert(Math.abs(A.p.surv.thirst - (ITEMS.water_dirty.thirst! / 100) * max) < 1e-6 && countItem(A.p.inv, 'empty_bottle') === 1, `thirst ${A.p.surv.thirst}, bottles ${countItem(A.p.inv, 'empty_bottle')}`);
     assert(!hasStatus(A.p.status, 'sick', world.simTime), 'sick at rng 0.99');
     sv.setSurvivalRandom(() => 0);
     use(A, 'water_dirty');
@@ -529,7 +534,7 @@ function testSeed(seed: number): void {
     vitals(200, 1);
     assert(A.p.hp >= A.p.eff.maxHp * SICK_HP_FLOOR - 1e-6 && !A.p.dead, `sick hp ${fmt(A.p.hp)}`);
     A.p.status = [];
-    A.p.surv.thirst = vitalMax(A.p.level);
+    A.p.surv.thirst = SURVIVAL_MAX;
     A.p.hunger = A.p.eff.maxHunger;
     A.p.hp = A.p.eff.maxHp * 0.5;
     applyStatus(game, { kind: 'player', p: A.p }, 'infected', 1000, 1, '');
@@ -564,26 +569,45 @@ function testSeed(seed: number): void {
     return `${fresh} → ${tired}`;
   });
 
-  check(`${tag} spoilage: perishables turn into spoiled food, preserved food never spoils, stacks stay valid`, () => {
-    const slots: ({ item: ItemId; qty: number } | null)[] = [{ item: 'raw_meat', qty: 10 }, { item: 'dried_meat', qty: 5 }, null, { item: 'berries', qty: 50 }];
-    const n = sv.spoilStacks(slots, () => 0);
-    assert(n === 60 && slots[0]?.item === 'spoiled_food' && slots[0].qty === 60 && slots[1]?.qty === 5 && !slots[3], `all spoil ${JSON.stringify(slots)}`);
-    const none: ({ item: ItemId; qty: number } | null)[] = [{ item: 'raw_meat', qty: 10 }];
-    assert(sv.spoilStacks(none, () => 0.999) === 0 && none[0]?.qty === 10, 'none spoil');
-    // Big stacks: about chance × qty.
-    const big: ({ item: ItemId; qty: number } | null)[] = [{ item: 'raw_meat', qty: 5000 }, null];
-    let r = 1;
-    const lcg = () => ((r = (r * 48271) % 2147483647) / 2147483647);
-    const k = sv.spoilStacks(big, lcg);
-    const want = 5000 * spoilChance(ITEMS.raw_meat.spoilMin!);
-    assert(Math.abs(k - want) < want * 0.5 + 5, `big ${k} want ${fmt(want)}`);
+  check(`${tag} freshness: per-stack timer, whole stack spoils at 0, older wins on merge, never-spoiling food untouched`, () => {
+    const max = freshMax('raw_meat');
+    assert(max === ITEMS.raw_meat.spoilMin! * SPOIL_TIME_MULT * 60, `freshMax ${max}`);
+    // New stacks start full; aging takes sec × mult.
+    const slots: Slot[] | (Slot | null)[] = [null, null, null, null];
+    addItem(slots, 'raw_meat', 10);
+    addItem(slots, 'dried_meat', 5);
+    assert(slots[0]?.fresh === max && slots[1]?.fresh === undefined, `new ${JSON.stringify(slots)}`);
+    ageStacks(slots, 100, 1);
+    assert(Math.abs(slots[0]!.fresh! - (max - 100)) < 1e-6 && slots[1]?.qty === 5 && slots[1].fresh === undefined, `aged ${JSON.stringify(slots)}`);
+    ageStacks(slots, 100, 0.3);
+    assert(Math.abs(slots[0]!.fresh! - (max - 130)) < 1e-6, `×0.3 ${slots[0]!.fresh}`);
+    // Merge: a fresh unit joins the old stack, the stack stays old; an old unit joins a fresh stack, the stack gets old.
+    addItem(slots, 'raw_meat', 1);
+    assert(slots[0]?.qty === 11 && Math.abs(slots[0].fresh! - (max - 130)) < 1e-6, `fresh into old ${JSON.stringify(slots[0])}`);
+    const b: (Slot | null)[] = [{ item: 'raw_meat', qty: 50 }, null];
+    addItem(b, 'raw_meat', 1, 30);
+    assert(b[0]?.qty === 51 && b[0].fresh === 30, `old into fresh ${JSON.stringify(b[0])}`);
+    assert(mergeFresh('raw_meat', 10, 500) === 10 && mergeFresh('dried_meat', 10, 500) === undefined, 'mergeFresh');
+    // At 0 the whole stack spoils (same slot, same quantity).
+    const n = ageStacks(b, 31, 1);
+    assert(n === 51 && b[0]?.item === 'spoiled_food' && b[0].qty === 51 && b[0].fresh === undefined, `spoiled ${JSON.stringify(b[0])}`);
+    // Swapping two bag stacks merges with the lower freshness.
+    reset(A.p);
+    A.p.inv[0] = { item: 'berries', qty: 5, fresh: 100 };
+    A.p.inv[1] = { item: 'berries', qty: 5, fresh: 9000 };
+    game.handleMessage(A.s, { t: 'swap', from: 1, to: 0 });
+    assert(A.p.inv[0]?.qty === 10 && A.p.inv[0].fresh === 100 && !A.p.inv[1], `swap merge ${JSON.stringify(A.p.inv.slice(0, 2))}`);
     // The check runs on online bags.
     reset(A.p);
     addItem(A.p.inv, 'fish_raw', 3);
-    sv.setSurvivalRandom(() => 0);
-    sv.runSpoilCheck(game);
+    sv.runSpoilCheck(game, freshMax('fish_raw') + 1);
     assert(countItem(A.p.inv, 'spoiled_food') === 3 && countItem(A.p.inv, 'fish_raw') === 0, 'bag spoil');
-    return `${k} of 5000 raw meat in one check`;
+    // Trades carry the giver's lowest freshness.
+    const ga: (Slot | null)[] = [{ item: 'cooked_meat', qty: 4, fresh: 77 }, { item: 'cooked_meat', qty: 2, fresh: 900 }, null];
+    const gb: (Slot | null)[] = [{ item: 'wood', qty: 5 }, null, null];
+    const tr = applyTrade(ga, [{ item: 'cooked_meat', qty: 3 }], gb, [{ item: 'wood', qty: 5 }]);
+    assert(tr.ok && tr.b.some((x) => x?.item === 'cooked_meat' && x.qty === 3 && x.fresh === 77), `trade ${JSON.stringify(tr)}`);
+    return `raw meat lasts ${Math.round(max / 60)} min`;
   });
 
   check(`${tag} fishing: rod near a lake, bite after a while, catch goes to the bag; moving cancels; no rod refused`, () => {
@@ -667,7 +691,7 @@ function testSeed(seed: number): void {
     assert(back.surv.kit2 === A.p.surv.kit2, 'kit2 lost');
     delete save.surv;
     const old = playerFromSave('alice', save, world);
-    assert(old.surv.thirst === vitalMax(old.level) && old.surv.rest === REST_MAX && old.surv.temp === BODY_NORMAL && old.surv.wet === 0 && !old.surv.kit2, 'old save defaults');
+    assert(old.surv.thirst === SURVIVAL_MAX && old.surv.rest === REST_MAX && old.surv.temp === BODY_NORMAL && old.surv.wet === 0 && !old.surv.kit2, 'old save defaults');
     assert(STARTER_BLUEPRINTS.every((id) => old.surv.blueprints.includes(id)) && old.surv.blueprints.length === STARTER_BLUEPRINTS.length, 'old blueprints');
     save.surv = { blueprints: ['nope', 'well'], journal: ['intro', 'xx'] };
     const odd = playerFromSave('alice', save, world);
@@ -677,7 +701,7 @@ function testSeed(seed: number): void {
     const withCloak = playerFromSave('alice', JSON.parse(JSON.stringify(playerToSave(A.p))), world);
     assert(withCloak.equip.cloak?.item === 'warm_cloak', 'cloak not saved');
     const me = game.selfStateFor(A.p);
-    assert(typeof me.thirst === 'number' && me.maxThirst === vitalMax(A.p.level) && Array.isArray(me.cond) && Array.isArray(me.blueprints) && Array.isArray(me.journal), 'SelfState');
+    assert(typeof me.thirst === 'number' && me.maxThirst === SURVIVAL_MAX && Array.isArray(me.cond) && Array.isArray(me.blueprints) && Array.isArray(me.journal), 'SelfState');
     assert(Object.keys(BLUEPRINTS).length > 0, '');
     A.p.equip = {};
   });

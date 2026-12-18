@@ -65,7 +65,7 @@ const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'town', icon: '🏘️', label: 'Thành', key: 'G' },
   { id: 'players', icon: '👥', label: 'Người chơi', key: 'P' },
   { id: 'market', icon: '🏪', label: 'Chợ', key: 'K' },
-  { id: 'shop', icon: '🛍️', label: 'Cửa hàng', key: 'B' },
+  { id: 'shop', icon: '🛍️', label: 'Thương nhân', key: 'B' },
   { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M' },
   { id: 'quests', icon: '📜', label: 'Nhiệm vụ', key: 'L' },
   { id: 'journal', icon: '📔', label: 'Nhật ký', key: 'N' },
@@ -168,7 +168,7 @@ export interface TargetView {
   phase?: number;
 }
 
-/** A small combat status chip above the skill bar (focus, fog, slowed…). */
+/** A small combat status chip above the skill bar (focus, slowed…). */
 export interface StatusChip {
   key: string;
   icon: string;
@@ -535,7 +535,7 @@ export class Hud {
     this.targetText.textContent = `${Math.max(0, Math.ceil(t.hp))} / ${t.maxHp}`;
   }
 
-  /** Combat status chips above the skill bar (focus, fog, slowed…), keyed: only added chips animate in. */
+  /** Combat status chips above the skill bar (focus, slowed…), keyed: only added chips animate in. */
   setStatus(chips: StatusChip[]): void {
     const sig = chips.map((c) => `${c.key}:${c.text}`).join('|');
     if (sig === this.statusSig) return;
@@ -575,7 +575,7 @@ export class Hud {
       // The druid's staff shoots magic bolts: no ammo, no counter.
       const a = ranged?.ammo ? { icon: ITEMS[ranged.ammo].icon, n: countItem(inv, ranged.ammo) } : null;
       ammo.push(a);
-      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${s.rar ?? 0}:${a ? a.n : ''},` : '-,';
+      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${s.rar ?? 0}:${a ? a.n : ''}:${s.fresh !== undefined ? Math.round(s.fresh / 60) : ''},` : '-,'; // fresh: agent S
     }
     if (sig === this.hotbarSig) return;
     this.hotbarSig = sig;
@@ -709,8 +709,6 @@ export class Hud {
     this.bloodBadge.classList.toggle('hidden', !t);
   }
 
-  /** Obsolete (no night fog since build mode 2026-12-18). Kept so old callers compile; ignored. */
-  setFog(_text: string | null): void {}
 
   setOnline(n: number): void {
     if (n === this.onlineN) return;

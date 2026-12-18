@@ -407,6 +407,22 @@ export class Minimap {
         }
         continue;
       }
+      if (lm.kind === 'event') {
+        // World event (agent W, events.ts): red pulse + its icon, name / timer / monsters left on the big map.
+        const s = (full ? 22 : 12) * u;
+        const pulse = 0.55 + 0.25 * Math.sin(now * 0.006);
+        g.fillStyle = `rgba(255,70,50,${pulse.toFixed(2)})`;
+        g.beginPath();
+        g.arc(cx, cy, s * 0.62, 0, Math.PI * 2);
+        g.fill();
+        emoji(g, [...lm.name][0] ?? '!', cx, cy, s * 0.8);
+        if (full) {
+          const left = lm.left !== undefined && lm.total ? ` · còn ${lm.left}/${lm.total}` : '';
+          labels.push({ x: cx, y: cy + s * 0.5 + 12 * u, t: lm.name, color: '#ffb0a0', size: 11 * u, p: 80 });
+          text(g, `⏳ ${clockText(gateLeft(sc, lm, now))}${left}`, cx, cy + s * 0.5 + 25 * u, '#ffd0c0', 10 * u, 700);
+        }
+        continue;
+      }
       const s = (full ? 24 : 13) * u;
       g.fillStyle = lm.active ? 'rgba(255,120,60,0.35)' : 'rgba(150,150,150,0.3)';
       g.beginPath();

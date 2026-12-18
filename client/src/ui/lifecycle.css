@@ -1,0 +1,151 @@
+/* Lifecycle UI (agent T): permadeath screen, raid report, registration admin tools. */
+.death-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(40, 0, 0, 0.82), rgba(5, 0, 0, 0.95));
+  animation: fadein 0.8s ease-out;
+  pointer-events: auto;
+}
+
+.death-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(440px, 92vw);
+  padding: 22px 26px;
+  text-align: center;
+  color: #f1e6e6;
+}
+
+.death-skull {
+  font-size: 56px;
+}
+
+.death-title {
+  font-size: 30px;
+  font-weight: 700;
+  color: #ff6b6b;
+}
+
+.death-cause {
+  font-size: 16px;
+}
+
+.death-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 18px;
+  margin: 6px 0;
+}
+
+.death-stat {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 150px;
+}
+
+.death-best {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  color: #ffd27a;
+}
+
+.death-note {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.raid-report {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-height: 70%;
+  width: min(420px, 90%);
+  padding: 12px 14px;
+  background: rgba(16, 20, 28, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  pointer-events: auto;
+  color: #e8edf3;
+}
+
+.raid-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  width: 100%;
+}
+
+.raid-title {
+  font-weight: 700;
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+
+.raid-row {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.raid-row.bad {
+  color: #ff8f8f;
+}
+
+.raid-row.good {
+  color: #9be29b;
+}
+
+.raid-icon {
+  width: 20px;
+  flex: none;
+  text-align: center;
+}
+
+.reg-tools .reg-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+}
+
+.reg-tools .reg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.reg-tools .reg-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.reg-tools .reg-item.dead {
+  opacity: 0.5;
+}
+
+.reg-tools code {
+  font-family: monospace;
+  font-size: 14px;
+  letter-spacing: 1px;
+}

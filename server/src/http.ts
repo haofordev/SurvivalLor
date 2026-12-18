@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { AuthResponse } from '../../shared/index';
+import type { AuthResponse, RegistrationInfo } from '../../shared/index';
 import type { Accounts } from './auth';
-import { CLIENT_DIST } from './config';
+import { CLIENT_DIST, registrationMode, type GameConfig } from './config';
 import { log, logError } from './log';
 
 const MAX_BODY = 4096;
@@ -77,9 +77,13 @@ const MIME: Record<string, string> = {
 
 export interface HttpDeps {
   accounts: Accounts;
+  /** Registration mode (agent T): cfg.registration; missing = 'open'. */
+  cfg?: GameConfig;
+  /** A new account waits for approval (registration 'approval'): tell the admins. */
+  onPendingAccount?: (username: string) => void;
 }
 
-function sendJson(res: ServerResponse, status: number, body: AuthResponse | { ok: false; error: string }): void {
+function sendJson(res: ServerResponse, status: number, body: AuthResponse | RegistrationInfo | { ok: false; error: string }): void {
   const data = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -153,10 +157,25 @@ export function createRequestHandler(deps: HttpDeps): RequestListener {
     const password = typeof body.password === 'string' ? body.password : '';
     const nick = typeof body.nick === 'string' ? body.nick : '';
     if (!username || !password) return fail(res, 400, 'Vui lòng nhập tên đăng nhập và mật khẩu');
-    const r = await deps.accounts.createAccount(username, password, nick);
+    // Registration modes (agent T, 2026-12-18).
+    const mode = deps.cfg ? registrationMode(deps.cfg) : 'open';
+    if (mode === 'closed') return fail(res, 403, 'Máy chủ không nhận đăng ký mới. Nhờ admin tạo tài khoản cho bạn.');
+    const invite = mode === 'invite' ? body.invite : undefined;
+    if (mode === 'invite') {
+      const err = deps.accounts.inviteError(invite);
+      if (err) return fail(res, 400, err);
+    }
+    const pending = mode === 'approval';
+    const r = await deps.accounts.createAccount(username, password, nick, { pending, ...(invite ? { invite: String(invite).trim().toUpperCase() } : {}) });
     if (!r.ok) return fail(res, 400, r.error);
     registerLimiter.record(ip);
-    log(`Account created by self-registration: ${r.account.username}`);
+    if (mode === 'invite') await deps.accounts.useInvite(invite);
+    if (pending) {
+      log(`Account created by self-registration, waiting for approval: ${r.account.username}`);
+      deps.onPendingAccount?.(r.account.username);
+      return sendJson(res, 200, { ok: false, pending: true, error: 'Đã tạo tài khoản. Chờ admin duyệt rồi đăng nhập.' });
+    }
+    log(`Account created by self-registration${mode === 'invite' ? ' (invite code)' : ''}: ${r.account.username}`);
     const token = deps.accounts.issueToken(r.account);
     return sendJson(res, 200, { ok: true, token, username: r.account.username, isAdmin: r.account.isAdmin });
   }
@@ -175,6 +194,7 @@ export function createRequestHandler(deps: HttpDeps): RequestListener {
       limiter.record(ip); // only failed logins count
       return fail(res, 401, 'Sai tên đăng nhập hoặc mật khẩu');
     }
+    if (account.pending) return fail(res, 403, 'Tài khoản đang chờ admin duyệt');
     const token = deps.accounts.issueToken(account);
     return sendJson(res, 200, { ok: true, token, username: account.username, isAdmin: account.isAdmin });
   }
@@ -189,6 +209,11 @@ export function createRequestHandler(deps: HttpDeps): RequestListener {
         return;
       }
       if (url.pathname.startsWith('/api/')) {
+        // Registration mode (agent T): the login page shows the invite field / hides "Tạo tài khoản" by it.
+        if (url.pathname === '/api/registration') {
+          if (req.method !== 'GET') return fail(res, 405, 'Phương thức không được hỗ trợ');
+          return sendJson(res, 200, { mode: deps.cfg ? registrationMode(deps.cfg) : 'open' });
+        }
         if (url.pathname !== '/api/login' && url.pathname !== '/api/register') return fail(res, 404, 'Không tìm thấy');
         if (req.method !== 'POST') return fail(res, 405, 'Phương thức không được hỗ trợ');
         return url.pathname === '/api/register' ? handleRegister(req, res) : handleLogin(req, res);
