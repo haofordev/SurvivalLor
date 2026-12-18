@@ -728,7 +728,9 @@ function testSeed(seed: number): void {
       const outside = spotAround(game, ha, sr + 3, sr + 6);
       A.p.x = outside.x;
       A.p.y = outside.y;
-      const far = addMonster(game, 'wolf', outside.x + HUNT_ALERT_RANGE - 4, outside.y);
+      // Toward the map center (a house near the east edge has no room on that side).
+      const farDx = (outside.x < world.w / 2 ? 1 : -1) * (HUNT_ALERT_RANGE - 4);
+      const far = addMonster(game, 'wolf', outside.x + farDx, outside.y);
       const d0 = Math.hypot(far.x - A.p.x, far.y - A.p.y);
       sim(game, 0.1);
       assert(far.huntKey === A.p.key, `wolf ${fmt(d0)} away did not join the hunt`);
@@ -2033,19 +2035,25 @@ function testSeed(seed: number): void {
     const old = playerFromSave('alice', save, world);
     assert(old.cls === null && old.look && old.alloc.vit === 0 && !old.skills.heavy_strike && old.skills.second_wind === 1, `old save ${old.cls} ${JSON.stringify(old.skills)}`);
     assert(!old.lookSet, 'an old save without a look has lookSet');
-    // Story migration: saves before the "path" goal (no storyV) at or past it move one goal on; lookSet from the look.
+    // Story migration (survival 2026-12-18: saves store the goal id, storyV 3): index-only saves map by the goal ids of
+    // their list (v1 without "path", v2 with it); lookSet from the look.
     const saved = JSON.parse(JSON.stringify(playerToSave(A.p)));
-    assert(saved.storyV === 2, `storyV ${saved.storyV}`);
+    assert(saved.storyV === 3 && saved.goalId === (STORY[A.p.goal]?.id ?? 'done'), `storyV ${saved.storyV} goalId ${saved.goalId}`);
+    delete saved.goalId;
     delete saved.storyV;
     delete saved.lookSet;
-    saved.goal = PATH_GOAL;
+    saved.goal = 5; // v1 list: 'repair' (the goal right after night1)
     const migrated = playerFromSave('alice', saved, world);
-    assert(migrated.goal === PATH_GOAL + 1 && migrated.lookSet && !migrated.pathClaimed, `migrated goal ${migrated.goal}, lookSet ${migrated.lookSet}`);
-    saved.goal = PATH_GOAL - 1;
-    assert(playerFromSave('alice', saved, world).goal === PATH_GOAL - 1, 'a goal before "path" moved');
-    saved.goal = PATH_GOAL;
+    assert(STORY[migrated.goal]?.id === 'repair' && migrated.lookSet && !migrated.pathClaimed, `migrated goal ${STORY[migrated.goal]?.id}, lookSet ${migrated.lookSet}`);
+    saved.goal = 4;
+    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'night1', 'a v1 night1 save');
+    saved.goal = 5;
     saved.storyV = 2;
-    assert(playerFromSave('alice', saved, world).goal === PATH_GOAL, 'a v2 save moved');
+    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'path', 'a v2 path save');
+    saved.goalId = 'fish';
+    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'fish', 'goalId wins');
+    saved.goalId = 'done';
+    assert(playerFromSave('alice', saved, world).goal === STORY.length, 'finished story');
     const sOld = old.status;
     assert(Array.isArray(sOld) && !sOld.length && old.power.cls === null, 'old save runtime');
     setCls(A.p, 'warrior');

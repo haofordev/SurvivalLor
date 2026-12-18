@@ -1,0 +1,580 @@
+/**
+ * Survival structures, renewable nodes, deer, blueprint drops and shop goods (survival 2026-12-18, agent B).
+ * No network, no ports: the real server modules run headless inside a Game with fake sockets (like test-rules.ts),
+ * and structure time is stepped by hand (stepStructures), so a run is reproducible.
+ *
+ *   npx tsx scripts/test-structures.ts          (from server/; or: npm run test-structures -w server)
+ *   npx tsx scripts/test-structures.ts 7 99     (only these seeds)
+ *   VERBOSE=1 npx tsx scripts/test-structures.ts
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { WebSocket } from 'ws';
+import {
+  BLUEPRINTS,
+  BUILDINGS,
+  DEFAULT_DAY_SECONDS,
+  DEFAULT_NIGHT_SECONDS,
+  INV_SIZE,
+  ITEMS,
+  MONSTERS,
+  NODES,
+  PASSIVE_ANIMALS_PER_PLAYER,
+  PLOT_WATER_SEC,
+  REGROW_PLAYER_MIN,
+  STRUCTURE_TYPES,
+  SURVIVAL_NODE_DENSITY,
+  Terrain,
+  addItem,
+  blueprintOfItem,
+  countItem,
+  emptyInventory,
+  fenceRadius,
+  houseDist,
+  insideFence,
+  shopBuyPrice,
+  shopSellPrice,
+  structureLimit,
+  tileBlocked,
+  type BlueprintId,
+  type BuildingType,
+  type ItemId,
+  type NodeKind,
+  type S2C,
+} from '../../shared/index';
+import type { Account } from '../src/auth';
+import type { Game, Session } from '../src/game';
+import type { Player } from '../src/players';
+import type { Building } from '../src/world';
+
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wood-test-structures-'));
+process.env.DATA_DIR = DATA_DIR;
+const VERBOSE = !!process.env.VERBOSE;
+const out = console.log.bind(console);
+const serverErrors: string[] = [];
+const quiet =
+  (isError: boolean) =>
+  (...args: unknown[]): void => {
+    const line = args.map((a) => (a instanceof Error ? a.stack ?? a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
+    if (isError) serverErrors.push(line);
+    if (VERBOSE) out(`  ${line}`);
+  };
+console.log = quiet(false);
+console.warn = quiet(false);
+console.error = quiet(true);
+
+const { World } = await import('../src/world');
+const { Game: GameClass } = await import('../src/game');
+const { Accounts } = await import('../src/auth');
+const { generateMap, mulberry32 } = await import('../src/mapgen');
+const { houseLike } = await import('../src/houses');
+const { learnBlueprint } = await import('../src/survival');
+const { stepStructures, rollBlueprintDrop, giveBlueprintDrop, structuresOf } = await import('../src/structures');
+const { backfillSurvivalNodes, regrowNodes, REGROW_FENCE_GAP } = await import('../src/nodes');
+const { isPassive } = await import('../src/monsters');
+
+let passed = 0;
+let failed = 0;
+const failures: string[] = [];
+class CheckError extends Error {}
+function assert(cond: unknown, message: string): asserts cond {
+  if (!cond) throw new CheckError(message);
+}
+function check(name: string, fn: () => string | void): void {
+  try {
+    const note = fn();
+    passed++;
+    out(`PASS  ${name}${note ? `  (${note})` : ''}`);
+  } catch (err) {
+    failed++;
+    const msg = err instanceof CheckError ? err.message : (err as Error).stack ?? String(err);
+    failures.push(`${name}: ${msg}`);
+    out(`FAIL  ${name}: ${msg}`);
+  }
+}
+
+interface Client {
+  s: Session;
+  p: Player;
+  msgs: S2C[];
+}
+function fakeSocket(sink: S2C[]): WebSocket {
+  return { readyState: 1, send: (data: string) => sink.push(JSON.parse(data) as S2C), close: () => {}, terminate: () => {} } as unknown as WebSocket;
+}
+function account(username: string): Account {
+  return { username, salt: '', hash: '', isAdmin: false, createdAt: new Date(0).toISOString() };
+}
+function lastToast(c: Client): string {
+  for (let i = c.msgs.length - 1; i >= 0; i--) {
+    const m = c.msgs[i];
+    if (m.t === 'toast') return m.text;
+  }
+  return '';
+}
+function give(p: Player, items: [ItemId, number][]): void {
+  p.inv = emptyInventory(INV_SIZE);
+  for (const [it, q] of items) addItem(p.inv, it, q);
+}
+/** The structure state, read fresh (no stale type narrowing between steps). */
+function P(b: Building): NonNullable<Building['proc']> {
+  return b.proc!;
+}
+function canon(v: unknown): string {
+  return JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
+}
+function slotOf(p: Player, item: ItemId): number {
+  const i = p.inv.findIndex((s) => s?.item === item);
+  assert(i >= 0, `no ${item} in the bag`);
+  return i;
+}
+
+function testSeed(seed: number): void {
+  const tag = `[seed ${seed}]`;
+  const errorsBefore = serverErrors.length;
+  const gen = generateMap(seed);
+  const world = World.fromMap(seed, gen);
+  const game: Game = new GameClass({
+    world,
+    players: new Map(),
+    generated: gen,
+    cfg: { autoClose: false, daySeconds: DEFAULT_DAY_SECONDS, nightSeconds: DEFAULT_NIGHT_SECONDS, seed, bloodMoonEvery: 3 },
+    accounts: new Accounts(path.join(DATA_DIR, `accounts-${seed}.json`)),
+    saveConfig: async () => {},
+  });
+  const connect = (name: string): Client => {
+    const msgs: S2C[] = [];
+    const s = game.connect(fakeSocket(msgs), account(name));
+    return { s, msgs, p: undefined as unknown as Player };
+  };
+  const A = connect('alice');
+  const B = connect('bob');
+  game.openWorld('test-structures');
+  A.p = A.s.player!;
+  B.p = B.s.player!;
+  const ha = game.houses.houseOf(A.p.key)!;
+  const hb = game.houses.houseOf(B.p.key)!;
+  assert(ha && hb, 'players have no houses');
+  game.weather.set('clear', false);
+
+  /** Free tiles inside alice's fence (not the house tile, no node / building / water), nearest first. */
+  const freeTiles = (h: Building): { x: number; y: number }[] => {
+    const r = Math.ceil(fenceRadius(h.level ?? 1));
+    const list: { x: number; y: number; d: number }[] = [];
+    for (let y = h.y - r; y <= h.y + r; y++) {
+      for (let x = h.x - r; x <= h.x + r; x++) {
+        if (!world.inBounds(x, y) || (x === h.x && y === h.y)) continue;
+        if (!insideFence(houseLike(h), x + 0.5, y + 0.5)) continue;
+        if (world.buildingObjAt(x, y) || world.nodeObjAt(x, y) || world.terrainAt(x, y) === Terrain.Water) continue;
+        list.push({ x, y, d: houseDist(houseLike(h), x + 0.5, y + 0.5) });
+      }
+    }
+    return list.sort((a, b) => a.d - b.d);
+  };
+  /** Stand next to tile t (at the house center: every fence tile of a level-1 house is in reach). */
+  const standAt = (c: Client, h: Building) => {
+    c.p.dead = false;
+    c.p.x = h.x + 0.5;
+    c.p.y = h.y + 0.5;
+  };
+  const place = (c: Client, type: BuildingType, t: { x: number; y: number }): Building | undefined => {
+    game.handleMessage(c.s, { t: 'place', type, x: t.x, y: t.y });
+    const b = world.buildingObjAt(t.x, t.y);
+    return b && b.type === type ? b : undefined;
+  };
+  const struct = (c: Client, b: Building, op: string, extra: Record<string, unknown> = {}) => game.handleMessage(c.s, { t: 'struct', id: b.id, op, ...extra });
+  const learn = (p: Player, ...ids: BlueprintId[]) => ids.forEach((id) => learnBlueprint(p, id));
+  const clearStructures = () => {
+    for (const b of [...world.buildings.values()]) if (STRUCTURE_TYPES.includes(b.type)) world.removeBuilding(b);
+  };
+
+  standAt(A, ha);
+  standAt(B, hb);
+
+  check(`${tag} place: refused without the blueprint, outside the fence, on the house tile, on a used tile, without materials`, () => {
+    clearStructures();
+    const tiles = freeTiles(ha);
+    assert(tiles.length >= 4, `only ${tiles.length} free tiles in the fence`);
+    give(A.p, [['wood', 100], ['stone', 100], ['clay', 50], ['cloth', 50]]);
+    assert(!place(A, 'rain_collector', tiles[0]), 'placed without the blueprint');
+    assert(/bản thiết kế/.test(lastToast(A)), lastToast(A));
+    const r = fenceRadius(ha.level ?? 1);
+    let outside: { x: number; y: number } | null = null;
+    for (let d = Math.ceil(r) + 1; d < r + 6 && !outside; d++) {
+      for (const [dx, dy] of [[d, 0], [-d, 0], [0, d], [0, -d]]) {
+        const x = ha.x + dx;
+        const y = ha.y + dy;
+        if (world.inBounds(x, y) && !world.buildingObjAt(x, y) && !world.nodeObjAt(x, y) && world.terrainAt(x, y) !== Terrain.Water) outside = { x, y };
+      }
+    }
+    assert(outside, 'no free tile just outside the fence');
+    assert(!place(A, 'campfire', outside), 'placed outside the fence');
+    assert(!place(A, 'campfire', { x: ha.x, y: ha.y }) && world.buildingObjAt(ha.x, ha.y)?.type === 'core', 'placed on the house tile');
+    assert(!place(B, 'campfire', tiles[0]), "bob placed in alice's fence");
+    const fire = place(A, 'campfire', tiles[0]);
+    assert(fire, `campfire not placed: ${lastToast(A)}`);
+    assert(countItem(A.p.inv, 'wood') === 100 - BUILDINGS.campfire.cost.wood! && countItem(A.p.inv, 'stone') === 100 - BUILDINGS.campfire.cost.stone!, 'cost not taken');
+    assert(!place(A, 'bed', tiles[0]), 'placed on a used tile');
+    give(A.p, [['wood', 1]]);
+    assert(!place(A, 'campfire', tiles[1]) && /Thiếu/.test(lastToast(A)), `placed without materials: ${lastToast(A)}`);
+    const node = [...world.nodes.values()].find((n) => insideFence(houseLike(ha), n.x + 0.5, n.y + 0.5));
+    if (node) {
+      give(A.p, [['wood', 100], ['stone', 100]]);
+      assert(!place(A, 'campfire', node), 'placed on a node');
+    }
+    return `${tiles.length} free fence tiles`;
+  });
+
+  check(`${tag} place: limit structureLimit(house level), counting the owner's structures; a failed create gives the cost back`, () => {
+    clearStructures();
+    learn(A.p, 'farm_plot');
+    const tiles = freeTiles(ha);
+    const limit = structureLimit(ha.level ?? 1);
+    give(A.p, [['wood', 999], ['fiber', 999]]);
+    let n = 0;
+    for (const t of tiles) {
+      if (n >= limit) break;
+      if (place(A, 'farm_plot', t)) n++;
+    }
+    assert(n === limit, `placed ${n}, limit ${limit}`);
+    const next = tiles.find((t) => !world.buildingObjAt(t.x, t.y));
+    if (next) {
+      assert(!place(A, 'farm_plot', next), 'placed past the limit');
+      assert(/chỉ đặt được/.test(lastToast(A)), lastToast(A));
+    }
+    assert(structuresOf(game, A.p.key).length === limit, 'structuresOf count');
+    // Failure path: creating throws → cost back, nothing placed.
+    clearStructures();
+    give(A.p, [['wood', 50], ['stone', 50]]);
+    const real = world.addBuilding.bind(world);
+    world.addBuilding = (() => {
+      throw new Error('simulated failure');
+    }) as typeof world.addBuilding;
+    try {
+      assert(!place(A, 'campfire', tiles[0]), 'placed although creating failed');
+    } finally {
+      world.addBuilding = real;
+    }
+    assert(countItem(A.p.inv, 'wood') === 50 && countItem(A.p.inv, 'stone') === 50, `cost not given back: ${countItem(A.p.inv, 'wood')} wood`);
+    return `limit ${limit} at level ${ha.level}`;
+  });
+
+  check(`${tag} campfire: input waits for fuel; wood as fuel cooks; take output; wood as input burns one unit itself`, () => {
+    clearStructures();
+    const t = freeTiles(ha)[0];
+    give(A.p, [['wood', 100], ['stone', 100], ['raw_meat', 3]]);
+    const fire = place(A, 'campfire', t)!;
+    assert(fire && fire.proc, 'no campfire / proc');
+    struct(A, fire, 'put', { slot: slotOf(A.p, 'raw_meat') });
+    assert(P(fire).in?.item === 'raw_meat' && P(fire).in?.qty === 3 && countItem(A.p.inv, 'raw_meat') === 0, JSON.stringify(fire.proc));
+    stepStructures(game, 30);
+    assert(!P(fire).out, 'cooked without fuel');
+    struct(A, fire, 'put', { slot: slotOf(A.p, 'wood'), qty: 1, as: 'fuel' });
+    assert(P(fire).fuel === 2, `fuel ${P(fire).fuel}`);
+    stepStructures(game, 30);
+    assert(P(fire).out?.item === 'cooked_meat' && P(fire).out?.qty === 2 && P(fire).in?.qty === 1, JSON.stringify(fire.proc));
+    struct(A, fire, 'take');
+    assert(countItem(A.p.inv, 'cooked_meat') === 2 && !P(fire).out, 'take output');
+    struct(A, fire, 'put', { slot: slotOf(A.p, 'wood'), qty: 3 });
+    assert(/Đang có/.test(lastToast(A)), `mixed input accepted: ${lastToast(A)}`);
+    struct(A, fire, 'take'); // no output: the raw meat comes back
+    assert(countItem(A.p.inv, 'raw_meat') === 1 && !P(fire).in, 'take input back');
+    struct(A, fire, 'put', { slot: slotOf(A.p, 'wood'), qty: 3 });
+    assert(P(fire).in?.item === 'wood' && P(fire).in?.qty === 3, JSON.stringify(fire.proc));
+    stepStructures(game, 60);
+    assert(P(fire).out?.item === 'charcoal' && P(fire).out?.qty === 2, `3 wood → ${JSON.stringify(fire.proc)}`);
+    // Clients got the state.
+    const sent = A.msgs.filter((m) => m.t === 'building' && m.b.id === fire.id && m.b.proc);
+    assert(sent.length >= 3, `${sent.length} building updates with proc`);
+    return `3 wood → ${P(fire).out?.qty} charcoal`;
+  });
+
+  check(`${tag} water filter: needs charcoal; dirty → filtered`, () => {
+    clearStructures();
+    const t = freeTiles(ha)[0];
+    give(A.p, [['wood', 10], ['cloth', 5], ['sand', 5], ['gravel', 5], ['charcoal', 5], ['water_dirty', 4]]);
+    const f = place(A, 'water_filter', t)!; // starter blueprint
+    assert(f, `filter not placed: ${lastToast(A)}`);
+    struct(A, f, 'put', { slot: slotOf(A.p, 'water_dirty') });
+    stepStructures(game, 60);
+    assert(!P(f).out, 'filtered without charcoal');
+    struct(A, f, 'put', { slot: slotOf(A.p, 'charcoal'), qty: 1 });
+    assert(P(f).fuel === 6, `fuel ${P(f).fuel}`);
+    stepStructures(game, 60);
+    assert(P(f).out?.item === 'water_filtered' && P(f).out?.qty === 4 && P(f).fuel === 2, JSON.stringify(f.proc));
+  });
+
+  check(`${tag} rain collector fills only in rain (×2 heavy), up to capacity; well produces always`, () => {
+    clearStructures();
+    learn(A.p, 'rain_collector', 'well');
+    const tiles = freeTiles(ha);
+    give(A.p, [['wood', 100], ['cloth', 10], ['clay', 50], ['stone', 100], ['gravel', 50]]);
+    const rc = place(A, 'rain_collector', tiles[0])!;
+    const well = place(A, 'well', tiles[1])!;
+    assert(rc && well, `placed: ${lastToast(A)}`);
+    const def = BUILDINGS.rain_collector.rain!;
+    stepStructures(game, def.sec * 3);
+    assert(!P(rc).out, 'filled while clear');
+    game.weather.set('rain', false);
+    stepStructures(game, def.sec * 3);
+    assert(P(rc).out?.qty === 3 && P(rc).out?.item === def.out, JSON.stringify(rc.proc));
+    game.weather.set('heavy_rain', false);
+    stepStructures(game, def.sec);
+    assert(P(rc).out?.qty === 5, `heavy rain: ${JSON.stringify(rc.proc)}`);
+    stepStructures(game, def.sec * 20);
+    assert(P(rc).out?.qty === def.capacity, `capacity: ${JSON.stringify(rc.proc)}`);
+    game.weather.set('clear', false);
+    const w = BUILDINGS.well.produce!;
+    assert(P(well).out?.item === w.out && P(well).out?.qty === Math.min(w.capacity, Math.floor((def.sec * 27) / w.sec)), `well ${JSON.stringify(well.proc)}`);
+    struct(A, rc, 'take');
+    assert(countItem(A.p.inv, def.out) === def.capacity && !P(rc).out, 'take from the collector');
+  });
+
+  check(`${tag} farm: plant, no growth without water, water gives the bottle back, fertilizer, harvest`, () => {
+    clearStructures();
+    learn(A.p, 'farm_plot');
+    const t = freeTiles(ha)[0];
+    give(A.p, [['wood', 10], ['fiber', 10], ['carrot_seed', 2], ['water_dirty', 3], ['fertilizer', 1], ['berries', 1]]);
+    const plot = place(A, 'farm_plot', t)!;
+    assert(plot, lastToast(A));
+    struct(A, plot, 'plant', { slot: slotOf(A.p, 'berries') });
+    assert(!P(plot).crop, 'planted berries');
+    struct(A, plot, 'plant', { slot: slotOf(A.p, 'carrot_seed') });
+    assert(P(plot).crop === 'carrot_seed' && countItem(A.p.inv, 'carrot_seed') === 1, JSON.stringify(plot.proc));
+    struct(A, plot, 'plant', { slot: slotOf(A.p, 'carrot_seed') });
+    assert(countItem(A.p.inv, 'carrot_seed') === 1, 'planted twice');
+    stepStructures(game, 100);
+    assert(!P(plot).grow, 'grew without water');
+    struct(A, plot, 'harvest');
+    assert(/chưa lớn/.test(lastToast(A)), lastToast(A));
+    struct(A, plot, 'water', { slot: slotOf(A.p, 'water_dirty') });
+    assert(P(plot).water === PLOT_WATER_SEC && countItem(A.p.inv, 'water_dirty') === 2 && countItem(A.p.inv, 'empty_bottle') === 1, JSON.stringify(plot.proc));
+    struct(A, plot, 'fertilize', { slot: slotOf(A.p, 'fertilizer') });
+    assert(P(plot).fert, 'not fertilized');
+    stepStructures(game, PLOT_WATER_SEC + 50);
+    assert(!P(plot).water && (P(plot).grow ?? 0) >= 1, `grow ${P(plot).grow} after ${PLOT_WATER_SEC}s fertilized (growSec 420)`);
+    struct(A, plot, 'harvest');
+    const carrots = countItem(A.p.inv, 'carrot');
+    assert(carrots >= 2 && carrots <= 4 && !P(plot).crop && !P(plot).fert, `harvest ${carrots}, ${JSON.stringify(plot.proc)}`);
+    // Rain waters the plot.
+    struct(A, plot, 'plant', { slot: slotOf(A.p, 'carrot_seed') });
+    game.weather.set('rain', false);
+    stepStructures(game, 60);
+    game.weather.set('clear', false);
+    assert((P(plot).grow ?? 0) > 0 && P(plot).water === PLOT_WATER_SEC, `rain: ${JSON.stringify(plot.proc)}`);
+    return `${carrots} carrots`;
+  });
+
+  check(`${tag} water barrel only takes bottles (chestPut and struct put); town access; pickup refunds and refuses a full bag`, () => {
+    clearStructures();
+    learn(A.p, 'water_barrel');
+    const tiles = freeTiles(ha);
+    give(A.p, [['wood', 100], ['clay', 20], ['stone', 20], ['raw_meat', 2], ['water', 3]]);
+    const barrel = place(A, 'water_barrel', tiles[0])!;
+    assert(barrel && barrel.slots?.length === BUILDINGS.water_barrel.container, 'barrel');
+    game.handleMessage(A.s, { t: 'chestPut', id: barrel.id, invSlot: slotOf(A.p, 'raw_meat') });
+    assert(!barrel.slots!.some((s) => s) && countItem(A.p.inv, 'raw_meat') === 2, 'barrel took meat (chestPut)');
+    struct(A, barrel, 'put', { slot: slotOf(A.p, 'raw_meat') });
+    assert(!barrel.slots!.some((s) => s), 'barrel took meat (struct)');
+    game.handleMessage(A.s, { t: 'chestPut', id: barrel.id, invSlot: slotOf(A.p, 'water') });
+    assert(barrel.slots!.some((s) => s?.item === 'water' && s.qty === 3), 'barrel refused water');
+    // Bob (no town) cannot use it; standing right next to it.
+    B.p.x = barrel.x + 0.5;
+    B.p.y = barrel.y + 1.5;
+    struct(B, barrel, 'take', { slot: 0 });
+    assert(countItem(B.p.inv, 'water') === 0 || !barrel.slots!.every((s) => !s), "bob took from alice's barrel");
+    struct(B, barrel, 'pickup');
+    assert(world.buildings.has(barrel.id), 'bob picked it up');
+    standAt(B, hb);
+    // Pickup into a full bag: refused, nothing changes.
+    A.p.inv = emptyInventory(INV_SIZE);
+    for (let i = 0; i < INV_SIZE; i++) A.p.inv[i] = { item: 'tent', qty: 1 };
+    struct(A, barrel, 'pickup');
+    assert(world.buildings.has(barrel.id) && barrel.slots!.some((s) => s?.item === 'water'), 'picked up into a full bag');
+    give(A.p, []);
+    struct(A, barrel, 'pickup');
+    assert(!world.buildings.has(barrel.id) && !world.buildingObjAt(barrel.x, barrel.y), 'not picked up');
+    const cost = BUILDINGS.water_barrel.cost;
+    assert(countItem(A.p.inv, 'wood') === cost.wood && countItem(A.p.inv, 'clay') === cost.clay && countItem(A.p.inv, 'water') === 3, 'refund: cost + contents');
+    assert(A.msgs.some((m) => m.t === 'buildingGone' && m.id === barrel.id), 'no buildingGone');
+  });
+
+  check(`${tag} structure state survives save → load (proc, container)`, () => {
+    clearStructures();
+    const t = freeTiles(ha)[0];
+    give(A.p, [['wood', 100], ['stone', 100], ['raw_meat', 5]]);
+    const fire = place(A, 'campfire', t)!;
+    struct(A, fire, 'put', { slot: slotOf(A.p, 'raw_meat') });
+    struct(A, fire, 'put', { slot: slotOf(A.p, 'wood'), qty: 2, as: 'fuel' });
+    stepStructures(game, 12);
+    const save = JSON.parse(JSON.stringify(world.toSave()));
+    const w2 = World.fromSave(save);
+    const b2 = w2.buildings.get(fire.id)!;
+    assert(b2 && canon(b2.proc) === canon(fire.proc), `${JSON.stringify(b2?.proc)} vs ${JSON.stringify(fire.proc)}`);
+    assert(w2.survivalV === 1 && JSON.stringify(w2.nodeTargets) === JSON.stringify(world.nodeTargets), 'survival flags not saved');
+    // An older save without proc still loads with an empty state.
+    delete save.buildings.find((b: { id: string }) => b.id === fire.id).proc;
+    assert(JSON.stringify(World.fromSave(save).buildings.get(fire.id)!.proc) === '{}', 'old save proc');
+  });
+
+  check(`${tag} nodes: a new map has the survival nodes on their terrain; backfill once into an old world; regrowth away from players and fences`, () => {
+    const counts: Partial<Record<NodeKind, number>> = {};
+    for (const n of gen.nodes) counts[n.kind] = (counts[n.kind] ?? 0) + 1;
+    for (const k of Object.keys(SURVIVAL_NODE_DENSITY) as NodeKind[]) assert((counts[k] ?? 0) > 0, `no ${k} on the new map`);
+    for (const n of gen.nodes) {
+      if (n.kind === 'sand') assert(gen.terrain[n.y * gen.w + n.x] === Terrain.Sand, `sand node on terrain ${gen.terrain[n.y * gen.w + n.x]}`);
+      if (n.kind === 'mushroom') assert(gen.terrain[n.y * gen.w + n.x] === Terrain.Forest, 'mushroom off forest');
+    }
+    assert(world.survivalV === 1 && (world.nodeTargets.herb ?? 0) > 0 && (world.nodeTargets.tree ?? 0) > 0, JSON.stringify(world.nodeTargets));
+    // Old world: drop the survival nodes and the flag, then backfill.
+    for (const n of [...world.nodes.values()]) if (n.kind in SURVIVAL_NODE_DENSITY) world.removeNode(n);
+    world.survivalV = 0;
+    world.nodeTargets = {};
+    const added = backfillSurvivalNodes(game);
+    assert(added > 0 && world.survivalV === 1, `backfill added ${added}`);
+    const again = backfillSurvivalNodes(game);
+    assert(again === 0, `second backfill added ${again}`);
+    for (const n of world.nodes.values()) {
+      if (!(n.kind in SURVIVAL_NODE_DENSITY)) continue;
+      for (const h of world.byType('core')) assert(!insideFence(houseLike(h), n.x + 0.5, n.y + 0.5), `${n.kind} inside a fence`);
+    }
+    // Regrowth: remove 6 herbs and 6 trees far from everyone, run time, they come back elsewhere.
+    const herbsBefore = world.countRenewable().herb!;
+    const removed = [...world.nodes.values()].filter((n) => n.kind === 'herb').slice(0, 6);
+    for (const n of removed) world.removeNode(n);
+    const trees = [...world.nodes.values()].filter((n) => n.kind === 'tree').slice(0, 6);
+    for (const n of trees) world.removeNode(n);
+    assert(regrowNodes(game, 1) === 0, 'regrew at once');
+    const maxId = Math.max(...[...world.nodes.values()].map((n) => Number(n.id.slice(1))));
+    let added2 = 0;
+    for (let i = 0; i < 80; i++) added2 += regrowNodes(game, (Math.max(NODES.herb.regrowSec!, NODES.tree.regrowSec!) * 4) / 80);
+    const c = world.countRenewable();
+    assert(c.herb === herbsBefore && c.tree === world.nodeTargets.tree, `after regrowth herb ${c.herb}/${herbsBefore}, tree ${c.tree}/${world.nodeTargets.tree} (+${added2})`);
+    const fresh = [...world.nodes.values()].filter((n) => (n.kind === 'herb' || n.kind === 'tree') && Number(n.id.slice(1)) > maxId);
+    assert(fresh.length >= 12, `fresh ${fresh.length}`);
+    for (const n of fresh) {
+      for (const p of [A.p, B.p]) assert(Math.hypot(p.x - n.x - 0.5, p.y - n.y - 0.5) >= REGROW_PLAYER_MIN, `${n.kind} regrew near a player`);
+      for (const h of world.byType('core')) assert(houseDist(houseLike(h), n.x + 0.5, n.y + 0.5) >= fenceRadius(h.level ?? 1) + REGROW_FENCE_GAP, `${n.kind} regrew in a fence`);
+    }
+    return `new map ${JSON.stringify(counts)}; backfill +${added}`;
+  });
+
+  check(`${tag} deer: passive (flees, never hurts), not recruited as a hunter, spawns untiered up to ${PASSIVE_ANIMALS_PER_PLAYER} per player`, () => {
+    game.monsters.clear();
+    A.p.dead = false;
+    A.p.hp = A.p.eff.maxHp;
+    // Somewhere open, outside every fence.
+    let spot: { x: number; y: number } | null = null;
+    for (let k = 0; k < 400 && !spot; k++) {
+      const x = 20 + ((k * 37) % (world.w - 40)) + 0.5;
+      const y = 20 + ((k * 61) % (world.h - 40)) + 0.5;
+      if (game.houses.nearAnyHouse(x, y, 10)) continue;
+      // A clear row: the player 2 tiles east, 8 free tiles west to run into.
+      let clear = true;
+      for (let dx = -8; dx <= 3 && clear; dx++) for (let dy = -1; dy <= 1 && clear; dy++) if (tileBlocked(world, Math.floor(x) + dx, Math.floor(y) + dy, true)) clear = false;
+      if (clear) spot = { x, y };
+    }
+    assert(spot, 'no open spot');
+    const deer = game.mobs.add('deer', spot.x, spot.y, { noTier: true });
+    assert(isPassive(deer) && !deer.tier, 'deer');
+    A.p.x = spot.x + 2;
+    A.p.y = spot.y;
+    const d0 = Math.hypot(A.p.x - deer.x, A.p.y - deer.y);
+    game.mobs.recruitHunters(A.p);
+    game.mobs.recruitStalkers(A.p);
+    assert(!deer.huntKey, 'deer recruited');
+    for (let i = 0; i < 40; i++) {
+      game.world.simTime += 0.05;
+      game.mobs.update(0.05);
+    }
+    const d1 = Math.hypot(A.p.x - deer.x, A.p.y - deer.y);
+    if (VERBOSE) out(`deer ${JSON.stringify({ x: deer.x, y: deer.y, ai: deer.ai, st: deer.status, hp: deer.hp, alive: game.monsters.has(deer.id) })} player ${A.p.x},${A.p.y}`);
+    assert(A.p.hp === A.p.eff.maxHp, `deer hurt the player: ${A.p.hp}/${A.p.eff.maxHp}`);
+    assert(d1 > d0 + 1, `deer did not flee: ${d0.toFixed(2)} → ${d1.toFixed(2)}`);
+    game.monsters.clear();
+    standAt(A, ha);
+    standAt(B, hb);
+    let spawned = 0;
+    for (let i = 0; i < 60; i++) {
+      const m = game.mobs.trySpawnPassive([A.p, B.p], [A.p, B.p]);
+      if (m) {
+        spawned++;
+        assert(m.kind === 'deer' && !m.tier && MONSTERS.deer.biomes!.includes(game.mobs.biomeAt(m.x, m.y)), 'bad deer spawn');
+      }
+    }
+    assert(spawned > 0, 'no deer spawned');
+    game.monsters.clear();
+    return `fled ${d0.toFixed(1)} → ${d1.toFixed(1)} tiles`;
+  });
+
+  check(`${tag} blueprint drops: tiers per pool; giveBlueprintDrop puts the item in the bag`, () => {
+    let r = 0;
+    const seq = (vals: number[]) => () => vals[r++ % vals.length];
+    for (const pool of ['common', 'rare', 'epic', 'nest', 'dungeon'] as const) {
+      for (let k = 0; k < 20; k++) {
+        r = 0;
+        const item = rollBlueprintDrop(pool, seq([0, k / 20]));
+        assert(item, `${pool}: no drop at roll 0`);
+        const id = blueprintOfItem(item);
+        assert(id, `${item} is not a blueprint item`);
+        const tiers = { common: [1], rare: [1, 2], epic: [2, 3], nest: [2, 3], dungeon: [2, 3] }[pool];
+        assert(tiers.includes(BLUEPRINTS[id].tier), `${pool} gave tier ${BLUEPRINTS[id].tier}`);
+      }
+      r = 0;
+      assert(rollBlueprintDrop(pool, seq([0.999])) === null, `${pool}: dropped at roll 0.999`);
+    }
+    give(A.p, []);
+    r = 0;
+    const got = giveBlueprintDrop(game, A.p, 'nest', seq([0, 0]));
+    assert(got && countItem(A.p.inv, got) === 1, 'not given');
+  });
+
+  check(`${tag} shop: bottles, seeds, cloth, charcoal and priced blueprints; buy and sell back at half`, () => {
+    for (const [item, price] of [['empty_bottle', 5], ['carrot_seed', 4], ['potato_seed', 6], ['herb_seed', 6], ['cloth', 8], ['charcoal', 6]] as [ItemId, number][]) {
+      assert(shopBuyPrice(item) === price, `${item} price ${shopBuyPrice(item)}`);
+    }
+    for (const id of Object.keys(BLUEPRINTS) as BlueprintId[]) {
+      const item = `bp_${id}` as ItemId;
+      assert(shopBuyPrice(item) === (BLUEPRINTS[id].price ?? null), `${item} price ${shopBuyPrice(item)}`);
+      assert(ITEMS[item], `no item ${item}`);
+    }
+    give(A.p, [['coin', 500]]);
+    game.handleMessage(A.s, { t: 'shopBuy', item: 'bp_fishing_rod', qty: 1 });
+    assert(countItem(A.p.inv, 'bp_fishing_rod') === 1 && countItem(A.p.inv, 'coin') === 500 - BLUEPRINTS.fishing_rod.price!, `buy: ${lastToast(A)}`);
+    game.handleMessage(A.s, { t: 'shopSell', item: 'bp_fishing_rod', qty: 1 });
+    assert(countItem(A.p.inv, 'coin') === 500 - BLUEPRINTS.fishing_rod.price! + shopSellPrice('bp_fishing_rod')!, `sell: ${lastToast(A)}`);
+  });
+
+  check(`${tag} no server errors`, () => {
+    const errs = serverErrors.slice(errorsBefore);
+    assert(!errs.length, errs.join('\n'));
+  });
+}
+
+const args = process.argv.slice(2).map(Number).filter((n) => Number.isFinite(n));
+const SEEDS = args.length ? args : [42, 7];
+const realRandom = Math.random;
+const t0 = performance.now();
+out(`test-structures: seeds ${SEEDS.join(', ')}`);
+try {
+  for (const seed of SEEDS) {
+    out(`\n---- seed ${seed}`);
+    Math.random = mulberry32((seed ^ 0x51c0ffee) >>> 0);
+    try {
+      testSeed(seed);
+    } catch (err) {
+      check(`[seed ${seed}] ran to the end`, () => {
+        throw err;
+      });
+    }
+  }
+} finally {
+  Math.random = realRandom;
+  fs.rmSync(DATA_DIR, { recursive: true, force: true });
+}
+out(`\n${passed} passed, ${failed} failed (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+if (failed) {
+  out('\nFailures:');
+  for (const f of failures) out(`  - ${f}`);
+}
+process.exit(failed ? 1 : 0);

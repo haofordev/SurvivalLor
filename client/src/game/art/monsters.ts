@@ -47,6 +47,7 @@ const FRAMES: Record<MonsterKind, Frame> = {
   poison_crawler: { W: 120, H: 80, ax: 60, ay: 64, k: 1 },
   necromancer: { W: 110, H: 104, ax: 55, ay: 90, k: 1.05 },
   rock_golem: { W: 150, H: 130, ax: 75, ay: 112, k: 1.3 },
+  deer: { W: 120, H: 120, ax: 60, ay: 100, k: 1 },
 };
 
 /** Model scale per kind (the renderer uses it for name plates, boxes). */
@@ -120,6 +121,12 @@ const M = {
   crackRed: mat('#ff5030', { emissive: true }),
   crackPurple: mat('#d070ff', { emissive: true }),
   crackCyan: mat('#80f0ff', { emissive: true }),
+  deer: mat('#a8703e'),
+  deerDark: mat('#7a4e2a'),
+  deerLight: mat('#ecd8b4'),
+  antler: mat('#e0d2b0'),
+  hoof: mat('#2e241c'),
+  eyeDeer: mat('#1a1410', { flat: true }),
 };
 
 /** Stable hash noise 0..1 of a model point (patterns: cracks, moss, fur spots). */
@@ -302,6 +309,66 @@ function wolf(R: Raster, p: MPose, corrupted: boolean): void {
   }
   R.mark('head', head[0], head[1], head[2] + 0.12);
   R.mark('hit', ...snoutEnd);
+}
+
+
+// ---------------------------------------------------------------- deer (passive animal, survival 2026-12-18)
+
+/** Slender quadruped with antlers and a white tail. move = trot (the renderer speeds the cycle up when it flees). */
+function deer(R: Raster, p: MPose): void {
+  const sw = p.sw * Math.max(0.12, p.amp);
+  const startle = p.anim === 'wind' ? p.wind : 0;
+  const bob = Math.abs(p.cw) * 0.035 * p.amp + p.breath;
+  const graze = p.anim === 'idle' ? Math.max(0, Math.sin(p.e * Math.PI * 2 - 1)) * 0.6 : 0;
+  const rear: V3 = [-0.2, 0, 0.5 + bob];
+  const front: V3 = [0.16, 0, 0.53 + bob];
+  const furFx = (s: Sample): Mat | undefined => (s.nu < -0.4 ? M.deerLight : s.nu > 0.7 ? M.deerDark : undefined);
+  const legs: [number, number, number][] = [
+    [0.15, -0.07, sw],
+    [0.15, 0.07, -sw],
+    [-0.19, -0.07, -sw],
+    [-0.19, 0.07, sw],
+  ];
+  for (const [f, r, s] of legs) {
+    const top: V3 = [f, r, 0.47 + bob];
+    const hoof: V3 = [f + s * 0.16, r, 0.03 + Math.max(0, s) * 0.08 * p.amp];
+    const [kn, hf] = ik(top, hoof, 0.24, 0.24, f > 0 ? [1, 0, 0] : [-1, 0, 0]);
+    R.capsule(...top, ...kn, 0.045, 0.026, M.deer, furFx);
+    R.capsule(...kn, ...hf, 0.024, 0.02, M.deerDark);
+    R.sphere(hf[0] + 0.01, hf[1], hf[2] - 0.005, 0.022, M.hoof);
+  }
+  R.capsule(...rear, ...front, 0.12, 0.125, M.deer, furFx);
+  // white tail, up when startled
+  R.capsule(-0.32, 0, 0.56 + bob, -0.38, 0, 0.62 + bob + startle * 0.06, 0.04, 0.03, M.deerLight);
+  // neck and head (lowered while grazing)
+  const head: V3 = [0.36 + graze * 0.08, 0, 0.88 + bob - graze * 0.62 + startle * 0.05];
+  const neckTop: V3 = lerpV(front, head, 0.75);
+  R.capsule(front[0] + 0.03, 0, front[2] + 0.06, ...neckTop, 0.07, 0.055, M.deer, furFx);
+  R.sphere(...head, 0.075, M.deer, furFx);
+  const snout: V3 = [head[0] + 0.12, 0, head[2] - 0.05];
+  R.capsule(...head, ...snout, 0.05, 0.03, M.deer, (s) => (s.t > 0.8 ? M.hoof : undefined));
+  // ears
+  for (const s of [-1, 1]) {
+    R.newPart();
+    R.tri(head[0] - 0.02, s * 0.03, head[2] + 0.04, head[0] - 0.05, s * 0.13, head[2] + 0.1, head[0] + 0.01, s * 0.1, head[2] + 0.03, M.deerDark);
+  }
+  // antlers
+  for (const s of [-1, 1]) {
+    const b: V3 = [head[0] - 0.02, s * 0.035, head[2] + 0.06];
+    const t1: V3 = [b[0] - 0.04, s * 0.1, b[2] + 0.15];
+    const t2: V3 = [t1[0] - 0.05, s * 0.14, t1[2] + 0.09];
+    R.capsule(...b, ...t1, 0.012, 0.01, M.antler);
+    R.capsule(...t1, ...t2, 0.01, 0.007, M.antler, undefined, true);
+    R.capsule(...lerpV(b, t1, 0.55), t1[0] + 0.06, s * 0.08, t1[2] + 0.03, 0.009, 0.006, M.antler, undefined, true);
+    R.capsule(...t1, t1[0] + 0.03, s * 0.18, t1[2] + 0.04, 0.008, 0.006, M.antler, undefined, true);
+  }
+  for (const s of [-1, 1]) {
+    const nf = Math.cos(s * 0.75);
+    const nr = Math.sin(s * 0.75);
+    R.dot(head[0] + 0.02 + 0.064 * nf, 0.064 * nr, head[2] + 0.015, M.eyeDeer, 1, 1, 3, nf, nr, 0);
+  }
+  R.mark('head', head[0], head[1], head[2] + 0.2);
+  R.mark('hit', ...snout);
 }
 
 // ---------------------------------------------------------------- kinds
@@ -718,6 +785,9 @@ export function buildMonster(kind: MonsterKind, dir: number, anim: MonsterAnim, 
       break;
     case 'dungeon_lord':
       dungeonLord(R, pose);
+      break;
+    case 'deer':
+      deer(R, pose);
       break;
   }
   return R.finish(ink);

@@ -73,6 +73,7 @@ import type {
   TreasureTier,
 } from './types';
 import type { SkillId, SkillRanks } from './skills';
+import type { BlueprintId, ProcState, StructOp, SurvivalCond, WeatherKind } from './survival';
 
 export const PROTOCOL_VERSION = 3;
 
@@ -118,6 +119,8 @@ export interface BuildingState {
   reinforce?: number;
   /** Core only: resource biome of the home site. */
   biome?: BiomeId;
+  /** Survival structure state (survival.ts ProcState); re-sent when it changes (at most once a second per structure). */
+  proc?: ProcState;
 }
 
 /** A hidden treasure chest, only sent to players within TREASURE_SEE_RANGE. Id prefix "t". */
@@ -190,6 +193,10 @@ export interface PlayerState {
   st?: StatusId[];
   /** Rarity of the held weapon (weapon glow); missing = common. */
   wr?: number;
+  /** Survival 2026-12-18: asleep / fishing (animations); worn cloak item (drawn over the body). */
+  sleep?: boolean;
+  fish?: boolean;
+  cloak?: ItemId;
 }
 
 /** Private state of the receiving player. */
@@ -247,6 +254,27 @@ export interface SelfState {
   lookSet: boolean;
   /** The class scroll of the story goal "Chọn con đường" can be claimed now (C2S pathScroll). */
   pathReady: boolean;
+  // ---- Survival 2026-12-18 (survival.ts)
+  thirst: number;
+  maxThirst: number;
+  /** Fatigue: 0..REST_MAX, 100 = rested. */
+  rest: number;
+  /** Body temperature °C (one decimal). */
+  temp: number;
+  /** Felt temperature °C right now (environment + clothing + shelter + fire − wetness), one decimal. */
+  feels: number;
+  /** Wetness 0..WET_MAX. */
+  wet: number;
+  /** Current conditions (HUD icons; client prediction of EXHAUSTED_MOVE). */
+  cond: SurvivalCond[];
+  /** Learned blueprints. */
+  blueprints: BlueprintId[];
+  /** Asleep (C2S sleep): 'bed' (house / bed) or 'tent'. Missing = awake. */
+  sleeping?: 'bed' | 'tent';
+  /** Fishing: seconds until the bite (C2S fish). Missing = not fishing. */
+  fishing?: number;
+  /** Ids of the journal pages unlocked (STORY goal ids with a journal, plus 'intro'). */
+  journal: string[];
   /** Allocated attribute points (classes.ts). Totals and power: computePower on the client too. */
   alloc: Attrs;
   /** Active statuses with seconds left and power (HUD timers; slow is also applied to the client's prediction). */
@@ -258,6 +286,12 @@ export interface TimeState {
   t: number; // [0, 1) position in the day/night cycle, see time.ts
   /** Tonight (the night of `day`) is a Blood Moon. True for the whole day, so the client can warn early. */
   bloodMoon: boolean;
+  /** Survival 2026-12-18: current weather and seconds until it may change; environment °C before clothing. */
+  weather: WeatherKind;
+  weatherLeft: number;
+  env: number;
+  /** The night is passing faster because every player is asleep (survival.ts SLEEP_TIME_MULT). */
+  fastNight?: boolean;
 }
 
 export interface Landmark {
@@ -484,11 +518,41 @@ export type C2S =
   /** Disabled since v3 for players (error toast). Admin may still remove any non-house building. */
   | { t: 'demolish'; id: string }
   | { t: 'select'; slot: number }
-  /** Eat / use the item in a slot (food, medical). */
+  /**
+   * Eat / use the item in a slot: food, drinks (thirst, gives the bottle back), medicine (cures), class scrolls,
+   * blueprint items (learn; refused if known), a tent (sleep here, C2S sleep semantics).
+   */
   | { t: 'use'; slot: number }
+  // --- survival 2026-12-18 (survival.ts)
+  /** Place a survival structure (BuildingDef.place) on tile x, y inside the own fence: blueprint, cost, limit, free tile. */
+  | { t: 'place'; type: BuildingType; x: number; y: number }
+  /**
+   * A structure action (own structures; a town member's too, except pickup): put (from bag slot, qty or all) as input
+   * or fuel; take (all output; container: storage slot `slot`); plant (seed from bag slot), water (a water item from bag
+   * slot, any quality; empty bottle back), fertilize (bag slot), harvest; pickup (back into the bag with its full cost
+   * and contents); sleep (bed).
+   */
+  | {
+      t: 'struct';
+      id: string;
+      op: StructOp;
+      slot?: number;
+      qty?: number;
+      /**
+       * put only (added by the client agent, 2026-12-18): an item that is both an input and a fuel of the structure
+       * (wood in a campfire: charcoal or firewood) goes where the player chose. Missing = the server decides.
+       */
+      as?: 'in' | 'fuel';
+    }
+  /** Sleep: in the own fence near the house or a bed ('bed'), or with a tent in the bag out of the fence ('tent'). */
+  | { t: 'sleep' }
+  | { t: 'wake' }
+  /** Start fishing (holding a fishing rod near a lake); moving or acting cancels. */
+  | { t: 'fish' }
   /**
    * Drink water (uống nước) at a lake or river: needs a water tile within DRINK_RANGE (nearWater in collision.ts).
-   * Refills stamina to the max; at most once per DRINK_COOLDOWN_SEC. Error toast when there is no water nearby.
+   * Refills stamina and thirst to the max (lake water: LAKE_SICK_CHANCE to get sick; sea water refused); at most once
+   * per DRINK_COOLDOWN_SEC. Holding empty bottles: fills them all with water_dirty instead (survival 2026-12-18).
    * (Food and the water flask restore ItemDef.stamina through `use`.)
    */
   | { t: 'drink' }

@@ -3,15 +3,16 @@
  * Completing a goal pays its reward (XP + coins) and starts the next one; goals that are
  * already met when they start complete at once.
  */
-import { STORY, addItem, countItem, ownsItem, type ItemId, type StoryGoal } from '../../shared/index';
+import { BLUEPRINTS, ITEMS, STORY, addItem, countItem, ownsItem, type ItemId, type StoryGoal } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
 import type { Player } from './players';
+import { learnBlueprint, unlockJournal } from './survival';
 import { giveXp } from './xp';
 
 type StoryEvent =
   | { kind: 'craft'; item: ItemId }
-  | { kind: 'repair' | 'reinforce' | 'treasure' | 'trade' | 'night' | 'bloodMoon' | 'boss' };
+  | { kind: 'repair' | 'reinforce' | 'treasure' | 'trade' | 'night' | 'bloodMoon' | 'boss' | 'sleep' | 'harvest' };
 
 export class StorySystem {
   constructor(private readonly game: Game) {}
@@ -32,6 +33,16 @@ export class StorySystem {
   /** Re-checks state goals ('have', 'houseLevel'); called periodically and after relevant actions. */
   check(p: Player): void {
     this.advance(p, null);
+  }
+
+  /** Slept (woken after a while or rested; survival.ts wake). */
+  onSleep(p: Player): void {
+    this.advance(p, { kind: 'sleep' });
+  }
+
+  /** Harvested a farm plot (structures.ts). */
+  onHarvest(p: Player): void {
+    this.advance(p, { kind: 'harvest' });
   }
 
   onCraft(p: Player, item: ItemId): void {
@@ -91,6 +102,10 @@ export class StorySystem {
         return p.goalKills >= c.qty;
       case 'path':
         return p.pathClaimed;
+      case 'place':
+        // Owning a placed structure of that type counts (built earlier too).
+        for (const b of this.game.world.byType(c.building)) if (b.ownerKey === p.key) return true;
+        return false;
       case 'craft':
         // Owning one counts at any check: tools are crafted only while you own none (craftOnce), so a player
         // whose bow sits in the house storage could otherwise never finish the goal.
@@ -106,7 +121,10 @@ export class StorySystem {
   private advance(p: Player, ev: StoryEvent | null): void {
     for (let guard = 0; guard <= STORY.length; guard++) {
       const g = STORY[p.goal];
-      if (!g || !this.met(p, g, ev)) return;
+      if (!g) return;
+      // The journal page of the goal in progress (shown once, when it starts or on the next check of an old save).
+      if (g.journal) unlockJournal(this.game, p, g.id, g.journal, `📖 Nhật ký: ${g.title}`);
+      if (!this.met(p, g, ev)) return;
       this.complete(p, g);
       ev = null;
     }
@@ -122,6 +140,17 @@ export class StorySystem {
     if (s) {
       game.toast(s, `🎯 Hoàn thành: ${g.title} (+${g.reward.xp} XP${coin ? `, +${coin} 🪙` : ''})`);
       if (lost) game.toast(s, 'Túi đồ đã đầy, một phần xu thưởng bị mất', 'error');
+    }
+    // Survival 2026-12-18: item and blueprint rewards.
+    let itemsLost = false;
+    for (const [item, qty] of Object.entries(g.reward.items ?? {}) as [ItemId, number][]) {
+      const left = addItem(p.inv, item, qty);
+      if (left > 0) itemsLost = true;
+      if (s && left < qty) game.toast(s, `🎁 +${qty - left} ${ITEMS[item].icon} ${ITEMS[item].name}`);
+    }
+    if (s && itemsLost) game.toast(s, 'Túi đồ đã đầy, một phần quà nhiệm vụ bị mất', 'error');
+    for (const id of g.reward.blueprints ?? []) {
+      if (learnBlueprint(p, id) && s) game.toast(s, `📘 Đã học: ${BLUEPRINTS[id].name}. ${BLUEPRINTS[id].desc}`);
     }
     log(`${p.name} completed story goal "${g.id}" (${p.goal}/${STORY.length})`);
     giveXp(game, p, g.reward.xp);

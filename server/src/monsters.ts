@@ -19,6 +19,7 @@ import {
   MONSTERS,
   MONSTER_RADIUS,
   NIGHT_QUIET_MARGIN,
+  PASSIVE_ANIMALS_PER_PLAYER,
   PLAYER_RADIUS,
   RAID_MARK_SEC,
   Terrain,
@@ -207,6 +208,12 @@ const WILD_PER_PLAYER = 1.5;
 const BLOOD_MOON_CAP = 160;
 const ZOMBIE_SPAWN_INTERVAL = 3;
 const WOLF_SPAWN_INTERVAL = 4;
+/** Passive animals (deer, survival 2026-12-18): a spawn try this often, PASSIVE_SPAWN_MIN..MAX tiles from a player. */
+const PASSIVE_SPAWN_INTERVAL = 6;
+const PASSIVE_SPAWN_MIN = 16;
+const PASSIVE_SPAWN_MAX = 36;
+/** A fleeing animal runs this much faster than it wanders (def.speed is its full run). */
+const PASSIVE_WANDER_MULT = 0.3;
 const ZOMBIE_LOCAL_RANGE = 25;
 const DESPAWN_DIST = 50;
 const SUN_DPS = 10;
@@ -266,9 +273,15 @@ function rotate(x: number, y: number, ang: number): [number, number] {
   return [x * c - y * s, x * s + y * c];
 }
 
+/** A passive animal (MonsterDef.behavior 'passive', e.g. deer): never attacks, never hunts, raids or stalks. */
+export function isPassive(m: Monster): boolean {
+  return MONSTERS[m.kind].behavior === 'passive';
+}
+
 export class MonsterSystem {
   private zombieTimer = 0;
   private wolfTimer = 0;
+  private passiveTimer = 0;
   private nextId = 1;
   private readonly fields = new Map<string, HouseField>();
   /** Days 1..EARLY_DAYS: players inside their own safe zone this tick (see isSheltered). */
@@ -342,7 +355,7 @@ export class MonsterSystem {
     for (const m of this.game.monsters.values()) {
       if (m.huntKey || m.raidCoreId || m.leaving || m.returning) continue;
       const def = MONSTERS[m.kind];
-      if (def.boss || def.nestBoss) continue;
+      if (def.boss || def.nestBoss || def.behavior === 'passive') continue;
       if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) m.huntKey = p.key;
     }
   }
@@ -355,7 +368,7 @@ export class MonsterSystem {
     for (const m of this.game.monsters.values()) {
       if (m.huntKey || m.raidCoreId || m.leaving || m.returning || m.nestId) continue;
       const def = MONSTERS[m.kind];
-      if (def.boss || def.nestBoss) continue;
+      if (def.boss || def.nestBoss || def.behavior === 'passive') continue;
       if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) {
         m.huntKey = p.key;
         m.stalker = true;
@@ -453,9 +466,20 @@ export class MonsterSystem {
       this.wolfTimer = 0;
       // Ambient non-zombie monsters (wolves and the biome kinds of MONSTER_ECOLOGY's day table).
       let wild = 0;
-      for (const m of monsters.values()) if (!MONSTERS[m.kind].nightOnly && !m.nestId && !m.huntKey && !m.raidCoreId && !m.minionOf && !isBossKind(m.kind)) wild++;
+      for (const m of monsters.values()) {
+        if (!MONSTERS[m.kind].nightOnly && !m.nestId && !m.huntKey && !m.raidCoreId && !m.minionOf && !isBossKind(m.kind) && !isPassive(m)) wild++;
+      }
       const limit = Math.max(1, Math.ceil(players.length * WILD_PER_PLAYER));
       if (alive.length && wild < limit && monsters.size < this.cap) this.trySpawnWild(alive, players);
+    }
+
+    // Passive animals (deer): day and night, up to PASSIVE_ANIMALS_PER_PLAYER per open-world player.
+    this.passiveTimer += dt;
+    if (this.passiveTimer >= PASSIVE_SPAWN_INTERVAL) {
+      this.passiveTimer = 0;
+      let animals = 0;
+      for (const m of monsters.values()) if (isPassive(m)) animals++;
+      if (alive.length && animals < PASSIVE_ANIMALS_PER_PLAYER * players.length && monsters.size < this.cap) this.trySpawnPassive(alive, players);
     }
   }
 
@@ -529,6 +553,79 @@ export class MonsterSystem {
       this.add(kind, x, y);
       return;
     }
+  }
+
+  /** A passive animal (a kind with behavior 'passive' and biomes) in its biome, away from players and houses. */
+  trySpawnPassive(alive: Player[], players: Player[]): Monster | null {
+    const kinds = (Object.keys(MONSTERS) as MonsterKind[]).filter((k) => MONSTERS[k].behavior === 'passive' && MONSTERS[k].biomes?.length);
+    if (!kinds.length || !alive.length) return null;
+    const world = this.game.world;
+    for (let i = 0; i < 25; i++) {
+      const kind = kinds[Math.floor(Math.random() * kinds.length)];
+      const p = alive[Math.floor(Math.random() * alive.length)];
+      const ang = Math.random() * Math.PI * 2;
+      const d = PASSIVE_SPAWN_MIN + Math.random() * (PASSIVE_SPAWN_MAX - PASSIVE_SPAWN_MIN);
+      const tx = Math.floor(p.x + Math.cos(ang) * d);
+      const ty = Math.floor(p.y + Math.sin(ang) * d);
+      if (!world.inBounds(tx, ty)) continue;
+      const x = tx + 0.5;
+      const y = ty + 0.5;
+      if (!MONSTERS[kind].biomes!.includes(this.biomeAt(x, y))) continue;
+      if (!this.spawnTileOk(tx, ty, kind)) continue;
+      if (players.some((q) => Math.hypot(q.x - x, q.y - y) < PASSIVE_SPAWN_MIN - 1)) continue;
+      return this.add(kind, x, y, { noTier: true });
+    }
+    return null;
+  }
+
+  /**
+   * Passive animal AI (deer): never attacks; flees from the nearest living player within aggroRange at full speed
+   * (steering around trees, water and fences, never hitting a fence), else wanders. Despawns far from everyone.
+   */
+  private passiveAi(m: Monster, dt: number, players: Player[]): void {
+    const def = MONSTERS[m.kind];
+    let near: Player | null = null;
+    let nd = Infinity;
+    let far = Infinity;
+    for (const p of players) {
+      const d = Math.hypot(p.x - m.x, p.y - m.y);
+      far = Math.min(far, d);
+      if (!p.dead && d <= def.aggroRange && d < nd) {
+        near = p;
+        nd = d;
+      }
+    }
+    if (far > DESPAWN_DIST) {
+      this.game.monsters.delete(m.id);
+      return;
+    }
+    if (!near) {
+      m.ai = 'patrol';
+      this.wander(m, dt);
+      return;
+    }
+    m.ai = 'retreat';
+    const ux = nd > 1e-6 ? (m.x - near.x) / nd : Math.cos(m.a);
+    const uy = nd > 1e-6 ? (m.y - near.y) / nd : Math.sin(m.a);
+    this.flee(m, ux, uy, this.speedOf(m) * dt);
+  }
+
+  /** Moves `step` roughly along (ux, uy), trying ±45° / ±90° / ±135° when blocked; never crosses a fence. */
+  private flee(m: Monster, ux: number, uy: number, step: number): void {
+    if (!(step > 0)) return;
+    const world = this.game.world;
+    const r = monsterRadius(m.kind);
+    for (const ang of [0, STEER_ANGLE, -STEER_ANGLE, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, (-3 * Math.PI) / 4]) {
+      const [dx, dy] = rotate(ux, uy, m.steerSide * ang);
+      const res = moveCircle(world, m.x, m.y, dx * step, dy * step, r, true);
+      if (Math.hypot(res.x - m.x, res.y - m.y) < step * 0.5) continue;
+      if (this.game.houses.fenceBetween(m.x, m.y, res.x, res.y, r)) continue;
+      m.x = res.x;
+      m.y = res.y;
+      m.a = Math.atan2(dy, dx);
+      return;
+    }
+    m.steerSide = -m.steerSide; // cornered: try the other way first next tick
   }
 
   /** Spawns `count` monsters of `kind` on valid tiles between minD and maxD from (cx, cy). Returns how many spawned. */
@@ -610,6 +707,12 @@ export class MonsterSystem {
         m.fxAcc = 0;
       }
       if (!game.monsters.has(m.id)) return;
+    }
+
+    // Passive animals (deer) never fight: flee or wander.
+    if (isPassive(m)) {
+      this.passiveAi(m, dt, players);
+      return;
     }
 
     // A melee wind-up in progress takes the tick (boss-skill users tick it in their own AI, after their skills).
@@ -1024,7 +1127,8 @@ export class MonsterSystem {
     if (Math.abs(uy) > 0.2) candidates.push([m.x, m.y + Math.sign(uy) * probe]);
     for (const [px, py] of candidates) {
       const b = world.buildingObjAt(Math.floor(px), Math.floor(py));
-      if (b && BUILDINGS[b.type].blocksMonster) return b;
+      // Survival structures (a well, a campfire) are walked around, not attacked (survival 2026-12-18).
+      if (b && BUILDINGS[b.type].blocksMonster && !BUILDINGS[b.type].place) return b;
     }
     return undefined;
   }

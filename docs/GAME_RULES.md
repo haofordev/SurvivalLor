@@ -76,7 +76,8 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 - **Cây và đá cần dụng cụ** (từ 2026-12-17, `NodeDef.tool` trong `shared/data.ts`): chặt cây phải cầm rìu, đập đá phải cầm cuốc. Tay không, cầm vũ khí (giáo, kiếm, cung) hay cầm sai dụng cụ thì không thu được gì, không tốn thể lực, và hiện nhắc "Tay không không chặt cây được: cầm 🪓 Rìu đá (phím 1)". Bụi cây hái bằng gì cũng được.
 - **Dụng cụ miễn phí** (từ 2026-12-17, `STARTER_TOOLS`, `server/src/starter.ts`): mỗi nhân vật được phát một lần Rìu đá và Cuốc đá khi vào thế giới (nhân vật mới: ô 1 và 2 của thanh công cụ). Nhân vật cũ nhận ở lần vào kế tiếp. Món đã có (trong túi hoặc kho nhà) thì không phát thêm. Túi đầy thì chờ lần vào sau. Lưu bằng cờ `kit` trong save người chơi.
 - Sức thu thập = công cụ + thiên phú: Rìu đá 3 với cây, Cuốc đá 3 với đá, bụi cây 1 với mọi món. Thiên phú Tiều phu, Thợ mỏ chỉ cộng khi đang cầm đúng dụng cụ.
-- **Tài nguyên không mọc lại** (từ 2026-12-17, cờ `NODES_REGROW` trong `shared/constants.ts`): cây, đá, bụi khai thác hết là mất hẳn. Quanh nhà cạn dần nên người chơi phải đi ngày càng xa.
+- **Từ 2026-12-18 tài nguyên mọc lại** (mục 36); đoạn dưới là luật cũ.
+- **Tài nguyên không mọc lại** (2026-12-17, cờ `NODES_REGROW` trong `shared/constants.ts`): cây, đá, bụi khai thác hết là mất hẳn. Quanh nhà cạn dần nên người chơi phải đi ngày càng xa.
   - Cả bản đồ lúc tạo có khoảng 2.000 cây (≈ 40.000 gỗ), 1.100 tảng đá (≈ 22.000 đá), 1.200 bụi (≈ 4.800 sợi và 4.800 quả mọng), dùng chung cho mọi người.
   - Nguồn vẫn còn mãi: rương báu (xuất hiện lại sau 15 phút), quái rơi đồ (sói cho thịt, xác sống cho sợi và xu), chợ.
   - Trước đây cây mọc lại sau 5 phút, đá 7 phút, bụi 3 phút, đúng chỗ cũ.
@@ -388,20 +389,27 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 |---|---|---|---|
 | 1 | Nhặt củi | có 15 gỗ trong túi | 10 XP |
 | 2 | Đập đá | có 10 đá trong túi (cầm Cuốc đá). Trước 2026-12-17: "Rìu đá", chế tạo Rìu đá; đổi vì rìu được phát miễn phí | 15 XP |
-| 3 | Nâng cấp nhà | nhà cấp 2 | 30 XP, 10 xu |
-| 4 | Cung tên | chế tạo Cung gỗ | 20 XP |
-| 5 | Đêm đầu tiên | sống tới bình minh | 40 XP, 10 xu |
-| 6 | Chọn con đường | nhận Cuộn lớp tự chọn (mục 26; từ 2026-12-18) | 20 XP |
-| 7 | Sửa hàng rào | sửa nhà 1 lần | 15 XP |
-| 8 | Gia cố | gia cố nhà 1 lần | 20 XP |
-| 9 | Thợ săn | hạ 5 quái | 30 XP, 10 xu |
-| 10 | Trao đổi | mua một đơn ở Chợ, có người mua đơn của mình, hoặc xong một giao dịch trực tiếp (từ 2026-12-17) | 30 XP, 10 xu |
-| 11 | Nhà gỗ | nhà cấp 3 | 50 XP, 15 xu |
-| 12 | Đêm thứ hai | sống tới bình minh | 60 XP, 15 xu |
-| 13 | Kho báu | mở một rương báu | 40 XP, 15 xu |
-| 14 | Đêm trăng máu | sống tới bình minh sau trăng máu | 150 XP, 40 xu |
-| 15 | Nhà đá | nhà cấp 5 | 120 XP, 50 xu |
-| 16 | Hộ vệ cổ đại | được chia phần thưởng boss | 300 XP, 100 xu |
+| 3 | Lửa trại | đặt Lửa trại trong rào nhà (từ 2026-12-18) | 15 XP |
+| 4 | Than củi | có 2 than (từ 2026-12-18) | 15 XP |
+| 5 | Bộ lọc nước | đặt Bộ lọc nước (từ 2026-12-18) | 30 XP |
+| 6 | Nước sạch | có 2 nước lọc (từ 2026-12-18) | 30 XP, bản thiết kế Luống đất, 3 hạt cà rốt |
+| 7 | Nâng cấp nhà | nhà cấp 2 | 30 XP, 10 xu |
+| 8 | Cung tên | chế tạo Cung gỗ | 20 XP |
+| 9 | Đêm đầu tiên | sống tới bình minh | 40 XP, 10 xu, bản thiết kế Cần câu |
+| 10 | Chọn con đường | nhận Cuộn lớp tự chọn (mục 26; từ 2026-12-18) | 20 XP |
+| 11 | Câu cá | có 1 cá sống (từ 2026-12-18) | 25 XP, bản thiết kế Giàn phơi |
+| 12 | Giấc ngủ | ngủ một lần (từ 2026-12-18) | 20 XP, bản thiết kế Áo ấm |
+| 13 | Vụ mùa đầu | thu hoạch một luống (từ 2026-12-18) | 40 XP, 15 xu, bản thiết kế Thuốc thảo dược |
+| 14 | Sửa hàng rào | sửa nhà 1 lần | 15 XP |
+| 15 | Gia cố | gia cố nhà 1 lần | 20 XP |
+| 16 | Thợ săn | hạ 5 quái | 30 XP, 10 xu |
+| 17 | Trao đổi | mua một đơn ở Chợ, có người mua đơn của mình, hoặc xong một giao dịch trực tiếp (từ 2026-12-17) | 30 XP, 10 xu |
+| 18 | Nhà gỗ | nhà cấp 3 | 50 XP, 15 xu |
+| 19 | Đêm thứ hai | sống tới bình minh | 60 XP, 15 xu |
+| 20 | Kho báu | mở một rương báu | 40 XP, 15 xu |
+| 21 | Đêm trăng máu | sống tới bình minh sau trăng máu | 150 XP, 40 xu |
+| 22 | Nhà đá | nhà cấp 5 | 120 XP, 50 xu |
+| 23 | Hộ vệ cổ đại | được chia phần thưởng boss | 300 XP, 100 xu |
 
 ## 18. Chợ, cửa hàng và giao dịch
 
@@ -508,7 +516,8 @@ Hằng số ở `shared/trade.ts`.
 | P | Danh sách người chơi, mời giao dịch (từ 2026-12-17) |
 | M | (v3) Bản đồ toàn màn hình (góc màn hình luôn có minimap) |
 | Enter | Chat (Tab đổi kênh) |
-| H | Bảng hướng dẫn |
+| N | Nhật ký (từ 2026-12-18, mục 36) |
+| H | Bảng hướng dẫn. Bảng 📰 Có gì mới đọc `CHANGELOG.md` và tự mở một lần sau mỗi bản mới |
 | Esc | Đóng bảng |
 
 **Điện thoại và iPad** (từ 2026-12-18, `client/src/game/touch.ts`): máy có con trỏ chính là ngón tay (`pointer: coarse`) tự chuyển sang điều khiển cảm ứng. Laptop màn cảm ứng vẫn dùng chuột. Ép bật / tắt: `localStorage.wso_touch` = `1` / `0`.
@@ -842,3 +851,131 @@ Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `
 - **Đánh theo nhóm:** máu tối đa của boss × (1 + 0,5 × (số người sống trong 20 ô − 1)), tối đa ×3, giữ nguyên phần trăm máu đang có.
 - Boss chỉ chịu 35% thời gian khống chế, choáng thành chậm.
 
+
+## 31. Sinh tồn: nước và khát (từ 2026-12-18)
+
+Đợt 1 của bản yêu cầu "Major Survival Expansion". Luật và số liệu ở đầu `shared/survival.ts`; vật phẩm, công trình, công thức ở `shared/data.ts`; server `server/src/survival.ts`, `weather.ts`, `structures.ts`. Mọi tốc độ dưới đây tính theo thời gian thế giới mở.
+
+- Thanh **💧 Khát**: tối đa bằng thanh đói (10 × cấp). Cạn trong **16 phút** (nắng nóng ×1,5, cơ thể nóng ×1,6, đau bụng ×1,5). Khát = 0 thì mất 1% máu tối đa mỗi giây.
+- Đồ uống hồi theo **phần trăm** thanh khát, nên cấp nào một bình cũng đáng như nhau. Uống xong được trả lại **🫙 Bình rỗng**.
+
+| Nước | Khát | Thể lực | Rủi ro đau bụng | Có từ |
+|---|---|---|---|---|
+| 🥤 Nước chưa lọc | 40% | +20 | 25% | múc ở hồ |
+| 🚰 Nước lọc | 45% | +40 | 3% | bộ lọc, thùng hứng mưa |
+| 💧 Nước sạch | 50% | +60 | không | nồi đun, giếng, cửa hàng |
+| 🧊 Nước tinh khiết | 60% | +80, +5 máu | không | máy lọc tiên tiến |
+
+- Đứng sát **hồ** bấm F (không cầm gì dùng được): khát và thể lực đầy, **20%** bị đau bụng. Cầm Bình rỗng mà bấm F sát hồ thì **múc đầy cả chồng bình** thành nước chưa lọc.
+- **Nước biển** (ô nước cách mép bản đồ dưới 8 ô) mặn: không uống, không múc được.
+- Bình rỗng: chế từ 2 đất sét (cần lửa trại), mua ở cửa hàng, câu cá đôi khi được.
+
+## 32. Đồ ăn, hỏng, câu cá, săn, trồng trọt (từ 2026-12-18)
+
+- Đồ ăn sống dễ gây **🤢 Đau bụng**: thịt sống 30%, cá sống 20%, nấm 15%, đồ ôi 80%.
+- **Đồ hỏng dần**: đồ ăn tươi trong túi, kho nhà, công trình hóa **🤮 Đồ ôi** sau trung bình: cá sống 15 phút, thịt sống 20, nấm 30, quả mọng 40, cá nướng và các món canh 45, thịt nướng và khoai nướng 60, thảo dược và cà rốt 90, khoai tây 120. **Thịt khô, cá hun khói không bao giờ hỏng.** Đồ đang rao ở Chợ hoặc đang trong giao dịch không hỏng.
+- **Nấu ăn mất thời gian** trong công trình (không còn công thức "Thịt nướng" tức thì): lửa trại nướng thịt, cá, khoai; giàn phơi làm thịt khô, cá hun khói.
+- **Món bổ dưỡng** (bản thiết kế "Món ăn bổ dưỡng"): Súp rau, Canh cá (và Khoai nướng) cho **😋 No đủ chất**: hồi máu ×1,5, hồi thể lực ×1,25 trong 3–6 phút.
+- **Câu cá**: cầm 🎣 Cần câu, đứng cách hồ không quá 2 ô, bấm F rồi đứng yên 4–9 giây. Thường được 1 cá (đôi khi 2, bình rỗng, xương). Không bao giờ hết cá.
+- **Săn nai** 🦌: nai không đánh người, chạy trốn khi tới gần 6 ô; cho 3 thịt sống, 2 da thú, xương. Mỗi người chơi online có tối đa 2 con nai quanh thế giới. Sói giờ rơi thêm da thú và xương.
+- **Trồng trọt** trên Luống đất: gieo hạt, tưới bằng bất kỳ bình nước nào (mỗi lần tưới đủ 5 phút; trời mưa tự tưới), chỉ lớn khi có nước. Phân bón (thùng ủ phân) làm lớn nhanh ×1,6.
+
+| Cây | Thời gian | Thu hoạch | Hạt giống trả lại |
+|---|---|---|---|
+| 🥕 Cà rốt | 7 phút | 2–4 | 60% |
+| 🥔 Khoai tây | 9 phút | 3–5 | 60% |
+| 🌱 Thảo dược | 6 phút | 2–3 | 50% |
+
+- Hạt giống: bụi cây (8% hạt cà rốt, 4% củ khoai), bụi thảo dược (20%), cửa hàng.
+
+## 33. Thời tiết, nhiệt độ, ướt (từ 2026-12-18)
+
+- Thời tiết đổi mỗi 3–6 phút. **Ngày 1 luôn nắng ráo**; càng về sau bão, rét đậm, nắng nóng càng hay gặp.
+
+| Thời tiết | Nhiệt độ | Ướt mỗi giây | Khác |
+|---|---|---|---|
+| ☀️ Nắng ráo | +0 | 0 | |
+| 🌦️ Mưa | −3 | 1 | thùng hứng mưa đầy, tưới cây |
+| 🌧️ Mưa to | −5 | 2,2 | khó nhìn hơn |
+| 🌫️ Sương mù | −2 | 0 | nhìn rất gần |
+| ⛈️ Bão | −8 | 3,5 | rất khó nhìn, sét |
+| ❄️ Rét đậm | −12 | 0 | |
+| 🔥 Nắng nóng | +14 | 0 | khát ×1,5 |
+
+- **Nhiệt độ môi trường**: ban ngày 22 °C, ban đêm 10 °C, cộng thời tiết. **Cảm nhận** = môi trường + áo khoác + 5 trong rào nhà + 10 gần lửa trại (4 ô) − ướt (ướt đẫm −8).
+- **Thân nhiệt** (37 °C) trôi dần về mức hợp với cảm nhận: dễ chịu từ 12 đến 28 °C.
+  - Dưới 35,5 °C **🥶 Lạnh**: hồi thể lực ×0,5. Dưới 34 °C **🧊 Hạ thân nhiệt**: mất 0,5% máu mỗi giây, không xuống dưới 25% máu.
+  - Trên 38,5 °C **🌡️ Nóng**: khát ×1,6. Trên 39,5 °C **☀️ Say nắng**: hồi thể lực ×0,5, mất máu tới 50%.
+  - Thời tiết không tự giết ai.
+- **🌧️ Ướt** (0–100): tăng khi mưa ở ngoài trời, trừ khi đứng sát nhà (1,6 ô, có mái) hoặc ngủ trong lều. Khô dần 0,5 mỗi giây, 1,5 trong rào, 4 gần lửa trại.
+- **Áo khoác** (ô trang bị thứ 5, không tính vào bộ): 🧥 Áo ấm +8 °C, 🥼 Áo mưa +3 °C và chỉ ướt 15%, 🧣 Áo lông mùa đông +16 °C. Áo khoác có chút thủ.
+
+## 34. Mệt mỏi và ngủ (từ 2026-12-18)
+
+- Thanh **🥱 Mệt mỏi** (100 = khỏe): thức thì giảm hết trong 40 phút. Dưới 30 **Mệt**: hồi thể lực ×0,6. Dưới 10 **Kiệt sức**: thêm sát thương ×0,85, đi chậm ×0,9.
+- **Ngủ**: trong rào nhà mình, gần nhà (bảng Nhà, "💤 Ngủ") hoặc giường: đầy trong 20 giây. Ngoài rào có ⛺ Lều trong túi (không phải ban đêm, không có quái trong 8 ô): đầy trong 40 giây, và không bị mưa ướt. Ngủ thì hồi máu ×3.
+- Đi lại, đánh, dùng kỹ năng, bị đánh, quái tới gần 8 ô hoặc đã khỏe hẳn thì thức dậy.
+- **Đêm trôi nhanh ×4** khi mọi người đang online trong thế giới (ít nhất một người) đều ngủ, trừ đêm trăng máu. Một người không tự bỏ qua được sự kiện chung.
+
+## 35. Bệnh và thuốc (từ 2026-12-18)
+
+| Bệnh | Do | Tác dụng | Chữa |
+|---|---|---|---|
+| 🤢 Đau bụng (2,5 phút) | nước chưa lọc, đồ sống, đồ ôi | hồi thể lực ×0,5, đói và khát ×1,5, mất máu tới 50% | thuốc thảo dược, thuốc, bộ sơ cứu |
+| 🦠 Nhiễm trùng (10 phút) | 15% mỗi lần quái gây chảy máu (trừ khi đã sát trùng) | không hồi máu, mất máu tới 40% | thuốc sát trùng, thuốc, bộ sơ cứu |
+
+| Thuốc | Nguyên liệu | Cần | Tác dụng |
+|---|---|---|---|
+| 🩹 Băng gạc | 6 sợi | | +30 máu, cầm máu |
+| 🍵 Thuốc thảo dược | 3 thảo dược, 1 nước lọc | bản thiết kế, lửa trại | +15 máu, hết đau bụng và độc |
+| 🧪 Thuốc sát trùng | 2 thảo dược, 1 than, 1 nước sạch | bản thiết kế, lửa trại | +5 máu, hết nhiễm trùng và chảy máu, 5 phút không nhiễm trùng |
+| 💊 Thuốc | 4 thảo dược, 1 thuốc sát trùng, 1 nước tinh khiết | Trạm y tế | +30 máu, hết mọi bệnh |
+| 🧰 Bộ sơ cứu | 2 băng gạc, 1 thuốc, 1 thuốc sát trùng, 2 vải | Trạm y tế | +80 máu, hết mọi bệnh, sát trùng |
+
+- Công thức có nước trả lại bình rỗng. Trạm y tế phải đặt thật (đứng trong rào không thay được nó).
+
+## 36. Bản thiết kế, công trình, tài nguyên mới (từ 2026-12-18)
+
+### Bản thiết kế
+
+- Công trình và công thức có ghi "📘 Cần bản thiết kế" chỉ dùng được khi đã học. Học rồi thì nhớ mãi (lưu theo nhân vật).
+- Ai cũng biết sẵn **Bộ lọc nước cơ bản**. Bản khác là vật phẩm "📘 Bản thiết kế: …": dùng (F, chuột phải) để học; đã biết thì không mất (đem bán, giao dịch được).
+- Có từ: phần thưởng nhiệm vụ, rương báu (gỗ 15% bậc 1; sắt 35% bậc 1–2; cổ vật 60% bậc 2–3), Chúa ổ (40% bậc 2–3 cho mỗi người góp sức), Chúa hầm ngục (30% bậc 2–3), cửa hàng (bậc 1–2).
+
+| Bậc | Bản thiết kế (giá cửa hàng) |
+|---|---|
+| 1 | Bộ lọc nước cơ bản (có sẵn), Cần câu (120), Luống đất (150), Lều (150), Thuốc thảo dược (120), Áo ấm (150) |
+| 2 | Bộ lọc than (450), Thùng hứng mưa (400), Thùng chứa nước (300), Nồi đun nước (400), Giàn phơi (400), Thùng ủ phân (300), Thuốc sát trùng (400), Áo mưa (350), Món ăn bổ dưỡng (400) |
+| 3 | Máy lọc tiên tiến, Giếng, Trạm y tế, Áo lông mùa đông (không bán) |
+
+### Công trình sinh tồn
+
+- Chỉ đặt **trong hàng rào nhà mình** (bảng Chế tạo C, thẻ "🏗 Công trình"), mỗi ô một cái, không đè lên nhà, tối đa **4 + 2 × cấp nhà** công trình. Trả nguyên liệu và tạo công trình trong cùng một bước: lỗi thì không mất gì.
+- Bấm E vào công trình để dùng. Thành viên cùng thị trấn dùng được, chỉ chủ nhà thu lại được. **Thu lại trả đủ nguyên liệu** và mọi thứ bên trong (túi phải đủ chỗ). Công trình vẫn chạy khi chủ vắng mặt.
+
+| Công trình | Nguyên liệu | Làm gì |
+|---|---|---|
+| 🔥 Lửa trại | 8 gỗ, 4 đá | nướng thịt, cá (8 giây), khoai (10), đốt gỗ thành than (12); chất đốt gỗ (2 lượt) hoặc than (5); sưởi ấm, hong khô |
+| 🛏️ Giường | 12 gỗ, 10 sợi | ngủ |
+| 🚰 Bộ lọc nước | 6 gỗ, 2 vải, 4 cát, 4 sỏi, 2 than | nước chưa lọc → nước lọc, 15 giây, chứa 5, 1 than lọc 6 bình |
+| 🚰 Bộ lọc than | 12 gỗ, 4 vải, 10 cát, 10 sỏi, 6 than, 4 đất sét | 6 giây, chứa 20, 1 than lọc 20 bình |
+| 🪣 Thùng hứng mưa | 15 gỗ, 4 vải, 6 đất sét | khi mưa: 1 nước lọc mỗi 25 giây (mưa to, bão ×2), chứa 10 |
+| 🛢️ Thùng chứa nước | 20 gỗ, 4 đất sét | kho 8 ô, chỉ chứa bình nước |
+| 🍲 Nồi đun nước | 8 đất sét, 10 đá, 6 gỗ | nước chưa lọc → nước sạch, 8 giây; chất đốt gỗ (3) hoặc than (8) |
+| ⚗️ Máy lọc tiên tiến | 30 đá, 15 đất sét, 15 than, 20 cát, 20 sỏi, 1 mảnh cổ vật | → nước tinh khiết, 5 giây, 1 than 30 bình |
+| ⛲ Giếng | 60 đá, 20 gỗ, 10 đất sét, 20 sỏi | 1 nước sạch mỗi 40 giây, chứa 12 |
+| 🎋 Giàn phơi | 15 gỗ, 10 sợi | thịt sống → thịt khô, cá sống → cá hun khói, 60 giây, không cần chất đốt |
+| 🟫 Luống đất | 4 gỗ, 4 sợi | trồng cây (mục 32) |
+| 🗑️ Thùng ủ phân | 12 gỗ | đồ ôi, xương (30 giây), bột xương (20) → phân bón |
+| 🏥 Trạm y tế | 30 gỗ, 10 vải, 20 đá, 10 thảo dược | trạm chế thuốc, bộ sơ cứu |
+
+### Tài nguyên mới và mọc lại
+
+- Cát (🏖 đống cát trên bãi cát), sỏi (40% mỗi đòn đập đá), đất sét (mỏ sét ven hồ), than củi (lửa trại), vải (3 sợi), thảo dược và nấm (rừng, đồng cỏ), da thú và xương (sói, nai), phân bón. Đống cát, mỏ sét, thảo dược, nấm hái bằng tay hay dụng cụ gì cũng được.
+- **Mọc lại** (từ 2026-12-18, thay luật "không mọc lại" của 2026-12-17): server giữ số cây, đá, bụi, thảo dược, nấm, cát, sét quanh mức ban đầu; thiếu thì mọc thêm một cái ở chỗ ngẫu nhiên hợp địa hình, không gần người chơi (12 ô), không trong rào. Tốc độ: bụi 15 phút, thảo dược, nấm, cát 20 phút, cây, sét 30 phút, đá 60 phút cho mỗi cái thiếu. Thế giới đang chơi được thêm các nguồn mới một lần khi server khởi động.
+
+### Cốt truyện chương 1 "Những ngày đầu"
+
+- Nhiệm vụ mới chen vào đầu chuỗi (mục 17): **Lửa trại**, **Than củi** (có 2 than), **Bộ lọc nước** (đặt bộ lọc), **Nước sạch** (có 2 nước lọc; thưởng bản thiết kế Luống đất và 3 hạt cà rốt), rồi như cũ tới **Đêm đầu tiên** (thưởng bản thiết kế Cần câu), **Chọn con đường**, **Câu cá** (thưởng Giàn phơi), **Giấc ngủ** (thưởng Áo ấm), **Vụ mùa đầu** (thưởng Thuốc thảo dược), rồi Sửa hàng rào… như cũ.
+- Tiến độ nhiệm vụ lưu theo tên nhiệm vụ, nên chèn nhiệm vụ mới không làm ai bị lùi. Người đã qua thì bỏ qua các nhiệm vụ mới chèn phía trước.
+- **📔 Nhật ký** (phím N): lời người đi trước, mở dần theo nhiệm vụ. Nhân vật mới (và nhân vật cũ ở lần vào kế tiếp) được tặng 2 bình rỗng, 2 nước sạch, 4 quả mọng.

@@ -33,6 +33,7 @@ import { damageMonster, damagePlayer, isBossKind, playerHit } from './combat';
 import type { Game } from './game';
 import { monsterRadius, type Monster } from './monsters';
 import { zoneOf, type Player } from './players';
+import { maybeInfect } from './survival';
 import { round2 } from './util';
 
 export type StatusTarget = { kind: 'player'; p: Player } | { kind: 'monster'; m: Monster };
@@ -88,6 +89,8 @@ export function applyStatus(game: Game, target: StatusTarget, id: StatusId, dur:
     target.m.tauntUntil = Math.max(target.m.tauntUntil ?? 0, now + d);
   }
   game.sendNear(x, y, { t: 'fx', kind: 'status', x: round2(x), y: round2(y), text: sid }, zone);
+  // Survival 2026-12-18: a monster's bleed may infect the wound (survival.ts maybeInfect).
+  if (target.kind === 'player' && sid === 'bleed' && src.startsWith('m')) maybeInfect(game, target.p);
   return true;
 }
 

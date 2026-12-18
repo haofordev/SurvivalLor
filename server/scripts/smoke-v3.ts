@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  BUILDINGS,
   CORE_LEVELS,
   HIT_RANGE,
   HOME_MIN_DISTANCE,
@@ -126,7 +127,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
   async function expectError(c: Client, send: () => void, re: RegExp): Promise<string> {
     const mark = c.mark();
     send();
-    const t = await c.waitFor('toast', (m) => m.level === 'error', { since: mark });
+    const t = await c.waitFor('toast', (m) => m.level === 'error' && !/^(🤢|🦠)/.test(m.text), { since: mark });
     assert(re.test(t.text), `unexpected toast "${t.text}"`);
     return t.text;
   }
@@ -238,6 +239,42 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     return `"${t1.text}" / "${t2.text}"`;
   });
 
+  // Survival 2026-12-18: chapter 1 goals (campfire, charcoal, water filter, filtered water) come before house2.
+  await step('story chapter 1: place campfire, 2 charcoal, place water filter, 2 filtered water (blueprint + seeds reward)', async () => {
+    const h = houseFor(mayor);
+    const offsets: [number, number][] = [[2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 1], [-2, -1], [1, 2], [-1, -2]];
+    const used = new Set<string>();
+    async function place(type: 'campfire' | 'water_filter'): Promise<string> {
+      for (const [dx, dy] of offsets) {
+        const x = h.x + dx, y = h.y + dy, k = `${x},${y}`;
+        if (used.has(k)) continue;
+        if (Math.floor(mayor.pos.x) === x && Math.floor(mayor.pos.y) === y) continue;
+        const mark = mayor.mark();
+        mayor.send({ t: 'place', type, x, y });
+        const t = await mayor.waitFor('toast', () => true, { since: mark });
+        used.add(k);
+        if (t.level !== 'error') return `${type} @${dx},${dy}`;
+      }
+      throw new Error(`no free tile for ${type}`);
+    }
+    const goalIdx = (id: string) => STORY.findIndex((g) => g.id === id);
+    await topUp(mayor, 'mayor', BUILDINGS.campfire.cost);
+    await sleep(150);
+    const a = await place('campfire');
+    await mayor.waitMe((me) => me.goal === goalIdx('charcoal'));
+    await give(mayor, 'mayor', 'charcoal', 2);
+    await mayor.waitMe((me) => me.goal === goalIdx('filter'));
+    await topUp(mayor, 'mayor', BUILDINGS.water_filter.cost);
+    await sleep(150);
+    const b = await place('water_filter');
+    await mayor.waitMe((me) => me.goal === goalIdx('cleanwater'));
+    const mark = mayor.mark();
+    await give(mayor, 'mayor', 'water_filtered', 2);
+    const me = await mayor.waitMe((me) => me.goal === goalIdx('house2'), { since: mark });
+    assert(me.blueprints.includes('farm_plot'), 'farm_plot blueprint not learned / given');
+    return `${a}, ${b}, now goal ${me.goal}`;
+  });
+
   await step('build and demolish are refused in house mode', async () => {
     const h = houseFor(mayor);
     const a = await expectError(mayor, () => mayor.send({ t: 'build', type: 'wall_wood', x: h.x + 2, y: h.y }), /Không cần xây nữa/);
@@ -247,6 +284,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
 
   await step('house upgrade: exact cost, armor refilled, chat, XP, story house2 + coins', async () => {
     const h = houseFor(mayor);
+    const G = STORY.findIndex((g) => g.id === 'house2');
     const cost = adjustedHouseCost(CORE_LEVELS[1].upgradeCost, eff(mayor.me!));
     // With a carpenter innate talent the story wood / stone may already pay the (halved) cost: skip the refusal check then.
     const affordable = (Object.entries(cost) as [ItemId, number][]).every(([item, qty]) => countItem(mayor.me!.inv, item) >= qty);
@@ -260,12 +298,12 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const bm = await mayor.waitFor('building', (m) => m.b.id === h.id && m.b.level === 2, { since: mark });
     assert(bm.b.maxHp === houseMaxArmor(2, 0) && bm.b.hp === bm.b.maxHp, `armor ${bm.b.hp}/${bm.b.maxHp}`);
     const chat = await mayor.waitFor('chat', (c) => !!c.system && c.text === `mayor đã nâng nhà lên cấp 2: ${CORE_LEVELS[1].name}`, { since: mark });
-    await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[2].title}`), { since: mark });
-    const me = await mayor.waitMe((me) => me.coreLevel === 2 && me.goal === 3, { since: mark });
+    await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[G].title}`), { since: mark });
+    const me = await mayor.waitMe((me) => me.coreLevel === 2 && me.goal === G + 1, { since: mark });
     for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) {
       assert(countItem(me.inv, item) === countItem(inv0, item) - qty, `${item}: paid ${countItem(inv0, item) - countItem(me.inv, item)}, cost ${qty}`);
     }
-    assert(countItem(me.inv, 'coin') === coins0 + (STORY[2].reward.coin ?? 0), 'story coins missing');
+    assert(countItem(me.inv, 'coin') === coins0 + (STORY[G].reward.coin ?? 0), 'story coins missing');
     await mayor.waitFor('banner', (b) => b.kind === 'level' && b.text === 'Lên cấp 2!', { since: mark, timeout: 8000 });
     return `"${err}" -> L2; "${chat.text}"`;
   });

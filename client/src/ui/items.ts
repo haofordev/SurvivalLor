@@ -25,6 +25,11 @@ import {
   slotLevel,
   slotRarity,
   weaponStats,
+  BLUEPRINTS,
+  BUILDINGS,
+  RECIPES,
+  STATUSES,
+  cropOf,
 } from '../../../shared/index';
 import type { AffixId, Cost, Equipment, Inventory, ItemId, NodeKind, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
@@ -37,6 +42,10 @@ export const GATHER_LABEL: Record<string, string> = {
   tree: '🌲 Chặt cây',
   rock: '🪨 Đập đá',
   bush: '🌿 Hái bụi cây',
+  herb: '🌱 Hái thảo dược',
+  mushroom: '🍄 Hái nấm',
+  clay: '🟤 Đào đất sét',
+  sand: '⏳ Xúc cát',
 };
 
 const KIND_NAME: Record<string, string> = {
@@ -57,6 +66,49 @@ export interface ItemContext {
 }
 
 let ctx: ItemContext | null = null;
+/** Learned blueprints (SelfState.blueprints), for the "Đã biết" mark on blueprint items. */
+let knownBlueprints: () => readonly string[] = () => [];
+
+export function setBlueprintContext(get: (() => readonly string[]) | null): void {
+  knownBlueprints = get ?? (() => []);
+}
+
+/** What a blueprint unlocks: recipe outputs and structures. */
+function blueprintUnlocks(id: string): string[] {
+  const out: string[] = [];
+  for (const r of RECIPES) if (r.blueprint === id) out.push(`${ITEMS[r.out].icon} ${ITEMS[r.out].name}`);
+  for (const b of Object.values(BUILDINGS)) if (b.blueprint === id) out.push(`${b.icon} ${b.name} (công trình)`);
+  return out;
+}
+
+/** Survival lines of an item (thirst, illness, buff, cures, spoilage, clothing, seed, blueprint, rod, tent). */
+function survivalLines(d: (typeof ITEMS)[keyof typeof ITEMS]): TipLine[] {
+  const out: TipLine[] = [];
+  if (d.thirst) out.push(d.thirst > 0 ? `💧 +${Math.round(d.thirst * 100)}% nước` : { text: `💧 −${Math.round(-d.thirst * 100)}% nước (mặn, khát hơn)`, cls: 'bad' });
+  if (d.illness) out.push({ text: `🤢 ${Math.round(d.illness * 100)}% bị đau bụng${d.illness >= 0.5 ? ': đừng ăn!' : ''}`, cls: 'bad' });
+  if (d.buff && STATUSES[d.buff.status]) out.push({ text: `${STATUSES[d.buff.status].icon} ${STATUSES[d.buff.status].name} ${Math.round(d.buff.sec / 60)} phút`, cls: 'good' });
+  if (d.cures?.length) out.push({ text: `💊 Chữa: ${d.cures.map((c) => STATUSES[c]?.name ?? c).join(', ')}`, cls: 'good' });
+  if (d.returns) out.push(`↩ Dùng xong còn lại ${ITEMS[d.returns].icon} ${ITEMS[d.returns].name}`);
+  if (d.spoilMin) out.push({ text: `🕒 Hỏng dần (~${d.spoilMin} phút), thành ${ITEMS.spoiled_food.icon} ${ITEMS.spoiled_food.name}`, cls: 'muted' });
+  if (d.warmth) out.push(`🧥 Ấm +${d.warmth}°C`);
+  if (d.rain !== undefined) out.push(d.rain <= 0.3 ? `🌧️ Gần như không ướt mưa (×${d.rain})` : `🌧️ Ướt mưa ×${d.rain}`);
+  if (d.seed) {
+    const c = cropOf(d.id);
+    out.push(c ? `🌱 Gieo vào Luống đất → ${c.name} (${Math.round(c.growSec / 60)} phút khi được tưới), thu ${c.min}–${c.max}` : '🌱 Hạt giống');
+  }
+  if (d.fertilizer) out.push('💩 Bón cho Luống đất: cây lớn nhanh hơn');
+  if (d.blueprint) {
+    const bp = BLUEPRINTS[d.blueprint];
+    const unlocks = blueprintUnlocks(d.blueprint);
+    out.push(`📘 Dạy: ${bp.name}${unlocks.length ? ` (${unlocks.join(', ')})` : ''}`);
+    out.push(bp.desc);
+    if (knownBlueprints().includes(d.blueprint)) out.push({ text: '✔ Đã biết: giữ lại để bán, giao dịch', cls: 'good' });
+    else out.push('F / chuột phải: học (mất vật phẩm)');
+  }
+  if (d.rod) out.push('🎣 Cầm cần câu đứng sát hồ, bấm F và đứng yên chờ cá cắn câu');
+  if (d.tent) out.push('⛺ Ngủ ngoài hoang dã (F / chuột phải; ban ngày, không có quái gần). Không mất lều');
+  return out;
+}
 
 /** Game registers the own held weapon / worn gear here, so item tooltips can compare against them. */
 export function setItemContext(c: ItemContext | null): void {
@@ -157,6 +209,7 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (d.food) lines.push(`🍗 +${d.food} no`);
   if (d.heal) lines.push(`❤ +${d.heal} máu`);
   if (d.stamina) lines.push(`⚡ +${d.stamina} thể lực`);
+  lines.push(...survivalLines(d));
   if (d.cleanse) lines.push('🧴 Giải độc, cầm máu, dập lửa (hết Trúng độc, Chảy máu, Bỏng)');
   if (d.classScroll) {
     const c = CLASSES[d.classScroll];
@@ -188,7 +241,8 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   }
   if (rar > 0) lines.push({ text: '💠 Rèn lại chỉ số phụ bằng Đá rèn (Túi đồ hoặc thẻ ⚒ Nâng cấp, trong rào nhà)', cls: 'muted' });
   if (!opts.noCompare) lines.push(...compareLines(slot));
-  if (d.food || d.heal || d.stamina) lines.push(slot.item === 'water' ? 'F / chuột phải: uống (đứng sát sông, hồ thì F uống nước miễn phí)' : 'F / chuột phải: dùng');
+  if (d.food || d.heal || d.stamina || d.thirst) lines.push(d.thirst && d.thirst > 0 && !d.food ? 'F / chuột phải: uống' : 'F / chuột phải: dùng');
+  if (slot.item === 'empty_bottle') lines.push('Cầm bình đứng sát hồ bấm F để múc nước (nước chưa lọc)');
   if (extra) lines.push(extra);
   const sub = hasRarity(slot.item)
     ? `${RARITIES[rar].name} · ${d.gear ? `Trang bị · ${GEAR_PART_INFO[d.gear.part].name}` : KIND_NAME[d.kind] ?? ''}`
@@ -209,6 +263,12 @@ export function gearTipLines(slot: Slot): string[] {
   const g = ITEMS[slot.item].gear;
   if (!g) return [];
   const lvl = slotLevel(slot);
+  // Clothing (cloak): no set, warmth / rain lines come from survivalLines.
+  if (g.part === 'cloak') {
+    const lines = [`◆ Quần áo · ô ${GEAR_PART_INFO.cloak.name}`, gearStatText(gearPieceStats(slot))];
+    lines.push('Mặc / tháo: chuột phải trong Túi đồ (I)');
+    return lines;
+  }
   const lines = [`◆ ${GEAR_TIERS[g.tier].name} · ô ${GEAR_PART_INFO[g.part].name}`, gearStatText(gearPieceStats(slot))];
   if (lvl < ITEM_MAX_LEVEL) lines.push(`Lên +${lvl + 1}: ${gearStatText(gearPieceStats({ ...slot, lvl: lvl + 1 }))}`);
   const set = GEAR_SET_BONUS[g.tier];

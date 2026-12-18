@@ -28,6 +28,7 @@ import {
 } from '../../shared/index';
 import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
 import { tauntedBy } from './monsterai';
+import { giveBlueprintDrop } from './structures';
 import type { Game } from './game';
 import { log } from './log';
 import { nestSpotsNearHouse } from './mapgen';
@@ -320,6 +321,7 @@ export class NestSystem {
       const lostCoins = addItem(p.inv, 'coin', coins);
       const lostShards = addItem(p.inv, 'ancient_shard', NEST_REWARD.shards);
       giveXp(game, p, xp);
+      giveBlueprintDrop(game, p, 'nest'); // survival 2026-12-18
       const s = game.sessionOf(key);
       if (s) {
         const text = `+${coins} 🪙 +${NEST_REWARD.shards} 💎 +${xp} XP`;

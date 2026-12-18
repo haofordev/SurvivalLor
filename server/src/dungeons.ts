@@ -60,6 +60,7 @@ import {
 } from './monsterai';
 import { applyStatus, monsterMoveMult } from './status';
 import { DungeonFloorMap, generateFloor, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
+import { giveBlueprintDrop } from './structures';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { WALL_RADIUS_MAX, monsterRadius, separateMonsters, type Monster } from './monsters';
@@ -1062,6 +1063,7 @@ export class DungeonSystem {
       const lost =
         addItem(p.inv, 'coin', reward.coins) + addItem(p.inv, 'crystal', reward.crystals) + (reward.shards ? addItem(p.inv, 'ancient_shard', reward.shards) : 0);
       giveXp(game, p, reward.xp);
+      giveBlueprintDrop(game, p, 'dungeon'); // survival 2026-12-18
       let gear: ItemId | null = null;
       let gearLost = false;
       let gearSlot: Slot | null = null;
@@ -1149,6 +1151,6 @@ export function sightClear(map: DungeonFloorMap, x0: number, y0: number, x1: num
 
 /** A random gear piece (any part) of `tier`. */
 export function randomGear(tier: GearTier, rand: () => number): ItemId {
-  const list = (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].gear?.tier === tier);
+  const list = (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].gear?.tier === tier && ITEMS[id].gear?.part !== 'cloak'); // cloaks (survival clothing) are not set gear
   return list[Math.floor(rand() * list.length)] ?? list[0];
 }

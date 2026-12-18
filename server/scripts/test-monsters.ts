@@ -608,7 +608,8 @@ function testSeed(seed: number): void {
       game.monsters.clear();
     }
     const allowed = (night: boolean) => {
-      const out = new Set<MonsterKind>(night ? ['wolf'] : []);
+      // Passive animals (deer, survival 2026-12-18) spawn day and night by their own biomes, outside the tables.
+      const out = new Set<MonsterKind>(night ? ['wolf', 'deer'] : ['deer']);
       for (const b of Object.values(MONSTER_ECOLOGY)) for (const k of Object.keys(night ? b.night : b.day) as MonsterKind[]) out.add(k);
       return out;
     };

@@ -135,6 +135,12 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - 4 vật phẩm `scroll_*` (`ItemDef.classScroll`, `CLASS_SCROLLS`); dùng cuộn (C2S `use`) = đổi lớp, cuộn mất. C2S `pathScroll` nhận cuộn của nhiệm vụ; `SelfState.lookSet`, `pathReady`. Bỏ C2S `classPick`, `classChange` và phí đổi lớp bằng xu.
   - Save cũ: không có `storyV: 2` mà đã qua "Đêm đầu tiên" thì chỉ số nhiệm vụ +1 (bỏ qua nhiệm vụ mới), nhận cuộn bất cứ lúc nào ở bảng O.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: dùng cuộn ở đâu cũng được nhưng cần 10 giây không đánh nhau; cuộn bán được ở Chợ, giao dịch được, cửa hàng không bán; nhiệm vụ thưởng 20 XP; "Để sau" đóng bảng chọn.
+- Sinh tồn đủ bộ (đợt 1 của "Major Survival Expansion"), người dùng yêu cầu ngày 2026-12-18 (dán bản 12 phần; luật ở đầu `shared/survival.ts`, `docs/GAME_RULES.md` §31–§36):
+  - Người dùng chọn: đợt 1 làm "Sinh tồn đủ bộ" (nước, khát, lọc nước, đồ ăn, nấu, trồng trọt, thời tiết, nhiệt độ, mệt mỏi và ngủ, bệnh và thuốc, bản thiết kế, tài nguyên mới); công trình sinh tồn chỉ đặt **trong rào nhà mình** (không có lại tường, bẫy); bản đồ lớn, thành phố, trại, NPC, thuyền để đợt sau (lúc đó dùng Reset thế giới, giữ tài khoản).
+  - Ai cũng biết sẵn bản thiết kế Bộ lọc nước cơ bản (`STARTER_BLUEPRINTS`). Bản thiết kế khác: nhiệm vụ, rương báu, ổ quái, hầm ngục, cửa hàng.
+  - Cây, đá, bụi mọc lại (giữ mật độ theo `NodeDef.regrowSec`), thay quyết định cũ "không mọc lại", vì bản yêu cầu muốn nguồn tài nguyên tái tạo.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số trong `shared/survival.ts` và `data.ts` (tốc độ khát, mệt, nhiệt độ, thời tiết, thời gian chế biến, giá bản thiết kế), nước biển không uống được, đồ ôi kiểu ngẫu nhiên theo phút, khe áo khoác (cloak) thứ 5 cho quần áo.
+- Changelog, người dùng yêu cầu ngày 2026-12-18 ("please add change logs each update"; chọn "File + bảng trong game"): **mỗi lần cập nhật thêm một mục ở đầu `CHANGELOG.md`** (định dạng ghi trong file). Bảng "📰 Có gì mới" trong game đọc file đó và tự mở một lần sau mỗi bản mới.
 - Chơi trên điện thoại / iPad bằng web, người dùng yêu cầu ngày 2026-12-18 ("test cho có thể thao tác trên điện thoại ipad ở web"; chi tiết ở `docs/GAME_RULES.md` §22):
   - `client/src/game/touch.ts`: joystick, nút ⚔ E F R Q Z X ☰ 🗺 🎒 💬, chạm màn hình = chuột trái, hai ngón = zoom, giữ lâu = chuột phải trong bảng. Chỉ bật khi `pointer: coarse` (hoặc `localStorage.wso_touch`).
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiết bị cảm ứng bỏ khung vuông, dùng cả màn hình; ẩn minimap và menu phải; vị trí và cỡ nút.
@@ -303,6 +309,15 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Hạn chế: chưa có khung đánh riêng cho quái (chỉ gồng); tỉ lệ phóng to không nguyên nên pixel lệch nhẹ; 🪙 🪶 không hiện trên Windows 10 (có từ trước).
 - Khi đưa lên server thật: chỉ đổi code, save cũ tự nhận (cls null → chọn lớp khi vào), cần khởi động lại server và mọi người F5.
 
+**Sinh tồn đủ bộ: xong, đã kiểm tra, đã push lên `main` ngày 2026-12-18; CHƯA lên server thật.**
+- Làm bằng 4 agent song song: server A (khát, mệt, nhiệt độ, ướt, bệnh, ngủ, câu cá, đồ hỏng, thời tiết, bản thiết kế, nhiệm vụ lưu theo id), server B (công trình, mọc lại, nai, đồ rơi bản thiết kế, cửa hàng), giao diện (HUD, thẻ Công trình, bảng công trình, Nhật ký N, bảng 📰 Có gì mới), đồ họa (13 công trình, nút mới, nai, áo khoác, ngủ, câu cá, thời tiết).
+- C2S `struct` có thêm `as?: 'in' | 'fuel'` (gỗ trong lửa trại vừa là nguyên liệu vừa là chất đốt).
+- `npm run typecheck` sạch; test-rules 126/126; test-world 178/178; test-monsters 30/30; test-dungeon 38/38; test-survival (mới) 30/30; test-structures (mới) 26/26.
+- Smoke: thêm bước chương 1 (đặt lửa trại, than, bộ lọc, nước lọc) trong `smoke-v3.ts`; bước nâng nhà tìm nhiệm vụ theo id; `smoke-shop.ts` sửa theo bộ quà khởi đầu (2 nước sạch), bình rỗng trả lại, chỉ tìm hồ nước ngọt (bản đồ không có hồ đi tới được thì bỏ qua phần uống ở hồ), chặt bụi trước để lên cấp không bù thể lực; thông báo bệnh (🤢 🦠) không tính là lỗi; `smoke-trade.ts` lấp đầy túi theo trạng thái mới nhất, dùng đất sét thay quả mọng.
+- Smoke đầy đủ: lượt cuối 55 bước qua, hỏng 1 bước "server corrected 16 walking steps" của bot cửa hàng lúc máy đang bận (jest của dự án khác ngốn bộ nhớ); chạy riêng `SMOKE_ONLY=shop` 2 lần liền đều qua; các phần house, trade, shop đã qua riêng.
+- E2E Chrome headless của agent giao diện 34/34 (HUD, Nhật ký, Có gì mới, thẻ Công trình, đặt lửa trại, nấu, ngủ). Chưa thử bằng trình duyệt: trồng trọt, câu cá, múc nước, thùng nước. Đồ họa chỉ kiểm bằng trang thử; hiệu ứng rét đậm / nắng nóng rất nhạt.
+- Khi đưa lên server thật: chỉ đổi code; thế giới cũ được thêm thảo dược, nấm, sét, cát một lần; tiến độ nhiệm vụ chuyển sang lưu theo id (người cũ bỏ qua nhiệm vụ chương 1 chen trước); cần khởi động lại server và mọi người F5.
+
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
 ## Kiến trúc
@@ -360,6 +375,7 @@ npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần s
   2. Chạy song song nhiều agent (BE, FE, có thể thêm), chia rõ file nào agent nào sở hữu.
   3. Tự ghép và kiểm tra: typecheck, smoke, Chrome headless.
   4. Báo người dùng, chờ đồng ý rồi mới đưa lên server thật.
+- Mỗi lần cập nhật: thêm mục mới ở đầu `CHANGELOG.md` (người chơi đọc, viết ngắn, tiếng Việt).
 - Git:
   - Chỉ commit khi người dùng yêu cầu. Đẩy lên `main`.
   - Không commit `data/`, `client/dist`, `node_modules`.

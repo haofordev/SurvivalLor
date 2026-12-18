@@ -125,7 +125,7 @@ export function talentEffects(t: TalentRanks, innate: TalentId | null | undefine
   const r = (id: TalentId) => Math.max(0, Math.min(t[id] ?? 0, TALENTS[id].maxRank)) + (innate === id ? INNATE_BONUS : 0);
   const base = vitalMax(level);
   return {
-    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager') },
+    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: 0, sand: 0 },
     damageMult: 1 + 0.15 * r('strength'),
     cooldownMult: Math.max(0.55, 1 - 0.08 * r('agility')),
     damageTakenMult: Math.max(0.4, 1 - 0.1 * r('toughness')),

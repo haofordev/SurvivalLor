@@ -29,6 +29,9 @@ export interface HouseDeps {
   reinforce(): void;
   repair(): void;
   openStorage(): void;
+  /** Sleep at home (C2S sleep; survival 2026-12-18). */
+  sleep?(): void;
+  sleeping?(): boolean;
 }
 
 const TIER_ICON = ['', '⛺', '🛖', '🏠', '🏘️', '🏰'];
@@ -129,6 +132,15 @@ export class HousePanel extends Panel {
       ]),
     );
     if (!reach) out.push(el('div', { class: 'hint warn', text: '⚠ Hãy vào trong hàng rào nhà (hoặc đứng cạnh nhà) để nâng cấp, gia cố, sửa và mở kho.' }));
+    if (this.deps.sleep) {
+      const asleep = this.deps.sleeping?.() ?? false;
+      out.push(
+        el('div', { class: 'house-section house-sleep' }, [
+          el('button', { class: 'btn btn-primary', text: asleep ? '💤 Đang ngủ' : '💤 Ngủ', disabled: !reach || asleep, onclick: () => this.deps.sleep?.() }),
+          el('span', { class: 'hint', text: ' Đứng gần nhà (hoặc giường) để ngủ: hồi tỉnh táo, hồi máu nhanh. Mọi người cùng ngủ thì đêm trôi nhanh (trừ trăng máu).' }),
+        ]),
+      );
+    }
 
     // --- repair
     const missing = Math.max(0, maxArmor - h.hp);

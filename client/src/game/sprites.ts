@@ -2,6 +2,7 @@
  * Pre-rendered placeholder sprites (canvas shapes), drawn once and reused every frame.
  * Sprite drawing code works in tile units with (0,0) = top-left of the entity's tile.
  */
+import { BUILDINGS } from '../../../shared/index';
 import type { BuildingType, NodeKind } from '../../../shared/index';
 import { rng } from '../util/color';
 
@@ -190,11 +191,12 @@ function bushSprite(seed: number): Sprite {
   });
 }
 
-const VARIANTS: Record<NodeKind, number> = { tree: 5, rock: 3, bush: 2 };
+/** Vector node sprites (the survival kinds herb / mushroom / clay / sand are pixel props, art/props.ts). */
+const VARIANTS: Partial<Record<NodeKind, number>> = { tree: 5, rock: 3, bush: 2 };
 const nodeCache = new Map<string, Sprite>();
 
 export function nodeSprite(kind: NodeKind, hash: number): Sprite {
-  const v = Math.floor(hash * VARIANTS[kind]);
+  const v = Math.floor(hash * (VARIANTS[kind] ?? 2));
   const key = `${kind}${v}`;
   let s = nodeCache.get(key);
   if (!s) {
@@ -403,7 +405,8 @@ function coreSprite(level: number): Sprite {
   }
 }
 
-const BUILDING_DRAW: Record<Exclude<BuildingType, 'core'>, () => Sprite> = {
+/** Vector building sprites; survival structures are pixel props (art/props.ts), others missing here get genericSprite. */
+const BUILDING_DRAW: Partial<Record<Exclude<BuildingType, 'core'>, () => Sprite>> = {
   chest: () =>
     makeSprite(0, -0.2, 1, 1.2, (g) => {
       shadow(g, 0.5, 0.88, 0.42, 0.1);
@@ -653,6 +656,21 @@ const BUILDING_DRAW: Record<Exclude<BuildingType, 'core'>, () => Sprite> = {
     }),
 };
 
+/** Fallback for a building type without a drawing: a small crate in its colour. */
+function genericSprite(color: string): Sprite {
+  return makeSprite(0, -0.2, 1, 1.2, (g) => {
+    shadow(g, 0.5, 0.88, 0.4, 0.1);
+    g.fillStyle = color;
+    rrect(g, 0.16, 0.1, 0.68, 0.76, 0.06);
+    g.fill();
+    g.strokeStyle = 'rgba(0,0,0,0.45)';
+    g.lineWidth = 0.03;
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(0.16, 0.1, 0.68, 0.12);
+  });
+}
+
 const buildingCache = new Map<string, Sprite>();
 
 /** Sprite for a building type; `level` only matters for the core. */
@@ -676,7 +694,7 @@ export function buildingSprite(type: BuildingType, level = 1): Sprite {
   const key = type === 'core' ? `core${tier}` : type;
   let s = buildingCache.get(key);
   if (!s) {
-    s = type === 'core' ? coreSprite(tier) : BUILDING_DRAW[type]();
+    s = type === 'core' ? coreSprite(tier) : (BUILDING_DRAW[type] ?? (() => genericSprite(BUILDINGS[type].color)))();
     buildingCache.set(key, s);
   }
   return s;

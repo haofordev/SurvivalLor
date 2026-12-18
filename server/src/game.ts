@@ -78,11 +78,15 @@ import { handleItemUpgrade, handleShopBuy, handleShopSell } from './shop';
 import { SiteManager } from './sites';
 import { giveStarterTools, itemList } from './starter';
 import { StorySystem } from './story';
+import { handlePlace, handleStruct, updateStructures } from './structures';
+import { updateNodeRegrowth } from './nodes';
 import { writeBackup, writeFileAtomic } from './store';
 import { updateTurrets } from './towers';
 import { TownSystem } from './towns';
 import { TradeSystem } from './trade';
 import { TreasureSystem } from './treasures';
+import { WeatherSystem } from './weather';
+import { clockMult, giveSurvivalKit, handleFish, handleSleep, handleWake, nightSkipActive, stopFishing, wake, worldEnv } from './survival';
 import { isInt, isItemId, itemLabel } from './util';
 import { buildingState, nodeState, type Building, type World } from './world';
 import { handleTalent, handleTalentReset } from './xp';
@@ -132,7 +136,12 @@ const DUNGEON_BLOCKED = new Set([
   'drink',
   'itemUpgrade',
   'gearUpgrade',
+  'sleep',
+  'fish',
 ]);
+/** C2S messages that wake a sleeping player (survival.ts) and stop fishing. */
+const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'coreRepair', 'dungeonEnter']);
+const STOP_FISHING = new Set([...WAKING, 'select', 'swap', 'sleep']);
 
 export interface GameOptions {
   world: World;
@@ -172,6 +181,8 @@ export class Game {
   readonly trades: TradeSystem;
   readonly dungeons: DungeonSystem;
   readonly projectiles: ProjectileSystem;
+  /** Weather of the open world (survival 2026-12-18, weather.ts): isRaining(), isHeavyRain(). */
+  readonly weather: WeatherSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private readonly resetHook?: (by: string, newMap: boolean) => Promise<void>;
@@ -204,6 +215,7 @@ export class Game {
     this.trades = new TradeSystem(this);
     this.dungeons = new DungeonSystem(this);
     this.projectiles = new ProjectileSystem(this);
+    this.weather = new WeatherSystem(this);
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -409,7 +421,15 @@ export class Game {
   }
 
   timeState(): TimeState {
-    return { day: this.world.day, t: Math.round(this.world.t * 1e5) / 1e5, bloodMoon: this.blood.isBloodDay(this.world.day) };
+    return {
+      day: this.world.day,
+      t: Math.round(this.world.t * 1e5) / 1e5,
+      bloodMoon: this.blood.isBloodDay(this.world.day),
+      weather: this.weather.kind,
+      weatherLeft: Math.max(0, Math.round(this.weather.left)),
+      env: Math.round(worldEnv(this) * 10) / 10,
+      ...(nightSkipActive(this) ? { fastNight: true } : {}),
+    };
   }
 
   // ---------------------------------------------------------------- Connections
@@ -521,6 +541,8 @@ export class Game {
       log(`${p.name} got the starter tools: ${kit.given.join(', ')}`);
     }
     if (kit.full) this.toast(s, `Túi đồ đầy: dọn một ô rồi vào lại để nhận ${itemList(STARTER_TOOLS)} miễn phí`, 'error');
+    // Survival starter kit (bottles, water, berries) and the first journal page, once per character.
+    if (giveSurvivalKit(this, p) === 'full') this.toast(s, 'Túi đồ đầy: dọn 3 ô rồi vào lại để nhận bình nước và đồ ăn khởi đầu', 'error');
     this.story.check(p);
   }
 
@@ -620,6 +642,11 @@ export class Game {
       this.toast(s, 'Không làm được trong hầm ngục', 'error');
       return;
     }
+    // Survival: acting wakes a sleeper; acting or switching items stops fishing.
+    if (typeof m.t === 'string') {
+      if (p.surv.sleeping && WAKING.has(m.t)) wake(this, p, 'Bạn đã thức dậy');
+      if (p.surv.fishing && STOP_FISHING.has(m.t)) stopFishing(this, p);
+    }
     switch (m.t) {
       case 'pos':
         return handlePos(this, s, p, m);
@@ -653,6 +680,18 @@ export class Game {
         return handleUse(this, s, p, m);
       case 'drink':
         return handleDrink(this, s, p);
+      // Survival 2026-12-18 (survival.ts)
+      case 'sleep':
+        return handleSleep(this, s, p);
+      case 'wake':
+        return handleWake(this, p);
+      case 'fish':
+        return handleFish(this, s, p);
+      // Survival structures (structures.ts)
+      case 'place':
+        return handlePlace(this, s, p, m);
+      case 'struct':
+        return handleStruct(this, s, p, m);
       case 'swap':
         return handleSwap(p, m);
       case 'respawn':
@@ -1019,7 +1058,8 @@ export class Game {
 
     const w = this.world;
     w.simTime += dt;
-    w.t += dt / this.cycleSeconds;
+    // Night skip (survival.ts): every open-world player asleep at night = the clock runs SLEEP_TIME_MULT times faster.
+    w.t += (dt * clockMult(this)) / this.cycleSeconds;
     while (w.t >= 1) {
       w.t -= 1;
       const prevDay = w.day;
@@ -1027,6 +1067,7 @@ export class Game {
       this.onDawn(prevDay);
     }
 
+    this.weather.update(dt);
     updateVitals(this, dt);
     this.regrowAcc += dt;
     if (this.regrowAcc >= 0.5) {
@@ -1040,6 +1081,8 @@ export class Game {
     this.dungeons.update(dt);
     this.projectiles.update();
     updateTurrets(this);
+    updateStructures(this, dt);
+    updateNodeRegrowth(this, dt);
     this.treasures.update(dt);
     this.trades.update();
 

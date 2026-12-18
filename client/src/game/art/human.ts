@@ -8,10 +8,11 @@ import { RASTER, mat, type Mat, type PixelSprite, type Raster, type Sample } fro
 
 export type V3 = [number, number, number];
 
-export type WeaponKind = 'none' | 'sword' | 'greatsword' | 'knife' | 'spear' | 'bow' | 'staff' | 'axe' | 'pick' | 'hammer' | 'scepter' | 'item';
-export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach';
-export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach'];
-export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4 };
+export type WeaponKind = 'none' | 'sword' | 'greatsword' | 'knife' | 'spear' | 'bow' | 'staff' | 'axe' | 'pick' | 'hammer' | 'scepter' | 'item' | 'rod';
+/** sleep (survival 2026-12-18): lying on the back, breathing (2 frames). */
+export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep';
+export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep'];
+export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4, sleep: 2 };
 
 const WEAPON_OF: Partial<Record<ItemId, WeaponKind>> = {
   stone_sword: 'sword',
@@ -24,8 +25,9 @@ const WEAPON_OF: Partial<Record<ItemId, WeaponKind>> = {
   stone_pickaxe: 'pick',
   crystal_hammer: 'hammer',
   royal_scepter: 'scepter',
+  fishing_rod: 'rod',
 };
-export const WEAPON_KINDS: WeaponKind[] = ['none', 'sword', 'greatsword', 'knife', 'spear', 'bow', 'staff', 'axe', 'pick', 'hammer', 'scepter', 'item'];
+export const WEAPON_KINDS: WeaponKind[] = ['none', 'sword', 'greatsword', 'knife', 'spear', 'bow', 'staff', 'axe', 'pick', 'hammer', 'scepter', 'item', 'rod'];
 
 export function weaponKind(held: ItemId | null | undefined): WeaponKind {
   if (!held) return 'none';
@@ -41,6 +43,8 @@ export interface HumanSpec {
   /** Worn armor gear tier 0 (none) .. 3. */
   tier: number;
   weapon: WeaponKind;
+  /** Worn cloak (gear part 'cloak', survival 2026-12-18): 0 none, 1 warm cloak, 2 raincoat, 3 winter coat. Missing = 0. */
+  cloak?: number;
 }
 
 // ---------------------------------------------------------------- vector helpers
@@ -310,6 +314,7 @@ const IDLE_WD: Record<WeaponKind, V3> = {
   pick: [-0.3, 0.22, 0.93],
   hammer: [-0.25, 0.22, 0.94],
   scepter: [0.35, 0.1, 0.9],
+  rod: [0.75, 0.12, 0.66],
 };
 
 function attackKind(w: WeaponKind): 'slash' | 'thrust' | 'bow' | 'staff' | 'punch' | 'chop' | 'reach' {
@@ -330,6 +335,7 @@ function attackKind(w: WeaponKind): 'slash' | 'thrust' | 'bow' | 'staff' | 'punc
     case 'hammer':
       return 'chop';
     case 'item':
+    case 'rod':
       return 'reach';
     default:
       return 'punch';
@@ -346,6 +352,7 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
   if (w === 'sword' || w === 'knife' || w === 'axe' || w === 'pick' || w === 'hammer' || w === 'item') p.hr = [0.12, 0.17, 0.47];
   else if (w === 'greatsword') p.hr = [0.12, 0.16, 0.5];
   else if (w === 'spear' || w === 'staff' || w === 'scepter') p.hr = [0.08, 0.19, 0.52];
+  else if (w === 'rod') p.hr = [0.16, 0.14, 0.52];
   if (w === 'bow') {
     p.hl = [0.14, -0.17, 0.5];
     p.nock = false;
@@ -456,6 +463,17 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
       p.hr = track<V3>([[0, p.hr], [0.5, [0.3, 0.1, 0.56]], [1, p.hr]], e);
       p.lean = 0.05 * Math.sin(e * Math.PI);
       break;
+    case 'sleep': {
+      // lying on the back, arms by the sides, chest rising and falling
+      p.fall = (Math.PI / 2) * 0.97;
+      p.bob = 0.006 * Math.sin(ph);
+      p.hr = [0.02, 0.21, 0.4];
+      p.hl = [0.02, -0.21, 0.4];
+      p.fl = [0.02, -0.07, 0];
+      p.fr = [0.02, 0.07, 0];
+      p.nod = 0.1;
+      break;
+    }
     case 'death': {
       const t = smooth(Math.min(1, e * 1.25));
       p.fall = t * (Math.PI / 2) * 0.97;
@@ -547,6 +565,13 @@ function drawWeapon(R: Raster, w: WeaponKind, g: V3, d: V3, side: V3, pose: Huma
     case 'item':
       R.sphere(...at(0.03), 0.04, mat('#c87a3a'));
       return null;
+    case 'rod': {
+      // fishing rod: a long thin pole with a reel; the line is drawn live from the tip (characters.ts)
+      cap(at(-0.1), at(0.25), 0.016, 0.013, WOOD);
+      cap(at(0.25), at(0.78), 0.011, 0.006, mat('#c8a46a'), true);
+      R.sphere(...at(0.05, 0.03), 0.026, STEEL_DARK);
+      return at(0.79);
+    }
     default:
       return null;
   }
@@ -718,6 +743,9 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     const cp: V3 = add(chest, rotZ([0, s * (fem ? 0.055 : 0.068), 0.01], tw));
     R.capsule(...hp, ...cp, fem ? 0.072 : 0.07, fem ? 0.07 : 0.08, out.shirt, tfx, true);
   }
+  const cloakKind = spec.cloak ?? 0;
+  if (cloakKind > 0) drawCloak(R, cloakKind, pelvis, chest, shL, shR, tr, chestU, hipU, shW, tw, pose.sway, fem);
+
   // hips / pants top
   R.capsule(pelvis[0], -hipW, hipU, pelvis[0], hipW, hipU, 0.07, 0.07, out.pants);
   if (out.skirt) {
@@ -812,7 +840,7 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   }
 
   // cape (two panels folding toward a center line)
-  if (out.cape) {
+  if (out.cape && !cloakKind) {
     const sway = pose.sway;
     const topF = chest[0] - 0.095;
     const botF = -0.13 - sway * 0.16;
@@ -887,6 +915,48 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   R.mark('hand', ...handR);
   R.mark('lhand', ...handL);
   R.mark('head', head[0], head[1], head[2] + headR + 0.05);
+}
+
+// ---------------------------------------------------------------- cloaks (survival 2026-12-18)
+
+const CLOAKS = [
+  null,
+  { body: mat('#7a4a2a'), trim: mat('#d8c8a8'), fur: true, len: 0.3 }, // warm cloak: brown with a fur collar
+  { body: mat('#f0c030'), trim: mat('#c89a18'), fur: false, len: 0.22 }, // raincoat: yellow
+  { body: mat('#eae6dc'), trim: mat('#ffffff'), fur: true, len: 0.16 }, // winter coat: white fur
+];
+
+/** A coat over the torso (open at the front for the warm cloak), a back panel down to the knees, and a collar. */
+function drawCloak(R: Raster, kind: number, pelvis: V3, chest: V3, shL: V3, shR: V3, tr: number, chestU: number, hipU: number, shW: number, tw: number, sway: number, fem: boolean): void {
+  const c = CLOAKS[kind];
+  if (!c) return;
+  const furFx = (s: Sample): Mat | undefined => (c.fur && Math.abs(Math.sin(s.f * 97 + s.u * 131 + s.r * 71)) > 0.9 ? c.trim : undefined);
+  // coat around the torso, a bit wider than the shirt; the warm cloak is open in front
+  R.capsule(pelvis[0], 0, hipU - 0.05, ...chest, tr + 0.03, tr + 0.035, c.body, (s) => {
+    if (kind === 1 && s.nf > 0.82 && s.u < chestU - 0.02) return null;
+    if (kind === 2 && s.nf > 0.85 && Math.abs(s.r) < 0.012) return c.trim; // buttons line
+    return furFx(s);
+  });
+  for (const s of [-1, 1]) {
+    const hp: V3 = [pelvis[0], s * (fem ? 0.055 : 0.05), hipU - 0.04];
+    const cp: V3 = add(chest, rotZ([0, s * (fem ? 0.07 : 0.08), 0.01], tw));
+    R.capsule(...hp, ...cp, 0.085, 0.09, c.body, furFx, true);
+  }
+  // back panel to the knees
+  const topF = chest[0] - 0.1;
+  const botF = -0.14 - sway * 0.14;
+  const botU = c.len + sway * 0.08;
+  const tl: V3 = add([topF, 0, chestU + 0.03], rotZ([0, -shW * 1.05, 0], tw));
+  const trr: V3 = add([topF, 0, chestU + 0.03], rotZ([0, shW * 1.05, 0], tw));
+  const tc: V3 = [topF - 0.02, 0, chestU + 0.03];
+  const bl: V3 = [botF, -0.21, botU];
+  const bc: V3 = [botF - 0.05, 0, botU - 0.02];
+  const br: V3 = [botF, 0.21, botU];
+  const hem = (s: Sample) => (s.v > 0.92 ? c.trim : undefined);
+  R.quad(tl, tc, bc, bl, c.body, hem, -1);
+  R.quad(tc, trr, br, bc, c.body, hem, -1);
+  // collar (fur ring for the warm / winter coats, hood bunched for the raincoat)
+  R.capsule(...add(shL, [-0.015, 0.025, 0.035]), ...add(shR, [-0.015, -0.025, 0.035]), c.fur ? 0.06 : 0.05, c.fur ? 0.06 : 0.05, c.fur ? c.trim : c.body);
 }
 
 /** The model-space direction toward the camera for the current raster facing (blade flats face it). */

@@ -59,8 +59,20 @@ import {
   removeItem,
   talentEffects,
   weaponStats,
+  BODY_NORMAL,
+  CHAPTERS,
+  EXHAUSTED_MOVE,
+  FISH_RANGE,
+  REST_MAX,
+  Terrain,
+  BLUEPRINTS,
+  canAfford,
+  canPlaceOnTile,
+  isSeaWater,
+  structureLimit,
 } from '../../../shared/index';
 import type {
+  BuildingType,
   AdminCommand,
   BuildingState,
   C2S,
@@ -86,9 +98,13 @@ import type {
   StatusInst,
 } from '../../../shared/index';
 import { AdminPanel } from '../ui/admin';
+import { ChangelogPanel, changelogUnseen } from '../ui/changelog';
+import { JournalPanel } from '../ui/journal';
+import { StructurePanel } from '../ui/structure';
+import { PlacementGhost } from './placement';
 import { CharacterPanel } from '../ui/character';
 import { ClassPicker } from '../ui/classPicker';
-import { setItemContext } from '../ui/items';
+import { setBlueprintContext, setItemContext } from '../ui/items';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
 import { CraftPanel } from '../ui/craft';
@@ -174,7 +190,10 @@ type PanelName =
   | 'admin'
   | 'help'
   | 'map'
-  | 'gate';
+  | 'gate'
+  | 'structure'
+  | 'journal'
+  | 'changelog';
 
 /**
  * Isometric camera (2.5D update, 2026-12-17): the game view stays a square (viewSquare, black around it, HUD inside);
@@ -375,6 +394,14 @@ export class Game implements Scene {
   private optimisticUntil = 0;
   private focusAt = 0;
   private lastSkillSendAt = -1e9;
+  // ---- survival 2026-12-18
+  private readonly structPanel: StructurePanel;
+  /** Placement mode: the structure type being placed (C → 🏗 Công trình → Đặt), null when off. */
+  private placing: BuildingType | null = null;
+  private readonly ghost = new PlacementGhost();
+  private placeTile: { x: number; y: number; ok: boolean; why: string } | null = null;
+  private lastWakeAt = -1e9;
+  private lastFishAt = -1e9;
 
   constructor(parent: HTMLElement, w: Welcome, deps: GameDeps) {
     this.deps = deps;
@@ -422,6 +449,7 @@ export class Game implements Scene {
       onHelp: () => this.togglePanel('help'),
       onRespawn: () => this.deps.send({ t: 'respawn' }),
       onMenu: (id: MenuId) => (id === 'map' ? this.toggleMap() : this.togglePanel(id)),
+      onWake: () => this.wake(),
     });
     this.chat = new ChatOverlay(deps.chat, (text, channel: ChatChannel) => this.deps.send({ t: 'chat', text, channel }));
     const close = () => this.closePanels();
@@ -480,6 +508,23 @@ export class Game implements Scene {
       this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 },
     );
     setItemContext({ getEquip: () => this.me.equip, getHeld: () => this.me.inv[this.me.sel] });
+    setBlueprintContext(() => this.me.blueprints ?? []);
+    this.structPanel = new StructurePanel(
+      {
+        getInv,
+        getBuilding: (id) => this.world.buildings.get(id),
+        isMine: (b) => b.owner === this.status.username,
+        send: (id, op, slot, qty, as) => this.deps.send({ t: 'struct', id, op, slot, qty, as }),
+        openStorage: (b) => {
+          this.closePanels();
+          this.chestPanel.openFor(b.id, `${BUILDINGS[b.type].icon} ${BUILDINGS[b.type].name}`);
+          this.deps.send({ t: 'chestOpen', id: b.id });
+        },
+        openCraft: () => this.togglePanel('craft'),
+        nameOf: (u) => this.nameOf(u),
+      },
+      close,
+    );
     this.panels = {
       character: new CharacterPanel(
         {
@@ -523,6 +568,13 @@ export class Game implements Scene {
           getEquip: () => this.me.equip,
           gearUpgrade: (part) => this.deps.send({ t: 'gearUpgrade', part }),
           reforge: (slot) => this.deps.send({ t: 'reforge', slot }),
+          getBlueprints: () => this.me.blueprints ?? [],
+          ownHouseLevel: () => {
+            const h = this.dungeon ? null : this.home;
+            return h && h.owner === this.status.username ? (h.level ?? 1) : null;
+          },
+          ownStructures: () => this.ownStructures(),
+          startPlace: (type) => this.startPlace(type),
         },
         close,
       ),
@@ -550,6 +602,8 @@ export class Game implements Scene {
           reinforce: () => this.deps.send({ t: 'coreReinforce' }),
           repair: () => this.deps.send({ t: 'coreRepair' }),
           openStorage: () => this.openStorage(),
+          sleep: () => this.sleep(),
+          sleeping: () => !!this.me.sleeping,
         },
         close,
       ),
@@ -573,12 +627,15 @@ export class Game implements Scene {
       market: this.marketPanel,
       shop: new ShopPanel({ getInv, send }, close),
       admin: this.adminPanel,
-      help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day),
+      help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day, () => this.togglePanel('changelog')),
       map: this.minimap.panel,
       gate: this.gatePanel,
+      structure: this.structPanel,
+      journal: new JournalPanel(getMe, close),
+      changelog: new ChangelogPanel(close, () => this.hud.setChangelogNew(false)),
     };
     // The square game view (canvas + HUD + chat) sits centered on a black stage; panels float over the whole window.
-    this.view = el('div', { class: 'game' }, [this.canvas, this.hud.root, this.chat.root]);
+    this.view = el('div', { class: 'game' }, [this.canvas, this.ghost.root, this.hud.root, this.chat.root]);
     this.root = el('div', { class: 'game-stage' }, [
       this.view,
       el('div', { class: 'panels' }, Object.values(this.panels).map((p) => p.root)),
@@ -610,6 +667,8 @@ export class Game implements Scene {
       else this.togglePanel('help');
     }
     this.syncPicker();
+    this.hud.setChangelogNew(changelogUnseen());
+    this.maybeShowChangelog();
     // Test hook (headless E2E): localStorage wso_debug = 1 exposes the running game as window.__game.
     if (readPref('wso_debug') === '1') (window as unknown as { __game?: Game }).__game = this;
     this.lastFrame = performance.now();
@@ -626,6 +685,7 @@ export class Game implements Scene {
     this.hud.destroy();
     this.picker.hide();
     setItemContext(null);
+    setBlueprintContext(null);
     this.dungeonHud?.destroy();
     this.tradePanel.serverClosed(); // the server ends the trade when the player leaves: no tradeCancel
     for (const p of Object.values(this.panels)) if (p.isOpen && p !== this.chestPanel) p.hide();
@@ -697,6 +757,7 @@ export class Game implements Scene {
         this.world.removeBuilding(m.id);
         this.hitAt.delete(m.id);
         this.chestPanel.serverClosed(m.id);
+        this.structPanel.serverClosed(m.id);
         break;
       case 'fx':
         this.fx.add(m, m.kind === 'dmg' || m.kind === 'crit' ? this.fxHint(m.x, m.y) : undefined);
@@ -1032,6 +1093,7 @@ export class Game implements Scene {
         }
       }
       if (open === 'path' && !this.me.pathReady) toast('📜 Đã nhận Cuộn lớp: dùng cuộn (F khi cầm, chuột phải trong túi đồ) để có lớp. Sau đó mở bảng Kỹ năng (J).', 'info', 7000);
+      if (!mode) this.maybeShowChangelog();
     }
     if (mode) {
       this.closePanels();
@@ -1041,6 +1103,13 @@ export class Game implements Scene {
     }
   }
 
+
+  /** Opens "📰 Có gì mới" once per new version, when nothing else (picker, a panel) is in the way. */
+  private maybeShowChangelog(): void {
+    if (this.picker.isOpen || !changelogUnseen()) return;
+    if (Object.values(this.panels).some((p) => p.isOpen)) return;
+    this.panels.changelog.show();
+  }
 
   /** Inside the own house fence (class change). */
   private atOwnHome(): boolean {
@@ -1055,7 +1124,11 @@ export class Game implements Scene {
 
     // Movement prediction (same collision code as the server). Keys are screen directions (W = up the screen);
     // screenDirToWorld turns them into a unit world vector, so speed, collision and POS stay in world tiles.
-    if (this.canAct && !typing) {
+    if (this.canAct && !typing && this.me.sleeping) {
+      // Asleep: no movement; any movement input wakes (the server would wake us on a move too).
+      const moving = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => keys.has(k)) || this.input.stickX !== 0 || this.input.stickY !== 0;
+      if (moving) this.wake();
+    } else if (this.canAct && !typing) {
       let sx = 0;
       let sy = 0;
       if (keys.has('KeyW') || keys.has('ArrowUp')) sy -= 1;
@@ -1073,7 +1146,8 @@ export class Game implements Scene {
       if (dx !== 0 || dy !== 0) {
         // Slower for a moment after every hit, gather, shot or skill (ATTACK_SLOW_*): no free hit-and-run.
         // Class / attribute move speed (power.ts moveMult) and statuses (slow, root, iron wall) as on the server.
-        const base = PLAYER_SPEED * this.powerStats.moveMult * this.statusMove(now);
+        const tiredMult = this.me.cond?.includes('exhausted') ? EXHAUSTED_MOVE : 1;
+        const base = PLAYER_SPEED * this.powerStats.moveMult * this.statusMove(now) * tiredMult;
         const speed = now < this.slowUntil ? base * ATTACK_SLOW_MULT : base;
         const step = speed * dt;
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false);
@@ -1102,10 +1176,11 @@ export class Game implements Scene {
 
     this.updateHover();
     this.updateFog(dt, now);
+    this.updatePlacement();
 
     // Actions.
-    if (this.canAct) {
-      if (this.input.leftDown) this.hitHover();
+    if (this.canAct && !this.me.sleeping) {
+      if (this.input.leftDown && !this.placing) this.hitHover();
       if (keys.has('Space') && !typing) {
         const t = this.nearestTarget();
         if (t && 'blocked' in t) this.warnBlocked(t.blocked);
@@ -1229,6 +1304,23 @@ export class Game implements Scene {
   private updateHud(now: number): void {
     const me = this.me;
     this.hud.setBars(me.hp, me.maxHp, me.hunger, me.maxHunger, me.stamina, me.maxStamina);
+    // Survival readout; fields default for an older server.
+    const tm = this.time;
+    this.hud.setSurvival({
+      thirst: me.thirst ?? me.maxThirst ?? 1,
+      maxThirst: me.maxThirst ?? 1,
+      rest: me.rest ?? REST_MAX,
+      temp: me.temp ?? BODY_NORMAL,
+      feels: me.feels ?? tm.env ?? 20,
+      env: tm.env ?? 20,
+      wet: me.wet ?? 0,
+      cond: me.cond ?? [],
+      weather: tm.weather ?? 'clear',
+      weatherLeft: Math.max(0, (tm.weatherLeft ?? 0) - (now - this.timeAt) / 1000),
+      fastNight: !!tm.fastNight,
+      underground: !!this.dungeon,
+    });
+    this.hud.setSleeping(me.dead ? null : (me.sleeping ?? null), !!tm.fastNight);
     this.hud.setLevel(me.level, me.xp, me.xpNext);
     this.hud.setTalentPoints(me.talentPoints);
     this.hud.setSkillPoints(me.skillPoints ?? 0);
@@ -1275,7 +1367,7 @@ export class Game implements Scene {
     } else this.hud.setDanger(null);
 
     this.hud.setStory(this.storyView());
-    this.hud.setMode(this.drinkHint());
+    this.hud.setMode(this.placing ? null : this.drinkHint());
     this.chat.setTownAvailable(!!me.townId);
     // Panels: cheap signature checks; some depend on position (stations, house / chest range), so tick a few times a second.
     if (now - this.lastPanelTick > 200) {
@@ -1285,6 +1377,11 @@ export class Game implements Scene {
         const b = this.world.buildings.get(chestId);
         const ok = !!b && (b.type === 'core' ? this.houseReach(b, 1.2) : this.distToTile(b.x, b.y) <= INTERACT_RANGE + 1.2);
         if (!ok) this.chestPanel.hide();
+      }
+      const sid = this.structPanel.openId;
+      if (sid) {
+        const b = this.world.buildings.get(sid);
+        if (!b || this.distToTile(b.x, b.y) > INTERACT_RANGE + 1.2) this.structPanel.hide();
       }
       // Gate floor chooser: walked away from the gate.
       const gateId = this.gatePanel.gateId;
@@ -1312,8 +1409,15 @@ export class Game implements Scene {
     if (c.kind === 'have') progress = { have: countItem(this.me.inv, c.item), need: c.qty };
     else if (c.kind === 'kill') progress = { have: this.me.goalProgress ?? 0, need: c.qty };
     else if (c.kind === 'houseLevel') progress = { have: this.home?.level ?? 1, need: c.level };
-    const reward = `+${goal.reward.xp} XP${goal.reward.coin ? ` · +${goal.reward.coin} 🪙` : ''}`;
-    return { index: g + 1, total: STORY.length, title: goal.title, hint: goal.hint, progress, reward };
+    const rw = goal.reward;
+    const extra = [
+      ...Object.entries(rw.items ?? {}).map(([i, n]) => `${n} ${ITEMS[i as ItemId].icon}`),
+      ...(rw.blueprints ?? []).map((b) => `📘 ${BLUEPRINTS[b].name}`),
+    ];
+    const reward = `+${rw.xp} XP${rw.coin ? ` · +${rw.coin} 🪙` : ''}${extra.length ? ` · ${extra.join(' · ')}` : ''}`;
+    const ch = CHAPTERS.find((c) => c.n === (goal.chapter ?? 1));
+    const chapter = ch ? `📖 Chương ${ch.n}: ${ch.name}` : undefined;
+    return { index: g + 1, total: STORY.length, title: goal.title, hint: goal.hint, progress, reward, chapter };
   }
 
   private bossInView(): { name: string; hp: number; maxHp: number; phase?: number } | null {
@@ -1349,7 +1453,7 @@ export class Game implements Scene {
   /** Buildings that open with E: the own house, town members' houses (storage), accessible chests. */
   private canInteract(b: BuildingState): boolean {
     if (b.type === 'core') return this.houseAccess(b);
-    if (!BUILDINGS[b.type].container) return false;
+    if (!BUILDINGS[b.type].container && !BUILDINGS[b.type].place) return false;
     if (b.owner === this.status.username || this.status.isAdmin) return true;
     return !!this.town && this.town.members.includes(b.owner);
   }
@@ -1948,7 +2052,8 @@ export class Game implements Scene {
   /** E / right click. fromMouse: a right click far from home does nothing instead of opening the house panel. */
   private interact(fromMouse = false): void {
     if (!this.canAct || this.tradeBusy()) return;
-    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen) {
+    if (this.placing) return;
+    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen || this.structPanel.isOpen) {
       this.closePanels();
       return;
     }
@@ -2053,6 +2158,11 @@ export class Game implements Scene {
       this.deps.send({ t: 'chestOpen', id: b.id });
       return;
     }
+    // Survival structures (water barrel included: its panel has "Mở thùng").
+    if (BUILDINGS[b.type].place) {
+      this.structPanel.openFor(b.id);
+      return;
+    }
     this.chestPanel.openFor(b.id, b.owner === this.status.username ? '📦 Rương của bạn' : `📦 Rương của ${this.nameOf(b.owner)}`);
     this.deps.send({ t: 'chestOpen', id: b.id });
   }
@@ -2118,44 +2228,191 @@ export class Game implements Scene {
     this.deps.send({ t: 'use', slot });
   }
 
-  /** A water tile within DRINK_RANGE of the own player (same helper as the server). */
+  /**
+   * Fresh (lake / river) water within `range` of the own player, measured to the tile's nearest point like
+   * nearWater (collision.ts): 'fresh', 'sea' (only salt water near the map edge, isSeaWater) or null.
+   */
+  private waterNear(range: number): 'fresh' | 'sea' | null {
+    if (this.dungeon) return null; // no drinking underground
+    if (!nearWater(this.world, this.px, this.py, range)) return null;
+    const w = this.world;
+    const x0 = Math.max(0, Math.floor(this.px - range));
+    const x1 = Math.min(w.w - 1, Math.floor(this.px + range));
+    const y0 = Math.max(0, Math.floor(this.py - range));
+    const y1 = Math.min(w.h - 1, Math.floor(this.py + range));
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        if (w.terrainAt(tx, ty) !== Terrain.Water || isSeaWater(tx, ty, w.w, w.h)) continue;
+        const dx = Math.max(tx - this.px, 0, this.px - (tx + 1));
+        const dy = Math.max(ty - this.py, 0, this.py - (ty + 1));
+        if (dx * dx + dy * dy <= range * range) return 'fresh';
+      }
+    }
+    return 'sea';
+  }
+
+  /** A fresh water tile within DRINK_RANGE (drinking, filling bottles). */
   private get nearWater(): boolean {
-    if (this.dungeon) return false; // no drinking underground
-    return nearWater(this.world, this.px, this.py, DRINK_RANGE);
+    return this.waterNear(DRINK_RANGE) === 'fresh';
   }
 
   /**
-   * F: use the held food / medicine; otherwise drink at a lake or river when one is in reach (the water
-   * flask is kept for later when free water is right here); otherwise the usual "cannot use" hint.
+   * F, in order: a fishing rod near a lake → fish; empty bottles near a lake → fill them (C2S drink); the held food,
+   * drink, medicine, blueprint, tent → use; otherwise drink straight from a lake (untreated: may make you sick).
    */
   private useOrDrink(): void {
     const held = this.held;
-    const water = this.nearWater;
-    if (held && usable(held) && !(water && held === 'water')) {
-      this.useSlot(this.me.sel);
-      return;
-    }
-    if (!water) {
-      this.useSlot(this.me.sel);
-      return;
-    }
-    if (this.me.stamina >= this.me.maxStamina) {
-      this.warn('⚡ Thể lực đang đầy');
-      return;
-    }
+    const d = held ? ITEMS[held] : null;
     const now = performance.now();
+    if (d?.rod) {
+      const w = this.waterNear(FISH_RANGE);
+      if (w !== 'fresh') {
+        this.warn(w === 'sea' ? '🌊 Biển không câu được: tìm hồ, sông trong đất liền' : '🎣 Đứng sát hồ, sông để câu cá');
+        return;
+      }
+      if (this.me.fishing !== undefined) {
+        this.warn('🎣 Đang câu: đứng yên chờ cá cắn câu');
+        return;
+      }
+      if (now - this.lastFishAt < 800) return;
+      this.lastFishAt = now;
+      this.deps.send({ t: 'fish' });
+      return;
+    }
+    const water = this.waterNear(DRINK_RANGE);
+    if (held === 'empty_bottle') {
+      if (water !== 'fresh') {
+        this.warn(water === 'sea' ? '🌊 Nước biển mặn: tìm hồ, sông trong đất liền để múc nước' : '🫙 Đứng sát hồ, sông và bấm F để múc nước vào bình');
+        return;
+      }
+      if (now - this.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
+      this.lastDrinkAt = now;
+      this.deps.send({ t: 'drink' });
+      return;
+    }
+    if (held && usable(held)) {
+      this.useSlot(this.me.sel);
+      return;
+    }
+    if (water !== 'fresh') {
+      if (water === 'sea') this.warn('🌊 Nước biển mặn, không uống được');
+      else this.useSlot(this.me.sel);
+      return;
+    }
+    const me = this.me;
+    if (me.stamina >= me.maxStamina && (me.thirst ?? 0) >= (me.maxThirst ?? 0)) {
+      this.warn('💧 Bạn không khát');
+      return;
+    }
     if (now - this.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
     this.lastDrinkAt = now;
     this.deps.send({ t: 'drink' });
   }
 
-  /** Bottom hint while a drink would help: near water, stamina not full, F would not eat the held item. */
+  /** Bottom hint: fishing in progress; rod / empty bottle / thirst near a lake (only when F would do that). */
   private drinkHint(): string | null {
     const me = this.me;
-    if (!this.canAct || me.stamina >= me.maxStamina || !this.nearWater) return null;
+    if (!this.canAct) return null;
+    if (me.fishing !== undefined) return '🎣 Đang câu cá… đứng yên chờ cá cắn câu (di chuyển để thôi)';
     const held = this.held;
-    if (held && usable(held) && held !== 'water') return null;
-    return '💧 F: uống nước (hồi đầy thể lực)';
+    if (held && ITEMS[held].rod) return this.waterNear(FISH_RANGE) === 'fresh' ? '🎣 F: thả câu' : null;
+    if (!this.nearWater) return null;
+    if (held === 'empty_bottle') return '🫙 F: múc nước vào bình (nước chưa lọc)';
+    if (held && usable(held)) return null;
+    if (me.stamina >= me.maxStamina && (me.thirst ?? 0) >= (me.maxThirst ?? 0)) return null;
+    return '💧 F: uống nước hồ (chưa lọc, có thể đau bụng)';
+  }
+
+  // ================================================================ survival: sleep, structures, placement
+
+  private sleep(): void {
+    if (!this.canAct) return;
+    this.closePanels();
+    this.deps.send({ t: 'sleep' });
+  }
+
+  /** Wake up (any key, movement, the overlay button); optimistic so movement is not blocked until the next snap. */
+  private wake(): void {
+    const now = performance.now();
+    if (now - this.lastWakeAt < 300) return;
+    this.lastWakeAt = now;
+    this.deps.send({ t: 'wake' });
+    this.me.sleeping = undefined;
+  }
+
+  /** Own placed survival structures by type (limit and the build tab). */
+  private ownStructures(): Map<BuildingType, number> {
+    const out = new Map<BuildingType, number>();
+    for (const b of this.world.buildings.values()) {
+      if (b.type === 'core' || b.owner !== this.status.username || !BUILDINGS[b.type].place) continue;
+      out.set(b.type, (out.get(b.type) ?? 0) + 1);
+    }
+    return out;
+  }
+
+  private startPlace(type: BuildingType): void {
+    if (this.dungeon) {
+      this.warn('🏗 Không đặt công trình trong hầm ngục');
+      return;
+    }
+    this.closePanels();
+    this.placing = type;
+    this.input.leftDown = false;
+    this.ghost.show(type);
+  }
+
+  private cancelPlace(): void {
+    if (!this.placing) return;
+    this.placing = null;
+    this.placeTile = null;
+    this.ghost.hide();
+  }
+
+  /** Why the structure cannot go on tile (tx, ty) ('' = it can; the server checks the same and more). */
+  private placeCheck(type: BuildingType, tx: number, ty: number): string {
+    const def = BUILDINGS[type];
+    const h = this.home;
+    if (!h || h.owner !== this.status.username) return 'Bạn chưa có nhà';
+    if (def.blueprint && !(this.me.blueprints ?? []).includes(def.blueprint)) return `Cần bản thiết kế ${BLUEPRINTS[def.blueprint].name}`;
+    if (!insideFence(this.houseLike(h), tx + 0.5, ty + 0.5)) return 'Chỉ đặt trong hàng rào nhà mình';
+    if (tx === h.x && ty === h.y) return 'Ô của ngôi nhà';
+    if (!canPlaceOnTile(this.world, tx, ty)) return 'Ô đã có thứ khác (cây, đá, nước, công trình)';
+    if (def.blocksPlayer && Math.floor(this.px) === tx && Math.floor(this.py) === ty) return 'Bạn đang đứng ở ô này';
+    let used = 0;
+    for (const n of this.ownStructures().values()) used += n;
+    if (used >= structureLimit(h.level ?? 1)) return `Đã đủ ${structureLimit(h.level ?? 1)} công trình: nâng cấp nhà để đặt thêm`;
+    if (!canAfford(this.me.inv, def.cost)) return 'Không đủ nguyên liệu';
+    return '';
+  }
+
+  /** Placement ghost on the hovered tile (every frame while placing). */
+  private updatePlacement(): void {
+    const type = this.placing;
+    if (!type) return;
+    if (!this.canAct || !this.input.mouseIn) {
+      this.placeTile = null;
+      this.ghost.update(null, false, '');
+      return;
+    }
+    const tx = Math.floor(this.mouseWX);
+    const ty = Math.floor(this.mouseWY);
+    const why = this.placeCheck(type, tx, ty);
+    this.placeTile = { x: tx, y: ty, ok: !why, why };
+    const r = this.renderer;
+    this.ghost.update([r.project(tx, ty), r.project(tx + 1, ty), r.project(tx + 1, ty + 1), r.project(tx, ty + 1)], !why, why);
+  }
+
+  /** Left click while placing: send it (the server answers with the building or an error toast). */
+  private confirmPlace(): void {
+    const type = this.placing;
+    const t = this.placeTile;
+    if (!type || !t) return;
+    if (!t.ok) {
+      this.warn(`🏗 ${t.why}`);
+      return;
+    }
+    this.deps.send({ t: 'place', type, x: t.x, y: t.y });
+    this.cancelPlace();
   }
 
   private stationNear(station: StationType): boolean {
@@ -2183,17 +2440,18 @@ export class Game implements Scene {
 
   private togglePanel(name: PanelName): void {
     if (name !== 'trade' && this.tradeBusy()) return;
+    this.cancelPlace();
     const wasOpen = this.panels[name].isOpen;
     this.closePanels();
     if (wasOpen) return;
     if (name === 'admin' && !this.status.isAdmin) return;
-    if (name === 'chest' || name === 'gate') return; // opened through interact()
+    if (name === 'chest' || name === 'gate' || name === 'structure') return; // opened through interact()
     if (name === 'trade') return; // opened by the server (S2C trade)
     if (name === 'house' && this.dungeon) {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
       return;
     }
-    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && !this.canAct) return;
+    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'changelog' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -2215,6 +2473,11 @@ export class Game implements Scene {
       return;
     }
     if (e.repeat) return;
+    // Asleep: any key wakes (and does nothing else).
+    if (this.me.sleeping && !this.picker.isOpen && !this.me.dead) {
+      this.wake();
+      return;
+    }
     if (this.picker.isOpen) {
       // Choosing: only the chat works; Esc closes the class scroll choice ("Để sau").
       if (code === 'Escape' && this.picker.openMode === 'path') {
@@ -2224,6 +2487,10 @@ export class Game implements Scene {
       return;
     }
     if (code === 'Escape') {
+      if (this.placing) {
+        this.cancelPlace();
+        return;
+      }
       this.closePanels();
       return;
     }
@@ -2254,6 +2521,9 @@ export class Game implements Scene {
         return;
       case 'KeyM':
         this.toggleMap();
+        return;
+      case 'KeyN':
+        this.togglePanel('journal');
         return;
     }
     if (!this.canAct) return;
@@ -2290,6 +2560,11 @@ export class Game implements Scene {
 
   private onMouseDown(button: number): void {
     if (!this.canAct) return;
+    if (this.placing) {
+      if (button === 0) this.confirmPlace();
+      else if (button === 2) this.cancelPlace();
+      return;
+    }
     if (button === 2) {
       // Right click = E (hovered house / chest first, else the nearest thing in reach, else the house panel).
       this.interact(true);
@@ -2376,14 +2651,21 @@ function statusTip(id: StatusInst['id'], power: number, left: number): string {
     spirit: 'linh thú tấn công quái gần nhất',
     evade: 'mọi đòn quái đều trượt',
     focus: `+${p}% chí mạng`,
+    sick: 'thể lực hồi chậm, đói và khát nhanh, mất máu dần · uống thuốc thảo dược',
+    infected: 'không hồi máu, mất máu dần · dùng thuốc sát trùng',
+    clean: 'không bị nhiễm trùng',
+    well_fed: 'hồi máu và thể lực nhanh hơn',
   };
   return `${what[id] ?? STATUSES[id].name} · còn ${Math.ceil(left)} giây${id === 'poison' || id === 'bleed' || id === 'burn' ? ' · 🧴 Thuốc giải chữa được' : ''}`;
 }
 
-/** Items `use` accepts: food, medicine, anything restoring stamina (the water flask), antidote, class scrolls. */
+/**
+ * Items `use` accepts: food, drinks, medicine (cures), anything restoring stamina, antidote, class scrolls, and
+ * (survival 2026-12-18) blueprint items (learn) and the tent (sleep here).
+ */
 function usable(item: ItemId): boolean {
   const d = ITEMS[item];
-  return !!(d.food || d.heal || d.stamina || d.cleanse || d.classScroll);
+  return !!(d.food || d.heal || d.stamina || d.cleanse || d.classScroll || d.thirst || d.cures?.length || d.buff || d.blueprint || d.tent);
 }
 
 /** Guarantees INV_SIZE entries (null for empty) whatever the server sends. */

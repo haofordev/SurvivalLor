@@ -20,6 +20,7 @@ import {
   type TreasureState,
   type TreasureTier,
 } from '../../shared/index';
+import { rollBlueprintDrop } from './structures';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { minTileDist, tileDist, type Tile } from './mapgen';
@@ -224,6 +225,9 @@ export class TreasureSystem {
         return;
       }
     }
+    // Survival 2026-12-18: a chance of one blueprint item of the tier's pool (BLUEPRINT_DROP); only if it fits too.
+    const bp = rollBlueprintDrop(c.tier);
+    if (bp && addItem(copy, bp, 1) === 0) loot.set(bp, (loot.get(bp) ?? 0) + 1);
     for (const [item, qty] of loot) addItem(p.inv, item, qty);
     this.openings.delete(o.key);
     this.remove(c);
