@@ -53,12 +53,14 @@ export class TouchControls {
       btn('Q', 'KeyQ', 'tc-q tc-skill'),
       btn('Z', 'KeyZ', 'tc-z tc-skill'),
       btn('X', 'KeyX', 'tc-x tc-skill'),
+      btn('V', 'KeyV', 'tc-v tc-skill'),
     ]);
     // ☰ shows the HUD side menu (hidden on touch to free the screen); 🗺 = M (the minimap is hidden on touch too).
     const menu = el('div', { class: 'tc-menu' }, [
       btn('☰', 'Menu', 'tc-small'),
       btn('🗺', 'KeyM', 'tc-small'),
       btn('🎒', 'KeyI', 'tc-small'),
+      btn('🧙', 'KeyO', 'tc-small'),
       btn('💬', 'Enter', 'tc-small'),
     ]);
     this.root = el('div', { class: 'touch-controls' }, [stick, actions, menu]);
