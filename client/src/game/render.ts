@@ -25,7 +25,10 @@ import {
   INTERACT_RANGE,
   MONSTER_RADIUS,
   MONSTERS,
+  MONSTER_MODS,
+  MONSTER_TIERS,
   NEST_RADIUS,
+  STATUSES,
   NEST_TIER_BONUS,
   NODES,
   PLAYER_RADIUS,
@@ -35,11 +38,11 @@ import {
   rangedOf,
   safeRadius,
 } from '../../../shared/index';
-import type { BuildingState, BuildingType, DungeonView, Landmark, MonsterKind, NodeKind, NodeState, TimeState, TreasureState } from '../../../shared/index';
+import type { BuildingState, BuildingType, DungeonView, Landmark, MonsterKind, NodeKind, NodeState, StatusId, TimeState, TreasureState } from '../../../shared/index';
 import { clockText, powerText } from '../ui/dungeon';
 import { hashString, rng } from '../util/color';
 import { WallBlocks, WALL_H } from './blocks';
-import { FLY_HEIGHT, Figures, MONSTER_HALF_W, MONSTER_TOP, PLAYER_TOP, type EyeSink } from './characters';
+import { FLY_HEIGHT, Figures, MONSTER_HALF_W, MONSTER_TOP, PLAYER_TOP, monsterTop, tierScale, type EyeSink } from './characters';
 import type { MonsterView, PlayerView, RemotePlayer } from './entities';
 import type { FxLayer } from './fx';
 import { ISO_H, ISO_LIFT, ISO_W, UPRIGHT_SCALE, isoMatrix, isoX, isoY, unIso } from './iso';
@@ -777,8 +780,8 @@ export class Renderer implements EyeSink {
     const ax = this.dx(p.x, p.y);
     const ay = this.dy(p.x, p.y);
     const s = this.s;
-    ctx.setTransform(s, 0, 0, s, ax, ay);
-    this.figures.drawPlayer(ctx, p, now);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.figures.drawPlayer(ctx, p, now, ax, ay, s);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (!own) this.pushBox('player', p.id, ax - 0.3 * s, ay - PLAYER_TOP * ISO_LIFT * s, ax + 0.3 * s, ay + 0.1 * s);
   }
@@ -788,13 +791,15 @@ export class Renderer implements EyeSink {
     const ax = this.dx(m.x, m.y);
     const ay = this.dy(m.x, m.y);
     const s = this.s;
-    ctx.setTransform(s, 0, 0, s, ax, ay);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.figures.drawMonster(ctx, m, now, dying, ax, ay, s);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (dying < 0) {
+    if (dying < 0 && !m.state.hide) {
       const kind = m.state.kind;
-      const hw = MONSTER_HALF_W[kind] * 0.75 * s;
-      this.pushBox('monster', m.id, ax - hw, ay - MONSTER_TOP[kind] * ISO_LIFT * s, ax + hw, ay + 0.12 * s);
+      const ts = tierScale(m.state.tier);
+      const hw = MONSTER_HALF_W[kind] * 0.75 * ts * s;
+      const lift = (FLY_HEIGHT[kind] ?? 0) * 0.4;
+      this.pushBox('monster', m.id, ax - hw, ay - (monsterTop(kind, m.state.tier) + lift) * ISO_LIFT * s, ax + hw, ay + 0.12 * s);
     }
   }
 
@@ -1578,6 +1583,34 @@ export class Renderer implements EyeSink {
     this.label(owner, x, y - 18, own ? '#ffe9a8' : sc.townId && b.town === sc.townId ? '#9be08a' : '#e8e0d0', 11, 600);
   }
 
+  /** Monster name plate shown: bosses, elite / champion, hurt, hovered, or with statuses. */
+  private plateShown(m: MonsterView, hovered: boolean): boolean {
+    const def = MONSTERS[m.state.kind];
+    if (!def) return false;
+    if (def.nestBoss || def.dungeonBoss || def.boss) return true;
+    return hovered || !!m.state.tier || m.state.hp < m.state.maxHp || !!(m.state.st && m.state.st.length);
+  }
+
+  /** A row of small status icons centered at (x, y) (CSS px). */
+  private drawStatusIcons(st: StatusId[] | undefined, x: number, y: number): void {
+    if (!st || !st.length) return;
+    const ctx = this.ctx;
+    const n = Math.min(6, st.length);
+    const step = 15;
+    let cx = x - ((n - 1) * step) / 2;
+    for (let i = 0; i < n; i++) {
+      const def = STATUSES[st[i]];
+      if (!def) continue;
+      ctx.fillStyle = 'rgba(10,8,14,0.72)';
+      ctx.fillRect(cx - 7, y - 7, 14, 14);
+      ctx.strokeStyle = def.color;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - 6.5, y - 6.5, 13, 13);
+      drawEmoji(ctx, def.icon, cx, y, 10);
+      cx += step;
+    }
+  }
+
   private drawLabels(sc: Scene, now: number): void {
     const ctx = this.ctx;
     ctx.textAlign = 'center';
@@ -1593,24 +1626,42 @@ export class Renderer implements EyeSink {
       const [x, y] = this.project(n.x + 0.5, n.y + 0.5, NODE_TOP[n.kind]);
       this.bar(x - 14, y - 6, 28, n.hp / n.maxHp, '#9ad06a');
     }
+    const hovered = sc.hover && sc.hover.kind === 'monster' ? sc.hover.m : null;
     for (const m of sc.monsters.values()) {
       const def = MONSTERS[m.state.kind];
-      if (!this.visible(m.x, m.y, 1)) continue;
-      const [mx, top] = this.project(m.x, m.y, MONSTER_TOP[m.state.kind]);
+      if (!def || !this.visible(m.x, m.y, 1) || m.state.hide) continue;
+      const kind = m.state.kind;
+      const [mx, top] = this.project(m.x, m.y, monsterTop(kind, m.state.tier) + (FLY_HEIGHT[kind] ?? 0) * 0.4);
       const y = top - 8;
       const lord = !!(def.nestBoss || def.dungeonBoss || def.boss);
+      const plate = this.plateShown(m, hovered === m);
       // Attacking the own house: a bobbing red marker over its head (the compass points at it when off-screen).
-      if (this.raidsHome(sc, m)) this.drawRaidMarker(mx, y - (m.state.hp < m.state.maxHp || lord ? 16 : 0), now);
-      // A boss always shows its bar (big) and a crown label; other monsters only once hurt.
-      if (m.state.hp >= m.state.maxHp && !lord) continue;
-      const w = lord ? 76 : MONSTER_HALF_W[m.state.kind] > 0.45 ? 44 : 32;
-      const color = def.dungeonBoss ? '#b060ff' : m.state.enraged ? '#ff2a1a' : '#e85040';
-      if (lord) this.bigBar(mx - w / 2, y, w, m.state.hp / m.state.maxHp, color);
-      else this.bar(mx - w / 2, y, w, m.state.hp / m.state.maxHp, color);
-      if (def.dungeonBoss) {
-        const last = !!sc.dungeon && sc.dungeon.floor >= DUNGEON_FLOORS;
-        this.label(`👑 ${def.name}${last ? ' · trùm cuối' : ''}${m.state.enraged ? ' 😡' : ''}`, mx, y - 5, '#e0b8ff', 12, 800);
-      } else if (lord) this.label(`👑 ${def.name}${m.state.enraged ? ' 😡' : ''}`, mx, y - 5, '#ffb4a0', 12, 800);
+      if (this.raidsHome(sc, m)) this.drawRaidMarker(mx, y - (plate ? (lord ? 30 : 26) : 0), now);
+      if (!plate) continue;
+      const ratio = m.state.hp / Math.max(1, m.state.maxHp);
+      if (lord) {
+        const w = 76;
+        const color = def.dungeonBoss ? '#b060ff' : m.state.enraged ? '#ff2a1a' : '#e85040';
+        this.bigBar(mx - w / 2, y, w, ratio, color);
+        const ph = m.state.phase && m.state.phase > 1 ? ` · Giai đoạn ${m.state.phase}` : '';
+        const lv = m.state.lv ? `Lv${m.state.lv} ` : '';
+        if (def.dungeonBoss) {
+          const last = !!sc.dungeon && sc.dungeon.floor >= DUNGEON_FLOORS;
+          this.label(`👑 ${lv}${def.name}${last ? ' · trùm cuối' : ''}${ph}${m.state.enraged ? ' 😡' : ''}`, mx, y - 5, '#e0b8ff', 12, 800);
+        } else this.label(`👑 ${lv}${def.name}${ph}${m.state.enraged ? ' 😡' : ''}`, mx, y - 5, '#ffb4a0', 12, 800);
+        this.drawStatusIcons(m.state.st, mx, y - 22);
+        continue;
+      }
+      const tier = m.state.tier;
+      const tcol = tier ? MONSTER_TIERS[tier].color : '#f0e6d8';
+      const w = MONSTER_HALF_W[kind] * tierScale(tier) > 0.45 ? 44 : 34;
+      this.bar(mx - w / 2, y, w, ratio, tier ? tcol : ratio > 0.5 ? '#e85040' : '#ff6a4a');
+      const lv = m.state.lv ? `Lv${m.state.lv} ` : '';
+      const tierTag = tier ? `${tier === 'champion' ? '★' : '◆'} ` : '';
+      let mods = '';
+      if (m.state.mods) for (const md of m.state.mods) mods += MONSTER_MODS[md]?.icon ?? '';
+      this.label(`${tierTag}${lv}${def.name}${mods ? ' ' + mods : ''}${m.state.minion ? ' ·' : ''}`, mx, y - 4, tcol, tier ? 11 : 10, tier ? 800 : 700);
+      this.drawStatusIcons(m.state.st, mx, y - 19);
     }
     for (const lm of sc.landmarks.values()) {
       if (lm.kind === 'nest') {
@@ -1666,9 +1717,11 @@ export class Renderer implements EyeSink {
         const why = h.blocked === 'fence' ? ' · 🚧 bên kia rào' : h.blocked === 'ammo' ? ' · hết mũi tên' : '';
         const def = MONSTERS[h.m.state.kind];
         const lord = def.nestBoss || def.dungeonBoss || def.boss;
-        const [x, y] = this.project(h.m.x, h.m.y, MONSTER_TOP[h.m.state.kind]);
-        // Above the crown label of a boss.
-        this.label(def.name + why, x, y - (lord ? 34 : h.m.state.hp < h.m.state.maxHp ? 20 : 10), h.inRange ? '#ffdddd' : '#ffb0b0', 11);
+        const [x, y] = this.project(h.m.x, h.m.y, monsterTop(h.m.state.kind, h.m.state.tier) + (FLY_HEIGHT[h.m.state.kind] ?? 0) * 0.4);
+        // The name plate already names it: only the reason it cannot be hit, above the plate.
+        const plate = !h.m.state.hide && this.plateShown(h.m, true);
+        if (!plate) this.label(def.name + why, x, y - 10, h.inRange ? '#ffdddd' : '#ffb0b0', 11);
+        else if (why) this.label(why.replace(' · ', ''), x, y - (lord ? 50 : h.m.state.st?.length ? 46 : 34), h.inRange ? '#ffdddd' : '#ffb0b0', 11);
       } else {
         let name: string;
         if (h.b.type === 'core') name = h.b.owner === sc.username ? '🏠 Nhà của bạn' : `📦 Kho nhà ${sc.nameOf(h.b.owner)}`;
@@ -1864,6 +1917,11 @@ const RAID_EMOJI: Record<MonsterKind, string> = {
   skeleton: '💀',
   bat: '🦇',
   dungeon_lord: '☠️',
+  corrupted_wolf: '🐺',
+  shadow_stalker: '👤',
+  poison_crawler: '🕷️',
+  necromancer: '🧙',
+  rock_golem: '🪨',
 };
 
 /** Always-positive remainder. */

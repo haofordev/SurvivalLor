@@ -3,7 +3,7 @@
  * Balance numbers are prototype values; change them here, not in game logic.
  * Talents and XP live in progression.ts.
  */
-import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, NodeKind, StationType, TreasureTier } from './types';
+import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StationType, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
 
@@ -34,7 +34,15 @@ export interface ItemDef {
    * monster radius) and over house fences; every shot takes one `ammo` from the inventory.
    * Without `ranged` a weapon is melee: HIT_RANGE, and never across an intact fence (see fenceSeparates).
    */
-  ranged?: { range: number; ammo: ItemId; /** Projectile tiles / s (COMBAT.arrowSpeed if missing). */ speed?: number };
+  ranged?: {
+    range: number;
+    /** Item used per shot; missing = no ammo (the druid's staff shoots magic bolts). */
+    ammo?: ItemId;
+    /** Projectile tiles / s (COMBAT.arrowSpeed if missing). */
+    speed?: number;
+    /** Magic bolt (staff): magic damage type (INT), cannot gather, shoots over fences like a bow. */
+    magic?: boolean;
+  };
   /** Weapon tuning (combat.ts weaponStats; 2026-12-17): melee reach (HIT_RANGE if missing), stamina per hit
    * (HIT_STAMINA_COST), crit chance (COMBAT.baseCritChance), swing animation ms, knockback tiles on hit. */
   reach?: number;
@@ -49,6 +57,8 @@ export interface ItemDef {
    * Held in the hand a gear piece does nothing (fist damage).
    */
   gear?: { part: GearPart; tier: GearTier; atk: number; def: number };
+  /** Using it removes poison, bleed and burn (antidote). */
+  cleanse?: boolean;
 }
 
 export const FIST = { damage: 5, cooldown: 0.5 } as const;
@@ -94,6 +104,21 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   royal_armor: { id: 'royal_armor', name: 'Giáp cổ vương', icon: '🛡️', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 3, atk: 0, def: 45 } },
   royal_gloves: { id: 'royal_gloves', name: 'Găng cổ vương', icon: '🦾', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 3, atk: 18, def: 18 } },
   royal_boots: { id: 'royal_boots', name: 'Giày cổ vương', icon: '👢', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 3, atk: 0, def: 27 } },
+  // RPG overhaul 2026-12-18. Druid staff: magic bolts (magic damage from INT), no ammo, shoots over fences like a bow.
+  wood_staff: {
+    id: 'wood_staff', name: 'Gậy gỗ', icon: '🔮', kind: 'weapon', maxStack: 1, damage: 7, cooldown: 0.9,
+    ranged: { range: 7, speed: 11, magic: true }, crit: 0.06, animMs: 300,
+  },
+  // Monster materials (biome drops), used to craft antidotes and reforge stones.
+  wolf_pelt: { id: 'wolf_pelt', name: 'Da sói hóa ác', icon: '🐺', kind: 'resource', maxStack: STACK_MAX },
+  venom_sac: { id: 'venom_sac', name: 'Túi độc', icon: '🧪', kind: 'resource', maxStack: STACK_MAX },
+  shadow_essence: { id: 'shadow_essence', name: 'Tinh chất bóng tối', icon: '🌑', kind: 'resource', maxStack: STACK_MAX },
+  golem_core: { id: 'golem_core', name: 'Lõi người đá', icon: '🪨', kind: 'resource', maxStack: STACK_MAX },
+  bone_dust: { id: 'bone_dust', name: 'Bột xương', icon: '🦴', kind: 'resource', maxStack: STACK_MAX },
+  /** Antidote: removes poison, bleed and burn from the user (C2S use). */
+  antidote: { id: 'antidote', name: 'Thuốc giải', icon: '🧴', kind: 'medical', maxStack: STACK_MAX, heal: 10, cleanse: true },
+  /** Reforge stone: re-rolls the affixes of one weapon / gear piece (C2S reforge, rarity.ts). */
+  reforge_stone: { id: 'reforge_stone', name: 'Đá rèn', icon: '💠', kind: 'resource', maxStack: STACK_MAX },
 };
 
 /**
@@ -113,7 +138,7 @@ export function weaponDamage(held: ItemId | null): number {
 }
 
 /** The held item's ranged attack (bow), or null for melee. */
-export function rangedOf(held: ItemId | null): { range: number; ammo: ItemId } | null {
+export function rangedOf(held: ItemId | null): { range: number; ammo?: ItemId; magic?: boolean } | null {
   return (held && ITEMS[held].ranged) || null;
 }
 
@@ -201,6 +226,32 @@ export interface MonsterDef {
   /** chance missing = 1. */
   drops: { item: ItemId; qty: number; chance?: number }[];
   color: string;
+  /**
+   * RPG overhaul 2026-12-18: AI archetype (server monsters.ts state machine). Missing = 'melee'.
+   * melee: chase and hit. ranged: keep `keepAway` tiles, shoot (`ranged`), back off when the target is too close.
+   * caster: like ranged, plus `summon` (necromancer). ambush: hidden (MonsterState.hide) until a player is within
+   * `ambushRange`, then leaps (`leap`). brute: slow, telegraphed area slam (`slam`). flyer: fast, erratic, ignores
+   * other monsters' separation (bat).
+   */
+  behavior?: 'melee' | 'ranged' | 'caster' | 'ambush' | 'brute' | 'flyer';
+  /** Armor points (power.ts armorMult: damage × 100 / (100 + armor − pen)). Missing = 0. */
+  armor?: number;
+  /** Ranged attack (skeleton, necromancer): range in tiles, projectile speed, fx kind. Hits are dodgeable (they fly). */
+  ranged?: { range: number; speed: number; keepAway: number };
+  /** Status put on the player by its hits (poison / bleed / slow): chance, seconds, dps as a fraction of the hit. */
+  onHit?: { id: StatusId; chance: number; dur: number; power: number };
+  /** Area slam (rock golem, poison crawler's spit): every `every` s when the target is within `range`, a telegraph of
+   * radius `r` for `warn` s at the target, then × `mult` damage (and `status` if set) to players inside. */
+  slam?: { every: number; range: number; r: number; warn: number; mult: number; status?: StatusId; statusDur?: number };
+  /** Ambusher: hidden until a player comes within this, then leaps `leap` tiles. */
+  ambushRange?: number;
+  leap?: number;
+  /** Necromancer: every `every` s, raises `n` skeletons around itself while it has fewer than `max` alive minions. */
+  summon?: { kind: MonsterKind; n: number; every: number; max: number };
+  /** Biomes where this monster spawns in the open world (MONSTER_ECOLOGY); missing = not a wild spawn by biome. */
+  biomes?: (BiomeId | 'wild')[];
+  /** First day it can spawn in the wild (night or day per nightOnly). */
+  minDay?: number;
 }
 
 export const MONSTERS: Record<MonsterKind, MonsterDef> = {
@@ -230,9 +281,11 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   },
   // 2026-12-17: dungeon monsters (hầm ngục). Stats before dungeonScale (floor, day, gate rank). Dungeon kills also
   // pay dungeonKillBonus (more XP per floor, coins, crystals); see dungeon.ts.
+  // RPG overhaul 2026-12-18: skeletons are archers (keep distance, shoot bone arrows that fly and can be dodged).
   skeleton: {
-    kind: 'skeleton', name: 'Bộ xương', maxHp: 40, speed: 2.4, damage: 8, attackCooldown: 1.0, aggroRange: 8, nightOnly: false, xp: 14,
-    drops: [{ item: 'coin', qty: 1, chance: 0.6 }], color: '#d8d2bf',
+    kind: 'skeleton', name: 'Bộ xương', maxHp: 40, speed: 2.4, damage: 8, attackCooldown: 1.4, aggroRange: 9, nightOnly: false, xp: 14,
+    drops: [{ item: 'coin', qty: 1, chance: 0.6 }, { item: 'bone_dust', qty: 1, chance: 0.4 }], color: '#d8d2bf',
+    behavior: 'ranged', ranged: { range: 6, speed: 9, keepAway: 4 }, armor: 5,
   },
   bat: {
     kind: 'bat', name: 'Dơi hang', maxHp: 18, speed: 3.8, damage: 4, attackCooldown: 0.7, aggroRange: 9, nightOnly: false, radius: 0.28, xp: 8,
@@ -240,8 +293,79 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
   },
   dungeon_lord: {
     kind: 'dungeon_lord', name: 'Chúa hầm ngục', maxHp: 320, speed: 1.9, damage: 14, attackCooldown: 1.3, aggroRange: 10, nightOnly: false,
-    radius: 0.6, dungeonBoss: true, xp: 0, drops: [], color: '#5b2a86',
+    radius: 0.6, dungeonBoss: true, xp: 0, drops: [], color: '#5b2a86', armor: 15,
   },
+  // ---------------------------------------------------------------- RPG overhaul 2026-12-18: advanced monsters
+  corrupted_wolf: {
+    kind: 'corrupted_wolf', name: 'Sói hóa ác', maxHp: 70, speed: 3.4, damage: 11, attackCooldown: 0.8, aggroRange: 9, nightOnly: false, xp: 28,
+    drops: [{ item: 'raw_meat', qty: 2 }, { item: 'wolf_pelt', qty: 1, chance: 0.6 }, { item: 'coin', qty: 2 }], color: '#5a2d4a',
+    behavior: 'melee', onHit: { id: 'bleed', chance: 0.35, dur: 4, power: 0.25 }, biomes: ['forest', 'wild'], minDay: 3,
+  },
+  shadow_stalker: {
+    kind: 'shadow_stalker', name: 'Kẻ rình bóng tối', maxHp: 80, speed: 3.0, damage: 16, attackCooldown: 1.1, aggroRange: 10, nightOnly: true, xp: 35,
+    drops: [{ item: 'shadow_essence', qty: 1, chance: 0.6 }, { item: 'coin', qty: 3 }], color: '#2b2540',
+    behavior: 'ambush', ambushRange: 4.5, leap: 4, biomes: ['meadow', 'wild'], minDay: 2,
+  },
+  poison_crawler: {
+    kind: 'poison_crawler', name: 'Bọ độc', maxHp: 60, speed: 2.2, damage: 7, attackCooldown: 1.2, aggroRange: 8, nightOnly: false, xp: 24,
+    radius: 0.4, drops: [{ item: 'venom_sac', qty: 1, chance: 0.7 }, { item: 'fiber', qty: 2 }], color: '#6a9a2a',
+    behavior: 'melee', onHit: { id: 'poison', chance: 0.5, dur: 5, power: 0.3 },
+    slam: { every: 6, range: 6, r: 1.6, warn: 1.1, mult: 1.2, status: 'poison', statusDur: 5 }, biomes: ['forest', 'meadow'], minDay: 2,
+  },
+  necromancer: {
+    kind: 'necromancer', name: 'Pháp sư xác sống', maxHp: 110, speed: 2.0, damage: 12, attackCooldown: 1.8, aggroRange: 11, nightOnly: false, xp: 55,
+    drops: [{ item: 'bone_dust', qty: 2 }, { item: 'shadow_essence', qty: 1, chance: 0.3 }, { item: 'coin', qty: 5 }], color: '#3d2a5c',
+    behavior: 'caster', ranged: { range: 7, speed: 7, keepAway: 5.5 }, summon: { kind: 'skeleton', n: 2, every: 12, max: 4 },
+    biomes: ['wild'], minDay: 5,
+  },
+  rock_golem: {
+    kind: 'rock_golem', name: 'Người đá', maxHp: 220, speed: 1.4, damage: 20, attackCooldown: 1.8, aggroRange: 7, nightOnly: false, xp: 60,
+    radius: 0.55, buildingMult: 2, armor: 40, drops: [{ item: 'stone', qty: 8 }, { item: 'golem_core', qty: 1, chance: 0.6 }, { item: 'coin', qty: 4 }],
+    color: '#7d7468', behavior: 'brute', slam: { every: 5, range: 2.2, r: 2.2, warn: 1, mult: 1.5 }, biomes: ['rocky'], minDay: 2,
+  },
+};
+
+/**
+ * Monster tiers (RPG overhaul 2026-12-18). A normal monster may spawn as elite or champion (server rollTier):
+ * multiplied stats, `mods` random modifiers (MONSTER_MODS), more XP, better drops (rarity.ts DROP_RARITY_WEIGHTS), and
+ * a glow on clients (MonsterState.tier). Bosses, raiders on days 1–2 and summoned minions are never upgraded.
+ */
+export const MONSTER_TIERS: Record<MonsterTier, { name: string; hp: number; damage: number; speed: number; mods: number; xp: number; gearChance: number; coins: number; color: string }> = {
+  elite: { name: 'Tinh anh', hp: 2.2, damage: 1.35, speed: 1.08, mods: 1, xp: 3, gearChance: 0.2, coins: 4, color: '#4fa3ff' },
+  champion: { name: 'Vô địch', hp: 4, damage: 1.7, speed: 1.12, mods: 2, xp: 6, gearChance: 0.6, coins: 12, color: '#ff9a2e' },
+};
+
+/** Chance a wild (or dungeon) monster spawns elite / champion on `day` (dungeon: add the floor). */
+export function tierChance(day: number, floor = 0): { elite: number; champion: number } {
+  const elite = Math.min(0.22, 0.02 + 0.012 * Math.max(0, day - 1) + 0.015 * floor);
+  const champion = day >= 4 || floor >= 3 ? Math.min(0.06, 0.005 + 0.004 * Math.max(0, day - 4) + 0.005 * floor) : 0;
+  return { elite, champion };
+}
+
+export const MONSTER_MODS: Record<MonsterMod, { name: string; icon: string; desc: string }> = {
+  swift: { name: 'Nhanh', icon: '💨', desc: 'chạy nhanh hơn 30%' },
+  armored: { name: 'Bọc giáp', icon: '🛡️', desc: '+40 giáp' },
+  vampiric: { name: 'Hút máu', icon: '🧛', desc: 'hồi máu bằng 30% sát thương gây ra' },
+  venomous: { name: 'Có độc', icon: '☠️', desc: 'đòn đánh gây độc' },
+  frenzied: { name: 'Điên cuồng', icon: '⚡', desc: 'đánh nhanh hơn 40%' },
+  regenerating: { name: 'Tự hồi', icon: '💚', desc: 'hồi 2% máu mỗi giây khi không bị đánh 3 giây' },
+};
+
+/** Monster level shown on the name plate (MonsterState.lv): day, + 2 per dungeon floor, + 2 elite / + 4 champion. */
+export function monsterLevel(day: number, floor = 0, tier?: MonsterTier): number {
+  return Math.max(1, Math.floor(day)) + 2 * floor + (tier === 'elite' ? 2 : tier === 'champion' ? 4 : 0);
+}
+
+/**
+ * Biome ecology of open-world spawns (RPG overhaul 2026-12-18): which kinds the server may spawn on a tile of each
+ * biome (home-site biome, or 'wild' outside every home site), with weights; filtered by MonsterDef.minDay and
+ * nightOnly. Night zombies / day wolves keep their old rules on top of this.
+ */
+export const MONSTER_ECOLOGY: Record<BiomeId | 'wild', { day: Partial<Record<MonsterKind, number>>; night: Partial<Record<MonsterKind, number>> }> = {
+  forest: { day: { wolf: 5, corrupted_wolf: 2, poison_crawler: 2 }, night: { zombie: 6, corrupted_wolf: 2, poison_crawler: 2 } },
+  rocky: { day: { wolf: 2, rock_golem: 3 }, night: { zombie: 5, brute: 1, rock_golem: 2 } },
+  meadow: { day: { wolf: 5, poison_crawler: 2 }, night: { zombie: 6, shadow_stalker: 3 } },
+  wild: { day: { wolf: 4, corrupted_wolf: 2, necromancer: 1 }, night: { zombie: 6, shadow_stalker: 2, corrupted_wolf: 1, necromancer: 1, brute: 1 } },
 };
 
 // ---------------------------------------------------------------- Buildings (all 1×1 tile)
@@ -355,6 +479,10 @@ export const RECIPES: RecipeDef[] = [
   { id: 'cooked_meat', out: 'cooked_meat', qty: 1, cost: { raw_meat: 1 }, station: 'campfire' },
   { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { ancient_shard: 2, stone: 20, wood: 10 }, station: 'workbench' },
   { id: 'bow', out: 'bow', qty: 1, cost: { wood: 10, fiber: 8 } },
+  // RPG overhaul 2026-12-18: druid staff, and what monster materials make.
+  { id: 'wood_staff', out: 'wood_staff', qty: 1, cost: { wood: 12, fiber: 6, berries: 4 } },
+  { id: 'antidote', out: 'antidote', qty: 1, cost: { venom_sac: 1, berries: 3 } },
+  { id: 'reforge_stone', out: 'reforge_stone', qty: 1, cost: { golem_core: 1, shadow_essence: 1, bone_dust: 2, coin: 20 }, station: 'workbench' },
   { id: 'arrow', out: 'arrow', qty: 10, cost: { wood: 3, stone: 2, fiber: 2 } },
   // 2026-12-17: gear (trang bị, gear.ts). Like tools, one of each (craftOnce counts the bag, house storage and worn gear).
   // Tier 1 Bộ Thợ săn: anywhere. Tiers 2–3: the workbench (inside the own / a town member's house fence), crystals from dungeons.

@@ -40,7 +40,7 @@ import {
   type SelfState,
 } from '../../shared/index';
 import { sanitizeSlots } from '../src/util';
-import { ADMIN_PASSWORD, Client, assert, createAccount, login, nodeInReach, planPath, planPathToNode, sleep, step, walkPath } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, createAccount, login, nodeInReach, planPath, planPathToNode, selfEffects, sleep, step, walkPath } from './smoke-lib';
 
 export interface ShopModeContext {
   /** Every client opened (closed at the end by smoke.ts). */
@@ -50,7 +50,7 @@ export interface ShopModeContext {
 const PASS = 'pass1234';
 const NAME = 'shopper';
 
-const eff = (me: SelfState) => talentEffects(me.talents, me.innate, me.level);
+const eff = (me: SelfState) => selfEffects(me);
 
 export async function shopMode(ctx: ShopModeContext): Promise<void> {
   const track = (c: Client) => {

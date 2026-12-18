@@ -28,7 +28,7 @@ interface GearCell {
 export function equipSig(equip: Equipment | undefined): string {
   return GEAR_PARTS.map((p) => {
     const s = equip?.[p];
-    return s ? `${s.item}+${slotLevel(s)}` : '-';
+    return s ? `${s.item}+${slotLevel(s)}r${s.rar ?? 0}${(s.aff ?? []).map((x) => x.id + x.v).join('')}` : '-';
   }).join(',');
 }
 

@@ -55,10 +55,10 @@ export function monsterMapOf(game: Game, m: Monster): Map<string, Monster> | und
   return m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
 }
 
-/** fx 'arrow' from (x, y) to (x2, y2) to the players near the shooter; returns the flight time. */
-export function arrowFx(game: Game, p: Player, x2: number, y2: number, speed: number): number {
+/** fx 'arrow' (or 'bolt': staff, poison thorn) from (x, y) to (x2, y2) to the players near the shooter; returns the flight time. */
+export function arrowFx(game: Game, p: Player, x2: number, y2: number, speed: number, kind: 'arrow' | 'bolt' = 'arrow'): number {
   const dur = Math.hypot(x2 - p.x, y2 - p.y) / speed;
-  game.sendNear(p.x, p.y, { t: 'fx', kind: 'arrow', x: round2(p.x), y: round2(p.y), x2: round2(x2), y2: round2(y2), dur: round2(dur) }, zoneOf(p));
+  game.sendNear(p.x, p.y, { t: 'fx', kind, x: round2(p.x), y: round2(p.y), x2: round2(x2), y2: round2(y2), dur: round2(dur) }, zoneOf(p));
   return dur;
 }
 
@@ -66,14 +66,26 @@ export function arrowFx(game: Game, p: Player, x2: number, y2: number, speed: nu
  * Shoots a homing arrow from `p` at `target`: fx 'arrow' now, `amount` damage (crit fx if `crit`) on arrival.
  * `fx` false = the caller already sent the arrow fx (one fx for a piercing shot).
  */
-export function fireArrow(game: Game, p: Player, target: Monster, amount: number, crit: boolean, speed: number, range: number, fx = true): void {
+export function fireArrow(
+  game: Game,
+  p: Player,
+  target: Monster,
+  amount: number,
+  crit: boolean,
+  speed: number,
+  range: number,
+  fx = true,
+  kind: 'arrow' | 'bolt' = 'arrow',
+  onLand?: (m: Monster) => void,
+): void {
   const ox = p.x;
   const oy = p.y;
-  const dur = fx ? arrowFx(game, p, target.x, target.y, speed) : Math.hypot(target.x - ox, target.y - oy) / speed;
+  const dur = fx ? arrowFx(game, p, target.x, target.y, speed, kind) : Math.hypot(target.x - ox, target.y - oy) / speed;
   game.projectiles.add(dur, () => {
     const map = monsterMapOf(game, target);
     if (!map || map.get(target.id) !== target || target.hp <= 0) return; // died or gone meanwhile
     if (Math.hypot(target.x - ox, target.y - oy) > range + ARROW_LEAVE_SLACK) return; // ran out of range
     damageMonster(game, target, amount, { player: p, session: game.sessionOf(p.key) ?? null }, true, crit);
+    if (onLand && target.hp > 0 && map.get(target.id) === target) onLand(target);
   });
 }

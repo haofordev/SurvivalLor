@@ -45,9 +45,21 @@
  * monster scaling, and active skills (C2S skill / skillLearn / skillReset / skillBar; SelfState.skills, skillPoints,
  * skillBar, skillCd, focus; PlayerState.cast / castN; fx 'slash', 'burst', 'summon', 'rock'). Positions in the
  * protocol stay world tiles: the isometric view is client-only.
+ * RPG overhaul 2026-12-18 (classes.ts, power.ts, status.ts, rarity.ts; same protocol version, ship together):
+ * classes and looks (C2S classPick / classChange / look; SelfState.cls / look / alloc; PlayerState.cls / look),
+ * attributes (C2S attrAdd / attrReset), statuses (SelfState.status, PlayerState.st, MonsterState.st), item rarity and
+ * affixes (Slot.rar / aff, C2S reforge), monster tiers / mods / level / boss phase / hidden ambushers (MonsterState),
+ * class skill trees and a 4th skill slot, new fx kinds. The client computes PowerStats itself with computePower from
+ * SelfState (cls, level, alloc, equip, held slot), exactly like the server.
  */
 import type {
+  Attrs,
   BiomeId,
+  ClassId,
+  Look,
+  MonsterMod,
+  MonsterTier,
+  StatusId,
   BuildingType,
   ChatChannel,
   Equipment,
@@ -134,6 +146,20 @@ export interface MonsterState {
   wind?: number;
   /** Boss enraged (below its enrage threshold): clients show a red aura. */
   enraged?: boolean;
+  /** Elite / champion (data.ts MONSTER_TIERS); missing = normal. */
+  tier?: MonsterTier;
+  /** Modifiers of an elite / champion (MONSTER_MODS). */
+  mods?: MonsterMod[];
+  /** Level shown on the name plate (monsterLevel). */
+  lv?: number;
+  /** Active statuses (status.ts), for icons and tints. */
+  st?: StatusId[];
+  /** Boss phase 1..3 (bosses only; phases change attack patterns, see the server's boss code). */
+  phase?: number;
+  /** Ambusher not revealed yet: clients draw it faint (or not at all beyond a few tiles). */
+  hide?: boolean;
+  /** Summoned minion (necromancer / boss): no drops. */
+  minion?: boolean;
 }
 
 export interface PlayerState {
@@ -157,6 +183,13 @@ export interface PlayerState {
   /** Last skill this player cast (animation), with castN incremented on every cast; missing = none yet. */
   cast?: SkillId;
   castN?: number;
+  /** Class (missing = not picked yet) and look, so clients draw the right character. */
+  cls?: ClassId;
+  look?: Look;
+  /** Active statuses (status.ts). */
+  st?: StatusId[];
+  /** Rarity of the held weapon (weapon glow); missing = common. */
+  wr?: number;
 }
 
 /** Private state of the receiving player. */
@@ -204,6 +237,16 @@ export interface SelfState {
   stored?: ItemId[];
   /** Worn gear (trang bị, gear.ts): one slot per part; missing (or a missing part) = nothing worn there. */
   equip?: Equipment;
+  /**
+   * Class (classes.ts). null = not picked yet: the client shows the class picker (C2S classPick) and the server
+   * refuses hits, skills and gathering until a class is picked (movement and chat still work).
+   */
+  cls: ClassId | null;
+  look: Look;
+  /** Allocated attribute points (classes.ts). Totals and power: computePower on the client too. */
+  alloc: Attrs;
+  /** Active statuses with seconds left and power (HUD timers; slow is also applied to the client's prediction). */
+  status?: { id: StatusId; sec: number; power: number }[];
 }
 
 export interface TimeState {
@@ -310,6 +353,8 @@ export interface PlayerListEntry {
   dead: boolean;
   /** In a dungeon right now: the floor (then `dist` is missing). */
   dungeon?: number;
+  /** Class, if picked. */
+  cls?: ClassId;
 }
 
 /** The open trade window, as seen by the receiving player (trade.ts). */
@@ -343,7 +388,17 @@ export interface TownInfo {
  * slash: a weapon / skill swing at x,y, facing angle a, radius r. burst: an area hit (whirlwind, explosion) of radius r.
  * summon: a puff where a minion appears. telegraph, shot, text: as before.
  */
-export type FxKind = 'dmg' | 'crit' | 'heal' | 'text' | 'telegraph' | 'shot' | 'arrow' | 'rock' | 'slash' | 'burst' | 'summon';
+/*
+ * RPG overhaul 2026-12-18 kinds:
+ * bolt: a magic bolt from x,y to x2,y2 over dur (staff, poison thorn). bone: a monster arrow / dark bolt from x,y to
+ * x2,y2 over dur (skeleton, necromancer; text 'dark' = necromancer). spirit: the druid's spirit striking from x,y to x2,y2.
+ * dash: a roll / leap streak from x,y to x2,y2. roots: roots growing at x,y radius r for dur. poison: a poison cloud
+ * at x,y radius r for dur. aura: a protective ring at x,y radius r. heal_area: a healing circle at x,y radius r for dur.
+ * status: a status icon popping at x,y (text = StatusId). phase: a boss phase change at x,y (amount = new phase).
+ */
+export type FxKind =
+  | 'dmg' | 'crit' | 'heal' | 'text' | 'telegraph' | 'shot' | 'arrow' | 'rock' | 'slash' | 'burst' | 'summon'
+  | 'bolt' | 'bone' | 'spirit' | 'dash' | 'roots' | 'poison' | 'aura' | 'heal_area' | 'status' | 'phase';
 export type BannerKind = 'info' | 'level' | 'blood' | 'boss' | 'victory';
 
 // ---------------------------------------------------------------- REST
@@ -482,6 +537,29 @@ export type C2S =
   | { t: 'skillReset' }
   /** Set the whole skill bar (learned skills or null, no duplicates). */
   | { t: 'skillBar'; bar: (SkillId | null)[] }
+  // --- classes, look, attributes (classes.ts; RPG overhaul 2026-12-18)
+  /**
+   * First class pick (SelfState.cls null), anywhere, free: sets class and look, gives the class starter items once
+   * (each unless owned), keeps level / items / house; drops learned skills of other trees. Refused once a class is set.
+   */
+  | { t: 'classPick'; cls: ClassId; look: Look }
+  /**
+   * Change class: inside the own house fence, alive, out of combat (CLASS_CHANGE_COMBAT_SEC), pays
+   * classChangeCost(level) coins. Attribute points and class skills are reset (common skills kept), skill bar cleared
+   * of class skills, starter items of the new class given once (each unless owned).
+   */
+  | { t: 'classChange'; cls: ClassId }
+  /** Change the look (free, anywhere). */
+  | { t: 'look'; look: Look }
+  /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */
+  | { t: 'attrAdd'; attr: keyof Attrs; n: number }
+  /** Refund all attribute points (free, out of combat). */
+  | { t: 'attrReset' }
+  /**
+   * Re-roll the affixes of the weapon / gear piece in inventory slot `slot` (rarity ≥ 1), paying one reforge_stone;
+   * inside the own / a town member's house fence (workbench rule, like itemUpgrade). Item, rarity and level kept.
+   */
+  | { t: 'reforge'; slot: number }
   // --- market (usable anywhere)
   /** Request the listing snapshot; server replies `market`. */
   | { t: 'market' }

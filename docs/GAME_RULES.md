@@ -3,7 +3,7 @@
 Toàn bộ luật chơi, để người và Claude hiểu game mà không cần đọc code. Số liệu lấy từ code ngày 2026-12-17.
 
 - Nguồn sự thật luôn là code:
-  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`, `shared/trade.ts`, `shared/gear.ts`, `shared/dungeon.ts`, `shared/combat.ts`, `shared/skills.ts`;
+  - `shared/constants.ts`, `shared/data.ts`, `shared/progression.ts`, `shared/house.ts`, `shared/time.ts`, `shared/shop.ts`, `shared/trade.ts`, `shared/gear.ts`, `shared/dungeon.ts`, `shared/combat.ts`, `shared/skills.ts`, `shared/classes.ts`, `shared/power.ts`, `shared/status.ts`, `shared/rarity.ts`;
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc.
 - Ký hiệu **(v3)**: luật của bản "chế độ nhà" (protocol v3), lên server thật ngày 2026-12-17. Luật v2 bị thay thế được ghi chú ở từng mục.
@@ -498,7 +498,8 @@ Hằng số ở `shared/trade.ts`.
 | R | (v3) Sửa nhà nhanh khi đứng trong hàng rào |
 | T | Thiên phú |
 | J | Kỹ năng chủ động (từ 2026-12-17, mục 25) |
-| Q / Z / X | Dùng kỹ năng ở ô 1 / 2 / 3 của thanh kỹ năng, ngắm vào chỗ con trỏ chuột |
+| Q / Z / X / V | Dùng kỹ năng ở ô 1 / 2 / 3 / 4 của thanh kỹ năng, ngắm vào chỗ con trỏ chuột (ô V từ 2026-12-18) |
+| O | Bảng Nhân vật: lớp, chỉ số, sức mạnh, đổi lớp, đổi ngoại hình (từ 2026-12-18, mục 26) |
 | Con lăn chuột | Phóng to, thu nhỏ (8–18 ô ngang) |
 | G | Thị trấn |
 | K | (v3) Chợ (trước đây là M) |
@@ -681,7 +682,20 @@ Số liệu ở `shared/gear.ts` và `shared/data.ts`; server ở `server/src/ge
 - 🔷 **Tinh thạch**: tài nguyên mới, chỉ có trong hầm ngục (mục 23). Cửa hàng không bán; mua bán qua chợ hoặc giao dịch.
 - Người khác nhìn thấy áo giáp đang mặc qua màu áo trên nhân vật (theo bộ).
 
-## 25. Kỹ năng chủ động (từ tối 2026-12-17)
+## 25. Kỹ năng chủ động (từ tối 2026-12-17; theo lớp từ 2026-12-18)
+
+**Từ 2026-12-18 (đại tu RPG):** kỹ năng chia theo lớp nhân vật (mục 26): mỗi lớp 5 kỹ năng riêng, cộng 3 kỹ năng chung (Lấy hơi, Tập trung, Cấp cứu) ai cũng học được. Chỉ học và dùng được kỹ năng của lớp mình và kỹ năng chung. Thanh kỹ năng có **4 ô: Q, Z, X, V**. Đổi lớp thì mất các kỹ năng lớp cũ (điểm trả lại), kỹ năng chung giữ nguyên. Kỹ năng có thể gây hiệu ứng (mục 28). Số liệu đầy đủ ở `shared/skills.ts`; bảng bên dưới phần "Bản đầu" là bản 2026-12-17.
+
+| Lớp | Kỹ năng (cấp mở) | Tóm tắt |
+|---|---|---|
+| Chiến binh | 💥 Trọng kích (1), 🌀 Lốc xoáy (4), 😡 Cuồng chiến (6), 🔨 Phá giáp (8), 🪓 Kết liễu (12) | Trọng kích gây chảy máu; Lốc xoáy đẩy lùi; Cuồng chiến +20–30% sát thương và tốc độ đánh, nhận thêm 10% sát thương; Phá giáp bỏ qua giáp, làm choáng, ×1,5 lên boss; Kết liễu ×2 khi quái dưới 30% máu |
+| Xạ thủ | ➶ Tên xuyên (1), 💨 Lộn tránh (2), 🎯 Mưa tên (5), 🎯 Dấu thợ săn (7), 🧨 Tên nổ (12) | Lộn tránh 3–4 ô, đòn quái trượt trong lúc lộn; Dấu thợ săn: cả đội đánh quái đó +15–25%; Tên nổ làm bỏng |
+| Hộ vệ | 🛡️ Húc khiên (1), 😤 Khiêu khích (3), ✨ Hào quang hộ thể (5), 🧱 Tường sắt (8), 🔁 Phản đòn (10) | Húc khiên làm choáng; Khiêu khích: quái quanh 5–7 ô chỉ đánh mình; Hào quang: mình và đồng đội gần nhận ít hơn 20–30%; Tường sắt giảm 50–60% nhưng đi chậm; Phản đòn trả lại đòn quái |
+| Druid | 🌸 Bùng nổ tự nhiên (1), 🌵 Gai độc (3), 🌱 Rễ trói (5), 💞 Vòng hồi phục (8), 🦉 Linh thú (12) | Phép (theo Trí tuệ), dùng với món gì cũng được; Gai độc gây độc; Rễ trói giữ chân quái; Vòng hồi phục hồi máu mọi người trong vòng; Linh thú cứ mỗi giây đánh quái gần nhất trong 5 ô |
+
+- Druid tốn ít hơn 20% thể lực khi dùng kỹ năng; Trí tuệ giảm hồi chiêu kỹ năng druid. Mỗi kỹ năng tốn ít nhất 1 thể lực.
+
+### Bản đầu (2026-12-17)
 
 Số liệu ở `shared/skills.ts`; server `server/src/skills.ts`; giao diện `client/src/ui/skills.ts`. Tách riêng khỏi 13 thiên phú (thiên phú giữ nguyên).
 
@@ -704,4 +718,122 @@ Số liệu ở `shared/skills.ts`; server `server/src/skills.ts`; giao diện `
 
 - Lấy hơi và Cấp cứu không dùng được (không tốn gì) khi thể lực, máu đang đầy. Trọng kích, Phá giáp không có quái trong tầm thì không dùng được.
 - Mũi tên kỹ năng bay như cung thường (sát thương khi tới nơi) và vẫn bay xuyên tường hầm ngục như cung thường.
+
+## 26. Lớp nhân vật (từ 2026-12-18)
+
+Số liệu ở `shared/classes.ts`, `shared/power.ts`; server `server/src/classes.ts`; giao diện `client/src/ui/classPicker.ts`, `client/src/ui/character.ts`.
+
+- Nhân vật mới chọn **lớp** và **ngoại hình** (nam/nữ, 6 màu da, 8 kiểu tóc, 8 màu tóc) trước khi chơi. Nhân vật cũ (có từ trước bản này) chọn ở lần vào kế tiếp, giữ nguyên cấp, đồ, nhà. Chưa chọn lớp thì không đánh, thu thập hay dùng kỹ năng được (đi lại, chat vẫn được).
+- Chọn lớp lần đầu miễn phí, được phát vũ khí khởi đầu của lớp (nếu chưa có): Chiến binh Kiếm đá, Xạ thủ Cung gỗ + 40 mũi tên, Hộ vệ Giáo, Druid Gậy gỗ.
+- **Đổi lớp:** bảng Nhân vật (O). Phải đứng trong rào nhà mình, 10 giây không đánh và không bị đánh, trả **50 × cấp xu**. Điểm chỉ số và kỹ năng lớp cũ được trả lại; được vũ khí khởi đầu của lớp mới (nếu chưa có). Đổi ngoại hình miễn phí.
+- Thu thập, chế tạo, nhà, mua bán, giao dịch như nhau cho mọi lớp.
+
+| Lớp | Vai trò | Chỉ số cấp 1 (STR/AGI/VIT/INT/END) | Mỗi cấp thêm | Nội tại |
+|---|---|---|---|---|
+| ⚔️ Chiến binh | Sát thương cận chiến | 9 / 4 / 6 / 1 / 5 | STR +1, VIT +0,5, AGI +0,25, END +0,25 | Cận chiến +15%; mỗi quái quanh 3 ô sau con đầu +5%, tối đa +20% |
+| 🏹 Xạ thủ | Sát thương tầm xa | 4 / 9 / 5 / 2 / 5 | AGI +1, VIT +0,5, STR +0,25, END +0,25 | Cung +15% sát thương, +10% chí mạng, bắn xa thêm 1,5 ô; +15% lên mục tiêu bị đánh dấu |
+| 🛡️ Hộ vệ | Chống chịu, bảo vệ | 6 / 3 / 9 / 1 / 6 | VIT +1, STR +0,5, END +0,5 | Thủ ×1,25 và +10 thủ; nhận ít hơn 10% sát thương |
+| 🌿 Druid | Phép, hồi máu, khống chế | 2 / 4 / 5 / 9 / 5 | INT +1, VIT +0,5, AGI +0,25, END +0,25 | Hồi máu ×1,25; phép +15%; kỹ năng tốn ít hơn 20% thể lực |
+
+- **Gậy gỗ** (🔮, vũ khí druid, chế tạo 12 gỗ, 6 sợi, 4 quả mọng): bắn cầu phép 7 ô, 7 sát thương phép mỗi 0,9 giây, không cần đạn, bắn qua hàng rào như cung. Nhiệm vụ "Cung tên" cũng hoàn thành khi có Gậy gỗ.
+- Một đội gợi ý: Chiến binh gây sát thương, Xạ thủ bắn xa và đánh dấu, Hộ vệ giữ quái, Druid hồi máu và trói. Chơi một mình vẫn qua được mọi thứ.
+
+## 27. Chỉ số và sức mạnh (từ 2026-12-18)
+
+- Năm chỉ số: 💪 **Sức mạnh** (STR), 💨 **Nhanh nhẹn** (AGI), ❤️ **Thể chất** (VIT), 🔮 **Trí tuệ** (INT), ⚡ **Bền bỉ** (END).
+- Tổng = chỉ số của lớp theo cấp + điểm tự cộng + chỉ số trên đồ (dòng phụ, mục 29). Mỗi cấp sau cấp 1 được **2 điểm** tự cộng (bảng O, Shift + bấm cộng 5). Đặt lại điểm miễn phí khi 10 giây không đánh nhau.
+- Mỗi điểm (bảng `ATTR_SCALING` trong `shared/power.ts`):
+
+| Chỉ số | Tác dụng mỗi điểm |
+|---|---|
+| STR | +1,5% sát thương cận chiến |
+| AGI | +1,2% sát thương cung; chí mạng thêm tới 20%, tốc độ đánh nhanh thêm tới 30%, chạy nhanh thêm tới 10% (giảm dần theo điểm, không bao giờ chạm mức tối đa) |
+| VIT | +2,5% máu tối đa |
+| INT | +2% sát thương phép, +1,5% sức hồi máu; hồi chiêu kỹ năng druid nhanh thêm tới 25% (giảm dần) |
+| END | +2,5% thể lực tối đa, +2% tốc độ hồi thể lực, +0,5 thủ |
+
+- Máu, đói, thể lực gốc vẫn là 10 × cấp (mục 4), rồi nhân theo VIT, END. Thiên phú (mục 16) vẫn cộng như cũ.
+- **Công thức sát thương** (một chỗ duy nhất, `shared/combat.ts`, mỗi hệ số nhân đúng một lần): vũ khí × độ hiếm × cấp nâng × thiên phú Sức mạnh × lớp và chỉ số theo loại sát thương (cận chiến / tầm xa / phép, cộng thưởng đám đông của chiến binh) × Công × kỹ năng × hiệu ứng (cuồng chiến, dấu thợ săn) × giáp quái × màn sương × chí mạng.
+- **Giáp quái** (từ 2026-12-18): sát thương × 100 / (100 + giáp − xuyên giáp). Người đá 40 giáp, bộ xương 5, Chúa hầm ngục 15, quái "Bọc giáp" +40.
+- **Sát thương nhận vào** × Da dày × nội tại Hộ vệ × 100 / (100 + thủ) × che chở / tường sắt / cuồng chiến × màn sương, tối đa 60% máu mỗi đòn (boss 85%). Thủ = (Thủ trang bị + dòng Thủ + 0,5 × END), Hộ vệ ×1,25 + 10.
+- Tốc độ đánh: thiên phú Nhanh nhẹn × AGI × cuồng chiến, không nhanh hơn 45% thời gian gốc.
+- Bảng Nhân vật hiện **Lực chiến** (một con số tổng để so sánh, không dùng trong luật).
+
+## 28. Hiệu ứng trạng thái (từ 2026-12-18)
+
+Số liệu ở `shared/status.ts`; server `server/src/status.ts`. Hiện bằng biểu tượng trên đầu nhân vật / quái, trên khung mục tiêu, và hàng hiệu ứng của mình trên HUD kèm thời gian.
+
+| Hiệu ứng | Loại | Tác dụng |
+|---|---|---|
+| ☠️ Trúng độc, 🩸 Chảy máu, 🔥 Bỏng | gây sát thương theo thời gian | mất máu mỗi giây; mỗi loại cộng dồn tối đa 3 nguồn. Trên người chơi không bao giờ làm tụt dưới 1 máu. 🧴 Thuốc giải (1 túi độc + 3 quả mọng) xóa cả ba |
+| 💫 Choáng | khống chế | quái không đi, không đánh. Boss: thành Chậm 40% |
+| 🌱 Bị trói | khống chế | quái không đi, vẫn đánh được trong tầm |
+| 🐌 Chậm | khống chế | đi chậm (không dưới 35% tốc độ) |
+| 💚 Hồi máu | có lợi | hồi máu mỗi giây |
+| 🎯 Bị đánh dấu | bất lợi (quái) | nhận thêm sát thương từ mọi người |
+| 😤 Bị khiêu khích | bất lợi (quái) | chỉ đánh người khiêu khích |
+| 🛡️ Được che chở, 🧱 Tường sắt | có lợi | giảm sát thương nhận vào |
+| 😡 Cuồng nộ, 🔁 Phản đòn, 🦉 Linh thú, 💨 Né tránh, 👁️ Tập trung | có lợi | xem kỹ năng (mục 25) |
+
+- **Giảm dần khống chế:** cùng một nhóm (choáng + trói chung một nhóm, chậm riêng) dính lần 2 trong 12 giây chỉ còn 50% thời gian, lần 3 còn 25%, sau đó miễn nhiễm tới hết 12 giây. Boss chỉ chịu 35% thời gian. Không có khóa choáng vô hạn.
+- **Người chơi không bao giờ bị choáng hay trói** bởi quái (thành Chậm 50%). Quái có thể gây độc, chảy máu, chậm.
+- Mọi hiệu ứng giảm sát thương cộng lại vẫn để lọt ít nhất 30% sát thương.
+
+## 29. Độ hiếm và dòng phụ (từ 2026-12-18)
+
+Số liệu ở `shared/rarity.ts`.
+
+| Độ hiếm | Màu | Chỉ số gốc × | Số dòng phụ |
+|---|---|---|---|
+| Thường | xám | 1 | 0 |
+| Tốt | xanh lá | 1,12 | 1 |
+| Hiếm | xanh dương | 1,25 | 2 |
+| Sử thi | tím | 1,4 | 2 (lớn hơn) |
+| Huyền thoại | cam | 1,6 | 3 |
+| Thần thoại | đỏ | 1,85 | 4 |
+
+- Chỉ vũ khí (không tính rìu, cuốc) và trang bị có độ hiếm. Đồ có từ trước bản này là Thường.
+- Dòng phụ ngẫu nhiên: +STR/AGI/VIT/INT/END, +% chí mạng, +% sát thương chí mạng, xuyên giáp, +% sức hồi máu, +Công, +Thủ. Dòng phụ hợp với lớp của người nhận dễ ra hơn (chiến binh STR, xạ thủ AGI, hộ vệ VIT/Thủ, druid INT/hồi máu) nhưng dòng nào cũng có thể ra.
+- Độ hiếm khi có đồ: chế tạo 70% Thường, 24% Tốt, 6% Hiếm; rương báu, quái tinh anh, vô địch, boss, Chúa hầm ngục ra đồ hiếm hơn (bảng `DROP_RARITY_WEIGHTS`).
+- Nâng cấp vẫn +1 tới +5 như cũ (độ hiếm không nâng trần), bảng nâng cấp hiện trước chỉ số sau khi nâng.
+- 💠 **Đá rèn** (1 lõi người đá + 1 tinh chất bóng tối + 2 bột xương + 20 xu, trong rào nhà): đổi lại ngẫu nhiên các dòng phụ của một món (giữ món, độ hiếm, cấp nâng). Nút "💠 Rèn lại" trong túi đồ và thẻ Nâng cấp.
+- Chợ chỉ nhận đồ thường (chưa nâng cấp, không độ hiếm, không dòng phụ). Giao dịch trực tiếp giữ nguyên tất cả; hai món khác độ hiếm hay dòng phụ là hai món khác nhau.
+- Túi đồ: viền ô theo màu độ hiếm, tooltip có dòng phụ và so sánh (xanh / đỏ) với món đang mặc hoặc đang cầm.
+
+## 30. Quái theo kiểu, tinh anh và vùng (từ 2026-12-18)
+
+Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `MONSTER_ECOLOGY`); server `server/src/monsterai.ts`.
+
+| Quái | Máu / tốc độ / sát thương | Kiểu | Ở đâu |
+|---|---|---|---|
+| 💀 Bộ xương | 40 / 2,4 / 8 mỗi 1,4 giây, giáp 5 | **bắn cung**: giữ khoảng 4 ô, bắn 6 ô; mũi tên bay, chạy khỏi chỗ ngắm 0,7 ô là né | hầm ngục, quân gọi |
+| Sói hóa ác | 70 / 3,4 / 11 | cận chiến, 35% gây chảy máu, gọi bầy | rừng, hoang dã, từ ngày 3 |
+| Kẻ rình bóng tối | 80 / 3,0 / 16 | **phục kích**: gần như vô hình tới khi người chơi tới gần 4,5 ô, rồi lao 4 ô | đồng cỏ, hoang dã, ban đêm, từ ngày 2 |
+| Bọ độc | 60 / 2,2 / 7 | 50% gây độc; mỗi 6 giây phun độc vào chỗ người chơi (vòng cảnh báo r 1,6) | rừng, đồng cỏ, từ ngày 2 |
+| Pháp sư xác sống | 110 / 2,0 / 12 | **pháp sư**: giữ khoảng 5,5 ô, bắn phép 7 ô, mỗi 12 giây gọi 2 bộ xương (tối đa 4); chết thì quân gọi tan | hoang dã từ ngày 5; hầm ngục từ tầng 3 |
+| Người đá | 220 / 1,4 / 20, giáp 40 | **đập đất** quanh mình mỗi 5 giây (vòng cảnh báo r 2,2, ×1,5) | núi đá từ ngày 2; hầm ngục từ tầng 5 |
+| Dơi hang | như cũ | bay lượn né tránh | hầm ngục |
+
+- **Theo vùng:** quái sinh tự nhiên chọn loại theo vùng của ô (vùng nhà gần nhất trong 22 ô, ngoài ra là hoang dã) và theo ngày/đêm. Rừng: sói, sói hóa ác, bọ độc; Núi đá: người đá, khổng lồ; Đồng cỏ: sói, bọ độc, kẻ rình; Hoang dã: thêm pháp sư. Ban ngày tối đa ⌈1,5 × số người chơi⌉ quái tự nhiên (trước: 1 sói mỗi người). Luật quái quanh nhà, quái phá nhà, quái săn, trăng máu giữ nguyên.
+- Mỗi con quái có **cấp** hiện trên bảng tên: ngày + 2 × tầng hầm ngục (+2 tinh anh, +4 vô địch).
+- **Tinh anh** (viền xanh) và **Vô địch** (viền cam, to hơn):
+
+| Bậc | Máu × | Sát thương × | Tốc độ × | Thuộc tính đặc biệt | XP × | Rơi trang bị |
+|---|---|---|---|---|---|---|
+| Tinh anh | 2,2 | 1,35 | 1,08 | 1 | 3 | 20% |
+| Vô địch | 4 | 1,7 | 1,12 | 2 | 6 | 60% |
+
+  - Tỉ lệ: tinh anh 2% ngày 1, +1,2% mỗi ngày (+1,5% mỗi tầng hầm ngục), tối đa 22%; vô địch từ ngày 4 (hoặc tầng 3), tối đa 6%. Quân canh ổ nửa tỉ lệ. Không bao giờ: boss, quân gọi, quái phá nhà / quái săn ngày 1–2.
+  - Thuộc tính đặc biệt: 💨 Nhanh (+30% tốc độ), 🛡️ Bọc giáp (+40 giáp), 🧛 Hút máu (hồi 30% sát thương gây ra), ☠️ Có độc (40% gây độc), ⚡ Điên cuồng (đánh nhanh hơn 40%), 💚 Tự hồi (2% máu/giây sau 3 giây không bị đánh).
+- Quái bắn xa và pháp sư dưới 20% máu chạy lùi 2,5 giây. Sói báo động bầy trong 6 ô.
+- **Nguyên liệu từ quái:** 🐺 da sói hóa ác, 🧪 túi độc, 🌑 tinh chất bóng tối, 🪨 lõi người đá, 🦴 bột xương; dùng chế Thuốc giải và Đá rèn. Cửa hàng không bán.
+
+### Boss nhiều giai đoạn (từ 2026-12-18)
+
+- Giai đoạn 2 khi còn 66% máu, giai đoạn 3 khi còn 33% (hiện "Giai đoạn N/3" trên thanh máu boss, sóng xung kích khi đổi giai đoạn).
+  - **Chúa ổ:** GĐ1 đánh thường và lao tới; GĐ2 thêm đập đất và gọi quân (66%, 40%); GĐ3 cuồng nộ, đập đất rộng hơn ×1,35 và để lại vũng độc.
+  - **Hộ vệ cổ đại:** GĐ1 đập đất và lao tới; GĐ2 ném đá thành loạt 3 viên; GĐ3 gọi quân (33%, 15%) và cuồng nộ.
+  - **Chúa hầm ngục:** GĐ1 đánh thường và lao tới; GĐ2 đập đất, gọi bộ xương (66%, 40%); GĐ3 cuồng nộ, đập đất rộng hơn, vũng độc.
+- **Đánh theo nhóm:** máu tối đa của boss × (1 + 0,5 × (số người sống trong 20 ô − 1)), tối đa ×3, giữ nguyên phần trăm máu đang có.
+- Boss chỉ chịu 35% thời gian khống chế, choáng thành chậm.
 

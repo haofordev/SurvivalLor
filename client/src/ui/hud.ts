@@ -4,14 +4,14 @@
  * hotbar), invite cards (town, trade), death overlay, hurt vignette. Everything sits inside the square game view and
  * is never moved by the camera or the zoom.
  */
-import { HOTBAR_SIZE, ITEMS, countItem, rangedOf } from '../../../shared/index';
-import type { Inventory } from '../../../shared/index';
+import { CLASSES, HOTBAR_SIZE, ITEMS, MONSTER_MODS, MONSTER_TIERS, STATUSES, countItem, rangedOf } from '../../../shared/index';
+import type { ClassId, Inventory, MonsterMod, MonsterTier, StatusId } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
 import { bindTip } from './tooltip';
 import './trade.css';
 
-export type MenuId = 'inventory' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map';
+export type MenuId = 'inventory' | 'character' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -36,6 +36,7 @@ interface SlotEl {
 
 const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'inventory', icon: '🎒', label: 'Túi đồ', key: 'I' },
+  { id: 'character', icon: '🧙', label: 'Nhân vật', key: 'O' },
   { id: 'craft', icon: '🛠️', label: 'Chế tạo', key: 'C' },
   { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T' },
   { id: 'skills', icon: '⚔️', label: 'Kỹ năng', key: 'J' },
@@ -105,6 +106,14 @@ export interface TargetView {
   /** Boss / elite marker. */
   boss: boolean;
   enraged: boolean;
+  /** Level on the name plate (MonsterState.lv). */
+  lv?: number;
+  tier?: MonsterTier;
+  mods?: MonsterMod[];
+  /** Active statuses on the monster. */
+  st?: StatusId[];
+  /** Boss phase 1..3. */
+  phase?: number;
 }
 
 /** A small combat status chip above the skill bar (focus, fog, slowed…). */
@@ -138,6 +147,12 @@ export class Hud {
   private readonly targetName = el('div', { class: 'target-name' });
   private readonly targetFill = el('div', { class: 'target-fill' });
   private readonly targetText = el('span', { class: 'target-text' });
+  private readonly targetTags = el('div', { class: 'target-tags' });
+  private readonly attrDot = el('span', { class: 'menu-dot hidden' });
+  private readonly classChip = el('span', { class: 'class-chip hidden' });
+  private attrPts = -1;
+  private clsSig: string | null = '?';
+  private readonly bossPhase = el('span', { class: 'boss-phase hidden' });
   private readonly statusRow = el('div', { class: 'status-chips' });
   private readonly combatDock = el('div', { class: 'combat-dock' });
   private targetSig = '';
@@ -215,6 +230,7 @@ export class Hud {
       ]);
       if (m.id === 'talents') btn.append(this.talentDot);
       if (m.id === 'skills') btn.append(this.skillDot);
+      if (m.id === 'character') btn.append(this.attrDot);
       menu.append(btn);
     }
 
@@ -236,8 +252,10 @@ export class Hud {
         this.respawnBtn,
       ]),
     ]);
-    this.bossBar.append(this.bossName, el('div', { class: 'boss-track' }, [this.bossFill, this.bossText]));
-    this.targetBar.append(this.targetName, el('div', { class: 'target-track' }, [this.targetFill, this.targetText]));
+    this.bossBar.append(el('div', { class: 'boss-head' }, [this.bossName, this.bossPhase]), el('div', { class: 'boss-track' }, [this.bossFill, this.bossText]));
+    this.targetBar.append(this.targetName, el('div', { class: 'target-track' }, [this.targetFill, this.targetText]), this.targetTags);
+    this.classChip.classList.add('clickable');
+    this.classChip.addEventListener('click', () => h.onMenu('character'));
     this.combatDock.append(this.statusRow);
 
     this.online.classList.add('clickable');
@@ -262,7 +280,7 @@ export class Hud {
         this.hp.root,
         this.hunger.root,
         this.stamina.root,
-        el('div', { class: 'xp-row' }, [this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
+        el('div', { class: 'xp-row' }, [this.classChip, this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
         this.story,
         this.bossBar,
         this.targetBar,
@@ -304,6 +322,26 @@ export class Hud {
     this.talentDot.classList.toggle('hidden', n <= 0);
   }
 
+  /** Unspent attribute points (dot on the Nhân vật menu button). */
+  setAttrPoints(n: number): void {
+    if (n === this.attrPts) return;
+    this.attrPts = n;
+    this.attrDot.textContent = String(n);
+    this.attrDot.classList.toggle('hidden', n <= 0);
+  }
+
+  /** Class icon next to the level badge (null = no class yet). */
+  setClass(cls: ClassId | null): void {
+    if (cls === this.clsSig) return;
+    this.clsSig = cls;
+    const c = cls ? CLASSES[cls] : null;
+    this.classChip.classList.toggle('hidden', !c);
+    if (!c) return;
+    this.classChip.textContent = c.icon;
+    this.classChip.title = `${c.name} · ${c.role} (O: bảng Nhân vật)`;
+    this.classChip.style.setProperty('--cls', c.color);
+  }
+
   setSkillPoints(n: number): void {
     if (n === this.skillPts) return;
     this.skillPts = n;
@@ -318,14 +356,40 @@ export class Hud {
 
   /** Current target bar (null hides it). */
   setTarget(t: TargetView | null): void {
-    const sig = t ? `${t.name}|${Math.ceil(t.hp)}|${t.maxHp}|${t.enraged}` : '';
+    const sig = t ? `${t.name}|${Math.ceil(t.hp)}|${t.maxHp}|${t.enraged}|${t.lv}|${t.tier}|${t.mods?.join()}|${t.st?.join()}|${t.phase}` : '';
     if (sig === this.targetSig) return;
     this.targetSig = sig;
     this.targetBar.classList.toggle('hidden', !t);
     if (!t) return;
     this.targetBar.classList.toggle('boss', t.boss);
     this.targetBar.classList.toggle('enraged', t.enraged);
-    this.targetName.textContent = `${t.enraged ? '😡 ' : '🎯 '}${t.name}`;
+    const tier = t.tier ? MONSTER_TIERS[t.tier] : null;
+    this.targetBar.classList.toggle('tiered', !!tier);
+    this.targetBar.style.setProperty('--tier', tier?.color ?? '');
+    this.targetName.replaceChildren(
+      el('span', { text: `${t.enraged ? '😡 ' : '🎯 '}${t.name}` }),
+      t.lv ? el('span', { class: 'target-lv', text: `Lv ${t.lv}` }) : '',
+      tier ? el('span', { class: 'target-tier', text: tier.name }) : '',
+      t.phase ? el('span', { class: 'target-phase', text: `P${t.phase}` }) : '',
+    );
+    const tags: HTMLElement[] = [];
+    for (const m of t.mods ?? []) {
+      const d = MONSTER_MODS[m];
+      if (!d) continue;
+      const e = el('span', { class: 'target-mod', text: `${d.icon} ${d.name}` });
+      bindTip(e, () => ({ title: `${d.icon} ${d.name}`, lines: [d.desc] }));
+      tags.push(e);
+    }
+    for (const id of t.st ?? []) {
+      const d = STATUSES[id];
+      if (!d) continue;
+      const e = el('span', { class: `target-st ${d.buff ? 'buff' : 'debuff'}`, text: d.icon });
+      e.style.borderColor = d.color;
+      bindTip(e, () => ({ title: `${d.icon} ${d.name}`, color: d.color }));
+      tags.push(e);
+    }
+    this.targetTags.replaceChildren(...tags);
+    this.targetTags.classList.toggle('hidden', !tags.length);
     this.targetFill.style.width = `${Math.max(0, Math.min(100, (t.hp / Math.max(1, t.maxHp)) * 100))}%`;
     this.targetText.textContent = `${Math.max(0, Math.ceil(t.hp))} / ${t.maxHp}`;
   }
@@ -367,9 +431,10 @@ export class Hud {
     for (let i = 0; i < HOTBAR_SIZE; i++) {
       const s = inv[i];
       const ranged = rangedOf(s?.item ?? null);
-      const a = ranged ? { icon: ITEMS[ranged.ammo].icon, n: countItem(inv, ranged.ammo) } : null;
+      // The druid's staff shoots magic bolts: no ammo, no counter.
+      const a = ranged?.ammo ? { icon: ITEMS[ranged.ammo].icon, n: countItem(inv, ranged.ammo) } : null;
       ammo.push(a);
-      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${a ? a.n : ''},` : '-,';
+      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${s.rar ?? 0}:${a ? a.n : ''},` : '-,';
     }
     if (sig === this.hotbarSig) return;
     this.hotbarSig = sig;
@@ -513,14 +578,17 @@ export class Hud {
   }
 
   /** Boss health bar in the left column, under the quest card (null hides it). */
-  setBoss(boss: { name: string; hp: number; maxHp: number } | null): void {
-    const sig = boss ? `${boss.name}|${Math.ceil(boss.hp)}|${boss.maxHp}` : '';
+  setBoss(boss: { name: string; hp: number; maxHp: number; phase?: number } | null): void {
+    const sig = boss ? `${boss.name}|${Math.ceil(boss.hp)}|${boss.maxHp}|${boss.phase ?? 0}` : '';
     if (sig === this.bossSig) return;
     this.bossSig = sig;
     this.bossBar.classList.toggle('hidden', !boss);
     document.body.classList.toggle('boss-active', !!boss);
     if (!boss) return;
     this.bossName.textContent = `👹 ${boss.name}`;
+    this.bossPhase.textContent = boss.phase ? `Giai đoạn ${boss.phase}/3` : '';
+    this.bossPhase.classList.toggle('hidden', !boss.phase);
+    this.bossBar.dataset.phase = String(boss.phase ?? 0);
     this.bossFill.style.width = `${Math.max(0, Math.min(100, (boss.hp / Math.max(1, boss.maxHp)) * 100))}%`;
     this.bossText.textContent = `${Math.ceil(boss.hp)} / ${boss.maxHp}`;
   }

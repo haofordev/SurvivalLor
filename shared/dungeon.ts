@@ -62,7 +62,8 @@ export const DUNGEON_SPEED_MAX = 4.5;
  * - charge (lao tới): a target between minDist and maxDist steps gets a warning circle at its spot for `delay` s, then
  *   the boss rushes there at `dashSpeed` (along the corridors, at most `dashMax` s); players within `radius` of where
  *   it stops take `mult` × its hit;
- * - summon (gọi quân): the first time its HP drops below each fraction in `at`, `count` skeletons appear around it;
+ * - summon (gọi quân): `count` skeletons appear around it. Since the RPG overhaul (2026-12-18) the server's BOSS_PHASES
+ *   (server/src/bossSkills.ts) decide when (66% and 40% hp, from phase 2); `at` is no longer used.
  * - enrage (cuồng nộ): below `below` of its max HP it moves `speed` × faster and attacks and casts `rate` × as often.
  */
 export const DUNGEON_BOSS = {

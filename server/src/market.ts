@@ -116,9 +116,9 @@ export class Market {
       this.game.toast(s, `Bạn không có đủ ${ITEMS[give.item].name}`, 'error');
       return;
     }
-    // Listings carry no upgrade level: only plain copies may be sold (removeItem takes those first).
+    // Listings carry no upgrade level, rarity or affixes: only plain copies may be sold (removeItem takes those first).
     if (countPlain(p.inv, give.item) < give.qty) {
-      this.game.toast(s, 'Không đăng bán được vật phẩm đã nâng cấp', 'error');
+      this.game.toast(s, 'Chợ chỉ nhận đồ thường: đồ đã nâng cấp hoặc có độ hiếm hãy bán bằng giao dịch trực tiếp (P)', 'error');
       return;
     }
     if (this.openCount(p.key) >= MARKET_MAX_LISTINGS) {

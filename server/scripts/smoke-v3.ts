@@ -55,6 +55,7 @@ import {
   createAccount,
   login,
   planPath,
+  selfEffects,
   sleep,
   startServer,
   step,
@@ -83,7 +84,7 @@ function lastOf<K extends S2C['t']>(c: Client, t: K): Msg<K> | undefined {
 }
 
 const houseOf = (b: BuildingState) => ({ x: b.x, y: b.y, level: b.level ?? 1 });
-const eff = (me: SelfState) => talentEffects(me.talents, me.innate, me.level);
+const eff = (me: SelfState) => selfEffects(me);
 
 export async function houseMode(ctx: HouseModeContext): Promise<void> {
   const { dataDir, clients } = ctx;
@@ -188,7 +189,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(insideFence(houseOf(h), wel.x, wel.y), `${name}: spawned outside the fence`);
       assert(wel.landmarks.some((l) => l.kind === 'boss_lair') && wel.landmarks.some((l) => l.kind === 'nest' && l.active), `${name}: landmarks`);
       assert(wel.cycleSeconds > 0, 'cycleSeconds');
-      const e = talentEffects({}, me.innate, 1);
+      const e = selfEffects(me);
       assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina && me.maxHunger === e.maxHunger, `${name}: innate effect not applied to max hp / stamina`);
       assert(me.maxHunger === vitalMax(1) && me.hunger === me.maxHunger && me.hp === me.maxHp, `${name}: level 1 vitals ${me.hp}/${me.maxHp} ${me.hunger}/${me.maxHunger}`);
       const b1 = await c.waitFor('banner', (b) => b.text === '🏠 NHÀ CỦA BẠN');
@@ -246,8 +247,10 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
 
   await step('house upgrade: exact cost, armor refilled, chat, XP, story house2 + coins', async () => {
     const h = houseFor(mayor);
-    const err = await expectError(mayor, () => mayor.send({ t: 'coreUpgrade' }), /Thiếu nguyên liệu: cần/);
     const cost = adjustedHouseCost(CORE_LEVELS[1].upgradeCost, eff(mayor.me!));
+    // With a carpenter innate talent the story wood / stone may already pay the (halved) cost: skip the refusal check then.
+    const affordable = (Object.entries(cost) as [ItemId, number][]).every(([item, qty]) => countItem(mayor.me!.inv, item) >= qty);
+    const err = affordable ? '(already affordable: refusal not checked)' : await expectError(mayor, () => mayor.send({ t: 'coreUpgrade' }), /Thiếu nguyên liệu: cần/);
     await topUp(mayor, 'mayor', cost);
     await sleep(150);
     const inv0 = mayor.me!.inv;
@@ -332,11 +335,11 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const mark = mayor.mark();
     mayor.send({ t: 'talent', id: 'vitality' });
     const me1 = await mayor.waitMe((me) => (me.talents.vitality ?? 0) === 1, { since: mark });
-    assert(me1.maxHp === talentEffects({ vitality: 1 }, me0.innate, me1.level).maxHp, `maxHp ${me1.maxHp}`);
+    assert(me1.maxHp === selfEffects(me1).maxHp && me1.maxHp > me0.maxHp, `maxHp ${me1.maxHp}`);
     const m2 = mayor.mark();
     mayor.send({ t: 'talentReset' });
     const me2 = await mayor.waitMe((me) => Object.keys(me.talents).length === 0, { since: m2 });
-    assert(me2.innate === me0.innate && me2.maxHp === talentEffects({}, me0.innate, me2.level).maxHp, 'innate changed by talentReset');
+    assert(me2.innate === me0.innate && me2.maxHp === selfEffects(me2).maxHp, 'innate changed by talentReset');
     return `innate ${me0.innate}, maxHp ${me1.maxHp} -> ${me2.maxHp}`;
   });
 

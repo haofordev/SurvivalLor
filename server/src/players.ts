@@ -68,12 +68,38 @@ import {
   type TalentId,
   type TalentRanks,
 } from '../../shared/index';
-import { damageMonster, damagePlayer, isBossKind, playerHit } from './combat';
+import {
+  CRAFT_RARITY_WEIGHTS,
+  MIN_COOLDOWN_MULT,
+  RARITIES,
+  applyRoll,
+  computePower,
+  emptyAttrs,
+  hasRarity,
+  isClassId,
+  randomLook,
+  sanitizeAttrAlloc,
+  sanitizeLook,
+  sanitizeRarity,
+  slotRarity,
+  statusIds,
+  statusMoveMult,
+  statusPower,
+  withPower,
+  type Attrs,
+  type CcMemory,
+  type ClassId,
+  type Look,
+  type PowerStats,
+  type StatusInst,
+} from '../../shared/index';
+import { damageMonster, damagePlayer, isBossKind, playerHit, type PlayerHitOpts } from './combat';
+import { cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { monsterRadius, type Monster } from './monsters';
 import { fireArrow } from './projectiles';
-import { hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
+import { addSlot, hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
 
@@ -171,14 +197,24 @@ export interface Player {
   /** Runtime: simTime when each skill is ready again, and the global cooldown (SKILL_GCD_SEC) end. */
   skillReady: Partial<Record<SkillId, number>>;
   gcdUntil: number;
-  /** Runtime: Battle Focus crit bonus and the simTime it ends (dropped on death). */
-  focusBonus: number;
-  focusUntil: number;
   /** Last skill cast and a counter bumped on every cast (PlayerState.cast / castN, animation). */
   cast?: SkillId;
   castN: number;
   /** performance.now() of the last refused-skill toast. */
   lastSkillToastAt: number;
+  // ---------------------------------------------------------------- RPG overhaul 2026-12-18 (classes.ts, power.ts, status.ts)
+  /** Class (null = not picked yet) and look. Saved. */
+  cls: ClassId | null;
+  look: Look;
+  /** Allocated attribute points. Saved. */
+  alloc: Attrs;
+  /** computePower(...) cached: refresh (with eff = withPower(talentEffects(...), power)) after any change of level, class, alloc, equip, held slot. */
+  power: PowerStats;
+  /** Runtime: active statuses and CC memory. */
+  status: StatusInst[];
+  cc: CcMemory;
+  /** Runtime: simTime of the last damage dealt or taken (class change / attribute reset need CLASS_CHANGE_COMBAT_SEC without). */
+  lastCombatSim: number;
 }
 
 /** Where a player moves: the open world, or a dungeon floor (dungeonmap.ts). */
@@ -189,9 +225,28 @@ export function zoneOf(p: Player): string | undefined {
   return p.dungeon ? `${p.dungeon.id}:${p.dungeon.floor}` : undefined;
 }
 
-/** Recomputes the cached gear stats (p.gear) from p.equip. */
+/** Recomputes the cached gear stats (p.gear) from p.equip, then the power (refreshPower). */
 export function refreshGear(p: Player): void {
   p.gear = gearStats(p.equip);
+  refreshPower(p);
+}
+
+/** computePower for `p` as it is now (class, level, allocated points, worn gear, the held slot's affixes). */
+export function powerOf(p: Pick<Player, 'cls' | 'level' | 'alloc' | 'equip' | 'inv' | 'sel' | 'gear'>): PowerStats {
+  return computePower({ cls: p.cls, level: p.level, alloc: p.alloc, equip: p.equip, held: p.inv[p.sel], gearAtk: p.gear.atk, gearDef: p.gear.def });
+}
+
+/**
+ * Recomputes p.power and p.eff (talents with the power folded in: withPower) and clamps hp / hunger / stamina to the
+ * new maxima. Call after any change of class, allocated points, worn gear or the held slot. Unlike refreshEffects a
+ * higher maximum does not raise the current value (no free healing by swapping items back and forth).
+ */
+export function refreshPower(p: Player): void {
+  p.power = powerOf(p);
+  p.eff = withPower(talentEffects(p.talents, p.innate, p.level), p.power);
+  p.hp = Math.min(p.hp, p.eff.maxHp);
+  p.hunger = Math.min(p.hunger, p.eff.maxHunger);
+  p.stamina = Math.min(p.stamina, p.eff.maxStamina);
 }
 
 export interface PlayerSave {
@@ -217,6 +272,10 @@ export interface PlayerSave {
   /** Learned active skills and the skill bar (missing in older saves = none). */
   skills?: SkillRanks;
   skillBar?: (SkillId | null)[];
+  /** RPG overhaul 2026-12-18: class (missing / null = not picked yet), look, allocated attribute points. */
+  cls?: ClassId | null;
+  look?: Look;
+  alloc?: Attrs;
 }
 
 let nextPlayerSeq = 1;
@@ -235,7 +294,10 @@ export function sanitizeEquip(raw: unknown): Equipment {
     const slot: Slot = { item, qty: 1 };
     const lvl = slotLevel(v as Slot);
     if (lvl > 0) slot.lvl = lvl;
-    out[part] = slot;
+    const r = v as Slot;
+    if (r.rar !== undefined) slot.rar = r.rar;
+    if (r.aff !== undefined) slot.aff = r.aff;
+    out[part] = sanitizeRarity(slot);
   }
   return out;
 }
@@ -246,7 +308,9 @@ export function rollInnate(): TalentId {
 }
 
 export function createPlayer(key: string, name: string, x: number, y: number, innate: TalentId | null = rollInnate()): Player {
-  const eff = talentEffects({}, innate, 1);
+  const inv = emptyInventory(INV_SIZE);
+  const power = computePower({ cls: null, level: 1, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
+  const eff = withPower(talentEffects({}, innate, 1), power);
   return {
     id: `p${nextPlayerSeq++}`,
     key,
@@ -259,7 +323,7 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     hp: eff.maxHp,
     hunger: eff.maxHunger,
     stamina: eff.maxStamina,
-    inv: emptyInventory(INV_SIZE),
+    inv,
     sel: 0,
     dead: false,
     swing: 0,
@@ -294,16 +358,21 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     skillBar: Array<SkillId | null>(SKILL_BAR_SIZE).fill(null),
     skillReady: {},
     gcdUntil: -1e9,
-    focusBonus: 0,
-    focusUntil: -1e9,
     castN: 0,
     lastSkillToastAt: -1e9,
+    cls: null,
+    look: randomLook(),
+    alloc: emptyAttrs(),
+    power,
+    status: [],
+    cc: {},
+    lastCombatSim: -1e9,
   };
 }
 
 /** Cleans saved skills: corrupt (more ranks than the level gives points for) = refund everything. */
 export function loadSkills(p: Player, rawSkills: unknown, rawBar: unknown): void {
-  let skills = sanitizeSkillRanks(rawSkills);
+  let skills = sanitizeSkillRanks(rawSkills, p.cls);
   if (skillPointsSpent(skills) > skillPointsForLevel(p.level)) skills = {};
   p.skills = skills;
   p.skillBar = sanitizeSkillBar(rawBar, skills);
@@ -324,7 +393,8 @@ function sanitizeTalents(raw: unknown): TalentRanks {
  */
 export function refreshEffects(p: Player): void {
   const before = p.eff;
-  p.eff = talentEffects(p.talents, p.innate, p.level);
+  p.power = powerOf(p);
+  p.eff = withPower(talentEffects(p.talents, p.innate, p.level), p.power);
   if (!p.dead) {
     p.hp += Math.max(0, p.eff.maxHp - before.maxHp);
     p.hunger += Math.max(0, p.eff.maxHunger - before.maxHunger);
@@ -352,6 +422,14 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.kit = raw.kit === true;
   p.level = isInt(raw.level) ? Math.max(1, Math.min(MAX_LEVEL, raw.level)) : 1;
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
+  // RPG overhaul 2026-12-18: characters from before have no class (null: they pick one on their next login).
+  p.cls = isClassId(raw.cls) ? raw.cls : null;
+  p.look = raw.look && typeof raw.look === 'object' ? sanitizeLook(raw.look) : randomLook();
+  p.alloc = sanitizeAttrAlloc(raw.alloc, p.level);
+  p.inv = sanitizeSlots(raw.inv, INV_SIZE);
+  p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
+  p.equip = sanitizeEquip(raw.equip);
+  p.gear = gearStats(p.equip);
   let talents = sanitizeTalents(raw.talents);
   if (talentPointsSpent(talents) > talentPointsForLevel(p.level)) talents = {}; // corrupt: refund everything
   setTalents(p, talents);
@@ -361,10 +439,6 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   if (p.hp <= 0 && !p.dead) p.hp = 1;
   p.hunger = clampStat(raw.hunger, p.eff.maxHunger, p.eff.maxHunger);
   p.stamina = clampStat(raw.stamina, p.eff.maxStamina, p.eff.maxStamina);
-  p.inv = sanitizeSlots(raw.inv, INV_SIZE);
-  p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
-  p.equip = sanitizeEquip(raw.equip);
-  refreshGear(p);
   loadSkills(p, raw.skills, raw.skillBar);
   return p;
 }
@@ -393,6 +467,9 @@ export function playerToSave(p: Player): PlayerSave {
     kit: p.kit,
     skills: p.skills,
     skillBar: p.skillBar,
+    cls: p.cls,
+    look: p.look,
+    alloc: p.alloc,
   };
 }
 
@@ -409,7 +486,10 @@ export function talentPoints(p: Player): number {
   return Math.max(0, talentPointsForLevel(p.level) - talentPointsSpent(p.talents));
 }
 
-export function publicState(p: Player, townName: string | null): PlayerState {
+export function publicState(p: Player, townName: string | null, now = 0): PlayerState {
+  const st = statusIds(p.status, now);
+  const held = p.inv[p.sel];
+  const wr = held && hasRarity(held.item) ? slotRarity(held) : 0;
   return {
     id: p.id,
     name: p.name,
@@ -427,10 +507,15 @@ export function publicState(p: Player, townName: string | null): PlayerState {
     ...(p.display !== p.name ? { nick: p.display } : {}),
     ...(p.equip.armor ? { armor: p.equip.armor.item } : {}),
     ...(p.cast ? { cast: p.cast, castN: p.castN } : {}),
+    ...(p.cls ? { cls: p.cls } : {}),
+    look: p.look,
+    ...(st ? { st } : {}),
+    ...(wr > 0 ? { wr } : {}),
   };
 }
 
-export function selfState(p: Player, base: { coreId: string | null; coreLevel: number; townId: string | null; goalProgress: number }): SelfState {
+export function selfState(p: Player, base: { coreId: string | null; coreLevel: number; townId: string | null; goalProgress: number; now?: number }): SelfState {
+  const status = selfStatusList(p, base.now ?? 0);
   return {
     id: p.id,
     hp: round1(p.hp),
@@ -454,6 +539,10 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     goalProgress: base.goalProgress,
     innate: p.innate,
     equip: p.equip,
+    cls: p.cls,
+    look: p.look,
+    alloc: p.alloc,
+    ...(status ? { status } : {}),
   };
 }
 
@@ -517,10 +606,20 @@ export function tileHasEntity(game: Game, tx: number, ty: number, players: boole
 
 // ---------------------------------------------------------------- Vitals + regrowth
 
+/** The held slot object last seen by updateVitals (power is refreshed when it changes). */
+const heldRef = new WeakMap<Player, Slot | null>();
+
 export function updateVitals(game: Game, dt: number): void {
   const now = game.world.simTime;
   // Every player in the game, dungeons included (hunger, regen and stamina keep running down there).
   for (const p of game.allPlayers()) {
+    // Whatever put a different item into the held slot (pickups, chests, trades, treasure), its affixes now count.
+    const held = p.inv[p.sel] ?? null;
+    if (heldRef.get(p) !== held) {
+      heldRef.set(p, held);
+      refreshPower(p);
+    }
+    tickPlayerStatus(game, p, now);
     if (p.dead) continue;
     const eff = p.eff;
     p.hunger = Math.max(0, p.hunger - (eff.maxHunger / HUNGER_EMPTY_SEC) * eff.hungerMult * dt);
@@ -590,7 +689,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
     y > 0 &&
     x < world.w &&
     y < world.h &&
-    moved <= PLAYER_SPEED * elapsed * 1.25 + 0.25 &&
+    moved <= PLAYER_SPEED * p.power.moveMult * statusMoveMult(p.status, game.world.simTime) * elapsed * 1.25 + 0.25 &&
     !circleBlocked(world, x, y, PLAYER_RADIUS, false) &&
     !pathCrossesSolid(world, p.x, p.y, x, y);
   if (!ok) {
@@ -639,12 +738,27 @@ export function hitToast(game: Game, s: Session, p: Player, now: number, text: s
   game.toast(s, text, 'error');
 }
 
+/** Toast for anything a player without a class may not do yet (hits, skills, gathering). */
+export const NO_CLASS_TEXT = 'Chọn lớp nhân vật trước';
+
+/**
+ * Attack cooldown multiplier: talents and AGI (eff.cooldownMult, withPower), Berserker rage (× (1 − 0.5 × power)),
+ * never below MIN_COOLDOWN_MULT.
+ */
+export function attackCooldownMult(p: Player, now: number): number {
+  return Math.max(MIN_COOLDOWN_MULT, p.eff.cooldownMult * (1 - 0.5 * statusPower(p.status, 'rage', now)));
+}
+
 export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   if (p.dead || typeof m.id !== 'string') return;
   const now = performance.now();
+  if (!p.cls) {
+    hitToast(game, s, p, now, NO_CLASS_TEXT);
+    return;
+  }
   const held = heldItem(p);
   const weapon = weaponStats(held);
-  if (now - p.lastHitAt < weapon.cooldown * p.eff.cooldownMult * 1000 - HIT_TOLERANCE_MS) return;
+  if (now - p.lastHitAt < weapon.cooldown * attackCooldownMult(p, game.world.simTime) * 1000 - HIT_TOLERANCE_MS) return;
   const world = game.world;
   const inDungeon = !!p.dungeon;
 
@@ -707,20 +821,23 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     const mon = inDungeon ? game.dungeons.monsterFor(p, m.id) : game.monsters.get(m.id);
     if (!mon) return;
     const dist = Math.hypot(mon.x - p.x, mon.y - p.y);
-    // weaponStats: reach (spear 2.4) or bow range, stamina per hit (guardian sword 2), crit, knockback.
-    if (dist > weapon.range + monsterRadius(mon.kind)) return;
     const ranged = weapon.ranged;
+    // weaponStats: reach (spear 2.4) or bow range (+ ranger passive), stamina per hit (guardian sword 2), crit, knockback.
+    const range = ranged ? ranged.range + (ranged.magic ? 0 : p.power.rangeBonus) : weapon.range;
+    if (dist > range + monsterRadius(mon.kind)) return;
     if (ranged) {
       // Bow: long range and over fences, one arrow per shot; the damage lands when the arrow arrives.
-      if (countItem(p.inv, ranged.ammo) <= 0) {
-        hitToast(game, s, p, now, `Hết ${ITEMS[ranged.ammo].name.toLowerCase()}: chế tạo thêm (C)`);
+      // Staff (ranged.magic, no ammo): a magic bolt, also over fences.
+      const ammo = ranged.ammo;
+      if (ammo && countItem(p.inv, ammo) <= 0) {
+        hitToast(game, s, p, now, `Hết ${ITEMS[ammo].name.toLowerCase()}: chế tạo thêm (C)`);
         return;
       }
       if (!spendStamina(game, s, p, now, weapon.stamina)) return;
-      removeItem(p.inv, ranged.ammo, 1);
+      if (ammo) removeItem(p.inv, ammo, 1);
       p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-      const hit = playerHit(game, p);
-      fireArrow(game, p, mon, hit.amount, hit.crit, ranged.speed, ranged.range);
+      const hit = playerHit(game, p, 1, undefined, { target: mon });
+      fireArrow(game, p, mon, hit.amount, hit.crit, ranged.speed, range, true, ranged.magic ? 'bolt' : 'arrow');
       return;
     }
     if (!inDungeon && fenceSeparates(world.byType('core'), p.x, p.y, mon.x, mon.y)) {
@@ -737,16 +854,17 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
  * A melee hit (normal or skill) of `p` on `mon`: damage through playerHit (crit fx), then the held weapon's
  * knockback (spear) if the monster lives and is not a boss. Range, fence and stamina are the caller's checks.
  */
-export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster, skillMult: number): void {
-  const hit = playerHit(game, p, skillMult);
+export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster, skillMult: number, opts: PlayerHitOpts & { knockback?: number } = {}): { amount: number; crit: boolean } {
+  const hit = playerHit(game, p, skillMult, undefined, { ...opts, target: mon });
   damageMonster(game, mon, hit.amount, { player: p, session: s }, true, hit.crit);
-  const kb = weaponStats(heldItem(p)).knockback;
+  const kb = Math.max(weaponStats(heldItem(p)).knockback, opts.knockback ?? 0);
   if (kb > 0 && mon.hp > 0 && !isBossKind(mon.kind)) {
     const d = Math.hypot(mon.x - p.x, mon.y - p.y);
     const ux = d > 1e-6 ? (mon.x - p.x) / d : Math.cos(p.a);
     const uy = d > 1e-6 ? (mon.y - p.y) / d : Math.sin(p.a);
     game.mobs.knockback(mon, ux, uy, kb);
   }
+  return hit;
 }
 
 export function nearStation(world: World, p: Player, station: StationType): boolean {
@@ -792,20 +910,31 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   // Simulate on a copy: paying the cost may free the slot the output needs.
   const next = cloneInventory(p.inv);
   removeCost(next, recipe.cost);
-  if (addItem(next, recipe.out, recipe.qty) > 0) {
+  // Weapons and gear get a rarity and affixes (CRAFT_RARITY_WEIGHTS, leaning to the crafter's class).
+  const rolled = hasRarity(recipe.out) ? applyRoll({ item: recipe.out, qty: 1 }, CRAFT_RARITY_WEIGHTS, p.cls) : null;
+  const left = rolled ? addSlot(next, rolled) + (recipe.qty > 1 ? addItem(next, recipe.out, recipe.qty - 1) : 0) : addItem(next, recipe.out, recipe.qty);
+  if (left > 0) {
     game.toast(s, 'Túi đồ đã đầy', 'error');
     return;
   }
   p.inv.splice(0, p.inv.length, ...next);
+  refreshPower(p); // the held slot may now hold the new item
   const name = ITEMS[recipe.out].name;
-  game.toast(s, recipe.qty > 1 ? `Đã chế tạo: ${name} ×${recipe.qty}` : `Đã chế tạo: ${name}`);
+  const rar = rolled ? slotRarity(rolled) : 0;
+  const tag = rar > 0 ? ` (${RARITIES[rar].name})` : '';
+  game.toast(s, recipe.qty > 1 ? `Đã chế tạo: ${name} ×${recipe.qty}` : `Đã chế tạo: ${name}${tag}`);
   game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${XP_REWARDS.craft} XP` });
   giveXp(game, p, XP_REWARDS.craft);
   game.story.onCraft(p, recipe.out);
+  // Story goal "Cung tên": any ranged weapon counts (the druid's staff too).
+  if (recipe.out === 'wood_staff') game.story.onCraft(p, 'bow');
 }
 
 export function handleSelect(p: Player, m: Msg): void {
-  if (isInt(m.slot) && m.slot >= 0 && m.slot < HOTBAR_SIZE) p.sel = m.slot;
+  if (isInt(m.slot) && m.slot >= 0 && m.slot < HOTBAR_SIZE && m.slot !== p.sel) {
+    p.sel = m.slot;
+    refreshPower(p); // the held slot's affixes count while held
+  }
 }
 
 export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
@@ -813,15 +942,18 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   const slot = p.inv[m.slot];
   if (!slot) return;
   const def = ITEMS[slot.item];
-  if (!def.food && !def.heal && !def.stamina) {
+  if (!def.food && !def.heal && !def.stamina && !def.cleanse) {
     game.toast(s, 'Không thể dùng vật phẩm này', 'error');
     return;
   }
   const hunger = def.food ? Math.min(def.food, p.eff.maxHunger - p.hunger) : 0;
   const heal = def.heal ? Math.min(def.heal, p.eff.maxHp - p.hp) : 0;
   const stamina = def.stamina ? Math.min(def.stamina, p.eff.maxStamina - p.stamina) : 0;
+  // Antidote: removes poison, bleed and burn (usable at full hp while one of them is on).
+  const cleansed = def.cleanse ? cleanseStatus(p, ['poison', 'bleed', 'burn']) : 0;
+  if (cleansed > 0) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.8), text: `${def.icon} Đã giải độc` });
   // Refused only when nothing would change (e.g. full hunger but low stamina still eats).
-  if (hunger <= 0.01 && heal <= 0.01 && stamina <= 0.01) {
+  if (hunger <= 0.01 && heal <= 0.01 && stamina <= 0.01 && cleansed <= 0) {
     game.toast(s, def.kind === 'medical' ? 'Máu đã đầy' : def.food ? 'Bạn đã no rồi' : 'Thể lực đã đầy', 'error');
     return;
   }
@@ -869,6 +1001,7 @@ export function handleSwap(p: Player, m: Msg): void {
   }
   p.inv[from] = b;
   p.inv[to] = a;
+  if (from === p.sel || to === p.sel) refreshPower(p);
 }
 
 export function handleChat(game: Game, s: Session, m: Msg): void {

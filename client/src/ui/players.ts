@@ -2,7 +2,7 @@
  * Player list (key P): every character of the world, online ones first (S2C `players`), re-requested every
  * PLAYER_LIST_REFRESH_SEC while open. Online players other than yourself can be invited to trade.
  */
-import { BIOMES, PLAYER_LIST_REFRESH_SEC, TRADE_INVITE_COOLDOWN_SEC } from '../../../shared/index';
+import { BIOMES, CLASSES, PLAYER_LIST_REFRESH_SEC, TRADE_INVITE_COOLDOWN_SEC } from '../../../shared/index';
 import type { C2S, PlayerListEntry } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
@@ -141,15 +141,19 @@ export class PlayersPanel extends Panel {
 
     const nick = el('span', { class: 'pl-nick', text: p.nick || p.name });
     nick.style.color = nameColor(p.name);
+    const cls = p.cls ? CLASSES[p.cls] : null;
+    const clsIcon = cls ? el('span', { class: 'pl-cls', text: cls.icon, title: `${cls.name} · ${cls.role}` }) : el('span', { class: 'pl-cls none', text: '❔', title: 'Chưa chọn lớp' });
+    if (cls) clsIcon.style.setProperty('--cls', cls.color);
     const biome = p.biome ? BIOMES[p.biome] : null;
     const meta = el('div', { class: 'pl-meta' }, [
-      el('span', { text: `Lv ${p.level}` }),
+      el('span', { text: `Lv ${p.level}${cls ? ` · ${cls.name}` : ''}` }),
       p.houseLevel > 0 ? el('span', { text: `🏠 ${p.houseLevel}`, title: `Nhà cấp ${p.houseLevel}` }) : null,
       biome ? el('span', { text: `${biome.icon} ${biome.name}`, title: biome.desc }) : null,
       p.town ? el('span', { text: `🏘️ ${p.town}`, title: 'Thành' }) : null,
     ]);
     r.main.replaceChildren(
       el('div', { class: 'pl-name' }, [
+        clsIcon,
         nick,
         p.nick ? el('span', { class: 'pl-user', text: p.name }) : null,
         self ? el('span', { class: 'muted', text: '(bạn)' }) : null,

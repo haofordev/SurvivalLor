@@ -590,6 +590,8 @@ function testGame(seed: number, gen: GeneratedMap): void {
   const B = clients[1];
   const pa = A.s.player!;
   const pb = B.s.player!;
+  // RPG overhaul: a character without a class cannot hit (it picks one first).
+  for (const c of [A, B]) game.handleMessage(c.s, { t: 'classPick', cls: 'warrior', look: { body: 'm', skin: 0, hair: 0, hairColor: 0 } });
   pa.goal = STORY.length; // story rewards must not mix into the XP / loot checks
   pb.goal = STORY.length;
 

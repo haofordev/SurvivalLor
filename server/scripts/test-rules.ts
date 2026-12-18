@@ -78,7 +78,28 @@ import {
   nestPower,
   safeRadius,
   talentEffects,
+  healAmount,
+  BOSS_CC_MULT,
+  BOSS_STUN_AS_SLOW,
+  CC_DR_STEPS,
+  CC_DR_WINDOW_SEC,
+  CLASS_CHANGE_COMBAT_SEC,
+  CLASS_PASSIVES,
+  CRAFT_RARITY_WEIGHTS,
+  MAGIC_BASE_DAMAGE,
+  RARITIES,
+  STATUS_DOT_STACKS,
+  applyRoll,
+  armorMult,
+  attrPointsForLevel,
+  classChangeCost,
+  computePower,
+  isPlainSlot,
+  sanitizeRarity,
+  typeMult,
   vitalMax,
+  warriorCrowdBonus,
+  withPower,
   xpToNext,
   type Inventory,
   type ItemId,
@@ -115,10 +136,14 @@ console.error = quiet(true);
 const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
-const { damageMonster, damagePlayer, setCritRandom } = await import('../src/combat');
+const { damageMonster, damagePlayer, monsterHitsPlayer, setCritRandom, VAMPIRIC_HEAL } = await import('../src/combat');
+const { applyStatus, monsterDisabled, monsterMoveMult, PLAYER_CC_AS_SLOW, tauntTarget, tickMonsterStatus, tickPlayerStatus } = await import('../src/status');
+const { sanitizeSlots } = await import('../src/util');
 // No random crits unless a test asks for them (exact damage numbers).
 setCritRandom(() => 1);
-const { createPlayer, findFreeSpot, playerFromSave, playerToSave, refreshEffects, spotFree, updateVitals } = await import('../src/players');
+(await import('../src/monsterai')).setTierRandom(() => 1);
+const { createPlayer, findFreeSpot, playerFromSave, playerToSave, refreshEffects, refreshPower, spotFree, updateVitals } = await import('../src/players');
+const refreshPowerT = refreshPower;
 const { giveStarterTools } = await import('../src/starter');
 const { bossRage, resetBossSkills, startBossSkill, tickBossSkills } = await import('../src/bossSkills');
 const { giveXp } = await import('../src/xp');
@@ -152,6 +177,44 @@ function check(name: string, fn: () => string | void): void {
 }
 
 const fmt = (n: number, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : String(n));
+
+interface WantOpts {
+  crit?: boolean;
+  env?: number;
+  upgrade?: number;
+  /** Damage type (default melee). */
+  type?: 'melee' | 'ranged' | 'magic';
+  /** Monsters within the warrior's crowd radius (default 1: no bonus). */
+  near?: number;
+  rarity?: 0 | 1 | 2 | 3 | 4 | 5;
+  armor?: number;
+  statusMult?: number;
+}
+
+/** Sets the class of a test player and refreshes its power (keeps its skills; tests set those themselves). */
+function setCls(p: Player, cls: Player['cls']): void {
+  p.cls = cls;
+  refreshPowerT(p);
+}
+
+/** The expected damage of one hit of `p` (full pipeline with its class power), for tests. */
+function wantHit(p: Player, base: number, skillMult = 1, o: WantOpts = {}): number {
+  return playerHitDamage({
+    base,
+    rarity: o.rarity ?? 0,
+    upgrade: o.upgrade ?? 0,
+    strengthMult: p.eff.damageMult,
+    classMult: typeMult(p.power, o.type ?? 'melee') * (1 + warriorCrowdBonus(p.cls, o.near ?? 1)),
+    gearAtk: p.power.atk,
+    skillMult,
+    statusMult: o.statusMult ?? 1,
+    armor: o.armor ?? 0,
+    pen: p.power.pen,
+    envMult: o.env ?? 1,
+    crit: !!o.crit,
+    critMult: p.power.critMult,
+  });
+}
 
 // ---------------------------------------------------------------- Helpers
 
@@ -270,6 +333,12 @@ function testSeed(seed: number): void {
   game.openWorld('test-rules');
   A.p = A.s.player!;
   B.p = B.s.player!;
+  // RPG overhaul 2026-12-18: hits need a class; the older tests play a warrior (want() applies its power).
+  for (const c of [A, B]) {
+    c.p.cls = 'warrior';
+    refreshEffects(c.p);
+    heal(c.p);
+  }
   const ha = game.houses.houseOf(A.p.key)!;
   const hb = game.houses.houseOf(B.p.key)!;
   assert(ha && hb, 'players have no houses');
@@ -320,10 +389,12 @@ function testSeed(seed: number): void {
       p.level = 1;
       p.xp = 0;
       refreshEffects(p);
-      const e1 = talentEffects({}, p.innate, 1);
+      const t1 = talentEffects({}, p.innate, 1);
+      // RPG overhaul: the class power (VIT / END) multiplies max hp / stamina on top (withPower).
+      const e1 = withPower(t1, p.power);
       assert(vitalMax(1) === 10 && vitalMax(2) === 20 && vitalMax(30) === 300, `vitalMax ${vitalMax(1)} ${vitalMax(2)} ${vitalMax(30)}`);
       assert(p.eff.maxHunger === 10 && p.eff.maxHp === e1.maxHp && p.eff.maxStamina === e1.maxStamina, `level 1 eff ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`);
-      assert(e1.maxHp === 10 + (p.innate === 'vitality' ? 75 : 0) && e1.maxStamina === 10 + (p.innate === 'endurance' ? 125 : 0), `innate ${p.innate}: ${e1.maxHp} hp ${e1.maxStamina} stamina`);
+      assert(t1.maxHp === 10 + (p.innate === 'vitality' ? 75 : 0) && t1.maxStamina === 10 + (p.innate === 'endurance' ? 125 : 0), `innate ${p.innate}: ${t1.maxHp} hp ${t1.maxStamina} stamina`);
       assert(HIT_STAMINA_COST === 1, `hit cost ${HIT_STAMINA_COST}`);
       // Level up: max +10 each, current values rise by as much.
       p.hp = p.eff.maxHp - 3;
@@ -331,8 +402,10 @@ function testSeed(seed: number): void {
       p.stamina = 2;
       giveXp(game, p, xpToNext(1));
       const e2: ReturnType<typeof talentEffects> = p.eff; // fresh type: TS still narrows p.eff.maxHunger to 10
-      assert(p.level === 2 && e2.maxHunger === 20 && e2.maxHp === e1.maxHp + 10 && e2.maxStamina === e1.maxStamina + 10, `level ${p.level}: ${e2.maxHp}/${e2.maxHunger}/${e2.maxStamina}`);
-      assert(Math.abs(p.hp - (p.eff.maxHp - 3)) < 1e-9 && Math.abs(p.hunger - 14) < 1e-9 && Math.abs(p.stamina - 12) < 1e-9, `after level up ${p.hp}/${p.hunger}/${p.stamina}`);
+      const w2 = withPower(talentEffects({}, p.innate, 2), p.power);
+      assert(p.level === 2 && e2.maxHunger === 20 && e2.maxHp === w2.maxHp && e2.maxHp >= e1.maxHp + 10 && e2.maxStamina === w2.maxStamina, `level ${p.level}: ${e2.maxHp}/${e2.maxHunger}/${e2.maxStamina}`);
+      const dSt = e2.maxStamina - e1.maxStamina;
+      assert(Math.abs(p.hp - (p.eff.maxHp - 3)) < 1e-9 && Math.abs(p.hunger - 14) < 1e-9 && Math.abs(p.stamina - (2 + dSt)) < 1e-9, `after level up ${p.hp}/${p.hunger}/${p.stamina}`);
       // Hunger empties in 12 minutes at every level (hungerMult 1 unless the innate is iron_stomach).
       p.hunger = p.eff.maxHunger;
       updateVitals(game, 60);
@@ -400,7 +473,7 @@ function testSeed(seed: number): void {
     assert(z.hp === hp0 && game.projectiles.size === 1, `damage before the arrow arrived (${hp0} -> ${z.hp})`);
     world.simTime += 1;
     game.projectiles.update();
-    const want = hitDamage('bow', A.p.eff);
+    const want = wantHit(A.p, ITEMS.bow.damage!, 1, { type: 'ranged' });
     assert(Math.abs(hp0 - z.hp - want) < 1e-6, `wolf hp ${hp0} -> ${z.hp}, want −${want}`);
     assert(countItem(A.p.inv, 'arrow') === 4, 'no arrow used');
     return `−${want} (innate ${A.p.innate})`;
@@ -415,7 +488,7 @@ function testSeed(seed: number): void {
     const outside = spotAround(game, ha, fr + 3, fr + 8);
     const inside = spotAround(game, ha, 0.8, fr - 0.8);
     hold(A.p, 'stone_sword');
-    const swordDmg = hitDamage('stone_sword', A.p.eff);
+    const swordDmg = wantHit(A.p, ITEMS.stone_sword.damage!);
     const results: string[] = [];
     for (const night of [false, true]) {
       setNight(game, night);
@@ -431,7 +504,7 @@ function testSeed(seed: number): void {
       hit(game, A, w.id);
       const dealt = hp0 - w.hp;
       // One rounding at the end of the pipeline (playerHitDamage), at least COMBAT.minDamage.
-      const want = playerHitDamage({ base: ITEMS.stone_sword.damage!, upgrade: 0, strengthMult: A.p.eff.damageMult, gearAtk: A.p.gear.atk, skillMult: 1, envMult: night ? FOG_DAMAGE_MULT : 1, crit: false });
+      const want = wantHit(A.p, ITEMS.stone_sword.damage!, 1, { env: night ? FOG_DAMAGE_MULT : 1 });
       assert(night || want === swordDmg, `day ${want} vs hitDamage ${swordDmg}`);
       assert(Math.abs(dealt - want) < 1e-6, `night=${night}: dealt ${dealt}, want ${want}`);
       game.monsters.delete(w.id);
@@ -439,7 +512,7 @@ function testSeed(seed: number): void {
       heal(A.p);
       damagePlayer(game, A.p, 2, { fromMonster: true });
       const taken = A.p.eff.maxHp - A.p.hp;
-      const wantTaken = 2 * A.p.eff.damageTakenMult * (night ? FOG_DAMAGE_TAKEN_MULT : 1);
+      const wantTaken = 2 * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def) * (night ? FOG_DAMAGE_TAKEN_MULT : 1);
       assert(Math.abs(taken - wantTaken) < 1e-6, `night=${night}: took ${taken}, want ${wantTaken}`);
       heal(A.p);
       damagePlayer(game, A.p, 2); // starvation etc.: never scaled
@@ -453,7 +526,7 @@ function testSeed(seed: number): void {
     assert(!game.fogged(A.p), 'fog inside the own fence');
     heal(A.p);
     damagePlayer(game, A.p, 2, { fromMonster: true });
-    assert(Math.abs(A.p.eff.maxHp - A.p.hp - 2 * A.p.eff.damageTakenMult) < 1e-6, 'took fog damage inside the fence');
+    assert(Math.abs(A.p.eff.maxHp - A.p.hp - 2 * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def)) < 1e-6, 'took fog damage inside the fence');
     // Inside someone else's fence counts too.
     const inB = spotAround(game, hb, 0.8, fenceRadius(hb.level ?? 1) - 0.8);
     A.p.x = inB.x;
@@ -967,7 +1040,7 @@ function testSeed(seed: number): void {
     assert(g, 'no world boss');
     const sk = BOSS_SKILLS.guardian!;
     bigHp(A.p);
-    const hitOf = (mult: number) => MONSTERS.guardian.damage * g.dmgMult * mult * A.p.eff.damageTakenMult * gearDefMult(A.p.gear.def);
+    const hitOf = (mult: number) => MONSTERS.guardian.damage * g.dmgMult * mult * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def);
     /** A free spot at dMin..dMax from the boss (with `line`: a straight walkable line from the boss to it). */
     const around = (dMin: number, dMax: number, line = true) => {
       for (let k = 0; k < 400; k++) {
@@ -1032,6 +1105,9 @@ function testSeed(seed: number): void {
     notes.push(`charge ${fmt(d0)} tiles in ${ticks} ticks, ${fmt(hp0 - A.p.hp)}`);
 
     // Rock throw: far, the charge still cooling down. It does not stop the boss; dodged by stepping out of the circle.
+    // Rock volleys only from phase 2 (B's boss phases): the first rock lands on the target, the others around it.
+    g.hp = g.maxHp * 0.6;
+    g.phase = 2;
     wait(sk.throw!.every);
     place(around(sk.charge!.maxDist + 0.3, sk.throw!.maxDist - 0.3, false)); // beyond the charge
     mark = A.msgs.length;
@@ -1045,21 +1121,28 @@ function testSeed(seed: number): void {
     hp0 = A.p.hp;
     mark = A.msgs.length;
     assert(!startBossSkill(game, g, A.p, dist()) && telegraphs(mark).length, 'no second rock throw');
-    A.p.x += sk.throw!.radius + 1.5; // stepped out of the circle
+    A.p.x += sk.throw!.radius + 1.8 + 1.5; // stepped out of the circle (and away from the volley's other rocks)
     for (let t = 0; t < sk.throw!.delay + 0.2; t += 0.05) step();
     assert(A.p.hp === hp0, 'a dodged rock still hit');
     notes.push('throw hits, dodge works');
 
-    // Summons below 60% and 30%, rage below 30%; healing to full forgets both.
+    // Summons below 33% and 15% (B's phases), rage with phase 3; healing to full forgets both.
     const count = () => [...game.monsters.values()].filter((m) => m.kind === sk.summon!.kind).length;
     const z0 = count();
-    g.hp = g.maxHp * 0.55;
+    g.hp = g.maxHp * 0.34;
+    g.phase = 2;
+    startBossSkill(game, g, A.p, dist());
+    assert(count() === z0, 'summoned above 33%');
+    g.hp = g.maxHp * 0.32;
     startBossSkill(game, g, A.p, dist());
     const z1 = count();
     assert(z1 > z0 && bossRage(g).speed === 1, `summon 1: ${z0} -> ${z1}, rage ${bossRage(g).speed}`);
-    g.hp = g.maxHp * 0.25;
+    g.hp = g.maxHp * 0.12;
+    g.phase = 3;
     startBossSkill(game, g, A.p, dist());
     assert(count() > z1 && bossRage(g).speed === sk.enrage!.speed && bossRage(g).rate === sk.enrage!.rate, `summon 2 / rage: ${count()}, ${bossRage(g).speed}`);
+    g.hp = g.maxHp;
+    g.phase = 1;
     resetBossSkills(g);
     assert(bossRage(g).speed === 1, 'rage kept after a reset');
     notes.push(`summons ${z0} -> ${z1} -> ${count()}, rage ×${sk.enrage!.speed}`);
@@ -1102,6 +1185,9 @@ function testSeed(seed: number): void {
     A.p.y = spot.y;
     bigHp(A.p);
     A.p.hp = 1e6;
+    // The nest lord slams only from phase 2 (≤ 66% hp, B's boss phases).
+    lord.hp = lord.maxHp * 0.6;
+    lord.phase = 2;
     const mark = A.msgs.length;
     const sk = BOSS_SKILLS.nest_lord!;
     sim(game, sk.slam!.every * 0.5 + sk.slam!.delay + 0.5);
@@ -1109,7 +1195,7 @@ function testSeed(seed: number): void {
     const lost = 1e6 - A.p.hp;
     heal(A.p);
     assert(warned, 'no slam warning from the nest lord');
-    const slamHit = MONSTERS.nest_lord.damage * lord.dmgMult * sk.slam!.mult * A.p.eff.damageTakenMult * gearDefMult(A.p.gear.def);
+    const slamHit = MONSTERS.nest_lord.damage * lord.dmgMult * sk.slam!.mult * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def);
     assert(lost >= slamHit * 0.99, `lost only ${fmt(lost)} (one slam is ${fmt(slamHit)})`);
     return `lost ${fmt(lost)} in ${fmt(sk.slam!.every * 0.5 + sk.slam!.delay + 0.5)} s`;
   });
@@ -1144,8 +1230,7 @@ function testSeed(seed: number): void {
   };
   const skillCast = (c: Client, slot: number, x: number, y: number, id?: string) =>
     game.handleMessage(c.s, { t: 'skill', slot, x, y, ...(id ? { id } : {}) });
-  const want = (base: number, skillMult = 1, opts: { crit?: boolean; env?: number; upgrade?: number } = {}) =>
-    playerHitDamage({ base, upgrade: opts.upgrade ?? 0, strengthMult: A.p.eff.damageMult, gearAtk: A.p.gear.atk, skillMult, envMult: opts.env ?? 1, crit: !!opts.crit });
+  const want = (base: number, skillMult = 1, opts: WantOpts = {}) => wantHit(A.p, base, skillMult, opts);
   /** A at level 30, its skills / bar as given, cooldowns clear, full stamina, outside the fences by day (day 3). */
   const combatSetup = (skills: Partial<Record<SkillId, number>> = {}, bar: (SkillId | null)[] = [null, null, null]) => {
     reset();
@@ -1161,10 +1246,15 @@ function testSeed(seed: number): void {
     A.p.skillBar = [...bar];
     A.p.skillReady = {};
     A.p.gcdUntil = -1e9;
-    A.p.focusUntil = -1e9;
+    A.p.status = [];
+    A.p.cc = {};
     A.p.lastHitAt = -1e9;
     A.p.equip = {};
     A.p.gear = { atk: 0, def: 0, set: null };
+    A.p.cls = 'warrior';
+    A.p.alloc = { str: 0, agi: 0, vit: 0, int: 0, end: 0 };
+    refreshPower(A.p);
+    A.p.stamina = A.p.eff.maxStamina;
   };
   const levelSaved = { level: A.p.level, xp: A.p.xp };
 
@@ -1176,7 +1266,9 @@ function testSeed(seed: number): void {
     hold(A.p, 'stone_sword');
     A.p.inv[0]!.lvl = 2;
     A.p.gear = { atk: 10, def: 0, set: null };
+    refreshPower(A.p);
     const w = monAt('brute', spot.x + 1.2, spot.y);
+    w.hp = w.maxHp = 1e4; // a strong innate talent + warrior must not kill it in four hits
     const notes: string[] = [];
     for (const [night, crit] of [[false, false], [false, true], [true, false], [true, true]] as const) {
       setNight(game, night);
@@ -1185,8 +1277,8 @@ function testSeed(seed: number): void {
       const hp0 = w.hp;
       hit(game, A, w.id);
       const dealt = hp0 - w.hp;
-      const exp = playerHitDamage({ base: 16, upgrade: 2, strengthMult: A.p.eff.damageMult, gearAtk: 10, skillMult: 1, envMult: night ? FOG_DAMAGE_MULT : 1, crit });
-      const manual = Math.max(1, Math.round(16 * 1.4 * A.p.eff.damageMult * 1.1 * (night ? FOG_DAMAGE_MULT : 1) * (crit ? COMBAT.critMult : 1)));
+      const exp = want(16, 1, { upgrade: 2, env: night ? FOG_DAMAGE_MULT : 1, crit });
+      const manual = Math.max(1, Math.round(16 * 1.4 * A.p.eff.damageMult * A.p.power.meleeMult * 1.1 * (night ? FOG_DAMAGE_MULT : 1) * (crit ? A.p.power.critMult : 1)));
       assert(exp === manual && dealt === exp, `night=${night} crit=${crit}: dealt ${dealt}, pipeline ${exp}, by hand ${manual}`);
       const fx = A.msgs.slice(mark).filter((m) => m.t === 'fx' && (m.kind === 'crit' || m.kind === 'dmg'));
       assert(fx.length === 1 && fx[0].t === 'fx' && fx[0].kind === (crit ? 'crit' : 'dmg'), `fx ${JSON.stringify(fx)}`);
@@ -1212,7 +1304,7 @@ function testSeed(seed: number): void {
     heal(A.p);
     const small = max * 0.1;
     damagePlayer(game, A.p, small, { fromMonster: true });
-    const wantSmall = monsterHitOnPlayer({ amount: small, toughnessMult: A.p.eff.damageTakenMult, def: 0, envMult: 1, maxHp: max, boss: false });
+    const wantSmall = monsterHitOnPlayer({ amount: small, toughnessMult: A.p.eff.damageTakenMult, def: A.p.power.def, envMult: 1, maxHp: max, boss: false });
     assert(Math.abs(max - A.p.hp - wantSmall) < 1e-6, `small hit ${max - A.p.hp}, want ${wantSmall}`);
     heal(A.p);
     damagePlayer(game, A.p, max * 0.9, { by: 'hunger' });
@@ -1327,10 +1419,10 @@ function testSeed(seed: number): void {
     assert(w.hp === w.maxHp, 'damage before arrival');
     world.simTime += 0.15;
     game.projectiles.update();
-    assert(w.maxHp - w.hp === want(6), `arrival: −${w.maxHp - w.hp}, want ${want(6)}`);
+    assert(w.maxHp - w.hp === want(6, 1, { type: 'ranged' }), `arrival: −${w.maxHp - w.hp}, want ${want(6, 1, { type: 'ranged' })}`);
     world.simTime += 5;
     game.projectiles.update();
-    assert(w.maxHp - w.hp === want(6) && game.projectiles.size === 0, 'damage twice');
+    assert(w.maxHp - w.hp === want(6, 1, { type: 'ranged' }) && game.projectiles.size === 0, 'damage twice');
     // The target dies before the arrow lands: nothing happens (no error).
     hit(game, A, w.id);
     damageMonster(game, w, 1e6);
@@ -1436,11 +1528,11 @@ function testSeed(seed: number): void {
     refreshEffects(A.p);
     game.handleMessage(A.s, { t: 'skillLearn', id: 'second_wind' });
     game.handleMessage(A.s, { t: 'skillLearn', id: 'whirlwind' });
-    assert(A.p.skills.second_wind === 1 && A.p.skills.whirlwind === 1 && A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind', `bar ${A.p.skillBar}`);
+    assert(A.p.skills.second_wind === 1 && A.p.skills.whirlwind === 1 && A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind,', `bar ${A.p.skillBar}`);
     const self = game.selfStateFor(A.p);
     assert(self.skillPoints === 0 && self.skills?.whirlwind === 1 && self.skillBar?.[2] === 'whirlwind', `SelfState ${JSON.stringify(self.skills)} ${self.skillPoints}`);
     game.handleMessage(A.s, { t: 'skillBar', bar: ['whirlwind', 'whirlwind', 'battle_focus', 'x'] });
-    assert(A.p.skillBar.join() === 'whirlwind,,', `sanitized bar ${JSON.stringify(A.p.skillBar)}`);
+    assert(A.p.skillBar.join() === 'whirlwind,,,', `sanitized bar ${JSON.stringify(A.p.skillBar)}`);
     game.handleMessage(A.s, { t: 'skillBar', bar: ['heavy_strike', 'second_wind', 'whirlwind'] });
 
     const w = monAt('brute', spot.x + 1.2, spot.y);
@@ -1491,6 +1583,7 @@ function testSeed(seed: number): void {
     A.p.level = 30;
     refreshEffects(A.p);
     A.p.stamina = A.p.eff.maxStamina;
+    setCls(A.p, 'ranger'); // bow skills are the ranger's (RPG overhaul)
     A.p.skills = { piercing_arrow: 1, heavy_strike: 1 };
     A.p.skillBar = ['piercing_arrow', 'heavy_strike', null];
     refused('no arrows', () => skillCast(A, 0, w.x, w.y), 'mũi tên');
@@ -1499,6 +1592,7 @@ function testSeed(seed: number): void {
     refused(
       'no monster in reach',
       () => {
+        setCls(A.p, 'warrior');
         A.p.x = spot.x - 3;
         skillCast(A, 1, w.x, w.y, w.id);
         A.p.x = spot.x;
@@ -1562,13 +1656,14 @@ function testSeed(seed: number): void {
     const far = monAt('brute', spot.x + r + 2, spot.y);
     let mark = A.msgs.length;
     skillCast(A, 0, spot.x + 1, spot.y);
-    const ww = want(16, SKILLS.whirlwind.mult[0]);
+    const ww = want(16, SKILLS.whirlwind.mult[0], { near: 3 }); // warrior passive: 3 monsters around
     assert(around.every((m) => m.maxHp - m.hp === ww) && far.hp === far.maxHp, `whirlwind ${around.map((m) => m.maxHp - m.hp)} far ${far.maxHp - far.hp}, want ${ww}`);
     assert(fxSince(A, mark, 'burst').some((f) => f.r === r), 'no burst fx');
     notes.push(`whirlwind 3 × ${ww}`);
     game.monsters.clear();
 
-    // Piercing arrow: three brutes on a line; damage on arrival, × falloff^i.
+    // Piercing arrow: three brutes on a line; damage on arrival, × falloff^i. Bow skills are the ranger's.
+    setCls(A.p, 'ranger');
     ready();
     hold(A.p, 'bow', [['arrow', 20]]);
     const line = [2, 4, 6].map((d) => monAt('brute', spot.x + d, spot.y));
@@ -1582,7 +1677,7 @@ function testSeed(seed: number): void {
     const pf = SKILLS.piercing_arrow.pierceFalloff!;
     const pm = SKILLS.piercing_arrow.mult[0];
     const got = line.map((m) => m.maxHp - m.hp);
-    assert(got.every((g, i) => g === want(6, pm * pf ** i)) && offLine.hp === offLine.maxHp, `piercing ${got}, want ${[0, 1, 2].map((i) => want(6, pm * pf ** i))}`);
+    assert(got.every((g, i) => g === want(6, pm * pf ** i, { type: 'ranged' })) && offLine.hp === offLine.maxHp, `piercing ${got}, want ${[0, 1, 2].map((i) => want(6, pm * pf ** i, { type: 'ranged' }))}`);
     notes.push(`piercing ${got.join('/')}`);
     game.monsters.clear();
 
@@ -1611,7 +1706,7 @@ function testSeed(seed: number): void {
     assert(e1.hp === e1.maxHp, 'explosion before arrival');
     world.simTime += 1;
     game.projectiles.update();
-    const ex = want(6, SKILLS.explosive_arrow.mult[0]);
+    const ex = want(6, SKILLS.explosive_arrow.mult[0], { type: 'ranged' });
     assert(e1.maxHp - e1.hp === ex && e2.maxHp - e2.hp === ex && e3.hp === e3.maxHp, `explosion ${e1.maxHp - e1.hp}/${e2.maxHp - e2.hp}/${e3.maxHp - e3.hp}, want ${ex}`);
     assert(fxSince(A, mark, 'burst').some((f) => f.r === SKILLS.explosive_arrow.radius![0]), 'no explosion burst');
     game.monsters.clear();
@@ -1620,7 +1715,8 @@ function testSeed(seed: number): void {
     ready();
     A.p.hp = A.p.eff.maxHp * 0.3;
     skillCast(A, 1, A.p.x, A.p.y);
-    assert(Math.abs(A.p.hp - A.p.eff.maxHp * (0.3 + SKILLS.emergency_heal.heal![0])) < 1e-6, `healed to ${A.p.hp}`);
+    const healWant = A.p.eff.maxHp * 0.3 + healAmount(A.p.eff.maxHp * SKILLS.emergency_heal.heal![0], A.p.power.healMult);
+    assert(Math.abs(A.p.hp - healWant) < 1e-6, `healed to ${A.p.hp}, want ${healWant}`);
     // Second wind: a fraction of max stamina.
     ready();
     A.p.skillBar = ['second_wind', 'emergency_heal', 'battle_focus'];
@@ -1628,7 +1724,8 @@ function testSeed(seed: number): void {
     skillCast(A, 0, A.p.x, A.p.y);
     assert(Math.abs(A.p.stamina - A.p.eff.maxStamina * SKILLS.second_wind.restore![0]) < 1e-6, `stamina ${A.p.stamina}`);
 
-    // Battle Focus: a roll of 0.15 is no crit for a sword (8%), but is with +20%; it ends on death.
+    // Battle Focus: a roll of 0.15 is no crit for a warrior's sword (8% + AGI), but is with +20%; it ends on death.
+    setCls(A.p, 'warrior');
     ready();
     hold(A.p, 'stone_sword');
     setCritRandom(() => 0.15);
@@ -1636,16 +1733,16 @@ function testSeed(seed: number): void {
     hit(game, A, t.id);
     assert(t.maxHp - t.hp === want(16), `no focus: −${t.maxHp - t.hp}`);
     skillCast(A, 2, A.p.x, A.p.y);
-    assert(game.selfStateFor(A.p).focus === SKILLS.battle_focus.duration![0], `focus ${game.selfStateFor(A.p).focus}`);
+    assert(game.selfStateFor(A.p).focus === SKILLS.battle_focus.selfStatus!.dur[0], `focus ${game.selfStateFor(A.p).focus}`);
     mark = A.msgs.length;
     const hpT = t.hp;
     hit(game, A, t.id);
     assert(hpT - t.hp === want(16, 1, { crit: true }) && fxSince(A, mark, 'crit').length === 1, `focus crit −${hpT - t.hp}, want ${want(16, 1, { crit: true })}`);
-    world.simTime += SKILLS.battle_focus.duration![0] + 0.1;
+    world.simTime += SKILLS.battle_focus.selfStatus!.dur[0] + 0.1;
     assert(game.selfStateFor(A.p).focus === undefined, 'focus did not end');
-    A.p.focusUntil = world.simTime + 5;
+    A.p.status.push({ id: 'focus', until: world.simTime + 5, power: 0.2, src: A.p.key });
     damagePlayer(game, A.p, 1e9, { by: 'test' });
-    assert(A.p.dead && A.p.focusUntil <= world.simTime, 'focus kept after death');
+    assert(A.p.dead && !A.p.status.some((x) => x.id === 'focus'), 'focus kept after death');
     heal(A.p);
     setCritRandom(() => 1);
     game.monsters.clear();
@@ -1667,15 +1764,369 @@ function testSeed(seed: number): void {
     const save = playerToSave(A.p);
     assert(JSON.stringify(save.skills) === JSON.stringify({ shield_breaker: 2, heavy_strike: 1 }) && save.skillBar?.join() === 'shield_breaker,,heavy_strike', `save ${JSON.stringify(save.skills)} ${save.skillBar}`);
     const back = playerFromSave('alice', JSON.parse(JSON.stringify(save)), world);
-    assert(back.skills.shield_breaker === 2 && back.skills.heavy_strike === 1 && back.skillBar.join() === 'shield_breaker,,heavy_strike', `loaded ${JSON.stringify(back.skills)} ${back.skillBar}`);
+    assert(back.skills.shield_breaker === 2 && back.skills.heavy_strike === 1 && back.skillBar.join() === 'shield_breaker,,heavy_strike,', `loaded ${JSON.stringify(back.skills)} ${back.skillBar}`);
     const old = JSON.parse(JSON.stringify(save));
     delete old.skills;
     delete old.skillBar;
     const o = playerFromSave('alice', old, world);
-    assert(skillPointsSpent(o.skills) === 0 && o.skillBar.length === 3 && o.skillBar.every((x) => x === null), 'old save');
+    assert(skillPointsSpent(o.skills) === 0 && o.skillBar.length === 4 && o.skillBar.every((x) => x === null), 'old save');
     const bad = playerFromSave('alice', { ...JSON.parse(JSON.stringify(save)), level: 1, skills: { heavy_strike: 3, whirlwind: 3, nope: 2 }, skillBar: ['whirlwind', 'nope'] }, world);
     assert(skillPointsSpent(bad.skills) === 0 && bad.skillBar.every((x) => x === null), `corrupt ${JSON.stringify(bad.skills)}`);
     return `−${sb} on the lord`;
+  });
+
+  // ---- RPG overhaul 2026-12-18: classes, attributes, power, statuses, rarity (server/src/status.ts, classes.ts)
+  check(`${tag} rpg: computePower per class (warrior melee, ranger bow + crit + range, guardian def + taken, druid magic + heal + stamina)`, () => {
+    const at = (cls: Player['cls'], level = 10) => computePower({ cls, level, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
+    const w = at('warrior');
+    const r = at('ranger');
+    const g = at('guardian');
+    const d = at('druid');
+    const n = at(null);
+    assert(w.meleeMult > r.meleeMult && w.meleeMult > g.meleeMult && w.meleeMult > d.meleeMult, `melee ${w.meleeMult} ${r.meleeMult} ${g.meleeMult} ${d.meleeMult}`);
+    assert(r.rangedMult > w.rangedMult && r.critBonus >= CLASS_PASSIVES.ranger.crit && r.rangeBonus === CLASS_PASSIVES.ranger.range, `ranger ${r.rangedMult} ${r.critBonus}`);
+    assert(g.def > w.def && g.def >= CLASS_PASSIVES.guardian.defFlat && g.takenMult === CLASS_PASSIVES.guardian.taken && g.maxHpMult > w.maxHpMult, `guardian def ${g.def}`);
+    assert(d.magicMult > w.magicMult && d.healMult >= CLASS_PASSIVES.druid.heal && d.skillStaminaMult === CLASS_PASSIVES.druid.skillStamina && d.magicCdMult < 1, `druid ${d.magicMult} ${d.healMult}`);
+    assert(n.attrPoints === attrPointsForLevel(10) && w.attrPoints === 18, `points ${n.attrPoints} ${w.attrPoints}`);
+    // Allocated points count, and a held weapon's affixes too.
+    const str = computePower({ cls: 'warrior', level: 10, alloc: { str: 10 }, equip: {}, held: { item: 'stone_sword', qty: 1, rar: 2, aff: [{ id: 'str', v: 5 }, { id: 'pen', v: 7 }] }, gearAtk: 0, gearDef: 0 });
+    assert(str.attrs.str === w.attrs.str + 15 && str.pen === 7 && str.attrPoints === 8, `alloc + affix: str ${str.attrs.str}, pen ${str.pen}, points ${str.attrPoints}`);
+    return `melee W ${fmt(w.meleeMult, 2)}, ranged R ${fmt(r.rangedMult, 2)}, def G ${fmt(g.def)}, magic D ${fmt(d.magicMult, 2)}`;
+  });
+
+  check(`${tag} rpg: damage pipeline applies rarity, upgrade, class, gear atk, armor − pen and crit once each`, () => {
+    combatSetup();
+    const spot = openStrip(2);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    hold(A.p, 'stone_sword');
+    A.p.inv[0] = { item: 'stone_sword', qty: 1, lvl: 1, rar: 2, aff: [{ id: 'pen', v: 10 }] };
+    A.p.gear = { atk: 20, def: 0, set: null };
+    refreshPower(A.p);
+    setCritRandom(() => 0);
+    const w = monAt('brute', spot.x + 1.2, spot.y);
+    w.hp = w.maxHp = 1e5;
+    w.armor = 40;
+    hit(game, A, w.id);
+    const dealt = 1e5 - w.hp;
+    const pw = A.p.power;
+    const manual = Math.round(16 * RARITIES[2].mult * 1.2 * A.p.eff.damageMult * pw.meleeMult * (1 + pw.atk / 100) * (100 / (100 + 40 - 10)) * pw.critMult);
+    setCritRandom(() => 1);
+    assert(pw.pen === 10 && pw.atk === 20 && dealt === manual && dealt === want(16, 1, { rarity: 2, upgrade: 1, armor: 40, crit: true }), `dealt ${dealt}, by hand ${manual}`);
+    assert(armorMult(40, 10) === 100 / 130 && armorMult(10, 40) === 1, 'armorMult');
+    game.monsters.clear();
+    return `−${dealt}`;
+  });
+
+  check(`${tag} rpg: CC diminishing returns ${CC_DR_STEPS.join(' / ')} then immune; bosses ×${BOSS_CC_MULT} and stun → slow; players never stunned or rooted`, () => {
+    combatSetup();
+    const spot = openStrip(3);
+    const wolf = monAt('wolf', spot.x + 2, spot.y);
+    const now = () => world.simTime;
+    const durs: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const ok = applyStatus(game, { kind: 'monster', m: wolf }, 'stun', 2, 1, A.p.key);
+      const st = wolf.status?.find((x) => x.id === 'stun');
+      durs.push(ok && st ? Math.round((st.until - now()) * 100) / 100 : 0);
+      wolf.status = [];
+    }
+    assert(durs.join() === [2, 1, 0.5, 0].join(), `stun durations ${durs}`);
+    world.simTime += CC_DR_WINDOW_SEC + 0.1;
+    assert(applyStatus(game, { kind: 'monster', m: wolf }, 'root', 2, 1, A.p.key) && monsterMoveMult(wolf, now()) === 0, 'window passed: root works again');
+    assert(applyStatus(game, { kind: 'monster', m: wolf }, 'slow', 3, 0.4, A.p.key) && wolf.status!.some((x) => x.id === 'slow'), 'slow is its own group');
+    const lord = monAt('nest_lord', spot.x + 4, spot.y);
+    applyStatus(game, { kind: 'monster', m: lord }, 'stun', 2, 1, A.p.key);
+    const ls = lord.status ?? [];
+    assert(!ls.some((x) => x.id === 'stun') && ls.some((x) => x.id === 'slow' && x.power === BOSS_STUN_AS_SLOW && Math.abs(x.until - now() - 2 * BOSS_CC_MULT) < 1e-6), `boss ${JSON.stringify(ls)}`);
+    assert(!monsterDisabled(lord, now()), 'a boss got stunned');
+    A.p.status = [];
+    A.p.cc = {};
+    applyStatus(game, { kind: 'player', p: A.p }, 'stun', 2, 1, 'm1');
+    assert(!A.p.status.some((x) => x.id === 'stun') && A.p.status.some((x) => x.id === 'slow' && x.power === PLAYER_CC_AS_SLOW), `player ${JSON.stringify(A.p.status)}`);
+    A.p.status = [];
+    A.p.cc = {};
+    game.monsters.clear();
+    return `stun ${durs.join(' / ')}`;
+  });
+
+  check(`${tag} rpg: damage over time stacks per source (max ${STATUS_DOT_STACKS}), ticks every second, credits the caster; never takes a player below 1 hp`, () => {
+    combatSetup();
+    const spot = openStrip(3);
+    const z = monAt('brute', spot.x + 2, spot.y);
+    z.hp = z.maxHp = 1000;
+    applyStatus(game, { kind: 'monster', m: z }, 'poison', 3, 5, A.p.key);
+    applyStatus(game, { kind: 'monster', m: z }, 'poison', 3, 7, A.p.key); // same source: refresh, keep the higher
+    applyStatus(game, { kind: 'monster', m: z }, 'poison', 3, 2, B.p.key);
+    applyStatus(game, { kind: 'monster', m: z }, 'poison', 3, 3, 'm9');
+    applyStatus(game, { kind: 'monster', m: z }, 'poison', 3, 4, 'm8'); // 4th source replaces the weakest (2)
+    const ps = (z.status ?? []).filter((x) => x.id === 'poison').map((x) => x.power).sort((a, b) => a - b);
+    assert(ps.join() === '3,4,7', `stacks ${ps}`);
+    world.simTime += 1.0;
+    tickMonsterStatus(game, z, world.simTime);
+    assert(Math.abs(1000 - z.hp - 14) < 1e-6, `one tick: −${1000 - z.hp}`);
+    world.simTime += 5;
+    tickMonsterStatus(game, z, world.simTime);
+    assert(Math.abs(1000 - z.hp - 42) < 1e-6 && !(z.status ?? []).length, `three ticks: −${1000 - z.hp}, left ${JSON.stringify(z.status)}`);
+    // Kill credit: a bleed that kills gives the caster XP.
+    const small = monAt('wolf', spot.x + 3, spot.y);
+    small.hp = 3;
+    const xp0 = B.p.xp + B.p.level * 1e6; // B: not at the max level
+    applyStatus(game, { kind: 'monster', m: small }, 'bleed', 2, 5, B.p.key);
+    world.simTime += 1;
+    tickMonsterStatus(game, small, world.simTime);
+    assert(!game.monsters.has(small.id) && B.p.xp + B.p.level * 1e6 > xp0, 'bleed kill gave no XP');
+    // Players: dot never kills.
+    A.p.hp = 3;
+    applyStatus(game, { kind: 'player', p: A.p }, 'poison', 5, 50, 'm1');
+    for (let i = 0; i < 6; i++) {
+      world.simTime += 1;
+      tickPlayerStatus(game, A.p, world.simTime);
+    }
+    assert(!A.p.dead && A.p.hp === 1, `player after poison: ${A.p.hp}`);
+    // Antidote removes it.
+    applyStatus(game, { kind: 'player', p: A.p }, 'poison', 5, 1, 'm1');
+    hold(A.p, 'antidote', [['antidote', 1]]);
+    heal(A.p);
+    game.handleMessage(A.s, { t: 'use', slot: 0 });
+    assert(!A.p.status.some((x) => x.id === 'poison') && countItem(A.p.inv, 'antidote') === 1, `antidote: ${JSON.stringify(A.p.status)}`);
+    game.monsters.clear();
+    return 'stacks 3,4,7';
+  });
+
+  check(`${tag} rpg: monster hits: evade misses, guard reduces, counter reflects, vampiric heals, onHit status`, () => {
+    combatSetup();
+    const spot = openStrip(3);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    bigHp(A.p);
+    A.p.hp = 1e6;
+    const wolf = monAt('corrupted_wolf', spot.x + 1, spot.y);
+    wolf.hp = wolf.maxHp = 500;
+    applyStatus(game, { kind: 'player', p: A.p }, 'evade', 1, 1, A.p.key);
+    assert(monsterHitsPlayer(game, wolf, A.p, 10) === 0 && A.p.hp === 1e6, 'evade did not miss');
+    A.p.status = [];
+    const plain = monsterHitsPlayer(game, wolf, A.p, 10);
+    A.p.status = [];
+    applyStatus(game, { kind: 'player', p: A.p }, 'guard', 5, 0.25, A.p.key);
+    const guarded = monsterHitsPlayer(game, wolf, A.p, 10);
+    assert(Math.abs(guarded - plain * 0.75) < 1e-6, `guard ${guarded} vs ${plain}`);
+    A.p.status = [];
+    applyStatus(game, { kind: 'player', p: A.p }, 'counter', 5, 1.3, A.p.key);
+    const hp0 = wolf.hp;
+    monsterHitsPlayer(game, wolf, A.p, 10);
+    assert(hp0 - wolf.hp === 13, `counter reflected ${hp0 - wolf.hp}`);
+    A.p.status = [];
+    wolf.mods = ['vampiric'];
+    wolf.hp = 400;
+    const got = monsterHitsPlayer(game, wolf, A.p, 10);
+    assert(Math.abs(wolf.hp - 400 - got * VAMPIRIC_HEAL) < 1e-6, `vampiric ${wolf.hp}`);
+    // onHit: corrupted wolves bleed (35%); 50 hits make one surely.
+    A.p.status = [];
+    for (let i = 0; i < 50; i++) monsterHitsPlayer(game, wolf, A.p, 10);
+    assert(A.p.status.some((x) => x.id === 'bleed' && x.src === wolf.id), 'no bleed from a corrupted wolf');
+    A.p.status = [];
+    game.monsters.clear();
+    heal(A.p);
+    return `plain ${fmt(plain, 2)}, guarded ${fmt(guarded, 2)}`;
+  });
+
+  check(`${tag} rpg: class pick (once, starter items) / change (own fence, out of combat, ${classChangeCost(1)}×level coins, resets points and class skills); no class = no hits`, () => {
+    combatSetup();
+    const notes: string[] = [];
+    const toastTexts = (from: number) => A.msgs.slice(from).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
+    A.p.cls = null;
+    A.p.level = 5;
+    refreshEffects(A.p);
+    A.p.inv = emptyInventory(INV_SIZE);
+    const spot = openStrip(2);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    const w = monAt('wolf', spot.x + 1, spot.y);
+    let mark = A.msgs.length;
+    A.p.lastHitToastAt = -1e9;
+    hit(game, A, w.id);
+    assert(w.hp === w.maxHp && toastTexts(mark).some((t) => t.includes('Chọn lớp')), 'a classless hit landed');
+    game.monsters.clear();
+    A.p.skills = { second_wind: 1, heavy_strike: 1 };
+    A.p.skillBar = ['heavy_strike', 'second_wind', null, null];
+    game.handleMessage(A.s, { t: 'classPick', cls: 'druid', look: { body: 'f', skin: 2, hair: 9, hairColor: 3 } });
+    assert(A.p.cls === 'druid' && A.p.look.body === 'f' && A.p.look.skin === 2 && A.p.look.hair === 0, `picked ${A.p.cls} ${JSON.stringify(A.p.look)}`);
+    assert(countItem(A.p.inv, 'wood_staff') === 1 && A.p.skills.second_wind === 1 && !A.p.skills.heavy_strike && A.p.skillBar[0] === null, `starter / skills ${JSON.stringify(A.p.skills)}`);
+    game.handleMessage(A.s, { t: 'classPick', cls: 'warrior', look: {} });
+    assert(A.p.cls === 'druid', 'picked twice');
+    // Attribute points: level 5 = 8 points.
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'attrAdd', attr: 'int', n: 9 });
+    assert(A.p.alloc.int === 0 && toastTexts(mark).some((t) => t.includes('8')), 'over-spent attributes');
+    const magic0 = A.p.power.magicMult;
+    game.handleMessage(A.s, { t: 'attrAdd', attr: 'int', n: 8 });
+    assert(Number(A.p.alloc.int) === 8 && A.p.power.attrPoints === 0 && A.p.power.magicMult > magic0, `alloc ${JSON.stringify(A.p.alloc)}`);
+    game.handleMessage(A.s, { t: 'attrAdd', attr: 'str', n: 1 });
+    assert(A.p.alloc.str === 0, 'spent a point that was not there');
+    A.p.lastCombatSim = world.simTime;
+    game.handleMessage(A.s, { t: 'attrReset' });
+    assert(Number(A.p.alloc.int) === 8, "reset in combat");
+    // Class change: outside the fence refused.
+    A.p.lastCombatSim = -1e9;
+    A.p.skills = { second_wind: 1, nature_burst: 1 };
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'druid' && toastTexts(mark).some((t) => t.includes('hàng rào')), `outside: ${toastTexts(mark)}`);
+    A.p.x = ha.x + 0.5;
+    A.p.y = ha.y + 0.5;
+    A.p.lastCombatSim = world.simTime - 2;
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'druid' && toastTexts(mark).some((t) => t.includes('giao chiến')), `in combat: ${toastTexts(mark)}`);
+    world.simTime += CLASS_CHANGE_COMBAT_SEC;
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'druid' && toastTexts(mark).some((t) => t.includes('xu')), `no coins: ${toastTexts(mark)}`);
+    const cost = classChangeCost(A.p.level);
+    addItem(A.p.inv, 'coin', cost + 5);
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'guardian' && countItem(A.p.inv, 'coin') === 5 && A.p.alloc.int === 0 && A.p.skills.second_wind === 1 && !A.p.skills.nature_burst, `changed ${A.p.cls} coins ${countItem(A.p.inv, 'coin')} ${JSON.stringify(A.p.skills)}`);
+    assert(countItem(A.p.inv, 'spear') === 1 && countItem(A.p.inv, 'wood_staff') === 1, 'guardian starter spear');
+    notes.push(`cost ${cost}`);
+    // Save / load keeps class, look, points; an old save has no class.
+    A.p.alloc = { str: 0, agi: 0, vit: 3, int: 0, end: 1 };
+    const save = JSON.parse(JSON.stringify(playerToSave(A.p)));
+    const back = playerFromSave('alice', save, world);
+    assert(back.cls === 'guardian' && back.alloc.vit === 3 && back.alloc.end === 1 && back.look.body === 'f', `loaded ${back.cls} ${JSON.stringify(back.alloc)}`);
+    delete save.cls;
+    delete save.look;
+    delete save.alloc;
+    save.skills = { heavy_strike: 1, second_wind: 1 };
+    const old = playerFromSave('alice', save, world);
+    assert(old.cls === null && old.look && old.alloc.vit === 0 && !old.skills.heavy_strike && old.skills.second_wind === 1, `old save ${old.cls} ${JSON.stringify(old.skills)}`);
+    const sOld = old.status;
+    assert(Array.isArray(sOld) && !sOld.length && old.power.cls === null, 'old save runtime');
+    setCls(A.p, 'warrior');
+    A.p.level = 30;
+    refreshEffects(A.p);
+    heal(A.p);
+    return notes.join(', ');
+  });
+
+  check(`${tag} rpg: rarity rolls, sanitize, save, trade variants; the market refuses non-plain items`, () => {
+    combatSetup();
+    const seq = (vals: number[]) => {
+      let i = 0;
+      return () => vals[i++ % vals.length];
+    };
+    // A roll of 0.99 on the craft weights is rarity 2 (Hiếm): 2 affixes.
+    const sl = applyRoll({ item: 'stone_sword', qty: 1 }, CRAFT_RARITY_WEIGHTS, 'warrior', seq([0.99, 0.1, 0.5, 0.3, 0.5]));
+    assert(sl.rar === 2 && sl.aff?.length === RARITIES[2].affixes, `roll ${JSON.stringify(sl)}`);
+    const tool = applyRoll({ item: 'stone_axe', qty: 1 }, [0, 0, 0, 0, 0, 1], 'warrior');
+    assert(!tool.rar && !tool.aff, 'a tool got a rarity');
+    const dirty = sanitizeRarity({ item: 'stone_sword', qty: 1, rar: 1, aff: [{ id: 'str', v: 3 }, { id: 'agi', v: 2 }, { id: 'nope' as 'str', v: 1 }] });
+    assert(dirty.rar === 1 && dirty.aff?.length === 1, `sanitized ${JSON.stringify(dirty)}`);
+    const slots = sanitizeSlots([{ item: 'stone_sword', qty: 1, rar: 3, aff: [{ id: 'crit', v: 4 }] }, { item: 'wood', qty: 5, rar: 3 }], 4);
+    assert(slots[0]?.rar === 3 && slots[0]?.aff?.[0].id === 'crit' && slots[1]?.rar === undefined, `sanitizeSlots ${JSON.stringify(slots)}`);
+    // Trade: two swords of different rarity are two entries; the variant moves with its affixes.
+    const rare: Slot = { item: 'stone_sword', qty: 1, rar: 3, aff: [{ id: 'crit', v: 4 }] };
+    const merged = mergeOffer([rare, { item: 'stone_sword', qty: 1 }]);
+    assert(merged.length === 2 && merged[0].rar === 3, `merge ${JSON.stringify(merged)}`);
+    const a = emptyInventory(INV_SIZE);
+    a[0] = { ...rare };
+    a[1] = { item: 'stone_sword', qty: 1 };
+    const b = emptyInventory(INV_SIZE);
+    const r = applyTrade(a, [rare], b, []);
+    assert(r.ok && r.b[0]?.rar === 3 && r.b[0]?.aff?.[0].v === 4 && r.a[1]?.item === 'stone_sword' && !r.a[0], `trade ${JSON.stringify(r)}`);
+    assert(!holdsOffer(b, [rare]), 'holds a variant it does not have');
+    // Same rarity, other affixes: still two entries, and only the offered copy moves.
+    const other: Slot = { item: 'stone_sword', qty: 1, rar: 3, aff: [{ id: 'str', v: 2 }] };
+    assert(mergeOffer([rare, other]).length === 2 && mergeOffer([rare, { ...rare }]).length === 1, 'merge by affixes');
+    const a2 = emptyInventory(INV_SIZE);
+    a2[0] = { ...rare };
+    a2[1] = { ...other };
+    const r2 = applyTrade(a2, [other], emptyInventory(INV_SIZE), []);
+    assert(r2.ok && r2.a[0]?.aff?.[0].id === 'crit' && !r2.a[1] && r2.b[0]?.aff?.[0].id === 'str', `trade by affixes ${JSON.stringify(r2)}`);
+    // Market: a rare sword cannot be listed; a plain one can.
+    A.p.inv = emptyInventory(INV_SIZE);
+    A.p.inv[0] = { ...rare };
+    const toastTexts = (from: number) => A.msgs.slice(from).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
+    const mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'marketPost', give: { item: 'stone_sword', qty: 1 }, want: { item: 'coin', qty: 10 } });
+    assert(A.p.inv[0]?.rar === 3 && toastTexts(mark).some((t) => t.includes('đồ thường')), `market: ${toastTexts(mark)}`);
+    assert(!isPlainSlot(rare) && isPlainSlot({ item: 'stone_sword', qty: 1 }), 'isPlainSlot');
+    // Crafting a weapon rolls a rarity (or not) and keeps it in the bag; reforge needs a stone and the fence.
+    A.p.inv = emptyInventory(INV_SIZE);
+    A.p.inv[0] = { item: 'stone_sword', qty: 1, rar: 2, aff: [{ id: 'str', v: 3 }, { id: 'agi', v: 3 }] };
+    A.p.x = ha.x + 0.5;
+    A.p.y = ha.y + 0.5;
+    game.handleMessage(A.s, { t: 'reforge', slot: 0 });
+    assert(A.p.inv[0]?.aff?.[0].v === 3 && A.p.inv[0]?.aff?.[1].v === 3, 'reforged without a stone');
+    addItem(A.p.inv, 'reforge_stone', 1);
+    game.handleMessage(A.s, { t: 'reforge', slot: 0 });
+    assert(countItem(A.p.inv, 'reforge_stone') === 0 && A.p.inv[0]?.rar === 2 && A.p.inv[0]?.aff?.length === 2, `reforge ${JSON.stringify(A.p.inv[0])}`);
+    return `rolled ${JSON.stringify(sl.aff)}`;
+  });
+
+  check(`${tag} rpg: class skills (warrior bleed, druid nature burst magic, guardian taunt, ranger evasive roll) and class-locked skills`, () => {
+    combatSetup({ heavy_strike: 1 }, ['heavy_strike', null, null, null]);
+    const spot = openStrip(6);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    const ready = () => {
+      A.p.skillReady = {};
+      A.p.gcdUntil = -1e9;
+      A.p.stamina = A.p.eff.maxStamina;
+    };
+    hold(A.p, 'stone_sword');
+    refreshPower(A.p);
+    const z = monAt('brute', spot.x + 1.2, spot.y);
+    z.hp = z.maxHp = 1e4;
+    skillCast(A, 0, z.x, z.y, z.id);
+    const hs = want(16, SKILLS.heavy_strike.mult[0]);
+    const bleed = z.status?.find((x) => x.id === 'bleed');
+    assert(1e4 - z.hp === hs && bleed && Math.abs(bleed.power - SKILLS.heavy_strike.status!.power[0] * hs) < 1e-6, `heavy strike −${1e4 - z.hp} (want ${hs}), bleed ${JSON.stringify(bleed)}`);
+    game.monsters.clear();
+    // Druid: nature burst at a point (magic, MAGIC_BASE_DAMAGE without a staff).
+    ready();
+    setCls(A.p, 'druid');
+    A.p.skills = { nature_burst: 1, heavy_strike: 1 };
+    A.p.skillBar = ['nature_burst', 'heavy_strike', null, null];
+    const b1 = monAt('brute', spot.x + 4, spot.y);
+    const b2 = monAt('brute', spot.x + 4.8, spot.y + 0.5);
+    for (const m of [b1, b2]) m.hp = m.maxHp = 1e4;
+    let mark = A.msgs.length;
+    skillCast(A, 0, spot.x + 4.3, spot.y);
+    const nb = want(MAGIC_BASE_DAMAGE, SKILLS.nature_burst.mult[0], { type: 'magic' });
+    assert(1e4 - b1.hp === nb && 1e4 - b2.hp === nb && fxSince(A, mark, 'burst').length === 1, `nature burst −${1e4 - b1.hp}/−${1e4 - b2.hp}, want ${nb}`);
+    assert(Math.abs(A.p.skillReady.nature_burst! - world.simTime - SKILLS.nature_burst.cooldown[0] * A.p.power.magicCdMult) < 1e-6, 'INT cooldown');
+    ready();
+    mark = A.msgs.length;
+    A.p.lastSkillToastAt = -1e9;
+    skillCast(A, 1, b1.x, b1.y, b1.id);
+    assert(b1.hp === 1e4 - nb, 'a druid used a warrior skill');
+    game.monsters.clear();
+    // Guardian: taunt.
+    ready();
+    setCls(A.p, 'guardian');
+    A.p.skills = { taunt: 1 };
+    A.p.skillBar = ['taunt', null, null, null];
+    const t1 = monAt('wolf', spot.x + 2, spot.y);
+    skillCast(A, 0, A.p.x, A.p.y);
+    assert(tauntTarget(t1, world.simTime) === A.p.key && A.p.status.some((x) => x.id === 'guard'), `taunt ${t1.tauntKey}`);
+    game.monsters.clear();
+    A.p.status = [];
+    // Ranger: evasive roll moves toward the aim and makes monster hits miss.
+    ready();
+    setCls(A.p, 'ranger');
+    A.p.skills = { evasive_roll: 1 };
+    A.p.skillBar = ['evasive_roll', null, null, null];
+    const x0 = A.p.x;
+    mark = A.msgs.length;
+    skillCast(A, 0, A.p.x + 10, A.p.y);
+    const moved = A.p.x - x0;
+    assert(Math.abs(moved - SKILLS.evasive_roll.dash![0]) < 0.11 && A.msgs.slice(mark).some((m) => m.t === 'correct'), `rolled ${fmt(moved, 2)}`);
+    const wolf = monAt('wolf', A.p.x + 1, A.p.y);
+    assert(monsterHitsPlayer(game, wolf, A.p, 10) === 0, 'hit during the roll');
+    game.monsters.clear();
+    A.p.status = [];
+    setCls(A.p, 'warrior');
+    return `heavy strike ${hs}, nature burst ${nb}, roll ${fmt(moved, 2)}`;
   });
 
   A.p.level = levelSaved.level;

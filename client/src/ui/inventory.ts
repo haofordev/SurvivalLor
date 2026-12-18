@@ -3,11 +3,11 @@
  * (trang bị, shared/gear.ts): right-click a gear piece in the bag to wear it, or pick it and click its slot;
  * click or right-click a worn slot to take the piece off.
  */
-import { GEAR_PART_INFO, HOTBAR_SIZE, INV_SIZE, ITEMS, gearPart } from '../../../shared/index';
+import { GEAR_PART_INFO, HOTBAR_SIZE, INV_SIZE, ITEMS, countItem, gearPart, slotRarity } from '../../../shared/index';
 import type { Equipment, GearPart, Inventory } from '../../../shared/index';
 import { el } from '../util/dom';
 import { EquipView, equipSig } from './gear';
-import { itemTip, renderSlot } from './items';
+import { itemTip, renderSlot, slotExtraSig, slotNameEl } from './items';
 import { Panel } from './panel';
 import { toast } from './toast';
 import { bindTip } from './tooltip';
@@ -23,6 +23,10 @@ export interface InventoryDeps {
   equip(slot: number): void;
   /** Take off the piece worn in `part` (C2S unequip). */
   unequip(part: GearPart): void;
+  /** Re-roll the affixes of the item in slot `slot` with a reforge stone (C2S reforge). */
+  reforge(slot: number): void;
+  /** Inside the own / a town member's fence (reforge needs the workbench, like upgrades). */
+  atHome(): boolean;
 }
 
 interface Cell {
@@ -36,6 +40,8 @@ export class InventoryPanel extends Panel {
   private readonly gear: EquipView;
   private picked = -1;
   private sig = '';
+  /** Picked-item action bar (reforge). */
+  private readonly actions = el('div', { class: 'inv-actions hidden' });
 
   constructor(
     private readonly deps: InventoryDeps,
@@ -77,7 +83,8 @@ export class InventoryPanel extends Panel {
       this.gear.root,
       el('div', { class: 'inv-caption', text: `Hàng đầu (1–${HOTBAR_SIZE}) là thanh công cụ` }),
       grid,
-      el('div', { class: 'hint', text: 'Bấm một ô rồi bấm ô khác để đổi chỗ / gộp · Chuột phải để dùng, hoặc mặc trang bị' }),
+      this.actions,
+      el('div', { class: 'hint', text: 'Bấm một ô rồi bấm ô khác để đổi chỗ / gộp · Chuột phải để dùng, hoặc mặc trang bị · Viền màu = độ hiếm' }),
     );
   }
 
@@ -91,10 +98,11 @@ export class InventoryPanel extends Panel {
     const inv = this.deps.getInv();
     const sel = this.deps.getSel();
     const equip = this.deps.getEquip();
-    let sig = `${sel}|${this.picked}|${equipSig(equip)}|`;
+    const home = this.deps.atHome();
+    let sig = `${sel}|${this.picked}|${equipSig(equip)}|${home}|`;
     for (let i = 0; i < INV_SIZE; i++) {
       const s = inv[i];
-      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0},` : '-,';
+      sig += s ? `${s.item}:${s.qty}:${slotExtraSig(s)},` : '-,';
     }
     if (!force && sig === this.sig) return;
     this.sig = sig;
@@ -105,6 +113,34 @@ export class InventoryPanel extends Panel {
     });
     const picked = this.picked >= 0 ? inv[this.picked] : null;
     this.gear.render(equip, picked && gearPart(picked.item) ? picked : null);
+    this.renderActions(inv, picked ?? null, home);
+  }
+
+  /** Under the bag: what can be done with the picked item (reforge for items with rarity ≥ 1). */
+  private renderActions(inv: Inventory, picked: Inventory[number], home: boolean): void {
+    if (!picked || slotRarity(picked) < 1) {
+      this.actions.classList.add('hidden');
+      return;
+    }
+    const stones = countItem(inv, 'reforge_stone');
+    const slot = this.picked;
+    const why = stones <= 0 ? `Cần ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name} (chế tạo từ nguyên liệu quái)` : !home ? 'Về trong hàng rào nhà để rèn lại' : '';
+    this.actions.classList.remove('hidden');
+    this.actions.replaceChildren(
+      slotNameEl(picked, 'inv-act-name'),
+      el('span', { class: 'muted', text: why || `Có ${stones} ${ITEMS.reforge_stone.icon}` }),
+      el('button', {
+        class: 'btn btn-small btn-reforge',
+        text: `${ITEMS.reforge_stone.icon} Rèn lại chỉ số phụ`,
+        disabled: !!why,
+        title: why || 'Đổi ngẫu nhiên các chỉ số phụ (giữ món, độ hiếm, cấp nâng cấp). Tốn 1 Đá rèn.',
+        onclick: () => {
+          this.deps.reforge(slot);
+          this.picked = -1;
+          this.refresh(true);
+        },
+      }),
+    );
   }
 
   private onCell(i: number): void {

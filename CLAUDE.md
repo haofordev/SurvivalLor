@@ -118,6 +118,17 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - 9 kỹ năng chủ động (`shared/skills.ts`), phím Q / Z / X, bảng J. Người dùng gợi ý Q / E / R nhưng dặn không đụng phím tương tác và sửa nhà, nên tôi (Claude) chọn Q / Z / X.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số kỹ năng, vũ khí, chí mạng, trần, gồng đòn, đường cong; điểm kỹ năng 1 + ⌊cấp/2⌋; các lựa chọn nhỏ ghi ở GAME_RULES §25.
   - Người dùng yêu cầu push thẳng lên git khi xong.
+- Đại tu RPG đợt 1, người dùng yêu cầu ngày 2026-12-18 (dán bản "Major RPG Overhaul" dài kèm 2 ảnh mẫu pixel art; chi tiết ở `docs/GAME_RULES.md` §25–§30):
+  - Bản yêu cầu gồm rất nhiều phần (lớp nhân vật, chỉ số, độ hiếm, quái, boss, thuyền và đảo, NPC có tình cảm, xây dựng, món ăn có buff, đồ họa môi trường). Người dùng chọn làm **đợt 1: nhân vật + chiến đấu**. Thuyền, đảo, NPC, món ăn, môi trường để đợt sau.
+  - **Giữ v3, không xây dựng** (người dùng chọn): không có lại tường, cổng, bẫy; lỗi "mất tài nguyên khi xây" không còn vì không còn xây.
+  - **Đổi lớp:** trong rào nhà mình, không đánh nhau 10 giây, tốn 50 × cấp xu (người dùng chọn). Lần chọn đầu miễn phí.
+  - Đã làm:
+    - 4 lớp (Chiến binh, Xạ thủ, Hộ vệ, Druid) với ngoại hình (nam/nữ, da, tóc), 5 chỉ số (STR/AGI/VIT/INT/END, 2 điểm mỗi cấp);
+    - một chỗ tính sức mạnh `shared/power.ts`; 23 kỹ năng theo lớp, thanh 4 ô Q/Z/X/V; hiệu ứng trạng thái có giảm dần khống chế;
+    - độ hiếm 6 bậc + dòng phụ + Đá rèn; quái theo kiểu (xương bắn cung, pháp sư, phục kích, đập đất), 5 quái mới, tinh anh / vô địch, quái theo vùng, boss 3 giai đoạn, máu boss theo số người;
+    - nhân vật và quái vẽ lại kiểu pixel art (`client/src/game/art/`); màn chọn lớp, bảng Nhân vật (O).
+  - Nhân vật cũ giữ cấp, đồ, nhà; chọn lớp ở lần vào sau.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (chỉ số lớp, hệ số chỉ số, nội tại, kỹ năng, hiệu ứng, độ hiếm, tinh anh, quái mới, giai đoạn boss), phím O và V, người chơi không bị choáng/trói (thành chậm), Gậy gỗ cho druid.
 
 - Chơi trên điện thoại / iPad bằng web, người dùng yêu cầu ngày 2026-12-18 ("test cho có thể thao tác trên điện thoại ipad ở web"; chi tiết ở `docs/GAME_RULES.md` §22):
   - `client/src/game/touch.ts`: joystick, nút ⚔ E F R Q Z X ☰ 🗺 🎒 💬, chạm màn hình = chuột trái, hai ngón = zoom, giữ lâu = chuột phải trong bảng. Chỉ bật khi `pointer: coarse` (hoặc `localStorage.wso_touch`).
@@ -278,6 +289,14 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - E2E Chrome headless (các agent): renderer chụp ngày, đêm, hầm ngục, đủ loại quái; gameplay 36/37 + 7/7 (bước hỏng do test). Ảnh ở scratchpad của phiên (máy khác không có).
 - Hạn chế: nhà, cây, đá là hình đứng nhìn thẳng chứ không phải mô hình iso thật; cầu thang, cột hang boss vẽ phẳng; mũi tên bay xuyên tường hầm ngục; Mưa tên sát mặt có thể trúng một con nhiều lần.
 - Khi đưa lên server thật: chỉ đổi code (save cũ tự nhận không có kỹ năng), cần khởi động lại server và mọi người F5.
+
+**Đại tu RPG đợt 1: xong, đã kiểm tra, đã push lên `main` ngày 2026-12-18; CHƯA lên server thật.**
+- Làm bằng 4 agent song song: server A (lớp, chỉ số, kỹ năng, hiệu ứng, độ hiếm), server B (AI quái, tinh anh, vùng, boss), đồ họa (pixel art), giao diện. Hợp đồng `shared/classes.ts`, `power.ts`, `status.ts`, `rarity.ts`.
+- `npm run typecheck` sạch; test-rules 126/126; test-world 178/178; test-dungeon 38/38; test-monsters (mới, `npm run test-monsters -w server`) 30/30.
+- Smoke: có `smoke-classes.ts` (6 bước). Chạy toàn bộ nhiều lần: mỗi lần hỏng 1 bước khác nhau ở các phần cũ (nâng nhà khi mayor có thiên phú Thợ mộc: đã sửa test; uống nước / bước đi của shopper; chỗ trống trong rào ở đêm 1), chạy lại riêng thì qua. `SMOKE_ONLY=house,shop,…` chạy riêng từng phần. Bot smoke tự chọn lớp Chiến binh.
+- E2E Chrome headless giao diện 21/21 (chọn lớp, bảng O, cộng điểm, kỹ năng 4 ô, tooltip độ hiếm, rèn lại, không lỗi console). Đồ họa kiểm bằng trang thử riêng (chưa đo fps với 40 quái).
+- Hạn chế: chưa có khung đánh riêng cho quái (chỉ gồng); tỉ lệ phóng to không nguyên nên pixel lệch nhẹ; 🪙 🪶 không hiện trên Windows 10 (có từ trước).
+- Khi đưa lên server thật: chỉ đổi code, save cũ tự nhận (cls null → chọn lớp khi vào), cần khởi động lại server và mọi người F5.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

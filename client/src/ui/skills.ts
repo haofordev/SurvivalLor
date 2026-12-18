@@ -1,5 +1,6 @@
 /**
- * Active skills (kỹ năng, shared/skills.ts, 2026-12-17):
+ * Active skills (kỹ năng, shared/skills.ts, 2026-12-17; class trees since the RPG overhaul 2026-12-18: the own
+ * class's 5 skills + 3 common ones are learnable, other classes' trees are shown locked, 4 bar slots Q Z X V):
  * - SkillPanel (J, menu button, button in the talents panel T): three trees, each skill's icon, name, description,
  *   rank / maxRank, unlock level and per-rank numbers; click a card to learn a rank (C2S skillLearn); free reset with
  *   a two-step confirm (C2S skillReset); assign learned skills to the skill bar (C2S skillBar) with the Q / Z / X
@@ -9,18 +10,22 @@
  *   per-slot view (availability needs the held weapon, ammo, stamina, cooldowns) and casts on key press / click.
  */
 import {
+  CLASSES,
+  CLASS_IDS,
   ITEMS,
   SKILLS,
+  STATUSES,
   SKILL_BAR_SIZE,
   SKILL_GCD_SEC,
   SKILL_IDS,
   SKILL_KEY_LABELS,
   atRank,
   canLearnSkill,
+  skillAllowed,
   skillPointsForLevel,
   skillPointsSpent,
 } from '../../../shared/index';
-import type { SelfState, SkillDef, SkillId, SkillRanks, SkillTree } from '../../../shared/index';
+import type { ClassId, SelfState, SkillDef, SkillId, SkillRanks, SkillStatus } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
 import './skills.css';
@@ -29,51 +34,93 @@ import { bindTip, hideTip, type TipContent } from './tooltip';
 /** Drag-and-drop payload type of a skill card. */
 const DRAG_TYPE = 'text/x-wso-skill';
 
-export const SKILL_TREES: { id: SkillTree; icon: string; name: string; hint: string }[] = [
-  { id: 'warrior', icon: '⚔️', name: 'Chiến binh', hint: 'Cận chiến: cầm vũ khí, rìu, cuốc hoặc tay không' },
-  { id: 'ranger', icon: '🏹', name: 'Xạ thủ', hint: 'Cần cầm cung và có mũi tên' },
-  { id: 'survivalist', icon: '🌿', name: 'Sinh tồn', hint: 'Dùng với mọi thứ đang cầm' },
-];
+const COMMON_TREE = { icon: '🌿', name: 'Chung', hint: 'Mọi lớp đều học được, dùng với mọi thứ đang cầm' };
 
 const TARGET_TEXT: Record<SkillDef['target'], string> = {
-  enemy: '🎯 Một quái (quái dưới chuột, không thì con gần nhất)',
+  enemy: '🎯 Một quái (quái dưới chuột / gần chuột nhất trong tầm)',
   around: '🌀 Mọi quái quanh mình',
   direction: '➡ Theo hướng con trỏ chuột',
-  point: '📍 Nổ ở chỗ con trỏ chuột',
+  point: '📍 Ở chỗ con trỏ chuột',
   self: '🙂 Bản thân',
+  dash: '💨 Lướt về phía con trỏ chuột',
+  aura: '✨ Mình và đồng đội đứng gần',
 };
 
-const NEEDS_TEXT: Record<'melee' | 'bow', string> = {
-  melee: '🗡️ Cần vũ khí cận chiến (không dùng với cung)',
+const NEEDS_TEXT: Record<'melee' | 'bow' | 'staff', string> = {
+  melee: '🗡️ Cần vũ khí cận chiến (không dùng với cung, gậy)',
   bow: '🏹 Cần cầm cung',
+  staff: '🪄 Cần cầm gậy phép',
 };
 
 const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/0+$/, '').replace('.', ','));
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
+/** "☠️ Trúng độc 6s (35% đòn/giây)" for a skill's status at `rank`. */
+export function statusText(st: SkillStatus, rank: number): string {
+  const def = STATUSES[st.id];
+  const dur = atRank(st.dur, rank);
+  const p = atRank(st.power, rank);
+  let what = '';
+  switch (st.id) {
+    case 'poison':
+    case 'bleed':
+    case 'burn':
+      what = `${pct(p)} sát thương đòn mỗi giây`;
+      break;
+    case 'regen':
+      what = `${pct(p)} máu mỗi giây`;
+      break;
+    case 'slow':
+      what = `chậm ${pct(p)}`;
+      break;
+    case 'guard':
+    case 'iron':
+      what = `giảm ${pct(p)} sát thương nhận${st.id === 'iron' ? ', đi chậm' : ''}`;
+      break;
+    case 'rage':
+      what = `+${pct(p)} sát thương, đánh nhanh hơn`;
+      break;
+    case 'marked':
+      what = `nhận thêm ${pct(p)} sát thương`;
+      break;
+    case 'focus':
+      what = `+${pct(p)} chí mạng`;
+      break;
+    case 'counter':
+      what = `phản ${fmt(p)}× mỗi đòn`;
+      break;
+    default:
+      what = '';
+  }
+  return `${def.icon} ${def.name} ${fmt(dur)} giây${what ? ` (${what})` : ''}`;
+}
+
 /** The numbers of one rank of a skill, e.g. "×2 sát thương · hồi 8 giây · 3 ⚡". */
-export function skillRankLine(d: SkillDef, rank: number): string {
+export function skillRankLine(d: SkillDef, rank: number, staminaMult = 1): string {
   const parts: string[] = [];
   const mult = atRank(d.mult, rank);
   if (mult) parts.push(`×${fmt(mult)} sát thương`);
   if (d.bossMult) parts.push(`×${fmt(d.bossMult)} lên boss`);
+  if (d.executeBelow) parts.push(`×${fmt(d.executeMult ?? 1)} khi quái dưới ${pct(d.executeBelow)} máu`);
   if (d.radius) parts.push(`bán kính ${fmt(atRank(d.radius, rank))} ô`);
   if (d.pierce) parts.push(`xuyên ${atRank(d.pierce, rank)} quái (mỗi con sau ×${fmt(d.pierceFalloff ?? 1)})`);
   if (d.arrows) parts.push(`${atRank(d.arrows, rank)} mũi tên, quạt ${d.spreadDeg ?? 0}°`);
-  if (d.heal) parts.push(`hồi ${pct(atRank(d.heal, rank))} máu`);
+  if (d.dash) parts.push(`lướt ${fmt(atRank(d.dash, rank))} ô`);
+  if (d.heal) parts.push(`hồi ${pct(atRank(d.heal, rank))} máu${d.allies ? ' cho mọi người trong vòng' : ''}`);
   if (d.restore) parts.push(`hồi ${pct(atRank(d.restore, rank))} thể lực`);
-  if (d.critBonus) parts.push(`+${pct(atRank(d.critBonus, rank))} chí mạng trong ${fmt(atRank(d.duration, rank))} giây`);
+  if (d.status) parts.push(statusText(d.status, rank));
+  if (d.selfStatus) parts.push(`${d.target === 'aura' || d.allies ? 'đồng đội: ' : ''}${statusText(d.selfStatus, rank)}`);
   parts.push(`hồi chiêu ${fmt(atRank(d.cooldown, rank))} giây`);
-  const st = atRank(d.stamina, rank);
-  if (st) parts.push(`${st} ⚡`);
+  const st = Math.round(atRank(d.stamina, rank) * staminaMult * 10) / 10;
+  if (st) parts.push(`${fmt(st)} ⚡`);
   const ammo = atRank(d.ammo, rank);
   if (ammo) parts.push(`${ammo} ${ITEMS.arrow.icon}`);
   return parts.join(' · ');
 }
 
 /** Cost of a cast at `rank` for the skill bar corner: "3⚡", "3⚡ 3🪶". */
-export function skillCostText(d: SkillDef, rank: number): string {
-  const st = atRank(d.stamina, rank);
+export function skillCostText(d: SkillDef, rank: number, staminaMult = 1): string {
+  const st = Math.round(atRank(d.stamina, rank) * staminaMult * 10) / 10;
   const ammo = atRank(d.ammo, rank);
   return [st ? `${st}⚡` : '', ammo ? `${ammo}${ITEMS.arrow.icon}` : ''].filter(Boolean).join(' ');
 }
@@ -83,6 +130,8 @@ export function skillTip(id: SkillId, rank: number, extra: string[] = []): TipCo
   const d = SKILLS[id];
   const r = Math.max(1, rank);
   const lines = [d.desc, `Cấp ${rank}/${d.maxRank} · ${skillRankLine(d, r)}`, TARGET_TEXT[d.target]];
+  const tree = d.tree === 'common' ? `${COMMON_TREE.icon} Kỹ năng chung` : `${CLASSES[d.tree].icon} Kỹ năng ${CLASSES[d.tree].name}`;
+  lines.unshift(tree);
   if (d.range) lines.push(`Tầm ${fmt(d.range)} ô`);
   if (d.needs) lines.push(NEEDS_TEXT[d.needs]);
   return { title: `${d.icon} ${d.name}`, lines: [...lines, ...extra] };
@@ -281,30 +330,65 @@ export class SkillPanel extends Panel {
       this.barSlots.push(slot);
       bar.append(slot);
     }
-    bar.append(el('span', { class: 'muted skill-edit-hint', text: 'Bấm Q / Z / X trên thẻ, hoặc kéo thẻ vào ô' }));
+    bar.append(el('span', { class: 'muted skill-edit-hint', text: `Bấm ${SKILL_KEY_LABELS.join(' / ')} trên thẻ, hoặc kéo thẻ vào ô` }));
 
-    const cols = el('div', { class: 'talent-cols skill-cols' });
-    for (const tree of SKILL_TREES) {
-      const col = el('div', { class: 'talent-col' }, [
-        el('div', { class: 'talent-branch', text: `${tree.icon} ${tree.name}` }),
-        el('div', { class: 'skill-tree-hint muted', text: tree.hint }),
-      ]);
-      const defs = SKILL_IDS.map((id) => SKILLS[id])
-        .filter((d) => d.tree === tree.id)
-        .sort((a, b) => a.unlockLevel - b.unlockLevel);
-      for (const d of defs) col.append(this.makeCard(d));
-      cols.append(col);
-    }
+    // Columns: the own class's tree and the common tree (filled in refresh, since the class can change), and the
+    // other classes' trees, locked, in a collapsed section.
+    for (const id of SKILL_IDS) this.makeCard(SKILLS[id]);
+    const cols = el('div', { class: 'talent-cols skill-cols' }, [
+      el('div', { class: 'talent-col' }, [this.classHead, this.classHint, this.classCol]),
+      el('div', { class: 'talent-col' }, [
+        el('div', { class: 'talent-branch', text: `${COMMON_TREE.icon} ${COMMON_TREE.name}` }),
+        el('div', { class: 'skill-tree-hint muted', text: COMMON_TREE.hint }),
+        this.commonCol,
+      ]),
+    ]);
 
     this.body.append(
       el('div', { class: 'talent-head' }, [this.points, this.levelInfo, el('span', { class: 'spacer' }), this.resetBtn]),
       bar,
       cols,
+      this.others,
       el('div', {
         class: 'muted skill-foot',
-        text: `Kỹ năng khác thiên phú: phải bấm để dùng (Q, Z, X). Mỗi kỹ năng có thời gian hồi riêng, giữa hai lần dùng kỹ năng bất kỳ cần ${SKILL_GCD_SEC} giây. Dùng kỹ năng cũng bắt đầu thời gian hồi đòn đánh thường. Kỹ năng có thể chí mạng; màn sương ban đêm vẫn làm yếu đòn.`,
+        text: `Kỹ năng khác thiên phú: phải bấm để dùng (${SKILL_KEY_LABELS.join(', ')}). Chỉ học được kỹ năng của lớp mình và kỹ năng chung. Mỗi kỹ năng có thời gian hồi riêng, giữa hai lần dùng kỹ năng bất kỳ cần ${SKILL_GCD_SEC} giây. Dùng kỹ năng cũng bắt đầu thời gian hồi đòn đánh thường. Kỹ năng có thể chí mạng; màn sương ban đêm vẫn làm yếu đòn.`,
       }),
     );
+  }
+
+  private readonly classHead = el('div', { class: 'talent-branch' });
+  private readonly classHint = el('div', { class: 'skill-tree-hint muted' });
+  private readonly classCol = el('div', { class: 'skill-col-cards' });
+  private readonly commonCol = el('div', { class: 'skill-col-cards' });
+  private readonly others = el('details', { class: 'skill-others' });
+  private layoutCls: ClassId | null | undefined = undefined;
+
+  /** Puts the cards of the own class and the common ones in their columns, and the other classes in the locked list. */
+  private layout(cls: ClassId | null): void {
+    if (cls === this.layoutCls) return;
+    this.layoutCls = cls;
+    const byLevel = (a: SkillId, b: SkillId) => SKILLS[a].unlockLevel - SKILLS[b].unlockLevel;
+    const card = (id: SkillId) => this.cards.find((c) => c.id === id)!.root;
+    const c = cls ? CLASSES[cls] : null;
+    this.classHead.textContent = c ? `${c.icon} ${c.name}` : '❔ Chưa có lớp';
+    this.classHead.style.color = c?.color ?? '';
+    this.classHint.textContent = c ? c.role : 'Chọn lớp để mở 5 kỹ năng riêng của lớp.';
+    this.classCol.replaceChildren(...SKILL_IDS.filter((id) => SKILLS[id].tree === cls).sort(byLevel).map(card));
+    this.commonCol.replaceChildren(...SKILL_IDS.filter((id) => SKILLS[id].tree === 'common').sort(byLevel).map(card));
+    const rows = CLASS_IDS.filter((id) => id !== cls).map((id) => {
+      const k = CLASSES[id];
+      return el('div', { class: 'skill-other-row' }, [
+        el('span', { class: 'skill-other-cls', text: `${k.icon} ${k.name}` }),
+        ...SKILL_IDS.filter((s) => SKILLS[s].tree === id)
+          .sort(byLevel)
+          .map((s) => {
+            const chip = el('span', { class: 'skill-other-chip', text: SKILLS[s].icon });
+            bindTip(chip, () => skillTip(s, 1, [`🔒 Chỉ lớp ${k.name} học được`]));
+            return chip;
+          }),
+      ]);
+    });
+    this.others.replaceChildren(el('summary', { text: '🔒 Kỹ năng của các lớp khác (đổi lớp ở bảng Nhân vật, phím O)' }), ...rows);
   }
 
   private makeCard(d: SkillDef): HTMLElement {
@@ -361,9 +445,10 @@ export class SkillPanel extends Panel {
     const total = skillPointsForLevel(me.level);
     const spent = skillPointsSpent(ranks);
     const free = me.skillPoints ?? Math.max(0, total - spent);
-    const sig = `${me.level}|${free}|${JSON.stringify(ranks)}|${bar.join(',')}`;
+    const sig = `${me.cls}|${me.level}|${free}|${JSON.stringify(ranks)}|${bar.join(',')}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
+    this.layout(me.cls);
 
     this.points.textContent = `Điểm kỹ năng: ${free}`;
     this.points.classList.toggle('has', free > 0);
@@ -382,7 +467,8 @@ export class SkillPanel extends Panel {
       const r = ranks[c.id] ?? 0;
       const maxed = r >= d.maxRank;
       const locked = me.level < d.unlockLevel;
-      const learnable = canLearnSkill(c.id, me.level, ranks) && free > 0;
+      const allowed = skillAllowed(c.id, me.cls);
+      const learnable = allowed && canLearnSkill(c.id, me.level, ranks, me.cls) && free > 0;
       const slot = bar.indexOf(c.id);
       c.rank.textContent = `${r}/${d.maxRank}`;
       c.pips.replaceChildren(...Array.from({ length: d.maxRank }, (_, i) => el('span', { class: i < r ? 'pip on' : 'pip' })));
@@ -422,7 +508,7 @@ export class SkillPanel extends Panel {
   private onCard(id: SkillId): void {
     const me = this.deps.getMe();
     const ranks = me.skills ?? {};
-    if (canLearnSkill(id, me.level, ranks)) {
+    if (canLearnSkill(id, me.level, ranks, me.cls)) {
       const first = !(ranks[id] ?? 0);
       this.deps.learn(id);
       // A newly learned skill goes to the first empty bar slot.

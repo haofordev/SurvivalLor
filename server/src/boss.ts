@@ -11,6 +11,7 @@ import {
   type Landmark,
 } from '../../shared/index';
 import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
+import { tauntedBy } from './monsterai';
 import type { Game } from './game';
 import { log } from './log';
 import { mulberry32 } from './mapgen';
@@ -228,7 +229,7 @@ export class BossSystem {
           this.returning = false;
           return;
         }
-        mobs.moveTo(m, lx, ly, def.speed * dt);
+        mobs.moveTo(m, lx, ly, mobs.speedOf(m) * dt);
         return;
       }
       this.returning = false;
@@ -253,13 +254,20 @@ export class BossSystem {
       }
     }
 
+    // Taunted (status.ts): the taunting player, if it is around the lair.
+    const taunt = tauntedBy(game, m, now);
+    if (taunt && Math.hypot(taunt.x - m.x, taunt.y - m.y) <= def.aggroRange + HEAL_CLEAR_EXTRA) {
+      target = taunt;
+      targetDist = Math.hypot(taunt.x - m.x, taunt.y - m.y);
+    }
+
     if (!target) {
       if (!anyNear && m.hp < m.maxHp) {
         m.hp = m.maxHp;
         this.damage.clear();
         resetBossSkills(m); // summons and rage come again
       }
-      if (dLair > 2) mobs.moveTo(m, lx, ly, def.speed * 0.6 * dt);
+      if (dLair > 2) mobs.moveTo(m, lx, ly, mobs.speedOf(m) * 0.6 * dt);
       return;
     }
 

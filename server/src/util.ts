@@ -1,5 +1,5 @@
 /** Small validation / math helpers. */
-import { ITEMS, isUpgradeable, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
+import { ITEMS, addSlot as addSlotShared, isUpgradeable, sanitizeRarity, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
 
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -62,13 +62,25 @@ export function sanitizeSlots(raw: unknown, size: number): (Slot | null)[] {
     const slot: Slot = { item: s.item, qty: Math.min(s.qty, ITEMS[s.item].maxStack) };
     const lvl = isUpgradeable(s.item) ? slotLevel(raw[i] as Slot) : 0;
     if (lvl > 0) slot.lvl = lvl;
-    out[i] = slot;
+    // Rarity and affixes (RPG overhaul 2026-12-18): kept on weapons / gear, cleaned (rarity.ts sanitizeRarity).
+    const r = raw[i] as Slot;
+    if (r.rar !== undefined) slot.rar = r.rar;
+    if (r.aff !== undefined) slot.aff = r.aff;
+    out[i] = sanitizeRarity(slot);
   }
   return out;
 }
 
 /** Moved to shared/trade.ts (also used by trades); re-exported for the chest code. */
 export { addSlot } from '../../shared/index';
+
+/** Puts one whole slot (keeping level, rarity, affixes) into `inv`; false (nothing put) when it does not all fit. */
+export function putSlot(inv: Inventory, s: Slot): boolean {
+  const copy = inv.map((x) => (x ? { ...x } : null));
+  if (addSlotShared(copy, s) > 0) return false;
+  inv.splice(0, inv.length, ...copy);
+  return true;
+}
 
 export function sanitizeCost(raw: unknown): Cost | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;

@@ -19,7 +19,21 @@ export type NodeKind = 'tree' | 'rock' | 'bush';
  * nest_lord = Chúa ổ: a monster nest's boss, out once the nest's guards are all dead (see NestSystem).
  * skeleton, bat, dungeon_lord (2026-12-17): dungeon monsters (dungeon.ts); dungeon_lord is the boss of every dungeon floor.
  */
-export type MonsterKind = 'zombie' | 'wolf' | 'brute' | 'guardian' | 'nest_lord' | 'skeleton' | 'bat' | 'dungeon_lord';
+export type MonsterKind =
+  | 'zombie'
+  | 'wolf'
+  | 'brute'
+  | 'guardian'
+  | 'nest_lord'
+  | 'skeleton'
+  | 'bat'
+  | 'dungeon_lord'
+  // RPG overhaul (2026-12-18, classes.ts / monsters): advanced archetypes, see MonsterDef.behavior in data.ts.
+  | 'corrupted_wolf'
+  | 'shadow_stalker'
+  | 'poison_crawler'
+  | 'necromancer'
+  | 'rock_golem';
 export type StationType = 'workbench' | 'campfire';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
@@ -73,7 +87,16 @@ export type ItemId =
   | 'royal_scepter'
   | 'royal_armor'
   | 'royal_gloves'
-  | 'royal_boots';
+  | 'royal_boots'
+  // RPG overhaul (2026-12-18): the druid's staff, monster materials (biome drops) and what they craft.
+  | 'wood_staff'
+  | 'wolf_pelt'
+  | 'venom_sac'
+  | 'shadow_essence'
+  | 'golem_core'
+  | 'bone_dust'
+  | 'antidote'
+  | 'reforge_stone';
 
 /** Equipment slots (trang bị, gear.ts): weapon (vũ khí), armor (áo giáp), hands (găng tay), feet (giày). */
 export type GearPart = 'weapon' | 'armor' | 'hands' | 'feet';
@@ -105,7 +128,68 @@ export interface Slot {
   qty: number;
   /** Upgrade level of a tool / weapon / gear piece (nâng cấp, 1..ITEM_MAX_LEVEL; see shop.ts). Missing = 0 = not upgraded. */
   lvl?: number;
+  /**
+   * Rarity of a weapon / gear piece (rarity.ts): 0 common … 5 mythic. Missing = 0. Multiplies the base damage / atk / def
+   * (RARITIES[r].mult). Rolled by the server when the item is made (craft, drop, treasure); kept by trade, storage, save.
+   */
+  rar?: Rarity;
+  /** Random secondary stats of a weapon / gear piece (rarity.ts). Missing = none. */
+  aff?: Affix[];
 }
+
+/** Item rarity (rarity.ts): 0 Thường, 1 Tốt, 2 Hiếm, 3 Sử thi, 4 Huyền thoại, 5 Thần thoại. */
+export type Rarity = 0 | 1 | 2 | 3 | 4 | 5;
+
+/**
+ * A secondary stat on an item (rarity.ts AFFIXES): an attribute (str…end, points), or crit (% chance), critDmg (% crit
+ * damage), pen (armor penetration points), heal (% healing), atk (gear attack points), def (defense points).
+ */
+export type AffixId = 'str' | 'agi' | 'vit' | 'int' | 'end' | 'crit' | 'critDmg' | 'pen' | 'heal' | 'atk' | 'def';
+export interface Affix {
+  id: AffixId;
+  v: number;
+}
+
+/** Playable class (lớp nhân vật, classes.ts). */
+export type ClassId = 'warrior' | 'ranger' | 'guardian' | 'druid';
+
+/** The five attributes (chỉ số, classes.ts). */
+export type AttrId = 'str' | 'agi' | 'vit' | 'int' | 'end';
+export type Attrs = Record<AttrId, number>;
+
+/** Character appearance, chosen with the class (classes.ts LOOK_*). Indices into the palettes there. */
+export interface Look {
+  /** m = nam, f = nữ. */
+  body: 'm' | 'f';
+  skin: number;
+  hair: number;
+  hairColor: number;
+}
+
+/** Status effects (status.ts) on players and monsters. */
+export type StatusId =
+  | 'poison'
+  | 'bleed'
+  | 'burn'
+  | 'stun'
+  | 'slow'
+  | 'root'
+  | 'regen'
+  | 'marked'
+  | 'taunted'
+  | 'guard'
+  | 'iron'
+  | 'rage'
+  | 'counter'
+  | 'spirit'
+  | 'evade'
+  | 'focus';
+
+/** Monster tier (data.ts MONSTER_TIERS): normal is the default (missing); bosses are bosses by kind. */
+export type MonsterTier = 'elite' | 'champion';
+
+/** Extra modifier of an elite / champion monster (data.ts MONSTER_MODS). */
+export type MonsterMod = 'swift' | 'armored' | 'vampiric' | 'venomous' | 'frenzied' | 'regenerating';
 
 /** Worn gear (trang bị): one slot per part, qty 1; missing part = nothing worn there. */
 export type Equipment = Partial<Record<GearPart, Slot>>;

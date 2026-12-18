@@ -26,7 +26,7 @@ import {
   gearDefMult,
   nestGarrison,
 } from '../../../shared/index';
-import { COMBAT, SKILL_IDS, weaponStats } from '../../../shared/index';
+import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_LEVEL, CLASSES, CLASS_IDS, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, weaponStats } from '../../../shared/index';
 import type { GearTier, ItemDef } from '../../../shared/index';
 import { el } from '../util/dom';
 import './gear.css';
@@ -38,16 +38,17 @@ const CONTROLS: [string, string][] = [
   ['Con lăn chuột', 'Phóng to / thu nhỏ góc nhìn (không ảnh hưởng lối chơi)'],
   ['Chuột trái', 'Đánh / thu thập (giữ để đánh liên tục) · quái trong tầm luôn được đánh trước cây, đá'],
   ['Space', 'Đánh mục tiêu gần nhất (quái trước)'],
-  ['Q · Z · X', 'Dùng kỹ năng trên thanh kỹ năng (ngắm theo con trỏ chuột / quái dưới chuột)'],
+  ['Q · Z · X · V', 'Dùng kỹ năng trên thanh kỹ năng (ngắm theo con trỏ chuột / quái dưới chuột)'],
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, uống Bình nước, băng bó) · đứng sát sông, hồ: uống nước'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
+  ['O', 'Nhân vật: lớp, chỉ số (cộng điểm), sức mạnh, ngoại hình, đổi lớp'],
   ['C', 'Chế tạo, nâng cấp công cụ / vũ khí (trong hàng rào nhà có sẵn mọi trạm)'],
   ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ · mở rương báu, rương · vào cổng hầm ngục, xuống cầu thang, ra cổng'],
   ['R', 'Sửa nhà nhanh bằng gỗ (đứng trong hàng rào)'],
   ['M', 'Bản đồ toàn thế giới'],
   ['T', 'Thiên phú (chỉ số bị động)'],
-  ['J', 'Kỹ năng chủ động: học, tẩy điểm, gắn vào ô Q / Z / X'],
+  ['J', 'Kỹ năng chủ động của lớp: học, tẩy điểm, gắn vào ô Q / Z / X / V'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
   ['P', 'Danh sách người chơi, mời giao dịch'],
   ['K', 'Chợ (đổi đồ với người chơi khác)'],
@@ -85,8 +86,20 @@ function combatTips(): HTMLElement {
     el('div', { text: `${w('stone_sword')} · ${w('spear')} · ${w('guardian_sword')} · ${w('bow')}.` }),
     el('div', { text: `💥 Chí mạng: số vàng to, ×${COMBAT.critMult} sát thương. Mũi tên bay tới mục tiêu mới gây sát thương. Quái gồng một nhịp trước khi đánh: lùi ra kịp là né được.` }),
     el('div', {
-      text: `✨ Kỹ năng chủ động (J): ${SKILL_IDS.length} kỹ năng ở 3 nhánh, mở dần theo cấp. Mỗi cấp nhân vật cho thêm điểm kỹ năng (1 + cấp/2). Gắn kỹ năng vào ô Q, Z, X rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột. Tẩy điểm miễn phí.`,
+      text: `✨ Kỹ năng chủ động (J): mỗi lớp có 5 kỹ năng riêng, thêm 3 kỹ năng chung, mở dần theo cấp. Mỗi cấp nhân vật cho thêm điểm kỹ năng (1 + cấp/2). Gắn kỹ năng vào ${SKILL_BAR_SIZE} ô ${SKILL_KEY_LABELS.join(', ')} rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột. Tẩy điểm miễn phí.`,
     }),
+    el('div', { text: '🌀 Hiệu ứng: độc, chảy máu, bỏng mất máu theo thời gian (Thuốc giải 🧴 chữa); choáng, trói, chậm khống chế quái. Hiệu ứng trên bạn hiện ở hàng biểu tượng trên thanh kỹ năng, trên quái hiện ở khung mục tiêu.' }),
+    el('div', { text: '⭐ Quái Tinh anh (xanh) và Vô địch (cam) mạnh hơn, có thêm đặc tính (nhanh, bọc giáp, hút máu…), cho nhiều XP và đồ hiếm hơn.' }),
+  ]);
+}
+
+/** Classes, attributes and item rarity (RPG overhaul 2026-12-18). */
+function classTips(): HTMLElement {
+  return el('div', { class: 'tips tips-classes' }, [
+    el('div', { class: 'tips-head', text: '🧙 Lớp nhân vật, chỉ số, độ hiếm' }),
+    el('div', { text: `4 lớp: ${CLASS_IDS.map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].role.toLowerCase()})`).join(', ')}. Chọn lớp lần đầu miễn phí; đổi lớp ở bảng Nhân vật (O), đứng trong rào nhà, không đang đánh nhau, tốn 50 xu × cấp.` }),
+    el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),
+    el('div', { text: `💎 Vũ khí và trang bị có độ hiếm: ${RARITY_IDS.map((r) => RARITIES[r].name).join(' → ')}. Càng hiếm càng mạnh và càng nhiều chỉ số phụ. Đá rèn 💠 đổi lại chỉ số phụ (trong rào nhà).` }),
   ]);
 }
 
@@ -219,6 +232,7 @@ export class HelpPanel extends Panel {
             'Dưới nửa máu boss gọi quân, gần chết thì cuồng nộ (nhanh hơn). Kéo boss đi quá xa thì nó về hang và hồi máu nhanh. Nên đi đánh cùng nhau.',
         }),
       ]),
+      classTips(),
       combatTips(),
       gearTips(),
       dungeonTips(),

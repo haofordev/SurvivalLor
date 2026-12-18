@@ -26,6 +26,9 @@ export function handleEquip(game: Game, s: Session, p: Player, m: Msg): void {
   const worn: Slot = { item: it.item, qty: 1 };
   const lvl = slotLevel(it);
   if (lvl > 0) worn.lvl = lvl;
+  // Rarity and affixes go with the piece (RPG overhaul 2026-12-18).
+  if (it.rar) worn.rar = it.rar;
+  if (it.aff?.length) worn.aff = it.aff.map((a) => ({ ...a }));
   if (it.qty > 1) {
     // Gear never stacks (maxStack 1); a stack from an old save only gives one piece away.
     const free = p.inv.findIndex((x) => !x);
