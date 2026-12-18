@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Accounts } from './auth';
 import { CLIENT_DIST, DATA_DIR, PATHS, PORT, loadGameConfig, saveGameConfig } from './config';
-import { Game } from './game';
+import { ALWAYS_ON, Game } from './game';
 import { createRequestHandler } from './http';
 import { log, logError, warn } from './log';
 import { attachWebSocket } from './net';
@@ -144,7 +144,7 @@ async function main(): Promise<void> {
       next.start();
       old.systemChat(`🔄 ${by} đã reset thế giới: chơi lại từ ngày 1${newMap ? ' trên bản đồ mới' : ''}. Tài khoản giữ nguyên, đang vào lại…`);
       old.closeAll();
-      if (wasOpen) next.openWorld(`${by} (reset)`);
+      if (wasOpen || ALWAYS_ON) next.openWorld(`${by} (reset)`);
       log(
         `World RESET by ${by}: old world kept as ${kept}; new world ${fresh.world.w}x${fresh.world.h}, seed ${cfg.seed}` +
           `${newMap ? ' (new map)' : ''}, ${next.sites.list().length} home sites, ${next.lairs.sites().length} lairs, ${wasOpen ? 'opened' : 'closed'}`,
@@ -173,6 +173,8 @@ async function main(): Promise<void> {
 
   await new Promise<void>((resolve) => server.listen(PORT, resolve));
   game.start();
+  // Always on (2026-12-18): no admin needed to open the world.
+  game.openWorld('server start');
 
   const clientBuilt = fs.existsSync(path.join(CLIENT_DIST, 'index.html'));
   banner([
@@ -180,9 +182,9 @@ async function main(): Promise<void> {
     `  Local:  http://localhost:${PORT}`,
     ...lanAddresses().map((ip) => `  LAN:    http://${ip}:${PORT}`),
     `  Data:   ${DATA_DIR}`,
-    `  Accounts: ${accounts.count} (no self-registration: the admin creates accounts in the ⚙ Admin panel)`,
+    `  Accounts: ${accounts.count} (players create their own on the login page; the admin can too)`,
     clientBuilt ? `  Client: serving ${CLIENT_DIST}` : '  Client: NOT BUILT - run `npm run build`, or use the dev client at http://localhost:5173',
-    '  World is CLOSED until the admin logs in and opens it.',
+    '  World is OPEN (always on).',
   ]);
 
   // ---- Graceful shutdown: save, then exit.

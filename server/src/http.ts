@@ -1,4 +1,4 @@
-/** HTTP: REST login (POST /api/login) and static files from client/dist. Accounts are created by the admin in game. */
+/** HTTP: REST login (POST /api/login), self-registration (POST /api/register, since 2026-12-18) and static files from client/dist. */
 import fs from 'node:fs';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -12,6 +12,10 @@ const RATE_LIMIT = 10; // counted attempts per IP per window
 /** The Vite dev proxy makes every player appear as 127.0.0.1, so loopback gets more room. */
 const RATE_LIMIT_LOOPBACK = 100;
 const RATE_WINDOW_MS = 60_000;
+/** Accounts one IP may create per REGISTER_WINDOW_MS (loopback / tunnels: more). */
+const REGISTER_LIMIT = 5;
+const REGISTER_LIMIT_LOOPBACK = 50;
+const REGISTER_WINDOW_MS = 60 * 60_000;
 
 function isLoopback(ip: string): boolean {
   return ip === '::1' || ip.startsWith('127.') || ip.startsWith('::ffff:127.');
@@ -121,20 +125,47 @@ function clientIp(req: IncomingMessage): string {
 
 export function createRequestHandler(deps: HttpDeps): RequestListener {
   const limiter = new RateLimiter((ip) => (isLoopback(ip) ? RATE_LIMIT_LOOPBACK : RATE_LIMIT), RATE_WINDOW_MS);
+  const registerLimiter = new RateLimiter((ip) => (isLoopback(ip) ? REGISTER_LIMIT_LOOPBACK : REGISTER_LIMIT), REGISTER_WINDOW_MS);
+
+  async function readJson(req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
+    const text = await readBody(req);
+    if (text === null) {
+      fail(res, 413, 'Yêu cầu quá lớn');
+      return null;
+    }
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+      return parsed as Record<string, unknown>;
+    } catch {
+      fail(res, 400, 'Yêu cầu không hợp lệ');
+      return null;
+    }
+  }
+
+  /** Self-registration (user request 2026-12-18): username, password, optional nickname; logs straight in. */
+  async function handleRegister(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const ip = clientIp(req);
+    if (registerLimiter.blocked(ip)) return fail(res, 429, 'Máy này đã tạo nhiều tài khoản. Vui lòng thử lại sau.');
+    const body = await readJson(req, res);
+    if (!body) return;
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const nick = typeof body.nick === 'string' ? body.nick : '';
+    if (!username || !password) return fail(res, 400, 'Vui lòng nhập tên đăng nhập và mật khẩu');
+    const r = await deps.accounts.createAccount(username, password, nick);
+    if (!r.ok) return fail(res, 400, r.error);
+    registerLimiter.record(ip);
+    log(`Account created by self-registration: ${r.account.username}`);
+    const token = deps.accounts.issueToken(r.account);
+    return sendJson(res, 200, { ok: true, token, username: r.account.username, isAdmin: r.account.isAdmin });
+  }
 
   async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const ip = clientIp(req);
     if (limiter.blocked(ip)) return fail(res, 429, 'Bạn thử quá nhiều lần. Vui lòng đợi một phút rồi thử lại.');
-    const text = await readBody(req);
-    if (text === null) return fail(res, 413, 'Yêu cầu quá lớn');
-    let body: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
-      body = parsed as Record<string, unknown>;
-    } catch {
-      return fail(res, 400, 'Yêu cầu không hợp lệ');
-    }
+    const body = await readJson(req, res);
+    if (!body) return;
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!username || !password) return fail(res, 400, 'Vui lòng nhập tên đăng nhập và mật khẩu');
@@ -158,11 +189,9 @@ export function createRequestHandler(deps: HttpDeps): RequestListener {
         return;
       }
       if (url.pathname.startsWith('/api/')) {
-        // Self-registration was removed; old cached clients get a clear message.
-        if (url.pathname === '/api/register') return fail(res, 403, 'Đăng ký đã tắt. Hãy nhờ admin tạo tài khoản cho bạn.');
-        if (url.pathname !== '/api/login') return fail(res, 404, 'Không tìm thấy');
+        if (url.pathname !== '/api/login' && url.pathname !== '/api/register') return fail(res, 404, 'Không tìm thấy');
         if (req.method !== 'POST') return fail(res, 405, 'Phương thức không được hỗ trợ');
-        return handleLogin(req, res);
+        return url.pathname === '/api/register' ? handleRegister(req, res) : handleLogin(req, res);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.writeHead(405, { Allow: 'GET, HEAD' }).end();

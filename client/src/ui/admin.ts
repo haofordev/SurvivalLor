@@ -111,7 +111,7 @@ export class AdminPanel extends Panel {
         el('span', { class: 'muted', text: 'Đang online' }),
         this.online,
       ]),
-      el('label', { class: 'row check' }, [this.autoClose, el('span', { text: 'Tự đóng thế giới khi admin thoát' })]),
+      // world is always on (2026-12-18): no auto-close option
       el('div', { class: 'admin-actions' }, [
         el('button', { class: 'btn', text: '💾 Lưu ngay', onclick: () => this.send({ cmd: 'save' }) }),
         el('button', { class: 'btn', text: '☀️ Chuyển sang ngày', onclick: () => this.send({ cmd: 'setTime', value: 'day' }) }),

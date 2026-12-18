@@ -26,11 +26,10 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 
 ## 2. Tài khoản và thế giới
 
-- Chỉ đăng nhập, không tự đăng ký. Admin tạo tài khoản: tên đăng nhập 3–16 ký tự `a-z A-Z 0-9 _`, mật khẩu tối thiểu 4 ký tự.
+- **Tự đăng ký** (từ 2026-12-18): ở màn đăng nhập bấm "Tạo tài khoản", nhập tên đăng nhập 3–16 ký tự `a-z A-Z 0-9 _`, mật khẩu tối thiểu 4 ký tự (gõ hai lần), biệt danh (không bắt buộc), rồi vào game luôn. Mỗi máy tạo tối đa 5 tài khoản mỗi giờ. Admin vẫn tạo được tài khoản trong ⚙ Admin. (Trước đó: chỉ admin tạo tài khoản.)
 - Biệt danh: tối đa 20 ký tự, có dấu được, hiện thay tên đăng nhập. Người chơi tự đổi bằng `/nick <tên>` (5 giây mới đổi được một lần); `/nick` không kèm gì để xóa. Admin cũng đổi được.
 - Có **một** tài khoản admin.
-- Thế giới **đóng** cho tới khi admin đăng nhập và bấm "Mở thế giới". Lúc đóng, mọi người ngồi phòng chờ và vẫn chat được.
-- Tùy chọn "Tự đóng khi admin thoát": mặc định tắt. Nếu bật, thế giới đóng sau 15 giây kể từ lúc admin thoát.
+- **Thế giới luôn mở** (từ 2026-12-18): server khởi động là thế giới mở, không cần admin. Admin vẫn có thể tạm đóng để bảo trì (mọi người ngồi phòng chờ, vẫn chat được); khởi động lại server thì tự mở lại. Bỏ tùy chọn "Tự đóng khi admin thoát". (Trước đó: thế giới đóng tới khi admin bấm "Mở thế giới".)
 - Đăng nhập cùng tài khoản ở nơi khác thì phiên cũ bị thay (mã 4003). Admin có thể kick (mã 4002).
 - Thời gian trong game, rương báu xuất hiện lại, boss hồi sinh… chỉ trôi khi thế giới đang **mở**.
 - Lưu tự động mỗi 60 giây. Sao lưu mỗi 10 phút, giữ 10 bản gần nhất.

@@ -1,7 +1,7 @@
 /** REST auth calls. */
-import type { AuthResponse, LoginRequest } from '../../../shared/index';
+import type { AuthResponse, LoginRequest, RegisterRequest } from '../../../shared/index';
 
-async function postAuth(path: string, body: LoginRequest): Promise<AuthResponse> {
+async function postAuth(path: string, body: LoginRequest | RegisterRequest): Promise<AuthResponse> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -29,4 +29,8 @@ async function postAuth(path: string, body: LoginRequest): Promise<AuthResponse>
 
 export function login(req: LoginRequest): Promise<AuthResponse> {
   return postAuth('/api/login', req);
+}
+
+export function register(req: RegisterRequest): Promise<AuthResponse> {
+  return postAuth('/api/register', req);
 }

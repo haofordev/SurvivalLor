@@ -4,6 +4,11 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-18 · Tự tạo tài khoản, thế giới luôn mở
+
+- Ở màn đăng nhập bấm **"Tạo tài khoản"** để tự tạo tài khoản (tên, mật khẩu, biệt danh) và vào game ngay, không cần nhờ admin.
+- **Thế giới luôn mở**: server bật là chơi được, không còn phải chờ admin mở.
+
 ## 2026-12-18 · Bản đồ lớn, ổ quái vĩnh viễn, tự xây lại
 
 ### Thế giới mới (chơi lại từ ngày 1, giữ tài khoản)

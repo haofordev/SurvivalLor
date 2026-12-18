@@ -491,11 +491,19 @@ export type BannerKind = 'info' | 'level' | 'blood' | 'boss' | 'victory';
 // ---------------------------------------------------------------- REST
 // POST /api/login      body LoginRequest    -> AuthResponse
 // Errors are returned as { ok: false, error } with a Vietnamese message the UI can show as is.
-// There is no self-registration: the admin creates accounts (AdminCommand createAccount).
+// POST /api/register   body RegisterRequest -> AuthResponse (logs straight in). Since 2026-12-18 players create
+// their own accounts; the admin can still create them (AdminCommand createAccount).
 
 export interface LoginRequest {
   username: string;
   password: string;
+}
+
+export interface RegisterRequest {
+  username: string;
+  password: string;
+  /** Optional nickname shown over the character and in chat. */
+  nick?: string;
 }
 
 export type AuthResponse =

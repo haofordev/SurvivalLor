@@ -118,7 +118,7 @@ export class Accounts {
     return { created: true, reset: false, password };
   }
 
-  /** Creates a player account (admin only: there is no self-registration). */
+  /** Creates a player account (self-registration via POST /api/register, or the admin panel). */
   async createAccount(username: string, password: string, nickRaw = ''): Promise<RegisterResult> {
     if (!USERNAME_RE.test(username)) {
       return { ok: false, error: 'Tên đăng nhập phải dài 3–16 ký tự, chỉ gồm chữ cái không dấu, số hoặc dấu _' };

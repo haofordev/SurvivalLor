@@ -120,7 +120,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     admin.close();
     await stopServer();
     await startServer(ctx.dataDir);
-    await waitForLog(/World is CLOSED/, 15_000).catch(() => '');
+    await waitForLog(/World OPENED/, 15_000).catch(() => '');
     await openAdmin('admin-skills-2');
     pl = track(await Client.open(await login(USER, PASS), `${USER}-2`));
     const wel = await pl.waitFor('welcome', () => true, { timeout: 10_000 });

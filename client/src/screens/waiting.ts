@@ -58,7 +58,7 @@ export class WaitingScreen {
       el('div', { class: 'admin-title', text: '👑 Bạn là admin' }),
       el('div', { class: 'row admin-open-row' }, [this.openBtn, this.resetBtn]),
       this.resetBox,
-      el('label', { class: 'row check' }, [this.autoClose, el('span', { text: 'Tự đóng thế giới khi admin thoát' })]),
+      null, // world is always on (2026-12-18): no auto-close option
       accountTools((cmd) => deps.send({ t: 'admin', ...cmd })),
     ]);
 
@@ -71,7 +71,7 @@ export class WaitingScreen {
           el('div', {}, [el('h1', { text: 'Wood Survival Online' }), this.hello]),
           el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: () => deps.logout() }),
         ]),
-        el('div', { class: 'closed-banner' }, [el('div', { class: 'closed-icon', text: '🔒' }), el('div', { text: 'Thế giới đang đóng — chờ admin mở' })]),
+        el('div', { class: 'closed-banner' }, [el('div', { class: 'closed-icon', text: '🔒' }), el('div', { text: 'Thế giới đang tạm đóng để bảo trì, sẽ mở lại sớm' })]),
         el('div', { class: 'pills' }, [this.adminState, this.online]),
         this.adminBox,
         el('div', { class: 'section-title', text: '💬 Trò chuyện' }),

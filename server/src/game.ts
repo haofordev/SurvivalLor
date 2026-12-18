@@ -120,6 +120,8 @@ const SYSTEM_NAME = 'Hệ thống';
 const AUTOSAVE_SEC = 60;
 const BACKUP_SEC = 600;
 const KEEP_BACKUPS = 10;
+/** The world opens itself at server start and never closes for an absent admin (user request 2026-12-18). */
+export const ALWAYS_ON = true;
 const AUTO_CLOSE_MS = 15_000;
 const SNAPSHOT_EVERY_TICKS = Math.max(1, Math.round(TICK_HZ / SNAPSHOT_HZ));
 const GIVE_MAX_QTY = 9999;
@@ -625,7 +627,8 @@ export class Game {
   }
 
   private checkAutoClose(): void {
-    if (!this.open || !this.cfg.autoClose || this.adminOnline) {
+    // Since 2026-12-18 the world is always on (opened at server start); autoClose is ignored.
+    if (ALWAYS_ON || !this.open || !this.cfg.autoClose || this.adminOnline) {
       this.adminGoneSince = null;
       return;
     }
@@ -862,6 +865,10 @@ export class Game {
       }
       case 'autoClose': {
         if (typeof m.value !== 'boolean') return;
+        if (ALWAYS_ON) {
+          this.toast(s, 'Thế giới luôn mở, không còn tự đóng khi admin rời', 'info');
+          return;
+        }
         this.cfg.autoClose = m.value;
         this.adminGoneSince = null;
         this.saveConfig().catch((err) => logError('Saving config.json failed:', err));

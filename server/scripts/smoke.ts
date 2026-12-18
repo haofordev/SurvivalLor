@@ -85,31 +85,46 @@ async function main(): Promise<void> {
       adminToken = r.token;
     });
 
-    await step('admin connects: status open=false, no invite code', async () => {
+    await step('admin connects: the world is already open (always on), no invite code', async () => {
       admin = track(await Client.open(adminToken, 'admin'));
       const st = await admin.waitFor('status');
-      assert(st.open === false, 'world should start closed');
+      assert(st.open === true, 'world should start open (always on)');
       assert(st.isAdmin && st.adminOnline, 'admin flags wrong');
       assert(!('inviteCode' in st), 'status still carries an invite code');
     });
 
-    await step('admin opens the world: welcome', async () => {
-      const mark = admin.mark();
-      admin.send({ t: 'admin', cmd: 'open' });
-      const wel = await admin.waitFor('welcome', undefined, { since: mark });
-      await admin.waitFor('status', (s) => s.open, { since: mark });
+    await step('admin gets a welcome without opening anything', async () => {
+      const wel = await admin.waitFor('welcome');
       return `${wel.w}x${wel.h}, ${wel.nodes.length} nodes`;
     });
 
-    await step('self-registration is disabled (403)', async () => {
-      const res = await fetch(`${BASE}/api/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'intruder', password: 'pass1234', inviteCode: 'X' }),
-      });
-      const r = (await res.json()) as { ok: boolean; error?: string };
-      assert(res.status === 403 && !r.ok, `expected 403, got ${res.status}`);
-      return r.error;
+    await step('self-registration: new account logs straight in; duplicates, bad names and short passwords refused', async () => {
+      const reg = async (body: Record<string, unknown>) => {
+        const res = await fetch(`${BASE}/api/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, r: (await res.json()) as { ok: boolean; error?: string; token?: string; isAdmin?: boolean; username?: string } };
+      };
+      const a = await reg({ username: 'newbie', password: 'pass1234', nick: 'Lính Mới' });
+      assert(a.status === 200 && a.r.ok && a.r.token && a.r.isAdmin === false && a.r.username === 'newbie', `register failed: ${JSON.stringify(a)}`);
+      for (const [body, why] of [
+        [{ username: 'NEWBIE', password: 'pass1234' }, 'duplicate'],
+        [{ username: 'admin', password: 'pass1234' }, 'admin name'],
+        [{ username: 'a b', password: 'pass1234' }, 'bad username'],
+        [{ username: 'shorty', password: '12' }, 'short password'],
+      ] as const) {
+        const b = await reg(body);
+        assert(!b.r.ok && b.status === 400 && b.r.error, `${why} was accepted: ${JSON.stringify(b)}`);
+      }
+      const c = track(await Client.open(a.r.token!, 'newbie'));
+      const wel = await c.waitFor('welcome');
+      assert(wel.me.coreId, 'registered player has no home core');
+      c.close();
+      const r = await post('/api/login', { username: 'newbie', password: 'pass1234' });
+      assert(r.ok && !r.isAdmin, 'registered account cannot log in');
+      return 'newbie registered, logged in, has a core';
     });
 
     await step('admin creates tester with a nickname; duplicates and bad names rejected', async () => {
@@ -260,13 +275,11 @@ async function main(): Promise<void> {
       assert(info.code === CloseCode.InvalidToken, `expected 4001, got ${info.code}`);
     });
 
-    await step('admin logs in again and reopens the world', async () => {
+    await step('after a restart the world is open again without the admin', async () => {
       admin = track(await Client.open(await login('admin', ADMIN_PASSWORD), 'admin'));
       const st = await admin.waitFor('status');
-      assert(!st.open, 'world should be closed after restart');
-      const mark = admin.mark();
-      admin.send({ t: 'admin', cmd: 'open' });
-      await admin.waitFor('welcome', undefined, { since: mark });
+      assert(st.open, 'world should be open after restart (always on)');
+      await admin.waitFor('welcome');
     });
 
     await step('tester inventory and node damage persisted', async () => {

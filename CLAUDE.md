@@ -20,14 +20,14 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 ## Quyết định đã chốt với người dùng
 
-- Mọi người chơi bằng web. Có một server, một tài khoản admin. Thế giới ĐÓNG cho tới khi admin đăng nhập và bấm "Mở thế giới". Tùy chọn tự đóng khi admin thoát có sẵn, mặc định tắt.
+- Mọi người chơi bằng web. Có một server, một tài khoản admin. Từ 2026-12-18 người dùng yêu cầu "server always on, no need for admin, account can be created by user": thế giới tự mở khi server khởi động (`ALWAYS_ON` trong `server/src/game.ts`), bỏ tự đóng khi admin thoát; admin vẫn tạm đóng được (mở lại khi khởi động lại). Trước đó thế giới ĐÓNG cho tới khi admin bấm "Mở thế giới".
 - Phong cách game sinh tồn trên Steam, gồm:
   - thiên phú;
   - kênh mua bán, trao đổi;
   - nhà, thị trấn;
   - thủ thành chống quái;
   - ngày/đêm kịch tính "như trong phim".
-- Không có tự đăng ký, chỉ đăng nhập:
+- Từ 2026-12-18 người chơi **tự đăng ký** ở màn đăng nhập (POST `/api/register`, tên, mật khẩu, biệt danh tùy chọn; tối đa 5 tài khoản mỗi IP mỗi giờ, con số do tôi (Claude) chọn). Quyết định cũ bên dưới (chỉ admin tạo) không còn đúng ở phần tạo tài khoản:
   - Admin tạo tài khoản trong ⚙ Admin (tên đăng nhập, mật khẩu, biệt danh).
   - Biệt danh hiện trên đầu nhân vật và trong chat. Người chơi tự đổi bằng `/nick <tên>`.
 - Không PvP. Chết không mất đồ.
@@ -420,7 +420,7 @@ npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần s
 
 ## Vận hành
 
-- Tạo tài khoản: ⚙ Admin → Tạo tài khoản. Có nút 🎲 tạo mật khẩu ngẫu nhiên và 📋 chép thông tin để gửi người chơi.
+- Tạo tài khoản: người chơi tự tạo ở màn đăng nhập (từ 2026-12-18), hoặc ⚙ Admin → Tạo tài khoản. Có nút 🎲 tạo mật khẩu ngẫu nhiên và 📋 chép thông tin để gửi người chơi.
 - Đổi biệt danh và đặt lại mật khẩu cũng ở ⚙ Admin.
 - Người chơi vào bằng địa chỉ LAN của máy host, cổng 3000. Console của server in sẵn địa chỉ LAN.
 - Đưa bản mới lên server thật (chỉ khi người dùng đồng ý, vì ai đang chơi cũng bị ngắt):
@@ -429,6 +429,6 @@ npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần s
   3. Tắt server cũ: đóng cửa sổ "SERVER THAT cong 3000 …" (server nhận SIGHUP, tự lưu), hoặc dừng cả cây tiến trình của cửa sổ đó.
   4. Chép `data/world.json` và `data/config.json` vào `data/backups/manual-…`.
   5. `npm run build`, rồi mở lại cửa sổ PowerShell thu nhỏ cùng tiêu đề, chạy `npm start 2>&1 | Tee-Object -FilePath data\server-console.log`.
-  6. Chờ log in "World is CLOSED", rồi admin đăng nhập và mở thế giới (nếu trước đó đang mở).
+  6. Chờ log in "World OPENED by server start" (từ 2026-12-18 thế giới tự mở; bản cũ in "World is CLOSED" và cần admin mở).
 - Một script đăng nhập bằng tài khoản admin sẽ thay phiên admin đang chơi trên trình duyệt (mã 4003). Người dùng chơi bằng admin thì phải vào lại.
 - Reset thế giới (chơi lại từ ngày 1, giữ tài khoản): từ khi có nút (server đã chạy bản có `resetWorld`), admin vào ⚙ Admin → "Reset thế giới", gõ RESET, bấm nút; không cần tắt server. Cách làm tay (server cũ, hoặc nút hỏng): như các bước đưa bản mới lên, nhưng ở bước 4 CHUYỂN `data/world.json` vào `data/backups/` thay vì chép. Muốn bản đồ mới thì đổi `seed` trong `data/config.json`. Tài khoản nằm ở `data/accounts.json` nên không mất; cấp, đồ, nhà, thị trấn, chợ nằm trong `world.json` nên mất hết.
