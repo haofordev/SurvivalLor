@@ -118,6 +118,13 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiết bị cảm ứng bỏ khung vuông, dùng cả màn hình; ẩn minimap và menu phải; vị trí và cỡ nút.
   - Kiểm tra: Chrome headless giả lập cảm ứng (390×844, 844×390, iPad 1024×768 và 768×1024) 20/20, máy tính bàn 5/5; chưa thử trên máy thật.
 
+- Cơ sở dữ liệu MySQL, người dùng yêu cầu ngày 2026-12-18 ("be đang lưu file không lưu db, tạo thành db"; rồi "tạo .env db, add 1 bảng tài khoản"):
+  - Người dùng chọn MySQL / MariaDB và "chuẩn hóa hết", nhưng hiện mới làm **bảng `accounts`** (một dòng mỗi tài khoản). Thế giới, người chơi, config vẫn ở file JSON trong `data/`. Tôi (Claude) khuyên phần lồng nhau (túi đồ, kỹ năng…) để cột JSON thay vì chuẩn hóa hết; người dùng chưa chốt.
+  - `server/.env` (không vào git; mẫu `server/.env.example`): `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` (mặc định `wood_survival`). Chỉ `npm start` và `npm run dev -w server` nạp nó (`--env-file-if-exists`); test và smoke không nạp nên vẫn dùng file JSON.
+  - Code: `server/src/db.ts` (pool `mysql2`), `JsonAccountStore` / `MysqlAccountStore` trong `server/src/auth.ts`. Server tự `CREATE TABLE IF NOT EXISTS`; bảng rỗng thì chép tài khoản từ `accounts.json` một lần (file giữ nguyên). Có `DB_*` mà không vào được MySQL thì server dừng, không quay về file.
+  - `run-local.bat` đặt `DB_NAME=wood_survival_local` (tài khoản riêng, như `data-local/`).
+  - Database và user MySQL phải tạo sẵn bằng root (lệnh trong `.env.example`); server không tự tạo.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -306,6 +313,7 @@ npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
 npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
 npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng an toàn ngày 1–2, cung (không cần server, <1 giây)
 npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần server, ~1 giây; thêm seed: npx tsx scripts/test-dungeon.ts 1 2 3)
+# MySQL: server/.env (mẫu server/.env.example) bật bảng accounts cho npm start / npm run dev; không có .env thì dùng data/accounts.json
 ```
 
 ## Quy tắc làm việc
