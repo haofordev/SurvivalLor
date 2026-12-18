@@ -100,7 +100,6 @@ import { log } from './log';
 import { monsterRadius, type Monster } from './monsters';
 import { fireArrow } from './projectiles';
 import { addSlot, hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
-import { useClassScroll } from './classes';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
 
@@ -204,13 +203,9 @@ export interface Player {
   /** performance.now() of the last refused-skill toast. */
   lastSkillToastAt: number;
   // ---------------------------------------------------------------- RPG overhaul 2026-12-18 (classes.ts, power.ts, status.ts)
-  /** Class (null = no class yet, "Người sống sót"; a class comes from a class scroll) and look. Saved. */
+  /** Class (null = not picked yet) and look. Saved. */
   cls: ClassId | null;
   look: Look;
-  /** The first look was chosen (first-login look picker). Saved. */
-  lookSet: boolean;
-  /** The class scroll of the story goal "Chọn con đường" was claimed. Saved. */
-  pathClaimed: boolean;
   /** Allocated attribute points. Saved. */
   alloc: Attrs;
   /** computePower(...) cached: refresh (with eff = withPower(talentEffects(...), power)) after any change of level, class, alloc, equip, held slot. */
@@ -281,18 +276,6 @@ export interface PlayerSave {
   cls?: ClassId | null;
   look?: Look;
   alloc?: Attrs;
-  /** 2026-12-18 class scrolls: look chosen, scroll claimed, story list version (2 = with the "path" goal). */
-  lookSet?: boolean;
-  pathClaimed?: boolean;
-  storyV?: number;
-}
-
-/** Index of the story goal "Chọn con đường" (class scroll). */
-export const PATH_GOAL = STORY.findIndex((g) => g.id === 'path');
-
-/** SelfState.pathReady: the class scroll of the "path" goal can be claimed. */
-export function pathReady(p: Player): boolean {
-  return !p.pathClaimed && PATH_GOAL >= 0 && p.goal >= PATH_GOAL;
 }
 
 let nextPlayerSeq = 1;
@@ -379,8 +362,6 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     lastSkillToastAt: -1e9,
     cls: null,
     look: randomLook(),
-    lookSet: false,
-    pathClaimed: false,
     alloc: emptyAttrs(),
     power,
     status: [],
@@ -437,19 +418,13 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   const innate = hasKey(TALENTS, raw.innate) ? raw.innate : rollInnate();
   const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y, innate);
   p.goal = isInt(raw.goal) ? Math.max(0, Math.min(STORY.length, raw.goal)) : 0;
-  // Saves from before the "path" goal (2026-12-18): goals after it moved one place down. Such players claim the scroll
-  // whenever they like (pathReady), the goal itself is skipped.
-  if (raw.storyV !== 2 && isInt(raw.goal) && PATH_GOAL >= 0 && raw.goal >= PATH_GOAL) p.goal = Math.min(STORY.length, raw.goal + 1);
   p.goalKills = isInt(raw.goalKills) ? Math.max(0, raw.goalKills) : 0;
   p.kit = raw.kit === true;
   p.level = isInt(raw.level) ? Math.max(1, Math.min(MAX_LEVEL, raw.level)) : 1;
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
-  // RPG overhaul 2026-12-18: characters from before have no class (null: a class comes from a class scroll).
+  // RPG overhaul 2026-12-18: characters from before have no class (null: they pick one on their next login).
   p.cls = isClassId(raw.cls) ? raw.cls : null;
   p.look = raw.look && typeof raw.look === 'object' ? sanitizeLook(raw.look) : randomLook();
-  // Characters that already had a look (picked in the class picker of the first overhaul build) keep it.
-  p.lookSet = raw.lookSet === true || (raw.lookSet === undefined && !!raw.look);
-  p.pathClaimed = raw.pathClaimed === true;
   p.alloc = sanitizeAttrAlloc(raw.alloc, p.level);
   p.inv = sanitizeSlots(raw.inv, INV_SIZE);
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
@@ -495,9 +470,6 @@ export function playerToSave(p: Player): PlayerSave {
     cls: p.cls,
     look: p.look,
     alloc: p.alloc,
-    lookSet: p.lookSet,
-    pathClaimed: p.pathClaimed,
-    storyV: 2,
   };
 }
 
@@ -569,8 +541,6 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     equip: p.equip,
     cls: p.cls,
     look: p.look,
-    lookSet: p.lookSet,
-    pathReady: pathReady(p),
     alloc: p.alloc,
     ...(status ? { status } : {}),
   };
@@ -769,6 +739,7 @@ export function hitToast(game: Game, s: Session, p: Player, now: number, text: s
 }
 
 /** Toast for anything a player without a class may not do yet (hits, skills, gathering). */
+export const NO_CLASS_TEXT = 'Chọn lớp nhân vật trước';
 
 /**
  * Attack cooldown multiplier: talents and AGI (eff.cooldownMult, withPower), Berserker rage (× (1 − 0.5 × power)),
@@ -781,6 +752,10 @@ export function attackCooldownMult(p: Player, now: number): number {
 export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   if (p.dead || typeof m.id !== 'string') return;
   const now = performance.now();
+  if (!p.cls) {
+    hitToast(game, s, p, now, NO_CLASS_TEXT);
+    return;
+  }
   const held = heldItem(p);
   const weapon = weaponStats(held);
   if (now - p.lastHitAt < weapon.cooldown * attackCooldownMult(p, game.world.simTime) * 1000 - HIT_TOLERANCE_MS) return;
@@ -967,10 +942,6 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   const slot = p.inv[m.slot];
   if (!slot) return;
   const def = ITEMS[slot.item];
-  if (def.classScroll) {
-    useClassScroll(game, s, p, m.slot);
-    return;
-  }
   if (!def.food && !def.heal && !def.stamina && !def.cleanse) {
     game.toast(s, 'Không thể dùng vật phẩm này', 'error');
     return;

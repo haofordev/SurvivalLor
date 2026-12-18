@@ -4,8 +4,7 @@
  * - middle: the five attributes (class + allocated + item affixes) with + buttons (C2S attrAdd, shift-click +5),
  *   unspent points and a free reset (C2S attrReset, two-step confirm);
  * - right: the power overview from PowerStats (computePower on the client, same numbers as the server), the class
- *   passive, the worn equipment, and the class section: class scrolls in the bag (use), the claim of the story goal
- *   "Chọn con đường" (SelfState.pathReady → class picker in path mode), class details to browse.
+ *   passive, the worn equipment, and the class change (classChangeCost, own fence, out of combat; C2S classChange).
  */
 import {
   ATTR_IDS,
@@ -14,12 +13,11 @@ import {
   CLASSES,
   CLASS_CHANGE_COMBAT_SEC,
   CLASS_IDS,
-  CLASS_SCROLLS,
-  NO_CLASS_NAME,
   GEAR_PARTS,
   GEAR_PART_INFO,
   ITEMS,
   classAttrs,
+  classChangeCost,
   countItem,
   critChance,
   weaponStats,
@@ -38,8 +36,8 @@ export interface CharacterDeps {
   getMe(): SelfState;
   getPower(): PowerStats;
   send(msg: C2S): void;
-  /** Opens the class-scroll choice of the story goal "Chọn con đường" (SelfState.pathReady). */
-  openPath(): void;
+  /** Inside the own house fence (class change). */
+  atOwnHome(): boolean;
   /** Seconds since the own player last dealt or took damage (client estimate). */
   sinceCombat(): number;
 }
@@ -79,6 +77,7 @@ export class CharacterPanel extends Panel {
   private readonly equip = el('div', { class: 'ch-equip' });
   private readonly change = el('div', { class: 'ch-change' });
   private changeTo: ClassId | null = null;
+  private confirming = false;
   private stopAnim: (() => void) | null = null;
   private sig = '';
   private resetTimer = 0;
@@ -142,7 +141,7 @@ export class CharacterPanel extends Panel {
       this.stats,
       el('div', { class: 'ch-h', text: 'Trang bị' }),
       this.equip,
-      el('div', { class: 'ch-h', text: '📜 Lớp nhân vật' }),
+      el('div', { class: 'ch-h', text: 'Đổi lớp' }),
       this.change,
     ]);
     this.body.append(el('div', { class: 'ch-grid' }, [left, mid, right]));
@@ -176,14 +175,16 @@ export class CharacterPanel extends Panel {
     if (!this.isOpen) return;
     const me = this.deps.getMe();
     const p = this.deps.getPower();
+    const home = this.deps.atOwnHome();
     const calm = this.deps.sinceCombat() >= CLASS_CHANGE_COMBAT_SEC;
-        const eqSig = GEAR_PARTS.map((g) => JSON.stringify(me.equip?.[g] ?? null)).join('');
-    const sig = [me.level, me.cls, JSON.stringify(me.alloc), JSON.stringify(me.look), eqSig, JSON.stringify(me.inv), me.pathReady, calm, me.maxHp, me.maxStamina, this.changeTo].join('|');
+    const coins = countItem(me.inv, 'coin');
+    const eqSig = GEAR_PARTS.map((g) => JSON.stringify(me.equip?.[g] ?? null)).join('');
+    const sig = [me.level, me.cls, JSON.stringify(me.alloc), JSON.stringify(me.look), eqSig, JSON.stringify(me.inv[me.sel] ?? null), coins, home, calm, me.maxHp, me.maxStamina, this.changeTo, this.confirming].join('|');
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
     const c = me.cls ? CLASSES[me.cls] : null;
-    this.badge.textContent = c ? `${c.icon} ${c.name}` : `🧍 ${NO_CLASS_NAME}`;
+    this.badge.textContent = c ? `${c.icon} ${c.name}` : 'Chưa chọn lớp';
     this.badge.style.setProperty('--cls', c?.color ?? '#777');
     this.levelEl.textContent = `Cấp ${me.level}${c ? ` · ${c.role}` : ''}`;
     this.rating.replaceChildren(el('small', { text: 'Lực chiến' }), el('b', { text: p.rating.toLocaleString('vi-VN') }));
@@ -196,21 +197,21 @@ export class CharacterPanel extends Panel {
       const bonus = p.attrs[a] - base[a] - alloc;
       r.total.textContent = String(p.attrs[a]);
       r.parts.replaceChildren(
-        el('span', { text: `${c ? 'lớp' : 'gốc'} ${base[a]}` }),
+        el('span', { text: `lớp ${base[a]}` }),
         alloc ? el('span', { class: 'alloc', text: ` + ${alloc} điểm` }) : '',
         bonus ? el('span', { class: 'aff', text: ` + ${bonus} đồ` }) : '',
       );
-      r.plus.disabled = p.attrPoints <= 0;
+      r.plus.disabled = p.attrPoints <= 0 || !me.cls;
     }
     this.points.replaceChildren(el('span', { text: 'Điểm chưa cộng: ' }), el('b', { class: p.attrPoints > 0 ? 'has' : '', text: String(p.attrPoints) }), el('small', { class: 'muted', text: ' · mỗi cấp +2' }));
     this.points.classList.toggle('has', p.attrPoints > 0);
     const spent = ATTR_IDS.reduce((n, a) => n + Math.max(0, Math.floor(me.alloc?.[a] ?? 0)), 0);
     this.resetBtn.disabled = spent === 0;
-    this.passive.textContent = c ? c.passive : 'Chưa có lớp nên chưa có nội tại. Dùng Cuộn lớp 📜 để có lớp.';
+    this.passive.textContent = c ? c.passive : 'Chọn lớp để có nội tại.';
 
     this.renderStats(me, p);
     this.renderEquip(me);
-    this.renderChange(me, calm);
+    this.renderChange(me, home, calm, coins);
   }
 
   private renderStats(me: SelfState, p: PowerStats): void {
@@ -264,43 +265,18 @@ export class CharacterPanel extends Panel {
     );
   }
 
-  /** Class section: the scrolls in the bag (use), the "Chọn con đường" claim, class details to browse. */
-  private renderChange(me: SelfState, calm: boolean): void {
-    const children: (HTMLElement | string)[] = [];
-    if (me.pathReady) {
-      children.push(el('button', { class: 'btn btn-primary btn-small ch-path', text: '📜 Nhận Cuộn lớp (Chọn con đường)', onclick: () => this.deps.openPath() }));
-    } else if (!me.cls) {
-      children.push(el('div', { class: 'muted ch-note', text: 'Bạn là Người sống sót: chưa có lớp. Sống qua đêm đầu tiên, làm tới nhiệm vụ "Chọn con đường" để nhận Cuộn lớp đầu tiên.' }));
+  private renderChange(me: SelfState, home: boolean, calm: boolean, coins: number): void {
+    const cost = classChangeCost(me.level);
+    if (!me.cls) {
+      this.change.replaceChildren(el('div', { class: 'muted', text: 'Chọn lớp lần đầu ở màn hình chọn lớp (miễn phí).' }));
+      return;
     }
-    const owned = CLASS_IDS.map((id) => ({ id, slot: me.inv.findIndex((x) => x?.item === CLASS_SCROLLS[id]) })).filter((o) => o.slot >= 0);
-    for (const o of owned) {
-      const c = CLASSES[o.id];
-      const same = me.cls === o.id;
-      children.push(
-        el('div', { class: 'ch-scroll' }, [
-          el('span', { text: `${ITEMS[CLASS_SCROLLS[o.id]].icon} ${ITEMS[CLASS_SCROLLS[o.id]].name} ×${countItem(me.inv, CLASS_SCROLLS[o.id])}` }),
-          el('button', {
-            class: 'btn btn-small',
-            text: same ? 'Đang là lớp này' : `Dùng: thành ${c.name}`,
-            disabled: same || !calm,
-            onclick: () => this.deps.send({ t: 'use', slot: o.slot }),
-          }),
-        ]),
-      );
-    }
-    if (owned.length) children.push(el('div', { class: `ch-cond ${calm ? 'ok' : 'bad'}`, text: `${calm ? '✔' : '✘'} Không chiến đấu trong ${CLASS_CHANGE_COMBAT_SEC} giây` }));
-    children.push(
-      el('div', {
-        class: 'muted ch-note',
-        text: 'Lớp đến từ Cuộn lớp 📜: dùng cuộn (F khi cầm, hoặc chuột phải trong túi đồ) để thành lớp đó, cuộn mất đi. Điểm chỉ số và kỹ năng lớp cũ được hoàn lại; giữ cấp, đồ, nhà, kỹ năng chung. Cuộn khác có được qua giao dịch hoặc Chợ.',
-      }),
-    );
     const opts = el(
       'div',
       { class: 'ch-change-opts' },
-      CLASS_IDS.map((id) => {
+      CLASS_IDS.filter((id) => id !== me.cls).map((id) => {
         const c = CLASSES[id];
-        const b = el('button', { class: `ch-cls-btn${this.changeTo === id ? ' on' : ''}${me.cls === id ? ' current' : ''}`, type: 'button', onclick: () => this.pickChange(id) }, [
+        const b = el('button', { class: `ch-cls-btn${this.changeTo === id ? ' on' : ''}`, type: 'button', onclick: () => this.pickChange(id) }, [
           el('span', { text: c.icon }),
           el('span', { text: c.name }),
         ]);
@@ -309,8 +285,30 @@ export class CharacterPanel extends Panel {
         return b;
       }),
     );
-    children.push(el('div', { class: 'cc-section', text: 'Xem các lớp' }), opts);
-    if (this.changeTo) children.push(classDetails(this.changeTo));
+    const cond = (ok: boolean, text: string) => el('div', { class: `ch-cond ${ok ? 'ok' : 'bad'}`, text: `${ok ? '✔' : '✘'} ${text}` });
+    const ready = home && calm && coins >= cost;
+    const children: (HTMLElement | string)[] = [
+      opts,
+      cond(home, 'Đứng trong hàng rào nhà mình'),
+      cond(calm, `Không chiến đấu trong ${CLASS_CHANGE_COMBAT_SEC} giây`),
+      cond(coins >= cost, `Phí ${cost} ${ITEMS.coin.icon} (có ${coins}) · 50 xu × cấp`),
+      el('div', { class: 'muted ch-note', text: 'Đổi lớp: điểm chỉ số và kỹ năng của lớp cũ được đặt lại (hoàn điểm); giữ cấp, đồ, nhà, kỹ năng chung.' }),
+    ];
+    if (this.changeTo && this.confirming) {
+      const c = CLASSES[this.changeTo];
+      children.push(
+        el('div', { class: 'ch-confirm' }, [
+          el('div', { text: `Đổi sang ${c.icon} ${c.name} với giá ${cost} ${ITEMS.coin.icon}?` }),
+          el('div', { class: 'ch-confirm-actions' }, [
+            el('button', { class: 'btn btn-danger btn-small', text: 'Xác nhận đổi lớp', disabled: !ready, onclick: () => this.doChange() }),
+            el('button', { class: 'btn btn-small btn-ghost', text: 'Hủy', onclick: () => this.cancelChange() }),
+          ]),
+        ]),
+      );
+    } else if (this.changeTo) {
+      children.push(el('button', { class: 'btn btn-primary btn-small', text: `Đổi sang ${CLASSES[this.changeTo].name}…`, disabled: !ready, onclick: () => this.askChange() }));
+      children.push(classDetails(this.changeTo));
+    }
     this.change.replaceChildren(...children);
   }
 
@@ -358,11 +356,26 @@ export class CharacterPanel extends Panel {
 
   private pickChange(id: ClassId): void {
     this.changeTo = this.changeTo === id ? null : id;
+    this.confirming = false;
+    this.refresh(true);
+  }
+
+  private askChange(): void {
+    this.confirming = true;
     this.refresh(true);
   }
 
   private cancelChange(): void {
     this.changeTo = null;
+    this.confirming = false;
     if (this.isOpen) this.refresh(true);
+  }
+
+  private doChange(): void {
+    if (!this.changeTo) return;
+    this.deps.send({ t: 'classChange', cls: this.changeTo });
+    this.changeTo = null;
+    this.confirming = false;
+    this.refresh(true);
   }
 }

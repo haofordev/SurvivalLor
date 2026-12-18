@@ -372,7 +372,7 @@ export class SkillPanel extends Panel {
     const c = cls ? CLASSES[cls] : null;
     this.classHead.textContent = c ? `${c.icon} ${c.name}` : '❔ Chưa có lớp';
     this.classHead.style.color = c?.color ?? '';
-    this.classHint.textContent = c ? c.role : 'Người sống sót: chỉ có kỹ năng chung. Dùng Cuộn lớp 📜 để mở 5 kỹ năng riêng của một lớp.';
+    this.classHint.textContent = c ? c.role : 'Chọn lớp để mở 5 kỹ năng riêng của lớp.';
     this.classCol.replaceChildren(...SKILL_IDS.filter((id) => SKILLS[id].tree === cls).sort(byLevel).map(card));
     this.commonCol.replaceChildren(...SKILL_IDS.filter((id) => SKILLS[id].tree === 'common').sort(byLevel).map(card));
     const rows = CLASS_IDS.filter((id) => id !== cls).map((id) => {
@@ -388,7 +388,7 @@ export class SkillPanel extends Panel {
           }),
       ]);
     });
-    this.others.replaceChildren(el('summary', { text: '🔒 Kỹ năng của các lớp khác (đổi lớp bằng Cuộn lớp 📜, bảng Nhân vật O)' }), ...rows);
+    this.others.replaceChildren(el('summary', { text: '🔒 Kỹ năng của các lớp khác (đổi lớp ở bảng Nhân vật, phím O)' }), ...rows);
   }
 
   private makeCard(d: SkillDef): HTMLElement {

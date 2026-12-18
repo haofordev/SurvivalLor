@@ -27,7 +27,6 @@ import {
   SKILL_KEYS,
   STATION_RANGE,
   STORY,
-  NO_CLASS_NAME,
   TALENTS,
   TRADE_INVITE_SEC,
   NODES,
@@ -271,10 +270,8 @@ export class Game implements Scene {
   /** performance.now() of the last own hit / skill on a monster or hp loss (class change needs some calm). */
   private lastCombatAt = -1e9;
   private readonly picker: ClassPicker;
-  /** The help card opens after the first-login look instead of under the picker. */
+  /** The help card opens after the first class pick instead of under the picker. */
   private helpAfterPick = false;
-  /** The player closed the "Chọn con đường" choice ("Để sau"); the panel O reopens it. */
-  private pathDismissed = false;
   private talentSig = '';
   private selfSnap: PlayerState | null = null;
   private status: Status;
@@ -470,12 +467,8 @@ export class Game implements Scene {
     }
     this.picker = new ClassPicker(
       {
-        setLook: (look: Look) => this.deps.send({ t: 'look', look }),
-        claim: (cls: ClassId) => this.deps.send({ t: 'pathScroll', cls }),
-        closed: () => {
-          this.pathDismissed = true;
-          this.syncPicker();
-        },
+        pick: (cls: ClassId, look: Look) => this.deps.send({ t: 'classPick', cls, look }),
+        level: () => this.me.level,
       },
       this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 },
     );
@@ -486,11 +479,7 @@ export class Game implements Scene {
           getMe,
           getPower: () => this.powerStats,
           send,
-          openPath: () => {
-            this.pathDismissed = false;
-            this.closePanels();
-            this.syncPicker();
-          },
+          atOwnHome: () => this.atOwnHome(),
           sinceCombat: () => (performance.now() - this.lastCombatAt) / 1000,
         },
         close,
@@ -606,7 +595,7 @@ export class Game implements Scene {
     this.chat.setTownAvailable(!!this.me.townId);
     if (!readPref('wso_help_seen')) {
       writePref('wso_help_seen', '1');
-      if (!this.me.lookSet) this.helpAfterPick = true;
+      if (this.me.cls === null) this.helpAfterPick = true;
       else this.togglePanel('help');
     }
     this.syncPicker();
@@ -1013,34 +1002,25 @@ export class Game implements Scene {
     return statusMoveMult(this.myStatus, now / 1000);
   }
 
-  /**
-   * Shows the picker: the look while SelfState.lookSet is false, the class scroll choice while SelfState.pathReady
-   * (until the player closes it); hides it otherwise.
-   */
+  /** Shows the class picker while the character has no class (SelfState.cls null), hides it once picked. */
   private syncPicker(): void {
-    const mode = this.dungeon ? null : !this.me.lookSet ? 'look' : this.me.pathReady && !this.pathDismissed ? 'path' : null;
-    const open = this.picker.openMode;
-    if (mode === open) return;
-    if (open) {
-      this.picker.hide();
-      this.view.append(this.chat.root);
-      if (open === 'look' && this.me.lookSet) {
-        toast(`🧍 Bạn là ${NO_CLASS_NAME}. Sống qua đêm đầu tiên để nhận Cuộn lớp 📜.`, 'info', 6000);
-        if (this.helpAfterPick) {
-          this.helpAfterPick = false;
-          this.togglePanel('help');
-        }
-      }
-      if (open === 'path' && !this.me.pathReady) toast('📜 Đã nhận Cuộn lớp: dùng cuộn (F khi cầm, chuột phải trong túi đồ) để có lớp. Sau đó mở bảng Kỹ năng (J).', 'info', 7000);
-    }
-    if (mode) {
+    const need = this.me.cls === null && !this.dungeon;
+    if (need && !this.picker.isOpen) {
       this.closePanels();
       this.input.leftDown = false;
-      this.picker.show(mode, this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 }, this.me.cls);
+      this.picker.show(this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 });
       this.picker.chatSlot.append(this.chat.root); // chat stays usable while choosing
+    } else if (!need && this.picker.isOpen) {
+      this.picker.hide();
+      this.view.append(this.chat.root);
+      const c = this.me.cls ? CLASSES_INFO(this.me.cls) : null;
+      if (c) toast(`${c.icon} Bạn là ${c.name}! Mở bảng Kỹ năng (J) để học kỹ năng, bảng Nhân vật (O) để cộng chỉ số.`, 'info', 6000);
+      if (this.helpAfterPick) {
+        this.helpAfterPick = false;
+        this.togglePanel('help');
+      }
     }
   }
-
 
   /** Inside the own house fence (class change). */
   private atOwnHome(): boolean {
@@ -1633,6 +1613,7 @@ export class Game implements Scene {
     const now = performance.now();
     const held = this.held;
     if (now < this.hitReadyAt) return;
+    if (this.me.cls === null) return; // no hits before a class is picked (the server refuses them)
     if (now - this.lastHitAt < hitCooldown(held, this.effects) * 1000 + 30) return;
     const ws = this.weapon;
     const cost = monster ? ws.stamina : HIT_STAMINA_COST;
@@ -2215,14 +2196,7 @@ export class Game implements Scene {
       return;
     }
     if (e.repeat) return;
-    if (this.picker.isOpen) {
-      // Choosing: only the chat works; Esc closes the class scroll choice ("Để sau").
-      if (code === 'Escape' && this.picker.openMode === 'path') {
-        this.pathDismissed = true;
-        this.syncPicker();
-      }
-      return;
-    }
+    if (this.picker.isOpen) return; // choosing a class: only the chat works
     if (code === 'Escape') {
       this.closePanels();
       return;
@@ -2380,10 +2354,10 @@ function statusTip(id: StatusInst['id'], power: number, left: number): string {
   return `${what[id] ?? STATUSES[id].name} · còn ${Math.ceil(left)} giây${id === 'poison' || id === 'bleed' || id === 'burn' ? ' · 🧴 Thuốc giải chữa được' : ''}`;
 }
 
-/** Items `use` accepts: food, medicine, anything restoring stamina (the water flask), antidote, class scrolls. */
+/** Items `use` accepts: food, medicine, anything restoring stamina (the water flask). */
 function usable(item: ItemId): boolean {
   const d = ITEMS[item];
-  return !!(d.food || d.heal || d.stamina || d.cleanse || d.classScroll);
+  return !!(d.food || d.heal || d.stamina);
 }
 
 /** Guarantees INV_SIZE entries (null for empty) whatever the server sends. */

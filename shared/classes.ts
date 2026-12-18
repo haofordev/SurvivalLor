@@ -5,16 +5,11 @@
  * - Four classes: warrior (Chiến binh, melee damage), ranger (Xạ thủ, bow), guardian (Hộ vệ, tank / protect),
  *   druid (Druid, nature magic / heal). Each has its own 5 skills (skills.ts SkillDef.cls), a passive (power.ts),
  *   starting attributes and growth, and starter items. Gathering, crafting, trading, houses are the same for all.
- * - Class scrolls (user's request 2026-12-18, replacing the first-login class picker and the coin class change):
- *   - A character starts without a class ("Người sống sót", SelfState.cls null): balanced attributes (classAttrs(null)),
- *     only the common skills, no passive. It fights and gathers normally. On first login it picks only a look
- *     (C2S look; SelfState.lookSet).
- *   - A class comes from a scroll item (Cuộn lớp, CLASS_SCROLLS, ItemDef.classScroll). Using it (C2S use) makes the
- *     player that class and uses up the scroll: alive, not in combat for CLASS_CHANGE_COMBAT_SEC. Attribute points and
- *     class skills are reset (common skills kept); starter items of the class given (each unless owned; arrows only
- *     on the first class).
- *   - The story goal "Chọn con đường" (after "Đêm đầu tiên") gives one scroll of the player's choice (C2S pathScroll,
- *     SelfState.pathReady). More scrolls only by trade / market / admin.
+ * - A new character picks a class and a look (C2S classPick) before playing. Characters made before the overhaul have
+ *   SelfState.cls = null and pick on their next login, keeping level, items, house (their skills of other trees are
+ *   refunded: skill points are computed, so dropping ranks gives the points back).
+ * - Changing class later (C2S classChange): only inside the own house fence, not in combat (no damage dealt or taken
+ *   for CLASS_CHANGE_COMBAT_SEC), pays classChangeCost(level) coins. Attribute points and class skills are reset.
  *
  * Attributes
  * - str Sức mạnh (physical / melee damage), agi Nhanh nhẹn (attack speed, crit, ranged damage, a little move speed),
@@ -160,19 +155,13 @@ export function totalAttrs(cls: ClassId | null, level: number, alloc: Partial<At
 
 // ---------------------------------------------------------------- class change
 
-/** Seconds without dealing or taking damage before a class scroll can be used (also the attribute reset). */
+/** Seconds without dealing or taking damage before the class can be changed. */
 export const CLASS_CHANGE_COMBAT_SEC = 10;
 
-/** The scroll item of each class. */
-export const CLASS_SCROLLS: Record<ClassId, ItemId> = {
-  warrior: 'scroll_warrior',
-  ranger: 'scroll_ranger',
-  guardian: 'scroll_guardian',
-  druid: 'scroll_druid',
-};
-
-/** Shown for a character without a class. */
-export const NO_CLASS_NAME = 'Người sống sót';
+/** Coins to change class (the first pick is free): 50 × level. */
+export function classChangeCost(level: number): number {
+  return 50 * Math.max(1, Math.floor(level));
+}
 
 // ---------------------------------------------------------------- look
 

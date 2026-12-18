@@ -55,11 +55,6 @@ export class StorySystem {
     this.advance(p, { kind: 'trade' });
   }
 
-  /** Claimed the class scroll (C2S pathScroll). */
-  onPath(p: Player): void {
-    this.advance(p, null);
-  }
-
   onBossShare(p: Player): void {
     this.advance(p, { kind: 'boss' });
   }
@@ -89,8 +84,6 @@ export class StorySystem {
         return (this.game.world.coreOf(p.key)?.level ?? 0) >= c.level;
       case 'kill':
         return p.goalKills >= c.qty;
-      case 'path':
-        return p.pathClaimed;
       case 'craft':
         // Owning one counts at any check: tools are crafted only while you own none (craftOnce), so a player
         // whose bow sits in the house storage could otherwise never finish the goal.

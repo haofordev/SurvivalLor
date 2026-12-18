@@ -121,7 +121,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Đại tu RPG đợt 1, người dùng yêu cầu ngày 2026-12-18 (dán bản "Major RPG Overhaul" dài kèm 2 ảnh mẫu pixel art; chi tiết ở `docs/GAME_RULES.md` §25–§30):
   - Bản yêu cầu gồm rất nhiều phần (lớp nhân vật, chỉ số, độ hiếm, quái, boss, thuyền và đảo, NPC có tình cảm, xây dựng, món ăn có buff, đồ họa môi trường). Người dùng chọn làm **đợt 1: nhân vật + chiến đấu**. Thuyền, đảo, NPC, món ăn, môi trường để đợt sau.
   - **Giữ v3, không xây dựng** (người dùng chọn): không có lại tường, cổng, bẫy; lỗi "mất tài nguyên khi xây" không còn vì không còn xây.
-  - **Đổi lớp:** trong rào nhà mình, không đánh nhau 10 giây, tốn 50 × cấp xu (người dùng chọn). Lần chọn đầu miễn phí. (Thay bằng Cuộn lớp ngày 2026-12-18, xem dưới.)
+  - **Đổi lớp:** trong rào nhà mình, không đánh nhau 10 giây, tốn 50 × cấp xu (người dùng chọn). Lần chọn đầu miễn phí.
   - Đã làm:
     - 4 lớp (Chiến binh, Xạ thủ, Hộ vệ, Druid) với ngoại hình (nam/nữ, da, tóc), 5 chỉ số (STR/AGI/VIT/INT/END, 2 điểm mỗi cấp);
     - một chỗ tính sức mạnh `shared/power.ts`; 23 kỹ năng theo lớp, thanh 4 ô Q/Z/X/V; hiệu ứng trạng thái có giảm dần khống chế;
@@ -130,11 +130,6 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Nhân vật cũ giữ cấp, đồ, nhà; chọn lớp ở lần vào sau.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (chỉ số lớp, hệ số chỉ số, nội tại, kỹ năng, hiệu ứng, độ hiếm, tinh anh, quái mới, giai đoạn boss), phím O và V, người chơi không bị choáng/trói (thành chậm), Gậy gỗ cho druid.
 
-- Cuộn lớp thay màn chọn lớp, người dùng yêu cầu ngày 2026-12-18 ("lúc đầu không có lớp, lớp lấy được như một cuộn giấy để đổi lớp"; chi tiết ở `docs/GAME_RULES.md` §26):
-  - Người dùng chọn: lần đầu vào chỉ chọn ngoại hình; chưa có lớp ("Người sống sót") vẫn đánh và thu thập bình thường (chỉ số 5 đều, chỉ kỹ năng chung, không nội tại); cuộn lấy từ nhiệm vụ "Chọn con đường" ngay sau "Đêm đầu tiên", chọn 1 trong 4 lớp.
-  - 4 vật phẩm `scroll_*` (`ItemDef.classScroll`, `CLASS_SCROLLS`); dùng cuộn (C2S `use`) = đổi lớp, cuộn mất. C2S `pathScroll` nhận cuộn của nhiệm vụ; `SelfState.lookSet`, `pathReady`. Bỏ C2S `classPick`, `classChange` và phí đổi lớp bằng xu.
-  - Save cũ: không có `storyV: 2` mà đã qua "Đêm đầu tiên" thì chỉ số nhiệm vụ +1 (bỏ qua nhiệm vụ mới), nhận cuộn bất cứ lúc nào ở bảng O.
-  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: dùng cuộn ở đâu cũng được nhưng cần 10 giây không đánh nhau; cuộn bán được ở Chợ, giao dịch được, cửa hàng không bán; nhiệm vụ thưởng 20 XP; "Để sau" đóng bảng chọn.
 - Chơi trên điện thoại / iPad bằng web, người dùng yêu cầu ngày 2026-12-18 ("test cho có thể thao tác trên điện thoại ipad ở web"; chi tiết ở `docs/GAME_RULES.md` §22):
   - `client/src/game/touch.ts`: joystick, nút ⚔ E F R Q Z X ☰ 🗺 🎒 💬, chạm màn hình = chuột trái, hai ngón = zoom, giữ lâu = chuột phải trong bảng. Chỉ bật khi `pointer: coarse` (hoặc `localStorage.wso_touch`).
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiết bị cảm ứng bỏ khung vuông, dùng cả màn hình; ẩn minimap và menu phải; vị trí và cỡ nút.

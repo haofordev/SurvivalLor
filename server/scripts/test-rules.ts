@@ -46,7 +46,6 @@ import {
   skillPointsForLevel,
   skillPointsSpent,
   weaponStats,
-  type ClassId,
   type SkillId,
   RAID_MARK_SEC,
   TRADE_IDLE_SEC,
@@ -93,8 +92,7 @@ import {
   applyRoll,
   armorMult,
   attrPointsForLevel,
-  CLASS_SCROLLS,
-  STORY,
+  classChangeCost,
   computePower,
   isPlainSlot,
   sanitizeRarity,
@@ -144,7 +142,7 @@ const { sanitizeSlots } = await import('../src/util');
 // No random crits unless a test asks for them (exact damage numbers).
 setCritRandom(() => 1);
 (await import('../src/monsterai')).setTierRandom(() => 1);
-const { PATH_GOAL, createPlayer, findFreeSpot, playerFromSave, playerToSave, refreshEffects, refreshPower, spotFree, updateVitals } = await import('../src/players');
+const { createPlayer, findFreeSpot, playerFromSave, playerToSave, refreshEffects, refreshPower, spotFree, updateVitals } = await import('../src/players');
 const refreshPowerT = refreshPower;
 const { giveStarterTools } = await import('../src/starter');
 const { bossRage, resetBossSkills, startBossSkill, tickBossSkills } = await import('../src/bossSkills');
@@ -1932,11 +1930,10 @@ function testSeed(seed: number): void {
     return `plain ${fmt(plain, 2)}, guarded ${fmt(guarded, 2)}`;
   });
 
-  check(`${tag} rpg: classless hits; class scrolls (out of combat ${CLASS_CHANGE_COMBAT_SEC} s, starter items, same class refused, change resets points and class skills); pathScroll once at the goal`, () => {
+  check(`${tag} rpg: class pick (once, starter items) / change (own fence, out of combat, ${classChangeCost(1)}×level coins, resets points and class skills); no class = no hits`, () => {
     combatSetup();
     const notes: string[] = [];
     const toastTexts = (from: number) => A.msgs.slice(from).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
-    const scrollSlot = (cls: ClassId) => A.p.inv.findIndex((x) => x?.item === CLASS_SCROLLS[cls]);
     A.p.cls = null;
     A.p.level = 5;
     refreshEffects(A.p);
@@ -1948,21 +1945,15 @@ function testSeed(seed: number): void {
     let mark = A.msgs.length;
     A.p.lastHitToastAt = -1e9;
     hit(game, A, w.id);
-    assert(w.hp < w.maxHp && !toastTexts(mark).some((t) => t.includes('Chọn lớp')), `a classless hit was refused: ${toastTexts(mark)}`);
+    assert(w.hp === w.maxHp && toastTexts(mark).some((t) => t.includes('Chọn lớp')), 'a classless hit landed');
     game.monsters.clear();
-    // First scroll (anywhere, out of combat): class, starter items, scroll used up, class skills of nobody dropped.
-    A.p.lastCombatSim = -1e9;
     A.p.skills = { second_wind: 1, heavy_strike: 1 };
     A.p.skillBar = ['heavy_strike', 'second_wind', null, null];
-    addItem(A.p.inv, CLASS_SCROLLS.druid, 1);
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('druid') });
-    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 0, `scroll: ${A.p.cls}, ${countItem(A.p.inv, CLASS_SCROLLS.druid)} left`);
+    game.handleMessage(A.s, { t: 'classPick', cls: 'druid', look: { body: 'f', skin: 2, hair: 9, hairColor: 3 } });
+    assert(A.p.cls === 'druid' && A.p.look.body === 'f' && A.p.look.skin === 2 && A.p.look.hair === 0, `picked ${A.p.cls} ${JSON.stringify(A.p.look)}`);
     assert(countItem(A.p.inv, 'wood_staff') === 1 && A.p.skills.second_wind === 1 && !A.p.skills.heavy_strike && A.p.skillBar[0] === null, `starter / skills ${JSON.stringify(A.p.skills)}`);
-    // Same class refused (scroll kept).
-    addItem(A.p.inv, CLASS_SCROLLS.druid, 1);
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('druid') });
-    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 1 && toastTexts(mark).some((t) => t.includes('Bạn đang là')), `same class: ${toastTexts(mark)}`);
+    game.handleMessage(A.s, { t: 'classPick', cls: 'warrior', look: {} });
+    assert(A.p.cls === 'druid', 'picked twice');
     // Attribute points: level 5 = 8 points.
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'attrAdd', attr: 'int', n: 9 });
@@ -1974,52 +1965,29 @@ function testSeed(seed: number): void {
     assert(A.p.alloc.str === 0, 'spent a point that was not there');
     A.p.lastCombatSim = world.simTime;
     game.handleMessage(A.s, { t: 'attrReset' });
-    assert(Number(A.p.alloc.int) === 8, 'reset in combat');
-    // Class change by scroll: refused in combat, then anywhere (far from the house) once the lockout is over.
+    assert(Number(A.p.alloc.int) === 8, "reset in combat");
+    // Class change: outside the fence refused.
+    A.p.lastCombatSim = -1e9;
     A.p.skills = { second_wind: 1, nature_burst: 1 };
-    addItem(A.p.inv, CLASS_SCROLLS.guardian, 1);
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'druid' && toastTexts(mark).some((t) => t.includes('hàng rào')), `outside: ${toastTexts(mark)}`);
+    A.p.x = ha.x + 0.5;
+    A.p.y = ha.y + 0.5;
     A.p.lastCombatSim = world.simTime - 2;
     mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('guardian') });
-    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.guardian) === 1 && toastTexts(mark).some((t) => t.includes('giao chiến')), `in combat: ${toastTexts(mark)}`);
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'druid' && toastTexts(mark).some((t) => t.includes('giao chiến')), `in combat: ${toastTexts(mark)}`);
     world.simTime += CLASS_CHANGE_COMBAT_SEC;
-    const coins = countItem(A.p.inv, 'coin');
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('guardian') });
-    assert(A.p.cls === 'guardian' && countItem(A.p.inv, CLASS_SCROLLS.guardian) === 0 && A.p.alloc.int === 0 && A.p.skills.second_wind === 1 && !A.p.skills.nature_burst, `changed ${A.p.cls} ${JSON.stringify(A.p.alloc)} ${JSON.stringify(A.p.skills)}`);
-    assert(countItem(A.p.inv, 'coin') === coins, 'the class change cost coins');
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'druid' && toastTexts(mark).some((t) => t.includes('xu')), `no coins: ${toastTexts(mark)}`);
+    const cost = classChangeCost(A.p.level);
+    addItem(A.p.inv, 'coin', cost + 5);
+    game.handleMessage(A.s, { t: 'classChange', cls: 'guardian' });
+    assert(A.p.cls === 'guardian' && countItem(A.p.inv, 'coin') === 5 && A.p.alloc.int === 0 && A.p.skills.second_wind === 1 && !A.p.skills.nature_burst, `changed ${A.p.cls} coins ${countItem(A.p.inv, 'coin')} ${JSON.stringify(A.p.skills)}`);
     assert(countItem(A.p.inv, 'spear') === 1 && countItem(A.p.inv, 'wood_staff') === 1, 'guardian starter spear');
-    // Ranger after a class: no starter arrows (arrows only on the first class).
-    A.p.inv = emptyInventory(INV_SIZE);
-    addItem(A.p.inv, CLASS_SCROLLS.ranger, 1);
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('ranger') });
-    assert(A.p.cls === 'ranger' && countItem(A.p.inv, 'bow') === 1 && countItem(A.p.inv, 'arrow') === 0, `ranger: bow ${countItem(A.p.inv, 'bow')}, arrows ${countItem(A.p.inv, 'arrow')}`);
-    setCls(A.p, 'guardian');
-    // pathScroll: refused before the goal, one scroll at the goal, refused a second time.
-    assert(PATH_GOAL >= 0 && STORY[PATH_GOAL].id === 'path' && STORY[PATH_GOAL - 1]?.id === 'night1', `PATH_GOAL ${PATH_GOAL}`);
-    const goal0 = A.p.goal;
-    const claimed0 = A.p.pathClaimed;
-    A.p.inv = emptyInventory(INV_SIZE);
-    A.p.pathClaimed = false;
-    A.p.goal = PATH_GOAL - 1;
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'ranger' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.ranger) === 0 && !A.p.pathClaimed && toastTexts(mark).some((t) => t.includes('Hoàn thành nhiệm vụ')), `early path: ${toastTexts(mark)}`);
-    A.p.goal = PATH_GOAL;
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'nobody' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.ranger) === 0 && !A.p.pathClaimed, 'pathScroll with a bad class');
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'ranger' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.ranger) === 1 && A.p.pathClaimed && A.p.goal === PATH_GOAL + 1, `path: scroll ${countItem(A.p.inv, CLASS_SCROLLS.ranger)}, claimed ${A.p.pathClaimed}, goal ${A.p.goal}`);
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'druid' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.druid) === 0 && toastTexts(mark).some((t) => t.includes('rồi')), `second path: ${toastTexts(mark)}`);
-    A.p.goal = goal0;
-    A.p.pathClaimed = claimed0;
-    A.p.inv = emptyInventory(INV_SIZE);
-    notes.push(`path goal #${PATH_GOAL}`);
-    // Look: the first one sets lookSet.
-    A.p.lookSet = false;
-    game.handleMessage(A.s, { t: 'look', look: { body: 'f', skin: 2, hair: 9, hairColor: 3 } });
-    assert(A.p.lookSet && A.p.look.body === 'f' && A.p.look.skin === 2 && A.p.look.hair === 0, `look ${A.p.lookSet} ${JSON.stringify(A.p.look)}`);
+    notes.push(`cost ${cost}`);
     // Save / load keeps class, look, points; an old save has no class.
     A.p.alloc = { str: 0, agi: 0, vit: 3, int: 0, end: 1 };
     const save = JSON.parse(JSON.stringify(playerToSave(A.p)));
@@ -2027,25 +1995,10 @@ function testSeed(seed: number): void {
     assert(back.cls === 'guardian' && back.alloc.vit === 3 && back.alloc.end === 1 && back.look.body === 'f', `loaded ${back.cls} ${JSON.stringify(back.alloc)}`);
     delete save.cls;
     delete save.look;
-    delete save.lookSet;
     delete save.alloc;
     save.skills = { heavy_strike: 1, second_wind: 1 };
     const old = playerFromSave('alice', save, world);
     assert(old.cls === null && old.look && old.alloc.vit === 0 && !old.skills.heavy_strike && old.skills.second_wind === 1, `old save ${old.cls} ${JSON.stringify(old.skills)}`);
-    assert(!old.lookSet, 'an old save without a look has lookSet');
-    // Story migration: saves before the "path" goal (no storyV) at or past it move one goal on; lookSet from the look.
-    const saved = JSON.parse(JSON.stringify(playerToSave(A.p)));
-    assert(saved.storyV === 2, `storyV ${saved.storyV}`);
-    delete saved.storyV;
-    delete saved.lookSet;
-    saved.goal = PATH_GOAL;
-    const migrated = playerFromSave('alice', saved, world);
-    assert(migrated.goal === PATH_GOAL + 1 && migrated.lookSet && !migrated.pathClaimed, `migrated goal ${migrated.goal}, lookSet ${migrated.lookSet}`);
-    saved.goal = PATH_GOAL - 1;
-    assert(playerFromSave('alice', saved, world).goal === PATH_GOAL - 1, 'a goal before "path" moved');
-    saved.goal = PATH_GOAL;
-    saved.storyV = 2;
-    assert(playerFromSave('alice', saved, world).goal === PATH_GOAL, 'a v2 save moved');
     const sOld = old.status;
     assert(Array.isArray(sOld) && !sOld.length && old.power.cls === null, 'old save runtime');
     setCls(A.p, 'warrior');

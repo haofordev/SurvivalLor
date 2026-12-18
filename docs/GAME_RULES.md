@@ -100,7 +100,7 @@ Không còn xây tường hay công trình (v3). Không PvP. Chết không mất
 
 - **Uống nước** (từ 2026-12-17): đứng sát sông, hồ (cách ô nước không quá 1,5 ô) và bấm F khi không cầm đồ ăn: thể lực hồi đầy ngay, mỗi giây uống được một lần. Ở xa nước thì uống Bình nước.
 
-Tài nguyên khác: Gỗ, Đá, Sợi, Mũi tên, Xu, Mảnh cổ vật, 🔷 Tinh thạch (từ 2026-12-17, chỉ có trong hầm ngục, mục 23), 📜 Cuộn lớp (từ 2026-12-18, mục 26). Trang bị (áo giáp, găng, giày, vũ khí trang bị) ở mục 24. Mọi vật phẩm cộng dồn được tối đa **9999 mỗi ô** (`STACK_MAX`; trước 2026-12-17: tài nguyên 99, xu 999, mảnh cổ vật 50, đồ ăn 20–30, băng gạc 10). Công cụ và vũ khí không cộng dồn.
+Tài nguyên khác: Gỗ, Đá, Sợi, Mũi tên, Xu, Mảnh cổ vật, 🔷 Tinh thạch (từ 2026-12-17, chỉ có trong hầm ngục, mục 23). Trang bị (áo giáp, găng, giày, vũ khí trang bị) ở mục 24. Mọi vật phẩm cộng dồn được tối đa **9999 mỗi ô** (`STACK_MAX`; trước 2026-12-17: tài nguyên 99, xu 999, mảnh cổ vật 50, đồ ăn 20–30, băng gạc 10). Công cụ và vũ khí không cộng dồn.
 
 | Công thức | Nguyên liệu | Cần |
 |---|---|---|
@@ -391,17 +391,16 @@ Làm lần lượt từng nhiệm vụ một. Xong nhiệm vụ nào thì nhận
 | 3 | Nâng cấp nhà | nhà cấp 2 | 30 XP, 10 xu |
 | 4 | Cung tên | chế tạo Cung gỗ | 20 XP |
 | 5 | Đêm đầu tiên | sống tới bình minh | 40 XP, 10 xu |
-| 6 | Chọn con đường | nhận Cuộn lớp tự chọn (mục 26; từ 2026-12-18) | 20 XP |
-| 7 | Sửa hàng rào | sửa nhà 1 lần | 15 XP |
-| 8 | Gia cố | gia cố nhà 1 lần | 20 XP |
-| 9 | Thợ săn | hạ 5 quái | 30 XP, 10 xu |
-| 10 | Trao đổi | mua một đơn ở Chợ, có người mua đơn của mình, hoặc xong một giao dịch trực tiếp (từ 2026-12-17) | 30 XP, 10 xu |
-| 11 | Nhà gỗ | nhà cấp 3 | 50 XP, 15 xu |
-| 12 | Đêm thứ hai | sống tới bình minh | 60 XP, 15 xu |
-| 13 | Kho báu | mở một rương báu | 40 XP, 15 xu |
-| 14 | Đêm trăng máu | sống tới bình minh sau trăng máu | 150 XP, 40 xu |
-| 15 | Nhà đá | nhà cấp 5 | 120 XP, 50 xu |
-| 16 | Hộ vệ cổ đại | được chia phần thưởng boss | 300 XP, 100 xu |
+| 6 | Sửa hàng rào | sửa nhà 1 lần | 15 XP |
+| 7 | Gia cố | gia cố nhà 1 lần | 20 XP |
+| 8 | Thợ săn | hạ 5 quái | 30 XP, 10 xu |
+| 9 | Trao đổi | mua một đơn ở Chợ, có người mua đơn của mình, hoặc xong một giao dịch trực tiếp (từ 2026-12-17) | 30 XP, 10 xu |
+| 10 | Nhà gỗ | nhà cấp 3 | 50 XP, 15 xu |
+| 11 | Đêm thứ hai | sống tới bình minh | 60 XP, 15 xu |
+| 12 | Kho báu | mở một rương báu | 40 XP, 15 xu |
+| 13 | Đêm trăng máu | sống tới bình minh sau trăng máu | 150 XP, 40 xu |
+| 14 | Nhà đá | nhà cấp 5 | 120 XP, 50 xu |
+| 15 | Hộ vệ cổ đại | được chia phần thưởng boss | 300 XP, 100 xu |
 
 ## 18. Chợ, cửa hàng và giao dịch
 
@@ -492,7 +491,7 @@ Hằng số ở `shared/trade.ts`.
 | W A S D / mũi tên | Di chuyển |
 | Chuột trái / Space | Đánh, thu thập / đánh mục tiêu gần nhất |
 | 1–6 | Chọn ô công cụ |
-| F | Dùng vật phẩm đang cầm (ăn, băng bó, uống Bình nước, Thuốc giải, Cuộn lớp); không cầm đồ dùng được mà đứng sát nước thì uống nước |
+| F | Dùng vật phẩm đang cầm (ăn, băng bó, uống Bình nước); không cầm đồ dùng được mà đứng sát nước thì uống nước |
 | I / Tab | Túi đồ |
 | C | Chế tạo |
 | E / chuột phải | Tương tác: bảng Nhà (v3), mở rương báu (v3), kho, vào cổng hầm ngục; trong hầm: xuống cầu thang, ra ở lối ra (bấm 2 lần) (từ 2026-12-17) |
@@ -500,7 +499,7 @@ Hằng số ở `shared/trade.ts`.
 | T | Thiên phú |
 | J | Kỹ năng chủ động (từ 2026-12-17, mục 25) |
 | Q / Z / X / V | Dùng kỹ năng ở ô 1 / 2 / 3 / 4 của thanh kỹ năng, ngắm vào chỗ con trỏ chuột (ô V từ 2026-12-18) |
-| O | Bảng Nhân vật: lớp, Cuộn lớp, chỉ số, sức mạnh, đổi ngoại hình (từ 2026-12-18, mục 26) |
+| O | Bảng Nhân vật: lớp, chỉ số, sức mạnh, đổi lớp, đổi ngoại hình (từ 2026-12-18, mục 26) |
 | Con lăn chuột | Phóng to, thu nhỏ (8–18 ô ngang) |
 | G | Thị trấn |
 | K | (v3) Chợ (trước đây là M) |
@@ -724,13 +723,9 @@ Số liệu ở `shared/skills.ts`; server `server/src/skills.ts`; giao diện `
 
 Số liệu ở `shared/classes.ts`, `shared/power.ts`; server `server/src/classes.ts`; giao diện `client/src/ui/classPicker.ts`, `client/src/ui/character.ts`.
 
-- **Cuộn lớp** (từ 2026-12-18, người dùng yêu cầu "lúc đầu không có lớp, lớp lấy bằng cuộn"; `CLASS_SCROLLS` trong `shared/classes.ts`, server `server/src/classes.ts`):
-  - Lần đầu vào game chỉ chọn **ngoại hình** (nam/nữ, 6 màu da, 8 kiểu tóc, 8 màu tóc). Nhân vật bắt đầu là **🧍 Người sống sót**, chưa có lớp: chỉ số đều 5/5/5/5/5 (mỗi cấp +0,4 mỗi chỉ số), chỉ có 3 kỹ năng chung, không có nội tại. Vẫn đánh, thu thập, cộng điểm chỉ số bình thường.
-  - Lớp đến từ **Cuộn lớp** 📜: Cuộn Chiến binh, Cuộn Xạ thủ, Cuộn Hộ vệ, Cuộn Druid. Dùng cuộn (cầm và bấm F, hoặc chuột phải trong túi đồ) thì thành lớp đó, cuộn mất đi. Ở đâu cũng dùng được, cần 10 giây không đánh và không bị đánh. Dùng cuộn của lớp đang có thì bị từ chối.
-  - Nhiệm vụ **"Chọn con đường"** (ngay sau "Đêm đầu tiên", mục 17) cho **một cuộn tự chọn**: bảng chọn 4 lớp tự mở; "Để sau" hoặc Esc thì đóng, mở lại bằng nút "📜 Nhận Cuộn lớp" ở bảng Nhân vật (O). Mỗi nhân vật nhận một lần. Cuộn khác chỉ có qua giao dịch, Chợ, hoặc admin tặng (cửa hàng không bán).
-  - Dùng cuộn: điểm chỉ số và kỹ năng của lớp cũ được trả lại (kỹ năng chung giữ nguyên); được vũ khí khởi đầu của lớp (nếu chưa có): Chiến binh Kiếm đá, Xạ thủ Cung gỗ (+ 40 mũi tên nếu là lớp đầu tiên), Hộ vệ Giáo, Druid Gậy gỗ.
-  - Trước đó trong ngày 2026-12-18: nhân vật mới bắt buộc chọn lớp trước khi chơi (miễn phí), đổi lớp trong rào nhà tốn 50 × cấp xu.
-- Nhân vật cũ: đã có lớp thì giữ lớp; chưa có lớp thì là Người sống sót. Nhân vật đã qua "Đêm đầu tiên" nhận cuộn bất cứ lúc nào ở bảng O. Đổi ngoại hình miễn phí ở bảng O.
+- Nhân vật mới chọn **lớp** và **ngoại hình** (nam/nữ, 6 màu da, 8 kiểu tóc, 8 màu tóc) trước khi chơi. Nhân vật cũ (có từ trước bản này) chọn ở lần vào kế tiếp, giữ nguyên cấp, đồ, nhà. Chưa chọn lớp thì không đánh, thu thập hay dùng kỹ năng được (đi lại, chat vẫn được).
+- Chọn lớp lần đầu miễn phí, được phát vũ khí khởi đầu của lớp (nếu chưa có): Chiến binh Kiếm đá, Xạ thủ Cung gỗ + 40 mũi tên, Hộ vệ Giáo, Druid Gậy gỗ.
+- **Đổi lớp:** bảng Nhân vật (O). Phải đứng trong rào nhà mình, 10 giây không đánh và không bị đánh, trả **50 × cấp xu**. Điểm chỉ số và kỹ năng lớp cũ được trả lại; được vũ khí khởi đầu của lớp mới (nếu chưa có). Đổi ngoại hình miễn phí.
 - Thu thập, chế tạo, nhà, mua bán, giao dịch như nhau cho mọi lớp.
 
 | Lớp | Vai trò | Chỉ số cấp 1 (STR/AGI/VIT/INT/END) | Mỗi cấp thêm | Nội tại |

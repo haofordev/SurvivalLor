@@ -6,7 +6,6 @@
  * piece with the worn one (green / red deltas). Game registers what is held / worn with setItemContext.
  */
 import {
-  CLASSES,
   AFFIXES,
   GEAR_PART_INFO,
   GEAR_SET_BONUS,
@@ -158,11 +157,6 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (d.heal) lines.push(`❤ +${d.heal} máu`);
   if (d.stamina) lines.push(`⚡ +${d.stamina} thể lực`);
   if (d.cleanse) lines.push('🧴 Giải độc, cầm máu, dập lửa (hết Trúng độc, Chảy máu, Bỏng)');
-  if (d.classScroll) {
-    const c = CLASSES[d.classScroll];
-    lines.push(`📜 Dùng (F khi cầm, chuột phải) để thành ${c.icon} ${c.name}. Cuộn mất đi; điểm chỉ số và kỹ năng lớp cũ được hoàn lại`);
-    lines.push(`✦ ${c.passive}`);
-  }
   // Item stats at its rarity and upgrade level (talents, class and attributes not included).
   if (d.damage) {
     const dmg = slotDamage(slot);

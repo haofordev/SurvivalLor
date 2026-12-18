@@ -96,12 +96,7 @@ export type ItemId =
   | 'golem_core'
   | 'bone_dust'
   | 'antidote'
-  | 'reforge_stone'
-  // Class scrolls (Cuộn lớp, 2026-12-18): using one sets the class (classes.ts).
-  | 'scroll_warrior'
-  | 'scroll_ranger'
-  | 'scroll_guardian'
-  | 'scroll_druid';
+  | 'reforge_stone';
 
 /** Equipment slots (trang bị, gear.ts): weapon (vũ khí), armor (áo giáp), hands (găng tay), feet (giày). */
 export type GearPart = 'weapon' | 'armor' | 'hands' | 'feet';

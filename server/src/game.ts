@@ -37,7 +37,7 @@ import { BloodMoon } from './bloodmoon';
 import { BossSystem, clearLair } from './boss';
 import { effectiveCoreLevel, handleBuild, handleDemolish } from './buildings';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
-import { handleAttrAdd, handleAttrReset, handlePathScroll, handleLook, handleReforge } from './classes';
+import { handleAttrAdd, handleAttrReset, handleClassChange, handleClassPick, handleLook, handleReforge } from './classes';
 import { PATHS, type GameConfig } from './config';
 import { DungeonSystem } from './dungeons';
 import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
@@ -689,8 +689,10 @@ export class Game {
       case 'skillBar':
         return handleSkillBar(this, s, p, m);
       // Classes, look, attributes, reforge (RPG overhaul 2026-12-18)
-      case 'pathScroll':
-        return handlePathScroll(this, s, p, m);
+      case 'classPick':
+        return handleClassPick(this, s, p, m);
+      case 'classChange':
+        return handleClassChange(this, s, p, m);
       case 'look':
         return handleLook(this, s, p, m);
       case 'attrAdd':

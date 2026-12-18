@@ -49,13 +49,6 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     let mark = pl.mark();
     admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: 10 });
     await pl.waitMe((me) => me.level === 10, { since: mark });
-    // Heavy Strike is a warrior skill: become a warrior with a class scroll (characters start classless).
-    mark = pl.mark();
-    admin.send({ t: 'admin', cmd: 'give', name: USER, item: 'scroll_warrior', qty: 1 });
-    const withScroll = await pl.waitMe((m) => m.inv.some((x) => x?.item === 'scroll_warrior'), { since: mark });
-    mark = pl.mark();
-    pl.send({ t: 'use', slot: withScroll.inv.findIndex((x) => x?.item === 'scroll_warrior') });
-    await pl.waitMe((m) => m.cls === 'warrior', { since: mark });
     const locked = await expectToast(pl, () => pl.send({ t: 'skillLearn', id: 'execution' }), /cấp 12/);
     mark = pl.mark();
     pl.send({ t: 'skillLearn', id: 'heavy_strike' });

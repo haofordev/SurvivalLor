@@ -142,7 +142,7 @@ export class PlayersPanel extends Panel {
     const nick = el('span', { class: 'pl-nick', text: p.nick || p.name });
     nick.style.color = nameColor(p.name);
     const cls = p.cls ? CLASSES[p.cls] : null;
-    const clsIcon = cls ? el('span', { class: 'pl-cls', text: cls.icon, title: `${cls.name} · ${cls.role}` }) : el('span', { class: 'pl-cls none', text: '❔', title: 'Người sống sót (chưa có lớp)' });
+    const clsIcon = cls ? el('span', { class: 'pl-cls', text: cls.icon, title: `${cls.name} · ${cls.role}` }) : el('span', { class: 'pl-cls none', text: '❔', title: 'Chưa chọn lớp' });
     if (cls) clsIcon.style.setProperty('--cls', cls.color);
     const biome = p.biome ? BIOMES[p.biome] : null;
     const meta = el('div', { class: 'pl-meta' }, [
