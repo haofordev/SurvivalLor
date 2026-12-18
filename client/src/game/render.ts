@@ -16,6 +16,7 @@
  *  6. screen space (CSS px): fx.draw (projectiles, floating text), HP bars, names, labels, edge-of-screen arrows.
  * Every drawn object with a sprite also leaves a screen box for pick() (topmost first).
  */
+import { isTouchDevice } from './touch';
 import {
   BUILDINGS,
   DUNGEON_FLOORS,
@@ -201,12 +202,15 @@ const byKey = (a: Item, b: Item): number => a.key - b.key;
 /**
  * The game view is a square (1:1), side = the shorter side of the window, centered (user request 2026-12-17).
  * The canvas, HUD, minimap, chat and hotbar live inside it; the rest of the window is black.
+ * Touch devices (phones, iPad: game/touch.ts) use the whole window instead: a square on a phone is too small for
+ * the HUD, and the touch controls need the room. `side` is the shorter side either way.
  */
-export function viewSquare(): { side: number; left: number; top: number } {
+export function viewSquare(): { side: number; w: number; h: number; left: number; top: number } {
   const w = Math.max(1, window.innerWidth);
   const h = Math.max(1, window.innerHeight);
   const side = Math.min(w, h);
-  return { side, left: Math.floor((w - side) / 2), top: Math.floor((h - side) / 2) };
+  if (isTouchDevice()) return { side, w, h, left: 0, top: 0 };
+  return { side, w: side, h: side, left: Math.floor((w - side) / 2), top: Math.floor((h - side) / 2) };
 }
 
 export class Renderer implements EyeSink {
@@ -263,13 +267,13 @@ export class Renderer implements EyeSink {
   /** The canvas fills the square game view (viewSquare); Game lays out the `.game` box with the same numbers. */
   resize(): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const { side } = viewSquare();
-    this.cssW = side;
-    this.cssH = side;
-    this.canvas.width = Math.round(side * this.dpr);
-    this.canvas.height = Math.round(side * this.dpr);
-    this.canvas.style.width = `${side}px`;
-    this.canvas.style.height = `${side}px`;
+    const { w, h } = viewSquare();
+    this.cssW = w;
+    this.cssH = h;
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(h * this.dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
     this.lighting.resize(this.cssW, this.cssH);
   }
 
@@ -277,7 +281,8 @@ export class Renderer implements EyeSink {
   setCamera(x: number, y: number, tilesAcross: number): void {
     const W = this.canvas.width;
     const H = this.canvas.height;
-    this.s = W / (Math.max(1, tilesAcross) * ISO_W);
+    // Across the shorter side (the square on desktop; touch views can be wide or tall).
+    this.s = Math.min(W, H) / (Math.max(1, tilesAcross) * ISO_W);
     this.ox = Math.round(W / 2 - isoX(x, y) * this.s);
     this.oy = Math.round(H / 2 - isoY(x, y) * this.s);
     const v = this.view;

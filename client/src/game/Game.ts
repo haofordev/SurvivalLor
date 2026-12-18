@@ -98,6 +98,7 @@ import { FxLayer, type FxHint } from './fx';
 import { Input } from './input';
 import { screenDirToWorld } from './iso';
 import { Renderer, gateLeft, monsterRadius, viewSquare, type HitBlock, type Hover, type Scene } from './render';
+import { TouchControls, isTouchDevice } from './touch';
 import { Treasures } from './treasures';
 import { ClientWorld } from './world';
 
@@ -262,6 +263,7 @@ export class Game implements Scene {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: Renderer;
   private readonly input: Input;
+  private touch: TouchControls | null = null;
   private readonly hud: Hud;
   private readonly chat: ChatOverlay;
   private readonly panels: Record<PanelName, Panel>;
@@ -524,7 +526,13 @@ export class Game implements Scene {
       keyDown: (e) => this.onKeyDown(e),
       mouseDown: (b) => this.onMouseDown(b),
       wheel: (dy) => this.onWheel(dy),
+      pinch: (ratio) => this.onPinch(ratio),
     });
+    if (isTouchDevice()) {
+      this.touch = new TouchControls({ input: this.input, press: (code) => this.pressKey(code) });
+      this.root.append(this.touch.root);
+      this.root.classList.add('touch');
+    }
     window.addEventListener('resize', this.onResize);
 
     this.onStatus(this.status);
@@ -544,6 +552,7 @@ export class Game implements Scene {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.input.destroy();
+    this.touch?.destroy();
     window.removeEventListener('resize', this.onResize);
     this.chat.destroy();
     this.hud.destroy();
@@ -901,7 +910,14 @@ export class Game implements Scene {
       if (keys.has('KeyS') || keys.has('ArrowDown')) sy += 1;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) sx -= 1;
       if (keys.has('KeyD') || keys.has('ArrowRight')) sx += 1;
+      // Touch joystick (full speed past its dead zone, any angle).
+      if (sx === 0 && sy === 0 && (this.input.stickX !== 0 || this.input.stickY !== 0)) {
+        sx = this.input.stickX;
+        sy = this.input.stickY;
+      }
       const [dx, dy] = screenDirToWorld(sx, sy);
+      // No mouse (touch): face where we walk.
+      if ((dx !== 0 || dy !== 0) && !this.input.mouseIn && this.touch) this.pa = Math.atan2(dy, dx);
       if (dx !== 0 || dy !== 0) {
         // Slower for a moment after every hit, gather, shot or skill (ATTACK_SLOW_*): no free hit-and-run.
         const speed = now < this.slowUntil ? PLAYER_SPEED * ATTACK_SLOW_MULT : PLAYER_SPEED;
@@ -2052,12 +2068,27 @@ export class Game implements Scene {
 
   /** Places the square game view (viewSquare) in the window. */
   private layoutView(): void {
-    const { side, left, top } = viewSquare();
+    const { w, h, left, top } = viewSquare();
     const st = this.view.style;
-    st.width = `${side}px`;
-    st.height = `${side}px`;
+    st.width = `${w}px`;
+    st.height = `${h}px`;
     st.left = `${left}px`;
     st.top = `${top}px`;
+  }
+
+  /** Touch buttons (game/touch.ts): the same path as a real key press. */
+  private pressKey(code: string): void {
+    if (isTyping()) return;
+    this.onKeyDown({ code, repeat: false, preventDefault: () => undefined } as KeyboardEvent);
+  }
+
+  /** Two-finger zoom: like the wheel, but proportional. */
+  private onPinch(ratio: number): void {
+    const next = clamp(this.tilesTarget * ratio, TILES_MIN, TILES_MAX);
+    if (Math.abs(next - this.tilesTarget) < 1e-3) return;
+    this.tilesTarget = next;
+    this.tiles = next; // follow the fingers without easing
+    writePref(TILES_PREF, next.toFixed(2));
   }
 
   /** Mouse wheel: zoom (tiles across the view, TILES_MIN..TILES_MAX), eased in updateCamera, saved for next time. */

@@ -509,6 +509,15 @@ Hằng số ở `shared/trade.ts`.
 | H | Bảng hướng dẫn |
 | Esc | Đóng bảng |
 
+**Điện thoại và iPad** (từ 2026-12-18, `client/src/game/touch.ts`): máy có con trỏ chính là ngón tay (`pointer: coarse`) tự chuyển sang điều khiển cảm ứng. Laptop màn cảm ứng vẫn dùng chuột. Ép bật / tắt: `localStorage.wso_touch` = `1` / `0`.
+
+- Khung chơi phủ cả màn hình (không còn khung vuông), số ô thấy được tính theo cạnh ngắn như máy tính.
+- Bên trái: cần điều khiển (joystick) để đi; nhân vật quay theo hướng đi.
+- Bên phải: ⚔ (giữ = Space, đánh / thu thập mục tiêu gần nhất), E, F, R, kỹ năng Q / Z / X; hàng trên: ☰ (hiện menu bảng), 🗺 (bản đồ, M), 🎒 (túi đồ), 💬 (chat).
+- Chạm hoặc giữ một chỗ trên màn hình = chuột trái ở đó (đánh, chặt). Hai ngón kéo ra / chụm lại = phóng to / thu nhỏ.
+- Giữ lâu (khoảng 0,5 giây) trên một ô trong các bảng = chuột phải (mặc trang bị, dùng đồ, tháo đồ).
+- Màn dọc: HUD dưới đáy (thanh công cụ, kỹ năng, chat) được đẩy lên trên các nút. Minimap và menu bên phải ẩn đi (☰ và 🗺 mở lại).
+
 Phím X (phá) bị bỏ từ v3. Phím B (xây) bị bỏ từ v3, từ 2026-12-17 dùng cho Cửa hàng.
 
 **Góc nhìn isometric** (từ tối 2026-12-17, `client/src/game/iso.ts`, `render.ts`, `characters.ts`): thế giới vẽ chéo 45°, ô đất hình thoi, cây, nhà, người, quái đứng có chiều cao và che nhau theo chiều sâu; tường hầm ngục là khối nổi. Server, protocol và va chạm vẫn dùng tọa độ ô như cũ, chỉ client chiếu hình.

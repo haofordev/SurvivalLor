@@ -2977,3 +2977,182 @@ select option {
 .house-grid .house-section .btn {
   white-space: normal;
 }
+
+/* ------------------------------------------------------------ touch (phones, iPad): game/touch.ts */
+
+/* No page zoom / scroll / text callout while playing with fingers. */
+.game-stage.touch,
+.game-stage.touch * {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.game-stage.touch {
+  overscroll-behavior: none;
+}
+.game-stage.touch canvas.view {
+  touch-action: none;
+}
+
+.touch-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 19; /* over the game view, under the panels (.panels: 20) */
+  pointer-events: none;
+  --tc: clamp(44px, 7.5vmin, 64px); /* button size */
+}
+.touch-controls > * {
+  pointer-events: auto;
+}
+
+.tc-stick {
+  position: absolute;
+  left: calc(14px + env(safe-area-inset-left));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: calc(var(--tc) * 2.2);
+  height: calc(var(--tc) * 2.2);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  touch-action: none;
+}
+.tc-stick.active {
+  background: rgba(255, 255, 255, 0.14);
+}
+.tc-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--tc) * 0.95);
+  height: calc(var(--tc) * 0.95);
+  margin: calc(var(--tc) * -0.475) 0 0 calc(var(--tc) * -0.475);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  border: 2px solid rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+}
+
+.tc-actions {
+  position: absolute;
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(3, var(--tc));
+  grid-template-areas:
+    'q z x'
+    'r e atk'
+    'f . atk';
+  gap: 8px;
+}
+.tc-menu {
+  position: absolute;
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom) + var(--tc) * 3 + 32px);
+  display: flex;
+  gap: 8px;
+}
+
+.tc-btn {
+  width: var(--tc);
+  height: var(--tc);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(20, 24, 30, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  color: #fff;
+  font-weight: 700;
+  font-size: calc(var(--tc) * 0.38);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.tc-btn.down {
+  background: rgba(255, 255, 255, 0.3);
+}
+.tc-attack {
+  grid-area: atk;
+  width: auto;
+  height: auto;
+  font-size: calc(var(--tc) * 0.6);
+  background: rgba(150, 40, 30, 0.6);
+  border-color: rgba(255, 160, 140, 0.6);
+}
+.tc-e { grid-area: e; }
+.tc-f { grid-area: f; }
+.tc-r { grid-area: r; }
+.tc-q { grid-area: q; }
+.tc-z { grid-area: z; }
+.tc-x { grid-area: x; }
+.tc-skill {
+  background: rgba(40, 60, 120, 0.6);
+}
+.tc-small {
+  width: calc(var(--tc) * 0.8);
+  height: calc(var(--tc) * 0.8);
+  font-size: calc(var(--tc) * 0.36);
+}
+
+/* Touch HUD: the view is the whole window. Portrait keeps the bottom free for the controls (--tcb); landscape puts
+   them left / right of the hotbar. The minimap and side menu are hidden (🗺 and ☰ buttons bring them back). */
+.game-stage.touch {
+  --tc: clamp(44px, 7.5vmin, 64px);
+  --tcb: 0px;
+}
+@media (orientation: portrait) {
+  .game-stage.touch {
+    --tcb: calc(var(--tc) * 3.8 + 62px); /* 3 button rows + the ☰ 🗺 🎒 💬 row */
+  }
+}
+.game-stage.touch .hud .hotbar,
+.game-stage.touch .combat-dock,
+.game-stage.touch .mode-bar,
+.game-stage.touch .chat-overlay {
+  margin-bottom: var(--tcb);
+}
+.game-stage.touch .tc-menu {
+  bottom: calc(14px + env(safe-area-inset-bottom) + var(--tc) * 3 + 24px);
+}
+.game-stage.touch .game .minimap {
+  display: none;
+}
+.game-stage.touch .game .side-menu {
+  display: none;
+}
+.game-stage.touch.tc-menu-open .game .side-menu {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 6px;
+  z-index: 25;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(10, 10, 10, 0.75);
+}
+.game-stage.touch.tc-menu-open .game .side-menu .menu-label {
+  display: inline;
+}
+@container view (max-width: 520px) {
+  .game .bars {
+    width: 150px;
+  }
+  .game .story-card {
+    max-width: 200px;
+  }
+  .game .story-hint {
+    font-size: 11px;
+  }
+  .game .banner-text {
+    font-size: 22px;
+  }
+  .game .hotbar .slot {
+    width: 42px;
+    height: 42px;
+  }
+  .game .hotbar {
+    gap: 4px;
+    padding: 4px;
+  }
+  .game .chat-overlay {
+    width: 70cqw;
+  }
+}

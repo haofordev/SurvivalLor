@@ -119,6 +119,11 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số kỹ năng, vũ khí, chí mạng, trần, gồng đòn, đường cong; điểm kỹ năng 1 + ⌊cấp/2⌋; các lựa chọn nhỏ ghi ở GAME_RULES §25.
   - Người dùng yêu cầu push thẳng lên git khi xong.
 
+- Chơi trên điện thoại / iPad bằng web, người dùng yêu cầu ngày 2026-12-18 ("test cho có thể thao tác trên điện thoại ipad ở web"; chi tiết ở `docs/GAME_RULES.md` §22):
+  - `client/src/game/touch.ts`: joystick, nút ⚔ E F R Q Z X ☰ 🗺 🎒 💬, chạm màn hình = chuột trái, hai ngón = zoom, giữ lâu = chuột phải trong bảng. Chỉ bật khi `pointer: coarse` (hoặc `localStorage.wso_touch`).
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiết bị cảm ứng bỏ khung vuông, dùng cả màn hình; ẩn minimap và menu phải; vị trí và cỡ nút.
+  - Kiểm tra: Chrome headless giả lập cảm ứng (390×844, 844×390, iPad 1024×768 và 768×1024) 20/20, máy tính bàn 5/5; chưa thử trên máy thật.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
