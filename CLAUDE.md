@@ -145,6 +145,11 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - `client/src/game/touch.ts`: joystick, nút ⚔ E F R Q Z X ☰ 🗺 🎒 💬, chạm màn hình = chuột trái, hai ngón = zoom, giữ lâu = chuột phải trong bảng. Chỉ bật khi `pointer: coarse` (hoặc `localStorage.wso_touch`).
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiết bị cảm ứng bỏ khung vuông, dùng cả màn hình; ẩn minimap và menu phải; vị trí và cỡ nút.
   - Kiểm tra: Chrome headless giả lập cảm ứng (390×844, 844×390, iPad 1024×768 và 768×1024) 20/20, máy tính bàn 5/5; chưa thử trên máy thật.
+- Bậc F → SSS (đợt A của "Class, Talent & Skill Progression — F to SSS"), người dùng yêu cầu ngày 2026-12-18 (dán bản yêu cầu dài; chi tiết ở `docs/GAME_RULES.md` §37):
+  - Người dùng đồng ý ("yeah") 3 thay đổi: kỹ năng học bằng Cuộn kỹ năng thay điểm kỹ năng; thiên phú là bộ sưu tập theo bậc thay điểm mỗi cấp; mở khóa nhiều lớp và đổi qua lại.
+  - Chia 2 đợt: **đợt A** (bậc, vòng quay thiên phú một lần, cuộn kỹ năng + mảnh + nâng cấp tới cấp 5 + chế cuộn, nhiều lớp, tuyệt kỹ bậc A cho 4 lớp cũ, bảng O/J/T, lệnh admin), **đợt B** sau (10 lớp mới có lớp ẩn và manh mối, khoảng 40 thiên phú trong 8 nhóm).
+  - Hợp đồng: `shared/tiers.ts`, `shared/scrolls.ts`; đổi `skills.ts`, `progression.ts`, `classes.ts`, `protocol.ts`, `data.ts`.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (tỉ lệ vòng quay theo đề xuất F 40% … SSS 0,1%, tinh hoa 3 mỗi cấp, giá học / nâng thiên phú, trần tinh hoa bậc A, mảnh khi trùng, giá nâng kỹ năng, giá chế cuộn, bảng rơi cuộn, tinh hoa từ boss, số liệu tuyệt kỹ, +12% / −8% mỗi cấp 4–5); tinh hoa là con số theo nhân vật (không phải vật phẩm), mảnh là vật phẩm; cuộn lớp đã mở bị từ chối (giữ cuộn); điểm chỉ số và thanh kỹ năng nhớ riêng từng lớp; đổi lớp ở đâu cũng được; một tuyệt kỹ trên thanh; lần đầu mở lớp học miễn phí kỹ năng đầu; nhân vật mới biết sẵn Lấy hơi; cách đổi save cũ (bậc theo tổng cấp thiên phú kể cả +5 bẩm sinh, điểm chưa dùng × 3 tinh hoa).
 
 ## Trạng thái
 
@@ -317,6 +322,13 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Smoke đầy đủ: lượt cuối 55 bước qua, hỏng 1 bước "server corrected 16 walking steps" của bot cửa hàng lúc máy đang bận (jest của dự án khác ngốn bộ nhớ); chạy riêng `SMOKE_ONLY=shop` 2 lần liền đều qua; các phần house, trade, shop đã qua riêng.
 - E2E Chrome headless của agent giao diện 34/34 (HUD, Nhật ký, Có gì mới, thẻ Công trình, đặt lửa trại, nấu, ngủ). Chưa thử bằng trình duyệt: trồng trọt, câu cá, múc nước, thùng nước. Đồ họa chỉ kiểm bằng trang thử; hiệu ứng rét đậm / nắng nóng rất nhạt.
 - Khi đưa lên server thật: chỉ đổi code; thế giới cũ được thêm thảo dược, nấm, sét, cát một lần; tiến độ nhiệm vụ chuyển sang lưu theo id (người cũ bỏ qua nhiệm vụ chương 1 chen trước); cần khởi động lại server và mọi người F5.
+
+**Bậc F → SSS, đợt A (vòng quay thiên phú, cuộn kỹ năng, nhiều lớp): xong, đã kiểm tra ngày 2026-12-18; CHƯA commit, CHƯA lên server thật.**
+- Làm bằng 3 agent song song: S1 (server: `players.ts` save và chuyển save cũ `talentV: 2`, `classes.ts` mở lớp / đổi lớp, `xp.ts` tinh hoa, `progression.ts` mới cho vòng quay và lệnh admin, `game.ts`), S2 (server: `skills.ts` dùng cuộn, nâng cấp, chế cuộn, cấp 4–5, tuyệt kỹ; `scrollDrops.ts` mới, rơi cuộn gắn ở `combat.ts damageMonster`, `treasures.ts`, `nests.ts`, `dungeons.ts`, `boss.ts`; chặn đồ gắn nhân vật ở `trade.ts`, `market.ts`, `shop.ts`), giao diện (`ui/wheel.ts`, `ui/tier.ts`, `ui/progress.css` mới; viết lại `ui/talents.ts`, `ui/skills.ts`; `ui/character.ts`, `ui/items.ts`, `ui/admin.ts`, `Game.ts`).
+- Vòng quay: server lưu thế giới (`game.save`) rồi mới gửi S2C `wheel`.
+- `npm run typecheck` sạch; test-rules 126/126; test-world 178/178 (thêm cuộn, mảnh vào đồ rương hợp lệ); test-progression (mới) 8/8; test-scrolls (mới) 35/35; test-dungeon 38/38; test-monsters 30/30; test-survival 30/30; test-structures 26/26; smoke đầy đủ qua một lượt (cổng 3941).
+- E2E Chrome headless của agent giao diện 21/21, ba lượt liền: vòng quay, bảng T, J, O, admin, tải lại trang giữa lúc quay. Chưa thử: vòng quay trên điện thoại, cuộn rơi từ quái trong trình duyệt.
+- Khi đưa lên server thật: chỉ đổi code; save cũ tự chuyển (thiên phú thành bậc, bẩm sinh thành lượt quay, điểm chưa dùng thành tinh hoa, lớp đang có thành lớp đã mở); cần khởi động lại server và mọi người F5.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

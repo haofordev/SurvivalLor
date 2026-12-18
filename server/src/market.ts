@@ -112,6 +112,10 @@ export class Market {
       this.game.toast(s, 'Hai món hàng phải khác nhau', 'error');
       return;
     }
+    if (ITEMS[give.item].bound || ITEMS[want.item].bound) {
+      this.game.toast(s, 'Vật phẩm khóa theo nhân vật không bán ở Chợ được', 'error');
+      return;
+    }
     if (countItem(p.inv, give.item) < give.qty) {
       this.game.toast(s, `Bạn không có đủ ${ITEMS[give.item].name}`, 'error');
       return;

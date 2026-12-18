@@ -1,8 +1,14 @@
 /**
- * Active skills (kỹ năng, shared/skills.ts): C2S skill / skillLearn / skillReset / skillBar, and SelfState fields.
+ * Active skills (kỹ năng, shared/skills.ts): C2S skill / skillBar / skillUpgrade / scrollCraft, using a Skill Scroll
+ * (C2S use on a sk_* item, useSkillScroll), and SelfState fields.
  *
- * The server validates every cast (the rules in the header of shared/skills.ts): alive, a class picked, the slot holds
- * a learned skill of the own class (or a common one), level ≥ unlockLevel, the skill's own cooldown and the global
+ * Tiered progression 2026-12-18 (shared/scrolls.ts): skills are OWNED at a level 1..SKILL_MAX_LEVEL (learned from a
+ * scroll, raised with fragments + coins); no skill points. Effect at level L: per-rank tables atRank(table, L),
+ * damage and heals × skillLevelMult, cooldown × skillLevelCd. Casting needs only ownership and the active class
+ * (skillAllowed): unlockLevel gates learning from the scroll, not casting.
+ *
+ * The server validates every cast (the rules in the header of shared/skills.ts): alive, the slot holds an owned skill
+ * of the active class (or a common one), the skill's own cooldown and the global
  * cooldown (SKILL_GCD_SEC), the held weapon (`needs`), stamina, ammo, a target in range, and fences (melee skills never
  * cross an intact fence, like normal hits; bow and magic skills go over them). Damage goes through playerHit (shared
  * playerHitDamage with skillMult), so crits, rarity, class power, armor, statuses and the night fog apply exactly as
@@ -21,11 +27,16 @@ import {
   ITEMS,
   PLAYER_RADIUS,
   SKILLS,
+  CLASSES,
+  DUPLICATE_FRAGMENTS,
+  SCROLL_CRAFT_FRAGMENTS,
   SKILL_BAR_SIZE,
   SKILL_GCD_SEC,
   SKILL_IDS,
+  SKILL_MAX_LEVEL,
+  TIERS,
+  addItem,
   atRank,
-  canLearnSkill,
   circleBlocked,
   countItem,
   fenceSeparates,
@@ -34,18 +45,25 @@ import {
   sanitizeSkillBar,
   skillAllowed,
   skillDamageType,
-  skillPointsForLevel,
-  skillPointsSpent,
+  skillLearnBlock,
+  skillLevelCd,
+  skillLevelMult,
+  skillOwnable,
+  skillScrollItem,
+  skillUpgradeCost,
   statusPower,
   tileBlocked,
   weaponStats,
   type SelfState,
+  type ClassId,
   type SkillDef,
   type SkillId,
+  type SkillRanks,
 } from '../../shared/index';
 import { isBossKind, monstersOfPlayer, playerCritChance, playerHit, rollCrit, damageMonster } from './combat';
 import type { Game, Session } from './game';
-import { CLASSES } from '../../shared/index';
+import { log } from './log';
+import { classesOf } from './scrollDrops';
 import { monsterRadius, type Monster } from './monsters';
 import { heldItem, meleeHit, zoneOf, type Player } from './players';
 import { arrowFx, fireArrow } from './projectiles';
@@ -65,15 +83,10 @@ const THORN_SPEED = 12;
 
 type Msg = Record<string, unknown>;
 
-export function skillPoints(p: Player): number {
-  return Math.max(0, skillPointsForLevel(p.level) - skillPointsSpent(p.skills));
-}
-
 /** The SelfState skill fields of `p` at world time `now`. */
-export function skillSelfState(p: Player, now: number): Pick<SelfState, 'skills' | 'skillPoints' | 'skillBar' | 'skillCd' | 'focus'> {
-  const out: Pick<SelfState, 'skills' | 'skillPoints' | 'skillBar' | 'skillCd' | 'focus'> = {
+export function skillSelfState(p: Player, now: number): Pick<SelfState, 'skills' | 'skillBar' | 'skillCd' | 'focus'> {
+  const out: Pick<SelfState, 'skills' | 'skillBar' | 'skillCd' | 'focus'> = {
     skills: p.skills,
-    skillPoints: skillPoints(p),
     skillBar: p.skillBar,
   };
   const cd: Partial<Record<SkillId, number>> = {};
@@ -106,54 +119,171 @@ export function skillStamina(p: Player, d: SkillDef, rank: number): number {
   return base > 0 ? Math.max(1, Math.round(base * p.power.skillStaminaMult)) : 0;
 }
 
-/** Skill cooldown after INT (druid spells only). */
+/** Skill cooldown at level `rank` (× skillLevelCd above the table), after INT (druid spells only). */
 export function skillCooldown(p: Player, d: SkillDef, rank: number): number {
-  const base = atRank(d.cooldown, rank);
+  const base = atRank(d.cooldown, rank) * skillLevelCd(d, rank);
   return d.tree === 'druid' ? base * p.power.magicCdMult : base;
 }
 
-// ---------------------------------------------------------------- Learning and the bar
+// ---------------------------------------------------------------- Scrolls, upgrades and the bar
 
-export function handleSkillLearn(game: Game, s: Session, p: Player, m: Msg): void {
+function tierLabel(id: SkillId): string {
+  return TIERS[SKILLS[id].tier].name;
+}
+
+/** Puts `id` into the first empty slot of `bar` if class `cls` may use it (≤ 1 ultimate). */
+function withSkill(bar: (SkillId | null)[], id: SkillId, ranks: SkillRanks, cls: ClassId | null): (SkillId | null)[] {
+  if (bar.includes(id) || !skillAllowed(id, cls)) return bar;
+  const free = bar.indexOf(null);
+  if (free < 0) return bar;
+  const next = [...bar];
+  next[free] = id;
+  return sanitizeSkillBar(next, ranks, cls);
+}
+
+/**
+ * A newly owned skill goes into the first empty slot of the active bar if the active class may use it; a skill of
+ * another unlocked class goes into that class's saved bar (Player.classBars), shown when the player switches to it.
+ */
+function autoBar(p: Player, id: SkillId): void {
+  if (skillAllowed(id, p.cls)) {
+    p.skillBar = withSkill(p.skillBar, id, p.skills, p.cls);
+    return;
+  }
+  const tree = SKILLS[id].tree;
+  if (tree === 'common' || !p.classBars) return;
+  const saved = p.classBars[tree] ?? Array<SkillId | null>(SKILL_BAR_SIZE).fill(null);
+  p.classBars = { ...p.classBars, [tree]: withSkill(saved, id, p.skills, tree) };
+}
+
+/** Copy of an inventory (slots cloned): every scroll / fragment change is tried on a copy first, then committed. */
+function cloneInv(inv: Player['inv']): Player['inv'] {
+  return inv.map((x) => (x ? { ...x } : null));
+}
+
+function commitInv(p: Player, next: Player['inv']): void {
+  p.inv.splice(0, p.inv.length, ...next);
+}
+
+/**
+ * C2S use on a Skill Scroll (sk_*), called by handleUse. Atomic: every check first, the scroll is taken only in the
+ * step that adds the skill (or the fragments of a duplicate). Refused scrolls stay untouched. The 10 s combat rule
+ * does not apply. Returns what happened (tests).
+ */
+export function useSkillScroll(game: Game, s: Session, p: Player, slotIndex: number): 'learned' | 'fragments' | 'refused' {
+  const slot = p.inv[slotIndex];
+  const id = slot ? ITEMS[slot.item].skillScroll : undefined;
+  if (!slot || !id || slot.qty <= 0 || p.dead) return 'refused';
+  const d = SKILLS[id];
+  const classes = classesOf(p);
+  const block = skillLearnBlock(id, p.level, classes, p.skills);
+  if (block === 'disabled') {
+    game.toast(s, `${d.icon} ${d.name} hiện chưa dùng được`, 'error');
+    return 'refused';
+  }
+  if (block === 'class') {
+    const cls = CLASSES[d.tree as keyof typeof CLASSES];
+    game.toast(s, `Cần mở khóa lớp ${cls ? `${cls.icon} ${cls.name}` : d.tree} để học ${d.icon} ${d.name}`, 'error');
+    return 'refused';
+  }
+  if (block === 'level') {
+    game.toast(s, `Cần cấp ${d.unlockLevel} để học ${d.icon} ${d.name}`, 'error');
+    return 'refused';
+  }
+  const next = cloneInv(p.inv);
+  const ns = next[slotIndex]!;
+  ns.qty -= 1;
+  if (ns.qty <= 0) next[slotIndex] = null;
+  if (block === 'owned') {
+    const n = DUPLICATE_FRAGMENTS[d.tier];
+    if (addItem(next, 'skill_fragment', n) > 0) {
+      game.toast(s, 'Túi đồ đầy: dọn một ô trống để đổi cuộn trùng thành Mảnh kỹ năng', 'error');
+      return 'refused';
+    }
+    commitInv(p, next);
+    game.toast(s, `🧩 Đã có ${d.icon} ${d.name}: cuộn trùng đổi thành ${n} Mảnh kỹ năng`);
+    log(`${p.name} turned a duplicate scroll ${id} into ${n} fragments`);
+    return 'fragments';
+  }
+  commitInv(p, next);
+  p.skills = { ...p.skills, [id]: 1 };
+  autoBar(p, id);
+  game.toast(s, `📃 Đã học ${d.icon} ${d.name} (${tierLabel(id)})`);
+  log(`${p.name} learned skill ${id} from a scroll`);
+  return 'learned';
+}
+
+/** C2S skillUpgrade { id }: level L → L + 1 paying skillUpgradeCost(tier, L) fragments and coins, anywhere; atomic. */
+export function handleSkillUpgrade(game: Game, s: Session, p: Player, m: Msg): void {
   if (!isSkillId(m.id)) return;
   const id = m.id;
   const d = SKILLS[id];
-  const rank = p.skills[id] ?? 0;
-  if (!canLearnSkill(id, p.level, p.skills, p.cls)) {
-    if (!p.cls && d.tree !== 'common') game.toast(s, `${d.icon} ${d.name} là kỹ năng của lớp ${CLASSES[d.tree as keyof typeof CLASSES].name}: dùng Cuộn lớp 📜 để có lớp`, 'error');
-    else if (!skillAllowed(id, p.cls)) game.toast(s, `${d.icon} ${d.name} là kỹ năng của lớp ${CLASSES[d.tree as keyof typeof CLASSES].name}`, 'error');
-    else if (rank >= d.maxRank) game.toast(s, `${d.icon} ${d.name} đã đạt bậc tối đa`, 'error');
-    else if (p.level < d.unlockLevel) game.toast(s, `${d.icon} ${d.name} mở ở cấp ${d.unlockLevel}`, 'error');
-    else game.toast(s, 'Hết điểm kỹ năng: lên cấp để có thêm', 'error');
+  const level = p.skills[id] ?? 0;
+  if (level <= 0) {
+    game.toast(s, `Chưa học ${d.icon} ${d.name}`, 'error');
     return;
   }
-  p.skills = { ...p.skills, [id]: rank + 1 };
-  // A newly learned skill goes into the first empty bar slot, if any.
-  if (!p.skillBar.includes(id)) {
-    const free = p.skillBar.indexOf(null);
-    if (free >= 0) {
-      const bar = [...p.skillBar];
-      bar[free] = id;
-      p.skillBar = sanitizeSkillBar(bar, p.skills);
-    }
+  if (d.enabled === false) {
+    game.toast(s, `${d.icon} ${d.name} hiện chưa dùng được`, 'error');
+    return;
   }
-  game.toast(s, `Đã học ${d.icon} ${d.name} bậc ${rank + 1}`);
+  if (level >= SKILL_MAX_LEVEL) {
+    game.toast(s, `${d.icon} ${d.name} đã đạt cấp tối đa (${SKILL_MAX_LEVEL})`, 'error');
+    return;
+  }
+  const cost = skillUpgradeCost(d.tier, level);
+  const frags = countItem(p.inv, 'skill_fragment');
+  const coins = countItem(p.inv, 'coin');
+  if (frags < cost.fragments || coins < cost.coins) {
+    game.toast(s, `Cần ${cost.fragments} 🧩 và ${cost.coins} 🪙 (bạn có ${frags} 🧩, ${coins} 🪙)`, 'error');
+    return;
+  }
+  removeItem(p.inv, 'skill_fragment', cost.fragments);
+  removeItem(p.inv, 'coin', cost.coins);
+  p.skills = { ...p.skills, [id]: level + 1 };
+  game.toast(s, `⬆ ${d.icon} ${d.name} lên cấp ${level + 1} (−${cost.fragments} 🧩 −${cost.coins} 🪙)`);
+  log(`${p.name} upgraded skill ${id} to ${level + 1}`);
 }
 
-export function handleSkillReset(game: Game, s: Session, p: Player): void {
-  if (skillPointsSpent(p.skills) === 0) {
-    game.toast(s, 'Bạn chưa học kỹ năng nào', 'error');
+/** C2S scrollCraft { id }: SCROLL_CRAFT_FRAGMENTS[tier] fragments → the skill's scroll (enabled, not hidden, ownable); atomic. */
+export function handleScrollCraft(game: Game, s: Session, p: Player, m: Msg): void {
+  if (!isSkillId(m.id)) return;
+  const id = m.id;
+  const d = SKILLS[id];
+  if (d.enabled === false || d.hidden) {
+    game.toast(s, `Không chế được cuộn ${d.icon} ${d.name}`, 'error');
     return;
   }
-  // Cooldowns keep running (no free reset of them); statuses already active stay until they end.
-  p.skills = {};
-  p.skillBar = Array<SkillId | null>(SKILL_BAR_SIZE).fill(null);
-  game.toast(s, `Đã đặt lại kỹ năng (${skillPoints(p)} điểm)`);
+  if (!skillOwnable(id, classesOf(p))) {
+    const cls = CLASSES[d.tree as keyof typeof CLASSES];
+    game.toast(s, `Cần mở khóa lớp ${cls ? `${cls.icon} ${cls.name}` : d.tree} để chế cuộn này`, 'error');
+    return;
+  }
+  const need = SCROLL_CRAFT_FRAGMENTS[d.tier];
+  if (need === undefined) {
+    game.toast(s, `Cuộn ${tierLabel(id)} không chế tạo được`, 'error');
+    return;
+  }
+  const have = countItem(p.inv, 'skill_fragment');
+  if (have < need) {
+    game.toast(s, `Cần ${need} 🧩 Mảnh kỹ năng (bạn có ${have})`, 'error');
+    return;
+  }
+  const next = cloneInv(p.inv);
+  removeItem(next, 'skill_fragment', need);
+  const item = skillScrollItem(id);
+  if (addItem(next, item, 1) > 0) {
+    game.toast(s, 'Túi đồ đầy: dọn một ô trống rồi chế cuộn', 'error');
+    return;
+  }
+  commitInv(p, next);
+  game.toast(s, `📃 Đã chế ${ITEMS[item].name} (−${need} 🧩): bấm F để học`);
+  log(`${p.name} crafted scroll ${item}`);
 }
 
 export function handleSkillBar(_game: Game, _s: Session, p: Player, m: Msg): void {
   if (!Array.isArray(m.bar)) return;
-  p.skillBar = sanitizeSkillBar(m.bar, p.skills);
+  p.skillBar = sanitizeSkillBar(m.bar, p.skills, p.cls);
 }
 
 // ---------------------------------------------------------------- Casting
@@ -189,12 +319,13 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   }
   const d = SKILLS[id];
   const rank = p.skills[id] ?? 0;
-  if (rank <= 0 || !skillAllowed(id, p.cls)) {
+  if (rank <= 0) {
     refuse(game, s, p, `Chưa học ${d.icon} ${d.name}`);
     return;
   }
-  if (p.level < d.unlockLevel) {
-    refuse(game, s, p, `${d.icon} ${d.name} mở ở cấp ${d.unlockLevel}`);
+  if (!skillAllowed(id, p.cls)) {
+    const cls = CLASSES[d.tree as keyof typeof CLASSES];
+    refuse(game, s, p, `${d.icon} ${d.name} chỉ dùng được khi là ${cls ? cls.name : 'lớp khác'}`);
     return;
   }
   const now = game.world.simTime;
@@ -293,7 +424,9 @@ export function dashPlayer(game: Game, p: Player, ux: number, uy: number, dist: 
 /** Runs the skill's effect; false (after a toast) = nothing happened, nothing is paid. */
 function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX: number, aimY: number, targetId?: string): boolean {
   const zone = zoneOf(p);
-  const mult = atRank(d.mult, rank);
+  // Levels above the 3-row tables: damage and heals × skillLevelMult (cooldowns: skillCooldown).
+  const lvMult = skillLevelMult(d, rank);
+  const mult = atRank(d.mult, rank) * lvMult;
   const weapon = weaponStats(heldItem(p));
   const type = skillDamageType(d);
   const magicBase = type === 'magic';
@@ -396,8 +529,8 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
         // Healing circle: every player in the circle (caster included) heals at once, then regen.
         game.sendNear(tx, ty, { t: 'fx', kind: 'heal_area', x: round2(tx), y: round2(ty), r: radius, dur: atRank(d.selfStatus?.dur, rank) }, zone);
         for (const q of playersAround(game, p, tx, ty, radius)) {
-          healPlayer(game, p, q, atRank(d.heal, rank) * q.eff.maxHp);
-          if (d.selfStatus) statusOnPlayer(game, p, d, rank, q, atRank(d.selfStatus.power, rank) * q.eff.maxHp * p.power.healMult);
+          healPlayer(game, p, q, atRank(d.heal, rank) * lvMult * q.eff.maxHp);
+          if (d.selfStatus) statusOnPlayer(game, p, d, rank, q, atRank(d.selfStatus.power, rank) * lvMult * q.eff.maxHp * p.power.healMult);
         }
         return true;
       }
@@ -446,7 +579,7 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
     }
     case 'self': {
       if (d.restore) {
-        const gain = Math.min(p.eff.maxStamina - p.stamina, p.eff.maxStamina * atRank(d.restore, rank));
+        const gain = Math.min(p.eff.maxStamina - p.stamina, p.eff.maxStamina * atRank(d.restore, rank) * lvMult);
         if (gain < 0.5) {
           refuse(game, s, p, 'Thể lực đã đầy');
           return false;
@@ -460,7 +593,7 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
           refuse(game, s, p, 'Máu đã đầy');
           return false;
         }
-        healPlayer(game, p, p, p.eff.maxHp * atRank(d.heal, rank));
+        healPlayer(game, p, p, p.eff.maxHp * atRank(d.heal, rank) * lvMult);
         return true;
       }
       if (d.selfStatus) {

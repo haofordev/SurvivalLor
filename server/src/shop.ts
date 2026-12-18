@@ -78,6 +78,10 @@ export function handleShopBuy(game: Game, s: Session, p: Player, m: Msg): void {
 export function handleShopSell(game: Game, s: Session, p: Player, m: Msg): void {
   const t = parseTrade(game, s, p, m);
   if (!t) return;
+  if (ITEMS[t.item].bound) {
+    game.toast(s, 'Vật phẩm khóa theo nhân vật không bán được', 'error');
+    return;
+  }
   const have = countItem(p.inv, t.item);
   if (have < t.qty) {
     game.toast(s, `Không đủ ${ITEMS[t.item].icon} ${ITEMS[t.item].name} để bán (bạn có ${have})`, 'error');

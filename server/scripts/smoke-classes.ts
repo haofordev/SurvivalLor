@@ -3,13 +3,14 @@
  * server still running, over real WebSockets:
  * - a new character has no class (SelfState.cls null, "Người sống sót") and still gathers / hits; the first C2S look
  *   sets SelfState.lookSet; pathScroll is refused before the story goal "Chọn con đường";
- * - using a class scroll (C2S use) gives the class and its starter items (ranger: bow + arrows), uses the scroll up;
- *   a scroll of the class already held is refused;
+ * - using a class scroll (C2S use) unlocks the class, makes it active, learns its first skill (on the bar), gives its
+ *   starter items (ranger: bow + arrows), uses the scroll up; a scroll of an unlocked class is refused (kept);
  * - attrAdd spends attribute points (SelfState.alloc), more than the free points is refused;
  * - one class skill per class: warrior Heavy Strike on a day-2 hunter (bleed on MonsterState.st), druid Nature
  *   Burst (fx burst), guardian Taunt (guard on SelfState.status), ranger Evasive Roll (server `correct`, moved);
- * - a second scroll changes the class anywhere (after the combat lockout): alloc reset, class skills dropped, new
- *   starter item.
+ * - a second scroll unlocks a second class anywhere (after the combat lockout): its own empty alloc and bar, old
+ *   class skills kept; C2S classSwitch back restores the old class's alloc and bar.
+ * Skills beyond the free first one come from admin grantSkill (scroll learning is covered by S2's tests).
  * The pathScroll success path, numbers (power, damage pipeline, statuses, CC, rarity, save migration) are covered
  * headless in test-rules.ts.
  */
@@ -61,11 +62,13 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     await to.waitMe((me) => countItem(me.inv, item) >= before + qty, { since: mark });
   }
 
-  /** Learns `id` once, puts it on bar slot 0, holds `weapon` (moved into the hotbar if needed). */
-  async function prepareSkill(c: Client, id: SkillId, weapon: ItemId): Promise<void> {
+  /** Owns `id` (admin grantSkill unless owned), puts it on bar slot 0, holds `weapon` (moved into the hotbar if needed). */
+  async function prepareSkill(c: Client, name: string, id: SkillId, weapon: ItemId): Promise<void> {
     let mark = c.mark();
-    c.send({ t: 'skillLearn', id });
-    await c.waitMe((m) => (m.skills?.[id] ?? 0) >= 1, { since: mark });
+    if (!(c.me!.skills?.[id] ?? 0)) {
+      admin.send({ t: 'admin', cmd: 'grantSkill', name, skill: id, level: 1 });
+      await c.waitMe((m) => (m.skills?.[id] ?? 0) >= 1, { since: mark });
+    }
     mark = c.mark();
     c.send({ t: 'skillBar', bar: [id, null, null, null] });
     await c.waitMe((m) => m.skillBar?.[0] === id, { since: mark });
@@ -91,11 +94,11 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       const mark = c.mark();
       c.send({ t: 'use', slot: c.me!.inv.findIndex((x) => x?.item === item) });
       const res = await c.waitMatch(
-        (m) => (m.t === 'snap' && m.me.cls === cls && countItem(m.me.inv, item) === before - 1) || (m.t === 'toast' && /giao chiến|Bạn đang là/.test(m.text)),
+        (m) => (m.t === 'snap' && m.me.cls === cls && countItem(m.me.inv, item) === before - 1) || (m.t === 'toast' && /giao chiến|Đã mở khóa lớp/.test(m.text)),
         { since: mark },
       );
       if (res.t === 'snap') return null;
-      if (res.t === 'toast' && /Bạn đang là/.test(res.text)) return res.text;
+      if (res.t === 'toast' && /Đã mở khóa lớp/.test(res.text)) return res.text;
       await sleep(1000); // combat lockout (an earlier skill cast): retry
     }
     throw new Error(`${name}: the ${cls} scroll was never accepted`);
@@ -153,7 +156,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     return `lookSet ${looked.lookSet}; ${plan.node.kind} → +${loot() - before}; "${path}"`;
   });
 
-  await step('classes: class scroll → class, starter items (ranger: bow + arrows), scroll used up, PlayerState.cls; same class refused', async () => {
+  await step('classes: class scroll → class unlocked + first skill on the bar, starter items (ranger: bow + arrows), scroll used up, PlayerState.cls; same class refused', async () => {
     const notes: string[] = [];
     for (const [cls, { c, name }] of players) {
       const mark = c.mark();
@@ -164,12 +167,15 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       const arrows = countItem(me.inv, 'arrow');
       if (CLASSES[cls].starterArrows) assert(arrows >= CLASSES[cls].starterArrows!, `${name}: ${arrows} arrows`);
       assert(countItem(me.inv, CLASS_SCROLLS[cls]) === 0, `${name}: scroll not used up`);
+      const first = CLASSES[cls].skills[0];
+      const me1 = await c.waitMe((m) => (m.skills?.[first] ?? 0) === 1 && !!m.skillBar?.includes(first) && m.classes.includes(cls));
+      assert(me1.classes.length === 1 && me1.skills?.second_wind === 1, `${name}: classes ${JSON.stringify(me1.classes)} skills ${JSON.stringify(me1.skills)}`);
       await c.waitFor('snap', (s) => s.players.some((p) => p.id === me.id && p.cls === cls), { since: mark });
       notes.push(`${cls}: ${CLASSES[cls].starter.join('+')}${arrows ? ` +${arrows} arrows` : ''}`);
     }
     const r = players.get('ranger')!;
     const again = await useScroll(r.c, r.name, 'ranger');
-    assert(again && /Bạn đang là/.test(again), `same class: ${again}`);
+    assert(again && /Đã mở khóa lớp/.test(again), `same class: ${again}`);
     assert(r.c.me!.cls === 'ranger' && countItem(r.c.me!.inv, 'scroll_ranger') === 1, 'same-class scroll was used');
     return `${notes.join('; ')}; "${again}"`;
   });
@@ -197,8 +203,8 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
   await step('classes: druid Nature Burst (fx burst, cooldown), guardian Taunt (guard status), ranger Evasive Roll (server correct)', async () => {
     const notes: string[] = [];
     {
-      const { c } = players.get('druid')!;
-      await prepareSkill(c, 'nature_burst', 'wood_staff');
+      const { c, name } = players.get('druid')!;
+      await prepareSkill(c, name, 'nature_burst', 'wood_staff');
       const mark = c.mark();
       c.send({ t: 'skill', slot: 0, x: c.pos.x + 3, y: c.pos.y });
       const fx = await c.waitFor('fx', (f) => f.kind === 'burst', { since: mark });
@@ -207,8 +213,8 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       notes.push(`druid burst r ${fx.r}, cd ${me.skillCd?.nature_burst} s`);
     }
     {
-      const { c } = players.get('guardian')!;
-      await prepareSkill(c, 'taunt', 'spear');
+      const { c, name } = players.get('guardian')!;
+      await prepareSkill(c, name, 'taunt', 'spear');
       const mark = c.mark();
       c.send({ t: 'skill', slot: 0, x: c.pos.x, y: c.pos.y });
       await c.waitFor('fx', (f) => f.kind === 'aura', { since: mark });
@@ -216,8 +222,8 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       notes.push(`guardian ${JSON.stringify(me.status)}`);
     }
     {
-      const { c, home } = players.get('ranger')!;
-      await prepareSkill(c, 'evasive_roll', 'bow');
+      const { c, name, home } = players.get('ranger')!;
+      await prepareSkill(c, name, 'evasive_roll', 'bow');
       // Roll towards the house centre (open ground) from 2 tiles away.
       await walkNear(c, home.x + 0.5 + 2.2, home.y + 0.5, 0.6);
       const from = { ...c.pos };
@@ -234,7 +240,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
   await step('classes: warrior Heavy Strike on a day-2 hunter puts bleed on it (MonsterState.st)', async () => {
     const { c, name, home } = players.get('warrior')!;
     // The stone axe (a melee tool): the sword kills a day-2 wolf in one Heavy Strike, before the bleed can show.
-    await prepareSkill(c, 'heavy_strike', 'stone_axe');
+    await prepareSkill(c, name, 'heavy_strike', 'stone_axe');
     await give(c, name, 'bandage', 5);
     const h = { x: home.x, y: home.y, level: home.level ?? 1 };
     const limit = safeRadius(h.level) + 1.5;
@@ -281,19 +287,25 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Class change
 
-  await step('classes: a druid scroll changes the guardian anywhere (after the combat lockout): alloc reset, class skills dropped, staff given', async () => {
+  await step('classes: a druid scroll unlocks a 2nd class for the guardian (own alloc + bar, skills kept); classSwitch back restores them', async () => {
     const { c, name } = players.get('guardian')!;
-    const mark = c.mark();
+    let mark = c.mark();
     c.send({ t: 'attrAdd', attr: 'vit', n: 2 });
     await c.waitMe((m) => m.alloc.vit === 2, { since: mark });
+    const guardBar = JSON.stringify(c.me!.skillBar);
     // The taunt cast earlier counts as combat: useScroll retries until the lockout is over.
     const refused = await useScroll(c, name, 'druid');
     assert(refused === null, `refused: ${refused}`);
-    const me = c.me!;
+    const me = await c.waitMe((m) => m.cls === 'druid' && !!m.skills?.nature_burst);
     assert(me.alloc.vit === 0, `alloc ${JSON.stringify(me.alloc)}`);
     assert(countItem(me.inv, 'wood_staff') >= 1, 'no druid starter staff');
-    assert(!me.skills?.taunt, `guardian skills kept ${JSON.stringify(me.skills)}`);
-    return 'guardian → druid, staff given, alloc reset, taunt dropped';
+    assert(me.skills?.taunt === 1 && JSON.stringify(me.classes) === JSON.stringify(['guardian', 'druid']), `skills ${JSON.stringify(me.skills)} classes ${JSON.stringify(me.classes)}`);
+    assert(!me.skillBar?.includes('taunt') && me.skillBar?.includes('nature_burst'), `druid bar ${JSON.stringify(me.skillBar)}`);
+    mark = c.mark();
+    c.send({ t: 'classSwitch', cls: 'guardian' });
+    const back = await c.waitMe((m) => m.cls === 'guardian', { since: mark });
+    assert(back.alloc.vit === 2 && JSON.stringify(back.skillBar) === guardBar, `restored alloc ${JSON.stringify(back.alloc)} bar ${JSON.stringify(back.skillBar)} (want ${guardBar})`);
+    return `guardian → druid (staff, empty alloc, own bar), back: vit ${back.alloc.vit}, bar ${guardBar}`;
   });
 
   // Leave the world on the day the earlier modes left it.

@@ -17,6 +17,7 @@ import {
   REST_MAX,
   STATUSES,
   WEATHERS,
+  ESSENCE_PER_LEVEL,
   countItem,
   rangedOf,
 } from '../../../shared/index';
@@ -276,10 +277,13 @@ export class Hud {
       this.slots.push({ root, icon, qty });
     }
 
-    bindTip(this.innateChip, () => (this.innate ? { title: '🎲 Thiên phú bẩm sinh', lines: [this.innate, 'Cộng thêm ngoài giới hạn, không mất khi tẩy điểm'] } : null));
+    bindTip(this.innateChip, () => (this.innate ? { title: '🎡 Thiên phú từ vòng quay', lines: [this.innate, 'Bậc gốc: không mất khi tẩy thiên phú'] } : null));
     bindTip(this.level, () => ({
       title: this.level.textContent ?? '',
-      lines: this.innate ? [`🎲 Thiên phú bẩm sinh: ${this.innate}`, 'Xem chi tiết ở bảng Thiên phú (T)'] : ['Lên cấp để nhận điểm thiên phú (T)'],
+      lines: [
+        ...(this.innate ? [`🎡 Vòng quay: ${this.innate}`] : []),
+        `Mỗi lần lên cấp: +${ESSENCE_PER_LEVEL} ✨ tinh hoa thiên phú (bảng Thiên phú, T)`,
+      ],
     }));
 
     const menu = el('div', { class: 'side-menu' });
@@ -663,10 +667,10 @@ export class Hud {
   }
 
   /** Innate talent shown on the level badge tooltip (null = none). */
-  setInnate(text: string | null, icon = '🎲'): void {
+  setInnate(text: string | null, icon = '🎡'): void {
     if (text === this.innate) return;
     this.innate = text;
-    this.innateChip.textContent = `🎲${icon}`;
+    this.innateChip.textContent = `🎡${icon}`;
     this.innateChip.classList.toggle('hidden', !text);
   }
 

@@ -51,6 +51,12 @@
  * affixes (Slot.rar / aff, C2S reforge), monster tiers / mods / level / boss phase / hidden ambushers (MonsterState),
  * class skill trees and a 4th skill slot, new fx kinds. The client computes PowerStats itself with computePower from
  * SelfState (cls, level, alloc, equip, held slot), exactly like the server.
+ * Tiered progression 2026-12-18 (tiers.ts, scrolls.ts; round A of "Class, Talent & Skill Progression F → SSS"):
+ * SelfState.talents are tiers (TalentTiers), essence / talentBase replace talentPoints, wheel / wheelSeen replace
+ * innate (C2S wheelSpin / wheelSeen, S2C wheel); skills are owned levels learned from Skill Scrolls (C2S use on a
+ * sk_* item), C2S skillUpgrade / scrollCraft replace skillLearn / skillReset; SelfState.classes + C2S classSwitch
+ * (several unlocked classes); AdminCommand grantClass / revokeClass / grantSkill / grantTalent / addEssence /
+ * resetWheel / inspect (S2C adminInspect).
  */
 import type {
   Attrs,
@@ -69,10 +75,11 @@ import type {
   NodeKind,
   Slot,
   TalentId,
-  TalentRanks,
+  TalentTiers,
   TreasureTier,
 } from './types';
 import type { SkillId, SkillRanks } from './skills';
+import type { Tier } from './tiers';
 import type { BlueprintId, ProcState, StructOp, SurvivalCond, WeatherKind } from './survival';
 
 export const PROTOCOL_VERSION = 3;
@@ -214,13 +221,22 @@ export interface SelfState {
   level: number;
   xp: number; // progress inside the current level
   xpNext: number; // xpToNext(level); 0 at MAX_LEVEL
-  talents: TalentRanks;
-  talentPoints: number; // unspent
-  /** Learned active skills (skills.ts); missing = none. */
+  /** Owned talents and their tier (progression.ts). */
+  talents: TalentTiers;
+  /** Free base tier of each talent (wheel, old-save migration, admin): a talent reset goes back to these. */
+  talentBase: TalentTiers;
+  /** Talent Essence (Tinh hoa thiên phú): learn / raise talents (C2S talent). */
+  essence: number;
+  /**
+   * Result of the one starting Talent Wheel spin; null = not spun yet (the client shows the wheel after the look
+   * picker; C2S wheelSpin). wheelSeen false with a result = the reveal was not shown yet (reconnect mid-animation):
+   * the client shows the result again, then sends C2S wheelSeen.
+   */
+  wheel: { talent: TalentId; tier: Tier } | null;
+  wheelSeen: boolean;
+  /** Owned skills: level 1..SKILL_MAX_LEVEL each, of common trees and every unlocked class (skills.ts); missing = none. */
   skills?: SkillRanks;
-  /** Unspent skill points (skillPointsForLevel − spent). */
-  skillPoints?: number;
-  /** The SKILL_BAR_SIZE skill bar slots (keys Q, Z, X); missing = all empty. */
+  /** The SKILL_BAR_SIZE skill bar slots of the ACTIVE class (keys Q, Z, X, V); missing = all empty. */
   skillBar?: (SkillId | null)[];
   /** Seconds of cooldown left per skill (only skills still cooling down), counting the global cooldown. */
   skillCd?: Partial<Record<SkillId, number>>;
@@ -235,8 +251,6 @@ export interface SelfState {
   goal: number;
   /** Progress of the current goal ('have': count held, 'kill': kills so far; otherwise 0). */
   goalProgress: number;
-  /** Innate talent (thiên phú bẩm sinh), rolled once when the character is created: +INNATE_BONUS ranks. */
-  innate: TalentId | null;
   /**
    * Tools / weapons (craftOnce items) in the own house storage, distinct (craftOnceItems; missing = none).
    * With the bag they decide which recipes are locked: you craft a tool only while you own none (trade.ts).
@@ -249,6 +263,8 @@ export interface SelfState {
    * common skills. A class comes from a class scroll (C2S use).
    */
   cls: ClassId | null;
+  /** Unlocked classes (classes.ts), CLASS_IDS order; includes cls when it is not null. C2S classSwitch picks among them. */
+  classes: ClassId[];
   look: Look;
   /** False until the first look is chosen: the client shows the look picker (C2S look). */
   lookSet: boolean;
@@ -482,7 +498,22 @@ export type AdminCommand =
    */
   | { cmd: 'resetWorld'; newMap: boolean; confirm: string }
   /** Testing aid: open a dungeon gate (rank 0) on the admin's tile in the open world, as if a nest had been destroyed there. */
-  | { cmd: 'dungeonGate' };
+  | { cmd: 'dungeonGate' }
+  // Progression admin tools (2026-12-18), on an ONLINE player by username or nickname, like give / setLevel.
+  /** Unlock a class (no scroll), optionally making it active. */
+  | { cmd: 'grantClass'; name: string; cls: ClassId; activate?: boolean }
+  /** Remove an unlocked class (its skills and per-class data go; the active class falls back to another unlocked one or none). */
+  | { cmd: 'revokeClass'; name: string; cls: ClassId }
+  /** Set an owned skill's level (1..SKILL_MAX_LEVEL; 0 = remove). Ignores the class lock and the level requirement. */
+  | { cmd: 'grantSkill'; name: string; skill: SkillId; level: number }
+  /** Set a talent's tier, also as its free base tier (null = remove it). */
+  | { cmd: 'grantTalent'; name: string; talent: TalentId; tier: Tier | null }
+  /** Add (or with a negative n remove, not below 0) Talent Essence. */
+  | { cmd: 'addEssence'; name: string; n: number }
+  /** Let the player spin the Talent Wheel again (the old wheel talent stays). */
+  | { cmd: 'resetWheel'; name: string }
+  /** S2C adminInspect with the player's classes, skills, talents, wheel, essence, fragments. */
+  | { cmd: 'inspect'; name: string };
 
 export type C2S =
   /** Own position, sent ~POS_SEND_HZ while moving. Server validates speed + collision, replies `correct` if rejected. */
@@ -585,6 +616,7 @@ export type C2S =
   | { t: 'coreRepair' }
   /** Reinforce once (max maxReinforce(level)): pays adjustedHouseCost(reinforceCost(done)); +REINFORCE_ARMOR max and current armor. */
   | { t: 'coreReinforce' }
+  /** Learn talent `id` at F, or raise it one tier, paying essence (progression.ts talentBlock / talentNextCost). */
   | { t: 'talent'; id: TalentId }
   /**
    * Start opening a hidden treasure chest within INTERACT_RANGE (needs TREASURE_FREE_SLOTS free slots).
@@ -592,18 +624,24 @@ export type C2S =
    * the chest vanishes, and rare / epic finds are announced in chat.
    */
   | { t: 'treasureOpen'; id: string }
-  /** Refund all talent points (free). */
+  /** Free, out of combat: every talent back to its base tier, all essence spent refunded (talentRefund). */
   | { t: 'talentReset' }
+  /** The one starting Talent Wheel spin (SelfState.wheel null). The server rolls, saves, then answers S2C wheel. */
+  | { t: 'wheelSpin' }
+  /** The wheel reveal was shown (SelfState.wheelSeen). */
+  | { t: 'wheelSeen' }
   /**
    * Cast the skill in skill bar `slot` (0..SKILL_BAR_SIZE-1) aimed at world point (x, y); `id` = targeted monster
    * (optional, for 'enemy' skills). The server validates everything (skills.ts) and answers with fx / a toast.
    */
   | { t: 'skill'; slot: number; x: number; y: number; id?: string }
-  /** Learn one rank of a skill (one skill point). */
-  | { t: 'skillLearn'; id: SkillId }
-  /** Free respec: all skill points back, skill bar cleared. */
-  | { t: 'skillReset' }
-  /** Set the whole skill bar (learned skills or null, no duplicates). */
+  /** Raise an owned skill one level paying skillUpgradeCost (fragments + coins), anywhere; atomic. */
+  | { t: 'skillUpgrade'; id: SkillId }
+  /** Craft the scroll of skill `id` from SCROLL_CRAFT_FRAGMENTS[tier] fragments (ownable, not hidden; needs a bag slot). */
+  | { t: 'scrollCraft'; id: SkillId }
+  /** Switch the active class to another unlocked one (classes.ts; out of combat CLASS_CHANGE_COMBAT_SEC). */
+  | { t: 'classSwitch'; cls: ClassId }
+  /** Set the whole skill bar of the active class (owned, allowed skills or null, no duplicates, ≤ ULTIMATES_PER_BAR ultimate). */
   | { t: 'skillBar'; bar: (SkillId | null)[] }
   // --- classes, look, attributes (classes.ts; RPG overhaul 2026-12-18)
   /**
@@ -760,6 +798,10 @@ export type S2C =
    * and the v3 story beats: dusk ("🌙 Đêm thứ N"), dawn ("☀️ Ngày N"), fence broken, leaving home on days 1–2.
    */
   | { t: 'banner'; kind: BannerKind; text: string; sub?: string }
+  /** Result of this player's Talent Wheel spin (already saved): the client animates the wheel onto it. */
+  | { t: 'wheel'; talent: TalentId; tier: Tier }
+  /** Answer to AdminCommand inspect: a readable multi-line summary of a player's progression. */
+  | { t: 'adminInspect'; name: string; text: string }
   /** Sent just before the server closes the socket with a CloseCode. */
   | { t: 'kicked'; reason: string }
   | { t: 'pong'; n: number }

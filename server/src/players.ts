@@ -48,16 +48,20 @@ import {
   slotLevel,
   staminaRegenPerSec,
   talentEffects,
-  talentPointsForLevel,
   talentPointsSpent,
+  ESSENCE_PER_LEVEL,
+  INNATE_BONUS,
+  STARTER_SKILLS,
+  TIER_IDS,
+  isTier,
+  sanitizeClassList,
+  sanitizeTalentTiers,
   tileBlocked,
   weaponStats,
   xpToNext,
   SKILL_BAR_SIZE,
   sanitizeSkillBar,
   sanitizeSkillRanks,
-  skillPointsForLevel,
-  skillPointsSpent,
   type SkillId,
   type SkillRanks,
   type ChatChannel,
@@ -75,6 +79,8 @@ import {
   type TalentEffects,
   type TalentId,
   type TalentRanks,
+  type TalentTiers,
+  type Tier,
 } from '../../shared/index';
 import {
   CRAFT_RARITY_WEIGHTS,
@@ -127,6 +133,7 @@ import {
   type SurvState,
 } from './survival';
 import { useClassScroll } from './classes';
+import { useSkillScroll } from './skills';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
 
@@ -167,10 +174,16 @@ export interface Player {
   level: number;
   /** XP inside the current level. */
   xp: number;
-  talents: TalentRanks;
-  /** Innate talent (thiên phú bẩm sinh), rolled once at character creation: +INNATE_BONUS ranks. */
-  innate: TalentId | null;
-  /** talentEffects(talents, innate, level), cached: refresh with refreshEffects after changing any of them. */
+  /** Owned talents and their tier (progression.ts, tiers 2026-12-18). Saved. */
+  talents: TalentTiers;
+  /** Free base tier of each talent (wheel, migration, admin): talentReset goes back to these. Saved. */
+  talentBase: TalentTiers;
+  /** Talent Essence (Tinh hoa thiên phú). Saved. */
+  essence: number;
+  /** The one starting Talent Wheel spin (null = not spun yet) and whether its reveal was shown. Saved. */
+  wheel: { talent: TalentId; tier: Tier } | null;
+  wheelSeen: boolean;
+  /** talentEffects(talents, level), cached: refresh with refreshEffects after changing any of them. */
   eff: TalentEffects;
   /** Story: index of the current goal in STORY (STORY.length = finished). */
   goal: number;
@@ -218,9 +231,16 @@ export interface Player {
    * stood in the open world when they went in (they come back there; a save stores it as their position).
    */
   dungeon?: { id: string; floor: number; backX: number; backY: number };
-  /** Active skills (shared/skills.ts): learned ranks and the skill bar. Saved. */
+  /** Active skills (shared/skills.ts): owned levels (every unlocked class + common) and the ACTIVE class's skill bar. Saved. */
   skills: SkillRanks;
   skillBar: (SkillId | null)[];
+  /**
+   * Multi-class 2026-12-18: unlocked classes (cls is one of them, or null), and the attribute allocation / skill bar
+   * kept for each class while another one is active ('none' = no class). The ACTIVE class's live in alloc / skillBar.
+   */
+  classes: ClassId[];
+  classAlloc: Partial<Record<ClassKey, Attrs>>;
+  classBars: Partial<Record<ClassKey, (SkillId | null)[]>>;
   /** Runtime: simTime when each skill is ready again, and the global cooldown (SKILL_GCD_SEC) end. */
   skillReady: Partial<Record<SkillId, number>>;
   gcdUntil: number;
@@ -250,6 +270,13 @@ export interface Player {
   surv: SurvState;
 }
 
+/** Key of the per-class saved data (Player.classAlloc / classBars): a class, or 'none' for no class. */
+export type ClassKey = ClassId | 'none';
+
+export function classKey(cls: ClassId | null): ClassKey {
+  return cls ?? 'none';
+}
+
 /** Where a player moves: the open world, or a dungeon floor (dungeonmap.ts). */
 export type PlayerMap = CollisionWorld & { inBounds(tx: number, ty: number): boolean };
 
@@ -276,7 +303,7 @@ export function powerOf(p: Pick<Player, 'cls' | 'level' | 'alloc' | 'equip' | 'i
  */
 export function refreshPower(p: Player): void {
   p.power = powerOf(p);
-  p.eff = withPower(talentEffects(p.talents, p.innate, p.level), p.power);
+  p.eff = withPower(talentEffects(p.talents, p.level), p.power);
   p.hp = Math.min(p.hp, p.eff.maxHp);
   p.hunger = Math.min(p.hunger, p.eff.maxHunger);
   p.stamina = Math.min(p.stamina, p.eff.maxStamina);
@@ -294,8 +321,20 @@ export interface PlayerSave {
   dead: boolean;
   level: number;
   xp: number;
-  talents: TalentRanks;
-  innate: TalentId | null;
+  /** Tiers since talentV 2 (2026-12-18); learned ranks (TalentRanks) before. */
+  talents: TalentTiers | TalentRanks;
+  /** Old saves only (before talentV 2): the innate talent (+INNATE_BONUS ranks). */
+  innate?: TalentId | null;
+  /** 2 = tiered talents (talents are tiers; talentBase, essence, wheel saved). */
+  talentV?: number;
+  talentBase?: TalentTiers;
+  essence?: number;
+  wheel?: { talent: TalentId; tier: Tier } | null;
+  wheelSeen?: boolean;
+  /** Multi-class 2026-12-18 (missing = [cls] if any). */
+  classes?: ClassId[];
+  classAlloc?: Partial<Record<ClassKey, Attrs>>;
+  classBars?: Partial<Record<ClassKey, (SkillId | null)[]>>;
   goal: number;
   goalKills: number;
   /** Worn gear (missing in saves from before 2026-12-17). */
@@ -351,15 +390,13 @@ export function sanitizeEquip(raw: unknown): Equipment {
   return out;
 }
 
-/** A uniformly random talent: the innate talent of a new character. */
-export function rollInnate(): TalentId {
-  return TALENT_ORDER[Math.floor(Math.random() * TALENT_ORDER.length)];
-}
-
-export function createPlayer(key: string, name: string, x: number, y: number, innate: TalentId | null = rollInnate()): Player {
+/** A new character (no talents: the Talent Wheel comes after the look picker; knows STARTER_SKILLS). */
+export function createPlayer(key: string, name: string, x: number, y: number): Player {
   const inv = emptyInventory(INV_SIZE);
   const power = computePower({ cls: null, level: 1, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
-  const eff = withPower(talentEffects({}, innate, 1), power);
+  const eff = withPower(talentEffects({}, 1), power);
+  const skills: SkillRanks = {};
+  for (const id of STARTER_SKILLS) skills[id] = 1;
   return {
     id: `p${nextPlayerSeq++}`,
     key,
@@ -379,7 +416,10 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     level: 1,
     xp: 0,
     talents: {},
-    innate,
+    talentBase: {},
+    essence: 0,
+    wheel: null,
+    wheelSeen: false,
     eff,
     goal: 0,
     goalKills: 0,
@@ -403,8 +443,11 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     lastDrinkAt: -1e9,
     equip: {},
     gear: { atk: 0, def: 0, set: null },
-    skills: {},
+    skills,
     skillBar: Array<SkillId | null>(SKILL_BAR_SIZE).fill(null),
+    classes: [],
+    classAlloc: {},
+    classBars: {},
     skillReady: {},
     gcdUntil: -1e9,
     castN: 0,
@@ -422,14 +465,27 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
   };
 }
 
-/** Cleans saved skills: corrupt (more ranks than the level gives points for) = refund everything. */
+/** Cleans owned skills (common + unlocked classes, levels 1..max) and the active class's bar. */
 export function loadSkills(p: Player, rawSkills: unknown, rawBar: unknown): void {
-  let skills = sanitizeSkillRanks(rawSkills, p.cls);
-  if (skillPointsSpent(skills) > skillPointsForLevel(p.level)) skills = {};
-  p.skills = skills;
-  p.skillBar = sanitizeSkillBar(rawBar, skills);
+  p.skills = sanitizeSkillRanks(rawSkills, p.classes);
+  p.skillBar = sanitizeSkillBar(rawBar, p.skills, p.cls);
 }
 
+/** Cleans the stored per-class allocations / bars of the inactive classes (unlocked ones, plus 'none'). */
+export function loadClassData(p: Player, rawAlloc: unknown, rawBars: unknown): void {
+  p.classAlloc = {};
+  p.classBars = {};
+  const keys: ClassKey[] = ['none', ...p.classes];
+  for (const k of keys) {
+    if (k === classKey(p.cls)) continue;
+    const a = rawAlloc && typeof rawAlloc === 'object' ? (rawAlloc as Record<string, unknown>)[k] : undefined;
+    if (a) p.classAlloc[k] = sanitizeAttrAlloc(a, p.level);
+    const b = rawBars && typeof rawBars === 'object' ? (rawBars as Record<string, unknown>)[k] : undefined;
+    if (b) p.classBars[k] = sanitizeSkillBar(b, p.skills, k === 'none' ? null : k);
+  }
+}
+
+/** OLD saves (before talentV 2): learned ranks per talent. */
 function sanitizeTalents(raw: unknown): TalentRanks {
   const out: TalentRanks = {};
   if (!raw || typeof raw !== 'object') return out;
@@ -446,7 +502,7 @@ function sanitizeTalents(raw: unknown): TalentRanks {
 export function refreshEffects(p: Player): void {
   const before = p.eff;
   p.power = powerOf(p);
-  p.eff = withPower(talentEffects(p.talents, p.innate, p.level), p.power);
+  p.eff = withPower(talentEffects(p.talents, p.level), p.power);
   if (!p.dead) {
     p.hp += Math.max(0, p.eff.maxHp - before.maxHp);
     p.hunger += Math.max(0, p.eff.maxHunger - before.maxHunger);
@@ -457,8 +513,8 @@ export function refreshEffects(p: Player): void {
   p.stamina = Math.min(p.stamina, p.eff.maxStamina);
 }
 
-/** Replaces learned talents (the innate one stays) and refreshes cached effects (see refreshEffects). */
-export function setTalents(p: Player, talents: TalentRanks): void {
+/** Replaces owned talent tiers and refreshes cached effects (see refreshEffects). */
+export function setTalents(p: Player, talents: TalentTiers): void {
   p.talents = talents;
   refreshEffects(p);
 }
@@ -489,12 +545,41 @@ export function storyGoalFromSave(raw: Partial<PlayerSave>): number {
   return i >= 0 ? i : 0;
 }
 
-/** Loads a saved player (missing fields get defaults; a missing innate talent is rolled now). */
+/**
+ * Old saves (no talentV 2): learned ranks + the innate talent (+INNATE_BONUS) become tiers (rank r → TIER_IDS[r − 1],
+ * at most SSS), all free (base = same); the innate talent counts as the wheel spin; unspent talent points (one per
+ * level after the first) become essence.
+ */
+export function migrateTalents(raw: Partial<PlayerSave>, level: number): { talents: TalentTiers; base: TalentTiers; essence: number; wheel: Player['wheel'] } {
+  const ranks = sanitizeTalents(raw.talents);
+  const innate = hasKey(TALENTS, raw.innate) ? raw.innate : null;
+  const spent = talentPointsSpent(ranks);
+  const total: TalentRanks = { ...ranks };
+  if (innate) total[innate] = (total[innate] ?? 0) + INNATE_BONUS;
+  const talents: TalentTiers = {};
+  for (const id of TALENT_ORDER) {
+    const r = total[id] ?? 0;
+    if (r >= 1) talents[id] = TIER_IDS[Math.min(TIER_IDS.length - 1, r - 1)];
+  }
+  return {
+    talents,
+    base: { ...talents },
+    essence: Math.max(0, level - 1 - spent) * ESSENCE_PER_LEVEL,
+    wheel: innate ? { talent: innate, tier: talents[innate]! } : null,
+  };
+}
+
+function sanitizeWheel(v: unknown): Player['wheel'] {
+  if (!v || typeof v !== 'object') return null;
+  const w = v as { talent?: unknown; tier?: unknown };
+  return hasKey(TALENTS, w.talent) && isTier(w.tier) ? { talent: w.talent, tier: w.tier } : null;
+}
+
+/** Loads a saved player (missing fields get defaults; old talent / class / skill models are migrated). */
 export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: World): Player {
   const name = typeof raw.name === 'string' && raw.name ? raw.name : key;
   const inBounds = isNum(raw.x) && isNum(raw.y) && raw.x > 0 && raw.y > 0 && raw.x < world.w && raw.y < world.h;
-  const innate = hasKey(TALENTS, raw.innate) ? raw.innate : rollInnate();
-  const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y, innate);
+  const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y);
   p.goal = storyGoalFromSave(raw);
   p.goalKills = isInt(raw.goalKills) ? Math.max(0, raw.goalKills) : 0;
   p.kit = raw.kit === true;
@@ -502,6 +587,9 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
   // RPG overhaul 2026-12-18: characters from before have no class (null: a class comes from a class scroll).
   p.cls = isClassId(raw.cls) ? raw.cls : null;
+  // Multi-class 2026-12-18: unlocked classes (old saves: the one class they had).
+  p.classes = sanitizeClassList(Array.isArray(raw.classes) ? [...raw.classes, ...(p.cls ? [p.cls] : [])] : p.cls ? [p.cls] : []);
+  if (p.cls && !p.classes.includes(p.cls)) p.cls = p.classes[0] ?? null; // a switched-off class
   p.look = raw.look && typeof raw.look === 'object' ? sanitizeLook(raw.look) : randomLook();
   // Characters that already had a look (picked in the class picker of the first overhaul build) keep it.
   p.lookSet = raw.lookSet === true || (raw.lookSet === undefined && !!raw.look);
@@ -511,9 +599,21 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
   p.equip = sanitizeEquip(raw.equip);
   p.gear = gearStats(p.equip);
-  let talents = sanitizeTalents(raw.talents);
-  if (talentPointsSpent(talents) > talentPointsForLevel(p.level)) talents = {}; // corrupt: refund everything
-  setTalents(p, talents);
+  const tiered = raw.talentV === 2;
+  if (tiered) {
+    p.talentBase = sanitizeTalentTiers(raw.talentBase);
+    p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
+    p.wheel = sanitizeWheel(raw.wheel);
+    p.wheelSeen = raw.wheelSeen === true;
+    setTalents(p, sanitizeTalentTiers(raw.talents));
+  } else {
+    const mig = migrateTalents(raw, p.level);
+    p.talentBase = mig.base;
+    p.essence = mig.essence;
+    p.wheel = mig.wheel;
+    p.wheelSeen = true;
+    setTalents(p, mig.talents);
+  }
   const clampStat = (v: unknown, max: number, fallback: number) => (isNum(v) ? Math.max(0, Math.min(max, v)) : fallback);
   p.dead = raw.dead === true;
   p.hp = p.dead ? 0 : clampStat(raw.hp, p.eff.maxHp, p.eff.maxHp);
@@ -521,6 +621,9 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.hunger = clampStat(raw.hunger, p.eff.maxHunger, p.eff.maxHunger);
   p.stamina = clampStat(raw.stamina, p.eff.maxStamina, p.eff.maxStamina);
   loadSkills(p, raw.skills, raw.skillBar);
+  // Old saves (before the tiered progression) learn the starter skills too, like a new character.
+  if (!tiered) for (const id of STARTER_SKILLS) if (!p.skills[id]) p.skills[id] = 1;
+  loadClassData(p, raw.classAlloc, raw.classBars);
   p.surv = survFromSave(raw.surv, p.level);
   return p;
 }
@@ -542,7 +645,14 @@ export function playerToSave(p: Player): PlayerSave {
     level: p.level,
     xp: p.xp,
     talents: p.talents,
-    innate: p.innate,
+    talentV: 2,
+    talentBase: p.talentBase,
+    essence: p.essence,
+    wheel: p.wheel,
+    wheelSeen: p.wheelSeen,
+    classes: p.classes,
+    classAlloc: p.classAlloc,
+    classBars: p.classBars,
     goal: p.goal,
     goalKills: p.goalKills,
     equip: p.equip,
@@ -567,10 +677,6 @@ export function heldItem(p: Player): ItemId | null {
 /** Upgrade level of the held item (0 for bare hands or a plain item; shared/shop.ts). */
 export function heldLevel(p: Player): number {
   return slotLevel(p.inv[p.sel]);
-}
-
-export function talentPoints(p: Player): number {
-  return Math.max(0, talentPointsForLevel(p.level) - talentPointsSpent(p.talents));
 }
 
 export function publicState(p: Player, townName: string | null, now = 0): PlayerState {
@@ -621,15 +727,18 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     xp: p.xp,
     xpNext: xpToNext(p.level),
     talents: p.talents,
-    talentPoints: talentPoints(p),
+    talentBase: p.talentBase,
+    essence: p.essence,
+    wheel: p.wheel,
+    wheelSeen: p.wheelSeen,
     coreId: base.coreId,
     coreLevel: base.coreLevel,
     townId: base.townId,
     goal: p.goal,
     goalProgress: base.goalProgress,
-    innate: p.innate,
     equip: p.equip,
     cls: p.cls,
+    classes: p.classes,
     look: p.look,
     lookSet: p.lookSet,
     pathReady: pathReady(p),
@@ -1058,6 +1167,11 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   const def = ITEMS[slot.item];
   if (def.classScroll) {
     useClassScroll(game, s, p, m.slot);
+    return;
+  }
+  // Skill Scrolls (scrolls.ts): learn, or a duplicate turns into fragments (skills.ts).
+  if (def.skillScroll) {
+    useSkillScroll(game, s, p, m.slot);
     return;
   }
   // Survival 2026-12-18: blueprint items teach (kept when known), a tent puts the player to sleep (not used up).

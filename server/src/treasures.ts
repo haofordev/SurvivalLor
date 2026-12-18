@@ -21,6 +21,7 @@ import {
   type TreasureTier,
 } from '../../shared/index';
 import { rollBlueprintDrop } from './structures';
+import { giveScrollDrop } from './scrollDrops';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { minTileDist, tileDist, type Tile } from './mapgen';
@@ -241,6 +242,8 @@ export class TreasureSystem {
     if (def.announce) game.systemChat(`💰 ${p.display} đã tìm thấy ${def.name}!`);
     log(`${p.name} opened ${def.name} ${c.id} at ${c.x},${c.y}: ${[...loot].map(([item, qty]) => `${qty} ${item}`).join(', ')}`);
     giveXp(game, p, def.xp);
+    // Skill scrolls / fragments (scrollDrops.ts): iron and relic chests only.
+    if (c.tier !== 'common') giveScrollDrop(game, p, 'treasure');
     game.story.onTreasure(p);
   }
 

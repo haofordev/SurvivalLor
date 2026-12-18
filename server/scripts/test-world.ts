@@ -766,6 +766,11 @@ function testGame(seed: number, gen: GeneratedMap): void {
           got.push(`1 ${item}`);
           continue;
         }
+        // Tiers 2026-12-18: rare / epic chests may also roll a skill scroll and fragments (SCROLL_DROPS.treasure).
+        if (item.startsWith('sk_') || item === 'skill_fragment') {
+          got.push(`${diff} ${item}`);
+          continue;
+        }
         const entries = def.loot.filter((e) => e.item === item);
         assert(entries.length, `unexpected loot ${item}`);
         const maxQ = Math.max(...entries.map((e) => e.max)) * def.rolls;

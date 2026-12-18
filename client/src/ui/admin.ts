@@ -1,6 +1,6 @@
 /** In-game admin panel. */
-import { ITEMS, STACK_MAX } from '../../../shared/index';
-import type { AdminCommand, ItemId, S2C } from '../../../shared/index';
+import { CLASSES, CLASS_IDS, ITEMS, SKILLS, SKILL_IDS, SKILL_MAX_LEVEL, STACK_MAX, TALENTS, TALENT_ORDER, TIERS, TIER_IDS } from '../../../shared/index';
+import type { AdminCommand, ClassId, ItemId, S2C, SkillId, TalentId, Tier } from '../../../shared/index';
 import { el } from '../util/dom';
 import { accountTools } from './accounts';
 import { resetWorldTools, type ResetWorldTools } from './resetWorld';
@@ -20,6 +20,7 @@ export class AdminPanel extends Panel {
   private readonly dayInput: HTMLInputElement;
   private confirmTimer = 0;
   private readonly resetTools: ResetWorldTools;
+  private readonly inspectOut = el('div', { class: 'admin-inspect' });
 
   constructor(
     private readonly send: (cmd: AdminCommand) => void,
@@ -135,9 +136,94 @@ export class AdminPanel extends Panel {
       el('div', { class: 'row' }, [this.kickName, el('button', { class: 'btn btn-danger btn-small', text: 'Kick', onclick: kick })]),
       el('div', { class: 'section-title', text: 'Tặng vật phẩm' }),
       el('div', { class: 'row admin-give' }, [this.giveName, this.giveItem, this.giveQty, el('button', { class: 'btn btn-primary btn-small', text: '🎁 Tặng', onclick: give })]),
+      this.progressionTools(),
       accountTools((cmd) => this.send(cmd)),
       this.resetTools.root,
     );
+  }
+
+  /** Answer to AdminCommand inspect (S2C adminInspect). */
+  showInspect(name: string, text: string): void {
+    this.inspectOut.textContent = `🔎 ${name}\n${text}`;
+  }
+
+  /**
+   * Progression tools (2026-12-18, tiered classes / skills / talents) on an ONLINE player by username or nickname:
+   * grant / revoke a class, set a skill level (0 removes), set a talent tier (also its base tier), add essence, let
+   * the player spin the Talent Wheel again, inspect (S2C adminInspect shows here).
+   */
+  private progressionTools(): HTMLElement {
+    const name = el('input', { type: 'text', placeholder: 'Tên người chơi', maxLength: 32, autocomplete: 'off' });
+    const cls = el('select', {}, CLASS_IDS.map((id) => el('option', { value: id, text: `${CLASSES[id].icon} ${CLASSES[id].name} (${CLASSES[id].tier})` })));
+    const activate = el('input', { type: 'checkbox', checked: true });
+    const skill = el('select', {}, SKILL_IDS.map((id) => el('option', { value: id, text: `${SKILLS[id].icon} ${SKILLS[id].name} (${SKILLS[id].tier}${SKILLS[id].tree === 'common' ? '' : ` · ${CLASSES[SKILLS[id].tree as ClassId].name}`})` })));
+    const skillLv = el('input', { type: 'number', min: 0, max: SKILL_MAX_LEVEL, value: 1, class: 'qty-input', title: `Cấp 1–${SKILL_MAX_LEVEL}, 0 = xóa` });
+    const talent = el('select', {}, TALENT_ORDER.map((id) => el('option', { value: id, text: `${TALENTS[id].icon} ${TALENTS[id].name}` })));
+    const tier = el('select', {}, [...TIER_IDS.map((t) => el('option', { value: t, text: TIERS[t].name })), el('option', { value: '', text: '— Xóa' })]);
+    const essence = el('input', { type: 'number', value: 10, class: 'qty-input', title: 'Số âm để bớt' });
+    const who = (): string | null => {
+      const n = name.value.trim();
+      if (!n) toast('Nhập tên người chơi', 'error');
+      return n || null;
+    };
+    const run = (f: (n: string) => AdminCommand | null) => () => {
+      const n = who();
+      if (!n) return;
+      const cmd = f(n);
+      if (cmd) this.send(cmd);
+    };
+    for (const input of [name, skillLv, essence] as HTMLElement[]) {
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') input.blur();
+      });
+    }
+    for (const sel of [cls, skill, talent, tier]) sel.addEventListener('change', () => sel.blur());
+    const btn = (text: string, onclick: () => void, extra = '') => el('button', { class: `btn btn-small ${extra}`, text, onclick });
+    return el('div', { class: 'admin-prog' }, [
+      el('div', { class: 'section-title', text: 'Lớp, kỹ năng, thiên phú (người đang online)' }),
+      el('div', { class: 'row' }, [
+        name,
+        btn('🔎 Xem', run((n) => ({ cmd: 'inspect', name: n }))),
+        btn('🎡 Cho quay lại', run((n) => ({ cmd: 'resetWheel', name: n }))),
+      ]),
+      el('div', { class: 'row' }, [
+        cls,
+        el('label', { class: 'check' }, [activate, el('span', { text: 'Dùng luôn' })]),
+        btn('➕ Mở lớp', run((n) => ({ cmd: 'grantClass', name: n, cls: cls.value as ClassId, activate: activate.checked })), 'btn-primary'),
+        btn('➖ Bỏ lớp', run((n) => ({ cmd: 'revokeClass', name: n, cls: cls.value as ClassId })), 'btn-danger'),
+      ]),
+      el('div', { class: 'row' }, [
+        skill,
+        skillLv,
+        btn('📃 Đặt cấp kỹ năng', run((n) => {
+          const level = Math.floor(Number(skillLv.value));
+          if (!(level >= 0 && level <= SKILL_MAX_LEVEL)) {
+            toast(`Cấp kỹ năng từ 0 đến ${SKILL_MAX_LEVEL}`, 'error');
+            return null;
+          }
+          return { cmd: 'grantSkill', name: n, skill: skill.value as SkillId, level };
+        })),
+      ]),
+      el('div', { class: 'row' }, [
+        talent,
+        tier,
+        btn('⭐ Đặt bậc thiên phú', run((n) => ({ cmd: 'grantTalent', name: n, talent: talent.value as TalentId, tier: (tier.value || null) as Tier | null }))),
+      ]),
+      el('div', { class: 'row' }, [
+        essence,
+        btn('✨ Thêm tinh hoa', run((n) => {
+          const k = Math.trunc(Number(essence.value));
+          if (!Number.isFinite(k) || k === 0) {
+            toast('Nhập số tinh hoa (khác 0)', 'error');
+            return null;
+          }
+          return { cmd: 'addEssence', name: n, n: k };
+        })),
+      ]),
+      el('div', { class: 'hint', text: 'Cuộn kỹ năng 📃 và Mảnh kỹ năng 🧩 tặng ở mục "Tặng vật phẩm". Đặt cấp kỹ năng bỏ qua yêu cầu lớp và cấp; bậc thiên phú đặt cũng là bậc gốc.' }),
+      this.inspectOut,
+    ]);
   }
 
   update(s: Status): void {

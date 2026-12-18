@@ -13,7 +13,6 @@ import {
   HIT_RANGE,
   HIT_STAMINA_COST,
   HOTBAR_SIZE,
-  INNATE_BONUS,
   INTERACT_RANGE,
   INV_SIZE,
   ITEMS,
@@ -51,7 +50,14 @@ import {
   houseHitDamage,
   inDangerZone,
   inFog,
-  innateLabel,
+  talentLabel,
+  talentBlock,
+  TALENT_ORDER,
+  skillLevelCd,
+  skillUpgradeCost,
+  skillOfScroll,
+  skillLearnBlock,
+  SKILL_MAX_LEVEL,
   insideFence,
   isNight,
   moveCircle,
@@ -104,7 +110,7 @@ import { StructurePanel } from '../ui/structure';
 import { PlacementGhost } from './placement';
 import { CharacterPanel } from '../ui/character';
 import { ClassPicker } from '../ui/classPicker';
-import { setBlueprintContext, setItemContext } from '../ui/items';
+import { setBlueprintContext, setItemContext, setProgressContext } from '../ui/items';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
 import { CraftPanel } from '../ui/craft';
@@ -118,8 +124,9 @@ import { Minimap } from '../ui/minimap';
 import type { Panel } from '../ui/panel';
 import { PlayersPanel } from '../ui/players';
 import { ShopPanel } from '../ui/shop';
-import { SkillBar, SkillPanel, assignBar, skillCostText, type SkillSlotView } from '../ui/skills';
+import { SkillBar, SkillPanel, placeOnBar, skillCostText, type SkillSlotView } from '../ui/skills';
 import { TalentPanel } from '../ui/talents';
+import { TalentWheel } from '../ui/wheel';
 import { toast } from '../ui/toast';
 import { hideTip } from '../ui/tooltip';
 import { TownPanel, type PendingInvite } from '../ui/town';
@@ -161,7 +168,9 @@ export type GameMsg = Extract<
       | 'tradeInvite'
       | 'trade'
       | 'landmarkGone'
-      | 'dungeon';
+      | 'dungeon'
+      | 'wheel'
+      | 'adminInspect';
   }
 >;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -294,6 +303,10 @@ export class Game implements Scene {
   private helpAfterPick = false;
   /** The player closed the "Chọn con đường" choice ("Để sau"); the panel O reopens it. */
   private pathDismissed = false;
+  /** Talent Wheel overlay (ui/wheel.ts): shown while SelfState.wheel is null (until "Để sau") or a result is unseen. */
+  private readonly wheel: TalentWheel;
+  private wheelDismissed = false;
+  private wheelSeenSent = false;
   private talentSig = '';
   private selfSnap: PlayerState | null = null;
   private status: Status;
@@ -421,11 +434,11 @@ export class Game implements Scene {
     this.px = w.x;
     this.py = w.y;
     this.me = { ...w.me, inv: normalizeInv(w.me.inv) };
-    this.talents = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
+    this.talents = talentEffects(this.me.talents ?? {}, this.me.level);
     this.powerStats = this.computeMyPower();
     this.effects = withPower(this.talents, this.powerStats);
     this.setMyStatus(t0Now());
-    this.talentSig = `${this.me.level}|${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
+    this.talentSig = `${this.me.level}|${JSON.stringify(this.me.talents ?? {})}`;
     this.time = w.time;
     this.timeAt = performance.now();
     this.cycleSeconds = w.cycleSeconds > 0 ? w.cycleSeconds : 0;
@@ -476,16 +489,22 @@ export class Game implements Scene {
     this.skillPanel = new SkillPanel(
       {
         getMe,
-        learn: (id) => this.deps.send({ t: 'skillLearn', id }),
-        reset: () => this.deps.send({ t: 'skillReset' }),
         setBar: (bar) => this.sendSkillBar(bar),
+        upgrade: (id) => this.deps.send({ t: 'skillUpgrade', id }),
+        craft: (id) => this.deps.send({ t: 'scrollCraft', id }),
+        use: (slot) => this.useSlot(slot),
       },
       close,
     );
     this.skillBar = new SkillBar({
       cast: (slot) => this.castSkill(slot),
       assign: (slot, id) => {
-        if ((this.me.skills ?? {})[id]) this.sendSkillBar(assignBar(this.me.skillBar, slot, id));
+        if (!(this.me.skills ?? {})[id]) return;
+        if (!skillAllowed(id, this.me.cls ?? null)) {
+          toast('Chỉ gắn được kỹ năng chung và kỹ năng của lớp đang dùng', 'error');
+          return;
+        }
+        this.sendSkillBar(placeOnBar(this.me.skillBar, slot, id));
       },
       openPanel: () => this.togglePanel('skills'),
     });
@@ -507,7 +526,20 @@ export class Game implements Scene {
       },
       this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 },
     );
+    this.wheel = new TalentWheel({
+      spin: () => this.deps.send({ t: 'wheelSpin' }),
+      seen: () => {
+        this.wheelSeenSent = true;
+        this.deps.send({ t: 'wheelSeen' });
+        this.afterWheel();
+      },
+      later: () => {
+        this.wheelDismissed = true;
+        this.afterWheel();
+      },
+    });
     setItemContext({ getEquip: () => this.me.equip, getHeld: () => this.me.inv[this.me.sel] });
+    setProgressContext(() => ({ level: this.me.level, classes: this.me.classes ?? (this.me.cls ? [this.me.cls] : []), skills: this.me.skills ?? {} }));
     setBlueprintContext(() => this.me.blueprints ?? []);
     this.structPanel = new StructurePanel(
       {
@@ -584,6 +616,11 @@ export class Game implements Scene {
           learn: (id) => this.deps.send({ t: 'talent', id }),
           reset: () => this.deps.send({ t: 'talentReset' }),
           openSkills: () => this.togglePanel('skills'),
+          openWheel: () => {
+            this.wheelDismissed = false;
+            this.closePanels();
+            this.syncWheel();
+          },
         },
         close,
       ),
@@ -640,6 +677,7 @@ export class Game implements Scene {
       this.view,
       el('div', { class: 'panels' }, Object.values(this.panels).map((p) => p.root)),
       this.picker.root,
+      this.wheel.root,
     ]);
     parent.append(this.root);
     this.layoutView();
@@ -667,6 +705,7 @@ export class Game implements Scene {
       else this.togglePanel('help');
     }
     this.syncPicker();
+    this.syncWheel();
     this.hud.setChangelogNew(changelogUnseen());
     this.maybeShowChangelog();
     // Test hook (headless E2E): localStorage wso_debug = 1 exposes the running game as window.__game.
@@ -684,7 +723,9 @@ export class Game implements Scene {
     this.chat.destroy();
     this.hud.destroy();
     this.picker.hide();
+    this.wheel.hide();
     setItemContext(null);
+    setProgressContext(null);
     setBlueprintContext(null);
     this.dungeonHud?.destroy();
     this.tradePanel.serverClosed(); // the server ends the trade when the player leaves: no tradeCancel
@@ -819,6 +860,17 @@ export class Game implements Scene {
         if (m.trade) this.openTrade(m.trade);
         else this.tradePanel.serverClosed();
         break;
+      case 'wheel':
+        // The server saved the spin: animate onto it (opens the overlay on a reconnect too).
+        this.me = { ...this.me, wheel: { talent: m.talent, tier: m.tier }, wheelSeen: false };
+        if (!this.picker.isOpen) {
+          if (!this.wheel.isOpen) this.closePanels();
+          this.wheel.onResult({ talent: m.talent, tier: m.tier });
+        }
+        break;
+      case 'adminInspect':
+        this.adminPanel.showInspect(m.name, m.text);
+        break;
     }
   }
 
@@ -888,6 +940,8 @@ export class Game implements Scene {
 
     // Own private state.
     const prevHp = this.me.hp;
+    const prevMaxHp = this.me.maxHp;
+    const prevCls = this.me.cls;
     const wasDead = this.me.dead;
     let sel = s.me.sel;
     if (this.pendingSel) {
@@ -898,15 +952,16 @@ export class Game implements Scene {
     this.me = { ...s.me, inv: normalizeInv(s.me.inv), sel };
     this.skillCdAt = now;
     this.focusAt = now;
-    const tSig = `${this.me.level}|${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
+    const tSig = `${this.me.level}|${JSON.stringify(this.me.talents ?? {})}`;
     if (tSig !== this.talentSig) {
       this.talentSig = tSig;
-      this.talents = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
+      this.talents = talentEffects(this.me.talents ?? {}, this.me.level);
       this.powerSig = '';
     }
     this.refreshPower();
     this.setMyStatus(now);
-    if (this.me.hp < prevHp && !this.me.dead) {
+    // A class switch (or level / gear change) that lowers max hp also lowers hp: not a hit.
+    if (this.me.hp < prevHp && !this.me.dead && this.me.maxHp >= prevMaxHp && this.me.cls === prevCls) {
       this.self.flashAt = now;
       this.lastCombatAt = now;
       this.hud.hurt();
@@ -918,7 +973,7 @@ export class Game implements Scene {
       this.self.deadAt = -1e9;
       this.camSnap = true;
     }
-    this.skillPanel.tick();
+    this.syncWheel();
 
     // Players.
     const seen = new Set<string>();
@@ -1030,7 +1085,7 @@ export class Game implements Scene {
   };
 
   private get canAct(): boolean {
-    return !this.me.dead && !this.paused && !this.picker.isOpen;
+    return !this.me.dead && !this.paused && !this.picker.isOpen && !this.wheel.isOpen;
   }
 
   // ================================================================ class, power, statuses
@@ -1087,13 +1142,17 @@ export class Game implements Scene {
       this.view.append(this.chat.root);
       if (open === 'look' && this.me.lookSet) {
         toast(`🧍 Bạn là ${NO_CLASS_NAME}. Sống qua đêm đầu tiên để nhận Cuộn lớp 📜.`, 'info', 6000);
-        if (this.helpAfterPick) {
+        // A new character spins the Talent Wheel next; the help card waits until it closes (afterWheel).
+        if (this.helpAfterPick && this.me.wheel !== null) {
           this.helpAfterPick = false;
           this.togglePanel('help');
         }
       }
       if (open === 'path' && !this.me.pathReady) toast('📜 Đã nhận Cuộn lớp: dùng cuộn (F khi cầm, chuột phải trong túi đồ) để có lớp. Sau đó mở bảng Kỹ năng (J).', 'info', 7000);
-      if (!mode) this.maybeShowChangelog();
+      if (!mode) {
+        this.syncWheel();
+        this.maybeShowChangelog();
+      }
     }
     if (mode) {
       this.closePanels();
@@ -1104,9 +1163,69 @@ export class Game implements Scene {
   }
 
 
+  /**
+   * Talent Wheel (ui/wheel.ts): opens after the look picker while SelfState.wheel is null (unless "Để sau"), shows the
+   * spin again for a saved result not seen yet (reconnect), and lands a pending spin when a snapshot has the result.
+   * `wheel` undefined (older server) never opens it.
+   */
+  private syncWheel(): void {
+    if (this.picker.isOpen) return;
+    const w = this.me.wheel;
+    if (this.wheel.isOpen) {
+      if (this.wheel.waiting && w) this.wheel.onResult(w);
+      return;
+    }
+    if (!this.me.lookSet) return;
+    if (w === null && !this.wheelDismissed) {
+      this.closePanels();
+      this.input.leftDown = false;
+      this.wheel.showSpin();
+    } else if (w && this.me.wheelSeen === false && !this.wheelSeenSent) {
+      this.closePanels();
+      this.input.leftDown = false;
+      this.wheel.onResult(w);
+    }
+  }
+
+  /** The wheel overlay closed: the deferred first-login help card, then the changelog. */
+  private afterWheel(): void {
+    if (this.helpAfterPick) {
+      this.helpAfterPick = false;
+      this.togglePanel('help');
+    }
+    this.maybeShowChangelog();
+  }
+
+  /** Talents that can be learned / raised now (dot on the Thiên phú menu button). */
+  private talentsReady(): number {
+    const t = this.me.talents ?? {};
+    const e = this.me.essence ?? 0;
+    return TALENT_ORDER.filter((id) => talentBlock(id, this.me.level, t, e) === null).length;
+  }
+
+  /** Owned skills that can be upgraded now + learnable scrolls in the bag (dot on the Kỹ năng menu button). */
+  private skillsReady(): number {
+    const owned = this.me.skills ?? {};
+    const frags = countItem(this.me.inv, 'skill_fragment');
+    const coins = countItem(this.me.inv, 'coin');
+    let n = 0;
+    for (const id of Object.keys(owned) as SkillId[]) {
+      const lv = owned[id] ?? 0;
+      if (lv <= 0 || lv >= SKILL_MAX_LEVEL || !SKILLS[id]) continue;
+      const c = skillUpgradeCost(SKILLS[id].tier, lv);
+      if (frags >= c.fragments && coins >= c.coins) n++;
+    }
+    const classes = this.me.classes ?? (this.me.cls ? [this.me.cls] : []);
+    for (const s of this.me.inv) {
+      const id = s ? skillOfScroll(s.item) : null;
+      if (id && skillLearnBlock(id, this.me.level, classes, owned) === null) n++;
+    }
+    return n;
+  }
+
   /** Opens "📰 Có gì mới" once per new version, when nothing else (picker, a panel) is in the way. */
   private maybeShowChangelog(): void {
-    if (this.picker.isOpen || !changelogUnseen()) return;
+    if (this.picker.isOpen || this.wheel.isOpen || !changelogUnseen()) return;
     if (Object.values(this.panels).some((p) => p.isOpen)) return;
     this.panels.changelog.show();
   }
@@ -1322,15 +1441,15 @@ export class Game implements Scene {
     });
     this.hud.setSleeping(me.dead ? null : (me.sleeping ?? null), !!tm.fastNight);
     this.hud.setLevel(me.level, me.xp, me.xpNext);
-    this.hud.setTalentPoints(me.talentPoints);
-    this.hud.setSkillPoints(me.skillPoints ?? 0);
+    this.hud.setTalentPoints(this.talentsReady());
+    this.hud.setSkillPoints(this.skillsReady());
     this.hud.setAttrPoints(me.cls ? this.powerStats.attrPoints : 0);
     this.hud.setClass(me.cls ?? null);
     this.skillBar.update(this.skillViews(now));
     this.hud.setStatus(this.statusChips(now));
     this.hud.setHotbar(me.inv, me.sel);
-    const innate = me.innate && TALENTS[me.innate] ? me.innate : null;
-    this.hud.setInnate(innate ? `${innateLabel(innate)} · mỗi cấp ${TALENTS[innate].desc} (×${INNATE_BONUS})` : null, innate ? TALENTS[innate].icon : undefined);
+    const wh = me.wheel && TALENTS[me.wheel.talent] ? me.wheel : null;
+    this.hud.setInnate(wh ? `${talentLabel(wh.talent, wh.tier)} · mỗi bậc ${TALENTS[wh.talent].desc}` : null, wh ? TALENTS[wh.talent].icon : undefined);
 
     // Clock + "how long until dark / dawn" (the time of day is extrapolated between snapshots).
     const t = this.localT(now);
@@ -1813,7 +1932,7 @@ export class Game implements Scene {
   /** Cooldown of a cast for the optimistic sweep (magic skills × magicCdMult; the server confirms). */
   private skillCooldown(id: SkillId, rank: number): number {
     const d = SKILLS[id];
-    return atRank(d.cooldown, rank) * (skillDamageType(d) === 'magic' ? this.powerStats.magicCdMult : 1);
+    return atRank(d.cooldown, rank) * skillLevelCd(d, rank) * (skillDamageType(d) === 'magic' ? this.powerStats.magicCdMult : 1);
   }
 
   /** HUD view of every skill bar slot. */
@@ -2478,6 +2597,14 @@ export class Game implements Scene {
       this.wake();
       return;
     }
+    if (this.wheel.isOpen) {
+      if (code === 'Escape' && this.wheel.idle) {
+        this.wheel.hide();
+        this.wheelDismissed = true;
+        this.afterWheel();
+      }
+      return;
+    }
     if (this.picker.isOpen) {
       // Choosing: only the chat works; Esc closes the class scroll choice ("Để sau").
       if (code === 'Escape' && this.picker.openMode === 'path') {
@@ -2665,7 +2792,7 @@ function statusTip(id: StatusInst['id'], power: number, left: number): string {
  */
 function usable(item: ItemId): boolean {
   const d = ITEMS[item];
-  return !!(d.food || d.heal || d.stamina || d.cleanse || d.classScroll || d.thirst || d.cures?.length || d.buff || d.blueprint || d.tent);
+  return !!(d.food || d.heal || d.stamina || d.cleanse || d.classScroll || d.skillScroll || d.thirst || d.cures?.length || d.buff || d.blueprint || d.tent);
 }
 
 /** Guarantees INV_SIZE entries (null for empty) whatever the server sends. */

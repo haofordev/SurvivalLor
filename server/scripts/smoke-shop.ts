@@ -141,7 +141,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     house = h;
     landmarks = w.landmarks;
     assert(inFence(w.x, w.y), 'shopper spawned outside the fence');
-    return `house ${h.x},${h.y} (${h.biome}), innate ${w.me.innate}`;
+    return `house ${h.x},${h.y} (${h.biome}), wheel ${w.me.wheel ? `${w.me.wheel.talent} ${w.me.wheel.tier}` : "none"}`;
   });
 
   // ---------------------------------------------------------------- Shop
