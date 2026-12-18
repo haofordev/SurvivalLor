@@ -27,7 +27,6 @@ import {
   type MonsterKind,
 } from '../../shared/index';
 import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
-import { tauntedBy } from './monsterai';
 import type { Game } from './game';
 import { log } from './log';
 import { nestSpotsNearHouse } from './mapgen';
@@ -353,7 +352,7 @@ export class NestSystem {
     const game = this.game;
     const mobs = game.mobs;
     const now = game.world.simTime;
-    const speed = mobs.speedOf(m);
+    const speed = MONSTERS[m.kind].speed;
     const cx = n.x + 0.5;
     const cy = n.y + 0.5;
     const dHome = Math.hypot(m.x - cx, m.y - cy);
@@ -408,11 +407,6 @@ export class NestSystem {
         target = p;
         targetDist = d;
       }
-    }
-    const taunt = lord ? tauntedBy(game, m, now) : undefined;
-    if (taunt && Math.hypot(taunt.x - m.x, taunt.y - m.y) <= LORD_HEAL_RANGE) {
-      target = taunt;
-      targetDist = Math.hypot(taunt.x - m.x, taunt.y - m.y);
     }
     if (target) {
       if (lord && startBossSkill(game, m, target, targetDist)) return true;

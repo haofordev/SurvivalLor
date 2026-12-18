@@ -28,15 +28,11 @@ import {
   itemUpgradeCost,
   ownsItem,
   slotLevel,
-  slotRarity,
-  RARITIES,
-  affixLabel,
-  countItem,
 } from '../../../shared/index';
 import type { Equipment, GearPart, Inventory, ItemId, NodeKind, RecipeDef, Slot, StationType, TalentEffects } from '../../../shared/index';
 import { el } from '../util/dom';
 import { equipSig } from './gear';
-import { GATHER_LABEL, costChips, invCountsSig, itemTip, setGearTier, setLevelBadge, setRarity, slotDamage, slotGearTier, slotNameEl } from './items';
+import { GATHER_LABEL, costChips, invCountsSig, itemTip, setGearTier, setLevelBadge, slotGearTier } from './items';
 import { Panel } from './panel';
 import { bindTip } from './tooltip';
 import './shop.css';
@@ -58,8 +54,6 @@ export interface CraftDeps {
   getEquip(): Equipment | undefined;
   /** Upgrade the gear piece worn in `part` by one level (gearUpgrade). */
   gearUpgrade(part: GearPart): void;
-  /** Re-roll the affixes of the item in inventory slot `slot` (C2S reforge, one reforge stone). */
-  reforge(slot: number): void;
 }
 
 interface Row {
@@ -251,7 +245,7 @@ export class CraftPanel extends Panel {
       const next = atMax ? null : lvl + 1;
 
       const where = i < HOTBAR_SIZE ? `phím ${i + 1}` : `túi, ô ${i + 1}`;
-      rows.push(this.upgradeRow(slot, where, inv, eff, bench, () => this.deps.getInv()[i], () => this.deps.upgrade(i), i));
+      rows.push(this.upgradeRow(slot, where, inv, eff, bench, () => this.deps.getInv()[i], () => this.deps.upgrade(i)));
     });
     // Worn gear: upgraded in place (gearUpgrade).
     const worn = GEAR_PARTS.filter((part) => !!equip?.[part]);
@@ -289,8 +283,6 @@ export class CraftPanel extends Panel {
     bench: boolean,
     current: () => Slot | null | undefined,
     upgrade: () => void,
-    /** Inventory slot (bag items can be reforged; worn ones must be taken off first). */
-    invSlot?: number,
   ): HTMLElement {
     const d = ITEMS[slot.item];
     const lvl = slotLevel(slot);
@@ -299,15 +291,12 @@ export class CraftPanel extends Panel {
     const icon = el('div', { class: 'craft-icon', text: d.icon });
     setLevelBadge(icon, lvl);
     setGearTier(icon, slotGearTier(slot));
-    setRarity(icon, slotRarity(slot));
-    bindTip(icon, () => itemTip(current(), undefined, { noCompare: true }));
+    bindTip(icon, () => itemTip(current()));
 
     const stats = el('div', { class: 'upg-stats' });
-    // Damage with rarity, upgrade and the Strength talent (class and attributes: bảng Nhân vật O).
-    const dmgAt = (l: number) => (d.damage ? Math.round(slotDamage({ ...slot, lvl: l }) * eff.damageMult) : hitDamage(slot.item, eff, l));
     if (d.gear) stats.append(...gearStatLines(slot, next));
     else {
-      stats.append(statLine('⚔ Sát thương', dmgAt(lvl), next === null ? null : dmgAt(next)));
+      stats.append(statLine('⚔ Sát thương', hitDamage(slot.item, eff, lvl), next === null ? null : hitDamage(slot.item, eff, next)));
       for (const kind of Object.keys(d.gather ?? {}) as NodeKind[]) {
         stats.append(
           statLine(GATHER_LABEL[kind] ?? kind, gatherPowerWith(slot.item, kind, eff, lvl), next === null ? null : gatherPowerWith(slot.item, kind, eff, next)),
@@ -315,15 +304,9 @@ export class CraftPanel extends Panel {
       }
     }
 
-    const rar = slotRarity(slot);
     const info = el('div', { class: 'craft-info' }, [
-      el('div', { class: 'craft-name' }, [
-        slotNameEl(slot),
-        rar > 0 ? el('span', { class: 'rar-tag', text: RARITIES[rar].name, style: `--rar-color:${RARITIES[rar].color}` }) : null,
-        el('span', { class: 'upg-slot', text: where }),
-      ]),
+      el('div', { class: 'craft-name' }, [itemLabel(slot.item, lvl), el('span', { class: 'upg-slot', text: where })]),
       stats,
-      slot.aff?.length ? el('div', { class: 'upg-affixes' }, slot.aff.map((a) => el('span', { class: 'affix-chip', text: affixLabel(a), style: `--rar-color:${RARITIES[rar].color}` }))) : null,
     ]);
     let action: HTMLElement;
     if (next === null) {
@@ -340,20 +323,6 @@ export class CraftPanel extends Panel {
         onclick: upgrade,
       });
     }
-    // Reforge (rarity ≥ 1): re-roll the affixes with a reforge stone, at the workbench like upgrades.
-    let reforge: HTMLElement | null = null;
-    if (rar > 0) {
-      const stones = countItem(inv, 'reforge_stone');
-      const stone = ITEMS.reforge_stone;
-      const why = invSlot === undefined ? 'Tháo ra túi đồ để rèn lại' : stones <= 0 ? `Cần ${stone.icon} ${stone.name}` : !bench ? 'Về trong hàng rào nhà để rèn lại' : '';
-      reforge = el('button', {
-        class: 'btn btn-small btn-reforge',
-        text: `${stone.icon} Rèn lại`,
-        disabled: !!why,
-        title: why || `Đổi ngẫu nhiên chỉ số phụ, giữ món, độ hiếm và cấp (tốn 1 ${stone.name}, có ${stones})`,
-        onclick: () => invSlot !== undefined && this.deps.reforge(invSlot),
-      });
-    }
-    return el('div', { class: 'craft-row' }, [icon, info, el('div', { class: 'upg-actions' }, [action, reforge])]);
+    return el('div', { class: 'craft-row' }, [icon, info, action]);
   }
 }

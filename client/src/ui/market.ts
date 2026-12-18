@@ -1,18 +1,11 @@
 /** Market (Chợ): browse open listings, post an offer (barter: give X for Y), manage own listings. */
-import { ITEMS, MARKET_MAX_LISTINGS, MARKET_MAX_QTY, countItem, isPlainSlot } from '../../../shared/index';
+import { ITEMS, MARKET_MAX_LISTINGS, MARKET_MAX_QTY, countItem, countPlain } from '../../../shared/index';
 import type { C2S, Inventory, ItemId, MarketListing, Slot } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
 import { invCountsSig } from './items';
 import { Panel } from './panel';
 import { toast } from './toast';
-
-/** Units of `item` the market accepts: plain copies only (no upgrade, rarity or affix: isPlainSlot). */
-function countPlain(inv: Inventory, item: ItemId): number {
-  let n = 0;
-  for (const s of inv) if (s && s.item === item && isPlainSlot(s)) n += s.qty;
-  return n;
-}
 
 export interface MarketDeps {
   username: string;
@@ -134,7 +127,6 @@ export class MarketPanel extends Panel {
       el('div', { class: 'row' }, [this.postBtn]),
       this.postInfo,
       el('div', { class: 'hint', text: 'Vật phẩm bạn đưa được chợ giữ cho đến khi có người mua hoặc bạn hủy đơn. Khi bán xong, vào "Đơn của tôi" để nhận hàng.' }),
-      el('div', { class: 'hint', text: '💎 Chợ chỉ nhận đồ thường: chưa nâng cấp, không có độ hiếm hay chỉ số phụ. Đồ hiếm, đồ đã nâng cấp: giao dịch trực tiếp (P), giữ nguyên chỉ số.' }),
     ]);
 
     // --- mine
@@ -235,7 +227,7 @@ export class MarketPanel extends Panel {
     if (invSig !== this.giveSig) {
       this.giveSig = invSig;
       const prev = this.giveItem.value;
-      // Upgraded / rare items (lvl, rar, aff) cannot be listed: only plain copies count.
+      // Upgraded tools / weapons (Slot.lvl) cannot be listed: only plain copies count.
       const owned = ALL_ITEMS.filter((id) => countPlain(inv, id) > 0);
       this.giveItem.replaceChildren(
         ...(owned.length

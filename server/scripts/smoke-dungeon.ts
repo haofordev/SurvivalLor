@@ -75,9 +75,9 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
     const wel = await admin.waitFor('welcome', (w) => !w.dungeon, { timeout: 10_000 });
     dayBefore = wel.time.day;
     // Day 3, daytime: no days 1–2 hunters around the admin, nothing burns, and the dungeon's strength is fixed now.
-    let mark = admin.mark();
-    admin.send({ t: 'admin', cmd: 'setTime', value: 'day' }); // first: from night, dawn moves the day on
     admin.send({ t: 'admin', cmd: 'setDay', day: 3 });
+    let mark = admin.mark();
+    admin.send({ t: 'admin', cmd: 'setTime', value: 'day' });
     await admin.waitFor('snap', (s) => s.time.day === 3 && s.time.t < wel.dayFraction * 0.5, { since: mark });
     watcher = track(await Client.open(await createAccount(admin, 'delver1', PASS), 'delver1'));
     await watcher.waitFor('welcome');
@@ -166,13 +166,13 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
         await sleep(60);
         continue;
       }
-      if (reach(m) < 3.5 && !MONSTERS[m.kind].ranged) {
-        await sleep(100); // it is coming (archers keep their distance: walk up to them instead)
+      if (reach(m) < 3.5) {
+        await sleep(100); // it is coming
         continue;
       }
-      const path = planPath(admin.world!, admin.pos.x, admin.pos.y, (tx, ty) => Math.hypot(tx + 0.5 - m.x, ty + 0.5 - m.y) <= 1.2);
+      const path = planPath(admin.world!, admin.pos.x, admin.pos.y, (tx, ty) => Math.hypot(tx + 0.5 - m.x, ty + 0.5 - m.y) <= 1.5);
       assert(path, `no path to the ${m.kind} at ${m.x.toFixed(1)},${m.y.toFixed(1)}`);
-      walked += await walkPath(admin, path.slice(0, MONSTERS[m.kind].ranged ? 3 : 6));
+      walked += await walkPath(admin, path.slice(0, 6));
     }
     const v = admin.msgs.slice(mark).filter((m): m is Msg<'dungeon'> => m.t === 'dungeon').at(-1)!.d;
     await admin.waitMe((me) => me.level * 1e6 + me.xp > xp0);

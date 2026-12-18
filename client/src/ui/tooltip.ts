@@ -1,19 +1,9 @@
 /** One floating tooltip that follows the cursor. */
 import { el } from '../util/dom';
 
-/**
- * A tooltip line: plain text, or text with a class (good = green delta, bad = red delta, muted, affix, head = small
- * section heading) and / or a color (rarity, status).
- */
-export type TipLine = string | { text: string; cls?: 'good' | 'bad' | 'muted' | 'affix' | 'head'; color?: string };
-
 export interface TipContent {
   title: string;
-  /** Title color (item rarity, class color). */
-  color?: string;
-  /** Small line under the title (rarity name, item kind). */
-  sub?: string;
-  lines?: TipLine[];
+  lines?: string[];
 }
 
 let tip: HTMLElement | null = null;
@@ -26,19 +16,9 @@ function ensure(): HTMLElement {
   return tip;
 }
 
-function lineEl(l: TipLine): HTMLElement {
-  if (typeof l === 'string') return el('div', { class: 'tip-line', text: l });
-  const e = el('div', { class: `tip-line${l.cls ? ` tip-${l.cls}` : ''}`, text: l.text });
-  if (l.color) e.style.color = l.color;
-  return e;
-}
-
 export function showTip(x: number, y: number, content: TipContent): void {
   const t = ensure();
-  const title = el('div', { class: 'tip-title', text: content.title });
-  if (content.color) title.style.color = content.color;
-  t.replaceChildren(title, content.sub ? el('div', { class: 'tip-sub', text: content.sub }) : '', ...(content.lines ?? []).map(lineEl));
-  t.style.borderColor = content.color ?? '';
+  t.replaceChildren(el('div', { class: 'tip-title', text: content.title }), ...(content.lines ?? []).map((l) => el('div', { class: 'tip-line', text: l })));
   t.classList.remove('hidden');
   const w = t.offsetWidth;
   const h = t.offsetHeight;

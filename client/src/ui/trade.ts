@@ -4,10 +4,10 @@
  * whole offer (tradeOffer) and the window shows the next state. Closing the window cancels the trade
  * (tradeCancel), except when the server ended it (`trade: null` → serverClosed).
  */
-import { INV_SIZE, ITEMS, TRADE_MAX_QTY, TRADE_MAX_SLOTS, addSlot, countVariant, holdsOffer, itemLabel, mergeOffer, offerLevel, removeVariant, slotRarity } from '../../../shared/index';
+import { INV_SIZE, ITEMS, TRADE_MAX_QTY, TRADE_MAX_SLOTS, addSlot, countAtLevel, holdsOffer, itemLabel, mergeOffer, offerLevel, removeAtLevel } from '../../../shared/index';
 import type { C2S, Inventory, Slot, TradeState } from '../../../shared/index';
 import { el } from '../util/dom';
-import { itemTip, renderSlot, setLevelBadge, setRarity, slotNameEl } from './items';
+import { itemTip, renderSlot, setLevelBadge } from './items';
 import { Panel } from './panel';
 import { toast } from './toast';
 import { bindTip } from './tooltip';
@@ -24,8 +24,7 @@ const TYPE_DEBOUNCE_MS = 250;
 const PENDING_TIMEOUT_MS = 1500;
 
 /** Offer entry identity: item + upgrade level. */
-// Identity = item + level + rarity + affixes (sameVariant in shared/trade.ts): two swords of different rarity are two rows.
-const keyOf = (s: Slot): string => `${s.item}:${offerLevel(s)}:${s.rar ?? 0}:${(s.aff ?? []).map((a) => `${a.id}${a.v}`).sort().join('.')}`;
+const keyOf = (s: Slot): string => `${s.item}:${offerLevel(s)}`;
 const offerSig = (o: readonly Slot[]): string => o.map((s) => `${keyOf(s)}x${s.qty}`).join(',');
 const cloneOffer = (o: readonly Slot[]): Slot[] => o.map((s) => ({ ...s }));
 
@@ -230,7 +229,7 @@ export class TradePanel extends Panel {
     const label = itemLabel(s.item, lvl);
     const offer = this.offer;
     const cur = offer.find((o) => keyOf(o) === key);
-    const add = Math.min(TRADE_MAX_QTY, countVariant(inv, s)) - (cur?.qty ?? 0);
+    const add = Math.min(TRADE_MAX_QTY, countAtLevel(inv, s.item, lvl)) - (cur?.qty ?? 0);
     if (add <= 0) {
       toast(`Đã đưa hết ${label} vào giao dịch`, 'info', 2000);
       return;
@@ -239,11 +238,7 @@ export class TradePanel extends Panel {
       toast(`Mỗi bên đưa tối đa ${TRADE_MAX_SLOTS} loại vật phẩm`, 'error');
       return;
     }
-    const entry: Slot = { item: s.item, qty: add };
-    if (lvl > 0) entry.lvl = lvl;
-    if (s.rar) entry.rar = s.rar;
-    if (s.aff?.length) entry.aff = s.aff.map((a) => ({ ...a }));
-    this.setOffer([...cloneOffer(offer), entry]);
+    this.setOffer([...cloneOffer(offer), lvl > 0 ? { item: s.item, qty: add, lvl } : { item: s.item, qty: add }]);
   }
 
   private setQty(key: string, input: HTMLInputElement): void {
@@ -251,7 +246,7 @@ export class TradePanel extends Panel {
     if (!(q >= 1)) return; // empty or 0 while typing: wait (blur restores the offer's value)
     const entry = this.offer.find((o) => keyOf(o) === key);
     if (!entry) return;
-    const held = countVariant(this.deps.getInv(), entry);
+    const held = countAtLevel(this.deps.getInv(), entry.item, offerLevel(entry));
     const max = Math.max(1, Math.min(TRADE_MAX_QTY, held));
     const qty = Math.min(q, max);
     if (qty !== q) input.value = String(qty);
@@ -294,7 +289,7 @@ export class TradePanel extends Panel {
     const inv = this.deps.getInv();
     const offer = this.offer;
     let invSig = '';
-    for (const s of inv) invSig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${s.rar ?? 0},` : '-,';
+    for (const s of inv) invSig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0},` : '-,';
     const sig = `${t.id}|${t.rev}|${t.myReady ? 1 : 0}${t.theirReady ? 1 : 0}|${offerSig(offer)}|${offerSig(t.theirs)}|${this.syncing ? 1 : 0}|${invSig}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
@@ -332,7 +327,7 @@ export class TradePanel extends Panel {
         r = this.makeRow(s, k);
         this.rows.set(k, r);
       }
-      const held = countVariant(inv, s);
+      const held = countAtLevel(inv, s.item, offerLevel(s));
       r.input.max = String(Math.max(1, Math.min(TRADE_MAX_QTY, held)));
       if (document.activeElement !== r.input) r.input.value = String(s.qty);
       r.held.textContent = `/ ${held}`;
@@ -352,8 +347,7 @@ export class TradePanel extends Panel {
     const lvl = offerLevel(s);
     const icon = el('span', { class: 'tr-icon', text: ITEMS[s.item].icon });
     setLevelBadge(icon, lvl);
-    setRarity(icon, slotRarity(s));
-    bindTip(icon, () => itemTip({ ...s, qty: 1 }));
+    bindTip(icon, () => itemTip({ item: s.item, qty: 1, lvl }));
     const input = el('input', { type: 'number', min: 1, max: TRADE_MAX_QTY, value: s.qty, class: 'tr-qty', title: 'Số lượng đưa ra' });
     guardKeys(input, () => {
       this.setQty(key, input);
@@ -368,7 +362,7 @@ export class TradePanel extends Panel {
     const held = el('span', { class: 'tr-held' });
     const root = el('div', { class: 'tr-row' }, [
       icon,
-      slotNameEl(s, 'tr-name'),
+      el('span', { class: 'tr-name', text: itemLabel(s.item, lvl) }),
       input,
       held,
       el('button', { class: 'tr-del', text: '✕', title: 'Bỏ ra', onclick: () => this.remove(key) }),
@@ -386,9 +380,8 @@ export class TradePanel extends Panel {
         const lvl = offerLevel(s);
         const icon = el('span', { class: 'tr-icon', text: ITEMS[s.item].icon });
         setLevelBadge(icon, lvl);
-        setRarity(icon, slotRarity(s));
-        bindTip(icon, () => itemTip(s));
-        return el('div', { class: 'tr-row' }, [icon, slotNameEl(s, 'tr-name'), el('span', { class: 'tr-amount', text: `×${s.qty}` })]);
+        bindTip(icon, () => itemTip({ item: s.item, qty: s.qty, lvl }));
+        return el('div', { class: 'tr-row' }, [icon, el('span', { class: 'tr-name', text: itemLabel(s.item, lvl) }), el('span', { class: 'tr-amount', text: `×${s.qty}` })]);
       }),
     );
   }
@@ -408,7 +401,7 @@ export class TradePanel extends Panel {
     if (!holdsOffer(inv, offer)) problems.push('⚠ Bạn không còn đủ đồ đã đưa ra (dòng đỏ): giảm số lượng hoặc bỏ ra.');
     // Own side of applyTrade: give the own offer, then take theirs.
     const after = inv.map((s) => (s ? { ...s } : null));
-    for (const s of offer) removeVariant(after, s, s.qty);
+    for (const s of offer) removeAtLevel(after, s.item, offerLevel(s), s.qty);
     if (t.theirs.some((s) => addSlot(after, s) > 0)) problems.push('⚠ Túi đồ của bạn không đủ chỗ cho đồ nhận về: dọn bớt túi rồi mới bấm Sẵn sàng.');
     this.warn.replaceChildren(...problems.map((p) => el('div', { text: p })));
     this.warn.classList.toggle('hidden', !problems.length);

@@ -13,7 +13,6 @@ import {
   isUpgradeable,
   mergeOffer,
   offerLabel,
-  sanitizeRarity,
   slotLevel,
   type PlayerListEntry,
   type Slot,
@@ -22,7 +21,7 @@ import {
 import { displayName } from './auth';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { refreshPower, type Player } from './players';
+import type { Player } from './players';
 import { isInt, isItemId, parseSlot } from './util';
 
 interface Invite {
@@ -150,7 +149,6 @@ export class TradeSystem {
       };
       if (acc?.nick) e.nick = acc.nick;
       if (core?.biome) e.biome = core.biome;
-      if (pl.cls) e.cls = pl.cls;
       const n = e.nick ?? e.name;
       if (on) {
         // Distances only between two players in the open world; someone in a dungeon shows its floor instead.
@@ -276,12 +274,7 @@ export class TradeSystem {
         break;
       }
       const lvl = isUpgradeable(slot.item) ? slotLevel(e as Slot) : 0;
-      const entry: Slot = lvl > 0 ? { ...slot, lvl } : slot;
-      // Rarity and affixes name the exact variant offered (RPG overhaul); holdsOffer checks it is in the bag.
-      const r = e as Slot;
-      if (r.rar !== undefined) entry.rar = r.rar;
-      if (r.aff !== undefined) entry.aff = r.aff;
-      items.push(sanitizeRarity(entry));
+      items.push(lvl > 0 ? { ...slot, lvl } : slot);
     }
     const offer = valid ? mergeOffer(items) : [];
     let error: string | null = null;
@@ -352,8 +345,6 @@ export class TradeSystem {
     }
     pa.inv.splice(0, pa.inv.length, ...r.a);
     pb.inv.splice(0, pb.inv.length, ...r.b);
-    refreshPower(pa); // the held slot may have changed (its affixes count while held)
-    refreshPower(pb);
     this.end(t);
     this.toastKey(t.a, `🤝 Giao dịch thành công với ${this.displayOf(t.b)}`);
     this.toastKey(t.b, `🤝 Giao dịch thành công với ${this.displayOf(t.a)}`);

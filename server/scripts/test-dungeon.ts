@@ -82,8 +82,6 @@ const { Accounts } = await import('../src/auth');
 const { damageMonster, damagePlayer, setCritRandom } = await import('../src/combat');
 // No random crits: exact damage numbers (crits have their own tests in test-rules.ts).
 setCritRandom(() => 1);
-// No elite / champion rolls (exact floor numbers); test-monsters.ts covers tiers.
-(await import('../src/monsterai')).setTierRandom(() => 1);
 const { findFreeSpot, playerFromSave, playerToSave, publicState } = await import('../src/players');
 const { generateMap, mulberry32: worldRng } = await import('../src/mapgen');
 const { houseLike } = await import('../src/houses');
@@ -233,7 +231,6 @@ function sim(game: Game, sec: number, dt = 0.05, each?: () => boolean | void): v
   for (let t = 0; t < sec - 1e-9; t += dt) {
     game.world.simTime += dt;
     game.dungeons.update(dt);
-    game.projectiles.update(); // skeleton / necromancer bolts (RPG overhaul)
     if (each?.()) return;
   }
 }
@@ -289,7 +286,6 @@ interface FloorInternals {
   bossId: string | null;
   cleared: boolean;
   nextCharge: number;
-  summoned: number;
   damage: Map<string, number>;
 }
 const internals = (game: Game) => game.dungeons as unknown as DungeonInternals;
@@ -343,8 +339,6 @@ function testGame(seed: number): void {
   const C = connect('carol');
   game.openWorld('test-dungeon');
   for (const c of [A, B, C]) c.p = c.s.player!;
-  // RPG overhaul: a character without a class cannot hit (it picks one first).
-  for (const c of [A, B, C]) game.handleMessage(c.s, { t: 'classPick', cls: 'warrior', look: { body: 'm', skin: 0, hair: 0, hairColor: 0 } });
   setNight(game, false);
   world.day = 3;
   game.nests.update = () => {};
@@ -530,7 +524,6 @@ function testGame(seed: number): void {
     const m = mk();
     const bare = hitOnce(m);
     assert(bare > 0, 'no damage');
-    const def0 = A.p.power.def; // class / attribute defense before the gear (RPG overhaul)
     const taken0 = (() => {
       heal(A.p, 1000);
       damagePlayer(game, A.p, 2, { fromMonster: true }); // small: under the per-hit cap (COMBAT.hitCapFraction)
@@ -540,16 +533,13 @@ function testGame(seed: number): void {
     const st = gearStats(A.p.equip);
     assert(st.set === 3 && A.p.gear.atk === st.atk && A.p.gear.def === st.def && st.atk === 45 + 18 + GEAR_SET_BONUS[3].atk, `gear ${json(A.p.gear)}`);
     const geared = hitOnce(m);
-    // One pipeline (shared/combat.ts playerHitDamage), rounded once at the end. Since the RPG overhaul the class,
-    // attributes and the monster's armor multiply too, so only the ratio is checked (within the rounding).
-    const mult = gearAtkMult(A.p.power.atk);
-    const tol = (0.5 + 0.5 * mult) / bare + 1e-9;
-    assert(A.p.power.atk >= st.atk && Math.abs(geared / bare - mult) <= tol, `hit ${fmt(bare, 2)} → ${fmt(geared, 2)} (want ×${fmt(mult, 2)} ± ${fmt(tol, 2)})`);
+    // One pipeline (shared/combat.ts playerHitDamage), rounded once at the end.
+    const want = (atk: number) => playerHitDamage({ base: FIST.damage, upgrade: 0, strengthMult: A.p.eff.damageMult, gearAtk: atk, skillMult: 1, envMult: 1, crit: false });
+    assert(bare === want(0) && geared === want(st.atk), `hit ${fmt(bare, 2)} → ${fmt(geared, 2)} (want ${want(0)} → ${want(st.atk)}, ×${gearAtkMult(st.atk)})`);
     heal(A.p, 1000);
     damagePlayer(game, A.p, 2, { fromMonster: true });
     const taken1 = 1000 - A.p.hp;
-    const defRatio = gearDefMult(A.p.power.def) / gearDefMult(def0);
-    assert(A.p.power.def - def0 >= st.def && Math.abs(taken1 / taken0 - defRatio) < 1e-6, `taken ${fmt(taken0, 2)} → ${fmt(taken1, 2)} (want ×${fmt(defRatio, 3)})`);
+    assert(Math.abs(taken1 / taken0 - gearDefMult(st.def)) < 1e-6, `taken ${fmt(taken0, 2)} → ${fmt(taken1, 2)} (want ×${fmt(gearDefMult(st.def), 3)})`);
     f.monsters.delete(m.id);
     heal(A.p);
     return `atk ${st.atk} ×${fmt(gearAtkMult(st.atk), 2)}, def ${st.def} ×${fmt(gearDefMult(st.def), 2)}`;
@@ -669,10 +659,6 @@ function testGame(seed: number): void {
       heal(C.p, 1e6);
       C.p.x = boss.x + 1.2;
       C.p.y = boss.y;
-      // RPG overhaul: the slam comes with phase 2 (below 66% hp). 0.6 is above the first summon (0.66 is the phase
-      // line, summons at 0.66 too): count summons as done so no skeleton joins in.
-      boss.hp = boss.maxHp * 0.6;
-      f.summoned = 2;
       const mark = C.msgs.length;
       let slamAt = -1;
       sim(game, DUNGEON_BOSS_SLAM.every + DUNGEON_BOSS_SLAM.delay + 1.5, 0.05, () => {
@@ -688,7 +674,7 @@ function testGame(seed: number): void {
         monsterHitOnPlayer({
           amount: MONSTERS.dungeon_lord.damage * boss.dmgMult * DUNGEON_BOSS_SLAM.mult,
           toughnessMult: C.p.eff.damageTakenMult,
-          def: C.p.power.def,
+          def: C.p.gear.def,
           envMult: 1,
           maxHp: C.p.eff.maxHp,
           boss: true,
@@ -756,9 +742,7 @@ function testGame(seed: number): void {
       // Summon: next to the boss, hurt it below the first threshold.
       C.p.x = boss.x + 1.2;
       C.p.y = boss.y;
-      // RPG overhaul: summons at phase 2 (66%) and 40% hp; 0.6 is past the first only.
-      f.summoned = 0;
-      boss.hp = boss.maxHp * 0.6;
+      boss.hp = boss.maxHp * (DUNGEON_BOSS.summon.at[0] - 0.05);
       sim(game, 0.1);
       const adds = [...f.monsters.values()].filter((m) => m !== boss && m.kind === 'skeleton');
       assert(adds.length >= 1 && adds.length <= DUNGEON_BOSS.summon.count, `${adds.length} skeletons summoned`);

@@ -3,23 +3,17 @@
  *
  * Outgoing (player → monster), every modifier applied exactly once, in this order (playerHitDamage):
  *   base weapon damage (ItemDef.damage, FIST)
- *   × weapon rarity (RARITIES[rar].mult, rarity.ts)
  *   × weapon upgrade (1 + ITEM_LEVEL_DAMAGE · lvl, shop.ts)
  *   × Strength talent (TalentEffects.damageMult)
- *   × class + attributes for the damage type (power.ts typeMult: melee STR, ranged AGI, magic INT, class passives)
- *     × (1 + warrior crowd bonus)
- *   × gear Attack (gearAtkMult(PowerStats.atk) = 1 + atk / 100, gear.ts; atk affixes included)
+ *   × gear Attack (gearAtkMult(atk) = 1 + atk / 100, gear.ts)
  *   × skill multiplier (skills.ts, 1 for a normal hit)
- *   × statuses (attacker's rage, target's mark + the ranger's mark bonus; status.ts)
- *   × target armor (armorMult(monster armor, PowerStats.pen))
  *   × environment (night fog FOG_DAMAGE_MULT outside every fence, 1 otherwise)
- *   × critical (PowerStats.critMult on a crit, 1 otherwise)
+ *   × critical (COMBAT.critMult on a crit, 1 otherwise)
  *   → rounded, at least COMBAT.minDamage.
  *
  * Incoming (monster → player, monsterHitOnPlayer):
- *   monster damage (MonsterDef.damage × spawn and tier multipliers) × Thick Skin talent and guardian passive
- *   (TalentEffects.damageTakenMult after withPower) × Defense: 100 / (100 + PowerStats.def)
- *   × statuses (guard, iron, rage: statusTakenMult) × environment (fog FOG_DAMAGE_TAKEN_MULT)
+ *   monster damage (MonsterDef.damage × spawn multiplier) × Thick Skin talent (damageTakenMult)
+ *   × Defense: 100 / (100 + total def) × environment (fog FOG_DAMAGE_TAKEN_MULT)
  *   → capped at COMBAT.hitCapFraction (boss: bossHitCapFraction) of the player's max hp, so no single monster hit
  *     kills a full-health player. Hunger and other non-monster damage are not capped.
  *
@@ -28,8 +22,7 @@
 import { FIST, ITEMS, MONSTERS } from './data';
 import { gearAtkMult, gearDefMult } from './gear';
 import { ITEM_LEVEL_DAMAGE } from './shop';
-import { RARITIES } from './rarity';
-import type { ItemId, MonsterKind, Rarity } from './types';
+import type { ItemId, MonsterKind } from './types';
 import { HIT_RANGE, HIT_STAMINA_COST } from './constants';
 
 export const COMBAT = {
@@ -70,13 +63,13 @@ export interface WeaponStats {
   animMs: number;
   /** Tiles a melee hit pushes the monster back (spear). */
   knockback: number;
-  /** Bow / staff: ammo item (null = none needed: the druid staff), projectile speed, magic (staff bolt: magic damage). */
-  ranged: { range: number; ammo: ItemId | null; speed: number; magic: boolean } | null;
+  /** Bow: ammo item and projectile speed. */
+  ranged: { range: number; ammo: ItemId; speed: number } | null;
 }
 
 export function weaponStats(held: ItemId | null): WeaponStats {
   const d = held ? ITEMS[held] : null;
-  const ranged = d?.ranged ? { range: d.ranged.range, ammo: d.ranged.ammo ?? null, speed: d.ranged.speed ?? COMBAT.arrowSpeed, magic: !!d.ranged.magic } : null;
+  const ranged = d?.ranged ? { range: d.ranged.range, ammo: d.ranged.ammo, speed: d.ranged.speed ?? COMBAT.arrowSpeed } : null;
   const isWeapon = !!d?.damage;
   return {
     damage: (isWeapon && d!.damage) || FIST.damage,
@@ -94,55 +87,29 @@ export function weaponStats(held: ItemId | null): WeaponStats {
 export interface HitInputs {
   /** Base weapon damage (WeaponStats.damage). */
   base: number;
-  /** Rarity of the held weapon (0 = common; missing = 0). */
-  rarity?: Rarity;
   /** Upgrade level of the held weapon (0..5). */
   upgrade: number;
   /** TalentEffects.damageMult. */
   strengthMult: number;
-  /** Class + attributes for this damage type (power.ts typeMult × (1 + warriorCrowdBonus)); missing = 1. */
-  classMult?: number;
-  /** Total attack points (PowerStats.atk: gear + atk affixes). */
+  /** Total gear attack points (PlayerGear.atk). */
   gearAtk: number;
   /** Skill damage multiplier, 1 for a normal hit. */
   skillMult: number;
-  /** Statuses: attacker's rage (1 + power) × target's mark (statusVulnMult, + ranger markBonus); missing = 1. */
-  statusMult?: number;
-  /** Target monster armor and the attacker's penetration (armorMult); missing = 0. */
-  armor?: number;
-  pen?: number;
   /** Environment: FOG_DAMAGE_MULT in the night fog, else 1. */
   envMult: number;
   crit: boolean;
-  /** Crit multiplier (PowerStats.critMult); missing = COMBAT.critMult. */
-  critMult?: number;
 }
-
 
 export function playerHitDamage(h: HitInputs): number {
   const raw =
     h.base *
-    (RARITIES[h.rarity ?? 0]?.mult ?? 1) *
     (1 + ITEM_LEVEL_DAMAGE * Math.max(0, h.upgrade)) *
     h.strengthMult *
-    (h.classMult ?? 1) *
     gearAtkMult(h.gearAtk) *
     h.skillMult *
-    (h.statusMult ?? 1) *
-    armorMult(h.armor ?? 0, h.pen ?? 0) *
     h.envMult *
-    (h.crit ? (h.critMult ?? COMBAT.critMult) : 1);
+    (h.crit ? COMBAT.critMult : 1);
   return Math.max(COMBAT.minDamage, Math.round(raw));
-}
-
-/** Monster armor after penetration: damage × 100 / (100 + max(0, armor − pen)). */
-export function armorMult(armor: number, pen: number): number {
-  return 100 / (100 + Math.max(0, armor - Math.max(0, pen)));
-}
-
-/** Healing after the healer's power (PowerStats.healMult), rounded, at least 1 when base > 0. */
-export function healAmount(base: number, healMult: number): number {
-  return base > 0 ? Math.max(1, Math.round(base * healMult)) : 0;
 }
 
 /** Crit chance of a hit: the weapon's own plus bonuses (Battle Focus), clamped to COMBAT.maxCritChance. */
@@ -150,29 +117,22 @@ export function critChance(weapon: WeaponStats, bonus = 0): number {
   return Math.max(0, Math.min(COMBAT.maxCritChance, weapon.crit + bonus));
 }
 
-/** Damage type of a normal hit with this weapon: staff bolts are magic, bows ranged, everything else melee. */
-export function weaponDamageType(w: WeaponStats): 'melee' | 'ranged' | 'magic' {
-  return w.ranged ? (w.ranged.magic ? 'magic' : 'ranged') : 'melee';
-}
-
 /** Inputs of one hit a player takes from a monster or boss. */
 export interface TakenInputs {
   amount: number;
   /** TalentEffects.damageTakenMult. */
   toughnessMult: number;
-  /** Total defense points (PowerStats.def). */
+  /** Total gear defense points. */
   def: number;
-  /** statusTakenMult of the player (guard, iron, rage); missing = 1. */
-  statusMult?: number;
   /** FOG_DAMAGE_TAKEN_MULT in the night fog, else 1. */
   envMult: number;
   maxHp: number;
   boss: boolean;
 }
 
-/** Damage = incoming × talent × 100 / (100 + def) × statuses × fog, capped per hit (COMBAT.hitCapFraction). Not rounded. */
+/** Damage = incoming × talent × 100 / (100 + def) × fog, capped per hit (COMBAT.hitCapFraction). Not rounded. */
 export function monsterHitOnPlayer(t: TakenInputs): number {
-  const dmg = t.amount * t.toughnessMult * gearDefMult(t.def) * (t.statusMult ?? 1) * t.envMult;
+  const dmg = t.amount * t.toughnessMult * gearDefMult(t.def) * t.envMult;
   const cap = t.maxHp * (t.boss ? COMBAT.bossHitCapFraction : COMBAT.hitCapFraction);
   return Math.max(0, Math.min(dmg, cap));
 }

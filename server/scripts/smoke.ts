@@ -38,7 +38,6 @@ import {
   walkPath,
   type Msg,
 } from './smoke-lib';
-import { classesMode } from './smoke-classes';
 import { dungeonMode } from './smoke-dungeon';
 import { resetMode } from './smoke-reset';
 import { shopMode } from './smoke-shop';
@@ -287,22 +286,17 @@ async function main(): Promise<void> {
       return kicked.reason;
     });
 
-    // SMOKE_ONLY=classes,skills (comma list) runs only those modes after the basic steps (default: all of them).
-    const only = process.env.SMOKE_ONLY?.split(',').map((x) => x.trim());
-    const want = (mode: string) => !only || only.includes(mode);
-    if (want('house')) await houseMode({ dataDir, admin, clients, extraDirs });
+    await houseMode({ dataDir, admin, clients, extraDirs });
     // NPC shop, stacks and item upgrades (smoke-shop.ts), on the world houseMode leaves open.
-    if (want('shop')) await shopMode({ clients });
+    await shopMode({ clients });
     // Crafting rule, player list and direct trade (smoke-trade.ts), on the same running world.
-    if (want('trade')) await tradeMode({ clients });
+    await tradeMode({ clients });
     // Gear and dungeons (smoke-dungeon.ts): the admin wears a set, opens a gate, goes in, fights, comes out.
-    if (want('dungeon')) await dungeonMode({ clients });
+    await dungeonMode({ clients });
     // Active skills (smoke-skills.ts): learn, bar, cast, cooldown refusals, kept across a server restart.
-    if (want('skills')) await skillsMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
-    // Classes (smoke-classes.ts): no class refuses hits, pick, starter items, attributes, a skill per class, change.
-    if (want('classes')) await classesMode({ clients });
+    await skillsMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
     // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
-    if (want('reset')) await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
+    await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
   } catch (err) {
     if (!(err instanceof StepFailed)) {
       countFailure();

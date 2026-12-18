@@ -43,21 +43,16 @@ export function canFit(inv: Inventory, item: ItemId, qty: number): boolean {
   return addItem(copy, item, qty) === 0;
 }
 
-/** Not upgraded, no rarity, no affixes (RPG overhaul 2026-12-18: rarity counts like an upgrade here). */
-function plain(s: { lvl?: number; rar?: number; aff?: unknown[] }): boolean {
-  return !(s.lvl && s.lvl > 0) && !(s.rar && s.rar > 0) && !(s.aff && s.aff.length);
-}
-
 /**
- * Removes qty of item, taking from the last stacks first, and plain copies before upgraded (Slot.lvl) or rare
- * (Slot.rar / aff) ones. Mutates inv. Returns the amount actually removed.
+ * Removes qty of item, taking from the last stacks first, and plain copies before upgraded ones (Slot.lvl).
+ * Mutates inv. Returns the amount actually removed.
  */
 export function removeItem(inv: Inventory, item: ItemId, qty: number): number {
   let left = qty;
   for (const upgraded of [false, true]) {
     for (let i = inv.length - 1; i >= 0 && left > 0; i--) {
       const s = inv[i];
-      if (s && s.item === item && !plain(s) === upgraded) {
+      if (s && s.item === item && !!(s.lvl && s.lvl > 0) === upgraded) {
         const take = Math.min(s.qty, left);
         s.qty -= take;
         left -= take;
@@ -68,10 +63,10 @@ export function removeItem(inv: Inventory, item: ItemId, qty: number): number {
   return qty - left;
 }
 
-/** How many of item are held without an upgrade level, rarity or affixes (what the market may take). */
+/** How many of item are held without an upgrade level (what the market may take). */
 export function countPlain(inv: Inventory, item: ItemId): number {
   let n = 0;
-  for (const s of inv) if (s && s.item === item && plain(s)) n += s.qty;
+  for (const s of inv) if (s && s.item === item && !(s.lvl && s.lvl > 0)) n += s.qty;
   return n;
 }
 

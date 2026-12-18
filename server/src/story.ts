@@ -87,9 +87,7 @@ export class StorySystem {
       case 'craft':
         // Owning one counts at any check: tools are crafted only while you own none (craftOnce), so a player
         // whose bow sits in the house storage could otherwise never finish the goal.
-        if ((ev?.kind === 'craft' && ev.item === c.item) || ownsItem(p.inv, this.game.storedTools(p.key), c.item)) return true;
-        // RPG overhaul 2026-12-18: the "Cung tên" goal (a weapon that shoots over the fence) also accepts the druid staff.
-        return c.item === 'bow' && ownsItem(p.inv, this.game.storedTools(p.key), 'wood_staff');
+        return (ev?.kind === 'craft' && ev.item === c.item) || ownsItem(p.inv, this.game.storedTools(p.key), c.item);
       default:
         return ev?.kind === c.kind;
     }

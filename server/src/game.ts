@@ -21,7 +21,6 @@ import {
   inFog,
   innateLabel,
   isNight,
-  sanitizeAttrAlloc,
   talentPointsForLevel,
   talentPointsSpent,
   type BannerKind,
@@ -37,7 +36,6 @@ import { BloodMoon } from './bloodmoon';
 import { BossSystem, clearLair } from './boss';
 import { effectiveCoreLevel, handleBuild, handleDemolish } from './buildings';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
-import { handleAttrAdd, handleAttrReset, handleClassChange, handleClassPick, handleLook, handleReforge } from './classes';
 import { PATHS, type GameConfig } from './config';
 import { DungeonSystem } from './dungeons';
 import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
@@ -379,7 +377,6 @@ export class Game {
       coreLevel: effectiveCoreLevel(this, p.key),
       townId: this.towns.townIdOf(p.key),
       goalProgress: this.story.progress(p),
-      now: this.world.simTime,
     });
     const stored = this.storedTools(p.key);
     if (stored.length) st.stored = stored;
@@ -688,19 +685,6 @@ export class Game {
         return handleSkillReset(this, s, p);
       case 'skillBar':
         return handleSkillBar(this, s, p, m);
-      // Classes, look, attributes, reforge (RPG overhaul 2026-12-18)
-      case 'classPick':
-        return handleClassPick(this, s, p, m);
-      case 'classChange':
-        return handleClassChange(this, s, p, m);
-      case 'look':
-        return handleLook(this, s, p, m);
-      case 'attrAdd':
-        return handleAttrAdd(this, s, p, m);
-      case 'attrReset':
-        return handleAttrReset(this, s, p);
-      case 'reforge':
-        return handleReforge(this, s, p, m);
       // Market
       case 'market':
         return this.market.handleList(s);
@@ -865,7 +849,6 @@ export class Game {
         p.xp = 0;
         if (talentPointsSpent(p.talents) > talentPointsForLevel(p.level)) setTalents(p, {});
         loadSkills(p, p.skills, p.skillBar); // a lower level: skills refunded if they no longer fit
-        p.alloc = sanitizeAttrAlloc(p.alloc, p.level); // and attribute points
         refreshEffects(p);
         if (!p.dead) {
           p.hp = p.eff.maxHp;
@@ -1070,7 +1053,7 @@ export class Game {
     const entries: { s: Session; p: Player; zone: string | undefined; st: ReturnType<typeof publicState> }[] = [];
     for (const s of this.sessions.values()) {
       const p = s.player;
-      if (s.inWorld && p && s.ws.readyState === 1) entries.push({ s, p, zone: zoneOf(p), st: publicState(p, this.towns.townOf(p.key)?.name ?? null, this.world.simTime) });
+      if (s.inWorld && p && s.ws.readyState === 1) entries.push({ s, p, zone: zoneOf(p), st: publicState(p, this.towns.townOf(p.key)?.name ?? null) });
     }
     if (!entries.length) return;
     const now = this.world.simTime;

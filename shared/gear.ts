@@ -18,7 +18,6 @@
  */
 import { ITEMS } from './data';
 import { slotLevel } from './shop';
-import { rarityMult } from './rarity';
 import type { Equipment, GearPart, GearTier, ItemId, Slot } from './types';
 
 /** Display order of the equipment slots. */
@@ -63,8 +62,7 @@ export function gearPart(item: ItemId): GearPart | null {
 export function gearPieceStats(slot: Slot | null | undefined): { atk: number; def: number } {
   const g = slot ? ITEMS[slot.item].gear : undefined;
   if (!g) return { atk: 0, def: 0 };
-  // RPG overhaul 2026-12-18: rarity multiplies the base before the upgrade level (rarity.ts).
-  const mult = rarityMult(slot) * (1 + GEAR_LEVEL_BONUS * slotLevel(slot));
+  const mult = 1 + GEAR_LEVEL_BONUS * slotLevel(slot);
   return { atk: Math.round(g.atk * mult), def: Math.round(g.def * mult) };
 }
 

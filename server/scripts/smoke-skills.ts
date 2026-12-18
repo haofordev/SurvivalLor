@@ -49,7 +49,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     let mark = pl.mark();
     admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: 10 });
     await pl.waitMe((me) => me.level === 10, { since: mark });
-    const locked = await expectToast(pl, () => pl.send({ t: 'skillLearn', id: 'execution' }), /cấp 12/);
+    const locked = await expectToast(pl, () => pl.send({ t: 'skillLearn', id: 'explosive_arrow' }), /cấp 12/);
     mark = pl.mark();
     pl.send({ t: 'skillLearn', id: 'heavy_strike' });
     pl.send({ t: 'skillLearn', id: 'heavy_strike' });
@@ -57,14 +57,14 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     pl.send({ t: 'skillLearn', id: 'second_wind' });
     const me = await pl.waitMe((m) => m.skills?.heavy_strike === 2 && m.skills?.battle_focus === 1 && m.skills?.second_wind === 1, { since: mark });
     assert(me.skillPoints === skillPointsForLevel(10) - 4, `skill points ${me.skillPoints}`);
-    assert(me.skillBar?.join() === 'heavy_strike,battle_focus,second_wind,', `bar ${JSON.stringify(me.skillBar)}`);
+    assert(me.skillBar?.join() === 'heavy_strike,battle_focus,second_wind', `bar ${JSON.stringify(me.skillBar)}`);
     return `${locked}; ${me.skillPoints} points left`;
   });
 
   await step('skills: set the bar, cast Battle Focus (focus, skillCd, PlayerState.cast); cooldown and GCD refuse the next casts', async () => {
     let mark = pl.mark();
     pl.send({ t: 'skillBar', bar: ['second_wind', 'battle_focus', 'heavy_strike'] });
-    await pl.waitMe((m) => m.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,', { since: mark });
+    await pl.waitMe((m) => m.skillBar?.join() === 'second_wind,battle_focus,heavy_strike', { since: mark });
     mark = pl.mark();
     pl.send({ t: 'skill', slot: 1, x: pl.pos.x, y: pl.pos.y });
     const me = await pl.waitMe((m) => (m.focus ?? 0) > 0, { since: mark });
@@ -95,7 +95,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     mark = pl.mark();
     const me = wel.me.skills ? wel.me : await pl.waitMe(() => true, { since: mark });
     assert(me.skills?.heavy_strike === 2 && me.skills?.battle_focus === 1 && me.skills?.second_wind === 1, `skills ${JSON.stringify(me.skills)}`);
-    assert(me.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,', `bar ${JSON.stringify(me.skillBar)}`);
+    assert(me.skillBar?.join() === 'second_wind,battle_focus,heavy_strike', `bar ${JSON.stringify(me.skillBar)}`);
     mark = pl.mark();
     pl.send({ t: 'skillReset' });
     const reset = await pl.waitMe((m) => !Object.keys(m.skills ?? {}).length, { since: mark });

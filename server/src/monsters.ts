@@ -11,8 +11,8 @@ import {
   BOSS_SKILLS,
   BUILDINGS,
   COMBAT,
+  DUNGEON_BOSS,
   EARLY_DAYS,
-  HOME_BIOME_RADIUS,
   HUNT_ALERT_RANGE,
   LEAVE_DIST,
   LEAVE_SEC,
@@ -33,35 +33,11 @@ import {
   monsterWindup,
   moveCircle,
   tileBlocked,
-  type BiomeId,
   type MonsterKind,
   type MonsterState,
 } from '../../shared/index';
-import type { CcMemory, MonsterMod, MonsterTier, StatusId, StatusInst } from '../../shared/index';
 import { bossRage, isEnraged } from './bossSkills';
-import {
-  NEST_TIER_FACTOR,
-  alertPack,
-  ambushCheck,
-  applyTier,
-  archetypeBusy,
-  archetypeEngage,
-  attackRate,
-  behaviorOf,
-  biomeAt,
-  bossTick,
-  ecologyKind,
-  initRpg,
-  moveSpeed,
-  onIdle,
-  openWorldHost,
-  preTick,
-  rollTier,
-  rpgState,
-  tauntedBy,
-  type Host,
-} from './monsterai';
-import { damageBuilding, damageMonster, isBossKind, monsterHitsPlayer } from './combat';
+import { damageBuilding, damageMonster, monsterHitsPlayer } from './combat';
 import type { Game } from './game';
 import { houseLike } from './houses';
 import { zoneOf, type Player } from './players';
@@ -129,58 +105,6 @@ export interface Monster {
   windReach?: number;
   windDmg?: number;
   windCd?: number;
-  // ---------------------------------------------------------------- RPG overhaul 2026-12-18
-  // Shared by both server work streams: status.ts (statuses, CC) and the monster AI / tiers. Optional so existing
-  // spawn code keeps compiling; treat missing as empty / none.
-  /** Active statuses (shared/status.ts); ticked by server/src/status.ts tickMonsterStatus. */
-  status?: StatusInst[];
-  /** CC diminishing-returns memory (shared/status.ts ccDuration). */
-  cc?: CcMemory;
-  /** Elite / champion (MONSTER_TIERS) and its modifiers. */
-  tier?: MonsterTier;
-  mods?: MonsterMod[];
-  /** Level shown to clients (monsterLevel). */
-  lv?: number;
-  /** Armor points (MonsterDef.armor + 'armored' mod), used by armorMult. */
-  armor?: number;
-  /** Boss phase 1..3. */
-  phase?: number;
-  /** Ambusher still hidden (MonsterState.hide). */
-  hidden?: boolean;
-  /** Summoned minion (no drops); summoner id. */
-  minionOf?: string;
-  /** AI state (monster archetypes): idle / patrol / chase / attack / skill / retreat / return. */
-  ai?: 'idle' | 'patrol' | 'chase' | 'attack' | 'skill' | 'retreat' | 'return';
-  /** Archetype timers (simTime): next ranged shot / slam / summon / leap. */
-  nextSkill?: number;
-  /** Taunt: attacks only this player (account key) until tauntUntil (simTime). */
-  tauntKey?: string;
-  tauntUntil?: number;
-  /** simTime of the last damage taken (regenerating mod). */
-  lastHurt?: number;
-  // ---- monster AI runtime (monsterai.ts)
-  /** hp at the end of the last tick (lastHurt detection). */
-  prevHp?: number;
-  /** Pending telegraphed slam (MonsterDef.slam): lands at simTime `at`. */
-  slam?: { x: number; y: number; r: number; at: number; mult: number; status?: StatusId; statusDur?: number };
-  nextSlam?: number;
-  /** Ambusher leap in progress. */
-  leap?: { x: number; y: number; until: number };
-  nextSummon?: number;
-  retreatUntil?: number;
-  nextRetreat?: number;
-  /** Ambusher: simTime since it has had nobody to fight (hides again after REHIDE_SEC). */
-  idleSince?: number;
-  /** Wolf pack alert: goes for this player until packUntil. */
-  packKey?: string;
-  packUntil?: number;
-  /** Boss hp scaling: max hp for one player, and the player count it is scaled for. */
-  baseMaxHp?: number;
-  bossN?: number;
-  /** Necromancer minion: crumbles when its summoner is gone. */
-  minionVanish?: boolean;
-  /** Flyer weave phase. */
-  weave?: number;
 }
 
 export interface SpawnOptions {
@@ -195,15 +119,9 @@ export interface SpawnOptions {
   power?: number;
   /** spawnAround: called with each monster it spawned (boss summons send fx 'summon'). */
   onSpawn?: (m: Monster) => void;
-  /** Summoned minion of this monster id: never tiered (MonsterState.minion). */
-  minionOf?: string;
-  /** Never roll a tier (raiders on days 1–2, scripted spawns). */
-  noTier?: boolean;
 }
 
 const GLOBAL_CAP = 100;
-/** Ambient daytime monsters (wolves and biome kinds) at most this many per player in the world (was 1 wolf each). */
-const WILD_PER_PLAYER = 1.5;
 const BLOOD_MOON_CAP = 160;
 const ZOMBIE_SPAWN_INTERVAL = 3;
 const WOLF_SPAWN_INTERVAL = 4;
@@ -244,12 +162,12 @@ export function monsterRadius(kind: MonsterKind): number {
 
 /** Snapshot of a monster; `now` = world simTime (for MonsterState.raid). */
 export function monsterState(m: Monster, now: number): MonsterState {
-  const st: MonsterState = { id: m.id, kind: m.kind, x: round2(m.x), y: round2(m.y), a: round2(m.a), hp: round1(Math.max(0, m.hp)), maxHp: m.maxHp, ...rpgState(m, now) };
+  const st: MonsterState = { id: m.id, kind: m.kind, x: round2(m.x), y: round2(m.y), a: round2(m.a), hp: round1(Math.max(0, m.hp)), maxHp: m.maxHp };
   const raid = raidTarget(m, now);
   if (raid) st.raid = raid;
   if (m.windUntil !== undefined) st.wind = round2(Math.max(0, m.windUntil - now));
   const def = MONSTERS[m.kind];
-  if (def.dungeonBoss ? (m.phase ?? 1) >= 3 : isEnraged(m)) st.enraged = true;
+  if (def.dungeonBoss ? m.hp < m.maxHp * DUNGEON_BOSS.enrage.below : isEnraged(m)) st.enraged = true;
   return st;
 }
 
@@ -273,19 +191,8 @@ export class MonsterSystem {
   private readonly fields = new Map<string, HouseField>();
   /** Days 1..EARLY_DAYS: players inside their own safe zone this tick (see isSheltered). */
   private readonly sheltered = new Set<Player>();
-  /** Archetype host of the open world (monsterai.ts). */
-  private hostCache: Host | null = null;
 
   constructor(private readonly game: Game) {}
-
-  get host(): Host {
-    return (this.hostCache ??= openWorldHost(this.game));
-  }
-
-  /** Walking speed of an open-world monster this tick: tier, swift mod, statuses (slow, root, stun), boss rage. */
-  speedOf(m: Monster): number {
-    return moveSpeed(m, MONSTERS[m.kind].speed * bossRage(m).speed, this.game.world.simTime);
-  }
 
   get cap(): number {
     return this.game.blood.isBloodNight() ? BLOOD_MOON_CAP : GLOBAL_CAP;
@@ -296,17 +203,8 @@ export class MonsterSystem {
     this.updateSheltered(players);
     this.spawn(dt, players);
     this.game.nests.update(dt, players);
-    const map = this.game.monsters;
-    for (const m of [...map.values()]) {
-      if (map.get(m.id) !== m) continue;
-      // A necromancer's minion crumbles when its summoner is gone.
-      if (m.minionOf && m.minionVanish && !map.has(m.minionOf)) {
-        map.delete(m.id);
-        this.game.sendNear(m.x, m.y, { t: 'fx', kind: 'summon', x: round2(m.x), y: round2(m.y) });
-        continue;
-      }
-      bossTick(this.game, m, players);
-      if (!preTick(this.game, m, map, dt)) continue; // died of a status, or stunned
+    for (const m of [...this.game.monsters.values()]) {
+      if (!this.game.monsters.has(m.id)) continue;
       if (MONSTERS[m.kind].boss) this.game.boss.ai(m, dt, players);
       else this.updateOne(m, dt, players);
     }
@@ -375,9 +273,9 @@ export class MonsterSystem {
    * A new monster object with a game-wide unique id ("m<n>"), NOT added anywhere: HP = def.maxHp × hpMult,
    * damage × dmgMult. Open-world monsters go through add(); dungeons.ts keeps its own per-floor maps.
    */
-  create(kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number, floor = 0): Monster {
+  create(kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number): Monster {
     const maxHp = Math.max(1, Math.round(MONSTERS[kind].maxHp * hpMult));
-    const m: Monster = {
+    return {
       id: `m${this.nextId++}`,
       kind,
       x,
@@ -395,10 +293,7 @@ export class MonsterSystem {
       steerSide: 1,
       steerUntil: 0,
       fxAcc: 0,
-      weave: (this.nextId * 2.399963) % (Math.PI * 2), // no Math.random here: keeps other rolls' sequences
     };
-    initRpg(m, this.game.world.day, floor);
-    return m;
   }
 
   /** Adds a monster; non-boss monsters are scaled by monsterScale(day, night) now. */
@@ -413,14 +308,6 @@ export class MonsterSystem {
     if (opts.nestId) m.nestId = opts.nestId;
     if (opts.huntKey) m.huntKey = opts.huntKey;
     if (opts.stalker) m.stalker = true;
-    if (opts.minionOf) m.minionOf = opts.minionOf;
-    // Tiers (elite / champion): never bosses, minions, scripted spawns, or raiders / hunters / stalkers on days 1–2;
-    // nest guards at NEST_TIER_FACTOR of the chance.
-    const early = world.day <= EARLY_DAYS && !!(opts.raidCoreId || opts.huntKey || opts.stalker);
-    if (!def.boss && !def.nestBoss && !def.dungeonBoss && !opts.minionOf && !opts.noTier && !early) {
-      const tier = rollTier(world.day, 0, undefined, opts.nestId ? NEST_TIER_FACTOR : 1);
-      if (tier) applyTier(m, tier, world.day);
-    }
     this.game.monsters.set(m.id, m);
     return m;
   }
@@ -451,11 +338,9 @@ export class MonsterSystem {
     this.wolfTimer += dt;
     if (this.wolfTimer >= WOLF_SPAWN_INTERVAL) {
       this.wolfTimer = 0;
-      // Ambient non-zombie monsters (wolves and the biome kinds of MONSTER_ECOLOGY's day table).
-      let wild = 0;
-      for (const m of monsters.values()) if (!MONSTERS[m.kind].nightOnly && !m.nestId && !m.huntKey && !m.raidCoreId && !m.minionOf && !isBossKind(m.kind)) wild++;
-      const limit = Math.max(1, Math.ceil(players.length * WILD_PER_PLAYER));
-      if (alive.length && wild < limit && monsters.size < this.cap) this.trySpawnWild(alive, players);
+      let wolves = 0;
+      for (const m of monsters.values()) if (m.kind === 'wolf' && !m.nestId && !m.huntKey) wolves++;
+      if (alive.length && wolves < players.length && monsters.size < this.cap) this.trySpawnWolf(alive, players);
     }
   }
 
@@ -492,24 +377,12 @@ export class MonsterSystem {
       const y = ty + 0.5;
       if (players.some((q) => Math.hypot(q.x - x, q.y - y) < 12)) continue;
       if (this.isLit(x, y) || this.nearHome(x, y)) continue;
-      // Biome ecology (MONSTER_ECOLOGY night table): zombies mostly, plus the biome's own night monsters.
-      const kind = ecologyKind(this.biomeAt(x, y), true, this.game.world.day);
-      if (kind !== 'zombie' && !this.spawnTileOk(tx, ty, kind)) continue;
-      this.add(kind, x, y);
+      this.add('zombie', x, y);
       return;
     }
   }
 
-  /** Biome of an open-world spot for spawning (home-site region within HOME_BIOME_RADIUS, else 'wild'). */
-  biomeAt(x: number, y: number): BiomeId | 'wild' {
-    return biomeAt(this.game, x, y, HOME_BIOME_RADIUS);
-  }
-
-  /**
-   * Ambient monster away from players: by day a kind of the tile's biome (MONSTER_ECOLOGY day table; wolves only on
-   * forest ground, as before), at night forest wolves only (the night table is used by the zombie spawner).
-   */
-  private trySpawnWild(alive: Player[], players: Player[]): void {
+  private trySpawnWolf(alive: Player[], players: Player[]): void {
     const world = this.game.world;
     const night = isNight(world.t, this.game.dayFraction);
     for (let i = 0; i < 25; i++) {
@@ -518,15 +391,12 @@ export class MonsterSystem {
       const d = 16 + Math.random() * 24;
       const tx = Math.floor(p.x + Math.cos(ang) * d);
       const ty = Math.floor(p.y + Math.sin(ang) * d);
-      if (!world.inBounds(tx, ty)) continue;
+      if (!world.inBounds(tx, ty) || world.terrainAt(tx, ty) !== Terrain.Forest || !this.spawnTileOk(tx, ty, 'wolf')) continue;
       const x = tx + 0.5;
       const y = ty + 0.5;
-      const kind: MonsterKind = night ? 'wolf' : ecologyKind(this.biomeAt(x, y), false, world.day);
-      if (kind === 'wolf' && world.terrainAt(tx, ty) !== Terrain.Forest) continue;
-      if (!this.spawnTileOk(tx, ty, kind)) continue;
       if (players.some((q) => Math.hypot(q.x - x, q.y - y) < 15)) continue;
       if (night && this.nearHome(x, y)) continue;
-      this.add(kind, x, y);
+      this.add('wolf', x, y);
       return;
     }
   }
@@ -584,7 +454,7 @@ export class MonsterSystem {
     const ux = d > 1e-6 ? dx / d : Math.cos(m.a);
     const uy = d > 1e-6 ? dy / d : Math.sin(m.a);
     m.a = Math.atan2(uy, ux);
-    this.chase(m, ux, uy, this.speedOf(m) * dt, m.x + ux * 50, m.y + uy * 50);
+    this.chase(m, ux, uy, MONSTERS[m.kind].speed * dt, m.x + ux * 50, m.y + uy * 50);
   }
 
   // ---------------------------------------------------------------- AI
@@ -614,11 +484,8 @@ export class MonsterSystem {
 
     // A melee wind-up in progress takes the tick (boss-skill users tick it in their own AI, after their skills).
     if (!BOSS_SKILLS[m.kind] && this.tickWindup(m)) return;
-    // A telegraphed slam or an ambusher's leap in progress (monsterai.ts).
-    if (archetypeBusy(this.host, m, players, dt)) return;
 
     if (m.leaving) {
-      m.ai = 'retreat';
       this.leave(m, dt);
       return;
     }
@@ -636,17 +503,6 @@ export class MonsterSystem {
       game.monsters.delete(m.id);
       return;
     }
-
-    // Taunted (status.ts): only the taunting player, wherever it is.
-    const now = world.simTime;
-    const taunt = isBossKind(m.kind) ? undefined : tauntedBy(game, m, now); // bosses: in their own AI
-    if (taunt) {
-      if (m.hidden) m.hidden = false;
-      this.engage(m, taunt, Math.hypot(taunt.x - m.x, taunt.y - m.y), dt);
-      return;
-    }
-    // Hidden ambusher: still until someone comes close, then it leaps (monsterai.ts).
-    if (ambushCheck(this.host, m, players)) return;
 
     // Days 1–2 hunter: goes after its player until they are back in their safe zone (or die / leave / get far).
     // From day EARLY_DAYS + 1 nobody is hunted any more ("Rừng đã mở"): a night hunter left over from day 2 stops
@@ -692,7 +548,6 @@ export class MonsterSystem {
     if (m.nestId && game.nests.ai(m, dt, players)) return;
 
     const aggro = core ? RAID_AGGRO : def.aggroRange;
-    const hadTarget = m.ai === 'chase' || m.ai === 'attack' || m.ai === 'skill' || m.ai === 'retreat';
     let target: Player | null = null;
     let targetDist = Infinity;
     for (const p of players) {
@@ -703,27 +558,14 @@ export class MonsterSystem {
         targetDist = d;
       }
     }
-    // Wolf pack alert: a pack member went for this player.
-    if (!target && !core && m.packKey && (m.packUntil ?? 0) > now) {
-      const p = game.players.get(m.packKey);
-      if (p && !p.dead && !p.dungeon && !this.sheltered.has(p) && Math.hypot(p.x - m.x, p.y - m.y) <= def.aggroRange * 3) {
-        target = p;
-        targetDist = Math.hypot(p.x - m.x, p.y - m.y);
-      }
-    }
     if (target) {
-      if (!hadTarget) alertPack(this.host, m, target);
-      m.idleSince = undefined;
       this.engage(m, target, targetDist, dt);
       return;
     }
-    onIdle(m, now);
     if (core) {
-      m.ai = 'chase';
-      this.walkToHouse(m, core, this.speedOf(m) * dt);
+      this.walkToHouse(m, core, def.speed * dt);
       return;
     }
-    m.ai = 'patrol';
     this.wander(m, dt);
   }
 
@@ -807,24 +649,19 @@ export class MonsterSystem {
     const dx = target.x - m.x;
     const dy = target.y - m.y;
     m.a = Math.atan2(dy, dx);
+    const split = fenceSeparates(this.game.world.byType('core'), m.x, m.y, target.x, target.y);
+    // Bosses reach further (bossReach) and, enraged, move and attack faster (bossRage); both 0 / 1 for others.
+    const rage = bossRage(m);
     if (m.windUntil !== undefined) {
       this.tickWindup(m); // normally already resolved by the AI this tick
       return;
     }
-    m.targetKey = target.key;
-    // Archetypes (ranged, caster, flyer, slams): monsterai.ts; false = plain melee below.
-    if (archetypeEngage(this.host, m, target, dist, dt)) return;
-    const split = fenceSeparates(this.game.world.byType('core'), m.x, m.y, target.x, target.y);
-    // Bosses reach further (bossReach) and, enraged, move and attack faster (bossRage); both 0 / 1 for others.
-    const rage = bossRage(m);
     const reach = PLAYER_RADIUS + monsterRadius(m.kind) + 0.4 + bossReach(m.kind);
     if (!split && dist <= reach) {
-      m.ai = 'attack';
-      if (this.game.world.simTime >= m.nextAttack) this.startWindup(m, target, reach, def.damage * m.dmgMult, def.attackCooldown, rage.rate * attackRate(m));
+      if (this.game.world.simTime >= m.nextAttack) this.startWindup(m, target, reach, def.damage * m.dmgMult, def.attackCooldown, rage.rate);
       return;
     }
-    m.ai = 'chase';
-    if (dist > 1e-6) this.chase(m, dx / dist, dy / dist, this.speedOf(m) * dt, target.x, target.y);
+    if (dist > 1e-6) this.chase(m, dx / dist, dy / dist, def.speed * rage.speed * dt, target.x, target.y);
   }
 
   // ---------------------------------------------------------------- Wind-up, knockback (combat.ts update)
@@ -911,7 +748,7 @@ export class MonsterSystem {
     const dx = x - m.x;
     const dy = y - m.y;
     const d = Math.hypot(dx, dy);
-    if (d < 1e-3 || !(step > 0)) return;
+    if (d < 1e-3) return;
     m.a = Math.atan2(dy, dx);
     this.chase(m, dx / d, dy / d, Math.min(step, d), x, y);
   }
@@ -924,8 +761,8 @@ export class MonsterSystem {
       m.wandering = Math.random() < 0.6;
       m.wanderUntil = now + 2 + Math.random() * 3;
     }
-    if (!m.wandering || m.hidden) return;
-    const step = this.speedOf(m) * 0.3 * dt;
+    if (!m.wandering) return;
+    const step = MONSTERS[m.kind].speed * 0.3 * dt;
     const dx = Math.cos(m.wanderDir) * step;
     const dy = Math.sin(m.wanderDir) * step;
     const r = monsterRadius(m.kind);
@@ -946,7 +783,6 @@ export class MonsterSystem {
    * blocking buildings are attacked, trees / water are steered around.
    */
   chase(m: Monster, ux: number, uy: number, step: number, gx: number, gy: number): void {
-    if (!(step > 0)) return; // rooted / stunned
     const game = this.game;
     const world = game.world;
     const now = world.simTime;
@@ -1049,8 +885,7 @@ export class MonsterSystem {
   private separate(): void {
     const world = this.game.world;
     const houses = this.game.houses;
-    // Flyers (bats) ignore crowding; hidden ambushers too.
-    separateMonsters([...this.game.monsters.values()].filter((m) => behaviorOf(m.kind) !== 'flyer' && !m.hidden), (m, dx, dy) => {
+    separateMonsters([...this.game.monsters.values()], (m, dx, dy) => {
       const r = monsterRadius(m.kind);
       const res = moveCircle(world, m.x, m.y, dx, dy, r, true);
       if (houses.fenceBetween(m.x, m.y, res.x, res.y, r)) return;

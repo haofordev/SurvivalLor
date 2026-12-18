@@ -1,36 +1,23 @@
-/**
- * Item / cost presentation helpers shared by HUD and panels.
- *
- * RPG overhaul 2026-12-18: item rarity (shared/rarity.ts) colors slot borders, titles and names; tooltips list the
- * affixes, damage / công / thủ with rarity and upgrade included, and compare a weapon with the held one and a gear
- * piece with the worn one (green / red deltas). Game registers what is held / worn with setItemContext.
- */
+/** Item / cost presentation helpers shared by HUD and panels. */
 import {
-  AFFIXES,
   GEAR_PART_INFO,
   GEAR_SET_BONUS,
   GEAR_TIERS,
   ITEMS,
-  ITEM_LEVEL_DAMAGE,
   ITEM_MAX_LEVEL,
-  RARITIES,
-  affixLabel,
   countItem,
   gearPieceStats,
-  hasRarity,
   isUpgradeable,
   itemLabel,
+  leveledDamage,
   leveledGatherPower,
   slotLevel,
-  slotRarity,
-  weaponStats,
 } from '../../../shared/index';
-import type { AffixId, Cost, Equipment, Inventory, ItemId, NodeKind, Slot } from '../../../shared/index';
+import type { Cost, Inventory, ItemId, NodeKind, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
-import type { TipContent, TipLine } from './tooltip';
+import type { TipContent } from './tooltip';
 import './shop.css';
 import './gear.css';
-import './rpg.css';
 
 export const GATHER_LABEL: Record<string, string> = {
   tree: '🌲 Chặt cây',
@@ -38,137 +25,18 @@ export const GATHER_LABEL: Record<string, string> = {
   bush: '🌿 Hái bụi cây',
 };
 
-const KIND_NAME: Record<string, string> = {
-  resource: 'Tài nguyên',
-  tool: 'Công cụ',
-  weapon: 'Vũ khí',
-  food: 'Đồ ăn',
-  medical: 'Y tế',
-  gear: 'Trang bị',
-};
-
-// ---------------------------------------------------------------- context (held weapon, worn gear) for comparisons
-
-export interface ItemContext {
-  getEquip(): Equipment | undefined;
-  /** The held hotbar slot. */
-  getHeld(): Slot | null | undefined;
-}
-
-let ctx: ItemContext | null = null;
-
-/** Game registers the own held weapon / worn gear here, so item tooltips can compare against them. */
-export function setItemContext(c: ItemContext | null): void {
-  ctx = c;
-}
-
-// ---------------------------------------------------------------- rarity
-
-export function rarityColor(slot: Slot | null | undefined): string {
-  return RARITIES[slotRarity(slot)].color;
-}
-
-/** Item name with upgrade level, e.g. "Kiếm đá +2". */
-export function slotName(slot: Slot): string {
-  return itemLabel(slot.item, slotLevel(slot));
-}
-
-/** A name element colored by rarity (common items keep the normal text color). */
-export function slotNameEl(slot: Slot, cls = 'item-name'): HTMLElement {
-  const e = el('span', { class: cls, text: slotName(slot) });
-  const r = slotRarity(slot);
-  if (r > 0) {
-    e.style.color = RARITIES[r].color;
-    e.classList.add('rar-name');
-  }
-  return e;
-}
-
-/** Weapon damage of a slot: base × rarity × upgrade (talents, class and attributes not included). */
-export function slotDamage(slot: Slot): number {
-  const d = ITEMS[slot.item];
-  if (!d.damage) return 0;
-  return Math.round(d.damage * RARITIES[slotRarity(slot)].mult * (1 + ITEM_LEVEL_DAMAGE * slotLevel(slot)));
-}
-
-function sumAff(slot: Slot | null | undefined): Partial<Record<AffixId, number>> {
-  const out: Partial<Record<AffixId, number>> = {};
-  for (const a of slot?.aff ?? []) out[a.id] = (out[a.id] ?? 0) + a.v;
-  return out;
-}
-
-function signed(n: number, unit = ''): string {
-  return `${n > 0 ? '+' : n < 0 ? '−' : '±'}${Math.abs(Math.round(n * 10) / 10)}${unit}`;
-}
-
-/** Green / red delta line (nothing when equal). */
-function delta(label: string, d: number, unit = ''): TipLine | null {
-  if (Math.abs(d) < 0.05) return null;
-  return { text: `${label} ${signed(d, unit)}`, cls: d > 0 ? 'good' : 'bad' };
-}
-
-/** Comparison lines of `slot` against the held weapon / worn gear piece of its part (empty when not comparable). */
-export function compareLines(slot: Slot): TipLine[] {
-  if (!ctx) return [];
-  const d = ITEMS[slot.item];
-  const out: (TipLine | null)[] = [];
-  let other: Slot | null | undefined = null;
-  let what = '';
-  if (d.gear) {
-    const eq = ctx.getEquip();
-    other = eq?.[d.gear.part];
-    if (other === slot) return [];
-    what = other ? `So với đang mặc (${slotName(other)}):` : `Ô ${GEAR_PART_INFO[d.gear.part].name} đang trống:`;
-    const a = gearPieceStats(slot);
-    const b = gearPieceStats(other);
-    out.push(delta('⚔ Công', a.atk - b.atk), delta('🛡 Thủ', a.def - b.def));
-  } else if (d.kind === 'weapon' && d.damage) {
-    other = ctx.getHeld();
-    if (!other || other === slot || !ITEMS[other.item].damage) return [];
-    what = `So với đang cầm (${slotName(other)}):`;
-    out.push(delta('⚔ Sát thương', slotDamage(slot) - slotDamage(other)));
-    const ca = weaponStats(slot.item).crit;
-    const cb = weaponStats(other.item).crit;
-    out.push(delta('💥 Chí mạng', (ca - cb) * 100, '%'));
-  } else return [];
-  const aa = sumAff(slot);
-  const ab = sumAff(other);
-  for (const id of Object.keys(AFFIXES) as AffixId[]) out.push(delta(AFFIXES[id].name, (aa[id] ?? 0) - (ab[id] ?? 0), AFFIXES[id].unit));
-  const lines = out.filter((x): x is TipLine => !!x);
-  if (!lines.length) lines.push({ text: 'Chỉ số như nhau', cls: 'muted' });
-  return [{ text: what, cls: 'head' }, ...lines];
-}
-
-// ---------------------------------------------------------------- tooltips
-
-export interface ItemTipOpts {
-  /** No comparison with the held / worn item (the slot is the held / worn one, or a recipe preview). */
-  noCompare?: boolean;
-}
-
-export function itemTip(slot: Slot | null | undefined, extra?: string, opts: ItemTipOpts = {}): TipContent | null {
+export function itemTip(slot: Slot | null | undefined, extra?: string): TipContent | null {
   if (!slot) return null;
   const d = ITEMS[slot.item];
   const lvl = slotLevel(slot);
-  const rar = slotRarity(slot);
-  const lines: TipLine[] = [];
+  const lines: string[] = [];
   if (slot.qty > 1) lines.push(`Số lượng: ${slot.qty}`);
   if (d.food) lines.push(`🍗 +${d.food} no`);
   if (d.heal) lines.push(`❤ +${d.heal} máu`);
   if (d.stamina) lines.push(`⚡ +${d.stamina} thể lực`);
-  if (d.cleanse) lines.push('🧴 Giải độc, cầm máu, dập lửa (hết Trúng độc, Chảy máu, Bỏng)');
-  // Item stats at its rarity and upgrade level (talents, class and attributes not included).
-  if (d.damage) {
-    const dmg = slotDamage(slot);
-    lines.push(dmg !== d.damage ? `⚔ Sát thương: ${dmg} (gốc ${d.damage})` : `⚔ Sát thương: ${d.damage}`);
-    const ws = weaponStats(slot.item);
-    if (d.kind === 'weapon') lines.push(`💥 Chí mạng ${Math.round(ws.crit * 100)}% · hồi đòn ${ws.cooldown} giây`);
-  }
-  if (d.ranged) {
-    const ammo = d.ranged.ammo;
-    if (d.ranged.magic) lines.push(`🔮 Phép: tầm ${d.ranged.range} ô, bắn qua hàng rào, không cần đạn · sát thương phép (Trí tuệ)`);
-    else lines.push(`🎯 Tầm bắn ${d.ranged.range} ô, bắn được qua hàng rào${ammo ? ` · mỗi phát 1 ${ITEMS[ammo].icon} ${ITEMS[ammo].name}` : ''}`);
-  }
+  // Item stats at its upgrade level (talents not included).
+  if (d.damage) lines.push(lvl > 0 ? `⚔ Sát thương: ${Math.round(leveledDamage(slot.item, lvl))} (gốc ${d.damage})` : `⚔ Sát thương: ${d.damage}`);
+  if (d.ranged) lines.push(`🎯 Tầm bắn ${d.ranged.range} ô, bắn được qua hàng rào · mỗi phát 1 ${ITEMS[d.ranged.ammo].icon} ${ITEMS[d.ranged.ammo].name}`);
   if (d.gather) {
     for (const [kind, power] of Object.entries(d.gather)) {
       const now = leveledGatherPower(slot.item, kind as NodeKind, lvl);
@@ -176,18 +44,12 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
     }
   }
   if (d.gear) lines.push(...gearTipLines(slot));
-  for (const a of slot.aff ?? []) lines.push({ text: `◆ ${affixLabel(a)}`, cls: 'affix', color: RARITIES[rar].color });
   if (isUpgradeable(slot.item)) {
     lines.push(lvl >= ITEM_MAX_LEVEL ? `⚒ Nâng cấp: +${lvl} (tối đa)` : `⚒ Nâng cấp: +${lvl}/${ITEM_MAX_LEVEL} · bảng Chế tạo (C), trong rào nhà`);
   }
-  if (rar > 0) lines.push({ text: '💠 Rèn lại chỉ số phụ bằng Đá rèn (Túi đồ hoặc thẻ ⚒ Nâng cấp, trong rào nhà)', cls: 'muted' });
-  if (!opts.noCompare) lines.push(...compareLines(slot));
   if (d.food || d.heal || d.stamina) lines.push(slot.item === 'water' ? 'F / chuột phải: uống (đứng sát sông, hồ thì F uống nước miễn phí)' : 'F / chuột phải: dùng');
   if (extra) lines.push(extra);
-  const sub = hasRarity(slot.item)
-    ? `${RARITIES[rar].name} · ${d.gear ? `Trang bị · ${GEAR_PART_INFO[d.gear.part].name}` : KIND_NAME[d.kind] ?? ''}`
-    : KIND_NAME[d.kind];
-  return { title: `${d.icon} ${itemLabel(slot.item, lvl)}`, color: rar > 0 ? RARITIES[rar].color : undefined, sub, lines };
+  return { title: `${d.icon} ${itemLabel(slot.item, lvl)}`, lines };
 }
 
 /** "⚔ Công +10% · 🛡 Thủ +4" for gear stats (parts with 0 are left out). */
@@ -228,20 +90,6 @@ export function setGearTier(root: HTMLElement | null, tier: number): void {
   }
 }
 
-/** Colors a slot-like element by item rarity (`rar` class + --rar-color + data-rar), or clears it (0). */
-export function setRarity(root: HTMLElement | null, rarity: number): void {
-  if (!root) return;
-  const on = rarity > 0;
-  root.classList.toggle('rar', on);
-  if (on) {
-    root.style.setProperty('--rar-color', RARITIES[rarity as 1].color);
-    root.dataset.rar = String(rarity);
-  } else {
-    root.style.removeProperty('--rar-color');
-    delete root.dataset.rar;
-  }
-}
-
 /** Gear tier of a slot's item (0 when it is not gear). */
 export function slotGearTier(slot: Slot | null | undefined): number {
   return slot ? (ITEMS[slot.item].gear?.tier ?? 0) : 0;
@@ -268,19 +116,13 @@ export function costText(cost: Cost): string {
   return (Object.entries(cost) as [ItemId, number][]).map(([item, n]) => `${ITEMS[item].icon}${n}`).join(' ');
 }
 
-/** Signature of a slot's identity beyond item and count (level, rarity, affixes). */
-export function slotExtraSig(s: Slot | null | undefined): string {
-  if (!s) return '';
-  return `${s.lvl ?? 0}${s.rar ? `r${s.rar}` : ''}${s.aff ? `a${s.aff.map((a) => `${a.id}${a.v}`).join('')}` : ''}`;
-}
-
-/** Signature of item counts, upgrade levels and rarities, used to skip redundant re-renders. */
+/** Signature of item counts and upgrade levels, used to skip redundant re-renders. */
 export function invCountsSig(inv: Inventory): string {
   let s = '';
   for (const id of Object.keys(ITEMS) as ItemId[]) s += `${countItem(inv, id)},`;
   inv.forEach((slot, i) => {
-    const x = slotExtraSig(slot);
-    if (x && x !== '0') s += `${i}+${x},`;
+    const lvl = slotLevel(slot);
+    if (lvl > 0) s += `${i}+${lvl},`;
   });
   return s;
 }
@@ -311,5 +153,4 @@ export function renderSlot(icon: HTMLElement, qty: HTMLElement, slot: Slot | nul
   qty.classList.toggle('big', n >= 1000);
   setLevelBadge(icon.parentElement, slotLevel(slot));
   setGearTier(icon.parentElement, slotGearTier(slot));
-  setRarity(icon.parentElement, slotRarity(slot));
 }

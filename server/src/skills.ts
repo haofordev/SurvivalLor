@@ -1,55 +1,40 @@
 /**
  * Active skills (kỹ năng, shared/skills.ts): C2S skill / skillLearn / skillReset / skillBar, and SelfState fields.
  *
- * The server validates every cast (the rules in the header of shared/skills.ts): alive, a class picked, the slot holds
- * a learned skill of the own class (or a common one), level ≥ unlockLevel, the skill's own cooldown and the global
- * cooldown (SKILL_GCD_SEC), the held weapon (`needs`), stamina, ammo, a target in range, and fences (melee skills never
- * cross an intact fence, like normal hits; bow and magic skills go over them). Damage goes through playerHit (shared
- * playerHitDamage with skillMult), so crits, rarity, class power, armor, statuses and the night fog apply exactly as
- * for normal hits. Bow skills and the poison thorn fly (projectiles.ts): their damage lands on arrival. Statuses go
- * through status.ts applyStatus (CC diminishing returns, boss rules). Works on dungeon floors too (their own monster map).
- *
- * RPG overhaul 2026-12-18 numbers chosen here (docs/GAME_RULES.md §25):
- * - stamina × PowerStats.skillStaminaMult (druid 0.8); druid skill cooldowns × PowerStats.magicCdMult (INT);
- * - damage over time per second = status.power × the cast's hit on that target;
- * - whirlwind knocks back WHIRLWIND_KNOCKBACK tiles; evasive roll moves the full dash distance toward the aim.
+ * The server validates every cast (the rules in the header of shared/skills.ts): alive, the slot holds a learned
+ * skill, level ≥ unlockLevel, the skill's own cooldown and the global cooldown (SKILL_GCD_SEC), the held weapon
+ * (`needs`), stamina, ammo, a target in range, and fences (melee skills never cross an intact fence, like normal
+ * hits; bow skills shoot over them). Damage goes through playerHit (shared playerHitDamage with skillMult), so
+ * crits, gear, talents and the night fog apply exactly as for normal hits. Bow skills fly like normal arrows
+ * (projectiles.ts): their damage lands on arrival. Works on dungeon floors too (their own monster map).
  *
  * Cooldowns are world time (simTime). A cast also starts the weapon's normal hit cooldown.
  */
 import {
-  COMBAT,
   ITEMS,
-  PLAYER_RADIUS,
   SKILLS,
   SKILL_BAR_SIZE,
   SKILL_GCD_SEC,
   SKILL_IDS,
   atRank,
   canLearnSkill,
-  circleBlocked,
   countItem,
   fenceSeparates,
   isSkillId,
   removeItem,
   sanitizeSkillBar,
-  skillAllowed,
-  skillDamageType,
   skillPointsForLevel,
   skillPointsSpent,
-  statusPower,
-  tileBlocked,
   weaponStats,
   type SelfState,
   type SkillDef,
   type SkillId,
 } from '../../shared/index';
-import { isBossKind, monstersOfPlayer, playerCritChance, playerHit, rollCrit, damageMonster } from './combat';
+import { isBossKind, playerCritChance, playerHit, rollCrit, damageMonster } from './combat';
 import type { Game, Session } from './game';
-import { CLASSES } from '../../shared/index';
 import { monsterRadius, type Monster } from './monsters';
-import { NO_CLASS_TEXT, heldItem, meleeHit, zoneOf, type Player } from './players';
+import { heldItem, meleeHit, zoneOf, type Player } from './players';
 import { arrowFx, fireArrow } from './projectiles';
-import { applyStatus, healPlayer } from './status';
 import { isInt, isNum, round2 } from './util';
 
 /** A cast this close to the end of a cooldown is accepted (network jitter, like HIT_TOLERANCE_MS). */
@@ -58,10 +43,6 @@ const CD_TOLERANCE_SEC = 0.05;
 const ARROW_HALF_WIDTH = 0.25;
 /** Refused-cast toasts at most this often (ms). */
 const TOAST_GAP_MS = 400;
-/** Whirlwind pushes every monster it hits this many tiles away (not bosses). */
-export const WHIRLWIND_KNOCKBACK = 0.8;
-/** Projectile speed of the poison thorn (and magic point spells have no flight). */
-const THORN_SPEED = 12;
 
 type Msg = Record<string, unknown>;
 
@@ -87,9 +68,7 @@ export function skillSelfState(p: Player, now: number): Pick<SelfState, 'skills'
     }
   }
   if (any) out.skillCd = cd;
-  // Battle Focus is a status now ('focus'); the old field still carries its seconds left.
-  const focus = p.status.find((s) => s.id === 'focus' && s.until > now);
-  if (focus && !p.dead) out.focus = Math.ceil((focus.until - now) * 10) / 10;
+  if (p.focusUntil > now && !p.dead) out.focus = Math.ceil((p.focusUntil - now) * 10) / 10;
   return out;
 }
 
@@ -100,18 +79,6 @@ function refuse(game: Game, s: Session, p: Player, text: string): void {
   game.toast(s, text, 'error');
 }
 
-/** Skill stamina after the class power (druid passive). */
-export function skillStamina(p: Player, d: SkillDef, rank: number): number {
-  const base = atRank(d.stamina, rank);
-  return base > 0 ? Math.max(1, Math.round(base * p.power.skillStaminaMult)) : 0;
-}
-
-/** Skill cooldown after INT (druid spells only). */
-export function skillCooldown(p: Player, d: SkillDef, rank: number): number {
-  const base = atRank(d.cooldown, rank);
-  return d.tree === 'druid' ? base * p.power.magicCdMult : base;
-}
-
 // ---------------------------------------------------------------- Learning and the bar
 
 export function handleSkillLearn(game: Game, s: Session, p: Player, m: Msg): void {
@@ -119,10 +86,8 @@ export function handleSkillLearn(game: Game, s: Session, p: Player, m: Msg): voi
   const id = m.id;
   const d = SKILLS[id];
   const rank = p.skills[id] ?? 0;
-  if (!canLearnSkill(id, p.level, p.skills, p.cls)) {
-    if (!p.cls && d.tree !== 'common') game.toast(s, NO_CLASS_TEXT, 'error');
-    else if (!skillAllowed(id, p.cls)) game.toast(s, `${d.icon} ${d.name} là kỹ năng của lớp ${CLASSES[d.tree as keyof typeof CLASSES].name}`, 'error');
-    else if (rank >= d.maxRank) game.toast(s, `${d.icon} ${d.name} đã đạt bậc tối đa`, 'error');
+  if (!canLearnSkill(id, p.level, p.skills)) {
+    if (rank >= d.maxRank) game.toast(s, `${d.icon} ${d.name} đã đạt bậc tối đa`, 'error');
     else if (p.level < d.unlockLevel) game.toast(s, `${d.icon} ${d.name} mở ở cấp ${d.unlockLevel}`, 'error');
     else game.toast(s, 'Hết điểm kỹ năng: lên cấp để có thêm', 'error');
     return;
@@ -145,7 +110,7 @@ export function handleSkillReset(game: Game, s: Session, p: Player): void {
     game.toast(s, 'Bạn chưa học kỹ năng nào', 'error');
     return;
   }
-  // Cooldowns keep running (no free reset of them); statuses already active stay until they end.
+  // Cooldowns keep running (no free reset of them); Battle Focus already active stays until it ends.
   p.skills = {};
   p.skillBar = Array<SkillId | null>(SKILL_BAR_SIZE).fill(null);
   game.toast(s, `Đã đặt lại kỹ năng (${skillPoints(p)} điểm)`);
@@ -158,6 +123,12 @@ export function handleSkillBar(_game: Game, _s: Session, p: Player, m: Msg): voi
 
 // ---------------------------------------------------------------- Casting
 
+/** The monster map of the player's own map (dungeon floor or open world). */
+function monstersNear(game: Game, p: Player): Map<string, Monster> {
+  const z = zoneOf(p);
+  return (z ? game.dungeons.monstersOf(z) : game.monsters) ?? new Map();
+}
+
 /** Melee across an intact fence (open world only). */
 function fenced(game: Game, p: Player, m: Monster): boolean {
   return !p.dungeon && fenceSeparates(game.world.byType('core'), p.x, p.y, m.x, m.y);
@@ -167,7 +138,6 @@ function fenced(game: Game, p: Player, m: Monster): boolean {
 function alongRay(list: Iterable<Monster>, x: number, y: number, ux: number, uy: number, range: number): { m: Monster; t: number }[] {
   const hits: { m: Monster; t: number }[] = [];
   for (const m of list) {
-    if (m.hp <= 0) continue;
     const vx = m.x - x;
     const vy = m.y - y;
     const r = monsterRadius(m.kind);
@@ -182,10 +152,6 @@ function alongRay(list: Iterable<Monster>, x: number, y: number, ux: number, uy:
 export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   if (p.dead) return;
   if (!isInt(msg.slot) || msg.slot < 0 || msg.slot >= SKILL_BAR_SIZE || !isNum(msg.x) || !isNum(msg.y)) return;
-  if (!p.cls) {
-    refuse(game, s, p, NO_CLASS_TEXT);
-    return;
-  }
   const id = p.skillBar[msg.slot];
   if (!id) {
     refuse(game, s, p, 'Ô kỹ năng này trống: mở bảng Kỹ năng để gắn');
@@ -193,7 +159,7 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   }
   const d = SKILLS[id];
   const rank = p.skills[id] ?? 0;
-  if (rank <= 0 || !skillAllowed(id, p.cls)) {
+  if (rank <= 0) {
     refuse(game, s, p, `Chưa học ${d.icon} ${d.name}`);
     return;
   }
@@ -209,19 +175,15 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   }
   const held = heldItem(p);
   const weapon = weaponStats(held);
-  if (d.needs === 'bow' && (!weapon.ranged || weapon.ranged.magic)) {
+  if (d.needs === 'bow' && !weapon.ranged) {
     refuse(game, s, p, `${d.icon} ${d.name} cần cầm cung 🏹`);
-    return;
-  }
-  if (d.needs === 'staff' && !weapon.ranged?.magic) {
-    refuse(game, s, p, `${d.icon} ${d.name} cần cầm gậy phép 🪄`);
     return;
   }
   if (d.needs === 'melee' && weapon.ranged) {
     refuse(game, s, p, `${d.icon} ${d.name} là kỹ năng cận chiến: cầm vũ khí cận chiến`);
     return;
   }
-  const stamina = skillStamina(p, d, rank);
+  const stamina = atRank(d.stamina, rank);
   if (p.stamina < stamina) {
     refuse(game, s, p, 'Hết thể lực');
     return;
@@ -232,7 +194,9 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
     refuse(game, s, p, `Cần ${ammoNeed} ${ammo ? ITEMS[ammo].name.toLowerCase() : 'mũi tên'}: chế tạo thêm (C)`);
     return;
   }
-  const ok = cast(game, s, p, d, rank, msg.x, msg.y, typeof msg.id === 'string' ? msg.id : undefined);
+  const aimX = msg.x;
+  const aimY = msg.y;
+  const ok = cast(game, s, p, d, rank, aimX, aimY, typeof msg.id === 'string' ? msg.id : undefined);
   if (!ok) return;
   // Paid only for a cast that happened.
   if (stamina > 0) {
@@ -240,58 +204,11 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
     p.lastHitSim = now;
   }
   if (ammoNeed > 0 && ammo) removeItem(p.inv, ammo, ammoNeed);
-  p.skillReady[id] = now + skillCooldown(p, d, rank);
+  p.skillReady[id] = now + atRank(d.cooldown, rank);
   p.gcdUntil = now + SKILL_GCD_SEC;
   p.lastHitAt = performance.now(); // the weapon's normal hit cooldown starts too
   p.cast = id;
   p.castN++;
-}
-
-/** The status a skill puts on a monster it hit for `hit` damage (dot power = status.power × hit per second). */
-function statusOnMonster(game: Game, p: Player, d: SkillDef, rank: number, m: Monster, hit: number): void {
-  const st = d.status;
-  if (!st || m.hp <= 0) return;
-  const kind = st.id === 'poison' || st.id === 'bleed' || st.id === 'burn' ? 'dot' : 'other';
-  const power = kind === 'dot' ? atRank(st.power, rank) * Math.max(1, hit) : atRank(st.power, rank);
-  applyStatus(game, { kind: 'monster', m }, st.id, atRank(st.dur, rank), power, p.key);
-}
-
-/** The status a skill puts on its caster / allies. */
-function statusOnPlayer(game: Game, p: Player, d: SkillDef, rank: number, target: Player, powerOverride?: number): void {
-  const st = d.selfStatus;
-  if (!st) return;
-  applyStatus(game, { kind: 'player', p: target }, st.id, atRank(st.dur, rank), powerOverride ?? atRank(st.power, rank), p.key);
-}
-
-/** Players of the caster's own map (zone) within `r` of (x, y), the caster included. */
-function playersAround(game: Game, p: Player, x: number, y: number, r: number): Player[] {
-  const zone = zoneOf(p);
-  return game.allPlayers().filter((q) => !q.dead && zoneOf(q) === zone && Math.hypot(q.x - x, q.y - y) <= r);
-}
-
-/**
- * Evasive roll: moves `p` up to `dist` tiles along (ux, uy) in small steps, stopping before anything solid (players
- * pass fences as always). Returns the distance moved.
- */
-export function dashPlayer(game: Game, p: Player, ux: number, uy: number, dist: number): number {
-  const map = game.mapOf(p);
-  const step = 0.1;
-  let moved = 0;
-  let x = p.x;
-  let y = p.y;
-  while (moved + step <= dist + 1e-6) {
-    const nx = x + ux * step;
-    const ny = y + uy * step;
-    if (nx <= 0 || ny <= 0 || nx >= map.w || ny >= map.h) break;
-    if (tileBlocked(map, Math.floor(nx), Math.floor(ny), false) || circleBlocked(map, nx, ny, PLAYER_RADIUS, false)) break;
-    x = nx;
-    y = ny;
-    moved += step;
-  }
-  p.x = x;
-  p.y = y;
-  p.lastPosAt = performance.now();
-  return moved;
 }
 
 /** Runs the skill's effect; false (after a toast) = nothing happened, nothing is paid. */
@@ -299,69 +216,39 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
   const zone = zoneOf(p);
   const mult = atRank(d.mult, rank);
   const weapon = weaponStats(heldItem(p));
-  const type = skillDamageType(d);
-  const magicBase = type === 'magic';
   const aimA = Math.hypot(aimX - p.x, aimY - p.y) > 1e-3 ? Math.atan2(aimY - p.y, aimX - p.x) : p.a;
   const ux = Math.cos(aimA);
   const uy = Math.sin(aimA);
-  const session = s;
 
   switch (d.target) {
     case 'enemy': {
-      // One monster: in melee reach (range 0, never across a fence), or within range (mark, thorn: over fences).
-      const melee = d.range <= 0;
-      const reach = melee ? weapon.range : d.range;
-      const inReach = [...monstersOfPlayer(game, p).values()].filter((m) => m.hp > 0 && !m.hidden && Math.hypot(m.x - p.x, m.y - p.y) <= reach + monsterRadius(m.kind));
-      const open = melee ? inReach.filter((m) => !fenced(game, p, m)) : inReach;
+      // One monster in melee reach: the targeted one, else the one nearest the aim point.
+      const reach = d.range > 0 ? d.range : weapon.range;
+      const inReach = [...monstersNear(game, p).values()].filter((m) => Math.hypot(m.x - p.x, m.y - p.y) <= reach + monsterRadius(m.kind));
+      const open = inReach.filter((m) => !fenced(game, p, m));
       if (!open.length) {
         refuse(game, s, p, inReach.length ? 'Không đánh xuyên hàng rào được' : 'Không có quái trong tầm');
         return false;
       }
       const mon = open.find((m) => m.id === targetId) ?? open.reduce((a, b) => (Math.hypot(b.x - aimX, b.y - aimY) < Math.hypot(a.x - aimX, a.y - aimY) ? b : a));
       p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-      if (!d.mult.length) {
-        // Hunter's mark: no damage, the status at once.
-        game.sendNear(mon.x, mon.y, { t: 'fx', kind: 'text', x: round2(mon.x), y: round2(mon.y - 1), text: `${d.icon}` }, zone);
-        statusOnMonster(game, p, d, rank, mon, 0);
-        return true;
-      }
-      if (!melee) {
-        // Poison thorn: a flying bolt, damage and poison on arrival.
-        const hit = playerHit(game, p, mult, undefined, { type, target: mon, magicBase });
-        fireArrow(game, p, mon, hit.amount, hit.crit, THORN_SPEED, reach, true, 'bolt', (m) => statusOnMonster(game, p, d, rank, m, hit.amount));
-        return true;
-      }
       game.sendNear(p.x, p.y, { t: 'fx', kind: 'slash', x: round2(p.x), y: round2(p.y), a: round2(p.a), r: round2(reach) }, zone);
-      let skillMult = mult * (d.bossMult && isBossKind(mon.kind) ? d.bossMult : 1);
-      if (d.executeBelow && mon.hp < mon.maxHp * d.executeBelow) skillMult *= d.executeMult ?? 1;
-      const hit = meleeHit(game, session, p, mon, skillMult, { type, ignoreArmor: d.id === 'shield_breaker' });
-      statusOnMonster(game, p, d, rank, mon, hit.amount);
+      meleeHit(game, s, p, mon, mult * (d.bossMult && isBossKind(mon.kind) ? d.bossMult : 1));
       return true;
     }
     case 'around': {
       const radius = atRank(d.radius, rank);
       p.a = aimA;
-      const list = [...monstersOfPlayer(game, p).values()].filter((m) => m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= radius + monsterRadius(m.kind));
-      if (!d.mult.length) {
-        // Taunt: every monster around attacks only the caster; the caster is guarded.
-        game.sendNear(p.x, p.y, { t: 'fx', kind: 'aura', x: round2(p.x), y: round2(p.y), r: radius }, zone);
-        for (const m of list) statusOnMonster(game, p, d, rank, m, 0);
-        statusOnPlayer(game, p, d, rank, p);
-        return true;
-      }
       game.sendNear(p.x, p.y, { t: 'fx', kind: 'burst', x: round2(p.x), y: round2(p.y), r: radius }, zone);
-      for (const m of list) {
-        if (fenced(game, p, m)) continue;
-        const hit = meleeHit(game, session, p, m, mult, { type, knockback: d.id === 'whirlwind' ? WHIRLWIND_KNOCKBACK : 0 });
-        statusOnMonster(game, p, d, rank, m, hit.amount);
-      }
+      const hits = [...monstersNear(game, p).values()].filter((m) => Math.hypot(m.x - p.x, m.y - p.y) <= radius + monsterRadius(m.kind) && !fenced(game, p, m));
+      for (const m of hits) meleeHit(game, s, p, m, mult);
       return true;
     }
     case 'direction': {
       p.a = aimA;
-      const speed = weapon.ranged?.speed ?? COMBAT.arrowSpeed;
-      const range = d.range + p.power.rangeBonus;
-      const list = [...monstersOfPlayer(game, p).values()].filter((m) => !m.hidden);
+      const speed = weapon.ranged?.speed ?? 14;
+      const range = d.range;
+      const list = [...monstersNear(game, p).values()];
       if (d.pierce) {
         // Piercing arrow: one arrow along the line, through up to `pierce` monsters, each next one × falloff^i.
         const max = atRank(d.pierce, rank);
@@ -370,8 +257,8 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
         arrowFx(game, p, p.x + ux * end, p.y + uy * end, speed);
         const falloff = d.pierceFalloff ?? 1;
         hits.forEach((h, i) => {
-          const hit = playerHit(game, p, mult * falloff ** i, undefined, { type, target: h.m });
-          fireArrow(game, p, h.m, hit.amount, hit.crit, speed, range, false, 'arrow', (m) => statusOnMonster(game, p, d, rank, m, hit.amount));
+          const hit = playerHit(game, p, mult * falloff ** i);
+          fireArrow(game, p, h.m, hit.amount, hit.crit, speed, range, false);
         });
         return true;
       }
@@ -385,67 +272,34 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
           arrowFx(game, p, p.x + Math.cos(a) * range, p.y + Math.sin(a) * range, speed);
           continue;
         }
-        const hit = playerHit(game, p, mult, undefined, { type, target: first.m });
-        fireArrow(game, p, first.m, hit.amount, hit.crit, speed, range, true, 'arrow', (m) => statusOnMonster(game, p, d, rank, m, hit.amount));
+        const hit = playerHit(game, p, mult);
+        fireArrow(game, p, first.m, hit.amount, hit.crit, speed, range);
       }
       return true;
     }
     case 'point': {
+      // Explosive arrow: flies to the aim point (clamped to range), then hits everything within radius there.
       p.a = aimA;
       const dist = Math.min(d.range, Math.hypot(aimX - p.x, aimY - p.y));
       const tx = p.x + ux * dist;
       const ty = p.y + uy * dist;
       const radius = atRank(d.radius, rank);
-      if (d.allies) {
-        // Healing circle: every player in the circle (caster included) heals at once, then regen.
-        game.sendNear(tx, ty, { t: 'fx', kind: 'heal_area', x: round2(tx), y: round2(ty), r: radius, dur: atRank(d.selfStatus?.dur, rank) }, zone);
-        for (const q of playersAround(game, p, tx, ty, radius)) {
-          healPlayer(game, p, q, atRank(d.heal, rank) * q.eff.maxHp);
-          if (d.selfStatus) statusOnPlayer(game, p, d, rank, q, atRank(d.selfStatus.power, rank) * q.eff.maxHp * p.power.healMult);
-        }
-        return true;
-      }
+      const speed = weapon.ranged?.speed ?? 14;
+      // Numbers fixed at the shot (fog where the archer stands, the bow held now); each target rolls its own crit.
+      const normal = playerHit(game, p, mult, false).amount;
+      const critAmt = playerHit(game, p, mult, true).amount;
       const chance = playerCritChance(game, p);
-      const blast = (): void => {
+      const dur = arrowFx(game, p, tx, ty, speed);
+      game.projectiles.add(dur, () => {
+        game.sendNear(tx, ty, { t: 'fx', kind: 'burst', x: round2(tx), y: round2(ty), r: radius }, zone);
         const map = zone ? game.dungeons.monstersOf(zone) : game.monsters;
         if (!map) return;
         for (const m of [...map.values()]) {
-          if (map.get(m.id) !== m || m.hp <= 0 || Math.hypot(m.x - tx, m.y - ty) > radius + monsterRadius(m.kind)) continue;
-          const hit = playerHit(game, p, mult, rollCrit(chance), { type, target: m, magicBase });
-          damageMonster(game, m, hit.amount, { player: p, session: game.sessionOf(p.key) ?? null }, true, hit.crit);
-          statusOnMonster(game, p, d, rank, m, hit.amount);
+          if (map.get(m.id) !== m || Math.hypot(m.x - tx, m.y - ty) > radius + monsterRadius(m.kind)) continue;
+          const crit = rollCrit(chance);
+          damageMonster(game, m, crit ? critAmt : normal, { player: p, session: game.sessionOf(p.key) ?? null }, true, crit);
         }
-      };
-      if (d.needs === 'bow') {
-        // Explosive arrow: flies to the aim point (clamped to range), then hits everything within radius there.
-        const dur = arrowFx(game, p, tx, ty, weapon.ranged?.speed ?? COMBAT.arrowSpeed);
-        game.projectiles.add(dur, () => {
-          game.sendNear(tx, ty, { t: 'fx', kind: 'burst', x: round2(tx), y: round2(ty), r: radius }, zone);
-          blast();
-        });
-        return true;
-      }
-      // Magic at the point, at once: nature burst ('burst'), entangling roots ('roots').
-      const fxKind = d.status?.id === 'root' ? 'roots' : 'burst';
-      game.sendNear(tx, ty, { t: 'fx', kind: fxKind, x: round2(tx), y: round2(ty), r: radius, dur: d.status ? atRank(d.status.dur, rank) : undefined }, zone);
-      blast();
-      return true;
-    }
-    case 'dash': {
-      const dist = atRank(d.dash, rank);
-      const fx = p.x;
-      const fy = p.y;
-      p.a = aimA;
-      dashPlayer(game, p, ux, uy, dist);
-      game.sendNear(fx, fy, { t: 'fx', kind: 'dash', x: round2(fx), y: round2(fy), x2: round2(p.x), y2: round2(p.y), dur: 0.25 }, zone);
-      game.send(s, { t: 'correct', x: p.x, y: p.y });
-      statusOnPlayer(game, p, d, rank, p);
-      return true;
-    }
-    case 'aura': {
-      const radius = atRank(d.radius, rank);
-      game.sendNear(p.x, p.y, { t: 'fx', kind: 'aura', x: round2(p.x), y: round2(p.y), r: radius }, zone);
-      for (const q of playersAround(game, p, p.x, p.y, radius)) statusOnPlayer(game, p, d, rank, q);
+      });
       return true;
     }
     case 'self': {
@@ -460,21 +314,19 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
         return true;
       }
       if (d.heal) {
-        if (p.eff.maxHp - p.hp < 0.5) {
+        const gain = Math.min(p.eff.maxHp - p.hp, p.eff.maxHp * atRank(d.heal, rank));
+        if (gain < 0.5) {
           refuse(game, s, p, 'Máu đã đầy');
           return false;
         }
-        healPlayer(game, p, p, p.eff.maxHp * atRank(d.heal, rank));
+        p.hp += gain;
+        game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(gain) }, zone);
         return true;
       }
-      if (d.selfStatus) {
-        // Spirit companion: the status power is the rank's damage multiplier (status.ts spiritStrike).
-        const power = d.selfStatus.id === 'spirit' ? mult : undefined;
-        statusOnPlayer(game, p, d, rank, p, power);
-        if (d.selfStatus.id === 'focus') {
-          const bonus = statusPower(p.status, 'focus', game.world.simTime);
-          game.sendNear(p.x, p.y, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 1), text: `${d.icon} +${Math.round(bonus * 100)}% chí mạng` }, zone);
-        }
+      if (d.critBonus) {
+        p.focusBonus = atRank(d.critBonus, rank);
+        p.focusUntil = game.world.simTime + atRank(d.duration, rank);
+        game.sendNear(p.x, p.y, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 1), text: `${d.icon} +${Math.round(p.focusBonus * 100)}% chí mạng` }, zone);
         return true;
       }
       return false;

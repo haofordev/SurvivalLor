@@ -30,17 +30,8 @@ import {
   TALENTS,
   TRADE_INVITE_SEC,
   NODES,
-  MONSTER_TIERS,
-  STATUSES,
-  CLASSES as CLASS_DEFS,
   atRank,
   canGather,
-  computePower,
-  gearStats,
-  skillAllowed,
-  skillDamageType,
-  statusMoveMult,
-  withPower,
   clockLabel,
   countItem,
   fenceSeparates,
@@ -79,15 +70,8 @@ import type {
   TownInfo,
   TradeState,
   WeaponStats,
-  ClassId,
-  Look,
-  PowerStats,
-  StatusInst,
 } from '../../../shared/index';
 import { AdminPanel } from '../ui/admin';
-import { CharacterPanel } from '../ui/character';
-import { ClassPicker } from '../ui/classPicker';
-import { setItemContext } from '../ui/items';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
 import { CraftPanel } from '../ui/craft';
@@ -159,7 +143,6 @@ export interface GameDeps {
 
 type PanelName =
   | 'inventory'
-  | 'character'
   | 'craft'
   | 'talents'
   | 'skills'
@@ -258,20 +241,7 @@ export class Game implements Scene {
   private py: number;
   private pa = 0;
   private me: SelfState;
-  /** Talent effects (talentEffects). */
-  private talents: TalentEffects;
-  /** Talent effects with the class / attribute power folded in (withPower): cooldowns, max hp / stamina. */
   private effects: TalentEffects;
-  /** Class + attributes + items (computePower), recomputed on every snapshot and hotbar change. */
-  private powerStats: PowerStats;
-  private powerSig = '';
-  /** Own statuses (SelfState.status) as StatusInst with `until` in performance.now() seconds. */
-  private myStatus: StatusInst[] = [];
-  /** performance.now() of the last own hit / skill on a monster or hp loss (class change needs some calm). */
-  private lastCombatAt = -1e9;
-  private readonly picker: ClassPicker;
-  /** The help card opens after the first class pick instead of under the picker. */
-  private helpAfterPick = false;
   private talentSig = '';
   private selfSnap: PlayerState | null = null;
   private status: Status;
@@ -391,10 +361,7 @@ export class Game implements Scene {
     this.px = w.x;
     this.py = w.y;
     this.me = { ...w.me, inv: normalizeInv(w.me.inv) };
-    this.talents = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
-    this.powerStats = this.computeMyPower();
-    this.effects = withPower(this.talents, this.powerStats);
-    this.setMyStatus(t0Now());
+    this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
     this.talentSig = `${this.me.level}|${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
     this.time = w.time;
     this.timeAt = performance.now();
@@ -465,25 +432,7 @@ export class Game implements Scene {
       this.dungeonHud = new DungeonHud(() => this.deps.send({ t: 'dungeonLeave' }));
       this.hud.addTopRight(this.dungeonHud.root);
     }
-    this.picker = new ClassPicker(
-      {
-        pick: (cls: ClassId, look: Look) => this.deps.send({ t: 'classPick', cls, look }),
-        level: () => this.me.level,
-      },
-      this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 },
-    );
-    setItemContext({ getEquip: () => this.me.equip, getHeld: () => this.me.inv[this.me.sel] });
     this.panels = {
-      character: new CharacterPanel(
-        {
-          getMe,
-          getPower: () => this.powerStats,
-          send,
-          atOwnHome: () => this.atOwnHome(),
-          sinceCombat: () => (performance.now() - this.lastCombatAt) / 1000,
-        },
-        close,
-      ),
       inventory: new InventoryPanel(
         {
           getInv,
@@ -494,8 +443,6 @@ export class Game implements Scene {
           getEquip: () => this.me.equip,
           equip: (slot) => this.deps.send({ t: 'equip', slot }),
           unequip: (part) => this.deps.send({ t: 'unequip', part }),
-          reforge: (slot) => this.deps.send({ t: 'reforge', slot }),
-          atHome: () => this.atHome(),
         },
         close,
       ),
@@ -511,7 +458,6 @@ export class Game implements Scene {
           // Gear: worn pieces lock their recipe too (ownsItem) and can be upgraded while worn (gearUpgrade).
           getEquip: () => this.me.equip,
           gearUpgrade: (part) => this.deps.send({ t: 'gearUpgrade', part }),
-          reforge: (slot) => this.deps.send({ t: 'reforge', slot }),
         },
         close,
       ),
@@ -571,7 +517,6 @@ export class Game implements Scene {
     this.root = el('div', { class: 'game-stage' }, [
       this.view,
       el('div', { class: 'panels' }, Object.values(this.panels).map((p) => p.root)),
-      this.picker.root,
     ]);
     parent.append(this.root);
     this.layoutView();
@@ -595,10 +540,8 @@ export class Game implements Scene {
     this.chat.setTownAvailable(!!this.me.townId);
     if (!readPref('wso_help_seen')) {
       writePref('wso_help_seen', '1');
-      if (this.me.cls === null) this.helpAfterPick = true;
-      else this.togglePanel('help');
+      this.togglePanel('help');
     }
-    this.syncPicker();
     // Test hook (headless E2E): localStorage wso_debug = 1 exposes the running game as window.__game.
     if (readPref('wso_debug') === '1') (window as unknown as { __game?: Game }).__game = this;
     this.lastFrame = performance.now();
@@ -613,8 +556,6 @@ export class Game implements Scene {
     window.removeEventListener('resize', this.onResize);
     this.chat.destroy();
     this.hud.destroy();
-    this.picker.hide();
-    setItemContext(null);
     this.dungeonHud?.destroy();
     this.tradePanel.serverClosed(); // the server ends the trade when the player leaves: no tradeCancel
     for (const p of Object.values(this.panels)) if (p.isOpen && p !== this.chestPanel) p.hide();
@@ -829,17 +770,12 @@ export class Game implements Scene {
     const tSig = `${this.me.level}|${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
     if (tSig !== this.talentSig) {
       this.talentSig = tSig;
-      this.talents = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
-      this.powerSig = '';
+      this.effects = talentEffects(this.me.talents ?? {}, this.me.innate ?? null, this.me.level);
     }
-    this.refreshPower();
-    this.setMyStatus(now);
     if (this.me.hp < prevHp && !this.me.dead) {
       this.self.flashAt = now;
-      this.lastCombatAt = now;
       this.hud.hurt();
     }
-    this.syncPicker();
     if (this.me.dead && !wasDead) this.onDeath();
     if (!this.me.dead && wasDead) {
       // Respawned at home: the camera jumps with the player.
@@ -958,75 +894,7 @@ export class Game implements Scene {
   };
 
   private get canAct(): boolean {
-    return !this.me.dead && !this.paused && !this.picker.isOpen;
-  }
-
-  // ================================================================ class, power, statuses
-
-  /** PowerStats of the own player (same inputs as the server: class, level, allocated points, worn gear, held slot). */
-  private computeMyPower(): PowerStats {
-    const g = gearStats(this.me.equip);
-    return computePower({
-      cls: this.me.cls ?? null,
-      level: this.me.level,
-      alloc: this.me.alloc ?? {},
-      equip: this.me.equip,
-      held: this.me.inv[this.me.sel],
-      gearAtk: g.atk,
-      gearDef: g.def,
-    });
-  }
-
-  /** Recomputes power (and the folded talent effects) when its inputs changed. */
-  private refreshPower(): void {
-    const me = this.me;
-    const sig = `${me.cls}|${me.level}|${JSON.stringify(me.alloc ?? {})}|${JSON.stringify(me.equip ?? {})}|${JSON.stringify(me.inv[me.sel] ?? null)}`;
-    if (sig === this.powerSig) return;
-    this.powerSig = sig;
-    this.powerStats = this.computeMyPower();
-    this.effects = withPower(this.talents, this.powerStats);
-  }
-
-  /** The own power (character panel, skill costs). */
-  get power(): PowerStats {
-    return this.powerStats;
-  }
-
-  private setMyStatus(now: number): void {
-    const t = now / 1000;
-    this.myStatus = (this.me.status ?? []).map((x) => ({ id: x.id, until: t + x.sec, power: x.power, src: '' }));
-  }
-
-  /** Movement multiplier of the own statuses right now (slow, root, stun, iron wall). */
-  private statusMove(now: number): number {
-    return statusMoveMult(this.myStatus, now / 1000);
-  }
-
-  /** Shows the class picker while the character has no class (SelfState.cls null), hides it once picked. */
-  private syncPicker(): void {
-    const need = this.me.cls === null && !this.dungeon;
-    if (need && !this.picker.isOpen) {
-      this.closePanels();
-      this.input.leftDown = false;
-      this.picker.show(this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 });
-      this.picker.chatSlot.append(this.chat.root); // chat stays usable while choosing
-    } else if (!need && this.picker.isOpen) {
-      this.picker.hide();
-      this.view.append(this.chat.root);
-      const c = this.me.cls ? CLASSES_INFO(this.me.cls) : null;
-      if (c) toast(`${c.icon} Bạn là ${c.name}! Mở bảng Kỹ năng (J) để học kỹ năng, bảng Nhân vật (O) để cộng chỉ số.`, 'info', 6000);
-      if (this.helpAfterPick) {
-        this.helpAfterPick = false;
-        this.togglePanel('help');
-      }
-    }
-  }
-
-  /** Inside the own house fence (class change). */
-  private atOwnHome(): boolean {
-    if (this.dungeon) return false;
-    const h = this.home;
-    return !!h && h.owner === this.status.username && insideFence(this.houseLike(h), this.px, this.py);
+    return !this.me.dead && !this.paused;
   }
 
   private update(dt: number, now: number): void {
@@ -1052,9 +920,7 @@ export class Game implements Scene {
       if ((dx !== 0 || dy !== 0) && !this.input.mouseIn && this.touch) this.pa = Math.atan2(dy, dx);
       if (dx !== 0 || dy !== 0) {
         // Slower for a moment after every hit, gather, shot or skill (ATTACK_SLOW_*): no free hit-and-run.
-        // Class / attribute move speed (power.ts moveMult) and statuses (slow, root, iron wall) as on the server.
-        const base = PLAYER_SPEED * this.powerStats.moveMult * this.statusMove(now);
-        const speed = now < this.slowUntil ? base * ATTACK_SLOW_MULT : base;
+        const speed = now < this.slowUntil ? PLAYER_SPEED * ATTACK_SLOW_MULT : PLAYER_SPEED;
         const step = speed * dt;
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false);
         this.px = r.x;
@@ -1194,16 +1060,7 @@ export class Game implements Scene {
       level: this.me.level,
       town: this.town?.name ?? null,
     };
-    return {
-      ...base,
-      hp: this.me.hp,
-      maxHp: this.me.maxHp,
-      dead: this.me.dead,
-      held,
-      level: this.me.level,
-      cls: this.me.cls ?? base.cls,
-      look: this.me.look ?? base.look,
-    };
+    return { ...base, hp: this.me.hp, maxHp: this.me.maxHp, dead: this.me.dead, held, level: this.me.level };
   }
 
   private updateHud(now: number): void {
@@ -1212,8 +1069,6 @@ export class Game implements Scene {
     this.hud.setLevel(me.level, me.xp, me.xpNext);
     this.hud.setTalentPoints(me.talentPoints);
     this.hud.setSkillPoints(me.skillPoints ?? 0);
-    this.hud.setAttrPoints(me.cls ? this.powerStats.attrPoints : 0);
-    this.hud.setClass(me.cls ?? null);
     this.skillBar.update(this.skillViews(now));
     this.hud.setStatus(this.statusChips(now));
     this.hud.setHotbar(me.inv, me.sel);
@@ -1296,10 +1151,10 @@ export class Game implements Scene {
     return { index: g + 1, total: STORY.length, title: goal.title, hint: goal.hint, progress, reward };
   }
 
-  private bossInView(): { name: string; hp: number; maxHp: number; phase?: number } | null {
+  private bossInView(): { name: string; hp: number; maxHp: number } | null {
     for (const m of this.monsters.values()) {
       const d = MONSTERS[m.state.kind];
-      if (d?.boss || d?.dungeonBoss) return { name: d.name, hp: m.state.hp, maxHp: m.state.maxHp, phase: m.state.phase };
+      if (d?.boss || d?.dungeonBoss) return { name: d.name, hp: m.state.hp, maxHp: m.state.maxHp };
     }
     return null;
   }
@@ -1454,12 +1309,6 @@ export class Game implements Scene {
     return weaponStats(this.held);
   }
 
-  /** Range of the held ranged weapon: the bow gets the ranger passive's extra range (power.ts rangeBonus). */
-  private rangedRange(ws: WeaponStats): number {
-    if (!ws.ranged) return ws.range;
-    return ws.ranged.range + (ws.ranged.magic ? 0 : this.powerStats.rangeBonus);
-  }
-
   /**
    * The held item against a monster (newest known position): center distance, reach (center to center),
    * and what blocks the hit even in reach (melee across an intact fence, a bow without arrows).
@@ -1469,10 +1318,7 @@ export class Game implements Scene {
     const r = monsterRadius(m.state.kind);
     const dist = Math.hypot(l.x - this.px, l.y - this.py);
     const ws = this.weapon;
-    if (ws.ranged) {
-      const ammo = ws.ranged.ammo;
-      return { dist, reach: this.rangedRange(ws) + r, blocked: !ammo || countItem(this.me.inv, ammo) > 0 ? null : 'ammo' };
-    }
+    if (ws.ranged) return { dist, reach: ws.ranged.range + r, blocked: countItem(this.me.inv, ws.ranged.ammo) > 0 ? null : 'ammo' };
     return { dist, reach: ws.range + r, blocked: fenceSeparates(this.world.cores.values(), this.px, this.py, l.x, l.y) ? 'fence' : null };
   }
 
@@ -1488,7 +1334,6 @@ export class Game implements Scene {
     let blocked: HitBlock | null = null;
     const byCursor = aim && this.input.mouseIn && !!this.weapon.ranged;
     for (const m of this.monsters.values()) {
-      if (m.state.hide) continue; // unrevealed ambushers are never auto-targeted
       const r = this.monsterReach(m);
       if (r.dist > r.reach) continue;
       if (r.blocked) {
@@ -1613,7 +1458,6 @@ export class Game implements Scene {
     const now = performance.now();
     const held = this.held;
     if (now < this.hitReadyAt) return;
-    if (this.me.cls === null) return; // no hits before a class is picked (the server refuses them)
     if (now - this.lastHitAt < hitCooldown(held, this.effects) * 1000 + 30) return;
     const ws = this.weapon;
     const cost = monster ? ws.stamina : HIT_STAMINA_COST;
@@ -1625,14 +1469,13 @@ export class Game implements Scene {
     this.slowUntil = now + ATTACK_SLOW_SEC * 1000;
     this.me.stamina -= cost; // optimistic until the next snapshot
     const ranged = monster ? ws.ranged : null;
-    if (ranged?.ammo) removeItem(this.me.inv, ranged.ammo, 1); // the shot's arrow, optimistic too (staff: none)
+    if (ranged) removeItem(this.me.inv, ranged.ammo, 1); // the shot's arrow, optimistic too
     this.deps.send({ t: 'hit', id });
     this.self.swingAt = now;
     this.faceOverride = { a: Math.atan2(y - this.py, x - this.px), until: now + Math.max(220, ws.animMs) };
     if (monster) {
       this.targetId = id;
       this.targetAt = now;
-      this.lastCombatAt = now;
     }
   }
 
@@ -1664,33 +1507,17 @@ export class Game implements Scene {
     if (this.me.dead) return 'Bạn đã gục ngã';
     if (rank <= 0) return 'Chưa học kỹ năng này (J)';
     const d = SKILLS[id];
-    if (!skillAllowed(id, this.me.cls ?? null)) {
-      return d.tree === 'common' ? 'Không dùng được' : `Chỉ lớp ${CLASSES_INFO(d.tree).name} dùng được`;
-    }
     const ws = this.weapon;
-    if (d.needs === 'bow' && (!ws.ranged || ws.ranged.magic)) return `Cần cầm cung ${ITEMS.bow.icon}`;
-    if (d.needs === 'staff' && !ws.ranged?.magic) return `Cần cầm gậy phép ${ITEMS.wood_staff.icon}`;
-    if (d.needs === 'melee' && ws.ranged) return `Cần vũ khí cận chiến (đang cầm ${ws.ranged.magic ? 'gậy' : 'cung'})`;
+    if (d.needs === 'bow' && !ws.ranged) return `Cần cầm cung ${ITEMS.bow.icon}`;
+    if (d.needs === 'melee' && ws.ranged) return 'Cần vũ khí cận chiến (đang cầm cung)';
     const ammo = atRank(d.ammo, rank);
     if (ammo > 0) {
       const have = countItem(this.me.inv, ws.ranged?.ammo ?? 'arrow');
       if (have < ammo) return `Thiếu mũi tên ${ITEMS.arrow.icon} (cần ${ammo}, có ${have})`;
     }
-    const st = this.skillStamina(id, rank);
+    const st = atRank(d.stamina, rank);
     if (st > 0 && this.me.stamina < st) return `Không đủ thể lực (cần ${st} ⚡)`;
-    if (d.target === 'dash' && this.statusMove(performance.now()) === 0) return 'Đang bị trói, không lướt được';
     return null;
-  }
-
-  /** Stamina of a cast (druid passive: × skillStaminaMult). */
-  private skillStamina(id: SkillId, rank: number): number {
-    return Math.round(atRank(SKILLS[id].stamina, rank) * this.powerStats.skillStaminaMult * 10) / 10;
-  }
-
-  /** Cooldown of a cast for the optimistic sweep (magic skills × magicCdMult; the server confirms). */
-  private skillCooldown(id: SkillId, rank: number): number {
-    const d = SKILLS[id];
-    return atRank(d.cooldown, rank) * (skillDamageType(d) === 'magic' ? this.powerStats.magicCdMult : 1);
   }
 
   /** HUD view of every skill bar slot. */
@@ -1710,7 +1537,7 @@ export class Game implements Scene {
         cd,
         cdMax: Math.max(cd, this.cdMax.get(id) ?? atRank(SKILLS[id].cooldown, Math.max(1, rank))),
         reason: this.skillReason(id, rank),
-        cost: skillCostText(SKILLS[id], Math.max(1, rank), this.powerStats.skillStaminaMult),
+        cost: skillCostText(SKILLS[id], Math.max(1, rank)),
       });
     }
     return out;
@@ -1723,11 +1550,8 @@ export class Game implements Scene {
   private skillTarget(id: SkillId): { id: string; x: number; y: number } | null {
     const d = SKILLS[id];
     const ws = this.weapon;
-    const range = d.range > 0 ? d.range : ws.ranged ? this.rangedRange(ws) : ws.range;
-    // Only melee skills are stopped by an intact fence (bow, staff and spells go over it, like shots).
-    const melee = skillDamageType(d) === 'melee' && d.range === 0;
-    // Ranged picks (hunter's mark, poison thorn…): the monster nearest the cursor; melee: the nearest to the player.
-    const byCursor = d.range > 0 && this.input.mouseIn;
+    const range = d.range > 0 ? d.range : ws.ranged ? ws.ranged.range : ws.range;
+    const melee = d.needs !== 'bow';
     const valid = (m: MonsterView): { x: number; y: number; dist: number } | null => {
       const l = m.interp.latest;
       const dist = Math.hypot(l.x - this.px, l.y - this.py);
@@ -1743,12 +1567,9 @@ export class Game implements Scene {
     let best: { id: string; x: number; y: number } | null = null;
     let bestD = Infinity;
     for (const m of this.monsters.values()) {
-      if (m.state.hide) continue; // unrevealed ambushers are never auto-targeted
       const v = valid(m);
-      if (!v) continue;
-      const dd = byCursor ? Math.hypot(v.x - this.mouseWX, v.y - this.mouseWY) : v.dist - monsterRadius(m.state.kind);
-      if (dd < bestD) {
-        bestD = dd;
+      if (v && v.dist - monsterRadius(m.state.kind) < bestD) {
+        bestD = v.dist - monsterRadius(m.state.kind);
         best = { id: m.id, x: v.x, y: v.y };
       }
     }
@@ -1801,10 +1622,10 @@ export class Game implements Scene {
     this.deps.send({ t: 'skill', slot, x: ax, y: ay, ...(target ? { id: target } : {}) });
 
     // Optimistic: cost, cooldowns (own + global), animation, facing. The next snapshots confirm or correct it.
-    this.me.stamina -= this.skillStamina(id, rank);
+    this.me.stamina -= atRank(d.stamina, rank);
     const ammo = atRank(d.ammo, rank);
     if (ammo > 0) removeItem(this.me.inv, this.weapon.ranged?.ammo ?? 'arrow', ammo);
-    const own = this.skillCooldown(id, rank);
+    const own = atRank(d.cooldown, rank);
     this.optimisticCd.clear();
     this.optimisticCd.set(id, now + own * 1000);
     this.cdMax.set(id, own);
@@ -1825,7 +1646,6 @@ export class Game implements Scene {
       this.targetId = target;
       this.targetAt = now;
     }
-    if (d.mult.length || d.status) this.lastCombatAt = now;
     this.skillBar.pressed(slot, true);
   }
 
@@ -1848,46 +1668,23 @@ export class Game implements Scene {
     if (!d) return null;
     const isBoss = !!(d.boss || d.dungeonBoss || d.nestBoss);
     if ((d.boss || d.dungeonBoss) && boss && boss.name === d.name) return null; // already in the boss bar
-    const st = m.state;
-    return {
-      name: d.name,
-      hp: st.hp,
-      maxHp: st.maxHp,
-      boss: isBoss || !!st.tier,
-      enraged: !!st.enraged,
-      lv: st.lv,
-      tier: st.tier && MONSTER_TIERS[st.tier] ? st.tier : undefined,
-      mods: st.mods,
-      st: st.st,
-      phase: st.phase,
-    };
+    return { name: d.name, hp: m.state.hp, maxHp: m.state.maxHp, boss: isBoss, enraged: !!m.state.enraged };
   }
 
   /** Combat status chips: Battle Focus, night fog, attack slowdown, exhausted. */
   private statusChips(now: number): StatusChip[] {
     const out: StatusChip[] = [];
-    // Own statuses (SelfState.status), counted down locally between snapshots; one chip per status id.
-    const t = now / 1000;
-    const seen = new Set<string>();
-    if (!this.me.dead) {
-      for (const s of this.myStatus) {
-        const left = s.until - t;
-        const def = STATUSES[s.id];
-        if (left <= 0.05 || !def || seen.has(s.id)) continue;
-        seen.add(s.id);
-        out.push({
-          key: `st:${s.id}`,
-          icon: def.icon,
-          text: `${def.name} ${Math.ceil(left)}s`,
-          cls: def.buff ? 'good' : 'bad',
-          tip: statusTip(s.id, s.power, left),
-        });
-      }
-    }
-    // Battle Focus from an older server (SelfState.focus) when it is not in the status list.
     const focus = Math.max(0, (this.me.focus ?? 0) - (now - this.focusAt) / 1000);
-    if (focus > 0.05 && !this.me.dead && !seen.has('focus')) {
-      out.push({ key: 'focus', icon: SKILLS.battle_focus.icon, text: `Tập trung ${Math.ceil(focus)}s`, cls: 'good', tip: `Tỉ lệ chí mạng tăng trong ${Math.ceil(focus)} giây nữa` });
+    if (focus > 0.05 && !this.me.dead) {
+      const crit = SKILLS.battle_focus.critBonus;
+      const rank = this.me.skills?.battle_focus ?? 1;
+      out.push({
+        key: 'focus',
+        icon: SKILLS.battle_focus.icon,
+        text: `Tập trung ${Math.ceil(focus)}s`,
+        cls: 'good',
+        tip: `Tỉ lệ chí mạng +${Math.round(atRank(crit, rank) * 100)}% trong ${Math.ceil(focus)} giây nữa`,
+      });
     }
     if (this.fogged) out.push({ key: 'fog', icon: '🌫️', text: 'Sương', cls: 'bad', tip: FOG_BADGE });
     if (now < this.slowUntil && !this.me.dead) {
@@ -2174,7 +1971,7 @@ export class Game implements Scene {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
       return;
     }
-    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && !this.canAct) return;
+    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -2196,7 +1993,6 @@ export class Game implements Scene {
       return;
     }
     if (e.repeat) return;
-    if (this.picker.isOpen) return; // choosing a class: only the chat works
     if (code === 'Escape') {
       this.closePanels();
       return;
@@ -2210,9 +2006,6 @@ export class Game implements Scene {
         return;
       case 'KeyJ':
         this.togglePanel('skills');
-        return;
-      case 'KeyO':
-        this.togglePanel('character');
         return;
       case 'KeyG':
         this.togglePanel('town');
@@ -2322,36 +2115,6 @@ function angleDiff(a: number, b: number): number {
   if (d > Math.PI) d -= Math.PI * 2;
   else if (d < -Math.PI) d += Math.PI * 2;
   return d;
-}
-
-function t0Now(): number {
-  return performance.now();
-}
-
-function CLASSES_INFO(cls: ClassId): { name: string; icon: string } {
-  return CLASS_DEFS[cls];
-}
-
-/** Tooltip text of an own status: what it does at `power`, seconds left. */
-function statusTip(id: StatusInst['id'], power: number, left: number): string {
-  const p = Math.round(power * 100);
-  const what: Partial<Record<StatusInst['id'], string>> = {
-    poison: `mất ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    bleed: `mất ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    burn: `mất ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    slow: `chạy chậm ${p}%`,
-    root: 'không di chuyển được',
-    stun: 'không hành động được',
-    regen: `hồi ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    guard: `nhận ít hơn ${p}% sát thương`,
-    iron: `nhận ít hơn ${p}% sát thương, đi chậm`,
-    rage: `+${p}% sát thương, đánh nhanh hơn, nhận thêm 10% sát thương`,
-    counter: 'phản lại đòn quái đánh trúng',
-    spirit: 'linh thú tấn công quái gần nhất',
-    evade: 'mọi đòn quái đều trượt',
-    focus: `+${p}% chí mạng`,
-  };
-  return `${what[id] ?? STATUSES[id].name} · còn ${Math.ceil(left)} giây${id === 'poison' || id === 'bleed' || id === 'burn' ? ' · 🧴 Thuốc giải chữa được' : ''}`;
 }
 
 /** Items `use` accepts: food, medicine, anything restoring stamina (the water flask). */
