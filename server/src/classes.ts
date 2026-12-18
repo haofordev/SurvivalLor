@@ -3,12 +3,8 @@
  * shared/power.ts, shared/rarity.ts): C2S pathScroll, look, attrAdd, class scroll use, attrReset, reforge.
  *
  * - Class scrolls (2026-12-18): C2S use on a scroll (useClassScroll): alive, no damage dealt or taken for
- *   CLASS_CHANGE_COMBAT_SEC. Multi-class (tiered progression, 2026-12-18): a scroll of a class not unlocked yet
- *   unlocks it and makes it active (the scroll is used up); the first unlock of a class learns its first skill
- *   (skills[0]) at level 1 for free; starter items of the class (each unless owned; arrows only on the very first
- *   class). A scroll of an unlocked class is refused and kept.
- * - classSwitch: to another unlocked class, alive, out of combat, free, anywhere. Attribute points and the skill bar
- *   are kept per class (Player.classAlloc / classBars) and restored on switch; owned skills are all kept.
+ *   CLASS_CHANGE_COMBAT_SEC; the scroll is used up, attribute points and class skills reset (common skills kept),
+ *   starter items of the class (each unless owned; arrows only on the first class).
  * - pathScroll: the story goal "Chọn con đường" gives one scroll of the player's choice, once.
  * - look: free; the first one sets lookSet (first-login look picker).
  * - attrAdd: spends free points (power.attrPoints). attrReset: out of combat, anywhere, free.
@@ -26,7 +22,7 @@ import {
   INV_SIZE,
   ITEMS,
   RARITIES,
-  SKILLS,
+  SKILL_BAR_SIZE,
   addItem,
   affixLabel,
   countItem,
@@ -36,21 +32,19 @@ import {
   isClassId,
   ownsItem,
   removeItem,
-  classSwitchBlock,
   rollAffixes,
-  sanitizeClassList,
   sanitizeLook,
   sanitizeSkillBar,
+  sanitizeSkillRanks,
   slotRarity,
   type AttrId,
   type ClassId,
   type ItemId,
-  type SkillId,
 } from '../../shared/index';
 import type { Game, Session } from './game';
 import { houseLike } from './houses';
 import { log } from './log';
-import { classKey, nearStation, pathReady, refreshPower, type Player } from './players';
+import { nearStation, pathReady, refreshPower, type Player } from './players';
 import { itemList } from './starter';
 import { isInt } from './util';
 
@@ -90,46 +84,11 @@ export function giveClassStarter(game: Game, p: Player, cls: ClassId, first: boo
   return { given, full };
 }
 
-/**
- * Makes `to` the active class (null = none): stores the current attribute allocation and skill bar under the old
- * class (unless `keepOld` is false) and loads the ones stored for `to` (empty if none). Caller refreshes power.
- */
-export function switchClass(p: Player, to: ClassId | null, keepOld = true): void {
-  const from = classKey(p.cls);
-  if (keepOld) {
-    p.classAlloc[from] = p.alloc;
-    p.classBars[from] = p.skillBar;
-  }
-  const k = classKey(to);
-  p.cls = to;
-  p.alloc = p.classAlloc[k] ?? emptyAttrs();
-  p.skillBar = sanitizeSkillBar(p.classBars[k] ?? [], p.skills, to);
-  delete p.classAlloc[k];
-  delete p.classBars[k];
-}
-
-/** Puts an owned skill usable by the active class on the first empty bar slot (if not on the bar yet). */
-export function autoBar(p: Player, id: SkillId): void {
-  if (p.skillBar.includes(id)) return;
-  const i = p.skillBar.indexOf(null);
-  if (i < 0) return;
-  const next = [...p.skillBar];
-  next[i] = id;
-  const clean = sanitizeSkillBar(next, p.skills, p.cls);
-  if (clean[i] === id) p.skillBar = clean;
-}
-
-/** Unlocks class `cls` (no checks) and makes it active; the first unlock learns its first skill. Returns that skill if learned. */
-export function unlockClass(p: Player, cls: ClassId): SkillId | null {
-  p.classes = sanitizeClassList([...p.classes, cls]);
-  switchClass(p, cls);
-  const first = CLASSES[cls].skills[0];
-  if (first && !(p.skills[first] ?? 0)) {
-    p.skills = { ...p.skills, [first]: 1 };
-    autoBar(p, first);
-    return first;
-  }
-  return null;
+/** Keeps only skills allowed for the class (common skills stay) and cleans the bar. */
+function keepClassSkills(p: Player): void {
+  p.skills = sanitizeSkillRanks(p.skills, p.cls);
+  p.skillBar = sanitizeSkillBar(p.skillBar, p.skills);
+  if (p.skillBar.length !== SKILL_BAR_SIZE) p.skillBar = Array(SKILL_BAR_SIZE).fill(null);
 }
 
 function starterToast(game: Game, s: Session, r: { given: ItemId[]; full: boolean }): void {
@@ -161,12 +120,8 @@ export function useClassScroll(game: Game, s: Session, p: Player, slotIndex: num
   const slot = p.inv[slotIndex];
   const cls = slot ? ITEMS[slot.item].classScroll : undefined;
   if (!slot || !cls || p.dead) return;
-  if (CLASSES[cls].enabled === false) {
-    game.toast(s, 'Lớp này đang tạm khóa', 'error');
-    return;
-  }
-  if (p.classes.includes(cls)) {
-    game.toast(s, 'Đã mở khóa lớp này: đổi lớp ở bảng Nhân vật (O)', 'error');
+  if (p.cls === cls) {
+    game.toast(s, `Bạn đang là ${CLASSES[cls].name}`, 'error');
     return;
   }
   const wait = CLASS_CHANGE_COMBAT_SEC - sinceCombat(game, p);
@@ -177,40 +132,18 @@ export function useClassScroll(game: Game, s: Session, p: Player, slotIndex: num
   slot.qty -= 1;
   if (slot.qty <= 0) p.inv[slotIndex] = null;
   const from = p.cls;
-  const firstClass = p.classes.length === 0;
-  const learned = unlockClass(p, cls);
-  const r = giveClassStarter(game, p, cls, firstClass);
+  p.cls = cls;
+  p.alloc = emptyAttrs();
+  keepClassSkills(p);
+  const r = giveClassStarter(game, p, cls, from === null);
   refreshPower(p);
   const def = CLASSES[cls];
-  const skillNote = learned ? ` Học được ${SKILLS[learned].icon} ${SKILLS[learned].name}.` : '';
-  game.banner(s, 'level', `${def.icon} ${def.name}`, `${firstClass ? '' : 'Đã mở khóa lớp mới, đổi lớp ở bảng Nhân vật (O). '}${def.passive}${skillNote}`);
+  game.banner(s, 'level', `${def.icon} ${def.name}`, from ? `Đã đổi lớp. Điểm chỉ số và kỹ năng lớp cũ đã được hoàn lại. ${def.passive}` : def.passive);
   starterToast(game, s, r);
-  log(`${p.name} used a class scroll: ${from ?? 'none'} -> ${cls} (unlocked: ${p.classes.join(', ')})`);
+  log(`${p.name} used a class scroll: ${from ?? 'none'} -> ${cls}`);
   // Story goal "Cung tên": the druid's staff counts as a ranged weapon too.
   if (cls === 'druid' || cls === 'ranger') game.story.onCraft(p, 'bow');
   game.story.check(p);
-}
-
-/** C2S classSwitch { cls }: to another unlocked class, alive, out of combat, free, anywhere. */
-export function handleClassSwitch(game: Game, s: Session, p: Player, m: Msg): void {
-  if (!isClassId(m.cls) || p.dead) return;
-  const to = m.cls;
-  const block = classSwitchBlock(to, p.cls, p.classes);
-  if (block) {
-    game.toast(s, block === 'locked' ? `Chưa mở khóa lớp ${CLASSES[to].name}: cần Cuộn lớp` : `Bạn đang là ${CLASSES[to].name}`, 'error');
-    return;
-  }
-  const wait = CLASS_CHANGE_COMBAT_SEC - sinceCombat(game, p);
-  if (wait > 0) {
-    game.toast(s, `Đang giao chiến: chờ ${Math.ceil(wait)} giây không đánh, không bị đánh rồi đổi lớp`, 'error');
-    return;
-  }
-  const from = p.cls;
-  switchClass(p, to);
-  refreshPower(p);
-  const def = CLASSES[to];
-  game.toast(s, `Đã đổi sang lớp ${def.icon} ${def.name}`);
-  log(`${p.name} switched class ${from ?? 'none'} -> ${to}`);
 }
 
 /** C2S look { look }: free, anywhere. The first one ends the first-login look picker. */

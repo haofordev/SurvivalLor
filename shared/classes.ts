@@ -16,17 +16,6 @@
  *   - The story goal "Chọn con đường" (after "Đêm đầu tiên") gives one scroll of the player's choice (C2S pathScroll,
  *     SelfState.pathReady). More scrolls only by trade / market / admin.
  *
- * Multiple classes (2026-12-18, round A of "Class, Talent & Skill Progression F → SSS"):
- * - A character keeps a list of UNLOCKED classes (Player.classes, SelfState.classes) and one ACTIVE class (cls).
- *   Using a class scroll of a class not unlocked yet unlocks it, makes it active, and the first time learns its first
- *   skill (skills[0]) for free; a scroll of an already unlocked class is refused (kept). Unlocking never removes
- *   anything.
- * - C2S classSwitch { cls }: to another unlocked class, alive, CLASS_CHANGE_COMBAT_SEC out of combat, anywhere, free.
- *   Learned skills of every unlocked class are kept (only the active class's skills and common ones can be cast);
- *   attribute points and the skill bar are kept PER CLASS (Player.classAlloc / classBars) and restored on switch.
- * - ClassDef.tier (F..SSS), hidden (secret classes of round B: not listed until unlocked, a clue instead) and enabled
- *   (data-driven switch). The four classes of round 1 are tier F.
- *
  * Attributes
  * - str Sức mạnh (physical / melee damage), agi Nhanh nhẹn (attack speed, crit, ranged damage, a little move speed),
  *   vit Thể chất (max hp), int Trí tuệ (magic damage, healing, magic skill cooldowns), end Bền bỉ (max stamina,
@@ -38,7 +27,6 @@
  */
 import type { AttrId, Attrs, ClassId, ItemId, Look } from './types';
 import type { SkillId } from './skills';
-import type { Tier } from './tiers';
 
 export const CLASS_IDS: ClassId[] = ['warrior', 'ranger', 'guardian', 'druid'];
 export const ATTR_IDS: AttrId[] = ['str', 'agi', 'vit', 'int', 'end'];
@@ -64,20 +52,13 @@ export interface ClassDef {
   color: string;
   role: string;
   desc: string;
-  /** Tier F..SSS (tiers.ts). */
-  tier: Tier;
-  /** Secret class: not listed until unlocked; `clue` shown instead (round B). */
-  hidden?: boolean;
-  clue?: string;
-  /** false = switched off (no scroll works, never dropped). Missing = true. */
-  enabled?: boolean;
   /** Attributes at level 1 (sum 25 for every class). */
   base: Attrs;
   /** Added every level after the first (sum 2 for every class). Fractions accumulate, totals are floored. */
   growth: Attrs;
   /** Passive, shown in the UI; the numbers live in CLASS_PASSIVES (power.ts). */
   passive: string;
-  /** The class's own skills, in tree order (skills.ts); skills[0] is learned free on the first unlock, the last is the ultimate. */
+  /** The class's own skills, in tree order (skills.ts). */
   skills: SkillId[];
   /** Given once when the class is first picked (each unless already owned, like STARTER_TOOLS). */
   starter: ItemId[];
@@ -87,40 +68,40 @@ export interface ClassDef {
 
 export const CLASSES: Record<ClassId, ClassDef> = {
   warrior: {
-    id: 'warrior', name: 'Chiến binh', icon: '⚔️', color: '#e0533d', role: 'Sát thương cận chiến', tier: 'F',
+    id: 'warrior', name: 'Chiến binh', icon: '⚔️', color: '#e0533d', role: 'Sát thương cận chiến',
     desc: 'Đánh gần rất đau, chém nhiều quái cùng lúc, chịu đòn khá.',
     base: { str: 9, agi: 4, vit: 6, int: 1, end: 5 },
     growth: { str: 1, agi: 0.25, vit: 0.5, int: 0, end: 0.25 },
     passive: 'Cận chiến +15% sát thương; mỗi quái quanh mình (trong 3 ô) sau con đầu tiên thêm +5%, tối đa +20%.',
-    skills: ['heavy_strike', 'whirlwind', 'berserker_rage', 'shield_breaker', 'execution', 'earthshatter'],
+    skills: ['heavy_strike', 'whirlwind', 'berserker_rage', 'shield_breaker', 'execution'],
     starter: ['stone_sword'],
   },
   ranger: {
-    id: 'ranger', name: 'Xạ thủ', icon: '🏹', color: '#5fb85a', role: 'Sát thương tầm xa', tier: 'F',
+    id: 'ranger', name: 'Xạ thủ', icon: '🏹', color: '#5fb85a', role: 'Sát thương tầm xa',
     desc: 'Bắn cung từ xa, nhiều chí mạng, lộn tránh nhanh, đánh dấu mục tiêu cho cả đội.',
     base: { str: 4, agi: 9, vit: 5, int: 2, end: 5 },
     growth: { str: 0.25, agi: 1, vit: 0.5, int: 0, end: 0.25 },
     passive: 'Cung +15% sát thương, +10% chí mạng, bắn xa thêm 1,5 ô; +15% sát thương lên mục tiêu bị đánh dấu.',
-    skills: ['piercing_arrow', 'evasive_roll', 'multi_shot', 'hunters_mark', 'explosive_arrow', 'arrow_storm'],
+    skills: ['piercing_arrow', 'evasive_roll', 'multi_shot', 'hunters_mark', 'explosive_arrow'],
     starter: ['bow'],
     starterArrows: 40,
   },
   guardian: {
-    id: 'guardian', name: 'Hộ vệ', icon: '🛡️', color: '#5b8fd6', role: 'Chống chịu, bảo vệ đồng đội', tier: 'F',
+    id: 'guardian', name: 'Hộ vệ', icon: '🛡️', color: '#5b8fd6', role: 'Chống chịu, bảo vệ đồng đội',
     desc: 'Thủ rất cao, khiêu khích quái, giảm sát thương cho người đứng gần.',
     base: { str: 6, agi: 3, vit: 9, int: 1, end: 6 },
     growth: { str: 0.5, agi: 0, vit: 1, int: 0, end: 0.5 },
     passive: 'Thủ từ trang bị và chỉ số ×1,25, thêm 10 thủ; nhận ít hơn 10% sát thương.',
-    skills: ['shield_bash', 'taunt', 'protective_aura', 'iron_wall', 'counterattack', 'bastion'],
+    skills: ['shield_bash', 'taunt', 'protective_aura', 'iron_wall', 'counterattack'],
     starter: ['spear'],
   },
   druid: {
-    id: 'druid', name: 'Druid', icon: '🌿', color: '#b07ad6', role: 'Phép tự nhiên, hồi máu, khống chế', tier: 'F',
+    id: 'druid', name: 'Druid', icon: '🌿', color: '#b07ad6', role: 'Phép tự nhiên, hồi máu, khống chế',
     desc: 'Bắn phép bằng gậy, trói và đầu độc quái, hồi máu cả đội.',
     base: { str: 2, agi: 4, vit: 5, int: 9, end: 5 },
     growth: { str: 0, agi: 0.25, vit: 0.5, int: 1, end: 0.25 },
     passive: 'Hồi máu ×1,25; sát thương phép +15%; kỹ năng tốn ít hơn 20% thể lực.',
-    skills: ['nature_burst', 'poison_thorn', 'entangling_roots', 'healing_circle', 'spirit_companion', 'wrath_of_nature'],
+    skills: ['nature_burst', 'poison_thorn', 'entangling_roots', 'healing_circle', 'spirit_companion'],
     starter: ['wood_staff'],
   },
 };
@@ -189,19 +170,6 @@ export const CLASS_SCROLLS: Record<ClassId, ItemId> = {
   guardian: 'scroll_guardian',
   druid: 'scroll_druid',
 };
-
-/** Cleans a saved unlocked-classes list: known enabled class ids, no duplicates, in CLASS_IDS order. */
-export function sanitizeClassList(v: unknown): ClassId[] {
-  if (!Array.isArray(v)) return [];
-  return CLASS_IDS.filter((id) => v.includes(id) && CLASSES[id].enabled !== false);
-}
-
-/** Why the active class cannot switch to `to` now, or null: not unlocked, already active (combat / death checked by the server). */
-export function classSwitchBlock(to: ClassId, active: ClassId | null, unlocked: readonly ClassId[]): 'locked' | 'active' | null {
-  if (!unlocked.includes(to)) return 'locked';
-  if (active === to) return 'active';
-  return null;
-}
 
 /** Shown for a character without a class. */
 export const NO_CLASS_NAME = 'Người sống sót';

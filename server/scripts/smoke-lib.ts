@@ -40,7 +40,7 @@ export const ADMIN_PASSWORD = 'smoketest';
 export function selfEffects(me: SelfState): TalentEffects {
   const g = gearStats(me.equip);
   const power = computePower({ cls: me.cls, level: me.level, alloc: me.alloc, equip: me.equip, held: me.inv[me.sel], gearAtk: g.atk, gearDef: g.def });
-  return withPower(talentEffects(me.talents, me.level), power);
+  return withPower(talentEffects(me.talents, me.innate, me.level), power);
 }
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

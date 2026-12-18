@@ -12,9 +12,7 @@
     "test-dungeon": "tsx scripts/test-dungeon.ts",
     "test-monsters": "tsx scripts/test-monsters.ts",
     "test-structures": "tsx scripts/test-structures.ts",
-    "test-survival": "tsx scripts/test-survival.ts",
-    "test-progression": "tsx scripts/test-progression.ts",
-    "test-scrolls": "tsx scripts/test-scrolls.ts"
+    "test-survival": "tsx scripts/test-survival.ts"
   },
   "dependencies": {
     "tsx": "^4.19.0",

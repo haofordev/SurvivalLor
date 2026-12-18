@@ -8,17 +8,22 @@ import type { WebSocket } from 'ws';
 import {
   BIOMES,
   CloseCode,
+  INNATE_BONUS,
   MAX_LEVEL,
   RESET_WORLD_CONFIRM,
   SNAPSHOT_HZ,
   STARTER_TOOLS,
+  TALENTS,
   TICK_HZ,
   VIEW_RANGE,
   addItem,
   craftOnceItems,
   inFog,
+  innateLabel,
   isNight,
   sanitizeAttrAlloc,
+  talentPointsForLevel,
+  talentPointsSpent,
   type BannerKind,
   type ChatChannel,
   type ItemId,
@@ -32,8 +37,7 @@ import { BloodMoon } from './bloodmoon';
 import { BossSystem, clearLair } from './boss';
 import { effectiveCoreLevel, handleBuild, handleDemolish } from './buildings';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
-import { handleAttrAdd, handleAttrReset, handleClassSwitch, handlePathScroll, handleLook, handleReforge } from './classes';
-import { clampClassAllocs, handleProgressionAdmin, handleWheelSeen, handleWheelSpin } from './progression';
+import { handleAttrAdd, handleAttrReset, handlePathScroll, handleLook, handleReforge } from './classes';
 import { PATHS, type GameConfig } from './config';
 import { DungeonSystem } from './dungeons';
 import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
@@ -44,7 +48,7 @@ import { Market } from './market';
 import { MonsterSystem, monsterState, type Monster } from './monsters';
 import { NestSystem } from './nests';
 import { ProjectileSystem } from './projectiles';
-import { handleScrollCraft, handleSkill, handleSkillBar, handleSkillUpgrade, skillSelfState } from './skills';
+import { handleSkill, handleSkillBar, handleSkillLearn, handleSkillReset, skillSelfState } from './skills';
 import { serializeWorld, type WorldExtras } from './persist';
 import {
   createPlayer,
@@ -63,6 +67,7 @@ import {
   publicState,
   refreshEffects,
   selfState,
+  setTalents,
   updateVitals,
   worldSpawnPoint,
   zoneOf,
@@ -488,14 +493,13 @@ export class Game {
     this.sessions.clear();
   }
 
-  /** The player of a session, created (new character) if this account has none yet. */
-  getOrCreatePlayer(s: Session): Player {
+  private getOrCreatePlayer(s: Session): Player {
     let p = this.players.get(s.key);
     if (!p) {
       const spot = worldSpawnPoint(this.world);
       p = createPlayer(s.key, s.name, spot.x, spot.y);
       this.players.set(s.key, p);
-      log(`New player ${s.name}`);
+      log(`New player ${s.name} (innate talent: ${p.innate})`);
     }
     p.name = s.name;
     p.display = s.display;
@@ -528,6 +532,7 @@ export class Game {
     this.sendWelcome(s, p);
     if (newHouse) {
       this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Thu gỗ, đá và nâng cấp nhà. Ngày 1–2 đừng đi xa: ngoài kia là ổ quái.');
+      if (p.innate) this.banner(s, 'level', '🎲 Thiên phú bẩm sinh', `${innateLabel(p.innate)}: ${TALENTS[p.innate].desc} ×${INNATE_BONUS}`);
       const biome = this.world.coreOf(p.key)?.biome;
       if (biome) this.toast(s, `Vùng nhà bạn: ${BIOMES[biome].icon} ${BIOMES[biome].name} (${BIOMES[biome].desc})`);
     }
@@ -716,20 +721,12 @@ export class Game {
       // Active skills (shared/skills.ts)
       case 'skill':
         return handleSkill(this, s, p, m);
+      case 'skillLearn':
+        return handleSkillLearn(this, s, p, m);
+      case 'skillReset':
+        return handleSkillReset(this, s, p);
       case 'skillBar':
         return handleSkillBar(this, s, p, m);
-      case 'skillUpgrade':
-        return handleSkillUpgrade(this, s, p, m);
-      case 'scrollCraft':
-        return handleScrollCraft(this, s, p, m);
-      // Tiered progression 2026-12-18 (progression.ts): Talent Wheel, class switch
-      case 'wheelSpin':
-        void handleWheelSpin(this, s, p).catch((err: unknown) => logError('wheelSpin failed:', err));
-        return;
-      case 'wheelSeen':
-        return handleWheelSeen(p);
-      case 'classSwitch':
-        return handleClassSwitch(this, s, p, m);
       // Classes, look, attributes, reforge (RPG overhaul 2026-12-18)
       case 'pathScroll':
         return handlePathScroll(this, s, p, m);
@@ -793,7 +790,6 @@ export class Game {
       this.toast(s, 'Bạn không có quyền quản trị', 'error');
       return;
     }
-    if (handleProgressionAdmin(this, s, m)) return;
     switch (m.cmd) {
       case 'open':
         this.openWorld(s.name);
@@ -904,9 +900,9 @@ export class Game {
         const p = target.player ?? this.getOrCreatePlayer(target);
         p.level = m.level;
         p.xp = 0;
-        loadSkills(p, p.skills, p.skillBar);
-        p.alloc = sanitizeAttrAlloc(p.alloc, p.level); // a lower level: attribute points that no longer fit are refunded
-        clampClassAllocs(p, (v) => sanitizeAttrAlloc(v, p.level));
+        if (talentPointsSpent(p.talents) > talentPointsForLevel(p.level)) setTalents(p, {});
+        loadSkills(p, p.skills, p.skillBar); // a lower level: skills refunded if they no longer fit
+        p.alloc = sanitizeAttrAlloc(p.alloc, p.level); // and attribute points
         refreshEffects(p);
         if (!p.dead) {
           p.hp = p.eff.maxHp;

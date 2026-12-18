@@ -1,27 +1,13 @@
 /**
  * Character progression: XP, levels, talents (thiên phú) and their effects.
- *
- * Tiered talents (2026-12-18, round A of "Class, Talent & Skill Progression F → SSS"): talents are no longer bought
- * with one point per level. Each owned talent has a TIER (F..SSS, tiers.ts); its effect uses talentRank(tier) ranks
- * (F = 1 … SSS = 8) in the old per-rank formulas. Sources:
- * - the starting Talent Wheel: exactly one spin per character (server-authoritative, WHEEL_ODDS), one random enabled
- *   talent at the rolled tier; that tier is the talent's free BASE tier;
- * - Talent Essence (Tinh hoa thiên phú, a per-player counter, SelfState.essence): ESSENCE_PER_LEVEL on every level-up,
- *   boss rewards. Learn a new talent at F for TALENT_LEARN_ESSENCE (needs TalentDef.minLevel), raise one tier for
- *   TALENT_UPGRADE_ESSENCE[current tier], up to TALENT_ESSENCE_CAP (A); S / SSS only from the wheel or admin;
- * - free reset (out of combat): every talent goes back to its base tier (talentBase; missing = removed) and all
- *   essence spent comes back (talentRefund).
- * Old saves: learned ranks + innate (+5) become tiers (rank r → TIER_IDS[r − 1]); the innate talent counts as the
- * wheel spin; unspent talent points become essence (server players.ts).
  * The server applies effects authoritatively; the client uses the same helpers for UI
  * (cooldowns, build costs, stat display), so both always agree.
  */
 import { MONSTER_SCALING, scaleCurve } from './combat';
-import { REPAIR_ARMOR_PER_WOOD, STAMINA_FULL_REGEN_SEC, VITAL_PER_LEVEL } from './constants';
+import { INNATE_BONUS, REPAIR_ARMOR_PER_WOOD, STAMINA_FULL_REGEN_SEC, VITAL_PER_LEVEL } from './constants';
 import { MONSTERS, weaponCooldown } from './data';
 import { leveledDamage, leveledGatherPower } from './shop';
-import { TIER_IDS, WHEEL_ODDS, rollTier, tierIndex, type Tier } from './tiers';
-import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks, TalentTiers } from './types';
+import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks } from './types';
 
 export const MAX_LEVEL = 30;
 
@@ -51,75 +37,15 @@ export function vitalMax(level: number): number {
   return VITAL_PER_LEVEL * Math.max(1, Math.min(MAX_LEVEL, Math.floor(level) || 1));
 }
 
-/** Sum of an OLD save's learned talent ranks (migration only). */
+/** One talent point per level after the first. */
+export function talentPointsForLevel(level: number): number {
+  return Math.max(0, level - 1);
+}
+
 export function talentPointsSpent(t: TalentRanks): number {
   let n = 0;
   for (const v of Object.values(t)) n += v ?? 0;
   return n;
-}
-
-/** Talent Essence gained on every level-up. */
-export const ESSENCE_PER_LEVEL = 3;
-/** Essence to learn a talent not owned yet (at tier F). */
-export const TALENT_LEARN_ESSENCE = 8;
-/** Essence to raise a talent from the key tier to the next one; tiers from TALENT_ESSENCE_CAP up cannot be bought. */
-export const TALENT_UPGRADE_ESSENCE: Partial<Record<Tier, number>> = { F: 5, E: 10, D: 20, C: 35, B: 60 };
-/** Highest tier essence can reach. */
-export const TALENT_ESSENCE_CAP: Tier = 'A';
-
-/** Ranks a talent tier counts as in the effect formulas: F 1 … SSS 8. */
-export function talentRank(tier: Tier | undefined): number {
-  return tier ? tierIndex(tier) + 1 : 0;
-}
-
-/** Why `id` cannot be learned / raised one tier with `essence` now, or null (cost: talentNextCost). */
-export function talentBlock(id: TalentId, level: number, t: TalentTiers, essence: number): 'unknown' | 'level' | 'cap' | 'essence' | null {
-  const def = TALENTS[id];
-  if (!def || def.enabled === false) return 'unknown';
-  const cur = t[id];
-  if (!cur && level < def.minLevel) return 'level';
-  const cost = talentNextCost(id, t);
-  if (cost === null) return 'cap';
-  return essence < cost ? 'essence' : null;
-}
-
-/** Essence for the next step of `id` (learn at F, or one tier up); null = cannot be bought (at / above the cap). */
-export function talentNextCost(id: TalentId, t: TalentTiers): number | null {
-  const cur = t[id];
-  if (!cur) return TALENT_LEARN_ESSENCE;
-  if (tierIndex(cur) >= tierIndex(TALENT_ESSENCE_CAP)) return null;
-  return TALENT_UPGRADE_ESSENCE[cur] ?? null;
-}
-
-/** Essence spent above the free base tiers (what a reset gives back). */
-export function talentRefund(t: TalentTiers, base: TalentTiers): number {
-  let n = 0;
-  for (const id of Object.keys(t) as TalentId[]) {
-    const cur = t[id];
-    if (!cur) continue;
-    const b = base[id];
-    if (!b) n += TALENT_LEARN_ESSENCE;
-    for (let i = b ? tierIndex(b) : 0; i < tierIndex(cur); i++) n += TALENT_UPGRADE_ESSENCE[TIER_IDS[i]] ?? 0;
-  }
-  return n;
-}
-
-/** Cleans saved / received talent tiers: known enabled talents, valid tiers. */
-export function sanitizeTalentTiers(v: unknown): TalentTiers {
-  const out: TalentTiers = {};
-  if (!v || typeof v !== 'object') return out;
-  for (const id of TALENT_ORDER) {
-    const tier = (v as Record<string, unknown>)[id];
-    if (typeof tier === 'string' && (TIER_IDS as string[]).includes(tier)) out[id] = tier as Tier;
-  }
-  return out;
-}
-
-/** The starting Talent Wheel: one spin = a tier by WHEEL_ODDS and a uniformly random enabled talent. */
-export function rollWheel(rand: () => number = Math.random): { talent: TalentId; tier: Tier } {
-  const tier = rollTier(WHEEL_ODDS, rand);
-  const pool = TALENT_ORDER.filter((id) => TALENTS[id].enabled !== false);
-  return { talent: pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))], tier };
 }
 
 export type TalentBranch = 'gather' | 'combat' | 'survival' | 'build';
@@ -137,12 +63,10 @@ export interface TalentDef {
   icon: string;
   branch: TalentBranch;
   maxRank: number;
-  /** Character level needed to learn it with essence (the wheel ignores it). Old field name kept; maxRank is unused since tiers. */
+  /** Character level needed to learn the first rank. */
   minLevel: number;
   /** Effect of one rank, shown in the UI. */
   desc: string;
-  /** false = switched off (never rolled, cannot be learned). Missing = true. */
-  enabled?: boolean;
 }
 
 export const TALENTS: Record<TalentId, TalentDef> = {
@@ -193,11 +117,12 @@ export interface TalentEffects {
 }
 
 /**
- * Effects of owned talent tiers (rank = talentRank(tier), F 1 … SSS 8) and the max hp / hunger / stamina of a
- * character at `level`. Multipliers are clamped so no combination breaks the game.
+ * Effects of learned ranks plus the innate talent (thiên phú bẩm sinh, +INNATE_BONUS ranks on top of
+ * maxRank), and the max hp / hunger / stamina of a character at `level`. Multipliers are clamped so no
+ * combination breaks the game.
  */
-export function talentEffects(t: TalentTiers, level: number): TalentEffects {
-  const r = (id: TalentId) => (TALENTS[id].enabled === false ? 0 : talentRank(t[id]));
+export function talentEffects(t: TalentRanks, innate: TalentId | null | undefined, level: number): TalentEffects {
+  const r = (id: TalentId) => Math.max(0, Math.min(t[id] ?? 0, TALENTS[id].maxRank)) + (innate === id ? INNATE_BONUS : 0);
   const base = vitalMax(level);
   return {
     gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: 0, sand: 0 },
@@ -216,10 +141,10 @@ export function talentEffects(t: TalentTiers, level: number): TalentEffects {
   };
 }
 
-/** Text for an owned talent, e.g. "💪 Sức mạnh (B)". */
-export function talentLabel(id: TalentId, tier: Tier): string {
+/** Text for an innate talent, e.g. "💪 Sức mạnh +5 (+75% sát thương)". */
+export function innateLabel(id: TalentId): string {
   const d = TALENTS[id];
-  return `${d.icon} ${d.name} (${tier})`;
+  return `${d.icon} ${d.name} +${INNATE_BONUS}`;
 }
 
 export function hitCooldown(held: ItemId | null, eff: TalentEffects): number {
@@ -294,4 +219,13 @@ export function bloodMoonWave(day: number): { zombie: number; brute: number } {
 /** Armor a house loses from one fence hit: the day number (day 1 = 1, day 2 = 2, …) × MonsterDef.buildingMult. */
 export function houseHitDamage(kind: MonsterKind, day: number): number {
   return Math.max(1, Math.floor(day)) * (MONSTERS[kind].buildingMult ?? 1);
+}
+
+/** Whether one more rank of `id` can be learned at `level` with ranks `t`. */
+export function canLearnTalent(id: TalentId, level: number, t: TalentRanks): boolean {
+  const def = TALENTS[id];
+  if (!def) return false;
+  if ((t[id] ?? 0) >= def.maxRank) return false;
+  if (level < def.minLevel) return false;
+  return talentPointsSpent(t) < talentPointsForLevel(level);
 }

@@ -1,13 +1,12 @@
 /**
  * Active skills smoke steps (shared/skills.ts, server/src/skills.ts), called from smoke.ts after dungeonMode with
- * the server still running, over real WebSockets: a level-10 character (admin setLevel) learns skills from Skill
- * Scrolls (admin give sk_* then C2S use; tiered progression 2026-12-18), a level-locked scroll is refused and kept, a
- * duplicate turns into fragments, fragments + coins upgrade a level (C2S skillUpgrade), sets its bar, casts Battle Focus (SelfState focus and
+ * the server still running, over real WebSockets: a level-10 character (admin setLevel) learns skills (SelfState
+ * skills / skillPoints / skillBar), a locked one is refused, sets its bar, casts Battle Focus (SelfState focus and
  * skillCd, PlayerState cast / castN), a second cast is refused while cooling down (and by the global cooldown), then
- * the server restarts on the same data dir and the skills (levels) and the bar are still there.
- * Damage, targeting and every refusal are covered headless in test-rules.ts and test-scrolls.ts.
+ * the server restarts on the same data dir and the skills and the bar are still there.
+ * Damage, targeting and every refusal are covered headless in test-rules.ts.
  */
-import { DUPLICATE_FRAGMENTS, SKILLS, SKILL_GCD_SEC, skillUpgradeCost, type ItemId, type SelfState } from '../../shared/index';
+import { SKILLS, SKILL_GCD_SEC, skillPointsForLevel } from '../../shared/index';
 import { ADMIN_PASSWORD, Client, assert, createAccount, login, sleep, startServer, step, stopServer, waitForLog } from './smoke-lib';
 
 export interface SkillsModeContext {
@@ -42,16 +41,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     await admin.waitFor('welcome', () => true, { timeout: 10_000 });
   }
 
-  /** Admin gives `item` to the player; resolves with the state that holds it. */
-  async function giveItem(item: ItemId, qty: number, enough: (me: SelfState) => boolean): Promise<SelfState> {
-    const mark = pl.mark();
-    admin.send({ t: 'admin', cmd: 'give', name: USER, item, qty });
-    return pl.waitMe(enough, { since: mark });
-  }
-  const count = (me: SelfState, item: ItemId) => me.inv.reduce((n, x) => n + (x?.item === item ? x.qty : 0), 0);
-  const slotOf = (me: SelfState, item: ItemId) => me.inv.findIndex((x) => x?.item === item);
-
-  await step('skills: scrolls teach skills (class unlock, sk_* use), a level-locked scroll is kept, a duplicate gives fragments, upgrade', async () => {
+  await step('skills: a level-10 character learns skills (points, bar filled), a locked skill is refused', async () => {
     await openAdmin('admin-skills');
     const token = await createAccount(admin, USER, PASS);
     pl = track(await Client.open(token, USER));
@@ -59,38 +49,23 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     let mark = pl.mark();
     admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: 10 });
     await pl.waitMe((me) => me.level === 10, { since: mark });
-    // Heavy Strike is a warrior skill: become a warrior with a class scroll (the first unlock teaches it for free).
-    let me = await giveItem('scroll_warrior', 1, (m) => m.inv.some((x) => x?.item === 'scroll_warrior'));
+    // Heavy Strike is a warrior skill: become a warrior with a class scroll (characters start classless).
     mark = pl.mark();
-    pl.send({ t: 'use', slot: slotOf(me, 'scroll_warrior') });
-    me = await pl.waitMe((m) => m.cls === 'warrior' && (m.skills?.heavy_strike ?? 0) >= 1, { since: mark });
-    assert((me.skills?.second_wind ?? 0) === 1, `starter skill missing: ${JSON.stringify(me.skills)}`);
-    // Execution needs level 12: refused, the scroll stays.
-    me = await giveItem('sk_execution', 1, (m) => count(m, 'sk_execution') === 1);
-    const locked = await expectToast(pl, () => pl.send({ t: 'use', slot: slotOf(me, 'sk_execution') }), /cấp 12/);
-    await sleep(300);
-    assert(count(pl.me!, 'sk_execution') === 1 && !pl.me!.skills?.execution, 'level-locked scroll used up');
-    // Battle Focus: learned.
-    me = await giveItem('sk_battle_focus', 1, (m) => count(m, 'sk_battle_focus') === 1);
+    admin.send({ t: 'admin', cmd: 'give', name: USER, item: 'scroll_warrior', qty: 1 });
+    const withScroll = await pl.waitMe((m) => m.inv.some((x) => x?.item === 'scroll_warrior'), { since: mark });
     mark = pl.mark();
-    pl.send({ t: 'use', slot: slotOf(me, 'sk_battle_focus') });
-    me = await pl.waitMe((m) => m.skills?.battle_focus === 1 && count(m, 'sk_battle_focus') === 0, { since: mark });
-    // A Heavy Strike scroll is a duplicate: fragments.
-    me = await giveItem('sk_heavy_strike', 1, (m) => count(m, 'sk_heavy_strike') === 1);
+    pl.send({ t: 'use', slot: withScroll.inv.findIndex((x) => x?.item === 'scroll_warrior') });
+    await pl.waitMe((m) => m.cls === 'warrior', { since: mark });
+    const locked = await expectToast(pl, () => pl.send({ t: 'skillLearn', id: 'execution' }), /cấp 12/);
     mark = pl.mark();
-    pl.send({ t: 'use', slot: slotOf(me, 'sk_heavy_strike') });
-    const frags = DUPLICATE_FRAGMENTS[SKILLS.heavy_strike.tier];
-    me = await pl.waitMe((m) => count(m, 'skill_fragment') === frags && count(m, 'sk_heavy_strike') === 0, { since: mark });
-    // Upgrade Heavy Strike 1 → 2 with fragments + coins.
-    const cost = skillUpgradeCost(SKILLS.heavy_strike.tier, 1);
-    await giveItem('skill_fragment', cost.fragments, (m) => count(m, 'skill_fragment') >= frags + cost.fragments);
-    const coins0 = count(pl.me!, 'coin');
-    await giveItem('coin', cost.coins, (m) => count(m, 'coin') >= coins0 + cost.coins);
-    mark = pl.mark();
-    pl.send({ t: 'skillUpgrade', id: 'heavy_strike' });
-    me = await pl.waitMe((m) => m.skills?.heavy_strike === 2, { since: mark });
-    assert(count(me, 'skill_fragment') === frags && count(me, 'coin') === coins0, `upgrade cost: ${count(me, 'skill_fragment')} 🧩 ${count(me, 'coin')} 🪙`);
-    return `${locked}; skills ${JSON.stringify(me.skills)}`;
+    pl.send({ t: 'skillLearn', id: 'heavy_strike' });
+    pl.send({ t: 'skillLearn', id: 'heavy_strike' });
+    pl.send({ t: 'skillLearn', id: 'battle_focus' });
+    pl.send({ t: 'skillLearn', id: 'second_wind' });
+    const me = await pl.waitMe((m) => m.skills?.heavy_strike === 2 && m.skills?.battle_focus === 1 && m.skills?.second_wind === 1, { since: mark });
+    assert(me.skillPoints === skillPointsForLevel(10) - 4, `skill points ${me.skillPoints}`);
+    assert(me.skillBar?.join() === 'heavy_strike,battle_focus,second_wind,', `bar ${JSON.stringify(me.skillBar)}`);
+    return `${locked}; ${me.skillPoints} points left`;
   });
 
   await step('skills: set the bar, cast Battle Focus (focus, skillCd, PlayerState.cast); cooldown and GCD refuse the next casts', async () => {
@@ -128,7 +103,10 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     const me = wel.me.skills ? wel.me : await pl.waitMe(() => true, { since: mark });
     assert(me.skills?.heavy_strike === 2 && me.skills?.battle_focus === 1 && me.skills?.second_wind === 1, `skills ${JSON.stringify(me.skills)}`);
     assert(me.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,', `bar ${JSON.stringify(me.skillBar)}`);
-    const broke = await expectToast(pl, () => pl.send({ t: 'skillUpgrade', id: 'battle_focus' }), /Cần \d+ 🧩/);
-    return `level ${me.level}, skills and bar kept; "${broke}"`;
+    mark = pl.mark();
+    pl.send({ t: 'skillReset' });
+    const reset = await pl.waitMe((m) => !Object.keys(m.skills ?? {}).length, { since: mark });
+    assert(reset.skillPoints === skillPointsForLevel(10) && (reset.skillBar ?? []).every((x) => x === null), `after reset ${reset.skillPoints} ${JSON.stringify(reset.skillBar)}`);
+    return `level ${me.level}, skills kept; reset gives back ${reset.skillPoints} points`;
   });
 }

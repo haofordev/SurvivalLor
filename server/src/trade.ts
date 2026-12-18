@@ -4,7 +4,6 @@
  * the swap) and swaps them at once when both sides are ready on the same revision. Runtime only: not saved.
  */
 import {
-  ITEMS,
   TRADE_IDLE_SEC,
   TRADE_INVITE_COOLDOWN_SEC,
   TRADE_INVITE_SEC,
@@ -287,7 +286,6 @@ export class TradeSystem {
     const offer = valid ? mergeOffer(items) : [];
     let error: string | null = null;
     if (!valid) error = 'Đề nghị giao dịch không hợp lệ';
-    else if (offer.some((e) => ITEMS[e.item].bound)) error = 'Vật phẩm khóa theo nhân vật không giao dịch được';
     else if (offer.length > TRADE_MAX_SLOTS) error = `Mỗi bên đưa ra tối đa ${TRADE_MAX_SLOTS} loại vật phẩm`;
     else if (!holdsOffer(p.inv, offer)) error = 'Bạn không có đủ đồ để đưa ra';
     if (error) {

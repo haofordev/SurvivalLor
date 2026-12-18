@@ -4,8 +4,6 @@
  * Talents and XP live in progression.ts.
  */
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem, type BlueprintId, type ProcState } from './survival';
-import { SKILLS, SKILL_IDS, type SkillId } from './skills';
-import { scrollBound, skillScrollItem } from './scrolls';
 import type { BiomeId, ClassId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StationType, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
@@ -90,10 +88,6 @@ export interface ItemDef {
   tent?: boolean;
   /** Fishing rod (C2S fish). */
   rod?: boolean;
-  /** Skill Scroll (sk_*, scrolls.ts): using it learns the skill, or turns a duplicate into fragments. */
-  skillScroll?: SkillId;
-  /** Bound to the character: no trade, market or shop (S / SSS skill scrolls). */
-  bound?: boolean;
 }
 
 export const FIST = { damage: 5, cooldown: 0.5 } as const;
@@ -104,20 +98,6 @@ function blueprintItems(): Record<`bp_${BlueprintId}`, ItemDef> {
   for (const id of BLUEPRINT_IDS) {
     const item = blueprintItem(id) as `bp_${BlueprintId}`;
     out[item] = { id: item, name: `Bản thiết kế: ${BLUEPRINTS[id].name}`, icon: '📘', kind: 'resource', maxStack: STACK_MAX, blueprint: id };
-  }
-  return out;
-}
-
-/** The sk_* Skill Scroll items, one per skill (scrolls.ts). */
-function skillScrollItems(): Record<`sk_${SkillId}`, ItemDef> {
-  const out = {} as Record<`sk_${SkillId}`, ItemDef>;
-  for (const id of SKILL_IDS) {
-    const item = skillScrollItem(id) as `sk_${SkillId}`;
-    const d = SKILLS[id];
-    out[item] = {
-      id: item, name: `Cuộn kỹ năng: ${d.name}`, icon: '📃', kind: 'resource', maxStack: STACK_MAX, skillScroll: id,
-      ...(scrollBound(id) ? { bound: true } : {}),
-    };
   }
   return out;
 }
@@ -232,9 +212,6 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   winter_coat: { id: 'winter_coat', name: 'Áo lông mùa đông', icon: '🧣', kind: 'gear', maxStack: 1, gear: { part: 'cloak', tier: 2, atk: 0, def: 4 }, warmth: 16, rain: 0.5 },
   // Blueprint items (bp_*): generated below from BLUEPRINTS.
   ...blueprintItems(),
-  // Skill progression 2026-12-18 (scrolls.ts).
-  skill_fragment: { id: 'skill_fragment', name: 'Mảnh kỹ năng', icon: '🧩', kind: 'resource', maxStack: STACK_MAX },
-  ...skillScrollItems(),
 };
 
 /**

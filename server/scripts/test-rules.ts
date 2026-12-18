@@ -43,6 +43,8 @@ import {
   monsterHitOnPlayer,
   monsterWindup,
   moveCircle,
+  skillPointsForLevel,
+  skillPointsSpent,
   weaponStats,
   type ClassId,
   type SkillId,
@@ -389,12 +391,12 @@ function testSeed(seed: number): void {
       p.level = 1;
       p.xp = 0;
       refreshEffects(p);
-      const t1 = talentEffects({}, 1);
+      const t1 = talentEffects({}, p.innate, 1);
       // RPG overhaul: the class power (VIT / END) multiplies max hp / stamina on top (withPower).
       const e1 = withPower(t1, p.power);
       assert(vitalMax(1) === 10 && vitalMax(2) === 20 && vitalMax(30) === 300, `vitalMax ${vitalMax(1)} ${vitalMax(2)} ${vitalMax(30)}`);
       assert(p.eff.maxHunger === 10 && p.eff.maxHp === e1.maxHp && p.eff.maxStamina === e1.maxStamina, `level 1 eff ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`);
-      assert(t1.maxHp === 10 && t1.maxStamina === 10, `no talents: ${t1.maxHp} hp ${t1.maxStamina} stamina`);
+      assert(t1.maxHp === 10 + (p.innate === 'vitality' ? 75 : 0) && t1.maxStamina === 10 + (p.innate === 'endurance' ? 125 : 0), `innate ${p.innate}: ${t1.maxHp} hp ${t1.maxStamina} stamina`);
       assert(HIT_STAMINA_COST === 1, `hit cost ${HIT_STAMINA_COST}`);
       // Level up: max +10 each, current values rise by as much.
       p.hp = p.eff.maxHp - 3;
@@ -402,7 +404,7 @@ function testSeed(seed: number): void {
       p.stamina = 2;
       giveXp(game, p, xpToNext(1));
       const e2: ReturnType<typeof talentEffects> = p.eff; // fresh type: TS still narrows p.eff.maxHunger to 10
-      const w2 = withPower(talentEffects({}, 2), p.power);
+      const w2 = withPower(talentEffects({}, p.innate, 2), p.power);
       assert(p.level === 2 && e2.maxHunger === 20 && e2.maxHp === w2.maxHp && e2.maxHp >= e1.maxHp + 10 && e2.maxStamina === w2.maxStamina, `level ${p.level}: ${e2.maxHp}/${e2.maxHunger}/${e2.maxStamina}`);
       const dSt = e2.maxStamina - e1.maxStamina;
       assert(Math.abs(p.hp - (p.eff.maxHp - 3)) < 1e-9 && Math.abs(p.hunger - 14) < 1e-9 && Math.abs(p.stamina - (2 + dSt)) < 1e-9, `after level up ${p.hp}/${p.hunger}/${p.stamina}`);
@@ -437,7 +439,7 @@ function testSeed(seed: number): void {
       p.lastHitAt = -1e9;
       game.handleMessage(A.s, { t: 'hit', id: tree.id });
       assert(Math.abs(p.stamina - (5 - HIT_STAMINA_COST)) < 1e-9, `stamina after a hit ${p.stamina}`);
-      return `level 1 ${e1.maxHp}/10/${e1.maxStamina}, level 2 ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`;
+      return `innate ${p.innate}: level 1 ${e1.maxHp}/10/${e1.maxStamina}, level 2 ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`;
     } finally {
       p.level = saved.level;
       p.xp = saved.xp;
@@ -476,7 +478,7 @@ function testSeed(seed: number): void {
     const want = wantHit(A.p, ITEMS.bow.damage!, 1, { type: 'ranged' });
     assert(Math.abs(hp0 - z.hp - want) < 1e-6, `wolf hp ${hp0} -> ${z.hp}, want −${want}`);
     assert(countItem(A.p.inv, 'arrow') === 4, 'no arrow used');
-    return `−${want}`;
+    return `−${want} (innate ${A.p.innate})`;
   });
 
   // ---- Fog
@@ -977,7 +979,7 @@ function testSeed(seed: number): void {
     assert(gatherPower(null, 'tree') === 0 && gatherPower(null, 'rock') === 0 && gatherPower(null, 'bush') === 1, 'bare hands');
     assert(gatherPower('stone_sword', 'tree') === 0 && gatherPower('stone_axe', 'rock') === 0 && gatherPower('stone_pickaxe', 'tree') === 0, 'wrong tools gather');
     assert(gatherPower('stone_axe', 'tree') === 3 && gatherPower('stone_pickaxe', 'rock') === 3 && gatherPower('spear', 'bush') === 1, 'right tools');
-    const lumber = talentEffects({ lumberjack: 'D' }, 5);
+    const lumber = talentEffects({ lumberjack: 3 }, null, 5);
     assert(gatherPowerWith(null, 'tree', lumber) === 0, 'the lumberjack talent let bare hands chop');
     assert(gatherPowerWith('stone_axe', 'tree', lumber, 2) === 3 + 2 + 3, `axe +2 with lumberjack 3: ${gatherPowerWith('stone_axe', 'tree', lumber, 2)}`);
     const tree = [...world.nodes.values()].find((n) => n.kind === 'tree' && n.hp === NODES.tree.maxHp && !game.houses.nearAnyHouse(n.x + 0.5, n.y + 0.5, 2));
@@ -1009,7 +1011,7 @@ function testSeed(seed: number): void {
 
   check(`${tag} starter kit: ${STARTER_TOOLS.join(' + ')} once per character, skipping owned ones; a full bag waits; saved`, () => {
     for (const c of [A, B]) assert(c.p.kit, `${c.p.name} entered without the kit flag`);
-    const fresh = () => createPlayer(`kit${Math.random()}`, 'kit', 10, 10);
+    const fresh = () => createPlayer(`kit${Math.random()}`, 'kit', 10, 10, null);
     const p1 = fresh();
     assert(!p1.kit && countItem(p1.inv, 'stone_axe') === 0, 'a new character starts with tools before entering');
     const g1 = giveStarterTools(p1, []);
@@ -1254,9 +1256,6 @@ function testSeed(seed: number): void {
     A.p.equip = {};
     A.p.gear = { atk: 0, def: 0, set: null };
     A.p.cls = 'warrior';
-    A.p.classes = ['warrior', 'ranger', 'guardian', 'druid'];
-    A.p.classAlloc = {};
-    A.p.classBars = {};
     A.p.alloc = { str: 0, agi: 0, vit: 0, int: 0, end: 0 };
     refreshPower(A.p);
     A.p.stamina = A.p.eff.maxStamina;
@@ -1510,10 +1509,9 @@ function testSeed(seed: number): void {
     game.monsters.clear();
   });
 
-  check(`${tag} skills: owned skills, the bar (sanitized), refusals (empty, cooldown, GCD, stamina, ammo, weapon, fence, dead)`, () => {
-    // Since 2026-12-18 skills are owned levels (scrolls, S2's test-scrolls); this test sets them directly.
-    combatSetup({ heavy_strike: 1, second_wind: 1, whirlwind: 1 });
-    A.p.level = 4;
+  check(`${tag} skills: learning (unlock level, ${skillPointsForLevel(1)} point at level 1), the bar, refusals (empty, locked, no points, cooldown, GCD, stamina, ammo, weapon, fence, dead)`, () => {
+    combatSetup();
+    A.p.level = 1;
     refreshEffects(A.p);
     heal(A.p);
     A.p.stamina = A.p.eff.maxStamina;
@@ -1521,10 +1519,22 @@ function testSeed(seed: number): void {
     A.p.x = spot.x;
     A.p.y = spot.y;
     hold(A.p, 'stone_sword');
-    game.handleMessage(A.s, { t: 'skillBar', bar: ['heavy_strike', 'second_wind', 'whirlwind', null] });
-    assert(A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind,', `bar ${A.p.skillBar}`);
+    let mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'skillLearn', id: 'whirlwind' }); // unlocks at level 4
+    assert(!A.p.skills.whirlwind && toastsSince(A, mark).some((t) => t.includes('cấp 4')), `locked: ${toastsSince(A, mark)}`);
+    game.handleMessage(A.s, { t: 'skillLearn', id: 'heavy_strike' });
+    assert(A.p.skills.heavy_strike === 1 && A.p.skillBar[0] === 'heavy_strike', `learned ${JSON.stringify(A.p.skills)} bar ${JSON.stringify(A.p.skillBar)}`);
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'skillLearn', id: 'heavy_strike' }); // 1 point at level 1
+    assert(A.p.skills.heavy_strike === 1 && toastsSince(A, mark).some((t) => t.includes('Hết điểm')), 'no points');
+    // Level 4: 3 points.
+    A.p.level = 4;
+    refreshEffects(A.p);
+    game.handleMessage(A.s, { t: 'skillLearn', id: 'second_wind' });
+    game.handleMessage(A.s, { t: 'skillLearn', id: 'whirlwind' });
+    assert(A.p.skills.second_wind === 1 && A.p.skills.whirlwind === 1 && A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind,', `bar ${A.p.skillBar}`);
     const self = game.selfStateFor(A.p);
-    assert(self.skills?.whirlwind === 1 && self.skillBar?.[2] === 'whirlwind', `SelfState ${JSON.stringify(self.skills)}`);
+    assert(self.skillPoints === 0 && self.skills?.whirlwind === 1 && self.skillBar?.[2] === 'whirlwind', `SelfState ${JSON.stringify(self.skills)} ${self.skillPoints}`);
     game.handleMessage(A.s, { t: 'skillBar', bar: ['whirlwind', 'whirlwind', 'battle_focus', 'x'] });
     assert(A.p.skillBar.join() === 'whirlwind,,,', `sanitized bar ${JSON.stringify(A.p.skillBar)}`);
     game.handleMessage(A.s, { t: 'skillBar', bar: ['heavy_strike', 'second_wind', 'whirlwind'] });
@@ -1567,6 +1577,10 @@ function testSeed(seed: number): void {
     A.p.stamina = 0;
     refused('stamina', () => skillCast(A, 0, w.x, w.y), 'thể lực');
     A.p.stamina = A.p.eff.maxStamina;
+    // Locked by level (a save from a higher level can't do that, but the server still checks it).
+    A.p.skills = { ...A.p.skills, battle_focus: 1 };
+    A.p.skillBar = ['heavy_strike', 'battle_focus', 'whirlwind'];
+    refused('unlock level', () => skillCast(A, 1, w.x, w.y), 'cấp 6');
     // Wrong weapon both ways, ammo.
     hold(A.p, 'bow');
     refused('melee skill with a bow', () => skillCast(A, 0, w.x, w.y), 'cận chiến');
@@ -1619,6 +1633,9 @@ function testSeed(seed: number): void {
     skillCast(A, 1, A.p.x + 1, A.p.y);
     assert(A.msgs.length === before, 'a dead player cast');
     heal(A.p);
+    // Reset frees every point and clears the bar.
+    game.handleMessage(A.s, { t: 'skillReset' });
+    assert(skillPointsSpent(A.p.skills) === 0 && A.p.skillBar.every((x) => x === null) && game.selfStateFor(A.p).skillPoints === skillPointsForLevel(30), 'reset');
     return notes.join(', ');
   });
 
@@ -1756,10 +1773,9 @@ function testSeed(seed: number): void {
     delete old.skills;
     delete old.skillBar;
     const o = playerFromSave('alice', old, world);
-    assert(Object.keys(o.skills).length === 0 && o.skillBar.length === 4 && o.skillBar.every((x) => x === null), `old save ${JSON.stringify(o.skills)}`);
-    // Unknown ids dropped, levels clamped to SKILL_MAX_LEVEL, skills of a class not unlocked dropped.
-    const bad = playerFromSave('alice', { ...JSON.parse(JSON.stringify(save)), cls: 'warrior', classes: ['warrior'], level: 1, skills: { heavy_strike: 9, taunt: 2, nope: 2 }, skillBar: ['taunt', 'nope', 'heavy_strike'] }, world);
-    assert(JSON.stringify(bad.skills) === JSON.stringify({ heavy_strike: 5 }) && bad.skillBar.join() === ',,heavy_strike,', `corrupt ${JSON.stringify(bad.skills)} ${bad.skillBar}`);
+    assert(skillPointsSpent(o.skills) === 0 && o.skillBar.length === 4 && o.skillBar.every((x) => x === null), 'old save');
+    const bad = playerFromSave('alice', { ...JSON.parse(JSON.stringify(save)), level: 1, skills: { heavy_strike: 3, whirlwind: 3, nope: 2 }, skillBar: ['whirlwind', 'nope'] }, world);
+    assert(skillPointsSpent(bad.skills) === 0 && bad.skillBar.every((x) => x === null), `corrupt ${JSON.stringify(bad.skills)}`);
     return `−${sb} on the lord`;
   });
 
@@ -1918,13 +1934,12 @@ function testSeed(seed: number): void {
     return `plain ${fmt(plain, 2)}, guarded ${fmt(guarded, 2)}`;
   });
 
-  check(`${tag} rpg: classless hits; class scrolls unlock (out of combat ${CLASS_CHANGE_COMBAT_SEC} s, first skill, starter items, unlocked refused, own alloc per class); classSwitch; pathScroll once at the goal`, () => {
+  check(`${tag} rpg: classless hits; class scrolls (out of combat ${CLASS_CHANGE_COMBAT_SEC} s, starter items, same class refused, change resets points and class skills); pathScroll once at the goal`, () => {
     combatSetup();
     const notes: string[] = [];
     const toastTexts = (from: number) => A.msgs.slice(from).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
     const scrollSlot = (cls: ClassId) => A.p.inv.findIndex((x) => x?.item === CLASS_SCROLLS[cls]);
     A.p.cls = null;
-    A.p.classes = [];
     A.p.level = 5;
     refreshEffects(A.p);
     A.p.inv = emptyInventory(INV_SIZE);
@@ -1937,22 +1952,19 @@ function testSeed(seed: number): void {
     hit(game, A, w.id);
     assert(w.hp < w.maxHp && !toastTexts(mark).some((t) => t.includes('Chọn lớp')), `a classless hit was refused: ${toastTexts(mark)}`);
     game.monsters.clear();
-    // First scroll (anywhere, out of combat): class unlocked + active, first skill learned onto the (new) bar,
-    // starter items, scroll used up; the classless bar is kept under 'none'.
+    // First scroll (anywhere, out of combat): class, starter items, scroll used up, class skills of nobody dropped.
     A.p.lastCombatSim = -1e9;
-    A.p.skills = { second_wind: 1 };
-    A.p.skillBar = ['second_wind', null, null, null];
+    A.p.skills = { second_wind: 1, heavy_strike: 1 };
+    A.p.skillBar = ['heavy_strike', 'second_wind', null, null];
     addItem(A.p.inv, CLASS_SCROLLS.druid, 1);
     game.handleMessage(A.s, { t: 'use', slot: scrollSlot('druid') });
-    assert(A.p.cls === 'druid' && A.p.classes.join() === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 0, `scroll: ${A.p.cls}, ${countItem(A.p.inv, CLASS_SCROLLS.druid)} left`);
-    assert(countItem(A.p.inv, 'wood_staff') === 1 && A.p.skills.second_wind === 1 && A.p.skills.nature_burst === 1, `starter / skills ${JSON.stringify(A.p.skills)}`);
-    assert(A.p.skillBar.join() === 'nature_burst,,,' && A.p.classBars.none?.[0] === 'second_wind', `bars ${A.p.skillBar} / ${JSON.stringify(A.p.classBars)}`);
-    // An unlocked class refused (scroll kept).
+    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 0, `scroll: ${A.p.cls}, ${countItem(A.p.inv, CLASS_SCROLLS.druid)} left`);
+    assert(countItem(A.p.inv, 'wood_staff') === 1 && A.p.skills.second_wind === 1 && !A.p.skills.heavy_strike && A.p.skillBar[0] === null, `starter / skills ${JSON.stringify(A.p.skills)}`);
+    // Same class refused (scroll kept).
     addItem(A.p.inv, CLASS_SCROLLS.druid, 1);
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'use', slot: scrollSlot('druid') });
-    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 1 && toastTexts(mark).some((t) => t.includes('Đã mở khóa lớp này')), `same class: ${toastTexts(mark)}`);
-    A.p.inv[scrollSlot('druid')] = null;
+    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 1 && toastTexts(mark).some((t) => t.includes('Bạn đang là')), `same class: ${toastTexts(mark)}`);
     // Attribute points: level 5 = 8 points.
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'attrAdd', attr: 'int', n: 9 });
@@ -1965,7 +1977,8 @@ function testSeed(seed: number): void {
     A.p.lastCombatSim = world.simTime;
     game.handleMessage(A.s, { t: 'attrReset' });
     assert(Number(A.p.alloc.int) === 8, 'reset in combat');
-    // A second class by scroll: refused in combat, then anywhere (far from the house) once the lockout is over.
+    // Class change by scroll: refused in combat, then anywhere (far from the house) once the lockout is over.
+    A.p.skills = { second_wind: 1, nature_burst: 1 };
     addItem(A.p.inv, CLASS_SCROLLS.guardian, 1);
     A.p.lastCombatSim = world.simTime - 2;
     mark = A.msgs.length;
@@ -1974,36 +1987,15 @@ function testSeed(seed: number): void {
     world.simTime += CLASS_CHANGE_COMBAT_SEC;
     const coins = countItem(A.p.inv, 'coin');
     game.handleMessage(A.s, { t: 'use', slot: scrollSlot('guardian') });
-    assert(A.p.cls === 'guardian' && A.p.classes.join() === 'guardian,druid' && countItem(A.p.inv, CLASS_SCROLLS.guardian) === 0 && A.p.alloc.int === 0, `changed ${A.p.cls} ${JSON.stringify(A.p.alloc)}`);
-    assert(A.p.skills.second_wind === 1 && A.p.skills.nature_burst === 1 && A.p.skills.shield_bash === 1 && A.p.skillBar.join() === 'shield_bash,,,', `skills ${JSON.stringify(A.p.skills)} bar ${A.p.skillBar}`);
-    assert(A.p.classAlloc.druid?.int === 8 && A.p.classBars.druid?.[0] === 'nature_burst', `stored druid ${JSON.stringify(A.p.classAlloc)} ${JSON.stringify(A.p.classBars)}`);
+    assert(A.p.cls === 'guardian' && countItem(A.p.inv, CLASS_SCROLLS.guardian) === 0 && A.p.alloc.int === 0 && A.p.skills.second_wind === 1 && !A.p.skills.nature_burst, `changed ${A.p.cls} ${JSON.stringify(A.p.alloc)} ${JSON.stringify(A.p.skills)}`);
     assert(countItem(A.p.inv, 'coin') === coins, 'the class change cost coins');
     assert(countItem(A.p.inv, 'spear') === 1 && countItem(A.p.inv, 'wood_staff') === 1, 'guardian starter spear');
-    // classSwitch: locked / active refused; in combat refused; then free, anywhere, restores the druid's alloc and bar.
-    for (const [cls, text] of [['warrior', 'Chưa mở khóa'], ['guardian', 'Bạn đang là']] as const) {
-      mark = A.msgs.length;
-      game.handleMessage(A.s, { t: 'classSwitch', cls });
-      assert(A.p.cls === 'guardian' && toastTexts(mark).some((t) => t.includes(text)), `switch ${cls}: ${toastTexts(mark)}`);
-    }
-    A.p.alloc = { ...A.p.alloc, vit: 2 };
-    A.p.lastCombatSim = world.simTime - 1;
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'druid' });
-    assert(A.p.cls === 'guardian' && toastTexts(mark).some((t) => t.includes('giao chiến')), 'switch in combat');
-    world.simTime += CLASS_CHANGE_COMBAT_SEC;
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'druid' });
-    assert(A.p.cls === 'druid' && A.p.alloc.int === 8 && A.p.alloc.vit === 0 && A.p.skillBar.join() === 'nature_burst,,,' && A.p.power.magicMult > magic0, `switched ${JSON.stringify(A.p.alloc)} ${A.p.skillBar}`);
-    assert(A.p.classAlloc.guardian?.vit === 2 && A.p.classBars.guardian?.[0] === 'shield_bash' && countItem(A.p.inv, 'coin') === coins, `stored guardian ${JSON.stringify(A.p.classAlloc)}`);
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'guardian' });
-    assert(A.p.cls === 'guardian' && Number(A.p.alloc.vit) === 2 && A.p.skillBar[0] === 'shield_bash', 'switch back');
-    notes.push('switch keeps alloc + bar per class');
     // Ranger after a class: no starter arrows (arrows only on the first class).
     A.p.inv = emptyInventory(INV_SIZE);
     addItem(A.p.inv, CLASS_SCROLLS.ranger, 1);
     game.handleMessage(A.s, { t: 'use', slot: scrollSlot('ranger') });
     assert(A.p.cls === 'ranger' && countItem(A.p.inv, 'bow') === 1 && countItem(A.p.inv, 'arrow') === 0, `ranger: bow ${countItem(A.p.inv, 'bow')}, arrows ${countItem(A.p.inv, 'arrow')}`);
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'guardian' });
-    assert(A.p.cls === 'guardian' && Number(A.p.alloc.vit) === 2, 'back to guardian');
+    setCls(A.p, 'guardian');
     // pathScroll: refused before the goal, one scroll at the goal, refused a second time.
     assert(PATH_GOAL >= 0 && STORY[PATH_GOAL].id === 'path' && STORY[PATH_GOAL - 1]?.id === 'night1', `PATH_GOAL ${PATH_GOAL}`);
     const goal0 = A.p.goal;
@@ -2035,11 +2027,7 @@ function testSeed(seed: number): void {
     const save = JSON.parse(JSON.stringify(playerToSave(A.p)));
     const back = playerFromSave('alice', save, world);
     assert(back.cls === 'guardian' && back.alloc.vit === 3 && back.alloc.end === 1 && back.look.body === 'f', `loaded ${back.cls} ${JSON.stringify(back.alloc)}`);
-    assert(back.classes.join() === 'ranger,guardian,druid' && back.classAlloc.druid?.int === 8 && back.classBars.druid?.[0] === 'nature_burst' && back.skills.shield_bash === 1, `loaded classes ${back.classes} ${JSON.stringify(back.classAlloc)}`);
     delete save.cls;
-    delete save.classes;
-    delete save.classAlloc;
-    delete save.classBars;
     delete save.look;
     delete save.lookSet;
     delete save.alloc;

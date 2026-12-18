@@ -30,16 +30,9 @@ import {
   RECIPES,
   STATUSES,
   cropOf,
-  DUPLICATE_FRAGMENTS,
-  SKILLS,
-  SKILL_MAX_LEVEL,
-  TIERS,
-  skillLearnBlock,
-  skillOfScroll,
 } from '../../../shared/index';
-import type { AffixId, ClassId, Cost, Equipment, Inventory, ItemId, NodeKind, Slot, SkillRanks } from '../../../shared/index';
+import type { AffixId, Cost, Equipment, Inventory, ItemId, NodeKind, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
-import { paintTier } from './tier';
 import type { TipContent, TipLine } from './tooltip';
 import './shop.css';
 import './gear.css';
@@ -115,60 +108,6 @@ function survivalLines(d: (typeof ITEMS)[keyof typeof ITEMS]): TipLine[] {
   if (d.rod) out.push('🎣 Cầm cần câu đứng sát hồ, bấm F và đứng yên chờ cá cắn câu');
   if (d.tent) out.push('⛺ Ngủ ngoài hoang dã (F / chuột phải; ban ngày, không có quái gần). Không mất lều');
   return out;
-}
-
-// ---------------------------------------------------------------- skill scrolls (sk_*, shared/scrolls.ts)
-
-export interface ProgressContext {
-  level: number;
-  classes: readonly ClassId[];
-  skills: SkillRanks;
-}
-
-/** The own level, unlocked classes and owned skills, for the skill scroll tooltips ("Đã học", "Cần lớp"…). */
-let progress: () => ProgressContext | null = () => null;
-
-export function setProgressContext(get: (() => ProgressContext) | null): void {
-  progress = get ?? (() => null);
-}
-
-/** Tooltip lines of a skill scroll item. */
-function scrollLines(item: ItemId): TipLine[] {
-  const id = skillOfScroll(item);
-  if (!id) return [];
-  const d = SKILLS[id];
-  const t = TIERS[d.tier];
-  const out: TipLine[] = [];
-  out.push({ text: `${d.icon} ${d.name} · ${t.name}${d.kind === 'ultimate' ? ' · Tuyệt kỹ' : ''}`, color: t.color });
-  out.push(d.tree === 'common' ? '🌿 Kỹ năng chung (mọi lớp)' : `${CLASSES[d.tree].icon} Kỹ năng lớp ${CLASSES[d.tree].name}`);
-  out.push({ text: d.desc, cls: 'muted' });
-  const p = progress();
-  if (p) {
-    const lv = p.skills[id] ?? 0;
-    const block = skillLearnBlock(id, p.level, p.classes, p.skills);
-    if (block === 'owned') {
-      out.push({ text: `✔ Đã học (cấp ${lv}/${SKILL_MAX_LEVEL})`, cls: 'good' });
-      out.push(`♻ Trùng: dùng để đổi thành ${DUPLICATE_FRAGMENTS[d.tier]} ${ITEMS.skill_fragment.icon} ${ITEMS.skill_fragment.name}`);
-    } else if (block === 'class') out.push({ text: `🔒 Cần lớp ${d.tree === 'common' ? '' : CLASSES[d.tree].name} (mở khóa bằng Cuộn lớp)`, cls: 'bad' });
-    else if (block === 'level') out.push({ text: `🔒 Cần cấp ${d.unlockLevel}`, cls: 'bad' });
-    else if (block === 'disabled') out.push({ text: '⛔ Kỹ năng đang tắt', cls: 'bad' });
-    else out.push({ text: 'F / chuột phải: học kỹ năng (cấp 1)', cls: 'good' });
-  } else out.push('F / chuột phải: học kỹ năng');
-  if (ITEMS[item].bound) out.push({ text: '🔒 Khóa với nhân vật: không giao dịch, không bán', cls: 'bad' });
-  return out;
-}
-
-/** Colors a slot-like element by the tier of a skill scroll item (`sk-tier` class), or clears it. */
-export function setScrollTier(root: HTMLElement | null, slot: Slot | null | undefined): void {
-  if (!root) return;
-  const id = slot ? skillOfScroll(slot.item) : null;
-  root.classList.toggle('sk-tier', !!id);
-  if (id) paintTier(root, SKILLS[id].tier);
-  else {
-    // Only the variables: data-tier may belong to setGearTier (gear tier 1..3).
-    root.style.removeProperty('--tier-color');
-    root.style.removeProperty('--tier-glow');
-  }
 }
 
 /** Game registers the own held weapon / worn gear here, so item tooltips can compare against them. */
@@ -277,8 +216,6 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
     lines.push(`📜 Dùng (F khi cầm, chuột phải) để thành ${c.icon} ${c.name}. Cuộn mất đi; điểm chỉ số và kỹ năng lớp cũ được hoàn lại`);
     lines.push(`✦ ${c.passive}`);
   }
-  if (d.skillScroll) lines.push(...scrollLines(slot.item));
-  if (slot.item === 'skill_fragment') lines.push('🧩 Nâng cấp kỹ năng hoặc chế Cuộn kỹ năng (bảng Kỹ năng, phím J)');
   // Item stats at its rarity and upgrade level (talents, class and attributes not included).
   if (d.damage) {
     const dmg = slotDamage(slot);
@@ -310,8 +247,6 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   const sub = hasRarity(slot.item)
     ? `${RARITIES[rar].name} · ${d.gear ? `Trang bị · ${GEAR_PART_INFO[d.gear.part].name}` : KIND_NAME[d.kind] ?? ''}`
     : KIND_NAME[d.kind];
-  const sk = d.skillScroll ? SKILLS[d.skillScroll] : null;
-  if (sk) return { title: `${d.icon} ${d.name}`, color: TIERS[sk.tier].color, sub: `Cuộn kỹ năng · ${TIERS[sk.tier].name}`, lines };
   return { title: `${d.icon} ${itemLabel(slot.item, lvl)}`, color: rar > 0 ? RARITIES[rar].color : undefined, sub, lines };
 }
 
@@ -443,5 +378,4 @@ export function renderSlot(icon: HTMLElement, qty: HTMLElement, slot: Slot | nul
   setLevelBadge(icon.parentElement, slotLevel(slot));
   setGearTier(icon.parentElement, slotGearTier(slot));
   setRarity(icon.parentElement, slotRarity(slot));
-  setScrollTier(icon.parentElement, slot);
 }

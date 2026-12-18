@@ -1,6 +1,4 @@
 import type { BlueprintId } from './survival';
-import type { SkillId } from './skills';
-import type { Tier } from './tiers';
 /**
  * Core shared types.
  *
@@ -163,10 +161,7 @@ export type ItemId =
   | 'raincoat'
   | 'winter_coat'
   // Blueprint items (survival.ts blueprintItem): one per BlueprintId.
-  | `bp_${BlueprintId}`
-  // Skill progression 2026-12-18 (scrolls.ts): skill fragments and one Skill Scroll per skill (sk_<SkillId>).
-  | 'skill_fragment'
-  | `sk_${SkillId}`;
+  | `bp_${BlueprintId}`;
 
 /** Equipment slots (trang bị, gear.ts): weapon (vũ khí), armor (áo giáp), hands (găng tay), feet (giày). */
 /** cloak (áo khoác, 2026-12-18): clothing for warmth / rain (ItemDef.warmth, rainproof); not part of gear sets. */
@@ -189,10 +184,8 @@ export type TalentId =
   | 'architect'
   | 'engineer';
 
-/** OLD saves only (before 2026-12-18 tiers): learned rank per talent; missing = 0. */
+/** Learned rank per talent; missing = 0. */
 export type TalentRanks = Partial<Record<TalentId, number>>;
-/** Owned talents and their tier (progression.ts); missing = not owned. */
-export type TalentTiers = Partial<Record<TalentId, Tier>>;
 
 export type ChatChannel = 'all' | 'trade' | 'town';
 

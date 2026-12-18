@@ -358,8 +358,6 @@ Người dùng thấy boss quá ít máu, đánh không đau, và bị thả di�
 
 ## 16. Thiên phú
 
-**Từ 2026-12-18 thiên phú theo bậc F → SSS, xem mục 37.** Bảng dưới là hiệu ứng mỗi "cấp": bậc F tính như 1 cấp, E 2, D 3, C 4, B 5, A 6, S 7, SSS 8. Cột "Cấp tối đa" và điểm thiên phú không còn dùng; "Học từ cấp" là cấp nhân vật cần để học bằng tinh hoa.
-
 | Nhánh | Thiên phú | Mỗi cấp | Cấp tối đa | Học từ cấp |
 |---|---|---|---|---|
 | Thu thập | 🪓 Tiều phu | +1 sức chặt cây | 3 | 1 |
@@ -696,8 +694,6 @@ Số liệu ở `shared/gear.ts` và `shared/data.ts`; server ở `server/src/ge
 
 ## 25. Kỹ năng chủ động (từ tối 2026-12-17; theo lớp từ 2026-12-18)
 
-**Từ 2026-12-18 (bậc F → SSS, mục 37):** kỹ năng không còn học bằng điểm. Học bằng Cuộn kỹ năng, cấp 1 → 5 nâng bằng Mảnh kỹ năng; "bậc 1/2/3" trong các bảng dưới là cấp 1/2/3, cấp 4–5 dùng số của cấp 3 nhân thêm (sát thương, hồi máu +12% mỗi cấp, hồi chiêu −8% mỗi cấp). Đổi lớp không mất kỹ năng. Mỗi lớp có thêm một tuyệt kỹ.
-
 **Từ 2026-12-18 (đại tu RPG):** kỹ năng chia theo lớp nhân vật (mục 26): mỗi lớp 5 kỹ năng riêng, cộng 3 kỹ năng chung (Lấy hơi, Tập trung, Cấp cứu) ai cũng học được. Chỉ học và dùng được kỹ năng của lớp mình và kỹ năng chung. Thanh kỹ năng có **4 ô: Q, Z, X, V**. Đổi lớp thì mất các kỹ năng lớp cũ (điểm trả lại), kỹ năng chung giữ nguyên. Kỹ năng có thể gây hiệu ứng (mục 28). Số liệu đầy đủ ở `shared/skills.ts`; bảng bên dưới phần "Bản đầu" là bản 2026-12-17.
 
 | Lớp | Kỹ năng (cấp mở) | Tóm tắt |
@@ -734,8 +730,6 @@ Số liệu ở `shared/skills.ts`; server `server/src/skills.ts`; giao diện `
 - Mũi tên kỹ năng bay như cung thường (sát thương khi tới nơi) và vẫn bay xuyên tường hầm ngục như cung thường.
 
 ## 26. Lớp nhân vật (từ 2026-12-18)
-
-**Từ 2026-12-18 (bậc F → SSS, mục 37):** một nhân vật mở khóa được nhiều lớp. Dùng Cuộn lớp của lớp chưa có thì mở khóa và chuyển sang lớp đó; cuộn của lớp đã mở bị từ chối (giữ cuộn). Đổi giữa các lớp đã mở ở bảng O, miễn phí. Các ý "điểm chỉ số và kỹ năng lớp cũ được trả lại" bên dưới không còn đúng.
 
 Số liệu ở `shared/classes.ts`, `shared/power.ts`; server `server/src/classes.ts`; giao diện `client/src/ui/classPicker.ts`, `client/src/ui/character.ts`.
 
@@ -985,87 +979,3 @@ Số liệu ở `shared/data.ts` (`MONSTERS`, `MONSTER_TIERS`, `MONSTER_MODS`, `
 - Nhiệm vụ mới chen vào đầu chuỗi (mục 17): **Lửa trại**, **Than củi** (có 2 than), **Bộ lọc nước** (đặt bộ lọc), **Nước sạch** (có 2 nước lọc; thưởng bản thiết kế Luống đất và 3 hạt cà rốt), rồi như cũ tới **Đêm đầu tiên** (thưởng bản thiết kế Cần câu), **Chọn con đường**, **Câu cá** (thưởng Giàn phơi), **Giấc ngủ** (thưởng Áo ấm), **Vụ mùa đầu** (thưởng Thuốc thảo dược), rồi Sửa hàng rào… như cũ.
 - Tiến độ nhiệm vụ lưu theo tên nhiệm vụ, nên chèn nhiệm vụ mới không làm ai bị lùi. Người đã qua thì bỏ qua các nhiệm vụ mới chèn phía trước.
 - **📔 Nhật ký** (phím N): lời người đi trước, mở dần theo nhiệm vụ. Nhân vật mới (và nhân vật cũ ở lần vào kế tiếp) được tặng 2 bình rỗng, 2 nước sạch, 4 quả mọng.
-
-## 37. Bậc F → SSS: lớp, kỹ năng, thiên phú (từ 2026-12-18)
-
-Đợt A của bản yêu cầu "Class, Talent & Skill Progression — F to SSS". Số liệu ở `shared/tiers.ts`, `shared/scrolls.ts`, `shared/skills.ts`, `shared/progression.ts`, `shared/classes.ts`. Đợt B (sau) thêm 10 lớp mới (có lớp ẩn) và khoảng 40 thiên phú.
-
-### Bậc
-
-- 8 bậc từ thấp tới cao: **F, E, D, C, B, A, S, SSS**, mỗi bậc một màu. Lớp, kỹ năng, thiên phú đều có bậc. Bậc khác độ hiếm của đồ (mục 29).
-- 4 lớp hiện có đều bậc F.
-
-### Vòng quay thiên phú
-
-- Mỗi nhân vật được **quay đúng một lần**, sau khi chọn ngoại hình. Server quay và lưu kết quả trước khi vòng quay chạy hình, nên thoát giữa chừng không quay lại được; vào lại thì thấy luôn kết quả.
-- Kết quả: một thiên phú ngẫu nhiên (13 loại, đều nhau) ở một bậc theo tỉ lệ:
-
-| F | E | D | C | B | A | S | SSS |
-|---|---|---|---|---|---|---|---|
-| 40% | 25% | 15% | 10% | 6% | 3% | 0,9% | 0,1% |
-
-- Bậc từ A trở lên được báo lên chat. Thiên phú từ vòng quay là **bậc gốc**: đặt lại không mất.
-- Thay cho thiên phú bẩm sinh +5 (mục 16). Nhân vật cũ: thiên phú bẩm sinh tính là lượt quay.
-
-### Thiên phú theo bậc
-
-- Hiệu ứng thiên phú bậc F bằng 1 cấp cũ, E 2, D 3, C 4, B 5, A 6, S 7, SSS 8 (bảng mục 16). Các giới hạn cũ vẫn giữ (hồi đòn ít nhất 55%, sát thương nhận ít nhất 40%…).
-- **✨ Tinh hoa thiên phú**: mỗi lần lên cấp +3; Chúa ổ +2, Chúa hầm ngục 1 + ⌊tầng / 3⌋, Hộ vệ cổ đại +5 cho mỗi người góp sức.
-- Học thiên phú mới (bậc F): 8 tinh hoa, cần đủ cấp "Học từ cấp". Nâng một bậc: F→E 5, E→D 10, D→C 20, C→B 35, B→A 60. Tinh hoa chỉ nâng tới **bậc A**; S, SSS chỉ có từ vòng quay (hoặc admin).
-- **Đặt lại** (10 giây không đánh nhau): mọi thiên phú về bậc gốc (từ vòng quay, chuyển từ bản cũ, admin tặng), trả lại toàn bộ tinh hoa đã dùng.
-- Nhân vật cũ: mỗi thiên phú đã học (cộng 5 nếu là bẩm sinh) đổi sang bậc tương ứng (1 cấp → F … 8 cấp → SSS) và thành bậc gốc; điểm thiên phú chưa dùng đổi thành 3 tinh hoa mỗi điểm.
-
-### Cuộn kỹ năng và mảnh kỹ năng
-
-- Mỗi kỹ năng có một **📃 Cuộn kỹ năng**. Dùng cuộn (F khi cầm, chuột phải trong túi) thì học kỹ năng ở cấp 1; nếu thanh kỹ năng còn ô trống thì tự đặt vào.
-- Học được khi: kỹ năng chung, hoặc kỹ năng của một lớp **đã mở khóa**; cấp nhân vật đủ "cấp mở" của kỹ năng. Không đủ điều kiện thì cuộn **không mất**.
-- Cuộn của kỹ năng đã học đổi thành **🧩 Mảnh kỹ năng**: F 2, E 3, D 5, C 8, B 12, A 20, S 35, SSS 60.
-- **Nâng cấp kỹ năng** từ cấp 1 tới **cấp 5** ở bảng Kỹ năng (J), ở đâu cũng được. Nâng từ cấp L tốn mảnh (F 3, E 4, D 6, C 8, B 10, A 14, S 20, SSS 30) × L và 20 × L × (bậc, F = 1 … SSS = 8) xu. Cấp 4–5: sát thương và hồi máu +12% mỗi cấp, hồi chiêu −8% mỗi cấp.
-- **Chế cuộn**: đổi mảnh lấy cuộn của một kỹ năng tự chọn (kỹ năng chung hoặc của lớp đã mở): F 10, E 15, D 25, C 40, B 60, A 100 mảnh. Bậc S, SSS không chế được.
-- Cuộn và mảnh mua bán, giao dịch được. Cuộn bậc S, SSS (chưa có kỹ năng nào) sẽ **gắn với nhân vật**: không giao dịch, không bán.
-- Nhân vật mới biết sẵn **Lấy hơi**. Lần đầu mở khóa một lớp thì học miễn phí kỹ năng đầu của lớp đó (Trọng kích, Tên xuyên, Húc khiên, Bùng nổ tự nhiên).
-- Nhân vật cũ: kỹ năng đã học giữ nguyên, bậc 1/2/3 cũ thành cấp 1/2/3. Điểm kỹ năng không còn.
-
-| Nguồn | Cuộn | Bậc cuộn | Mảnh |
-|---|---|---|---|
-| Quái thường (người hạ) | 0,8% | F 70%, E 30% | 4%: 1 |
-| Quái tinh anh | 5% | D 50%, C 35%, B 15% | 40%: 1–2 |
-| Quái vô địch | 15% | D 30%, C 40%, B 30% | 70%: 2–4 |
-| Rương sắt, rương cổ vật | 12% | E 50%, D 40%, C 10% | 50%: 1–3 |
-| Chúa ổ (mỗi người góp sức) | 30% | C 50%, B 35%, A 15% | 4–8 |
-| Chúa hầm ngục (mỗi người góp sức) | 25% + 2% mỗi tầng | C 40%, B 40%, A 20% | 3–6 + ⌊tầng / 2⌋ |
-| Hộ vệ cổ đại (mỗi người góp sức) | 40% | A | 10 |
-
-- 60% cuộn rơi ra là kỹ năng chung hoặc của lớp mình đã mở; còn lại là kỹ năng bất kỳ (để trao đổi). Cuộn bậc B trở lên được báo lên chat. Túi đầy thì mất phần không vừa.
-
-| Bậc | Kỹ năng |
-|---|---|
-| F | Lấy hơi, Trọng kích, Tên xuyên, Húc khiên, Bùng nổ tự nhiên |
-| E | Tập trung, Lốc xoáy, Lộn tránh, Khiêu khích, Gai độc |
-| D | Cấp cứu, Cuồng chiến, Mưa tên, Dấu thợ săn, Hào quang hộ thể, Rễ trói |
-| C | Phá giáp, Kết liễu, Tên nổ, Tường sắt, Phản đòn, Vòng hồi phục, Linh thú |
-| A | 4 tuyệt kỹ (bảng dưới) |
-
-### Tuyệt kỹ
-
-Mỗi lớp một tuyệt kỹ bậc A, cấp mở 15. Thanh kỹ năng chỉ chứa **một** tuyệt kỹ.
-
-| Lớp | Tuyệt kỹ | Tác dụng (cấp 1 / 2 / 3) | Hồi chiêu (giây) | Thể lực |
-|---|---|---|---|---|
-| Chiến binh | 🌋 Địa chấn | mọi quái quanh mình bán kính 3 / 3,3 / 3,6, ×3 / ×3,4 / ×3,8, choáng 1,2 / 1,4 / 1,6 giây | 60 / 55 / 50 | 8 |
-| Xạ thủ | 🌧️ Bão tên | vùng ở chỗ ngắm (tới 9 ô) bán kính 2,6 / 2,9 / 3,2, ×2,6 / ×3 / ×3,4, chậm 40–50%, tốn 6 mũi tên | 60 / 55 / 50 | 7 |
-| Hộ vệ | 🏰 Thành lũy | mình và đồng đội trong 6 / 6,5 / 7 ô nhận ít hơn 40 / 45 / 50% sát thương trong 6 / 7 / 8 giây | 75 / 70 / 65 | 6 |
-| Druid | 🌪️ Thịnh nộ thiên nhiên | vùng ở chỗ ngắm (tới 8 ô) bán kính 3 / 3,3 / 3,6, ×2,8 / ×3,2 / ×3,6 phép, trói 2 / 2,5 / 3 giây | 60 / 55 / 50 | 8 |
-
-### Nhiều lớp
-
-- Nhân vật giữ danh sách **lớp đã mở khóa** và một **lớp đang dùng**. Cuộn lớp của lớp chưa mở: mở khóa và chuyển sang lớp đó (cần 10 giây không đánh nhau). Cuộn của lớp đã mở: từ chối, giữ cuộn.
-- **Đổi lớp** ở bảng Nhân vật (O): sang một lớp đã mở, còn sống, 10 giây không đánh nhau, ở đâu cũng được, miễn phí.
-- Kỹ năng đã học của mọi lớp được giữ; chỉ dùng được kỹ năng chung và kỹ năng của lớp đang dùng. **Điểm chỉ số và thanh kỹ năng nhớ riêng cho từng lớp**, đổi lớp thì lấy lại đúng cách cộng điểm và thanh kỹ năng của lớp đó. Mỗi lớp có đủ điểm chỉ số theo cấp.
-- Nhân vật cũ: lớp đang có là lớp đã mở khóa duy nhất.
-
-### Lệnh admin (bảng ⚙ Admin, người đang online)
-
-- Mở khóa / bỏ lớp, đặt cấp kỹ năng (0 = bỏ), đặt bậc thiên phú (cũng thành bậc gốc), cộng / trừ tinh hoa, cho quay lại vòng quay, xem tóm tắt tiến trình của một người.
-- Tặng cuộn kỹ năng (`sk_<tên kỹ năng>`) và mảnh (`skill_fragment`) bằng lệnh tặng vật phẩm như cũ.
-

@@ -4,8 +4,7 @@
  * - middle: the five attributes (class + allocated + item affixes) with + buttons (C2S attrAdd, shift-click +5),
  *   unspent points and a free reset (C2S attrReset, two-step confirm);
  * - right: the power overview from PowerStats (computePower on the client, same numbers as the server), the class
- *   passive, the worn equipment, and the class section: unlocked classes (tier, active marker, "Đổi lớp" → C2S
- *   classSwitch), locked ones ("Cần Cuộn lớp", or "Dùng cuộn" when one is in the bag), the claim of the story goal
+ *   passive, the worn equipment, and the class section: class scrolls in the bag (use), the claim of the story goal
  *   "Chọn con đường" (SelfState.pathReady → class picker in path mode), class details to browse.
  */
 import {
@@ -19,7 +18,7 @@ import {
   NO_CLASS_NAME,
   GEAR_PARTS,
   GEAR_PART_INFO,
-  TIERS,
+  ITEMS,
   classAttrs,
   countItem,
   critChance,
@@ -32,7 +31,6 @@ import { itemTip, renderSlot } from './items';
 import { Panel } from './panel';
 import { animatePreview } from './preview';
 import './rpg.css';
-import { tierBadge } from './tier';
 import { toast } from './toast';
 import { bindTip } from './tooltip';
 
@@ -180,13 +178,12 @@ export class CharacterPanel extends Panel {
     const p = this.deps.getPower();
     const calm = this.deps.sinceCombat() >= CLASS_CHANGE_COMBAT_SEC;
         const eqSig = GEAR_PARTS.map((g) => JSON.stringify(me.equip?.[g] ?? null)).join('');
-    const sig = [me.level, me.cls, (me.classes ?? []).join(','), me.dead, JSON.stringify(me.alloc), JSON.stringify(me.look), eqSig, JSON.stringify(me.inv), me.pathReady, calm, me.maxHp, me.maxStamina, this.changeTo].join('|');
+    const sig = [me.level, me.cls, JSON.stringify(me.alloc), JSON.stringify(me.look), eqSig, JSON.stringify(me.inv), me.pathReady, calm, me.maxHp, me.maxStamina, this.changeTo].join('|');
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
     const c = me.cls ? CLASSES[me.cls] : null;
     this.badge.textContent = c ? `${c.icon} ${c.name}` : `🧍 ${NO_CLASS_NAME}`;
-    if (c) this.badge.append(' ', tierBadge(c.tier));
     this.badge.style.setProperty('--cls', c?.color ?? '#777');
     this.levelEl.textContent = `Cấp ${me.level}${c ? ` · ${c.role}` : ''}`;
     this.rating.replaceChildren(el('small', { text: 'Lực chiến' }), el('b', { text: p.rating.toLocaleString('vi-VN') }));
@@ -267,74 +264,41 @@ export class CharacterPanel extends Panel {
     );
   }
 
-  /**
-   * Class section (multi-class, 2026-12-18): every class with its tier; unlocked ones switch with C2S classSwitch
-   * (free, anywhere, out of combat), locked ones need a class scroll ("Dùng cuộn" when one is in the bag); the
-   * "Chọn con đường" claim; class details to browse.
-   */
+  /** Class section: the scrolls in the bag (use), the "Chọn con đường" claim, class details to browse. */
   private renderChange(me: SelfState, calm: boolean): void {
     const children: (HTMLElement | string)[] = [];
-    const unlocked: ClassId[] = me.classes ?? (me.cls ? [me.cls] : []);
     if (me.pathReady) {
       children.push(el('button', { class: 'btn btn-primary btn-small ch-path', text: '📜 Nhận Cuộn lớp (Chọn con đường)', onclick: () => this.deps.openPath() }));
-    } else if (!unlocked.length) {
+    } else if (!me.cls) {
       children.push(el('div', { class: 'muted ch-note', text: 'Bạn là Người sống sót: chưa có lớp. Sống qua đêm đầu tiên, làm tới nhiệm vụ "Chọn con đường" để nhận Cuộn lớp đầu tiên.' }));
     }
-    const list = el('div', { class: 'ch-classes' });
-    for (const id of CLASS_IDS) {
-      const c = CLASSES[id];
-      const isUnlocked = unlocked.includes(id);
-      if (c.enabled === false) continue;
-      if (c.hidden && !isUnlocked) {
-        list.append(el('div', { class: 'ch-class-row locked' }, [el('span', { text: '❔' }), el('span', { class: 'ch-class-name', text: '???' }), el('span', { class: 'ch-class-lock', text: c.clue ?? 'Lớp bí ẩn' })]));
-        continue;
-      }
-      const active = me.cls === id;
-      const scrollSlot = me.inv.findIndex((x) => x?.item === CLASS_SCROLLS[id]);
-      let action: HTMLElement;
-      if (active) action = el('span', { class: 'ch-class-active', text: '● Đang dùng' });
-      else if (isUnlocked) {
-        action = el('button', {
-          class: 'btn btn-small btn-primary',
-          text: '⇄ Đổi lớp',
-          disabled: !calm || me.dead,
-          title: calm ? `Đổi sang ${c.name} (miễn phí)` : `Cần không chiến đấu ${CLASS_CHANGE_COMBAT_SEC} giây`,
-          onclick: () => this.deps.send({ t: 'classSwitch', cls: id }),
-        });
-      } else if (scrollSlot >= 0) {
-        action = el('button', {
-          class: 'btn btn-small',
-          text: `📜 Dùng cuộn (×${countItem(me.inv, CLASS_SCROLLS[id])})`,
-          disabled: !calm || me.dead,
-          onclick: () => this.deps.send({ t: 'use', slot: scrollSlot }),
-        });
-      } else action = el('span', { class: 'ch-class-lock', text: '🔒 Cần Cuộn lớp' });
-      const row = el('div', { class: `ch-class-row${active ? ' active' : ''}${isUnlocked ? '' : ' locked'}` }, [
-        el('span', { text: c.icon }),
-        el('span', { class: 'ch-class-name', text: c.name }),
-        tierBadge(c.tier),
-        el('span', { class: 'spacer' }),
-        action,
-      ]);
-      if (!isUnlocked && scrollSlot >= 0) row.classList.remove('locked');
-      row.style.setProperty('--cls', c.color);
-      bindTip(row, () => ({ title: `${c.icon} ${c.name}`, sub: `${c.role} · ${TIERS[c.tier].name}`, color: c.color, lines: [c.desc, `✦ ${c.passive}`] }));
-      list.append(row);
+    const owned = CLASS_IDS.map((id) => ({ id, slot: me.inv.findIndex((x) => x?.item === CLASS_SCROLLS[id]) })).filter((o) => o.slot >= 0);
+    for (const o of owned) {
+      const c = CLASSES[o.id];
+      const same = me.cls === o.id;
+      children.push(
+        el('div', { class: 'ch-scroll' }, [
+          el('span', { text: `${ITEMS[CLASS_SCROLLS[o.id]].icon} ${ITEMS[CLASS_SCROLLS[o.id]].name} ×${countItem(me.inv, CLASS_SCROLLS[o.id])}` }),
+          el('button', {
+            class: 'btn btn-small',
+            text: same ? 'Đang là lớp này' : `Dùng: thành ${c.name}`,
+            disabled: same || !calm,
+            onclick: () => this.deps.send({ t: 'use', slot: o.slot }),
+          }),
+        ]),
+      );
     }
-    children.push(list);
-    if (unlocked.length > 1 || CLASS_IDS.some((id) => !unlocked.includes(id) && me.inv.some((x) => x?.item === CLASS_SCROLLS[id]))) {
-      children.push(el('div', { class: `ch-cond ${calm ? 'ok' : 'bad'}`, text: `${calm ? '✔' : '✘'} Không chiến đấu trong ${CLASS_CHANGE_COMBAT_SEC} giây` }));
-    }
+    if (owned.length) children.push(el('div', { class: `ch-cond ${calm ? 'ok' : 'bad'}`, text: `${calm ? '✔' : '✘'} Không chiến đấu trong ${CLASS_CHANGE_COMBAT_SEC} giây` }));
     children.push(
       el('div', {
         class: 'muted ch-note',
-        text: 'Cuộn lớp 📜 mở khóa một lớp mới (lần đầu được tặng kỹ năng đầu tiên của lớp). Lớp đã mở thì đổi qua lại miễn phí ở đây, ở đâu cũng được. Mỗi lớp giữ điểm chỉ số và thanh kỹ năng riêng; kỹ năng đã học của mọi lớp đều được giữ.',
+        text: 'Lớp đến từ Cuộn lớp 📜: dùng cuộn (F khi cầm, hoặc chuột phải trong túi đồ) để thành lớp đó, cuộn mất đi. Điểm chỉ số và kỹ năng lớp cũ được hoàn lại; giữ cấp, đồ, nhà, kỹ năng chung. Cuộn khác có được qua giao dịch hoặc Chợ.',
       }),
     );
     const opts = el(
       'div',
       { class: 'ch-change-opts' },
-      CLASS_IDS.filter((id) => !CLASSES[id].hidden || unlocked.includes(id)).map((id) => {
+      CLASS_IDS.map((id) => {
         const c = CLASSES[id];
         const b = el('button', { class: `ch-cls-btn${this.changeTo === id ? ' on' : ''}${me.cls === id ? ' current' : ''}`, type: 'button', onclick: () => this.pickChange(id) }, [
           el('span', { text: c.icon }),

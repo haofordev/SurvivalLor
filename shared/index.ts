@@ -14,8 +14,6 @@ export * from './house';
 export * from './bossSkills';
 export * from './combat';
 export * from './skills';
-export * from './tiers';
-export * from './scrolls';
 export * from './classes';
 export * from './rarity';
 export * from './status';

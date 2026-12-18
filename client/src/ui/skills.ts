@@ -1,47 +1,34 @@
 /**
- * Active skills (kỹ năng, shared/skills.ts). Since the tiered progression (2026-12-18, shared/scrolls.ts) skills are
- * owned at a LEVEL 1..SKILL_MAX_LEVEL, learned from Skill Scrolls (sk_* items, C2S use) and upgraded with Skill
- * Fragments + coins (C2S skillUpgrade); fragments also craft scrolls (C2S scrollCraft). Skills of every unlocked
- * class are kept; only common ones and the ACTIVE class's can be cast / put on the bar (≤ ULTIMATES_PER_BAR ultimate).
- * - SkillPanel (J): groups active class / common / other unlocked classes, tier badge, level x/5, upgrade cost,
- *   "Học ngay" for a scroll in the bag, the scroll-crafting list and the locked classes; bar editing (C2S skillBar)
- *   with the Q / Z / X / V buttons on a card or by dragging a card onto a bar slot (in the panel or on the HUD).
- * - SkillBar (HUD, above the hotbar): the SKILL_BAR_SIZE slots with icon, key, cooldown sweep and seconds,
- *   stamina / arrow cost, a dimmed "unavailable" state with the reason in the tooltip. Game computes the per-slot
- *   view (availability needs the held weapon, ammo, stamina, cooldowns) and casts on key press / click.
+ * Active skills (kỹ năng, shared/skills.ts, 2026-12-17; class trees since the RPG overhaul 2026-12-18: the own
+ * class's 5 skills + 3 common ones are learnable, other classes' trees are shown locked, 4 bar slots Q Z X V):
+ * - SkillPanel (J, menu button, button in the talents panel T): three trees, each skill's icon, name, description,
+ *   rank / maxRank, unlock level and per-rank numbers; click a card to learn a rank (C2S skillLearn); free reset with
+ *   a two-step confirm (C2S skillReset); assign learned skills to the skill bar (C2S skillBar) with the Q / Z / X
+ *   buttons on a card, or by dragging a card onto a bar slot (in the panel or on the HUD).
+ * - SkillBar (HUD, above the hotbar): the SKILL_BAR_SIZE slots on keys Q, Z, X with icon, key, cooldown sweep and
+ *   seconds, stamina / arrow cost, a dimmed "unavailable" state with the reason in the tooltip. Game computes the
+ *   per-slot view (availability needs the held weapon, ammo, stamina, cooldowns) and casts on key press / click.
  */
 import {
   CLASSES,
   CLASS_IDS,
   ITEMS,
-  SCROLL_CRAFT_FRAGMENTS,
   SKILLS,
   STATUSES,
   SKILL_BAR_SIZE,
   SKILL_GCD_SEC,
   SKILL_IDS,
   SKILL_KEY_LABELS,
-  SKILL_MAX_LEVEL,
-  TIERS,
-  ULTIMATES_PER_BAR,
   atRank,
-  countItem,
+  canLearnSkill,
   skillAllowed,
-  skillLearnBlock,
-  skillLevelCd,
-  skillLevelMult,
-  skillOfScroll,
-  skillOwnable,
-  skillScrollItem,
-  skillUpgradeCost,
-  tierIndex,
+  skillPointsForLevel,
+  skillPointsSpent,
 } from '../../../shared/index';
 import type { ClassId, SelfState, SkillDef, SkillId, SkillRanks, SkillStatus } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
 import './skills.css';
-import { paintTier, tierBadge } from './tier';
-import { toast } from './toast';
 import { bindTip, hideTip, type TipContent } from './tooltip';
 
 /** Drag-and-drop payload type of a skill card. */
@@ -111,20 +98,19 @@ export function statusText(st: SkillStatus, rank: number): string {
 /** The numbers of one rank of a skill, e.g. "×2 sát thương · hồi 8 giây · 3 ⚡". */
 export function skillRankLine(d: SkillDef, rank: number, staminaMult = 1): string {
   const parts: string[] = [];
-  const lm = skillLevelMult(d, rank);
-  const mult = atRank(d.mult, rank) * lm;
-  if (mult) parts.push(`×${fmt(Math.round(mult * 100) / 100)} sát thương`);
+  const mult = atRank(d.mult, rank);
+  if (mult) parts.push(`×${fmt(mult)} sát thương`);
   if (d.bossMult) parts.push(`×${fmt(d.bossMult)} lên boss`);
   if (d.executeBelow) parts.push(`×${fmt(d.executeMult ?? 1)} khi quái dưới ${pct(d.executeBelow)} máu`);
   if (d.radius) parts.push(`bán kính ${fmt(atRank(d.radius, rank))} ô`);
   if (d.pierce) parts.push(`xuyên ${atRank(d.pierce, rank)} quái (mỗi con sau ×${fmt(d.pierceFalloff ?? 1)})`);
   if (d.arrows) parts.push(`${atRank(d.arrows, rank)} mũi tên, quạt ${d.spreadDeg ?? 0}°`);
   if (d.dash) parts.push(`lướt ${fmt(atRank(d.dash, rank))} ô`);
-  if (d.heal) parts.push(`hồi ${pct(atRank(d.heal, rank) * lm)} máu${d.allies ? ' cho mọi người trong vòng' : ''}`);
+  if (d.heal) parts.push(`hồi ${pct(atRank(d.heal, rank))} máu${d.allies ? ' cho mọi người trong vòng' : ''}`);
   if (d.restore) parts.push(`hồi ${pct(atRank(d.restore, rank))} thể lực`);
   if (d.status) parts.push(statusText(d.status, rank));
   if (d.selfStatus) parts.push(`${d.target === 'aura' || d.allies ? 'đồng đội: ' : ''}${statusText(d.selfStatus, rank)}`);
-  parts.push(`hồi chiêu ${fmt(Math.round(atRank(d.cooldown, rank) * skillLevelCd(d, rank) * 10) / 10)} giây`);
+  parts.push(`hồi chiêu ${fmt(atRank(d.cooldown, rank))} giây`);
   const st = Math.round(atRank(d.stamina, rank) * staminaMult * 10) / 10;
   if (st) parts.push(`${fmt(st)} ⚡`);
   const ammo = atRank(d.ammo, rank);
@@ -143,13 +129,12 @@ export function skillCostText(d: SkillDef, rank: number, staminaMult = 1): strin
 export function skillTip(id: SkillId, rank: number, extra: string[] = []): TipContent {
   const d = SKILLS[id];
   const r = Math.max(1, rank);
-  const lines = [d.desc, rank > 0 ? `Cấp ${rank}/${SKILL_MAX_LEVEL} · ${skillRankLine(d, r)}` : `Chưa học · cấp 1: ${skillRankLine(d, 1)}`, TARGET_TEXT[d.target]];
+  const lines = [d.desc, `Cấp ${rank}/${d.maxRank} · ${skillRankLine(d, r)}`, TARGET_TEXT[d.target]];
   const tree = d.tree === 'common' ? `${COMMON_TREE.icon} Kỹ năng chung` : `${CLASSES[d.tree].icon} Kỹ năng ${CLASSES[d.tree].name}`;
   lines.unshift(tree);
   if (d.range) lines.push(`Tầm ${fmt(d.range)} ô`);
   if (d.needs) lines.push(NEEDS_TEXT[d.needs]);
-  if (d.kind === 'ultimate') lines.push(`★ Tuyệt kỹ: mỗi thanh kỹ năng chỉ ${ULTIMATES_PER_BAR}`);
-  return { title: `${d.icon} ${d.name}`, color: TIERS[d.tier].color, sub: `${TIERS[d.tier].name}${d.kind === 'ultimate' ? ' · Tuyệt kỹ' : ''}`, lines: [...lines, ...extra] };
+  return { title: `${d.icon} ${d.name}`, lines: [...lines, ...extra] };
 }
 
 /** Puts `id` in bar slot `slot` (null clears it); a skill is in at most one slot. */
@@ -303,54 +288,36 @@ export class SkillBar {
 
 export interface SkillPanelDeps {
   getMe(): SelfState;
+  learn(id: SkillId): void;
+  reset(): void;
   setBar(bar: (SkillId | null)[]): void;
-  upgrade(id: SkillId): void;
-  craft(id: SkillId): void;
-  /** Uses the inventory slot (a sk_* scroll: learn). */
-  use(slot: number): void;
 }
 
 interface Card {
   id: SkillId;
   root: HTMLElement;
-  level: HTMLElement;
+  rank: HTMLElement;
   pips: HTMLElement;
   ranks: HTMLElement;
   lock: HTMLElement;
-  action: HTMLElement;
   assign: HTMLElement;
 }
 
-/** Group heading of a skill tree. */
-function treeHead(tree: ClassId | 'common', active: ClassId | null): HTMLElement {
-  if (tree === 'common') return el('div', { class: 'talent-branch', text: `${COMMON_TREE.icon} ${COMMON_TREE.name}` });
-  const c = CLASSES[tree];
-  const h = el('div', { class: 'talent-branch' }, [
-    el('span', { text: `${c.icon} ${c.name} ` }),
-    tierBadge(c.tier),
-    tree === active ? el('span', { class: 'sk-active-tag', text: '● Đang dùng' }) : el('span', { class: 'sk-inactive-tag', text: 'Đổi lớp ở bảng Nhân vật (O) để dùng' }),
-  ]);
-  h.style.color = c.color;
-  return h;
-}
-
 export class SkillPanel extends Panel {
-  private readonly cards = new Map<SkillId, Card>();
-  private readonly frags = el('span', { class: 'talent-points' });
-  private readonly coins = el('span', { class: 'talent-points' });
+  private readonly cards: Card[] = [];
+  private readonly points = el('span', { class: 'talent-points' });
   private readonly levelInfo = el('span', { class: 'muted' });
+  private readonly resetBtn: HTMLButtonElement;
   private readonly barSlots: HTMLElement[] = [];
-  private readonly groups = el('div', { class: 'talent-cols skill-cols' });
-  private readonly others = el('details', { class: 'skill-others' });
-  private readonly craftList = el('div', { class: 'sk-craft-list' });
-  private readonly craftBox = el('details', { class: 'skill-others sk-craft' });
   private sig = '';
+  private confirmTimer = 0;
 
   constructor(
     private readonly deps: SkillPanelDeps,
     onClose: () => void,
   ) {
     super('⚔️ Kỹ năng', 'panel-skills', onClose);
+    this.resetBtn = el('button', { class: 'btn btn-small btn-ghost', text: '♻ Tẩy điểm', onclick: () => this.onReset() });
 
     const bar = el('div', { class: 'skill-edit-bar' }, [el('span', { class: 'muted', text: 'Thanh kỹ năng:' })]);
     for (let i = 0; i < SKILL_BAR_SIZE; i++) {
@@ -363,34 +330,72 @@ export class SkillPanel extends Panel {
       this.barSlots.push(slot);
       bar.append(slot);
     }
-    bar.append(el('span', { class: 'muted skill-edit-hint', text: `Bấm ${SKILL_KEY_LABELS.join(' / ')} trên thẻ, hoặc kéo thẻ vào ô · tối đa ${ULTIMATES_PER_BAR} tuyệt kỹ` }));
+    bar.append(el('span', { class: 'muted skill-edit-hint', text: `Bấm ${SKILL_KEY_LABELS.join(' / ')} trên thẻ, hoặc kéo thẻ vào ô` }));
 
+    // Columns: the own class's tree and the common tree (filled in refresh, since the class can change), and the
+    // other classes' trees, locked, in a collapsed section.
     for (const id of SKILL_IDS) this.makeCard(SKILLS[id]);
-    this.craftBox.append(
-      el('summary', { text: '🧩 Chế Cuộn kỹ năng từ Mảnh kỹ năng' }),
-      el('div', { class: 'muted sk-craft-hint', text: 'Chọn kỹ năng của lớp đã mở khóa hoặc kỹ năng chung. Cuộn bậc S, SSS không chế được. Cuộn trùng kỹ năng đã học sẽ đổi lại thành mảnh khi dùng.' }),
-      this.craftList,
-    );
+    const cols = el('div', { class: 'talent-cols skill-cols' }, [
+      el('div', { class: 'talent-col' }, [this.classHead, this.classHint, this.classCol]),
+      el('div', { class: 'talent-col' }, [
+        el('div', { class: 'talent-branch', text: `${COMMON_TREE.icon} ${COMMON_TREE.name}` }),
+        el('div', { class: 'skill-tree-hint muted', text: COMMON_TREE.hint }),
+        this.commonCol,
+      ]),
+    ]);
 
     this.body.append(
-      el('div', { class: 'talent-head' }, [this.frags, this.coins, this.levelInfo]),
+      el('div', { class: 'talent-head' }, [this.points, this.levelInfo, el('span', { class: 'spacer' }), this.resetBtn]),
       bar,
-      this.groups,
-      this.craftBox,
+      cols,
       this.others,
       el('div', {
         class: 'muted skill-foot',
-        text: `Học kỹ năng bằng Cuộn kỹ năng 📃 (F khi cầm, chuột phải trong túi đồ). Cuộn trùng đổi thành Mảnh kỹ năng 🧩; mảnh + xu nâng cấp kỹ năng tới cấp ${SKILL_MAX_LEVEL}. Kỹ năng của mọi lớp đã mở được giữ, nhưng chỉ dùng được kỹ năng chung và kỹ năng của lớp đang chọn. Giữa hai lần dùng kỹ năng bất kỳ cần ${SKILL_GCD_SEC} giây.`,
+        text: `Kỹ năng khác thiên phú: phải bấm để dùng (${SKILL_KEY_LABELS.join(', ')}). Chỉ học được kỹ năng của lớp mình và kỹ năng chung. Mỗi kỹ năng có thời gian hồi riêng, giữa hai lần dùng kỹ năng bất kỳ cần ${SKILL_GCD_SEC} giây. Dùng kỹ năng cũng bắt đầu thời gian hồi đòn đánh thường. Kỹ năng có thể chí mạng; màn sương ban đêm vẫn làm yếu đòn.`,
       }),
     );
   }
 
-  private makeCard(d: SkillDef): void {
-    const level = el('span', { class: 'talent-rank' });
+  private readonly classHead = el('div', { class: 'talent-branch' });
+  private readonly classHint = el('div', { class: 'skill-tree-hint muted' });
+  private readonly classCol = el('div', { class: 'skill-col-cards' });
+  private readonly commonCol = el('div', { class: 'skill-col-cards' });
+  private readonly others = el('details', { class: 'skill-others' });
+  private layoutCls: ClassId | null | undefined = undefined;
+
+  /** Puts the cards of the own class and the common ones in their columns, and the other classes in the locked list. */
+  private layout(cls: ClassId | null): void {
+    if (cls === this.layoutCls) return;
+    this.layoutCls = cls;
+    const byLevel = (a: SkillId, b: SkillId) => SKILLS[a].unlockLevel - SKILLS[b].unlockLevel;
+    const card = (id: SkillId) => this.cards.find((c) => c.id === id)!.root;
+    const c = cls ? CLASSES[cls] : null;
+    this.classHead.textContent = c ? `${c.icon} ${c.name}` : '❔ Chưa có lớp';
+    this.classHead.style.color = c?.color ?? '';
+    this.classHint.textContent = c ? c.role : 'Người sống sót: chỉ có kỹ năng chung. Dùng Cuộn lớp 📜 để mở 5 kỹ năng riêng của một lớp.';
+    this.classCol.replaceChildren(...SKILL_IDS.filter((id) => SKILLS[id].tree === cls).sort(byLevel).map(card));
+    this.commonCol.replaceChildren(...SKILL_IDS.filter((id) => SKILLS[id].tree === 'common').sort(byLevel).map(card));
+    const rows = CLASS_IDS.filter((id) => id !== cls).map((id) => {
+      const k = CLASSES[id];
+      return el('div', { class: 'skill-other-row' }, [
+        el('span', { class: 'skill-other-cls', text: `${k.icon} ${k.name}` }),
+        ...SKILL_IDS.filter((s) => SKILLS[s].tree === id)
+          .sort(byLevel)
+          .map((s) => {
+            const chip = el('span', { class: 'skill-other-chip', text: SKILLS[s].icon });
+            bindTip(chip, () => skillTip(s, 1, [`🔒 Chỉ lớp ${k.name} học được`]));
+            return chip;
+          }),
+      ]);
+    });
+    this.others.replaceChildren(el('summary', { text: '🔒 Kỹ năng của các lớp khác (đổi lớp bằng Cuộn lớp 📜, bảng Nhân vật O)' }), ...rows);
+  }
+
+  private makeCard(d: SkillDef): HTMLElement {
+    const rank = el('span', { class: 'talent-rank' });
     const pips = el('span', { class: 'talent-pips' });
     const ranks = el('div', { class: 'skill-ranks' });
     const lock = el('div', { class: 'talent-lock' });
-    const action = el('div', { class: 'sk-action' });
     const assign = el('div', { class: 'skill-assign' });
     for (let i = 0; i < SKILL_BAR_SIZE; i++) {
       assign.append(
@@ -406,19 +411,16 @@ export class SkillPanel extends Panel {
         }),
       );
     }
-    const name = el('span', { class: 'talent-name', text: d.name });
-    const root = el('div', { class: 'talent-card skill-card tier-card' }, [
-      el('div', { class: 'talent-top' }, [el('span', { class: 'talent-icon', text: d.icon }), name, tierBadge(d.tier), level]),
-      d.kind === 'ultimate' ? el('div', { class: 'sk-ult-tag', text: '★ Tuyệt kỹ (mỗi thanh 1 tuyệt kỹ)' }) : null,
+    const root = el('div', { class: 'talent-card skill-card', role: 'button', tabindex: '0' }, [
+      el('div', { class: 'talent-top' }, [el('span', { class: 'talent-icon', text: d.icon }), el('span', { class: 'talent-name', text: d.name }), rank]),
       pips,
       el('div', { class: 'talent-desc', text: d.desc }),
       el('div', { class: 'skill-meta', text: [TARGET_TEXT[d.target], d.range ? `tầm ${fmt(d.range)} ô` : '', d.needs ? NEEDS_TEXT[d.needs] : ''].filter(Boolean).join(' · ') }),
       ranks,
       lock,
-      action,
       assign,
     ]);
-    paintTier(root, d.tier);
+    root.addEventListener('click', () => this.onCard(d.id));
     root.addEventListener('dragstart', (e) => {
       if (!e.dataTransfer) return;
       e.dataTransfer.setData(DRAG_TYPE, d.id);
@@ -426,201 +428,130 @@ export class SkillPanel extends Panel {
       e.dataTransfer.effectAllowed = 'copy';
       hideTip();
     });
-    this.cards.set(d.id, { id: d.id, root, level, pips, ranks, lock, action, assign });
+    this.cards.push({ id: d.id, root, rank, pips, ranks, lock, assign });
+    return root;
+  }
+
+  hide(): void {
+    super.hide();
+    this.resetConfirm();
   }
 
   refresh(force = false): void {
     if (!this.isOpen) return;
     const me = this.deps.getMe();
-    const owned: SkillRanks = me.skills ?? {};
+    const ranks: SkillRanks = me.skills ?? {};
     const bar = me.skillBar ?? [];
-    const classes: ClassId[] = me.classes ?? (me.cls ? [me.cls] : []);
-    const frags = countItem(me.inv, 'skill_fragment');
-    const coins = countItem(me.inv, 'coin');
-    const scrolls = me.inv.map((s, i) => (s && skillOfScroll(s.item) ? `${i}:${s.item}` : '')).filter(Boolean).join(',');
-    const sig = `${me.cls}|${classes.join(',')}|${me.level}|${JSON.stringify(owned)}|${bar.join(',')}|${frags}|${coins}|${scrolls}`;
+    const total = skillPointsForLevel(me.level);
+    const spent = skillPointsSpent(ranks);
+    const free = me.skillPoints ?? Math.max(0, total - spent);
+    const sig = `${me.cls}|${me.level}|${free}|${JSON.stringify(ranks)}|${bar.join(',')}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
+    this.layout(me.cls);
 
-    this.frags.textContent = `${ITEMS.skill_fragment.icon} Mảnh kỹ năng: ${frags}`;
-    this.coins.textContent = `${ITEMS.coin.icon} ${coins}`;
-    const active = me.cls ? CLASSES[me.cls] : null;
-    this.levelInfo.textContent = `Cấp ${me.level} · lớp đang dùng: ${active ? `${active.icon} ${active.name}` : '🧍 chưa có'}`;
+    this.points.textContent = `Điểm kỹ năng: ${free}`;
+    this.points.classList.toggle('has', free > 0);
+    this.levelInfo.textContent = `Cấp ${me.level} · tổng ${total} điểm (1 + cấp/2)`;
+    this.resetBtn.disabled = spent === 0;
 
     this.barSlots.forEach((s, i) => {
       const id = bar[i] ?? null;
       s.replaceChildren(el('kbd', { text: SKILL_KEY_LABELS[i] }), el('span', { class: 'skill-edit-icon', text: id ? SKILLS[id].icon : '—' }));
       s.classList.toggle('filled', !!id);
-      paintTier(s, id ? SKILLS[id].tier : null);
       s.title = id ? `${SKILLS[id].name} · bấm để bỏ khỏi ô ${SKILL_KEY_LABELS[i]}` : `Ô ${SKILL_KEY_LABELS[i]} trống: kéo thẻ kỹ năng vào đây`;
     });
 
-    // Groups: active class, common, other unlocked classes.
-    const trees: (ClassId | 'common')[] = [];
-    if (me.cls) trees.push(me.cls);
-    trees.push('common');
-    for (const c of classes) if (c !== me.cls) trees.push(c);
-    const byLevel = (a: SkillId, b: SkillId) => SKILLS[a].unlockLevel - SKILLS[b].unlockLevel || tierIndex(SKILLS[a].tier) - tierIndex(SKILLS[b].tier);
-    const visible = (id: SkillId) => SKILLS[id].enabled !== false && (!SKILLS[id].hidden || (owned[id] ?? 0) > 0);
-    this.groups.replaceChildren(
-      ...trees.map((tree) => {
-        const ids = SKILL_IDS.filter((id) => SKILLS[id].tree === tree && visible(id)).sort(byLevel);
-        const col = el('div', { class: `talent-col${tree !== 'common' && tree !== me.cls ? ' sk-inactive' : ''}` }, [treeHead(tree, me.cls)]);
-        if (tree === 'common') col.append(el('div', { class: 'skill-tree-hint muted', text: COMMON_TREE.hint }));
-        col.append(el('div', { class: 'skill-col-cards' }, ids.map((id) => this.cards.get(id)!.root)));
-        return col;
-      }),
-    );
-    if (!me.cls) {
-      this.groups.prepend(
-        el('div', { class: 'talent-col' }, [
-          el('div', { class: 'talent-branch', text: '🧍 Chưa có lớp' }),
-          el('div', { class: 'skill-tree-hint muted', text: 'Người sống sót chỉ có kỹ năng chung. Dùng Cuộn lớp 📜 để mở khóa một lớp và kỹ năng của lớp đó.' }),
-        ]),
+    for (const c of this.cards) {
+      const d = SKILLS[c.id];
+      const r = ranks[c.id] ?? 0;
+      const maxed = r >= d.maxRank;
+      const locked = me.level < d.unlockLevel;
+      const allowed = skillAllowed(c.id, me.cls);
+      const learnable = allowed && canLearnSkill(c.id, me.level, ranks, me.cls) && free > 0;
+      const slot = bar.indexOf(c.id);
+      c.rank.textContent = `${r}/${d.maxRank}`;
+      c.pips.replaceChildren(...Array.from({ length: d.maxRank }, (_, i) => el('span', { class: i < r ? 'pip on' : 'pip' })));
+      c.ranks.replaceChildren(
+        ...Array.from({ length: d.maxRank }, (_, i) =>
+          el('div', { class: i + 1 === r ? 'skill-rank-row current' : i + 1 === r + 1 ? 'skill-rank-row next' : 'skill-rank-row' }, [
+            el('b', { text: `Cấp ${i + 1}` }),
+            el('span', { text: skillRankLine(d, i + 1) }),
+          ]),
+        ),
       );
+      c.lock.textContent = locked
+        ? `🔒 Mở ở cấp ${d.unlockLevel}`
+        : maxed
+          ? '✔ Đã tối đa'
+          : learnable
+            ? r > 0
+              ? 'Bấm để nâng cấp (1 điểm)'
+              : 'Bấm để học (1 điểm)'
+            : 'Hết điểm kỹ năng';
+      c.root.classList.toggle('learnable', learnable);
+      c.root.classList.toggle('maxed', maxed);
+      c.root.classList.toggle('locked', locked);
+      c.root.classList.toggle('learned', r > 0);
+      c.root.draggable = r > 0;
+      c.assign.hidden = r === 0;
+      Array.from(c.assign.children).forEach((b, i) => b.classList.toggle('on', i === slot));
     }
-
-    for (const c of this.cards.values()) this.paintCard(c, me, owned, classes, bar, frags, coins);
-
-    // Locked classes.
-    const locked = CLASS_IDS.filter((id) => !classes.includes(id) && CLASSES[id].enabled !== false && !CLASSES[id].hidden);
-    this.others.hidden = locked.length === 0;
-    this.others.replaceChildren(
-      el('summary', { text: '🔒 Kỹ năng của lớp chưa mở khóa (cần Cuộn lớp 📜)' }),
-      ...locked.map((id) => {
-        const k = CLASSES[id];
-        return el('div', { class: 'skill-other-row' }, [
-          el('span', { class: 'skill-other-cls', text: `${k.icon} ${k.name}` }),
-          ...SKILL_IDS.filter((s) => SKILLS[s].tree === id && visible(s))
-            .sort(byLevel)
-            .map((s) => {
-              const chip = el('span', { class: 'skill-other-chip', text: SKILLS[s].icon });
-              paintTier(chip, SKILLS[s].tier);
-              bindTip(chip, () => skillTip(s, 0, [`🔒 Cần mở khóa lớp ${k.name}`]));
-              return chip;
-            }),
-        ]);
-      }),
-    );
-
-    // Scroll crafting.
-    const craftable = SKILL_IDS.filter((id) => {
-      const d = SKILLS[id];
-      return d.enabled !== false && !d.hidden && skillOwnable(id, classes) && SCROLL_CRAFT_FRAGMENTS[d.tier] !== undefined;
-    }).sort((a, b) => tierIndex(SKILLS[a].tier) - tierIndex(SKILLS[b].tier) || byLevel(a, b));
-    this.craftList.replaceChildren(
-      ...craftable.map((id) => {
-        const d = SKILLS[id];
-        const need = SCROLL_CRAFT_FRAGMENTS[d.tier]!;
-        const has = (owned[id] ?? 0) > 0;
-        const row = el('div', { class: 'sk-craft-row' }, [
-          el('span', { class: 'sk-craft-icon', text: d.icon }),
-          el('span', { class: 'sk-craft-name', text: d.name }),
-          tierBadge(d.tier),
-          has ? el('span', { class: 'muted sk-craft-own', text: `đã học (cấp ${owned[id]})` }) : null,
-          el('span', { class: 'spacer' }),
-          el('span', { class: `chip ${frags >= need ? 'ok' : 'bad'}`, text: `${ITEMS.skill_fragment.icon} ${frags}/${need}` }),
-          el('button', { class: 'btn btn-small', text: '📃 Chế', disabled: frags < need, onclick: () => this.deps.craft(id) }),
-        ]);
-        bindTip(row, () => skillTip(id, owned[id] ?? 0));
-        return row;
-      }),
-    );
   }
 
-  private paintCard(c: Card, me: SelfState, owned: SkillRanks, classes: ClassId[], bar: readonly (SkillId | null)[], frags: number, coins: number): void {
-    const d = SKILLS[c.id];
-    const lv = owned[c.id] ?? 0;
-    const usable = lv > 0 && skillAllowed(c.id, me.cls ?? null);
-    c.level.textContent = lv > 0 ? `${lv}/${SKILL_MAX_LEVEL}` : 'Chưa học';
-    c.pips.replaceChildren(...Array.from({ length: SKILL_MAX_LEVEL }, (_, i) => el('span', { class: i < lv ? 'pip on' : 'pip' })));
-    const rows: HTMLElement[] = [];
-    const shown = lv > 0 ? [lv, lv + 1].filter((l) => l <= SKILL_MAX_LEVEL) : [1];
-    for (const l of shown) {
-      rows.push(
-        el('div', { class: l === lv ? 'skill-rank-row current' : 'skill-rank-row next' }, [el('b', { text: `Cấp ${l}` }), el('span', { text: skillRankLine(d, l) })]),
-      );
-    }
-    c.ranks.replaceChildren(...rows);
-    c.action.replaceChildren();
-    if (lv > 0) {
-      if (lv >= SKILL_MAX_LEVEL) c.lock.textContent = '✔ Đã tối đa';
-      else {
-        const cost = skillUpgradeCost(d.tier, lv);
-        const ok = frags >= cost.fragments && coins >= cost.coins;
-        c.lock.textContent = '';
-        c.action.append(
-          el('button', {
-            class: `btn btn-small sk-up-btn${ok ? ' btn-primary' : ''}`,
-            type: 'button',
-            disabled: !ok,
-            text: `⬆ Lên cấp ${lv + 1}: ${cost.fragments} ${ITEMS.skill_fragment.icon} + ${cost.coins} ${ITEMS.coin.icon}`,
-            title: ok ? 'Nâng cấp kỹ năng' : `Có ${frags} ${ITEMS.skill_fragment.icon}, ${coins} ${ITEMS.coin.icon}`,
-            onclick: (e: MouseEvent) => {
-              e.stopPropagation();
-              this.deps.upgrade(c.id);
-            },
-          }),
-        );
-      }
-      if (!usable) c.lock.textContent = `${c.lock.textContent ? `${c.lock.textContent} · ` : ''}Chỉ dùng khi lớp ${d.tree === 'common' ? '' : CLASSES[d.tree as ClassId].name} đang chọn`;
-    } else {
-      const block = skillLearnBlock(c.id, me.level, classes, owned);
-      const slot = me.inv.findIndex((s) => s?.item === skillScrollItem(c.id));
-      if (block === 'level') c.lock.textContent = `🔒 Học bằng Cuộn kỹ năng · cần cấp ${d.unlockLevel}`;
-      else if (block === 'class') c.lock.textContent = '🔒 Cần mở khóa lớp';
-      else c.lock.textContent = slot >= 0 ? '📃 Có cuộn trong túi' : '🔒 Học bằng Cuộn kỹ năng';
-      if (slot >= 0 && block === null) {
-        c.action.append(
-          el('button', {
-            class: 'btn btn-small btn-primary',
-            type: 'button',
-            text: '📃 Học ngay',
-            onclick: (e: MouseEvent) => {
-              e.stopPropagation();
-              this.deps.use(slot);
-            },
-          }),
-        );
-      }
-    }
-    const inBar = bar.indexOf(c.id);
-    c.root.classList.toggle('learned', lv > 0);
-    c.root.classList.toggle('maxed', lv >= SKILL_MAX_LEVEL);
-    c.root.classList.toggle('locked', lv === 0);
-    c.root.classList.toggle('learnable', usable);
-    c.root.draggable = usable;
-    c.assign.hidden = !usable;
-    Array.from(c.assign.children).forEach((b, i) => b.classList.toggle('on', i === inBar));
-  }
-
-  /** Puts an owned, usable skill on the bar; an ultimate replaces the other ultimate (ULTIMATES_PER_BAR). */
   private assign(slot: number, id: SkillId): void {
     const me = this.deps.getMe();
-    if (!((me.skills ?? {})[id] ?? 0)) return;
-    if (!skillAllowed(id, me.cls ?? null)) {
-      toast('Chỉ gắn được kỹ năng chung và kỹ năng của lớp đang dùng', 'error');
+    if (!((me.skills ?? {})[id] ?? 0)) return; // only learned skills go on the bar
+    this.deps.setBar(assignBar(me.skillBar, slot, id));
+  }
+
+  private onCard(id: SkillId): void {
+    const me = this.deps.getMe();
+    const ranks = me.skills ?? {};
+    if (canLearnSkill(id, me.level, ranks, me.cls)) {
+      const first = !(ranks[id] ?? 0);
+      this.deps.learn(id);
+      // A newly learned skill goes to the first empty bar slot.
+      if (first) {
+        const bar = me.skillBar ?? [];
+        const empty = Array.from({ length: SKILL_BAR_SIZE }, (_, i) => i).find((i) => !bar[i]);
+        if (empty !== undefined) this.pendingAssign = { id, slot: empty, until: performance.now() + 3000 };
+      }
+    }
+  }
+
+  /** A skill learned from an empty bar slot is assigned once the server confirms it is learned. */
+  private pendingAssign: { id: SkillId; slot: number; until: number } | null = null;
+
+  /** Called by Game on every snapshot (handles the pending auto-assign). */
+  tick(): void {
+    const p = this.pendingAssign;
+    if (!p) return;
+    if (performance.now() > p.until) {
+      this.pendingAssign = null;
       return;
     }
-    this.deps.setBar(placeOnBar(me.skillBar, slot, id));
+    const me = this.deps.getMe();
+    if (!((me.skills ?? {})[p.id] ?? 0)) return;
+    this.pendingAssign = null;
+    if ((me.skillBar ?? []).includes(p.id) || me.skillBar?.[p.slot]) return;
+    this.deps.setBar(assignBar(me.skillBar, p.slot, p.id));
   }
-}
 
-/** assignBar + the ultimate rule: other ultimates leave the bar (with a toast) when an ultimate is placed. */
-export function placeOnBar(bar: readonly (SkillId | null)[] | undefined, slot: number, id: SkillId): (SkillId | null)[] {
-  const out = assignBar(bar, slot, id);
-  if (SKILLS[id].kind !== 'ultimate') {
-    // Placing a normal skill over nothing: fine. (An ultimate replaced by it just leaves.)
-    return out;
-  }
-  let removed = false;
-  for (let i = 0; i < out.length; i++) {
-    const s = out[i];
-    if (i !== slot && s && SKILLS[s].kind === 'ultimate') {
-      out[i] = null;
-      removed = true;
+  private onReset(): void {
+    if (this.resetBtn.classList.contains('confirm')) {
+      this.resetConfirm();
+      this.deps.reset();
+      return;
     }
+    this.resetBtn.classList.add('confirm');
+    this.resetBtn.textContent = '⚠ Bấm lần nữa để tẩy điểm';
+    this.confirmTimer = window.setTimeout(() => this.resetConfirm(), 4000);
   }
-  if (removed) toast(`Mỗi thanh chỉ ${ULTIMATES_PER_BAR} tuyệt kỹ: đã thay tuyệt kỹ cũ`, 'info');
-  return out;
+
+  private resetConfirm(): void {
+    window.clearTimeout(this.confirmTimer);
+    this.resetBtn.classList.remove('confirm');
+    this.resetBtn.textContent = '♻ Tẩy điểm';
+  }
 }

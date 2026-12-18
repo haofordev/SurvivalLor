@@ -1,6 +1,6 @@
 /**
  * House-mode (v3) smoke steps, called from smoke.ts with its server still running:
- * houses on biome sites, the Talent Wheel (one spin, saved), story goals, house upgrade / reinforce / repair / storage,
+ * houses on biome sites, innate talent, story goals, house upgrade / reinforce / repair / storage,
  * build refused, town rule, talents, days 1–2 danger zone, fences vs zombies (armor = day per hit,
  * broken banner), market, boss, a hidden treasure, persistence across a restart, Blood Moon, and an old
  * v2 world.json being backed up and replaced by a fresh v3 world.
@@ -33,7 +33,7 @@ import {
   countItem,
   houseDist,
   houseMaxArmor,
-  tierIndex,
+  innateLabel,
   insideFence,
   reinforceCost,
   repairWoodFor,
@@ -173,9 +173,9 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     return `"${banner.text}" / "${banner.sub ?? '(dead: no XP)'}"`;
   });
 
-  // ---------------------------------------------------------------- Houses, Talent Wheel
+  // ---------------------------------------------------------------- Houses, innate
 
-  await step('3 new players: own house on a biome site, spawn inside the fence, banner, Talent Wheel spun once', async () => {
+  await step('3 new players: own house on a biome site, spawn inside the fence, banners, innate talent', async () => {
     const made: Client[] = [];
     const notes: string[] = [];
     for (const name of ['mayor', 'member', 'outsider']) {
@@ -183,7 +183,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       const wel = await c.waitFor('welcome');
       const me = wel.me;
       assert(me.level === 1 && me.xp === 0 && me.goal === 0 && me.goalProgress === 0, `${name}: level/xp/goal wrong`);
-      assert(me.wheel === null && Object.keys(me.talents).length === 0 && me.essence === 0, `${name}: new character has talents / a wheel result`);
+      assert(me.innate && TALENT_ORDER.includes(me.innate), `${name}: no innate talent`);
       const h = wel.buildings.find((b) => b.id === me.coreId);
       assert(h && h.type === 'core' && h.owner === name && h.level === 1, `${name}: no house`);
       assert(h.hp === houseMaxArmor(1, 0) && h.maxHp === houseMaxArmor(1, 0) && h.reinforce === 0 && !!h.biome, `${name}: house ${JSON.stringify(h)}`);
@@ -191,24 +191,14 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(wel.landmarks.some((l) => l.kind === 'boss_lair') && wel.landmarks.some((l) => l.kind === 'nest' && l.active), `${name}: landmarks`);
       assert(wel.cycleSeconds > 0, 'cycleSeconds');
       const e = selfEffects(me);
-      assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina && me.maxHunger === e.maxHunger, `${name}: effects not applied to max hp / stamina`);
+      assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina && me.maxHunger === e.maxHunger, `${name}: innate effect not applied to max hp / stamina`);
       assert(me.maxHunger === vitalMax(1) && me.hunger === me.maxHunger && me.hp === me.maxHp, `${name}: level 1 vitals ${me.hp}/${me.maxHp} ${me.hunger}/${me.maxHunger}`);
       const b1 = await c.waitFor('banner', (b) => b.text === '🏠 NHÀ CỦA BẠN');
-      assert(b1.kind === 'info', `${name}: banner kind`);
-      // The Talent Wheel: one spin; the result arrives after the server saved; a second spin is refused.
-      const wm = c.mark();
-      c.send({ t: 'wheelSpin' });
-      const w = await c.waitFor('wheel', undefined, { since: wm, timeout: 8000 });
-      assert(TALENT_ORDER.includes(w.talent), `${name}: wheel talent ${w.talent}`);
-      const me2 = await c.waitMe((m) => m.wheel?.talent === w.talent, { since: wm });
-      assert(me2.wheel!.tier === w.tier && !me2.wheelSeen && me2.talents[w.talent] === w.tier && me2.talentBase[w.talent] === w.tier, `${name}: wheel state ${JSON.stringify(me2.wheel)}`);
-      assert(me2.maxHp === selfEffects(me2).maxHp && me2.maxStamina === selfEffects(me2).maxStamina, `${name}: wheel talent effect`);
-      await expectError(c, () => c.send({ t: 'wheelSpin' }), /đã quay/);
-      const sm = c.mark();
-      c.send({ t: 'wheelSeen' });
-      await c.waitMe((m) => m.wheelSeen, { since: sm });
+      const b2 = await c.waitFor('banner', (b) => b.text === '🎲 Thiên phú bẩm sinh', { timeout: 8000 });
+      assert(b1.kind === 'info' && b2.kind === 'level' && c.msgs.indexOf(b1) < c.msgs.indexOf(b2), `${name}: banner order/kinds`);
+      assert(b2.sub?.startsWith(innateLabel(me.innate)), `${name}: innate sub "${b2.sub}"`);
       houses.set(name, h);
-      notes.push(`${name} ${h.x},${h.y} ${h.biome} ${w.talent} ${w.tier}`);
+      notes.push(`${name} ${h.x},${h.y} ${h.biome} ${me.innate}`);
       made.push(c);
     }
     [mayor, member, outsider] = made;
@@ -296,7 +286,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const h = houseFor(mayor);
     const G = STORY.findIndex((g) => g.id === 'house2');
     const cost = adjustedHouseCost(CORE_LEVELS[1].upgradeCost, eff(mayor.me!));
-    // With a carpenter talent from the wheel the story wood / stone may already pay the (halved) cost: skip the refusal check then.
+    // With a carpenter innate talent the story wood / stone may already pay the (halved) cost: skip the refusal check then.
     const affordable = (Object.entries(cost) as [ItemId, number][]).every(([item, qty]) => countItem(mayor.me!.inv, item) >= qty);
     const err = affordable ? '(already affordable: refusal not checked)' : await expectError(mayor, () => mayor.send({ t: 'coreUpgrade' }), /Thiếu nguyên liệu: cần/);
     await topUp(mayor, 'mayor', cost);
@@ -314,9 +304,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(countItem(me.inv, item) === countItem(inv0, item) - qty, `${item}: paid ${countItem(inv0, item) - countItem(me.inv, item)}, cost ${qty}`);
     }
     assert(countItem(me.inv, 'coin') === coins0 + (STORY[G].reward.coin ?? 0), 'story coins missing');
-    // Level-up banners are rate-limited (one every 3 s), so the one for this level may have come before the mark.
-    const lv = await mayor.waitFor('banner', (b) => b.kind === 'level' && /^Lên cấp \d+!$/.test(b.text), { since: 0, timeout: 10_000 });
-    assert(lv.sub?.includes('tinh hoa'), `level-up sub "${lv.sub}"`);
+    await mayor.waitFor('banner', (b) => b.kind === 'level' && b.text === 'Lên cấp 2!', { since: mark, timeout: 8000 });
     return `"${err}" -> L2; "${chat.text}"`;
   });
 
@@ -379,36 +367,18 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     return `"${err}"; ${TOWN} ${townId}; member far away: "${far}"`;
   });
 
-  await step('talents: essence learns / raises vitality (max hp up); talentReset refunds and keeps the wheel tier', async () => {
-    await adminCmd({ cmd: 'addEssence', name: 'mayor', n: 30 }, /tinh hoa/);
-    await mayor.waitMe((me) => me.essence >= 30);
+  await step('talents: vitality raises max hp on top of the innate talent; talentReset keeps the innate', async () => {
     const me0 = mayor.me!;
-    const cur = me0.talents.vitality;
-    if (cur && tierIndex(cur) >= tierIndex('A')) return `vitality ${cur} from the wheel: at the essence cap, skipped`;
+    assert(me0.talentPoints >= 1, `no talent point (level ${me0.level})`);
     const mark = mayor.mark();
     mayor.send({ t: 'talent', id: 'vitality' });
-    const me1 = await mayor.waitMe((me) => me.talents.vitality !== cur, { since: mark });
-    assert(me1.maxHp === selfEffects(me1).maxHp && me1.maxHp > me0.maxHp && me1.essence < me0.essence, `maxHp ${me1.maxHp}, essence ${me1.essence}`);
-    // talentReset needs 10 s out of combat: retry a few times if the mayor was just in a fight.
-    let me2 = mayor.me!;
-    for (let i = 0; ; i++) {
-      const m2 = mayor.mark();
-      mayor.send({ t: 'talentReset' });
-      const ok = mayor.waitMe((me) => me.talents.vitality === me.talentBase.vitality, { since: m2 }).then((me) => ({ me }));
-      const busy = mayor.waitFor('toast', (t) => t.level === 'error' && /giao chiến/.test(t.text), { since: m2 }).then((t) => ({ err: t.text }));
-      ok.catch(() => {});
-      busy.catch(() => {});
-      const r = await Promise.race([ok, busy]);
-      if ('me' in r) {
-        me2 = r.me;
-        break;
-      }
-      assert(i < 3, `talentReset: ${r.err}`);
-      await sleep(4000);
-    }
-    assert(me2.essence === me0.essence && JSON.stringify(me2.talents) === JSON.stringify(me2.talentBase) && me2.wheel?.talent === me0.wheel?.talent, 'talentReset');
-    assert(me2.maxHp === selfEffects(me2).maxHp, 'maxHp after reset');
-    return `vitality ${cur ?? '-'} -> ${me1.talents.vitality}, maxHp ${me1.maxHp} -> ${me2.maxHp}, essence ${me0.essence}`;
+    const me1 = await mayor.waitMe((me) => (me.talents.vitality ?? 0) === 1, { since: mark });
+    assert(me1.maxHp === selfEffects(me1).maxHp && me1.maxHp > me0.maxHp, `maxHp ${me1.maxHp}`);
+    const m2 = mayor.mark();
+    mayor.send({ t: 'talentReset' });
+    const me2 = await mayor.waitMe((me) => Object.keys(me.talents).length === 0, { since: m2 });
+    assert(me2.innate === me0.innate && me2.maxHp === selfEffects(me2).maxHp, 'innate changed by talentReset');
+    return `innate ${me0.innate}, maxHp ${me1.maxHp} -> ${me2.maxHp}`;
   });
 
   // ---------------------------------------------------------------- Days 1–2
@@ -598,14 +568,13 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Persistence
 
-  const before = { level: 0, xp: 0, goal: 0, wheel: JSON.stringify(mayor.me!.wheel), essence: mayor.me!.essence };
+  const before = { level: 0, xp: 0, goal: 0, innate: mayor.me!.innate };
   let mayorHouse!: BuildingState;
   let nests = 0;
-  await step('close + restart: level, goal, wheel, essence, house, storage, town, listing, nests persisted', async () => {
+  await step('close + restart: level, goal, innate, house, storage, town, listing, nests persisted', async () => {
     before.level = mayor.me!.level;
     before.xp = mayor.me!.xp;
     before.goal = mayor.me!.goal;
-    before.essence = mayor.me!.essence;
     mayorHouse = houseFor(mayor);
     // Nests from the welcome plus those added later (other players' new houses) via `landmark`.
     const nestIds = new Set(lastOf(mayor, 'welcome')!.landmarks.filter((l) => l.kind === 'nest').map((l) => l.id));
@@ -630,7 +599,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     mayor = track(await Client.open(await login('mayor', PASS), 'mayor'));
     const wel = await mayor.waitFor('welcome');
     assert(wel.me.level === before.level && wel.me.xp === before.xp && wel.me.goal === before.goal, 'level / xp / goal lost');
-    assert(JSON.stringify(wel.me.wheel) === before.wheel && wel.me.essence === before.essence, `wheel / essence lost ${JSON.stringify(wel.me.wheel)} ${wel.me.essence}`);
+    assert(wel.me.innate === before.innate, 'innate talent lost');
     const h = wel.buildings.find((b) => b.id === mayorHouse.id);
     assert(
       h && h.x === mayorHouse.x && h.y === mayorHouse.y && h.level === 2 && h.reinforce === 1 && h.biome === mayorHouse.biome && h.town === townId,
@@ -649,7 +618,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     member = track(await Client.open(await login('member', PASS), 'member'));
     const mw = await member.waitFor('welcome');
     assert(mw.me.townId === townId, 'member town lost');
-    return `level ${wel.me.level}, goal ${wel.me.goal}, wheel ${wel.me.wheel?.talent} ${wel.me.wheel?.tier}, house L${h.level}+${h.reinforce} ${h.biome}, ${nests} nests`;
+    return `level ${wel.me.level}, goal ${wel.me.goal}, innate ${wel.me.innate}, house L${h.level}+${h.reinforce} ${h.biome}, ${nests} nests`;
   });
 
   // ---------------------------------------------------------------- Blood Moon

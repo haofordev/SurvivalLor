@@ -61,7 +61,6 @@ import {
 import { applyStatus, monsterMoveMult } from './status';
 import { DungeonFloorMap, generateFloor, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import { giveBlueprintDrop } from './structures';
-import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { WALL_RADIUS_MAX, monsterRadius, separateMonsters, type Monster } from './monsters';
@@ -1065,8 +1064,6 @@ export class DungeonSystem {
         addItem(p.inv, 'coin', reward.coins) + addItem(p.inv, 'crystal', reward.crystals) + (reward.shards ? addItem(p.inv, 'ancient_shard', reward.shards) : 0);
       giveXp(game, p, reward.xp);
       giveBlueprintDrop(game, p, 'dungeon'); // survival 2026-12-18
-      giveScrollDrop(game, p, 'dungeon_boss', f.n); // tiered progression 2026-12-18
-      giveEssence(game, p, BOSS_ESSENCE.dungeon(f.n));
       let gear: ItemId | null = null;
       let gearLost = false;
       let gearSlot: Slot | null = null;

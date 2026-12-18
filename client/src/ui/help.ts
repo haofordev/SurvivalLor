@@ -26,7 +26,7 @@ import {
   gearDefMult,
   nestGarrison,
 } from '../../../shared/index';
-import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_LEVEL, CLASSES, CLASS_IDS, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, SKILL_MAX_LEVEL, ESSENCE_PER_LEVEL, TALENT_ESSENCE_CAP, TIER_IDS, weaponStats } from '../../../shared/index';
+import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_LEVEL, CLASSES, CLASS_IDS, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, weaponStats } from '../../../shared/index';
 import type { GearTier, ItemDef } from '../../../shared/index';
 import { el } from '../util/dom';
 import './gear.css';
@@ -42,14 +42,14 @@ const CONTROLS: [string, string][] = [
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, uống, băng bó, học bản thiết kế, dựng lều) · đứng sát hồ: uống nước; cầm 🫙 bình rỗng thì múc nước; cầm 🎣 cần câu thì câu cá'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
-  ['O', 'Nhân vật: lớp đã mở (đổi lớp), chỉ số (cộng điểm), sức mạnh, ngoại hình, Cuộn lớp'],
+  ['O', 'Nhân vật: lớp, chỉ số (cộng điểm), sức mạnh, ngoại hình, Cuộn lớp'],
   ['C', 'Chế tạo, nâng cấp công cụ / vũ khí (trong hàng rào nhà có sẵn mọi trạm)'],
   ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ, 💤 ngủ · công trình: lửa trại, bộ lọc, luống đất, giường… · mở rương báu · cổng hầm ngục'],
   ['R', 'Sửa nhà nhanh bằng gỗ (đứng trong hàng rào)'],
   ['M', 'Bản đồ toàn thế giới'],
   ['N', 'Nhật ký: lời người đi trước, chương truyện'],
-  ['T', 'Thiên phú: bậc F → SSS, học và nâng bằng ✨ tinh hoa, Vòng quay khởi đầu'],
-  ['J', 'Kỹ năng: nâng cấp bằng 🧩 Mảnh kỹ năng, chế Cuộn kỹ năng, gắn vào ô Q / Z / X / V'],
+  ['T', 'Thiên phú (chỉ số bị động)'],
+  ['J', 'Kỹ năng chủ động của lớp: học, tẩy điểm, gắn vào ô Q / Z / X / V'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
   ['P', 'Danh sách người chơi, mời giao dịch'],
   ['K', 'Chợ (đổi đồ với người chơi khác)'],
@@ -101,7 +101,7 @@ function combatTips(): HTMLElement {
     el('div', { text: `${w('stone_sword')} · ${w('spear')} · ${w('guardian_sword')} · ${w('bow')}.` }),
     el('div', { text: `💥 Chí mạng: số vàng to, ×${COMBAT.critMult} sát thương. Mũi tên bay tới mục tiêu mới gây sát thương. Quái gồng một nhịp trước khi đánh: lùi ra kịp là né được.` }),
     el('div', {
-      text: `✨ Kỹ năng (J): mỗi lớp có kỹ năng riêng và một tuyệt kỹ, thêm kỹ năng chung. Học bằng Cuộn kỹ năng 📃 (rơi từ quái, rương, boss; F hoặc chuột phải để học). Cuộn trùng đổi thành Mảnh kỹ năng 🧩; mảnh + xu nâng kỹ năng tới cấp ${SKILL_MAX_LEVEL}, hoặc chế cuộn mới. Gắn vào ${SKILL_BAR_SIZE} ô ${SKILL_KEY_LABELS.join(', ')} (tối đa 1 tuyệt kỹ) rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột.`,
+      text: `✨ Kỹ năng chủ động (J): mỗi lớp có 5 kỹ năng riêng, thêm 3 kỹ năng chung, mở dần theo cấp. Mỗi cấp nhân vật cho thêm điểm kỹ năng (1 + cấp/2). Gắn kỹ năng vào ${SKILL_BAR_SIZE} ô ${SKILL_KEY_LABELS.join(', ')} rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột. Tẩy điểm miễn phí.`,
     }),
     el('div', { text: '🌀 Hiệu ứng: độc, chảy máu, bỏng mất máu theo thời gian (Thuốc giải 🧴 chữa); choáng, trói, chậm khống chế quái. Hiệu ứng trên bạn hiện ở hàng biểu tượng trên thanh kỹ năng, trên quái hiện ở khung mục tiêu.' }),
     el('div', { text: '⭐ Quái Tinh anh (xanh) và Vô địch (cam) mạnh hơn, có thêm đặc tính (nhanh, bọc giáp, hút máu…), cho nhiều XP và đồ hiếm hơn.' }),
@@ -112,8 +112,7 @@ function combatTips(): HTMLElement {
 function classTips(): HTMLElement {
   return el('div', { class: 'tips tips-classes' }, [
     el('div', { class: 'tips-head', text: '🧙 Lớp nhân vật, chỉ số, độ hiếm' }),
-    el('div', { text: `4 lớp: ${CLASS_IDS.map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].role.toLowerCase()})`).join(', ')}. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 tự chọn; dùng cuộn (F hoặc chuột phải) để mở khóa lớp. Mở nhiều lớp thì đổi qua lại miễn phí ở bảng Nhân vật (O). Cuộn khác mua bán, giao dịch được.` }),
-    el('div', { text: `🎡 Thiên phú có bậc F → SSS (${TIER_IDS.join(' ')}). Mỗi nhân vật quay Vòng quay thiên phú một lần. Mỗi cấp lên được ${ESSENCE_PER_LEVEL} ✨ tinh hoa để học thiên phú mới hoặc nâng bậc (tới ${TALENT_ESSENCE_CAP}); tẩy miễn phí, hoàn lại tinh hoa.` }),
+    el('div', { text: `4 lớp: ${CLASS_IDS.map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].role.toLowerCase()})`).join(', ')}. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 tự chọn; dùng cuộn (F hoặc chuột phải) để có lớp. Cuộn khác mua bán, giao dịch được.` }),
     el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),
     el('div', { text: `💎 Vũ khí và trang bị có độ hiếm: ${RARITY_IDS.map((r) => RARITIES[r].name).join(' → ')}. Càng hiếm càng mạnh và càng nhiều chỉ số phụ. Đá rèn 💠 đổi lại chỉ số phụ (trong rào nhà).` }),
   ]);

@@ -19,7 +19,6 @@ import { monsterRadius, type Monster } from './monsters';
 import { findFreeSpot, type Player } from './players';
 import { isNum } from './util';
 import type { World } from './world';
-import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
 import { giveXp } from './xp';
 
 const LAIR_ID = 'lair1';
@@ -187,8 +186,6 @@ export class BossSystem {
       const lostCoins = addItem(p.inv, 'coin', coins);
       const lostShards = addItem(p.inv, 'ancient_shard', shards);
       giveXp(game, p, def.xp);
-      giveScrollDrop(game, p, 'world_boss'); // tiered progression 2026-12-18
-      giveEssence(game, p, BOSS_ESSENCE.world);
       game.story.onBossShare(p);
       const s = game.sessionOf(key);
       if (s) {

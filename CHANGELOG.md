@@ -4,25 +4,6 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
-## 2026-12-18 · Bậc F → SSS: vòng quay thiên phú, cuộn kỹ năng, nhiều lớp
-
-### Vòng quay thiên phú
-- Nhân vật mới được **quay vòng thiên phú một lần**: ra một thiên phú ngẫu nhiên ở bậc từ **F** tới **SSS** (SSS chỉ 0,1%). Tỉ lệ hiện ngay trên vòng quay.
-- Nhân vật cũ giữ nguyên sức mạnh: thiên phú bẩm sinh và thiên phú đã học được đổi sang bậc tương ứng.
-
-### Thiên phú theo bậc
-- Lên cấp được **✨ Tinh hoa thiên phú** (3 mỗi cấp) thay cho điểm thiên phú. Dùng tinh hoa để học thiên phú mới (bậc F) hoặc nâng bậc, tối đa bậc A. Bậc S và SSS chỉ có từ vòng quay.
-- Đặt lại thiên phú miễn phí: trả lại toàn bộ tinh hoa đã dùng, thiên phú từ vòng quay vẫn giữ.
-
-### Cuộn kỹ năng
-- Kỹ năng không còn học bằng điểm: học bằng **📃 Cuộn kỹ năng** (rơi từ quái, quái tinh anh, rương báu, Chúa ổ, Chúa hầm ngục, Hộ vệ cổ đại).
-- Cuộn trùng kỹ năng đã có đổi thành **🧩 Mảnh kỹ năng**. Mảnh dùng để **nâng kỹ năng lên cấp 5** hoặc **chế cuộn** kỹ năng mình chọn.
-- Mỗi lớp có thêm một **tuyệt kỹ** bậc A (từ cấp 15): Địa chấn, Bão tên, Thành lũy, Thịnh nộ thiên nhiên. Mỗi lúc chỉ đặt được một tuyệt kỹ lên thanh kỹ năng.
-
-### Nhiều lớp
-- Dùng Cuộn lớp của lớp khác là **mở khóa thêm lớp** đó, không mất lớp cũ. Đổi lớp miễn phí ở bảng Nhân vật (O) khi 10 giây không đánh nhau.
-- Kỹ năng đã học của mọi lớp được giữ; điểm chỉ số và thanh kỹ năng nhớ riêng cho từng lớp.
-
 ## 2026-12-18 · Sinh tồn đủ bộ
 
 ### Nước

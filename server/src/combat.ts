@@ -44,7 +44,6 @@ import type { Game, Session } from './game';
 import { log } from './log';
 import { monsterRadius, type Monster } from './monsters';
 import { zoneOf, type Player } from './players';
-import { giveScrollDrop, killSource } from './scrollDrops';
 import { applyStatus } from './status';
 import { putSlot, round2 } from './util';
 import type { Building } from './world';
@@ -305,10 +304,6 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   }
   if (m.hp > 0) return;
   map.delete(m.id);
-  // Skill scrolls / fragments (scrollDrops.ts): the killer of a normal / elite / champion monster (not minions, not bosses).
-  if (attacker && 'player' in attacker && !m.minionOf && !def.boss && !def.nestBoss && !def.dungeonBoss) {
-    giveScrollDrop(game, attacker.player, killSource(m.tier));
-  }
   if (m.zone) {
     if (attacker && 'player' in attacker && m.tier && !m.minionOf) {
       const parts: string[] = [];
