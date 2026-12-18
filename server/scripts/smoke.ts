@@ -299,7 +299,7 @@ async function main(): Promise<void> {
     if (want('dungeon')) await dungeonMode({ clients });
     // Active skills (smoke-skills.ts): learn, bar, cast, cooldown refusals, kept across a server restart.
     if (want('skills')) await skillsMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
-    // Classes (smoke-classes.ts): classless gathering, look, pathScroll refusal, class scrolls (starter items, same class refused), attributes, a skill per class, change.
+    // Classes (smoke-classes.ts): no class refuses hits, pick, starter items, attributes, a skill per class, change.
     if (want('classes')) await classesMode({ clients });
     // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
     if (want('reset')) await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
