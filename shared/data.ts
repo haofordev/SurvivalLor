@@ -3,7 +3,7 @@
  * Balance numbers are prototype values; change them here, not in game logic.
  * Talents and XP live in progression.ts.
  */
-import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StationType, StatusId, TreasureTier } from './types';
+import type { BiomeId, ClassId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StationType, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
 
@@ -59,6 +59,8 @@ export interface ItemDef {
   gear?: { part: GearPart; tier: GearTier; atk: number; def: number };
   /** Using it removes poison, bleed and burn (antidote). */
   cleanse?: boolean;
+  /** Class scroll (Cuộn lớp): using it (F / right click) makes the player this class and uses up the scroll (classes.ts). */
+  classScroll?: ClassId;
 }
 
 export const FIST = { damage: 5, cooldown: 0.5 } as const;
@@ -119,6 +121,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   antidote: { id: 'antidote', name: 'Thuốc giải', icon: '🧴', kind: 'medical', maxStack: STACK_MAX, heal: 10, cleanse: true },
   /** Reforge stone: re-rolls the affixes of one weapon / gear piece (C2S reforge, rarity.ts). */
   reforge_stone: { id: 'reforge_stone', name: 'Đá rèn', icon: '💠', kind: 'resource', maxStack: STACK_MAX },
+  // Class scrolls (2026-12-18): the story goal "Chọn con đường" gives one of the player's choice; they can be traded.
+  scroll_warrior: { id: 'scroll_warrior', name: 'Cuộn Chiến binh', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'warrior' },
+  scroll_ranger: { id: 'scroll_ranger', name: 'Cuộn Xạ thủ', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'ranger' },
+  scroll_guardian: { id: 'scroll_guardian', name: 'Cuộn Hộ vệ', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'guardian' },
+  scroll_druid: { id: 'scroll_druid', name: 'Cuộn Druid', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'druid' },
 };
 
 /**
@@ -531,6 +538,8 @@ export type StoryCheck =
   | { kind: 'night' }
   /** Be in the world and alive at the dawn after a Blood Moon. */
   | { kind: 'bloodMoon' }
+  /** Claim the class scroll of the player's choice (C2S pathScroll; SelfState.pathReady). */
+  | { kind: 'path' }
   /** Earn a loot share from the world boss. */
   | { kind: 'boss' };
 
@@ -550,6 +559,8 @@ export const STORY: StoryGoal[] = [
   { id: 'house2', title: 'Nâng cấp nhà', hint: 'Đến gần nhà, bấm E và nâng lên cấp 2 trước khi trời tối', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 30, coin: 10 } },
   { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): chỉ cung mới bắn được quái từ trong hàng rào', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
   { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá nhà. Ở trong rào bắn cung 🏹 và sửa nhà (R) tới sáng: ngoài rào có màn sương làm bạn rất yếu', check: { kind: 'night' }, reward: { xp: 40, coin: 10 } },
+  // 2026-12-18: characters start without a class ("Người sống sót"); this goal gives the scroll of one class.
+  { id: 'path', title: 'Chọn con đường', hint: 'Bạn đã sống qua đêm đầu. Mở bảng Nhân vật (O), chọn một lớp và nhận Cuộn lớp 📜, rồi dùng cuộn (F hoặc chuột phải)', check: { kind: 'path' }, reward: { xp: 20 } },
   { id: 'repair', title: 'Sửa hàng rào', hint: 'Quái đã làm mất giáp nhà, sửa bằng gỗ (phím R trong hàng rào)', check: { kind: 'repair' }, reward: { xp: 15 } },
   { id: 'reinforce', title: 'Gia cố', hint: 'Dùng đá gia cố để tăng giáp tối đa của nhà', check: { kind: 'reinforce' }, reward: { xp: 20 } },
   { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },

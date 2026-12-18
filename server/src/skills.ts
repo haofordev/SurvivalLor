@@ -47,7 +47,7 @@ import { isBossKind, monstersOfPlayer, playerCritChance, playerHit, rollCrit, da
 import type { Game, Session } from './game';
 import { CLASSES } from '../../shared/index';
 import { monsterRadius, type Monster } from './monsters';
-import { NO_CLASS_TEXT, heldItem, meleeHit, zoneOf, type Player } from './players';
+import { heldItem, meleeHit, zoneOf, type Player } from './players';
 import { arrowFx, fireArrow } from './projectiles';
 import { applyStatus, healPlayer } from './status';
 import { isInt, isNum, round2 } from './util';
@@ -120,7 +120,7 @@ export function handleSkillLearn(game: Game, s: Session, p: Player, m: Msg): voi
   const d = SKILLS[id];
   const rank = p.skills[id] ?? 0;
   if (!canLearnSkill(id, p.level, p.skills, p.cls)) {
-    if (!p.cls && d.tree !== 'common') game.toast(s, NO_CLASS_TEXT, 'error');
+    if (!p.cls && d.tree !== 'common') game.toast(s, `${d.icon} ${d.name} là kỹ năng của lớp ${CLASSES[d.tree as keyof typeof CLASSES].name}: dùng Cuộn lớp 📜 để có lớp`, 'error');
     else if (!skillAllowed(id, p.cls)) game.toast(s, `${d.icon} ${d.name} là kỹ năng của lớp ${CLASSES[d.tree as keyof typeof CLASSES].name}`, 'error');
     else if (rank >= d.maxRank) game.toast(s, `${d.icon} ${d.name} đã đạt bậc tối đa`, 'error');
     else if (p.level < d.unlockLevel) game.toast(s, `${d.icon} ${d.name} mở ở cấp ${d.unlockLevel}`, 'error');
@@ -182,10 +182,6 @@ function alongRay(list: Iterable<Monster>, x: number, y: number, ux: number, uy:
 export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   if (p.dead) return;
   if (!isInt(msg.slot) || msg.slot < 0 || msg.slot >= SKILL_BAR_SIZE || !isNum(msg.x) || !isNum(msg.y)) return;
-  if (!p.cls) {
-    refuse(game, s, p, NO_CLASS_TEXT);
-    return;
-  }
   const id = p.skillBar[msg.slot];
   if (!id) {
     refuse(game, s, p, 'Ô kỹ năng này trống: mở bảng Kỹ năng để gắn');

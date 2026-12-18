@@ -46,7 +46,7 @@
  * skillBar, skillCd, focus; PlayerState.cast / castN; fx 'slash', 'burst', 'summon', 'rock'). Positions in the
  * protocol stay world tiles: the isometric view is client-only.
  * RPG overhaul 2026-12-18 (classes.ts, power.ts, status.ts, rarity.ts; same protocol version, ship together):
- * classes and looks (C2S classPick / classChange / look; SelfState.cls / look / alloc; PlayerState.cls / look),
+ * classes and looks (C2S pathScroll / look, class scrolls via use; SelfState.cls / look / alloc; PlayerState.cls / look),
  * attributes (C2S attrAdd / attrReset), statuses (SelfState.status, PlayerState.st, MonsterState.st), item rarity and
  * affixes (Slot.rar / aff, C2S reforge), monster tiers / mods / level / boss phase / hidden ambushers (MonsterState),
  * class skill trees and a 4th skill slot, new fx kinds. The client computes PowerStats itself with computePower from
@@ -238,11 +238,15 @@ export interface SelfState {
   /** Worn gear (trang bị, gear.ts): one slot per part; missing (or a missing part) = nothing worn there. */
   equip?: Equipment;
   /**
-   * Class (classes.ts). null = not picked yet: the client shows the class picker (C2S classPick) and the server
-   * refuses hits, skills and gathering until a class is picked (movement and chat still work).
+   * Class (classes.ts). null = no class yet ("Người sống sót"): plays normally with balanced attributes and the
+   * common skills. A class comes from a class scroll (C2S use).
    */
   cls: ClassId | null;
   look: Look;
+  /** False until the first look is chosen: the client shows the look picker (C2S look). */
+  lookSet: boolean;
+  /** The class scroll of the story goal "Chọn con đường" can be claimed now (C2S pathScroll). */
+  pathReady: boolean;
   /** Allocated attribute points (classes.ts). Totals and power: computePower on the client too. */
   alloc: Attrs;
   /** Active statuses with seconds left and power (HUD timers; slow is also applied to the client's prediction). */
@@ -539,17 +543,11 @@ export type C2S =
   | { t: 'skillBar'; bar: (SkillId | null)[] }
   // --- classes, look, attributes (classes.ts; RPG overhaul 2026-12-18)
   /**
-   * First class pick (SelfState.cls null), anywhere, free: sets class and look, gives the class starter items once
-   * (each unless owned), keeps level / items / house; drops learned skills of other trees. Refused once a class is set.
+   * Claim the class scroll of the story goal "Chọn con đường" (SelfState.pathReady): one CLASS_SCROLLS[cls] into the
+   * bag (needs room). Once per character. Using a scroll is C2S use on its slot (classes.ts).
    */
-  | { t: 'classPick'; cls: ClassId; look: Look }
-  /**
-   * Change class: inside the own house fence, alive, out of combat (CLASS_CHANGE_COMBAT_SEC), pays
-   * classChangeCost(level) coins. Attribute points and class skills are reset (common skills kept), skill bar cleared
-   * of class skills, starter items of the new class given once (each unless owned).
-   */
-  | { t: 'classChange'; cls: ClassId }
-  /** Change the look (free, anywhere). */
+  | { t: 'pathScroll'; cls: ClassId }
+  /** Change the look (free, anywhere). The first one also sets SelfState.lookSet (first-login look picker). */
   | { t: 'look'; look: Look }
   /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */
   | { t: 'attrAdd'; attr: keyof Attrs; n: number }

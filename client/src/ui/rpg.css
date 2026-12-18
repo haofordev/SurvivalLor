@@ -1102,3 +1102,34 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Class scrolls (2026-12-18): the picker's two modes. */
+.class-picker.mode-look .cp-cards {
+  display: none;
+}
+.class-picker.mode-look .cp-body {
+  grid-template-columns: minmax(280px, 380px);
+  justify-content: center;
+}
+.class-picker.mode-path .cp-look-title,
+.class-picker.mode-path .look-editor {
+  display: none;
+}
+.cp-later {
+  margin-top: 6px;
+  width: 100%;
+}
+.ch-scroll {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0;
+}
+.ch-path {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.ch-cls-btn.current {
+  outline: 2px solid var(--cls);
+}

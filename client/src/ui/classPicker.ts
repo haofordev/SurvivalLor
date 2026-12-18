@@ -1,12 +1,11 @@
 /**
- * Class picker (chọn lớp nhân vật, shared/classes.ts; RPG overhaul 2026-12-18). Full-screen over the game while
- * SelfState.cls is null (new characters, and characters from before the overhaul on their next login): four class
- * cards, a live animated preview, the look (Nam / Nữ, skin, hair style, hair color), and "Bắt đầu" → C2S classPick.
+ * Character creation and class choice (shared/classes.ts; reworked 2026-12-18 for class scrolls). Full-screen over
+ * the game in two modes (see ClassPicker): the first-login look, and the class scroll of "Chọn con đường".
  * Game shows / hides it and moves the chat into it so players can still talk while choosing.
  *
  * LookEditor is shared with the character panel (O, "Đổi ngoại hình").
  */
-import { ATTR_IDS, ATTR_INFO, CLASSES, CLASS_IDS, ITEMS, LOOK_HAIRS, LOOK_HAIR_COLORS, LOOK_SKINS, SKILLS, randomLook } from '../../../shared/index';
+import { ATTR_IDS, ATTR_INFO, CLASSES, CLASS_IDS, CLASS_SCROLLS, ITEMS, NO_CLASS_NAME, LOOK_HAIRS, LOOK_HAIR_COLORS, LOOK_SKINS, SKILLS, randomLook } from '../../../shared/index';
 import type { ClassId, Look } from '../../../shared/index';
 import { el } from '../util/dom';
 import { animatePreview } from './preview';
@@ -145,23 +144,39 @@ export function classDetails(cls: ClassId): HTMLElement {
 
 // ---------------------------------------------------------------- picker
 
+export type PickerMode = 'look' | 'path';
+
 export interface ClassPickerDeps {
-  pick(cls: ClassId, look: Look): void;
-  /** Level of the character (existing characters keep it). */
-  level(): number;
+  /** First-login look (C2S look; SelfState.lookSet false). */
+  setLook(look: Look): void;
+  /** Claim the class scroll of "Chọn con đường" (C2S pathScroll; SelfState.pathReady). */
+  claim(cls: ClassId): void;
+  /** The player closed the path choice ("Để sau"). */
+  closed(): void;
 }
 
+/**
+ * Two modes over the game:
+ * - 'look': first login (SelfState.lookSet false): preview + look editor, "Bắt đầu" → C2S look. The character starts
+ *   without a class ("Người sống sót").
+ * - 'path': the story goal "Chọn con đường" (SelfState.pathReady): four class cards, "Nhận Cuộn …" → C2S pathScroll;
+ *   "Để sau" closes it (the panel O reopens it).
+ */
 export class ClassPicker {
   readonly root: HTMLElement;
   /** The chat overlay is moved here while the picker is open. */
   readonly chatSlot = el('div', { class: 'cp-chat' });
+  private mode: PickerMode = 'look';
   private cls: ClassId | null = null;
   private look: Look;
   private readonly cards = new Map<ClassId, HTMLElement>();
   private readonly canvas = el('canvas', { class: 'cp-canvas' });
   private readonly badge = el('div', { class: 'cp-badge' });
   private readonly role = el('div', { class: 'cp-role' });
+  private readonly title = el('div', { class: 'cp-title' });
+  private readonly sub = el('div', { class: 'cp-sub' });
   private readonly startBtn: HTMLButtonElement;
+  private readonly laterBtn: HTMLButtonElement;
   private readonly keepNote = el('div', { class: 'cp-keep' });
   private readonly editor: LookEditor;
   private stopAnim: (() => void) | null = null;
@@ -195,7 +210,8 @@ export class ClassPicker {
       this.cards.set(id, card);
       grid.append(card);
     }
-    this.startBtn = el('button', { class: 'btn btn-primary btn-big cp-start', text: 'Chọn một lớp', disabled: true, onclick: () => this.start() });
+    this.startBtn = el('button', { class: 'btn btn-primary btn-big cp-start', text: 'Bắt đầu', onclick: () => this.start() });
+    this.laterBtn = el('button', { class: 'btn btn-ghost btn-small cp-later', text: 'Để sau (mở lại ở bảng Nhân vật, phím O)', onclick: () => this.deps.closed() });
     const side = el('div', { class: 'cp-side' }, [
       el('div', { class: 'cp-stage' }, [this.canvas, this.badge]),
       this.role,
@@ -203,15 +219,10 @@ export class ClassPicker {
       this.editor.root,
       this.keepNote,
       this.startBtn,
+      this.laterBtn,
     ]);
     this.root = el('div', { class: 'class-picker hidden' }, [
-      el('div', { class: 'cp-frame' }, [
-        el('div', { class: 'cp-head' }, [
-          el('div', { class: 'cp-title', text: '⚔️ Chọn lớp nhân vật' }),
-          el('div', { class: 'cp-sub', text: 'Mỗi lớp có nội tại, 5 kỹ năng riêng và chỉ số khác nhau. Thu thập, chế tạo, nhà, buôn bán thì như nhau.' }),
-        ]),
-        el('div', { class: 'cp-body' }, [grid, side]),
-      ]),
+      el('div', { class: 'cp-frame' }, [el('div', { class: 'cp-head' }, [this.title, this.sub]), el('div', { class: 'cp-body' }, [grid, side])]),
       this.chatSlot,
     ]);
     // Clicks must not reach the game canvas behind.
@@ -222,15 +233,27 @@ export class ClassPicker {
     return !this.root.classList.contains('hidden');
   }
 
-  show(look: Look): void {
-    if (this.isOpen) return;
+  get openMode(): PickerMode | null {
+    return this.isOpen ? this.mode : null;
+  }
+
+  show(mode: PickerMode, look: Look, cls: ClassId | null): void {
+    if (this.isOpen && this.mode === mode) return;
+    this.mode = mode;
     this.look = { ...look };
+    this.cls = mode === 'path' ? null : cls;
     this.editor.setValue(this.look);
-    const lv = this.deps.level();
-    this.keepNote.textContent =
-      lv > 1
-        ? `Nhân vật của bạn giữ nguyên cấp ${lv}, đồ, nhà. Điểm kỹ năng của lớp cũ được hoàn lại. Lần chọn đầu miễn phí; đổi lớp sau này tốn xu và phải đứng trong rào nhà.`
-        : 'Lần chọn đầu miễn phí. Đổi lớp sau này (bảng Nhân vật, phím O) tốn xu và phải đứng trong rào nhà.';
+    this.root.classList.toggle('mode-look', mode === 'look');
+    this.root.classList.toggle('mode-path', mode === 'path');
+    if (mode === 'look') {
+      this.title.textContent = '🧍 Tạo nhân vật';
+      this.sub.textContent = 'Chọn ngoại hình. Bạn bắt đầu là Người sống sót, chưa có lớp: vẫn chặt cây, đánh quái bình thường.';
+      this.keepNote.textContent = 'Sống qua đêm đầu tiên, nhiệm vụ "Chọn con đường" sẽ cho bạn một Cuộn lớp 📜 để chọn Chiến binh, Xạ thủ, Hộ vệ hoặc Druid. Đổi ngoại hình sau ở bảng Nhân vật (O).';
+    } else {
+      this.title.textContent = '📜 Chọn con đường';
+      this.sub.textContent = 'Nhận Cuộn lớp của một lớp. Dùng cuộn (F khi cầm, hoặc chuột phải trong túi đồ) để thành lớp đó. Mỗi lớp có nội tại, 5 kỹ năng riêng và chỉ số khác nhau.';
+      this.keepNote.textContent = 'Chỉ nhận được một cuộn. Cuộn của lớp khác có được qua giao dịch hoặc Chợ. Dùng cuộn mới thì điểm chỉ số và kỹ năng lớp cũ được hoàn lại.';
+    }
     this.root.classList.remove('hidden');
     this.stopAnim?.();
     this.stopAnim = animatePreview(this.canvas, () => ({ cls: this.cls, look: this.look, held: this.cls ? CLASSES[this.cls].starter[0] : null, dir: 1 }));
@@ -244,6 +267,7 @@ export class ClassPicker {
   }
 
   private select(id: ClassId): void {
+    if (this.mode !== 'path') return;
     this.cls = id;
     this.paint();
   }
@@ -251,19 +275,29 @@ export class ClassPicker {
   private paint(): void {
     for (const [id, card] of this.cards) card.classList.toggle('selected', id === this.cls);
     const c = this.cls ? CLASSES[this.cls] : null;
-    this.badge.textContent = c ? `${c.icon} ${c.name}` : 'Chưa chọn lớp';
+    const waiting = performance.now() - this.sentAt < 3000;
+    this.laterBtn.classList.toggle('hidden', this.mode !== 'path');
+    if (this.mode === 'look') {
+      this.badge.textContent = `🧍 ${NO_CLASS_NAME}`;
+      this.badge.style.setProperty('--cls', c?.color ?? '#777');
+      this.role.textContent = c ? `${c.icon} ${c.name}` : 'Chưa có lớp';
+      this.startBtn.disabled = waiting;
+      this.startBtn.textContent = waiting ? 'Đang vào…' : 'Bắt đầu';
+      return;
+    }
+    this.badge.textContent = c ? `${c.icon} ${c.name}` : 'Chưa chọn';
     this.badge.style.setProperty('--cls', c?.color ?? '#777');
     this.role.textContent = c ? c.role : 'Bấm vào một thẻ bên trái để xem trước.';
-    const waiting = performance.now() - this.sentAt < 3000;
     this.startBtn.disabled = !c || waiting;
-    this.startBtn.textContent = waiting ? 'Đang vào…' : c ? `Bắt đầu với ${c.name}` : 'Chọn một lớp';
+    this.startBtn.textContent = waiting ? 'Đang nhận…' : c ? `📜 Nhận ${ITEMS[CLASS_SCROLLS[c.id]].name}` : 'Chọn một lớp';
   }
 
   private start(): void {
-    if (!this.cls) return;
     if (performance.now() - this.sentAt < 3000) return;
+    if (this.mode === 'look') this.deps.setLook(this.editor.value);
+    else if (this.cls) this.deps.claim(this.cls);
+    else return;
     this.sentAt = performance.now();
-    this.deps.pick(this.cls, this.editor.value);
     this.paint();
     window.setTimeout(() => this.paint(), 3100);
   }

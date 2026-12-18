@@ -1,23 +1,26 @@
 /**
  * Classes smoke steps (shared/classes.ts, server/src/classes.ts), called from smoke.ts after skillsMode with the
  * server still running, over real WebSockets:
- * - a new character has no class (SelfState.cls null): hits are refused with "Chọn lớp nhân vật trước";
- * - classPick gives the class's starter items (ranger: bow + arrows), a second pick is refused;
+ * - a new character has no class (SelfState.cls null, "Người sống sót") and still gathers / hits; the first C2S look
+ *   sets SelfState.lookSet; pathScroll is refused before the story goal "Chọn con đường";
+ * - using a class scroll (C2S use) gives the class and its starter items (ranger: bow + arrows), uses the scroll up;
+ *   a scroll of the class already held is refused;
  * - attrAdd spends attribute points (SelfState.alloc), more than the free points is refused;
  * - one class skill per class: warrior Heavy Strike on a day-2 hunter (bleed on MonsterState.st), druid Nature
  *   Burst (fx burst), guardian Taunt (guard on SelfState.status), ranger Evasive Roll (server `correct`, moved);
- * - classChange is refused outside the own fence, accepted inside with coins (alloc reset, new starter item).
- * Numbers (power, damage pipeline, statuses, CC, rarity, save migration) are covered headless in test-rules.ts.
+ * - a second scroll changes the class anywhere (after the combat lockout): alloc reset, class skills dropped, new
+ *   starter item.
+ * The pathScroll success path, numbers (power, damage pipeline, statuses, CC, rarity, save migration) are covered
+ * headless in test-rules.ts.
  */
 import {
   CLASSES,
+  CLASS_SCROLLS,
   HIT_RANGE,
   MONSTERS,
   SKILLS,
-  classChangeCost,
   countItem,
   houseDist,
-  insideFence,
   safeRadius,
   type BuildingState,
   type ClassId,
@@ -25,7 +28,7 @@ import {
   type MonsterState,
   type SkillId,
 } from '../../shared/index';
-import { ADMIN_PASSWORD, Client, assert, createAccount, login, planPath, sleep, step, walkNear, walkPath } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, createAccount, login, planPath, planPathToNode, sleep, step, walkNear, walkPath } from './smoke-lib';
 
 export interface ClassesModeContext {
   /** Every client opened (closed at the end by smoke.ts). */
@@ -79,7 +82,26 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Setup
 
-  await step('classes: a new character has no class; hits, skills and attributes are refused until it picks one', async () => {
+  /** Gives one class scroll and uses it; resolves on the class change, or returns the refusal toast. */
+  async function useScroll(c: Client, name: string, cls: ClassId): Promise<string | null> {
+    const item = CLASS_SCROLLS[cls];
+    await give(c, name, item, 1);
+    const before = countItem(c.me!.inv, item);
+    for (let i = 0; i < 15; i++) {
+      const mark = c.mark();
+      c.send({ t: 'use', slot: c.me!.inv.findIndex((x) => x?.item === item) });
+      const res = await c.waitMatch(
+        (m) => (m.t === 'snap' && m.me.cls === cls && countItem(m.me.inv, item) === before - 1) || (m.t === 'toast' && /giao chiến|Bạn đang là/.test(m.text)),
+        { since: mark },
+      );
+      if (res.t === 'snap') return null;
+      if (res.t === 'toast' && /Bạn đang là/.test(res.text)) return res.text;
+      await sleep(1000); // combat lockout (an earlier skill cast): retry
+    }
+    throw new Error(`${name}: the ${cls} scroll was never accepted`);
+  }
+
+  await step('classes: a new character has no class but gathers; first look sets lookSet; pathScroll refused before the goal', async () => {
     admin = track(await Client.open(await login('admin', ADMIN_PASSWORD), 'admin-classes'));
     const st = await admin.waitFor('status');
     if (!st.open) admin.send({ t: 'admin', cmd: 'open' });
@@ -94,38 +116,61 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     const classes: ClassId[] = ['warrior', 'druid', 'guardian', 'ranger'];
     for (const cls of classes) {
       const name = `cls_${cls}`.slice(0, 16);
-      const c = track(await Client.open(await createAccount(admin, name, PASS), name, { cls: null }));
+      const c = track(await Client.open(await createAccount(admin, name, PASS), name));
       const w = await c.waitFor('welcome', () => true, { timeout: 10_000 });
       assert(w.me.cls === null, `${name}: cls ${w.me.cls}`);
+      assert(w.me.lookSet === false && w.me.pathReady === false, `${name}: lookSet ${w.me.lookSet} pathReady ${w.me.pathReady}`);
       const home = w.buildings.find((b) => b.id === w.me.coreId);
       assert(home, `${name}: no house`);
       players.set(cls, { c, name, home });
     }
+    // Look: the first one sets lookSet.
     const w = players.get('warrior')!;
-    const node = w.c.world!.nodes.values().next().value as { id: string } | undefined;
-    const refused = await expectToast(w.c, () => w.c.send({ t: 'hit', id: node?.id ?? 'n0' }), /^Chọn lớp nhân vật trước/);
     mark = w.c.mark();
-    w.c.send({ t: 'attrAdd', attr: 'str', n: 1 });
-    const attr = await w.c.waitFor('toast', (t) => /Chọn lớp/.test(t.text), { since: mark });
-    return `hit "${refused}" / attr "${attr.text}"`;
+    w.c.send({ t: 'look', look: LOOK });
+    const looked = await w.c.waitMe((m) => m.lookSet && m.look.body === 'f' && m.look.hair === 2, { since: mark });
+    // Classless gathering: hold the starter axe, hit the nearest tree or bush until something drops.
+    const axe = w.c.me!.inv.findIndex((x) => x?.item === 'stone_axe');
+    assert(axe >= 0 && axe < 6, `no starter axe in the hotbar (${axe})`);
+    w.c.send({ t: 'select', slot: axe });
+    await w.c.waitMe((m) => m.sel === axe);
+    const plan = planPathToNode(w.c.world!, w.c.world!.nodes, w.c.pos.x, w.c.pos.y, ['tree', 'bush']);
+    assert(plan, 'no tree or bush to hit');
+    await walkPath(w.c, plan.path);
+    const loot = () => countItem(w.c.me!.inv, 'wood') + countItem(w.c.me!.inv, 'berries') + countItem(w.c.me!.inv, 'fiber');
+    const before = loot();
+    mark = w.c.mark();
+    const t0 = Date.now();
+    while (loot() <= before) {
+      assert(Date.now() - t0 < 8000, `classless hits gathered nothing (${plan.node.kind})`);
+      w.c.send({ t: 'hit', id: plan.node.id });
+      await sleep(700);
+    }
+    assert(!w.c.msgs.slice(mark).some((m) => m.t === 'toast' && /Chọn lớp/.test(m.text)), 'classless hit refused');
+    await walkNear(w.c, w.home.x + 0.5, w.home.y + 0.5, 1.5);
+    const path = await expectToast(w.c, () => w.c.send({ t: 'pathScroll', cls: 'warrior' }), /Hoàn thành nhiệm vụ/);
+    assert(countItem(w.c.me!.inv, 'scroll_warrior') === 0, 'pathScroll gave a scroll too early');
+    return `lookSet ${looked.lookSet}; ${plan.node.kind} → +${loot() - before}; "${path}"`;
   });
 
-  await step('classes: classPick → starter items (ranger: bow + arrows), look, PlayerState.cls; a second pick is refused', async () => {
+  await step('classes: class scroll → class, starter items (ranger: bow + arrows), scroll used up, PlayerState.cls; same class refused', async () => {
     const notes: string[] = [];
     for (const [cls, { c, name }] of players) {
       const mark = c.mark();
-      c.send({ t: 'classPick', cls, look: LOOK });
-      const me = await c.waitMe((m) => m.cls === cls, { since: mark });
+      const refused = await useScroll(c, name, cls);
+      assert(refused === null, `${name}: ${refused}`);
+      const me = c.me!;
       for (const item of CLASSES[cls].starter) assert(countItem(me.inv, item) >= 1, `${name}: no starter ${item}`);
       const arrows = countItem(me.inv, 'arrow');
       if (CLASSES[cls].starterArrows) assert(arrows >= CLASSES[cls].starterArrows!, `${name}: ${arrows} arrows`);
-      assert(me.look.body === 'f' && me.look.hair === 2 && me.look.hairColor === 3, `${name}: look ${JSON.stringify(me.look)}`);
+      assert(countItem(me.inv, CLASS_SCROLLS[cls]) === 0, `${name}: scroll not used up`);
       await c.waitFor('snap', (s) => s.players.some((p) => p.id === me.id && p.cls === cls), { since: mark });
       notes.push(`${cls}: ${CLASSES[cls].starter.join('+')}${arrows ? ` +${arrows} arrows` : ''}`);
     }
     const r = players.get('ranger')!;
-    const again = await expectToast(r.c, () => r.c.send({ t: 'classPick', cls: 'warrior', look: LOOK }), /đã có lớp/);
-    assert(r.c.me!.cls === 'ranger', 'second pick changed the class');
+    const again = await useScroll(r.c, r.name, 'ranger');
+    assert(again && /Bạn đang là/.test(again), `same class: ${again}`);
+    assert(r.c.me!.cls === 'ranger' && countItem(r.c.me!.inv, 'scroll_ranger') === 1, 'same-class scroll was used');
     return `${notes.join('; ')}; "${again}"`;
   });
 
@@ -236,43 +281,19 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Class change
 
-  await step('classes: classChange refused outside the fence; inside with coins → new class, coins paid, alloc reset, starter', async () => {
-    const { c, name, home } = players.get('guardian')!;
-    const h = { x: home.x, y: home.y, level: home.level ?? 1 };
-    let mark = c.mark();
+  await step('classes: a druid scroll changes the guardian anywhere (after the combat lockout): alloc reset, class skills dropped, staff given', async () => {
+    const { c, name } = players.get('guardian')!;
+    const mark = c.mark();
     c.send({ t: 'attrAdd', attr: 'vit', n: 2 });
     await c.waitMe((m) => m.alloc.vit === 2, { since: mark });
-    const out = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => !insideFence(h, tx + 0.5, ty + 0.5) && houseDist(h, tx + 0.5, ty + 0.5) < safeRadius(h.level) + 0.5);
-    assert(out, 'no path out of the fence');
-    await walkPath(c, out);
-    assert(!insideFence(h, c.pos.x, c.pos.y), 'still inside the fence');
-    const outside = await expectToast(c, () => c.send({ t: 'classChange', cls: 'druid' }), /trong hàng rào nhà mình/);
-    await walkNear(c, home.x + 0.5, home.y + 0.5, 1.2);
-    assert(insideFence(h, c.pos.x, c.pos.y), 'not back inside the fence');
-    const cost = classChangeCost(c.me!.level);
-    let coins = countItem(c.me!.inv, 'coin');
-    let poor = 'had coins';
-    if (coins < cost) {
-      poor = await expectToast(c, () => c.send({ t: 'classChange', cls: 'druid' }), /xu|giao chiến/);
-      await give(c, name, 'coin', cost - coins + 5);
-      coins = countItem(c.me!.inv, 'coin');
-    }
-    // The taunt cast earlier counts as combat: retry until the combat timer is over.
-    let ok = false;
-    for (let i = 0; i < 15 && !ok; i++) {
-      mark = c.mark();
-      c.send({ t: 'classChange', cls: 'druid' });
-      const res = await c.waitMatch((m) => (m.t === 'snap' && m.me.cls === 'druid') || (m.t === 'toast' && /giao chiến/.test(m.text)), { since: mark });
-      if (res.t === 'snap') ok = true;
-      else await sleep(1000);
-    }
-    assert(ok, 'class change never accepted');
+    // The taunt cast earlier counts as combat: useScroll retries until the lockout is over.
+    const refused = await useScroll(c, name, 'druid');
+    assert(refused === null, `refused: ${refused}`);
     const me = c.me!;
     assert(me.alloc.vit === 0, `alloc ${JSON.stringify(me.alloc)}`);
-    assert(countItem(me.inv, 'coin') === coins - cost, `coins ${countItem(me.inv, 'coin')}, had ${coins}, cost ${cost}`);
     assert(countItem(me.inv, 'wood_staff') >= 1, 'no druid starter staff');
     assert(!me.skills?.taunt, `guardian skills kept ${JSON.stringify(me.skills)}`);
-    return `"${outside}"; ${poor}; paid ${cost} xu → druid, staff given, alloc reset`;
+    return 'guardian → druid, staff given, alloc reset, taunt dropped';
   });
 
   // Leave the world on the day the earlier modes left it.

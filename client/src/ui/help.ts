@@ -42,7 +42,7 @@ const CONTROLS: [string, string][] = [
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, uống Bình nước, băng bó) · đứng sát sông, hồ: uống nước'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
-  ['O', 'Nhân vật: lớp, chỉ số (cộng điểm), sức mạnh, ngoại hình, đổi lớp'],
+  ['O', 'Nhân vật: lớp, chỉ số (cộng điểm), sức mạnh, ngoại hình, Cuộn lớp'],
   ['C', 'Chế tạo, nâng cấp công cụ / vũ khí (trong hàng rào nhà có sẵn mọi trạm)'],
   ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ · mở rương báu, rương · vào cổng hầm ngục, xuống cầu thang, ra cổng'],
   ['R', 'Sửa nhà nhanh bằng gỗ (đứng trong hàng rào)'],
@@ -97,7 +97,7 @@ function combatTips(): HTMLElement {
 function classTips(): HTMLElement {
   return el('div', { class: 'tips tips-classes' }, [
     el('div', { class: 'tips-head', text: '🧙 Lớp nhân vật, chỉ số, độ hiếm' }),
-    el('div', { text: `4 lớp: ${CLASS_IDS.map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].role.toLowerCase()})`).join(', ')}. Chọn lớp lần đầu miễn phí; đổi lớp ở bảng Nhân vật (O), đứng trong rào nhà, không đang đánh nhau, tốn 50 xu × cấp.` }),
+    el('div', { text: `4 lớp: ${CLASS_IDS.map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].role.toLowerCase()})`).join(', ')}. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 tự chọn; dùng cuộn (F hoặc chuột phải) để có lớp. Cuộn khác mua bán, giao dịch được.` }),
     el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),
     el('div', { text: `💎 Vũ khí và trang bị có độ hiếm: ${RARITY_IDS.map((r) => RARITIES[r].name).join(' → ')}. Càng hiếm càng mạnh và càng nhiều chỉ số phụ. Đá rèn 💠 đổi lại chỉ số phụ (trong rào nhà).` }),
   ]);

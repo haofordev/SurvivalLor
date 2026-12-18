@@ -21,7 +21,6 @@ import {
   type BuildingState,
   type BuildingType,
   type C2S,
-  type ClassId,
   type CollisionWorld,
   type NodeKind,
   type NodeState,
@@ -36,12 +35,6 @@ export const PORT = Number(process.env.SMOKE_PORT) || 3999;
 export const BASE = `http://127.0.0.1:${PORT}`;
 export const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
 export const ADMIN_PASSWORD = 'smoketest';
-
-/**
- * Class auto-picked on the first `welcome` of a character with no class (cls null), so the older smoke modes can
- * hit and gather. Pass `{ cls: null }` to Client.open to keep the character classless (smoke-classes does).
- */
-export const SMOKE_DEFAULT_CLASS: ClassId = 'warrior';
 
 /** The character's effects as the server computes them: talents with the class power folded in (players.ts refreshPower). */
 export function selfEffects(me: SelfState): TalentEffects {
@@ -236,7 +229,6 @@ export class Client {
   private constructor(
     readonly ws: WebSocket,
     readonly label: string,
-    readonly autoClass: ClassId | null,
   ) {
     ws.on('message', (data) => {
       let msg: S2C;
@@ -249,9 +241,6 @@ export class Client {
         this.me = msg.me;
         this.pos = { x: msg.x, y: msg.y };
         this.world = new LiveWorld(msg);
-        if (msg.me.cls === null && this.autoClass) {
-          this.send({ t: 'classPick', cls: this.autoClass, look: { body: 'm', skin: 0, hair: 0, hairColor: 0 } });
-        }
       } else if (msg.t === 'snap') {
         this.me = msg.me;
         this.lastSnap = msg;
@@ -267,10 +256,11 @@ export class Client {
     ws.on('error', () => undefined);
   }
 
-  static open(token: string, label = '', opts: { cls?: ClassId | null } = {}): Promise<Client> {
+  /** Characters start classless ("Người sống sót") and can hit and gather; a class comes from a class scroll. */
+  static open(token: string, label = ''): Promise<Client> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`);
-      const c = new Client(ws, label, opts.cls === undefined ? SMOKE_DEFAULT_CLASS : opts.cls);
+      const c = new Client(ws, label);
       ws.once('open', () => resolve(c));
       ws.once('error', reject);
     });

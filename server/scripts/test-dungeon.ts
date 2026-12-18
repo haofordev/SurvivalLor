@@ -84,7 +84,7 @@ const { damageMonster, damagePlayer, setCritRandom } = await import('../src/comb
 setCritRandom(() => 1);
 // No elite / champion rolls (exact floor numbers); test-monsters.ts covers tiers.
 (await import('../src/monsterai')).setTierRandom(() => 1);
-const { findFreeSpot, playerFromSave, playerToSave, publicState } = await import('../src/players');
+const { findFreeSpot, playerFromSave, playerToSave, publicState, refreshPower } = await import('../src/players');
 const { generateMap, mulberry32: worldRng } = await import('../src/mapgen');
 const { houseLike } = await import('../src/houses');
 const { BIG_RADIUS, SPOT_MIN_EXIT_DIST, SPOT_RADIUS, bfsSteps, circleReach, DungeonFloorMap, generateFloor, mulberry32 } = await import('../src/dungeonmap');
@@ -343,8 +343,11 @@ function testGame(seed: number): void {
   const C = connect('carol');
   game.openWorld('test-dungeon');
   for (const c of [A, B, C]) c.p = c.s.player!;
-  // RPG overhaul: a character without a class cannot hit (it picks one first).
-  for (const c of [A, B, C]) game.handleMessage(c.s, { t: 'classPick', cls: 'warrior', look: { body: 'm', skin: 0, hair: 0, hairColor: 0 } });
+  // Warriors (the numbers below were tuned with the warrior's melee bonus); classless characters can hit too.
+  for (const c of [A, B, C]) {
+    c.p.cls = 'warrior';
+    refreshPower(c.p);
+  }
   setNight(game, false);
   world.day = 3;
   game.nests.update = () => {};

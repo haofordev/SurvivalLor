@@ -83,7 +83,7 @@ const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { rollLoot, TreasureSystem } = await import('../src/treasures');
 const { damagePlayer } = await import('../src/combat');
-const { processRegrowth } = await import('../src/players');
+const { processRegrowth, refreshPower } = await import('../src/players');
 const { houseLike } = await import('../src/houses');
 const { generateMap, minTileDist, nestTerrainOk, regionTiles, siteTerrainOk, tileDist, mulberry32, NEST_NEAR_COUNT, NEST_NEAR_RANGE, NEST_MIN_APART, NEST_LAIR_MIN } =
   mapgen;
@@ -590,8 +590,11 @@ function testGame(seed: number, gen: GeneratedMap): void {
   const B = clients[1];
   const pa = A.s.player!;
   const pb = B.s.player!;
-  // RPG overhaul: a character without a class cannot hit (it picks one first).
-  for (const c of [A, B]) game.handleMessage(c.s, { t: 'classPick', cls: 'warrior', look: { body: 'm', skin: 0, hair: 0, hairColor: 0 } });
+  // Warriors (as before the class scrolls); classless characters can hit too.
+  for (const p of [pa, pb]) {
+    p.cls = 'warrior';
+    refreshPower(p);
+  }
   pa.goal = STORY.length; // story rewards must not mix into the XP / loot checks
   pb.goal = STORY.length;
 
