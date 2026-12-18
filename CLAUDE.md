@@ -304,7 +304,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 ```bash
 npm install
-run-local.bat             # bấm đúp: chạy ở máy này để code/thử, server :3100 + Vite :5174, dữ liệu riêng data-local/, không đụng server thật
+run-local.bat             # bấm đúp: chạy ở máy này để code/thử, server :3100 + Vite :3000 (chỉ cần forward 3000), dữ liệu riêng data-local/, không đụng server thật; mật khẩu admin local đọc từ data-local/local-admin-password.txt (không commit). Trùng cổng 3000 với server thật nếu bật cùng máy
 npm run dev               # dev: server :3000 + Vite :5173 (trùng cổng và data/ của server thật)
 npm run build             # build client vào client/dist
 npm start                 # server phục vụ client/dist trên :3000
