@@ -4,9 +4,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { Accounts, JsonAccountStore, MysqlAccountStore, type AccountStore } from './auth';
+import { Accounts } from './auth';
 import { CLIENT_DIST, DATA_DIR, PATHS, PORT, loadGameConfig, saveGameConfig } from './config';
-import { dbConfigFromEnv, describeDb, openDb } from './db';
 import { Game } from './game';
 import { createRequestHandler } from './http';
 import { log, logError, warn } from './log';
@@ -58,18 +57,8 @@ async function main(): Promise<void> {
   const { cfg, changed } = loadGameConfig();
   if (changed) await saveGameConfig(cfg);
 
-  // Accounts: MySQL when DB_* is set (server/.env), else accounts.json. A MySQL table that is still empty gets the
-  // accounts of accounts.json once.
-  const dbCfg = dbConfigFromEnv();
-  let accountStore: AccountStore;
-  if (dbCfg) {
-    const pool = await openDb(dbCfg);
-    accountStore = new MysqlAccountStore(pool, describeDb(dbCfg), PATHS.accounts);
-  } else {
-    accountStore = new JsonAccountStore(PATHS.accounts);
-  }
-  const accounts = new Accounts(accountStore);
-  await accounts.load();
+  const accounts = new Accounts(PATHS.accounts);
+  accounts.load();
   const boot = await accounts.bootstrapAdmin(process.env.ADMIN_PASSWORD || undefined, PATHS.adminPassword);
   if (boot.created) {
     banner(
@@ -117,7 +106,7 @@ async function main(): Promise<void> {
   /**
    * Reset the world (admin): save the old one, move world.json to backups/reset-world-<time>.json, optionally pick a
    * new map seed, generate a fresh day-1 world, swap it in, and close every socket (clients reconnect into it).
-   * Accounts (MySQL or accounts.json) are kept. If the old world cannot be saved or moved, nothing changes.
+   * Accounts live in accounts.json and are kept. If the old world cannot be saved or moved, nothing changes.
    */
   async function resetWorld(by: string, newMap: boolean): Promise<void> {
     if (resetting) throw new Error('Đang reset, chờ một chút');
@@ -191,7 +180,7 @@ async function main(): Promise<void> {
     `  Local:  http://localhost:${PORT}`,
     ...lanAddresses().map((ip) => `  LAN:    http://${ip}:${PORT}`),
     `  Data:   ${DATA_DIR}`,
-    `  Accounts: ${accounts.count} in ${accounts.storeLabel} (no self-registration: the admin creates accounts in the ⚙ Admin panel)`,
+    `  Accounts: ${accounts.count} (no self-registration: the admin creates accounts in the ⚙ Admin panel)`,
     clientBuilt ? `  Client: serving ${CLIENT_DIST}` : '  Client: NOT BUILT - run `npm run build`, or use the dev client at http://localhost:5173',
     '  World is CLOSED until the admin logs in and opens it.',
   ]);

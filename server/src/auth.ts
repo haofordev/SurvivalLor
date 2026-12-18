@@ -1,14 +1,12 @@
 /**
- * Accounts (MySQL table `accounts` when DB_* is set, else accounts.json) and session tokens.
+ * Accounts (accounts.json) and session tokens.
  * Passwords: scrypt with a random salt per account. Tokens live in memory only,
  * so a restart invalidates them (the client then gets close code 4001 and logs in again).
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import fsp from 'node:fs/promises';
-import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { NICK_RE, normalizeNick, PASSWORD_MIN, USERNAME_RE } from '../../shared/index';
 import { PASSWORD_ALPHABET, randomString } from './config';
-import { log } from './log';
 import { readJsonSync, writeFileAtomic } from './store';
 
 export interface Account {
@@ -39,158 +37,6 @@ interface AccountsFile {
   users: Record<string, Account>;
 }
 
-/** Where accounts are kept. Keys of `users` are lower-case usernames. */
-export interface AccountStore {
-  /** For the startup log. */
-  readonly label: string;
-  loadAll(): Promise<Record<string, Account>>;
-  /** Writes `changed` (the account just created or edited); `users` is the whole set, for stores that rewrite it all. */
-  save(users: Record<string, Account>, changed: Account): Promise<void>;
-}
-
-/** Valid accounts from raw saved data (bad entries skipped). */
-function cleanAccounts(raw: Record<string, Partial<Account>> | undefined): Record<string, Account> {
-  const out: Record<string, Account> = {};
-  for (const [key, a] of Object.entries(raw ?? {})) {
-    if (a && typeof a.username === 'string' && typeof a.salt === 'string' && typeof a.hash === 'string') {
-      const acc: Account = {
-        username: a.username,
-        salt: a.salt,
-        hash: a.hash,
-        isAdmin: !!a.isAdmin,
-        createdAt: typeof a.createdAt === 'string' ? a.createdAt : new Date().toISOString(),
-      };
-      if (typeof a.nick === 'string' && a.nick) acc.nick = a.nick;
-      out[key.toLowerCase()] = acc;
-    }
-  }
-  return out;
-}
-
-/** accounts.json in DATA_DIR (the only store before MySQL; tests still use it). */
-export class JsonAccountStore implements AccountStore {
-  readonly label: string;
-  constructor(private readonly file: string) {
-    this.label = file;
-  }
-
-  /** Throws if the file exists but cannot be parsed (never silently wipes accounts). */
-  async loadAll(): Promise<Record<string, Account>> {
-    let data: AccountsFile | undefined;
-    try {
-      data = readJsonSync<AccountsFile>(this.file);
-    } catch (err) {
-      throw new Error(`Cannot read ${this.file}: ${(err as Error).message}. Fix or restore the file.`);
-    }
-    return cleanAccounts(data?.users);
-  }
-
-  save(users: Record<string, Account>): Promise<void> {
-    const data: AccountsFile = { version: 1, users };
-    return writeFileAtomic(this.file, JSON.stringify(data, null, 2) + '\n');
-  }
-}
-
-const ACCOUNTS_TABLE = `CREATE TABLE IF NOT EXISTS accounts (
-  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  username_key VARCHAR(16) NOT NULL COMMENT 'lower-case username (login is case-insensitive)',
-  username VARCHAR(16) NOT NULL COMMENT 'original casing',
-  nick VARCHAR(20) NULL COMMENT 'biệt danh shown in game; NULL = the username',
-  salt CHAR(32) NOT NULL COMMENT 'scrypt salt, hex',
-  hash CHAR(128) NOT NULL COMMENT 'scrypt(password, salt, 64), hex',
-  is_admin TINYINT(1) NOT NULL DEFAULT 0,
-  created_at DATETIME(3) NOT NULL,
-  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-  PRIMARY KEY (id),
-  UNIQUE KEY uq_accounts_username_key (username_key)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
-
-interface AccountRow extends RowDataPacket {
-  username_key: string;
-  username: string;
-  nick: string | null;
-  salt: string;
-  hash: string;
-  is_admin: number;
-  created_at: Date;
-}
-
-/**
- * MySQL table `accounts` (one row per account). Created on first start; if it is empty and `importFrom` (the old
- * accounts.json) exists, those accounts are copied in once (the file is left as it is).
- */
-export class MysqlAccountStore implements AccountStore {
-  constructor(
-    private readonly pool: Pool,
-    readonly label: string,
-    private readonly importFrom?: string,
-  ) {}
-
-  async loadAll(): Promise<Record<string, Account>> {
-    await this.pool.query(ACCOUNTS_TABLE);
-    let users = await this.readRows();
-    if (!Object.keys(users).length && this.importFrom) {
-      const old = await new JsonAccountStore(this.importFrom).loadAll();
-      const list = Object.values(old);
-      if (list.length) {
-        const conn = await this.pool.getConnection();
-        try {
-          await conn.beginTransaction();
-          for (const a of list) await conn.query(UPSERT, upsertParams(a));
-          await conn.commit();
-        } catch (err) {
-          await conn.rollback().catch(() => undefined);
-          throw err;
-        } finally {
-          conn.release();
-        }
-        log(`Imported ${list.length} account(s) from ${this.importFrom} into ${this.label} (the file is kept)`);
-        users = await this.readRows();
-      }
-    }
-    return users;
-  }
-
-  async save(_users: Record<string, Account>, changed: Account): Promise<void> {
-    await this.pool.query(UPSERT, upsertParams(changed));
-  }
-
-  private async readRows(): Promise<Record<string, Account>> {
-    const [rows] = await this.pool.query<AccountRow[]>(
-      'SELECT username_key, username, nick, salt, hash, is_admin, created_at FROM accounts ORDER BY id',
-    );
-    const raw: Record<string, Partial<Account>> = {};
-    for (const r of rows) {
-      raw[r.username_key] = {
-        username: r.username,
-        nick: r.nick ?? undefined,
-        salt: r.salt,
-        hash: r.hash,
-        isAdmin: !!r.is_admin,
-        createdAt: (r.created_at instanceof Date ? r.created_at : new Date(r.created_at)).toISOString(),
-      };
-    }
-    return cleanAccounts(raw);
-  }
-}
-
-const UPSERT = `INSERT INTO accounts (username_key, username, nick, salt, hash, is_admin, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-ON DUPLICATE KEY UPDATE username = VALUES(username), nick = VALUES(nick), salt = VALUES(salt), hash = VALUES(hash), is_admin = VALUES(is_admin)`;
-
-function upsertParams(a: Account): unknown[] {
-  const created = new Date(a.createdAt);
-  return [
-    a.username.toLowerCase(),
-    a.username,
-    a.nick || null,
-    a.salt,
-    a.hash,
-    a.isAdmin ? 1 : 0,
-    Number.isNaN(created.getTime()) ? new Date() : created,
-  ];
-}
-
 export const ADMIN_NAME = 'admin';
 const KEY_LEN = 64;
 
@@ -213,24 +59,29 @@ export class Accounts {
   private readonly tokens = new Map<string, string>(); // token -> account key
   private readonly dummySalt = randomBytes(16);
 
-  private readonly store: AccountStore;
+  constructor(private readonly file: string) {}
 
-  /** A path = accounts.json at that path (tests); or any AccountStore (MySQL). */
-  constructor(store: string | AccountStore) {
-    this.store = typeof store === 'string' ? new JsonAccountStore(store) : store;
+  /** Loads accounts.json. Throws if it exists but cannot be parsed (never silently wipes accounts). */
+  load(): void {
+    let data: AccountsFile | undefined;
+    try {
+      data = readJsonSync<AccountsFile>(this.file);
+    } catch (err) {
+      throw new Error(`Cannot read ${this.file}: ${(err as Error).message}. Fix or restore the file.`);
+    }
+    this.users = {};
+    for (const [key, a] of Object.entries(data?.users ?? {})) {
+      if (a && typeof a.username === 'string' && typeof a.salt === 'string' && typeof a.hash === 'string') {
+        const acc: Account = { ...a, isAdmin: !!a.isAdmin };
+        if (typeof a.nick !== 'string' || !a.nick) delete acc.nick;
+        this.users[key.toLowerCase()] = acc;
+      }
+    }
   }
 
-  get storeLabel(): string {
-    return this.store.label;
-  }
-
-  /** Loads every account. Throws if the store cannot be read (never silently wipes accounts). */
-  async load(): Promise<void> {
-    this.users = await this.store.loadAll();
-  }
-
-  private save(changed: Account): Promise<void> {
-    return this.store.save(this.users, changed);
+  save(): Promise<void> {
+    const data: AccountsFile = { version: 1, users: this.users };
+    return writeFileAtomic(this.file, JSON.stringify(data, null, 2) + '\n');
   }
 
   get count(): number {
@@ -254,7 +105,7 @@ export class Accounts {
     if (existing) {
       if (envPassword && !(await this.checkPassword(existing, envPassword))) {
         await this.setPassword(existing, envPassword);
-        await this.save(existing);
+        await this.save();
         return { created: false, reset: true };
       }
       return { created: false, reset: false };
@@ -262,7 +113,7 @@ export class Accounts {
     const password = envPassword || randomString(10, PASSWORD_ALPHABET);
     const account = await this.makeAccount(ADMIN_NAME, password, true);
     this.users[ADMIN_NAME] = account;
-    await this.save(account);
+    await this.save();
     await fsp.writeFile(passwordFile, `username: ${ADMIN_NAME}\npassword: ${password}\n`, 'utf8').catch(() => undefined);
     return { created: true, reset: false, password };
   }
@@ -282,7 +133,7 @@ export class Accounts {
     if (this.users[key]) return { ok: false, error: 'Tên đăng nhập đã có người dùng' }; // raced while hashing
     if (nick.nick) account.nick = nick.nick;
     this.users[key] = account;
-    await this.save(account);
+    await this.save();
     return { ok: true, account };
   }
 
@@ -294,7 +145,7 @@ export class Accounts {
     if (!nick.ok) return nick;
     if (nick.nick) account.nick = nick.nick;
     else delete account.nick;
-    await this.save(account);
+    await this.save();
     return { ok: true, account };
   }
 
@@ -304,7 +155,7 @@ export class Accounts {
     const pwErr = passwordError(password);
     if (pwErr) return { ok: false, error: pwErr };
     await this.setPassword(account, password);
-    await this.save(account);
+    await this.save();
     return { ok: true, account };
   }
 

@@ -11,8 +11,6 @@ set GAME_PORT=3100
 set VITE_PORT=3000
 set DATA_DIR=%~dp0data-local
 set CLIENT_DIST=%~dp0data-local\client-dist
-rem MySQL (server\.env): its own database, not the live one.
-set DB_NAME=wood_survival_local
 if not defined ADMIN_PASSWORD if exist "%DATA_DIR%\local-admin-password.txt" set /p ADMIN_PASSWORD=<"%DATA_DIR%\local-admin-password.txt"
 
 call :freeport %PORT% || goto :fail
