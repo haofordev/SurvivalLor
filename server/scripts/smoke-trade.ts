@@ -57,7 +57,7 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
   async function expectError(c: Client, send: () => void, re: RegExp): Promise<string> {
     const mark = c.mark();
     send();
-    const t = await c.waitFor('toast', (m) => m.level === 'error' && !/^(🤢|🦠)/.test(m.text), { since: mark });
+    const t = await c.waitFor('toast', (m) => m.level === 'error', { since: mark });
     assert(re.test(t.text), `${c.label}: unexpected toast "${t.text}"`);
     return t.text;
   }
@@ -330,22 +330,12 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
   });
 
   await step('a swap that would overflow a full bag moves nothing and clears ready; then cancel', async () => {
-    await give(t1, 'clay', 5); // an item trader2 does not hold (the survival kit gives berries)
-    // Spears do not stack: fill every empty slot. Read the latest state first (the survival starter kit lands after
-    // joining), and accept a partial give, then top up until the bag is full.
-    for (let i = 0; i < 4; i++) {
-      const me = await t2.waitMe(() => true);
-      const empty = me.inv.filter((s) => !s).length;
-      if (empty === 0) break;
-      const mark = t2.mark();
-      const before = count(t2, 'spear');
-      admin.send({ t: 'admin', cmd: 'give', name: nameOf(t2), item: 'spear', qty: empty });
-      await t2.waitMe((x) => countItem(x.inv, 'spear') > before, { since: mark });
-      await sleep(150);
-    }
+    await give(t1, 'berries', 5);
+    const empty = t2.me!.inv.filter((s) => !s).length;
+    await give(t2, 'spear', empty); // spears do not stack: every slot is now taken
     assert(t2.me!.inv.every((s) => !!s), 'trader2 bag not full');
     const { a } = await openTrade(t1, t2);
-    const s1 = await offer(t1, t2, [{ item: 'clay', qty: 5 }], a.rev + 1);
+    const s1 = await offer(t1, t2, [{ item: 'berries', qty: 5 }], a.rev + 1);
     const inv1 = JSON.stringify(t1.me!.inv);
     const inv2 = JSON.stringify(t2.me!.inv);
     const m1 = t1.mark();

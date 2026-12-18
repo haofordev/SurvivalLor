@@ -19,4 +19,3 @@ export * from './rarity';
 export * from './status';
 export * from './power';
 export * from './protocol';
-export * from './survival';

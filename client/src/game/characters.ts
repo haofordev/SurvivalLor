@@ -23,7 +23,7 @@ import type { MonsterView, PlayerView } from './entities';
 import { ISO_H, ISO_LIFT, ISO_W, dir8, screenDirToWorld } from './iso';
 
 /** View units per sprite pixel (a model unit of height is ISO_LIFT view units, PPU·cos30° sprite px). */
-export const VIEW_PER_PX = ISO_LIFT / (Math.cos(Math.PI / 6) * PPU);
+const VIEW_PER_PX = ISO_LIFT / (Math.cos(Math.PI / 6) * PPU);
 
 /** World facing angles of the 8 screen directions (dir8 index → world angle). */
 const DIR_ANGLE: number[] = [];
@@ -63,7 +63,6 @@ export const MONSTER_TOP: Record<MonsterKind, number> = {
   poison_crawler: 0.6,
   necromancer: 1.25,
   rock_golem: 1.4,
-  deer: 1.25,
 };
 /** Half width of each figure on screen, in tiles (pick boxes). */
 export const MONSTER_HALF_W: Record<MonsterKind, number> = {
@@ -80,7 +79,6 @@ export const MONSTER_HALF_W: Record<MonsterKind, number> = {
   poison_crawler: 0.5,
   necromancer: 0.38,
   rock_golem: 0.65,
-  deer: 0.45,
 };
 /** Flying monsters hover this high (tiles). */
 export const FLY_HEIGHT: Partial<Record<MonsterKind, number>> = { bat: 0.72 };
@@ -99,11 +97,7 @@ const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
 const CLASS_INDEX: Record<string, number> = { warrior: 1, ranger: 2, guardian: 3, druid: 4 };
 const CLASS_OF_INDEX: (ClassId | null)[] = [null, 'warrior', 'ranger', 'guardian', 'druid'];
-const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8 };
-/** Worn cloak item → HumanSpec.cloak index (survival 2026-12-18). */
-const CLOAK_INDEX: Partial<Record<ItemId, number>> = { warm_cloak: 1, raincoat: 2, winter_coat: 3 };
-/** Fishing bobber: distance in front of the player (tiles). */
-const BOBBER_DIST = 1.7;
+const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7 };
 const MONSTER_ANIM_INDEX: Record<MonsterAnim, number> = { idle: 0, move: 1, wind: 2, hurt: 3, death: 4 };
 const WEAPON_INDEX = new Map(WEAPON_KINDS.map((w, i) => [w, i]));
 
@@ -156,7 +150,7 @@ export class Figures {
   private readonly anims = new WeakMap<object, Anim>();
   private eyeSink: EyeSink | null = null;
   private frameId = 0;
-  private readonly spec: HumanSpec = { cls: null, body: 'm', skin: 0, hair: 0, hairColor: 0, tier: 0, weapon: 'none', cloak: 0 };
+  private readonly spec: HumanSpec = { cls: null, body: 'm', skin: 0, hair: 0, hairColor: 0, tier: 0, weapon: 'none' };
 
   /** Glow sink for the night: set before a frame's figures, null to skip. Also starts a new frame (build budget). */
   setEyes(sink: EyeSink | null): void {
@@ -194,9 +188,8 @@ export class Figures {
       .add(spec.tier, 2)
       .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 4)
       .add(dir, 3)
-      .add(HUMAN_ANIM_INDEX[anim], 4)
-      .add(frame, 3)
-      .add(spec.cloak ?? 0, 2).key;
+      .add(HUMAN_ANIM_INDEX[anim], 3)
+      .add(frame, 3).key;
     const hit = this.humans.lookup(key);
     if (hit) return hit;
     if (!this.humans.allowBuild(force)) return null;
@@ -228,7 +221,7 @@ export class Figures {
    * (ax, ay, s omitted = legacy call with ctx already at setTransform(s, 0, 0, s, foot): not supported any more, the
    * renderer always passes them.)
    */
-  drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerView, now: number, ax = 0, ay = 0, s = 64, bob?: { ok: boolean; x: number; y: number }): void {
+  drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerView, now: number, ax = 0, ay = 0, s = 64): void {
     const st = p.state;
     const a = this.anim(p);
     const dead = !!st.dead;
@@ -241,10 +234,7 @@ export class Figures {
     spec.hairColor = look.hairColor;
     spec.tier = st.armor ? (ITEMS[st.armor]?.gear?.tier ?? 0) : 0;
     const held = st.held ?? null;
-    const sleeping = !dead && !!st.sleep;
-    const fishing = !dead && !sleeping && !!st.fish;
-    spec.weapon = sleeping ? 'none' : fishing ? 'rod' : weaponKind(held);
-    spec.cloak = st.cloak ? (CLOAK_INDEX[st.cloak] ?? 0) : 0;
+    spec.weapon = weaponKind(held);
     const dir = dir8(p.a);
     const speed = dead ? 0 : p.speed;
     const ph = this.stride(a, speed, now, 3.6);
@@ -260,9 +250,6 @@ export class Figures {
       anim = 'death';
       deathE = p.deadAt > 0 ? Math.min(1, (now - p.deadAt) / DEATH_MS) : 1;
       frame = Math.min(HUMAN_FRAMES.death - 1, Math.floor(deathE * HUMAN_FRAMES.death));
-    } else if (sleeping) {
-      anim = 'sleep';
-      frame = Math.floor(now / 1100 + a.ph) % HUMAN_FRAMES.sleep;
     } else if (p.castSkill && ce >= 0 && ce < CAST_MS) {
       anim = 'cast';
       frame = Math.floor((ce / CAST_MS) * HUMAN_FRAMES.cast) % HUMAN_FRAMES.cast;
@@ -325,8 +312,6 @@ export class Figures {
       this.glows(ctx, sp, x, y, d, anim === 'cast' || anim === 'attack' ? 1.5 : 1);
       if (casting >= 0 && p.castSkill && sp.pts) castSparks(ctx, sp, x, y, d, skillRgb(p.castSkill), casting, now);
       if (sts) overStatus(ctx, sts, ax, ay, s, d, PLAYER_TOP, now, hashString(p.id));
-      if (sleeping) sleepBubbles(ctx, ax, ay, s, d, now, a.ph);
-      if (fishing && anim === 'idle' && sp.pts?.tip) fishLine(ctx, x + sp.pts.tip[0] * d, y + sp.pts.tip[1] * d, ax, ay, s, d, p.a, now, a.ph, bob);
     }
     ctx.imageSmoothingEnabled = true;
   }
@@ -368,7 +353,7 @@ export class Figures {
     const hurt = fe >= 0 && fe < 150 ? 1 - fe / 150 : 0;
     const wind = st.wind !== undefined && st.wind > 0 && dying < 0;
     const speed = dying >= 0 ? 0 : m.speed;
-    const perTile = kind === 'wolf' || kind === 'corrupted_wolf' ? 3.2 : kind === 'poison_crawler' ? 4.5 : kind === 'deer' ? 2.6 : 3.0;
+    const perTile = kind === 'wolf' || kind === 'corrupted_wolf' ? 3.2 : kind === 'poison_crawler' ? 4.5 : 3.0;
     const ph = this.stride(a, speed, now, perTile);
     const dir = dir8(m.a);
     const boss = !!(def.boss || def.nestBoss || def.dungeonBoss);
@@ -479,7 +464,7 @@ const previewFigures = { cache: new SpriteCache(), keys: new KeyPacker() };
  */
 export function drawPreview(
   canvas: HTMLCanvasElement,
-  opts: { cls: ClassId | null; look: Look; armor?: ItemId | null; held?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
+  opts: { cls: ClassId | null; look: Look; armor?: ItemId | null; held?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number },
 ): void {
   const g = canvas.getContext('2d');
   if (!g) return;
@@ -497,7 +482,6 @@ export function drawPreview(
     hairColor: opts.look.hairColor,
     tier: opts.armor ? (ITEMS[opts.armor]?.gear?.tier ?? 0) : 0,
     weapon: weaponKind(held),
-    cloak: opts.cloak ? (CLOAK_INDEX[opts.cloak] ?? 0) : 0,
   };
   const key = previewFigures.keys
     .reset()
@@ -509,9 +493,8 @@ export function drawPreview(
     .add(spec.tier, 2)
     .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 4)
     .add(dir, 3)
-    .add(HUMAN_ANIM_INDEX[anim], 4)
-    .add(frame, 3)
-    .add(spec.cloak ?? 0, 2).key;
+    .add(HUMAN_ANIM_INDEX[anim], 3)
+    .add(frame, 3).key;
   let sp = previewFigures.cache.lookup(key);
   if (!sp) {
     sp = buildHuman(spec, dir, anim, frame);
@@ -917,54 +900,6 @@ function overStatus(ctx: CanvasRenderingContext2D, st: StatusId[], ax: number, a
     icon(ICON.owl(), ox, oy, 0.95);
   }
   ctx.globalAlpha = 1;
-}
-
-// ---------------------------------------------------------------- sleep and fishing (survival 2026-12-18)
-
-/** "Z z" bubbles rising from a sleeper (device px). */
-function sleepBubbles(ctx: CanvasRenderingContext2D, ax: number, ay: number, s: number, d: number, now: number, ph: number): void {
-  const k = Math.max(1, Math.round(d));
-  const ic = ICON.zee();
-  for (let i = 0; i < 3; i++) {
-    const e = (now * 0.00045 + i / 3 + ph * 0.1) % 1;
-    const sc = k * (1.1 + 0.9 * e);
-    ctx.globalAlpha = e < 0.15 ? e / 0.15 : 1 - (e - 0.15) / 0.85;
-    const cx = ax + s * (0.05 + 0.22 * e + 0.05 * Math.sin(e * 9 + i));
-    const cy = ay - s * (0.3 + 0.6 * e);
-    ctx.drawImage(ic, Math.round(cx - (ic.width * sc) / 2), Math.round(cy - (ic.height * sc) / 2), Math.round(ic.width * sc), Math.round(ic.height * sc));
-  }
-  ctx.globalAlpha = 1;
-}
-
-/** Fishing line from the rod tip (device px) to a bobber on the water (bob: world offset from the renderer; else BOBBER_DIST tiles ahead), with ripples. */
-function fishLine(ctx: CanvasRenderingContext2D, tx: number, ty: number, ax: number, ay: number, s: number, d: number, a: number, now: number, ph: number, target?: { ok: boolean; x: number; y: number }): void {
-  const k = Math.max(1, Math.round(d));
-  const wx = target?.ok ? target.x : Math.cos(a) * BOBBER_DIST;
-  const wy = target?.ok ? target.y : Math.sin(a) * BOBBER_DIST;
-  const bob = Math.sin(now * 0.004 + ph) * 0.6 * k;
-  const bx = ax + ((wx - wy) * ISO_W * s) / 2;
-  const by = ay + ((wx + wy) * ISO_H * s) / 2 + bob;
-  // line (sagging)
-  ctx.strokeStyle = 'rgba(235,235,225,0.75)';
-  ctx.lineWidth = Math.max(1, k * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(tx, ty);
-  ctx.quadraticCurveTo((tx + bx) / 2, Math.max(ty, by) + 4 * k, bx, by - k);
-  ctx.stroke();
-  // ripples
-  const e = (now * 0.0011 + ph) % 1;
-  ctx.strokeStyle = `rgba(220,240,255,${(0.6 * (1 - e)).toFixed(3)})`;
-  ctx.lineWidth = Math.max(1, k * 0.6);
-  ctx.beginPath();
-  ctx.ellipse(bx, by + k, (2 + 6 * e) * k, (1 + 3 * e) * k, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  // bobber: red over white, pixel blocks
-  ctx.fillStyle = '#1a1020';
-  ctx.fillRect(Math.round(bx - 2 * k), Math.round(by - 3 * k), 4 * k, 5 * k);
-  ctx.fillStyle = '#e83a2a';
-  ctx.fillRect(Math.round(bx - k), Math.round(by - 2 * k), 2 * k, 2 * k);
-  ctx.fillStyle = '#f4f0e8';
-  ctx.fillRect(Math.round(bx - k), Math.round(by), 2 * k, k);
 }
 
 // keep the old helpers referenced (rarity colours by index)

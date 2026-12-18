@@ -5,7 +5,6 @@
 import {
   BIOMES,
   BUILDINGS,
-  ITEMS,
   MAX_CORE_LEVEL,
   NODES,
   NODES_REGROW,
@@ -19,12 +18,11 @@ import {
   type Cost,
   type NodeKind,
   type NodeState,
-  type ProcState,
   type Slot,
   type Terrain,
 } from '../../shared/index';
 import type { GeneratedMap } from './mapgen';
-import { hasKey, idNumber, isInt, isNum, parseSlot, sanitizeCost, sanitizeSlots } from './util';
+import { hasKey, idNumber, isInt, isNum, sanitizeCost, sanitizeSlots } from './util';
 
 export interface ResourceNode {
   id: string;
@@ -58,8 +56,6 @@ export interface Building {
   slots?: (Slot | null)[];
   /** House turret: simTime of the next allowed shot (runtime only). */
   nextShot?: number;
-  /** Survival structures (survival.ts ProcState): processing, farm plot, collector state. Saved. */
-  proc?: ProcState;
 }
 
 export interface PendingRegrow {
@@ -84,7 +80,6 @@ export interface BuildingSave {
   reinforce?: number;
   biome?: BiomeId;
   slots?: (Slot | null)[];
-  proc?: ProcState;
 }
 
 /** World part of world.json (players and other systems are added by persist.ts). */
@@ -106,15 +101,6 @@ export interface WorldSaveData {
   buildings: Partial<BuildingSave>[];
   /** Boss lair tile (v2+; recomputed from the seed when missing). */
   lair?: { x: number; y: number };
-  /**
-   * Survival 2026-12-18: 1 = the survival nodes (herb, mushroom, clay, sand) exist (generated, or backfilled once into an
-   * older world by nodes.ts). Missing = not yet.
-   */
-  survivalV?: number;
-  /** Renewable nodes (NodeDef.regrowSec): the count per kind the world keeps (nodes.ts). */
-  nodeTargets?: Partial<Record<NodeKind, number>>;
-  /** Regrowth progress per kind (seconds accumulated toward the next node). */
-  nodeRegrowAcc?: Partial<Record<NodeKind, number>>;
 }
 
 export interface AddBuildingOptions {
@@ -126,7 +112,6 @@ export interface AddBuildingOptions {
   reinforce?: number;
   biome?: BiomeId;
   slots?: (Slot | null)[];
-  proc?: ProcState;
 }
 
 /** Storage slot count of a house at `level`. */
@@ -150,11 +135,6 @@ export class World implements CollisionWorld {
   readonly nodes = new Map<string, ResourceNode>();
   readonly buildings = new Map<string, Building>();
   regrow: PendingRegrow[] = [];
-  /** Survival nodes present (see WorldSaveData.survivalV). */
-  survivalV = 0;
-  /** Renewable node targets and regrowth progress per kind (nodes.ts). */
-  nodeTargets: Partial<Record<NodeKind, number>> = {};
-  nodeRegrowAcc: Partial<Record<NodeKind, number>> = {};
   private readonly nodeGrid: (ResourceNode | undefined)[];
   private readonly buildingGrid: (Building | undefined)[];
   private readonly typeIndex = new Map<BuildingType, Set<Building>>();
@@ -181,9 +161,6 @@ export class World implements CollisionWorld {
     const world = new World(seed, map.w, map.h, map.terrain, map.spawn);
     for (const n of map.nodes) if (!world.nodeGrid[n.y * map.w + n.x]) world.addNode(n.kind, n.x, n.y);
     if (map.lair && world.inBounds(map.lair.x, map.lair.y)) world.lair = { x: map.lair.x, y: map.lair.y };
-    // A new map already has the survival nodes (mapgen); renewable kinds keep today's counts as their targets.
-    world.survivalV = 1;
-    world.nodeTargets = world.countRenewable();
     return world;
   }
 
@@ -205,9 +182,6 @@ export class World implements CollisionWorld {
     world.nextNodeId = isInt(d.nextNodeId) && d.nextNodeId > 0 ? d.nextNodeId : 1;
     world.nextBuildingId = isInt(d.nextBuildingId) && d.nextBuildingId > 0 ? d.nextBuildingId : 1;
     if (d.lair && isInt(d.lair.x) && isInt(d.lair.y) && world.inBounds(d.lair.x, d.lair.y)) world.lair = { x: d.lair.x, y: d.lair.y };
-    world.survivalV = isInt(d.survivalV) ? d.survivalV : 0;
-    for (const [k, v] of Object.entries(d.nodeTargets ?? {})) if (hasKey(NODES, k) && NODES[k].regrowSec && isInt(v) && v >= 0) world.nodeTargets[k] = v;
-    for (const [k, v] of Object.entries(d.nodeRegrowAcc ?? {})) if (hasKey(NODES, k) && isNum(v) && v >= 0) world.nodeRegrowAcc[k] = v;
 
     const validTile = (x: unknown, y: unknown): boolean => isInt(x) && isInt(y) && world.inBounds(x, y);
     for (const n of Array.isArray(d.nodes) ? d.nodes : []) {
@@ -234,7 +208,6 @@ export class World implements CollisionWorld {
         reinforce: isInt(b.reinforce) ? b.reinforce : undefined,
         biome: hasKey(BIOMES, b.biome) ? b.biome : undefined,
         slots: b.slots,
-        proc: sanitizeProc(b.proc),
       });
     }
     return world;
@@ -253,9 +226,6 @@ export class World implements CollisionWorld {
       nextNodeId: this.nextNodeId,
       nextBuildingId: this.nextBuildingId,
       lair: this.lair,
-      survivalV: this.survivalV,
-      nodeTargets: { ...this.nodeTargets },
-      nodeRegrowAcc: { ...this.nodeRegrowAcc },
       nodes: [...this.nodes.values()].map((n) => ({ id: n.id, kind: n.kind, x: n.x, y: n.y, hp: n.hp })),
       regrow: this.regrow.map((r) => ({ ...r })),
       buildings: [...this.buildings.values()].map((b) => {
@@ -264,7 +234,6 @@ export class World implements CollisionWorld {
         if (b.reinforce !== undefined) out.reinforce = b.reinforce;
         if (b.biome) out.biome = b.biome;
         if (b.slots) out.slots = b.slots;
-        if (b.proc) out.proc = b.proc;
         return out;
       }),
     };
@@ -380,7 +349,6 @@ export class World implements CollisionWorld {
       if (opts.biome) b.biome = opts.biome;
       b.slots = sanitizeSlots(opts.slots, houseStorage(level!));
     } else if (def.container) b.slots = sanitizeSlots(opts.slots, def.container);
-    if (def.place && (def.process || def.rain || def.produce || def.farm)) b.proc = opts.proc ?? {};
     this.buildings.set(bid, b);
     this.buildingGrid[y * this.w + x] = b;
     (this.byType(type) as Set<Building>).add(b);
@@ -401,36 +369,6 @@ export class World implements CollisionWorld {
   buildingCount(ownerKey: string): number {
     return this.ownerCounts.get(ownerKey) ?? 0;
   }
-
-  /** Node count per renewable kind (NodeDef.regrowSec). */
-  countRenewable(): Partial<Record<NodeKind, number>> {
-    const out: Partial<Record<NodeKind, number>> = {};
-    for (const k of Object.keys(NODES) as NodeKind[]) if (NODES[k].regrowSec) out[k] = 0;
-    for (const n of this.nodes.values()) if (out[n.kind] !== undefined) out[n.kind]!++;
-    return out;
-  }
-}
-
-/** A saved structure state, cleaned (bad stacks, numbers, crops dropped). */
-export function sanitizeProc(raw: unknown): ProcState | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const r = raw as Record<string, unknown>;
-  const out: ProcState = {};
-  const stack = (v: unknown) => {
-    const s = parseSlot(v);
-    return s ? { item: s.item, qty: Math.min(s.qty, ITEMS[s.item].maxStack) } : undefined;
-  };
-  const inS = stack(r.in);
-  if (inS) out.in = inS;
-  const outS = stack(r.out);
-  if (outS) out.out = outS;
-  if (isNum(r.fuel) && r.fuel > 0) out.fuel = Math.min(1e6, r.fuel);
-  if (isNum(r.prog) && r.prog > 0) out.prog = Math.min(1, r.prog);
-  if (hasKey(ITEMS, r.crop) && ITEMS[r.crop].seed) out.crop = r.crop;
-  if (isNum(r.grow) && r.grow > 0) out.grow = Math.min(1, r.grow);
-  if (isNum(r.water) && r.water > 0) out.water = r.water;
-  if (r.fert === true) out.fert = true;
-  return out;
 }
 
 export function nodeState(n: ResourceNode): NodeState {
@@ -446,18 +384,5 @@ export function buildingState(b: Building, town: string | null = null): Building
     st.reinforce = b.reinforce ?? 0;
     if (b.biome) st.biome = b.biome;
   }
-  if (b.proc) st.proc = procWire(b.proc);
   return st;
-}
-
-/** ProcState as sent to clients (progress rounded). */
-export function procWire(p: ProcState): ProcState {
-  const out: ProcState = { ...p };
-  if (p.in) out.in = { ...p.in };
-  if (p.out) out.out = { ...p.out };
-  if (p.prog !== undefined) out.prog = Math.round(p.prog * 100) / 100;
-  if (p.grow !== undefined) out.grow = Math.round(p.grow * 100) / 100;
-  if (p.water !== undefined) out.water = Math.round(p.water);
-  if (p.fuel !== undefined) out.fuel = Math.round(p.fuel * 10) / 10;
-  return out;
 }

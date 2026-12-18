@@ -1,9 +1,9 @@
 /**
- * Equipment section of the inventory panel (trang bị, shared/gear.ts): the worn slots in GEAR_PARTS order (4 set parts + the cloak),
+ * Equipment section of the inventory panel (trang bị, shared/gear.ts): the four worn slots in GEAR_PARTS order,
  * the total công / thủ with the set bonus, and a hint when one part is missing for a full set.
  * The inventory panel owns the interactions (pick a bag piece, click a slot); this view only draws and reports clicks.
  */
-import { GEAR_PARTS, GEAR_PART_INFO, GEAR_SET_BONUS, GEAR_TIERS, ITEMS, SET_PARTS, gearDefMult, gearStats, slotLevel } from '../../../shared/index';
+import { GEAR_PARTS, GEAR_PART_INFO, GEAR_SET_BONUS, GEAR_TIERS, ITEMS, gearDefMult, gearStats, slotLevel } from '../../../shared/index';
 import type { Equipment, GearPart, GearTier, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
@@ -43,13 +43,13 @@ export function defPercent(def: number): number {
  */
 export function setHint(equip: Equipment | undefined): string | null {
   const counts = new Map<GearTier, number>();
-  for (const part of SET_PARTS) {
+  for (const part of GEAR_PARTS) {
     const g = equip?.[part] ? ITEMS[equip[part]!.item].gear : undefined;
     if (g && g.part === part) counts.set(g.tier, (counts.get(g.tier) ?? 0) + 1);
   }
   for (const [tier, n] of counts) {
     if (n !== 3) continue;
-    const missing = SET_PARTS.find((part) => {
+    const missing = GEAR_PARTS.find((part) => {
       const g = equip?.[part] ? ITEMS[equip[part]!.item].gear : undefined;
       return !g || g.tier !== tier;
     });

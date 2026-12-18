@@ -50,11 +50,6 @@ export const STATUSES: Record<StatusId, StatusDef> = {
   spirit: { id: 'spirit', name: 'Linh thú', icon: '🦉', buff: true, kind: 'buff', color: '#b8f2e6' },
   evade: { id: 'evade', name: 'Né tránh', icon: '💨', buff: true, kind: 'buff', color: '#e0f0ff' },
   focus: { id: 'focus', name: 'Tập trung', icon: '👁️', buff: true, kind: 'buff', color: '#ffd23f' },
-  // Survival 2026-12-18 (survival.ts): players only.
-  sick: { id: 'sick', name: 'Đau bụng', icon: '🤢', buff: false, kind: 'debuff', color: '#9bbf3a' },
-  infected: { id: 'infected', name: 'Nhiễm trùng', icon: '🦠', buff: false, kind: 'debuff', color: '#a05ad0' },
-  clean: { id: 'clean', name: 'Sát trùng', icon: '🧪', buff: true, kind: 'buff', color: '#8fd8e8' },
-  well_fed: { id: 'well_fed', name: 'No đủ chất', icon: '😋', buff: true, kind: 'buff', color: '#f0b050' },
 };
 
 export const STATUS_IDS = Object.keys(STATUSES) as StatusId[];

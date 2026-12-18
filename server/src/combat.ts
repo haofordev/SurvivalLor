@@ -11,8 +11,6 @@ import {
   COMBAT,
   DROP_RARITY_WEIGHTS,
   FOG_DAMAGE_MULT,
-  EXHAUSTED_DAMAGE,
-  REST_EXHAUSTED,
   FOG_DAMAGE_TAKEN_MULT,
   ITEMS,
   MAGIC_BASE_DAMAGE,
@@ -125,8 +123,6 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
   }
   const t = opts.target;
   let statusMult = 1 + statusPower(p.status, 'rage', now);
-  // Survival 2026-12-18: exhausted (rest < REST_EXHAUSTED) hits weaker; covers melee, ranged and skills.
-  if (p.surv.rest < REST_EXHAUSTED) statusMult *= EXHAUSTED_DAMAGE;
   if (t) {
     statusMult *= statusVulnMult(t.status, now);
     if (p.cls === 'ranger' && hasStatus(t.status, 'marked', now)) statusMult *= 1 + CLASS_PASSIVES.ranger.markBonus;

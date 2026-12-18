@@ -18,14 +18,6 @@ import {
   STATION_RANGE,
   STAMINA_REGEN_DELAY_SEC,
   DRINK_COOLDOWN_SEC,
-  EXHAUSTED_MOVE,
-  BODY_NORMAL,
-  LAKE_SICK_CHANCE,
-  SICK_DRAIN,
-  BLUEPRINTS,
-  hasStatus,
-  vitalMax,
-  type StatusId,
   DRINK_RANGE,
   BUILDINGS,
   TALENTS,
@@ -102,30 +94,12 @@ import {
   type StatusInst,
 } from '../../shared/index';
 import { damageMonster, damagePlayer, isBossKind, playerHit, type PlayerHitOpts } from './combat';
-import { applyStatus, cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
+import { cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { monsterRadius, type Monster } from './monsters';
 import { fireArrow } from './projectiles';
 import { addSlot, hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
-import {
-  clearActivity,
-  exhausted,
-  newSurvState,
-  rollSick,
-  survFromSave,
-  survSelfState,
-  survToSave,
-  tentSleep,
-  tickSurvival,
-  survivalRandom,
-  updateSpoilage,
-  useBlueprintItem,
-  waterNear,
-  knowsBlueprint,
-  type SurvSave,
-  type SurvState,
-} from './survival';
 import { useClassScroll } from './classes';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
@@ -246,8 +220,6 @@ export interface Player {
   cc: CcMemory;
   /** Runtime: simTime of the last damage dealt or taken (class change / attribute reset need CLASS_CHANGE_COMBAT_SEC without). */
   lastCombatSim: number;
-  /** Survival 2026-12-18 (survival.ts): thirst, rest, body temperature, wetness, blueprints, journal, sleep, fishing. Saved in part. */
-  surv: SurvState;
 }
 
 /** Where a player moves: the open world, or a dungeon floor (dungeonmap.ts). */
@@ -313,10 +285,6 @@ export interface PlayerSave {
   lookSet?: boolean;
   pathClaimed?: boolean;
   storyV?: number;
-  /** Survival 2026-12-18: id of the current story goal (storyV 3; 'done' = finished). Preferred over the index. */
-  goalId?: string;
-  /** Survival 2026-12-18 (missing in older saves = defaults). */
-  surv?: SurvSave;
 }
 
 /** Index of the story goal "Chọn con đường" (class scroll). */
@@ -329,7 +297,7 @@ export function pathReady(p: Player): boolean {
 
 let nextPlayerSeq = 1;
 
-const GEAR_PART_KEYS: GearPart[] = ['weapon', 'armor', 'hands', 'feet', 'cloak'];
+const GEAR_PART_KEYS: GearPart[] = ['weapon', 'armor', 'hands', 'feet'];
 
 /** Valid worn gear from a save: each part holds one gear piece made for that part (qty 1, level clamped). */
 export function sanitizeEquip(raw: unknown): Equipment {
@@ -418,7 +386,6 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     status: [],
     cc: {},
     lastCombatSim: -1e9,
-    surv: newSurvState(1),
   };
 }
 
@@ -463,39 +430,16 @@ export function setTalents(p: Player, talents: TalentRanks): void {
   refreshEffects(p);
 }
 
-/**
- * Story goal ids of the older STORY lists, for saves that only stored the index: v1 (before the "path" goal) and v2
- * (before the survival goals of 2026-12-18). Since storyV 3 the save stores the goal id (goalId).
- */
-const STORY_V1 = ['wood', 'stone', 'house2', 'bow', 'night1', 'repair', 'reinforce', 'kill5', 'trade', 'house3', 'night2', 'treasure', 'blood', 'house5', 'boss'];
-const STORY_V2 = ['wood', 'stone', 'house2', 'bow', 'night1', 'path', 'repair', 'reinforce', 'kill5', 'trade', 'house3', 'night2', 'treasure', 'blood', 'house5', 'boss'];
-/** PlayerSave.goalId of a finished story. */
-const STORY_DONE = 'done';
-
-/**
- * Index of the current story goal from a save: goalId (storyV 3) first; else the index in the list of its storyV
- * (missing = v1, 2 = v2) mapped by id. Goals added later before that point are skipped (old players do not go back).
- */
-export function storyGoalFromSave(raw: Partial<PlayerSave>): number {
-  if (raw.goalId === STORY_DONE) return STORY.length;
-  if (typeof raw.goalId === 'string') {
-    const i = STORY.findIndex((g) => g.id === raw.goalId);
-    if (i >= 0) return i;
-  }
-  if (!isInt(raw.goal) || raw.goal <= 0) return 0;
-  const list = raw.storyV === 2 ? STORY_V2 : STORY_V1;
-  if (raw.goal >= list.length) return STORY.length;
-  const i = STORY.findIndex((g) => g.id === list[raw.goal as number]);
-  return i >= 0 ? i : 0;
-}
-
 /** Loads a saved player (missing fields get defaults; a missing innate talent is rolled now). */
 export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: World): Player {
   const name = typeof raw.name === 'string' && raw.name ? raw.name : key;
   const inBounds = isNum(raw.x) && isNum(raw.y) && raw.x > 0 && raw.y > 0 && raw.x < world.w && raw.y < world.h;
   const innate = hasKey(TALENTS, raw.innate) ? raw.innate : rollInnate();
   const p = createPlayer(key, name, inBounds ? raw.x! : world.spawn.x, inBounds ? raw.y! : world.spawn.y, innate);
-  p.goal = storyGoalFromSave(raw);
+  p.goal = isInt(raw.goal) ? Math.max(0, Math.min(STORY.length, raw.goal)) : 0;
+  // Saves from before the "path" goal (2026-12-18): goals after it moved one place down. Such players claim the scroll
+  // whenever they like (pathReady), the goal itself is skipped.
+  if (raw.storyV !== 2 && isInt(raw.goal) && PATH_GOAL >= 0 && raw.goal >= PATH_GOAL) p.goal = Math.min(STORY.length, raw.goal + 1);
   p.goalKills = isInt(raw.goalKills) ? Math.max(0, raw.goalKills) : 0;
   p.kit = raw.kit === true;
   p.level = isInt(raw.level) ? Math.max(1, Math.min(MAX_LEVEL, raw.level)) : 1;
@@ -521,7 +465,6 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.hunger = clampStat(raw.hunger, p.eff.maxHunger, p.eff.maxHunger);
   p.stamina = clampStat(raw.stamina, p.eff.maxStamina, p.eff.maxStamina);
   loadSkills(p, raw.skills, raw.skillBar);
-  p.surv = survFromSave(raw.surv, p.level);
   return p;
 }
 
@@ -554,9 +497,7 @@ export function playerToSave(p: Player): PlayerSave {
     alloc: p.alloc,
     lookSet: p.lookSet,
     pathClaimed: p.pathClaimed,
-    storyV: 3,
-    goalId: STORY[p.goal]?.id ?? STORY_DONE,
-    surv: survToSave(p.surv),
+    storyV: 2,
   };
 }
 
@@ -598,9 +539,6 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
     look: p.look,
     ...(st ? { st } : {}),
     ...(wr > 0 ? { wr } : {}),
-    ...(p.surv.sleeping ? { sleep: true } : {}),
-    ...(p.surv.fishing ? { fish: true } : {}),
-    ...(p.equip.cloak ? { cloak: p.equip.cloak.item } : {}),
   };
 }
 
@@ -634,7 +572,6 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     lookSet: p.lookSet,
     pathReady: pathReady(p),
     alloc: p.alloc,
-    ...survSelfState(p, base.now ?? 0),
     ...(status ? { status } : {}),
   };
 }
@@ -713,29 +650,19 @@ export function updateVitals(game: Game, dt: number): void {
       refreshPower(p);
     }
     tickPlayerStatus(game, p, now);
-    if (p.dead) {
-      clearActivity(p);
-      continue;
-    }
-    // Survival (survival.ts): thirst, rest, temperature, wetness, illness, sleep, fishing; sets p.surv multipliers.
-    tickSurvival(game, p, dt);
     if (p.dead) continue;
     const eff = p.eff;
-    const sv = p.surv;
-    const sickDrain = hasStatus(p.status, 'sick', now) ? SICK_DRAIN : 1;
-    p.hunger = Math.max(0, p.hunger - (eff.maxHunger / HUNGER_EMPTY_SEC) * eff.hungerMult * sickDrain * dt);
+    p.hunger = Math.max(0, p.hunger - (eff.maxHunger / HUNGER_EMPTY_SEC) * eff.hungerMult * dt);
     if (p.hunger <= 0) {
       damagePlayer(game, p, eff.maxHp * STARVE_FRACTION_PER_SEC * dt, { fx: false, by: 'hunger' });
       if (p.dead) continue;
     }
-    // Infection blocks hp regen; well fed and sleep speed it up.
-    if (!sv.noRegen && p.hunger > eff.maxHunger * REGEN_MIN_HUNGER && now - p.lastDamageSim >= REGEN_DELAY_SEC) {
-      p.hp = Math.min(eff.maxHp, p.hp + eff.maxHp * REGEN_FRACTION_PER_SEC * eff.regenMult * sv.regenMult * dt);
+    if (p.hunger > eff.maxHunger * REGEN_MIN_HUNGER && now - p.lastDamageSim >= REGEN_DELAY_SEC) {
+      p.hp = Math.min(eff.maxHp, p.hp + eff.maxHp * REGEN_FRACTION_PER_SEC * eff.regenMult * dt);
     }
     // Slow on purpose (empty to full in STAMINA_FULL_REGEN_SEC): eating or drinking is the quick way back.
-    if (now - p.lastHitSim >= STAMINA_REGEN_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + staminaRegenPerSec(eff) * sv.staminaMult * dt);
+    if (now - p.lastHitSim >= STAMINA_REGEN_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + staminaRegenPerSec(eff) * dt);
   }
-  updateSpoilage(game, dt);
 }
 
 /** Brings back depleted nodes whose timer ran out (retrying later if the tile is occupied). No-op unless NODES_REGROW. */
@@ -792,7 +719,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
     y > 0 &&
     x < world.w &&
     y < world.h &&
-    moved <= PLAYER_SPEED * p.power.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * elapsed * 1.25 + 0.25 &&
+    moved <= PLAYER_SPEED * p.power.moveMult * statusMoveMult(p.status, game.world.simTime) * elapsed * 1.25 + 0.25 &&
     !circleBlocked(world, x, y, PLAYER_RADIUS, false) &&
     !pathCrossesSolid(world, p.x, p.y, x, y);
   if (!ok) {
@@ -897,13 +824,6 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       if (got < qty) overflow = true;
       units += got;
     }
-    // Survival 2026-12-18: bonus drops (gravel from rocks, seeds from bushes), one roll per hit.
-    for (const b of def.bonus ?? []) {
-      if (dmg <= 0 || survivalRandom() >= b.chance) continue;
-      const got = b.qty - addItem(p.inv, b.item, b.qty);
-      if (got > 0) parts.push(`+${got} ${ITEMS[b.item].icon}`);
-      if (got < b.qty) overflow = true;
-    }
     const xp = units * XP_REWARDS.gatherPerUnit;
     if (xp > 0) parts.push(`· +${xp} XP`);
     if (parts.length) game.send(s, { t: 'fx', kind: 'text', x: cx, y: cy, text: parts.join(' ') });
@@ -998,20 +918,13 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
       return;
     }
   }
-  // Survival 2026-12-18: some recipes need a learned blueprint.
-  if (recipe.blueprint && !knowsBlueprint(p, recipe.blueprint)) {
-    game.toast(s, `Cần bản thiết kế ${BLUEPRINTS[recipe.blueprint].name} 📘`, 'error');
-    return;
-  }
   // No station in a dungeon (the fence / station checks are open-world positions).
   if (recipe.station && p.dungeon) {
     game.toast(s, `Không có ${STATION_NAMES[recipe.station]} trong hầm ngục`, 'error');
     return;
   }
-  // Inside the fence of your own (or a town member's) house every station counts as present, except the medical
-  // station: only a placed one counts.
-  const fenceCounts = recipe.station !== 'medical' && game.houses.insideHomeFence(p);
-  if (recipe.station && !nearStation(game.world, p, recipe.station) && !fenceCounts) {
+  // Inside the fence of your own (or a town member's) house every station counts as present.
+  if (recipe.station && !nearStation(game.world, p, recipe.station) && !game.houses.insideHomeFence(p)) {
     game.toast(s, `Cần đứng gần ${STATION_NAMES[recipe.station]}`, 'error');
     return;
   }
@@ -1024,9 +937,7 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   removeCost(next, recipe.cost);
   // Weapons and gear get a rarity and affixes (CRAFT_RARITY_WEIGHTS, leaning to the crafter's class).
   const rolled = hasRarity(recipe.out) ? applyRoll({ item: recipe.out, qty: 1 }, CRAFT_RARITY_WEIGHTS, p.cls) : null;
-  let left = rolled ? addSlot(next, rolled) + (recipe.qty > 1 ? addItem(next, recipe.out, recipe.qty - 1) : 0) : addItem(next, recipe.out, recipe.qty);
-  // What the recipe gives back (the bottle of a water ingredient) must fit too.
-  for (const [item, qty] of Object.entries(recipe.returns ?? {}) as [ItemId, number][]) left += addItem(next, item, qty);
+  const left = rolled ? addSlot(next, rolled) + (recipe.qty > 1 ? addItem(next, recipe.out, recipe.qty - 1) : 0) : addItem(next, recipe.out, recipe.qty);
   if (left > 0) {
     game.toast(s, 'Túi đồ đã đầy', 'error');
     return;
@@ -1060,54 +971,28 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
     useClassScroll(game, s, p, m.slot);
     return;
   }
-  // Survival 2026-12-18: blueprint items teach (kept when known), a tent puts the player to sleep (not used up).
-  if (def.blueprint) {
-    useBlueprintItem(game, s, p, m.slot);
-    return;
-  }
-  if (def.tent) {
-    tentSleep(game, s, p);
-    return;
-  }
-  if (!def.food && !def.heal && !def.stamina && !def.cleanse && !def.thirst && !def.cures && !def.buff) {
+  if (!def.food && !def.heal && !def.stamina && !def.cleanse) {
     game.toast(s, 'Không thể dùng vật phẩm này', 'error');
     return;
   }
-  const now = game.world.simTime;
-  const sv = p.surv;
-  const maxThirst = vitalMax(p.level);
   const hunger = def.food ? Math.min(def.food, p.eff.maxHunger - p.hunger) : 0;
   const heal = def.heal ? Math.min(def.heal, p.eff.maxHp - p.hp) : 0;
   const stamina = def.stamina ? Math.min(def.stamina, p.eff.maxStamina - p.stamina) : 0;
-  // Thirst is a fraction of the max; negative (dried meat) makes thirstier and never counts as a reason to use.
-  const thirst = def.thirst ? (def.thirst > 0 ? Math.min(def.thirst * maxThirst, maxThirst - sv.thirst) : Math.max(def.thirst * maxThirst, -sv.thirst)) : 0;
-  // Antidote (cleanse) and medicine (cures) remove statuses: usable at full hp while one of them is on.
-  const cureIds: StatusId[] = [...(def.cleanse ? (['poison', 'bleed', 'burn'] as StatusId[]) : []), ...(def.cures ?? [])];
-  const curable = cureIds.some((id) => hasStatus(p.status, id, now));
-  const buff = !!def.buff;
-  // Refused only when nothing would change (e.g. full hunger but low stamina still eats; water at full hunger drinks).
-  if (hunger <= 0.01 && heal <= 0.01 && stamina <= 0.01 && thirst <= 0.01 && !curable && !buff) {
-    const msg = def.kind === 'medical' ? 'Máu đã đầy' : def.thirst && !def.food ? 'Bạn không khát' : def.food ? 'Bạn đã no rồi' : 'Thể lực đã đầy';
-    game.toast(s, msg, 'error');
+  // Antidote: removes poison, bleed and burn (usable at full hp while one of them is on).
+  const cleansed = def.cleanse ? cleanseStatus(p, ['poison', 'bleed', 'burn']) : 0;
+  if (cleansed > 0) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.8), text: `${def.icon} Đã giải độc` });
+  // Refused only when nothing would change (e.g. full hunger but low stamina still eats).
+  if (hunger <= 0.01 && heal <= 0.01 && stamina <= 0.01 && cleansed <= 0) {
+    game.toast(s, def.kind === 'medical' ? 'Máu đã đầy' : def.food ? 'Bạn đã no rồi' : 'Thể lực đã đầy', 'error');
     return;
   }
-  const cleansed = cureIds.length ? cleanseStatus(p, cureIds) : 0;
-  if (cleansed > 0) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.8), text: `${def.icon} ${def.cleanse ? 'Đã giải độc' : 'Đã chữa khỏi'}` });
   p.hunger += Math.max(0, hunger);
   p.hp += Math.max(0, heal);
   p.stamina += Math.max(0, stamina);
-  sv.thirst = Math.max(0, Math.min(maxThirst, sv.thirst + thirst));
-  const item = slot.item;
   slot.qty -= 1;
   if (slot.qty <= 0) p.inv[m.slot] = null;
-  // A drunk bottle gives the empty bottle back (a full bag: the bottle is lost, the drink still counts).
-  if (def.returns) addItem(p.inv, def.returns, 1);
-  if (def.buff) applyStatus(game, { kind: 'player', p }, def.buff.status, def.buff.sec, 1, '');
   if (heal >= 1) game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(heal) }, zoneOf(p));
   if (stamina >= 1) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `⚡ +${Math.round(stamina)} thể lực` });
-  if (thirst >= 1) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.4), text: `💧 +${Math.round(thirst)}` });
-  if (def.illness) rollSick(game, p, def.illness);
-  if (item === 'spoiled_food') log(`${p.name} ate spoiled food`);
 }
 
 /** Drink at a lake or river (C2S drink): stamina back to the max, at most once per DRINK_COOLDOWN_SEC. */
@@ -1116,34 +1001,13 @@ export function handleDrink(game: Game, s: Session, p: Player): void {
   const now = performance.now();
   if (now - p.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
   p.lastDrinkAt = now; // also paces the error toast
-  const water = waterNear(game.mapOf(p), p.x, p.y, DRINK_RANGE);
-  if (!water.fresh && !water.sea) {
+  if (!nearWater(game.mapOf(p), p.x, p.y, DRINK_RANGE)) {
     game.toast(s, 'Không có nước ở gần: đứng sát bờ sông, hồ để uống', 'error');
     return;
   }
-  // Survival 2026-12-18: the sea (map border) is salt water.
-  if (!water.fresh) {
-    game.toast(s, 'Nước biển mặn, không uống được', 'error');
-    return;
-  }
-  // Holding empty bottles: fill the whole held stack with untreated water (same slot).
-  const held = p.inv[p.sel];
-  if (held && held.item === 'empty_bottle') {
-    held.item = 'water_dirty';
-    game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `🥤 +${held.qty} ${ITEMS.water_dirty.name}` });
-    game.toast(s, `Đã múc ${held.qty} bình ${ITEMS.water_dirty.name.toLowerCase()}: lọc hoặc đun sôi trước khi uống cho an toàn`);
-    refreshPower(p);
-    return;
-  }
   const gain = Math.max(0, p.eff.maxStamina - p.stamina);
-  const maxThirst = vitalMax(p.level);
-  const thirstGain = Math.max(0, maxThirst - p.surv.thirst);
   p.stamina = p.eff.maxStamina;
-  p.surv.thirst = maxThirst;
-  const parts = [thirstGain >= 1 ? `💧 +${Math.round(thirstGain)}` : '', gain >= 1 ? `⚡ +${Math.round(gain)} thể lực` : ''].filter(Boolean);
-  game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: parts.length ? parts.join(' ') : '💧 Đã no nước' });
-  // Lake water is untreated.
-  if (thirstGain >= 1 || gain >= 1) rollSick(game, p, LAKE_SICK_CHANCE);
+  game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: gain >= 1 ? `💧 +${Math.round(gain)} thể lực` : '💧 Thể lực đã đầy' });
 }
 
 export function handleSwap(p: Player, m: Msg): void {
@@ -1219,11 +1083,6 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   p.hp = p.eff.maxHp;
   p.hunger = Math.max(p.hunger, p.eff.maxHunger * RESPAWN_MIN_HUNGER);
   p.stamina = p.eff.maxStamina;
-  // Survival: like hunger, thirst comes back to at least half; dry and warm again at home.
-  clearActivity(p);
-  p.surv.thirst = Math.max(p.surv.thirst, vitalMax(p.level) * RESPAWN_MIN_HUNGER);
-  p.surv.wet = 0;
-  p.surv.temp = BODY_NORMAL;
   p.lastDamageSim = world.simTime;
   p.lastPosAt = performance.now();
   if (fromDungeon) game.sendWelcome(s, p);

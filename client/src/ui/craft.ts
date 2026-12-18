@@ -32,24 +32,14 @@ import {
   RARITIES,
   affixLabel,
   countItem,
-  BLUEPRINTS,
-  BLUEPRINT_DROP,
-  BLUEPRINT_IDS,
-  BUILDINGS,
-  STARTER_BLUEPRINTS,
-  STORY,
-  STRUCTURE_TYPES,
-  structureLimit,
 } from '../../../shared/index';
-import type { BlueprintId, BuildingType, Equipment, GearPart, Inventory, ItemId, NodeKind, RecipeDef, Slot, StationType, TalentEffects } from '../../../shared/index';
+import type { Equipment, GearPart, Inventory, ItemId, NodeKind, RecipeDef, Slot, StationType, TalentEffects } from '../../../shared/index';
 import { el } from '../util/dom';
 import { equipSig } from './gear';
 import { GATHER_LABEL, costChips, invCountsSig, itemTip, setGearTier, setLevelBadge, setRarity, slotDamage, slotGearTier, slotNameEl } from './items';
 import { Panel } from './panel';
 import { bindTip } from './tooltip';
-import { structureLines } from './structure';
 import './shop.css';
-import './survival.css';
 import './trade.css';
 
 export interface CraftDeps {
@@ -70,36 +60,7 @@ export interface CraftDeps {
   gearUpgrade(part: GearPart): void;
   /** Re-roll the affixes of the item in inventory slot `slot` (C2S reforge, one reforge stone). */
   reforge(slot: number): void;
-  /** Learned blueprints (SelfState.blueprints; survival 2026-12-18). */
-  getBlueprints(): readonly BlueprintId[];
-  /** Own house level (structure limit), null when there is no house (dungeon, not placed yet). */
-  ownHouseLevel(): number | null;
-  /** Count of own placed survival structures by type. */
-  ownStructures(): Map<BuildingType, number>;
-  /** Enter placement mode for a structure (closes the panel). */
-  startPlace(type: BuildingType): void;
 }
-
-/** Where a blueprint can be found (story rewards, starter, chests, nests, dungeon, shop). */
-export function blueprintSources(id: BlueprintId): string[] {
-  const out: string[] = [];
-  if (STARTER_BLUEPRINTS.includes(id)) out.push('Biết sẵn từ đầu');
-  for (const g of STORY) if (g.reward.blueprints?.includes(id)) out.push(`Nhiệm vụ "${g.title}"`);
-  const tier = BLUEPRINTS[id].tier;
-  const chests: string[] = [];
-  if (BLUEPRINT_DROP.common.tiers.includes(tier)) chests.push('gỗ');
-  if (BLUEPRINT_DROP.rare.tiers.includes(tier)) chests.push('sắt');
-  if (BLUEPRINT_DROP.epic.tiers.includes(tier)) chests.push('cổ vật');
-  if (chests.length) out.push(`Rương báu (${chests.join(', ')})`);
-  if (BLUEPRINT_DROP.nest.tiers.includes(tier)) out.push('Diệt ổ quái');
-  if (BLUEPRINT_DROP.dungeon.tiers.includes(tier)) out.push('Chúa hầm ngục');
-  const price = BLUEPRINTS[id].price;
-  if (price) out.push(`Cửa hàng (B): ${price} xu`);
-  return out;
-}
-
-/** Placeable survival structures, in STRUCTURE_TYPES order. */
-const PLACEABLE: BuildingType[] = STRUCTURE_TYPES.filter((t) => !!BUILDINGS[t].place);
 
 interface Row {
   recipe: RecipeDef;
@@ -107,14 +68,12 @@ interface Row {
   station: HTMLElement | null;
   /** "Already own one" line of a craftOnce recipe (hidden otherwise). */
   lock: HTMLElement;
-  /** "📘 Cần bản thiết kế" line (hidden when learned or not needed). */
-  bp: HTMLElement;
   btn: HTMLButtonElement;
   /** Shown instead of btn when the tool is in the bag: jumps to the upgrade tab. */
   upgBtn: HTMLButtonElement;
 }
 
-type Tab = 'craft' | 'upgrade' | 'build' | 'blueprints';
+type Tab = 'craft' | 'upgrade';
 
 /** "⚔ Sát thương 16 → 19" (just the value at max level). */
 function statLine(label: string, now: number | string, next: number | string | null): HTMLElement {
@@ -139,9 +98,6 @@ export class CraftPanel extends Panel {
   private readonly views = new Map<Tab, HTMLElement>();
   private readonly upgWhere = el('div', { class: 'upg-where' });
   private readonly upgList = el('div', { class: 'craft-list' });
-  private readonly buildHead = el('div', { class: 'upg-where' });
-  private readonly buildList = el('div', { class: 'craft-list' });
-  private readonly bpList = el('div', { class: 'craft-list' });
 
   constructor(
     private readonly deps: CraftDeps,
@@ -150,20 +106,15 @@ export class CraftPanel extends Panel {
     super('🛠️ Chế tạo', 'panel-craft', onClose);
     const list = el('div', { class: 'craft-list' });
     // Plain recipes first, then gear by set (tier 1 → 3, parts in GEAR_PARTS order), each set under a heading.
-    // Clothing (cloak) is gear but no set: listed with the plain recipes.
-    const setGear = (id: ItemId) => {
-      const g = ITEMS[id].gear;
-      return g && g.part !== 'cloak' ? g : undefined;
-    };
     const gearOrder = (r: RecipeDef) => {
-      const g = setGear(r.out);
+      const g = ITEMS[r.out].gear;
       return g ? g.tier * 10 + GEAR_PARTS.indexOf(g.part) : 0;
     };
     const ordered = RECIPES.map((r, i) => ({ r, i })).sort((a, b) => gearOrder(a.r) - gearOrder(b.r) || a.i - b.i);
     let lastTier = 0;
     for (const { r: recipe } of ordered) {
       const out = ITEMS[recipe.out];
-      const tier = setGear(recipe.out)?.tier ?? 0;
+      const tier = out.gear?.tier ?? 0;
       if (tier && tier !== lastTier) {
         const head = el('div', { class: 'craft-group', 'data-tier': String(tier), text: `🛡️ Trang bị · ${GEAR_TIERS[tier].name}` });
         head.style.setProperty('--gear-color', GEAR_TIERS[tier].color);
@@ -175,9 +126,8 @@ export class CraftPanel extends Panel {
       const btn = el('button', { class: 'btn btn-primary btn-small', text: 'Chế tạo', onclick: () => this.deps.craft(recipe.id) });
       const upgBtn = el('button', { class: 'btn btn-small hidden', text: '⚒ Nâng cấp', title: 'Bạn đã có món này: nâng cấp nó', onclick: () => this.setTab('upgrade') });
       const lock = el('div', { class: 'craft-lock hidden' });
-      const bp = el('div', { class: 'craft-bp hidden' });
       const icon = el('div', { class: 'craft-icon', text: out.icon });
-      setGearTier(icon, out.gear?.tier ?? 0);
+      setGearTier(icon, tier);
       bindTip(icon, () => itemTip({ item: recipe.out, qty: recipe.qty }));
       list.append(
         el('div', { class: 'craft-row', 'data-recipe': recipe.id }, [
@@ -185,23 +135,19 @@ export class CraftPanel extends Panel {
           el('div', { class: 'craft-info' }, [
             el('div', { class: 'craft-name', text: recipe.qty > 1 ? `${out.name} ×${recipe.qty}` : out.gear ? `${out.name} · ${GEAR_PART_INFO[out.gear.part].name}` : out.name }),
             cost,
-            recipe.returns ? el('div', { class: 'craft-returns muted', text: `↩ Trả lại: ${Object.entries(recipe.returns).map(([i, n]) => `${ITEMS[i as ItemId].icon} ${ITEMS[i as ItemId].name} ×${n}`).join(', ')}` }) : null,
             station,
-            bp,
             lock,
           ]),
           btn,
           upgBtn,
         ]),
       );
-      this.rows.push({ recipe, cost, station, lock, bp, btn, upgBtn });
+      this.rows.push({ recipe, cost, station, lock, btn, upgBtn });
     }
     const tabs = el('div', { class: 'craft-tabs' });
     const tabDefs: [Tab, string][] = [
       ['craft', '🛠️ Chế tạo'],
       ['upgrade', '⚒ Nâng cấp'],
-      ['build', '🏗 Công trình'],
-      ['blueprints', '📘 Bản thiết kế'],
     ];
     for (const [id, label] of tabDefs) {
       const b = el('button', { class: 'mk-tab', text: label, onclick: () => this.setTab(id) });
@@ -228,27 +174,13 @@ export class CraftPanel extends Panel {
           `Tối đa +${ITEM_MAX_LEVEL}, từ +4 cần thêm mảnh cổ vật ${ITEMS.ancient_shard.icon}. Cấp nâng cấp đi theo món đồ (đổi ô, cất kho, mặc vào vẫn giữ); Chợ không nhận đồ đã nâng cấp.`,
       }),
     ]);
-    const buildView = el('div', { class: 'craft-view' }, [
-      this.buildHead,
-      this.buildList,
-      el('div', {
-        class: 'hint',
-        text: 'Công trình chỉ đặt được trong hàng rào nhà mình, mỗi ô một công trình, không đặt lên nhà. Nâng cấp nhà để đặt được nhiều hơn. Thu lại (E vào công trình) được trả đủ nguyên liệu.',
-      }),
-    ]);
-    const bpView = el('div', { class: 'craft-view' }, [
-      this.bpList,
-      el('div', { class: 'hint', text: '📘 Dùng vật phẩm Bản thiết kế (F hoặc chuột phải trong túi) để học. Đã biết thì giữ lại được để bán, giao dịch.' }),
-    ]);
     this.views.set('craft', craftView);
     this.views.set('upgrade', upgradeView);
-    this.views.set('build', buildView);
-    this.views.set('blueprints', bpView);
-    this.body.append(tabs, craftView, upgradeView, buildView, bpView);
+    this.body.append(tabs, craftView, upgradeView);
     this.setTab('craft');
   }
 
-  setTab(tab: Tab): void {
+  private setTab(tab: Tab): void {
     this.tab = tab;
     for (const [id, b] of this.tabBtns) b.classList.toggle('active', id === tab);
     for (const [id, v] of this.views) v.classList.toggle('hidden', id !== tab);
@@ -260,14 +192,7 @@ export class CraftPanel extends Panel {
     const inv = this.deps.getInv();
     const near: Partial<Record<StationType, boolean>> = {};
     const home = this.deps.atHome();
-    // Inside the own fence the workbench and campfire count as present; the medical station never does (place one).
-    for (const r of this.rows) {
-      const st = r.recipe.station;
-      if (st && near[st] === undefined) near[st] = (home && st !== 'medical') || this.deps.stationNear(st);
-    }
-    const known = this.deps.getBlueprints() ?? [];
-    const houseLevel = this.deps.ownHouseLevel();
-    const placed = this.deps.ownStructures();
+    for (const r of this.rows) if (r.recipe.station && near[r.recipe.station] === undefined) near[r.recipe.station] = home || this.deps.stationNear(r.recipe.station);
     // Upgrades need the workbench, like crafting: inside the (town) house fence or near one.
     const bench = near.workbench ?? (home || this.deps.stationNear('workbench'));
     const eff = this.deps.getEffects();
@@ -278,26 +203,17 @@ export class CraftPanel extends Panel {
     const effSig = `${eff.damageMult}|${eff.gatherBonus.tree},${eff.gatherBonus.rock},${eff.gatherBonus.bush}`;
     const stored = this.deps.getStored() ?? [];
     const equip = this.deps.getEquip();
-    const placedSig = [...placed].map(([t, n]) => `${t}${n}`).join(',');
-    const sig = `${this.tab}|${invCountsSig(inv)}|${home ? 1 : 0}${bench ? 1 : 0}${near.campfire ? 1 : 0}${near.medical ? 1 : 0}|${upgSig}|${effSig}|${stored.join(',')}|${equipSig(equip)}|${known.join(',')}|${houseLevel}|${placedSig}`;
+    const sig = `${this.tab}|${invCountsSig(inv)}|${home ? 1 : 0}${bench ? 1 : 0}${near.campfire ? 1 : 0}|${upgSig}|${effSig}|${stored.join(',')}|${equipSig(equip)}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     if (this.tab === 'upgrade') this.renderUpgrades(inv, eff, home, bench, stored, equip);
-    if (this.tab === 'build') this.renderBuild(inv, known, houseLevel, placed);
-    if (this.tab === 'blueprints') this.renderBlueprints(known);
     for (const r of this.rows) {
       r.cost.replaceChildren(costChips(r.recipe.cost, inv));
       const afford = canAfford(inv, r.recipe.cost);
       let stationOk = true;
       if (r.recipe.station && r.station) {
         stationOk = !!near[r.recipe.station];
-        const st = r.recipe.station;
-        r.station.textContent =
-          st === 'medical'
-            ? `${stationOk ? '✔' : '✘'} Cần ở gần: ${STATION_NAMES[st]} (công trình đặt trong rào)`
-            : home
-              ? `✔ ${STATION_NAMES[st]}: có sẵn trong nhà`
-              : `${stationOk ? '✔' : '✘'} Cần ở gần: ${STATION_NAMES[st]} (hoặc về nhà)`;
+        r.station.textContent = home ? `✔ ${STATION_NAMES[r.recipe.station]}: có sẵn trong nhà` : `${stationOk ? '✔' : '✘'} Cần ở gần: ${STATION_NAMES[r.recipe.station]} (hoặc về nhà)`;
         r.station.className = `craft-station ${stationOk ? 'ok' : 'bad'}`;
       }
       // One of each tool / weapon / gear piece: owned (bag, house storage or worn) → upgrade it instead (the server refuses too).
@@ -309,77 +225,9 @@ export class CraftPanel extends Panel {
       r.lock.textContent = inBag ? '✔ Đã có: chỉ nâng cấp được' : worn ? '✔ Đang mặc: chỉ nâng cấp được' : owned ? '📦 Đang ở kho nhà: lấy ra để nâng cấp' : '';
       r.btn.classList.toggle('hidden', owned);
       r.upgBtn.classList.toggle('hidden', !inBag && !worn);
-      const needBp = r.recipe.blueprint && !known.includes(r.recipe.blueprint) ? r.recipe.blueprint : null;
-      r.bp.textContent = needBp ? `📘 Cần bản thiết kế: ${BLUEPRINTS[needBp].name}` : '';
-      r.bp.classList.toggle('hidden', !needBp);
-      r.btn.closest('.craft-row')?.classList.toggle('locked', !!needBp);
-      r.btn.disabled = !afford || !stationOk || !!needBp;
-      r.btn.title = needBp
-        ? `Chưa biết bản thiết kế ${BLUEPRINTS[needBp].name} (${blueprintSources(needBp).join(' · ')})`
-        : !afford
-          ? 'Không đủ nguyên liệu'
-          : !stationOk
-            ? 'Cần ở gần trạm chế tạo hoặc trong hàng rào nhà'
-            : '';
+      r.btn.disabled = !afford || !stationOk;
+      r.btn.title = !afford ? 'Không đủ nguyên liệu' : !stationOk ? 'Cần ở gần trạm chế tạo hoặc trong hàng rào nhà' : '';
     }
-  }
-
-  /** "🏗 Công trình": every placeable structure with cost, blueprint lock, what it does, count, and "Đặt". */
-  private renderBuild(inv: Inventory, known: readonly BlueprintId[], houseLevel: number | null, placed: Map<BuildingType, number>): void {
-    let used = 0;
-    for (const n of placed.values()) used += n;
-    const max = houseLevel === null ? 0 : structureLimit(houseLevel);
-    this.buildHead.textContent =
-      houseLevel === null ? '✘ Không có nhà ở đây (công trình chỉ đặt trong rào nhà mình)' : `🏗 Đã đặt ${used}/${max} công trình (nhà cấp ${houseLevel}: tối đa ${max})`;
-    this.buildHead.className = `upg-where ${houseLevel !== null && used < max ? 'ok' : 'bad'}`;
-    const rows: HTMLElement[] = [];
-    for (const type of PLACEABLE) {
-      const def = BUILDINGS[type];
-      const needBp = def.blueprint && !known.includes(def.blueprint) ? def.blueprint : null;
-      const afford = canAfford(inv, def.cost);
-      const full = houseLevel === null || used >= max;
-      const n = placed.get(type) ?? 0;
-      const why = needBp ? `Chưa biết bản thiết kế ${BLUEPRINTS[needBp].name}` : full ? 'Đã đặt tối đa công trình (nâng cấp nhà để đặt thêm)' : !afford ? 'Không đủ nguyên liệu' : '';
-      const icon = el('div', { class: 'craft-icon', text: def.icon });
-      rows.push(
-        el('div', { class: `craft-row struct-row-build${needBp ? ' locked' : ''}` }, [
-          icon,
-          el('div', { class: 'craft-info' }, [
-            el('div', { class: 'craft-name' }, [el('span', { text: def.name }), n ? el('span', { class: 'upg-slot', text: `đã đặt ${n}` }) : null]),
-            el('div', { class: 'craft-cost' }, [costChips(def.cost, inv)]),
-            needBp ? el('div', { class: 'craft-bp', text: `📘 Cần bản thiết kế: ${BLUEPRINTS[needBp].name} · ${blueprintSources(needBp).join(' · ')}` }) : null,
-            el('div', { class: 'struct-does' }, structureLines(def).map((l) => el('div', { text: l }))),
-          ]),
-          el('button', { class: 'btn btn-primary btn-small', text: '📍 Đặt', disabled: !!why, title: why || 'Chọn ô trong hàng rào nhà', onclick: () => this.deps.startPlace(type) }),
-        ]),
-      );
-    }
-    this.buildList.replaceChildren(...rows);
-  }
-
-  /** "📘 Bản thiết kế": every blueprint by tier, learned or not, what it unlocks and where to find it. */
-  private renderBlueprints(known: readonly BlueprintId[]): void {
-    const rows: HTMLElement[] = [];
-    const tierName = { 1: 'Cấp 1 · Sinh tồn cơ bản', 2: 'Cấp 2 · Sinh tồn cải tiến', 3: 'Cấp 3 · Phát triển khu định cư' } as const;
-    for (const tier of [1, 2, 3] as const) {
-      rows.push(el('div', { class: 'craft-group', text: `📘 ${tierName[tier]}` }));
-      for (const id of BLUEPRINT_IDS) {
-        const b = BLUEPRINTS[id];
-        if (b.tier !== tier) continue;
-        const have = known.includes(id);
-        rows.push(
-          el('div', { class: `craft-row bp-row${have ? ' known' : ' locked'}` }, [
-            el('div', { class: 'craft-icon', text: have ? '📘' : '🔒' }),
-            el('div', { class: 'craft-info' }, [
-              el('div', { class: 'craft-name' }, [el('span', { text: b.name }), el('span', { class: `bp-state ${have ? 'ok' : ''}`, text: have ? '✔ Đã biết' : 'Chưa biết' })]),
-              el('div', { class: 'muted', text: b.desc }),
-              have ? null : el('div', { class: 'bp-src', text: `Tìm ở: ${blueprintSources(id).join(' · ') || '—'}` }),
-            ]),
-          ]),
-        );
-      }
-    }
-    this.bpList.replaceChildren(...rows);
   }
 
   /**

@@ -203,9 +203,6 @@ export const NIGHT_QUIET_MARGIN = 25;
  * Whether depleted resource nodes (trees, rocks, bushes) grow back. Off since 2026-12-17: a node that is
  * used up is gone for good, so players have to travel further and further for resources. Turning it back on
  * makes nodes regrow after NODES[kind].respawnSec of open-world time.
- * Survival 2026-12-18: leave this off. Renewable kinds (NodeDef.regrowSec) now come back by density instead: the
- * world keeps each kind near a target count, regrowing at random fitting spots away from players and fences
- * (server/src/nodes.ts), not on the tile that was used up.
  */
 export const NODES_REGROW = false;
 /** Armor restored per wood when repairing (architect talent raises it, see talentEffects). */

@@ -22,9 +22,7 @@ import { rarityMult } from './rarity';
 import type { Equipment, GearPart, GearTier, ItemId, Slot } from './types';
 
 /** Display order of the equipment slots. */
-export const GEAR_PARTS: GearPart[] = ['weapon', 'armor', 'hands', 'feet', 'cloak'];
-/** The four parts of a gear set (the cloak, survival 2026-12-18, is clothing and not part of any set). */
-export const SET_PARTS: GearPart[] = ['weapon', 'armor', 'hands', 'feet'];
+export const GEAR_PARTS: GearPart[] = ['weapon', 'armor', 'hands', 'feet'];
 
 /** Slot names and placeholder icons (shown in an empty slot). */
 export const GEAR_PART_INFO: Record<GearPart, { name: string; icon: string }> = {
@@ -32,7 +30,6 @@ export const GEAR_PART_INFO: Record<GearPart, { name: string; icon: string }> = 
   armor: { name: 'Áo giáp', icon: '🛡️' },
   hands: { name: 'Găng tay', icon: '🧤' },
   feet: { name: 'Giày', icon: '🥾' },
-  cloak: { name: 'Áo khoác', icon: '🧥' },
 };
 
 /** Set names and their UI color (slot border, tooltip title). */
@@ -75,7 +72,7 @@ export function gearPieceStats(slot: Slot | null | undefined): { atk: number; de
 export function gearSetTier(equip: Equipment | null | undefined): GearTier | null {
   if (!equip) return null;
   let tier: GearTier | null = null;
-  for (const part of SET_PARTS) {
+  for (const part of GEAR_PARTS) {
     const s = equip[part];
     const g = s ? ITEMS[s.item].gear : undefined;
     if (!g || g.part !== part) return null;

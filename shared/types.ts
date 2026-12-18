@@ -1,4 +1,3 @@
-import type { BlueprintId } from './survival';
 /**
  * Core shared types.
  *
@@ -15,8 +14,7 @@ import type { BlueprintId } from './survival';
 export const Terrain = { Grass: 0, Water: 1, Sand: 2, Forest: 3, Rocky: 4, DungeonFloor: 5, DungeonWall: 6 } as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
-/** herb, mushroom, clay, sand (survival 2026-12-18, survival.ts): gathered by hand or any tool. */
-export type NodeKind = 'tree' | 'rock' | 'bush' | 'herb' | 'mushroom' | 'clay' | 'sand';
+export type NodeKind = 'tree' | 'rock' | 'bush';
 /**
  * nest_lord = Chúa ổ: a monster nest's boss, out once the nest's guards are all dead (see NestSystem).
  * skeleton, bat, dungeon_lord (2026-12-17): dungeon monsters (dungeon.ts); dungeon_lord is the boss of every dungeon floor.
@@ -35,11 +33,8 @@ export type MonsterKind =
   | 'shadow_stalker'
   | 'poison_crawler'
   | 'necromancer'
-  | 'rock_golem'
-  // Survival 2026-12-18: passive animal (hunting), flees from players.
-  | 'deer';
-/** medical (2026-12-18): only a placed medical station counts (not 'inside the fence'). */
-export type StationType = 'workbench' | 'campfire' | 'medical';
+  | 'rock_golem';
+export type StationType = 'workbench' | 'campfire';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
 export type BiomeId = 'forest' | 'rocky' | 'meadow';
@@ -59,19 +54,7 @@ export type BuildingType =
   | 'workbench'
   | 'bed'
   | 'spikes'
-  | 'tower'
-  // Survival structures (2026-12-18, survival.ts STRUCTURE_TYPES; campfire and bed are reused).
-  | 'water_filter'
-  | 'charcoal_filter'
-  | 'rain_collector'
-  | 'water_barrel'
-  | 'boiling_pot'
-  | 'purifier'
-  | 'well'
-  | 'food_dryer'
-  | 'farm_plot'
-  | 'compost_bin'
-  | 'medical_station';
+  | 'tower';
 
 export type ItemId =
   | 'wood'
@@ -118,54 +101,10 @@ export type ItemId =
   | 'scroll_warrior'
   | 'scroll_ranger'
   | 'scroll_guardian'
-  | 'scroll_druid'
-  // Survival 2026-12-18 (survival.ts). Water.
-  | 'empty_bottle'
-  | 'water_dirty'
-  | 'water_filtered'
-  | 'water_pure'
-  // Resources.
-  | 'sand'
-  | 'gravel'
-  | 'clay'
-  | 'charcoal'
-  | 'cloth'
-  | 'herb'
-  | 'hide'
-  | 'bone'
-  | 'fertilizer'
-  // Food.
-  | 'fish_raw'
-  | 'fish_cooked'
-  | 'smoked_fish'
-  | 'dried_meat'
-  | 'mushroom'
-  | 'carrot'
-  | 'potato'
-  | 'baked_potato'
-  | 'vegetable_soup'
-  | 'fish_stew'
-  | 'spoiled_food'
-  | 'carrot_seed'
-  | 'potato_seed'
-  | 'herb_seed'
-  // Medicine.
-  | 'herbal_medicine'
-  | 'antiseptic'
-  | 'medicine'
-  | 'medkit'
-  // Tools, clothing (gear part 'cloak').
-  | 'fishing_rod'
-  | 'tent'
-  | 'warm_cloak'
-  | 'raincoat'
-  | 'winter_coat'
-  // Blueprint items (survival.ts blueprintItem): one per BlueprintId.
-  | `bp_${BlueprintId}`;
+  | 'scroll_druid';
 
 /** Equipment slots (trang bị, gear.ts): weapon (vũ khí), armor (áo giáp), hands (găng tay), feet (giày). */
-/** cloak (áo khoác, 2026-12-18): clothing for warmth / rain (ItemDef.warmth, rainproof); not part of gear sets. */
-export type GearPart = 'weapon' | 'armor' | 'hands' | 'feet' | 'cloak';
+export type GearPart = 'weapon' | 'armor' | 'hands' | 'feet';
 /** Gear set tier: 1 Bộ Thợ săn, 2 Bộ Tinh thạch, 3 Bộ Cổ vương. */
 export type GearTier = 1 | 2 | 3;
 
@@ -249,12 +188,7 @@ export type StatusId =
   | 'counter'
   | 'spirit'
   | 'evade'
-  | 'focus'
-  // Survival 2026-12-18 (survival.ts): illness and buffs on players.
-  | 'sick'
-  | 'infected'
-  | 'clean'
-  | 'well_fed';
+  | 'focus';
 
 /** Monster tier (data.ts MONSTER_TIERS): normal is the default (missing); bosses are bosses by kind. */
 export type MonsterTier = 'elite' | 'champion';

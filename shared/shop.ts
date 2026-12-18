@@ -15,7 +15,6 @@
  * marketPost is refused when there are not enough plain copies (countPlain).
  */
 import { ITEMS, gatherPower, weaponDamage } from './data';
-import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem } from './survival';
 import type { Cost, ItemId, NodeKind, Slot } from './types';
 
 // ---------------------------------------------------------------- Shop
@@ -42,14 +41,6 @@ export const SHOP_ITEMS: ShopEntry[] = [
   { item: 'arrow', price: 2 },
   { item: 'bandage', price: 16 },
   { item: 'water', price: 2 },
-  // Survival 2026-12-18: bottles, seeds, cloth, charcoal, and the blueprints that have a price (BlueprintDef.price).
-  { item: 'empty_bottle', price: 5 },
-  { item: 'carrot_seed', price: 4 },
-  { item: 'potato_seed', price: 6 },
-  { item: 'herb_seed', price: 6 },
-  { item: 'cloth', price: 8 },
-  { item: 'charcoal', price: 6 },
-  ...BLUEPRINT_IDS.filter((id) => BLUEPRINTS[id].price).map((id) => ({ item: blueprintItem(id), price: BLUEPRINTS[id].price! })),
 ];
 
 /** Coins per unit to buy `item` from the shop, or null when the shop does not trade it. */

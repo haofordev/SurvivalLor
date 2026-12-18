@@ -91,12 +91,6 @@ export function handleChestPut(game: Game, s: Session, p: Player, m: Msg): void 
   const b = usableChest(game, s, p, m.id);
   const stack = p.inv[m.invSlot];
   if (!b || !stack) return;
-  // Survival containers with `accepts` (water barrel: bottles only).
-  const accepts = b.type === 'core' ? undefined : BUILDINGS[b.type].accepts;
-  if (accepts && !accepts.includes(stack.item)) {
-    game.toast(s, `${BUILDINGS[b.type].name} chỉ chứa: ${accepts.map((i) => ITEMS[i].name).join(', ')}`, 'error');
-    return;
-  }
   const left = addSlot(b.slots!, stack); // an upgraded item keeps its level
   if (left === stack.qty) {
     game.toast(s, b.type === 'core' ? 'Kho nhà đã đầy' : 'Rương đã đầy', 'error');

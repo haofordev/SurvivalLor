@@ -40,14 +40,13 @@ const CONTROLS: [string, string][] = [
   ['Space', 'Đánh mục tiêu gần nhất (quái trước)'],
   ['Q · Z · X · V', 'Dùng kỹ năng trên thanh kỹ năng (ngắm theo con trỏ chuột / quái dưới chuột)'],
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
-  ['F', 'Dùng vật phẩm đang cầm (ăn, uống, băng bó, học bản thiết kế, dựng lều) · đứng sát hồ: uống nước; cầm 🫙 bình rỗng thì múc nước; cầm 🎣 cần câu thì câu cá'],
+  ['F', 'Dùng vật phẩm đang cầm (ăn, uống Bình nước, băng bó) · đứng sát sông, hồ: uống nước'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
   ['O', 'Nhân vật: lớp, chỉ số (cộng điểm), sức mạnh, ngoại hình, Cuộn lớp'],
   ['C', 'Chế tạo, nâng cấp công cụ / vũ khí (trong hàng rào nhà có sẵn mọi trạm)'],
-  ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ, 💤 ngủ · công trình: lửa trại, bộ lọc, luống đất, giường… · mở rương báu · cổng hầm ngục'],
+  ['E / Chuột phải', 'Nhà: nâng cấp, gia cố, sửa, kho đồ · mở rương báu, rương · vào cổng hầm ngục, xuống cầu thang, ra cổng'],
   ['R', 'Sửa nhà nhanh bằng gỗ (đứng trong hàng rào)'],
   ['M', 'Bản đồ toàn thế giới'],
-  ['N', 'Nhật ký: lời người đi trước, chương truyện'],
   ['T', 'Thiên phú (chỉ số bị động)'],
   ['J', 'Kỹ năng chủ động của lớp: học, tẩy điểm, gắn vào ô Q / Z / X / V'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
@@ -62,24 +61,10 @@ const CONTROLS: [string, string][] = [
 
 const pct = (x: number) => Math.round(x * 100);
 
-/** Survival basics (survival 2026-12-18, shared/survival.ts). */
-function survivalTips(): HTMLElement {
-  return el('div', { class: 'tips tips-survival' }, [
-    el('div', { class: 'tips-head', text: '🏕️ Sinh tồn' }),
-    el('div', { text: '💧 Khát: nước hồ chưa lọc dễ gây đau bụng; nước biển (mép bản đồ) không uống được. Cầm 🫙 bình rỗng đứng sát hồ bấm F để múc, rồi cho vào Bộ lọc nước (E). Nồi đun, giếng, máy lọc cho nước sạch hơn.' }),
-    el('div', { text: '🍖 Thịt, cá, nấm sống dễ gây bệnh và đồ ăn để lâu bị ôi: nấu trên Lửa trại (E vào lửa, cho đồ và chất đốt vào), phơi khô trên Giàn phơi. Món ăn bổ dưỡng cho trạng thái No đủ chất.' }),
-    el('div', { text: '🥱 Mệt: ngủ ở nhà (E vào nhà → 💤 Ngủ), trên giường, hoặc dựng lều ngoài hoang dã (ban ngày). Mọi người cùng ngủ thì đêm trôi nhanh (trừ trăng máu). Bấm phím bất kỳ để dậy.' }),
-    el('div', { text: '🌡️ Thân nhiệt: mưa làm ướt và lạnh, rét đậm, bão rất lạnh, nắng nóng làm khát nhanh. Mặc áo khoác (ô thứ 5 trong Túi đồ), đứng gần lửa trại, ở trong rào nhà.' }),
-    el('div', { text: '🤢 Đau bụng: uống thuốc thảo dược. 🦠 Nhiễm trùng (vết thương chảy máu): thuốc sát trùng. Trạm y tế làm thuốc tốt hơn.' }),
-    el('div', { text: '🏗 Công trình (C → 🏗 Công trình): đặt trong rào nhà mình, nhiều loại cần 📘 bản thiết kế (rương báu, ổ quái, hầm ngục, nhiệm vụ, cửa hàng). Thu lại được, trả đủ nguyên liệu.' }),
-    el('div', { text: '🎣 Câu cá: cầm cần câu sát hồ bấm F, đứng yên. 🦌 Nai cho thịt, da, xương. 🌱 Trồng rau trên Luống đất: gieo hạt, tưới nước, bón phân.' }),
-  ]);
-}
-
 /** Gear pieces of a set in slot order, e.g. "🔪 Dao săn (công +10%) · 🦺 Áo da (thủ +10) · …". */
 function setPieces(tier: GearTier): string {
   const defs = (Object.values(ITEMS) as ItemDef[])
-    .filter((d) => d.gear?.tier === tier && d.gear.part !== 'cloak')
+    .filter((d) => d.gear?.tier === tier)
     .sort((a, b) => GEAR_PARTS.indexOf(a.gear!.part) - GEAR_PARTS.indexOf(b.gear!.part));
   return defs
     .map((d) => {
@@ -122,11 +107,10 @@ function classTips(): HTMLElement {
 function gearTips(): HTMLElement {
   const sets = ([1, 2, 3] as GearTier[]).map((t) => `${GEAR_TIERS[t].name} +${GEAR_SET_BONUS[t].atk}/+${GEAR_SET_BONUS[t].def}`).join(', ');
   const slots = GEAR_PARTS.map((p) => GEAR_PART_INFO[p].name).join(', ');
-  const nSlots = GEAR_PARTS.length;
   const crystal = `${ITEMS.crystal.icon} ${ITEMS.crystal.name.toLowerCase()}`;
   return el('div', { class: 'tips tips-gear' }, [
     el('div', { class: 'tips-head', text: '🛡️ Trang bị' }),
-    el('div', { text: `${nSlots} ô trang bị trong Túi đồ (I): ${slots} (áo khoác giữ ấm, chống mưa, không thuộc bộ nào). Chuột phải một món trong túi để mặc; bấm hoặc chuột phải ô đang mặc để tháo.` }),
+    el('div', { text: `4 ô trang bị trong Túi đồ (I): ${slots}. Chuột phải một món trong túi để mặc; bấm hoặc chuột phải ô đang mặc để tháo.` }),
     el('div', {
       text:
         `⚔ Công +X%: mọi đòn đánh quái (cả cung) mạnh thêm X%, cộng thêm vào vũ khí đang cầm. ` +
@@ -203,7 +187,6 @@ export class HelpPanel extends Panel {
     onClose: () => void,
     logout: () => void,
     private readonly getDay: () => number,
-    openChangelog?: () => void,
   ) {
     super('❓ Hướng dẫn', 'panel-help', onClose);
     const table = el('div', { class: 'help-table' });
@@ -219,7 +202,7 @@ export class HelpPanel extends Panel {
           text: `🏃 Vừa đánh xong thì chạy chậm lại một nhịp (${ATTACK_SLOW_SEC} giây còn ${pct(ATTACK_SLOW_MULT)}% tốc độ): đánh rồi chạy không còn dễ.`,
         }),
         el('div', {
-          text: `⚡ Thể lực hồi đầy sau khoảng ${Math.round(STAMINA_FULL_REGEN_SEC / 60)} phút; ăn hoặc uống nước để hồi nhanh: F khi cầm đồ ăn hoặc bình nước ${ITEMS.water.icon}, hoặc F khi đứng sát hồ.`,
+          text: `⚡ Thể lực hồi đầy sau khoảng ${Math.round(STAMINA_FULL_REGEN_SEC / 60)} phút; ăn hoặc uống nước để hồi nhanh: F khi cầm đồ ăn hoặc ${ITEMS.water.name} ${ITEMS.water.icon}, hoặc F khi đứng sát sông, hồ.`,
         }),
         el('div', { text: '🏠 Mỗi người có sẵn một ngôi nhà có hàng rào. Nâng cấp nhà để rào rộng hơn, giáp dày hơn, kho to hơn; từ cấp 4 nhà có tháp tự bắn quái.' }),
         el('div', { text: '🛡 Giáp nhà là hàng rào: quái đánh vào rào làm mất giáp, đêm càng về sau mỗi đòn càng đau. Sửa bằng gỗ (R), gia cố bằng đá.' }),
@@ -249,15 +232,11 @@ export class HelpPanel extends Panel {
             'Dưới nửa máu boss gọi quân, gần chết thì cuồng nộ (nhanh hơn). Kéo boss đi quá xa thì nó về hang và hồi máu nhanh. Nên đi đánh cùng nhau.',
         }),
       ]),
-      survivalTips(),
       classTips(),
       combatTips(),
       gearTips(),
       dungeonTips(),
-      el('div', { class: 'help-footer' }, [
-        openChangelog ? el('button', { class: 'btn btn-small', text: '📰 Có gì mới', onclick: openChangelog }) : null,
-        el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: logout }),
-      ]),
+      el('div', { class: 'help-footer' }, [el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: logout })]),
     );
     this.refresh(true);
   }

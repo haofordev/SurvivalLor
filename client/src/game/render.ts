@@ -19,7 +19,6 @@
 import { isTouchDevice } from './touch';
 import {
   BUILDINGS,
-  CROPS,
   DUNGEON_FLOORS,
   DUNGEON_LIGHT,
   EARLY_DAYS,
@@ -31,7 +30,6 @@ import {
   NEST_RADIUS,
   STATUSES,
   NEST_TIER_BONUS,
-  ITEMS,
   NODES,
   PLAYER_RADIUS,
   coreLevelDef,
@@ -40,15 +38,11 @@ import {
   rangedOf,
   safeRadius,
 } from '../../../shared/index';
-import type { BuildingState, BuildingType, DungeonView, ItemId, Landmark, MonsterKind, NodeKind, NodeState, StatusId, TimeState, TreasureState } from '../../../shared/index';
-import { ICON, itemIcon } from './art/icons';
-import { PROP_K, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
-import { tintOf, type PixelSprite } from './art/raster';
-import { WeatherFx } from './weather';
+import type { BuildingState, BuildingType, DungeonView, Landmark, MonsterKind, NodeKind, NodeState, StatusId, TimeState, TreasureState } from '../../../shared/index';
 import { clockText, powerText } from '../ui/dungeon';
 import { hashString, rng } from '../util/color';
 import { WallBlocks, WALL_H } from './blocks';
-import { FLY_HEIGHT, Figures, MONSTER_HALF_W, MONSTER_TOP, PLAYER_TOP, VIEW_PER_PX, monsterTop, tierScale, type EyeSink } from './characters';
+import { FLY_HEIGHT, Figures, MONSTER_HALF_W, MONSTER_TOP, PLAYER_TOP, monsterTop, tierScale, type EyeSink } from './characters';
 import type { MonsterView, PlayerView, RemotePlayer } from './entities';
 import type { FxLayer } from './fx';
 import { ISO_H, ISO_LIFT, ISO_W, UPRIGHT_SCALE, isoMatrix, isoX, isoY, unIso } from './iso';
@@ -117,10 +111,9 @@ const EXIT_RGB: [number, number, number] = [90, 170, 255];
 const STAIRS_RGB: [number, number, number] = [255, 205, 90];
 
 /** Buildings drawn flat under everything else. */
-const GROUND: Partial<Record<BuildingType, true>> = { floor_wood: true, spikes: true };
+const GROUND: Partial<Record<BuildingType, true>> = { floor_wood: true, bed: true, spikes: true };
 /** Foot line of each building sprite (sprite tile units from the tile's top): where it stands on the ground. */
-/** Survival structures (pixel props, art/props.ts) are anchored at their tile center and need no entry. */
-const BUILDING_FOOT: Partial<Record<BuildingType, number>> = {
+const BUILDING_FOOT: Record<BuildingType, number> = {
   core: 1,
   wall_wood: 1,
   wall_stone: 1,
@@ -135,9 +128,9 @@ const BUILDING_FOOT: Partial<Record<BuildingType, number>> = {
   spikes: 1,
 };
 /** Foot line of each node sprite (its baked shadow). */
-const NODE_FOOT: Partial<Record<NodeKind, number>> = { tree: 0.88, rock: 0.8, bush: 0.78 };
+const NODE_FOOT: Record<NodeKind, number> = { tree: 0.88, rock: 0.8, bush: 0.78 };
 /** Top of each node above the ground, tiles (labels, bars). */
-export const NODE_TOP: Record<NodeKind, number> = { tree: 1.72, rock: 0.78, bush: 0.72, herb: 0.4, mushroom: 0.35, clay: 0.35, sand: 0.4 };
+const NODE_TOP: Record<NodeKind, number> = { tree: 1.72, rock: 0.78, bush: 0.72 };
 /** Houses are drawn this much bigger in the iso view (the fence ellipse is wide). */
 const HOUSE_ISO = 1.2;
 const UI_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
@@ -259,11 +252,6 @@ export class Renderer implements EyeSink {
   private readonly selfBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
   private selfKey = 0;
   private readonly hb = { x0: 0, y0: 0, x1: 0, y1: 0, u: 0, ax: 0, ay: 0 };
-  /** Last pixel-prop sprite per structure (fallback while the build budget is spent; top height for labels). */
-  private readonly propLast = new WeakMap<BuildingState, PixelSprite>();
-  /** Placement ghost (agent C: setGhost), drawn over the night layer so it reads at night. */
-  private ghost: { type: BuildingType; x: number; y: number; ok: boolean } | null = null;
-  private readonly weatherFx = new WeatherFx();
   /** project() bound once (fx.draw callback). */
   private readonly projectFn = (x: number, y: number, h = 0): [number, number] => this.project(x, y, h);
 
@@ -357,22 +345,6 @@ export class Renderer implements EyeSink {
       if (sx >= b.x0 && sx <= b.x1 && sy >= b.y0 && sy <= b.y1) return { kind: b.kind, id: b.id };
     }
     return null;
-  }
-
-  /**
-   * Placement ghost for a survival structure (C2S place): a see-through sprite on tile (tx, ty) with a green (ok) or
-   * red (refused) tint and tile outline. type null hides it. Cheap to call every frame.
-   */
-  setGhost(type: BuildingType | null, tx = 0, ty = 0, ok = true): void {
-    if (!type) {
-      this.ghost = null;
-      return;
-    }
-    const g = this.ghost ?? (this.ghost = { type, x: tx, y: ty, ok });
-    g.type = type;
-    g.x = Math.floor(tx);
-    g.y = Math.floor(ty);
-    g.ok = ok;
   }
 
   /** EyeSink: monster eye positions (device px) for the glow over the night layer. */
@@ -545,7 +517,6 @@ export class Renderer implements EyeSink {
     for (let i = 0; i < this.nItems; i++) order[i] = this.pool[i];
     order.sort(byKey);
     this.figures.setEyes(this);
-    propsFrame();
     for (let i = 0; i < order.length; i++) {
       const it = order[i];
       switch (it.k) {
@@ -592,9 +563,6 @@ export class Renderer implements EyeSink {
       this.drawFog(sc.fog, now);
     }
 
-    // Weather (open world only), over the night so rain and fog stay readable.
-    if (!dg) this.weatherFx.draw(ctx, sc.time.weather, W, H, now, dark, this.dpr, this.ox, this.oy);
-
     // World-space flat overlays (stay readable at night).
     this.ground();
     if (dark > 0.05 && !dg) {
@@ -604,7 +572,6 @@ export class Renderer implements EyeSink {
     this.drawBowRange(sc);
     this.drawInteraction(sc, now);
     sc.fx.drawWorld(ctx, now);
-    if (this.ghost) this.drawGhost(this.ghost);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (dark > 0.25) this.drawEyeGlow(dark);
 
@@ -613,7 +580,6 @@ export class Renderer implements EyeSink {
     sc.treasures.drawGlints(ctx, this, now, dark);
     sc.fx.draw(ctx, this.projectFn, now);
     this.drawLabels(sc, now);
-    this.drawStructMarks(sc, now);
     this.drawCompass(sc);
   }
 
@@ -646,15 +612,11 @@ export class Renderer implements EyeSink {
   }
 
   private drawNode(sc: Scene, n: NodeState, key: number, now: number): void {
-    if (isPixelNode(n.kind)) {
-      this.drawPixelNode(sc, n, now);
-      return;
-    }
     const sp = nodeSprite(n.kind, this.world.hash[n.y * this.world.w + n.x]);
     const u = UPRIGHT_SCALE * this.s;
     const ax = this.dx(n.x + 0.5, n.y + 0.5) + this.wobble(sc, n.id, now) * u;
     const ay = this.dy(n.x + 0.5, n.y + 0.5);
-    const foot = NODE_FOOT[n.kind] ?? 0.8;
+    const foot = NODE_FOOT[n.kind];
     const x0 = ax + (sp.ox - 0.5) * u;
     const y0 = ay + (sp.oy - foot) * u;
     const x1 = x0 + sp.w * u;
@@ -673,13 +635,9 @@ export class Renderer implements EyeSink {
       this.drawHouse(sc, b, key, wob, now);
       return;
     }
-    if (isPixelProp(b.type)) {
-      this.drawProp(b, key, wob, now);
-      return;
-    }
     const sp = buildingSprite(b.type);
     const u = UPRIGHT_SCALE * this.s;
-    const foot = BUILDING_FOOT[b.type] ?? 1;
+    const foot = BUILDING_FOOT[b.type];
     const ax = this.dx(b.x + 0.5, b.y + 0.5) + wob * u;
     const ay = this.dy(b.x + 0.5, b.y + 0.5);
     const x0 = ax + (sp.ox - 0.5) * u;
@@ -698,247 +656,6 @@ export class Renderer implements EyeSink {
       ctx.globalAlpha = 1;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
-  }
-
-  // ---------------------------------------------------------------- survival structures and nodes (pixel props)
-
-  /** Device px of model point (f, r, u) of a prop whose foot is at (ax, ay); into this.pt. */
-  private readonly pt = { x: 0, y: 0 };
-  private propPt(ax: number, ay: number, f: number, r: number, u: number): void {
-    this.pt.x = ax + ((f - r) * ISO_W * this.s) / 2;
-    this.pt.y = ay + ((f + r) * ISO_H * this.s) / 2 - u * PROP_K * ISO_LIFT * this.s;
-  }
-
-  /** A pixel sprite with its foot at device px (ax, ay); returns its box in this.hb. */
-  private blitPixel(sp: PixelSprite, ax: number, ay: number, alpha: number): void {
-    const d = this.s * VIEW_PER_PX;
-    const x = Math.round(ax - sp.ox * d);
-    const y = Math.round(ay - sp.oy * d);
-    const w = Math.round(sp.w * d);
-    const h = Math.round(sp.h * d);
-    const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.imageSmoothingEnabled = false;
-    if (alpha !== 1) ctx.globalAlpha = alpha;
-    ctx.drawImage(sp.c, x, y, w, h);
-    if (alpha !== 1) ctx.globalAlpha = 1;
-    ctx.imageSmoothingEnabled = true;
-    const hb = this.hb;
-    hb.x0 = x;
-    hb.y0 = y;
-    hb.x1 = x + w;
-    hb.y1 = y + h;
-    // emissive points (embers, lamps) glow over the night layer
-    const g = sp.glow;
-    for (let i = 0, j = 0; i < g.length; i += 3, j++) this.add(x + g[i] * d, y + g[i + 1] * d, Math.max(1, g[i + 2] * d * 0.35), sp.glowRgb[j]);
-  }
-
-  private drawProp(b: BuildingState, key: number, wob: number, now: number): void {
-    const L = propLook(b);
-    const sp = structureSprite(b.type, L, this.propLast.get(b) ?? null);
-    if (!sp) return;
-    this.propLast.set(b, sp);
-    const s = this.s;
-    const ax = this.dx(b.x + 0.5, b.y + 0.5) + wob * UPRIGHT_SCALE * s;
-    const ay = this.dy(b.x + 0.5, b.y + 0.5);
-    const d = s * VIEW_PER_PX;
-    // taller props turn see-through when they hide the own player
-    const tall = sp.oy * d > 0.55 * s;
-    const x0 = ax - sp.ox * d;
-    const y0 = ay - sp.oy * d;
-    const alpha = tall ? this.seeThrough(key, x0, y0, x0 + sp.w * d, ay - 0.15 * s) : 1;
-    this.blitPixel(sp, ax, ay, alpha);
-    const hb = this.hb;
-    this.pushBox('building', b.id, hb.x0, hb.y0, hb.x1, Math.max(hb.y1, ay + 0.1 * s));
-    this.propFx(b, L, ax, ay, alpha, now);
-  }
-
-  /** Live bits on top of a prop: flames, sparks, steam, drips, bubbles. */
-  private propFx(b: BuildingState, L: ReturnType<typeof propLook>, ax: number, ay: number, alpha: number, now: number): void {
-    const ctx = this.ctx;
-    const s = this.s;
-    const u = UPRIGHT_SCALE * s;
-    const k = Math.max(1, Math.round(s * VIEW_PER_PX));
-    const seed = b.x * 12.9898 + b.y * 78.233;
-    if (alpha !== 1) ctx.globalAlpha = alpha;
-    switch (b.type) {
-      case 'campfire':
-        if (L.lit) {
-          ctx.setTransform(u, 0, 0, u, ax, ay);
-          drawFlame(ctx, 0, -0.05, L.inN > 0 ? 0.36 : 0.46, now, seed);
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          this.sparks(ax, ay - 0.25 * s, now, seed, k, 4);
-        }
-        break;
-      case 'boiling_pot':
-        if (L.lit) {
-          ctx.setTransform(u, 0, 0, u, ax, ay);
-          drawFlame(ctx, -0.07, -0.02, 0.2, now, seed);
-          drawFlame(ctx, 0.08, -0.01, 0.17, now, seed + 2);
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-        }
-        if (L.busy) {
-          this.propPt(ax, ay, 0, 0, 0.6);
-          this.steam(this.pt.x, this.pt.y, now, seed, k);
-        }
-        break;
-      case 'water_filter':
-        if (L.busy || L.inN > 0) this.drip(ax, ay, 0, 0, 0.6, 0.24, now, seed, k);
-        break;
-      case 'charcoal_filter':
-        if (L.busy || L.inN > 0) this.drip(ax, ay, 0.29, 0.29, 0.27, 0.2, now, seed, k);
-        break;
-      case 'purifier':
-        if (L.busy) {
-          ctx.fillStyle = 'rgba(190,250,255,0.9)';
-          for (let i = 0; i < 4; i++) {
-            const e = (now * 0.0006 + i / 4 + seed) % 1;
-            this.propPt(ax, ay, -0.08 + Math.sin(i * 2.3) * 0.1, -0.08 + Math.cos(i * 1.7) * 0.1, 0.3 + e * 0.48);
-            ctx.fillRect(Math.round(this.pt.x), Math.round(this.pt.y), k, k);
-          }
-        }
-        break;
-      case 'compost_bin':
-        if (L.busy) {
-          this.propPt(ax, ay, 0, 0, 0.5);
-          ctx.fillStyle = 'rgba(30,30,30,0.85)';
-          for (let i = 0; i < 2; i++) {
-            const a = now * 0.004 * (i ? 1.3 : 1) + i * 3 + seed;
-            ctx.fillRect(Math.round(this.pt.x + Math.cos(a) * 0.18 * s), Math.round(this.pt.y - 0.12 * s + Math.sin(a * 1.7) * 0.06 * s), k, k);
-          }
-        }
-        break;
-    }
-    if (alpha !== 1) ctx.globalAlpha = 1;
-  }
-
-  private sparks(x: number, y: number, now: number, seed: number, k: number, n: number): void {
-    const ctx = this.ctx;
-    for (let i = 0; i < n; i++) {
-      const e = (now * 0.0008 + i / n + (seed % 1)) % 1;
-      const sx = x + Math.sin(i * 2.7 + seed + e * 3) * 0.12 * this.s;
-      const sy = y - e * 0.5 * this.s;
-      ctx.fillStyle = e < 0.5 ? 'rgba(255,220,120,0.95)' : `rgba(255,120,40,${(1.6 * (1 - e)).toFixed(3)})`;
-      ctx.fillRect(Math.round(sx), Math.round(sy), k, k);
-    }
-  }
-
-  private steam(x: number, y: number, now: number, seed: number, k: number): void {
-    const ctx = this.ctx;
-    for (let i = 0; i < 4; i++) {
-      const e = (now * 0.0005 + i / 4 + (seed % 1)) % 1;
-      const r = (2 + 5 * e) * k;
-      ctx.fillStyle = `rgba(240,244,250,${(0.5 * (1 - e)).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(x + Math.sin(e * 5 + i) * 0.08 * this.s, y - e * 0.55 * this.s, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  /** A falling water drop from model height u0 to u1 at (f, r). */
-  private drip(ax: number, ay: number, f: number, r: number, u0: number, u1: number, now: number, seed: number, k: number): void {
-    const e = (now * 0.0016 + (seed % 1)) % 1;
-    this.propPt(ax, ay, f, r, u0 + (u1 - u0) * e * e);
-    const ctx = this.ctx;
-    ctx.fillStyle = 'rgba(150,210,255,0.95)';
-    ctx.fillRect(Math.round(this.pt.x - k / 2), Math.round(this.pt.y), k, 2 * k);
-  }
-
-  private drawPixelNode(sc: Scene, n: NodeState, now: number): void {
-    const sp = pixelNodeSprite(n, this.world.hash[n.y * this.world.w + n.x]);
-    const ax = this.dx(n.x + 0.5, n.y + 0.5) + this.wobble(sc, n.id, now) * UPRIGHT_SCALE * this.s;
-    const ay = this.dy(n.x + 0.5, n.y + 0.5);
-    this.blitPixel(sp, ax, ay, 1);
-    const hb = this.hb;
-    // small nodes: a pick box at least half a tile wide
-    const pad = Math.max(0, 0.22 * this.s - (hb.x1 - hb.x0) / 2);
-    this.pushBox('node', n.id, hb.x0 - pad, Math.min(hb.y0, ay - 0.3 * this.s), hb.x1 + pad, ay + 0.12 * this.s);
-  }
-
-  /** Placement ghost (ground matrix on entry). */
-  private drawGhost(g: { type: BuildingType; x: number; y: number; ok: boolean }): void {
-    const ctx = this.ctx;
-    this.ground();
-    ctx.fillStyle = g.ok ? 'rgba(90,235,120,0.3)' : 'rgba(255,70,60,0.32)';
-    ctx.fillRect(g.x, g.y, 1, 1);
-    ctx.lineWidth = 0.05;
-    ctx.strokeStyle = g.ok ? 'rgba(140,255,160,0.95)' : 'rgba(255,120,110,0.95)';
-    ctx.strokeRect(g.x + 0.03, g.y + 0.03, 0.94, 0.94);
-    const ax = this.dx(g.x + 0.5, g.y + 0.5);
-    const ay = this.dy(g.x + 0.5, g.y + 0.5);
-    const sp = isPixelProp(g.type) ? structureIdle(g.type) : null;
-    if (sp) {
-      this.blitPixel(sp, ax, ay, 0.6);
-      const hb = this.hb;
-      ctx.imageSmoothingEnabled = false;
-      ctx.globalAlpha = 0.35;
-      ctx.drawImage(tintOf(sp, g.ok ? '#5aff7a' : '#ff3a2a'), hb.x0, hb.y0, hb.x1 - hb.x0, hb.y1 - hb.y0);
-      ctx.globalAlpha = 1;
-      ctx.imageSmoothingEnabled = true;
-    } else {
-      const bs = buildingSprite(g.type);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      this.billboard(bs, ax, ay, UPRIGHT_SCALE * this.s, BUILDING_FOOT[g.type] ?? 1, 0.6);
-    }
-    this.ground();
-  }
-
-  /**
-   * Screen space (CSS px): what a nearby structure has ready to take (bobbing item icon and count), and ripe crops.
-   */
-  private drawStructMarks(sc: Scene, now: number): void {
-    const self = sc.self;
-    const ctx = this.ctx;
-    for (const b of this.world.buildings.values()) {
-      const p = b.proc;
-      if (!p || !isPixelProp(b.type)) continue;
-      const cx = b.x + 0.5;
-      const cy = b.y + 0.5;
-      if ((cx - self.x) ** 2 + (cy - self.y) ** 2 > 100 || !this.visible(cx, cy, 1)) continue;
-      let item: ItemId | null = null;
-      let qty = 0;
-      if (b.type === 'farm_plot') {
-        if (p.crop && (p.grow ?? 0) >= 1) item = (CROP_OUT.get(p.crop) ?? null) as ItemId | null;
-      } else if (p.out && p.out.qty > 0) {
-        item = p.out.item;
-        qty = p.out.qty;
-      }
-      if (!item) continue;
-      const top = this.buildingTop(b);
-      const [px, py0] = this.project(cx, cy, top + 0.15);
-      const py = py0 - 3 - Math.abs(Math.sin(now * 0.004 + b.x)) * 3;
-      const sz = Math.max(14, Math.min(26, (this.s / this.dpr) * 0.3));
-      const ic = itemIcon(item);
-      // bubble
-      ctx.fillStyle = 'rgba(20,16,28,0.7)';
-      ctx.beginPath();
-      ctx.arc(px, py, sz * 0.72, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = b.type === 'farm_plot' ? 'rgba(160,255,120,0.9)' : 'rgba(255,230,140,0.9)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      if (ic) {
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(ic, Math.round(px - sz / 2), Math.round(py - sz / 2), Math.round(sz), Math.round(sz));
-        ctx.imageSmoothingEnabled = true;
-      } else drawEmoji(ctx, ITEMS[item]?.icon ?? '❔', px, py, sz);
-      if (qty > 1) {
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        this.label(`×${qty}`, px + sz * 0.55, py + sz * 0.45, '#fff', 10, 700);
-      }
-      if (b.type === 'farm_plot') {
-        const sg = ICON.sparkleGold();
-        const a = 0.5 + 0.5 * Math.sin(now * 0.006 + b.y);
-        ctx.globalAlpha = a;
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(sg, Math.round(px + sz * 0.45), Math.round(py - sz * 0.8), 10, 10);
-        ctx.imageSmoothingEnabled = true;
-        ctx.globalAlpha = 1;
-      }
-    }
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
   }
 
   /** House sprite box into this.hb (device px), plus its scale u (device px per sprite tile) and foot (ax, ay). */
@@ -1064,44 +781,9 @@ export class Renderer implements EyeSink {
     const ay = this.dy(p.x, p.y);
     const s = this.s;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (p.state.fish && !p.state.dead) this.bobberTarget(p);
-    else this.bob.ok = false;
-    this.figures.drawPlayer(ctx, p, now, ax, ay, s, this.bob);
+    this.figures.drawPlayer(ctx, p, now, ax, ay, s);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (!own) this.pushBox('player', p.id, ax - 0.3 * s, ay - PLAYER_TOP * ISO_LIFT * s, ax + 0.3 * s, ay + 0.1 * s);
-  }
-
-  /** Fishing: where the bobber lands, the nearest lake tile within 3 tiles (world offset from the player). */
-  private readonly bob = { ok: false, x: 0, y: 0 };
-  private bobberTarget(p: PlayerView): void {
-    const w = this.world;
-    const tx0 = Math.floor(p.x);
-    const ty0 = Math.floor(p.y);
-    let best = 1e9;
-    this.bob.ok = false;
-    for (let dy = -3; dy <= 3; dy++) {
-      for (let dx = -3; dx <= 3; dx++) {
-        const tx = tx0 + dx;
-        const ty = ty0 + dy;
-        if (!w.inBounds(tx, ty) || w.terrain[ty * w.w + tx] !== 1) continue;
-        const ox = tx + 0.5 - p.x;
-        const oy = ty + 0.5 - p.y;
-        const d = ox * ox + oy * oy;
-        if (d < best) {
-          best = d;
-          this.bob.x = ox;
-          this.bob.y = oy;
-          this.bob.ok = true;
-        }
-      }
-    }
-    if (this.bob.ok) {
-      // a little past the shore, at least 1.2 tiles out
-      const len = Math.hypot(this.bob.x, this.bob.y) || 1;
-      const k = Math.max(1.2, len + 0.6) / len;
-      this.bob.x *= k;
-      this.bob.y *= k;
-    }
   }
 
   private drawMonsterFig(m: MonsterView, dying: number, now: number): void {
@@ -1747,9 +1429,7 @@ export class Renderer implements EyeSink {
     }
     for (const b of this.world.buildings.values()) {
       // Houses light their whole yard: fence radius + 1.
-      let radius = b.type === 'core' ? fenceRadius(b.level ?? 1) + 1 : BUILDINGS[b.type].light;
-      // survival fires light only while burning (fuel left); the boiling pot's small fire too
-      if (BUILDINGS[b.type].fire) radius = propLook(b).lit ? (radius ?? 2.2) : 0;
+      const radius = b.type === 'core' ? fenceRadius(b.level ?? 1) + 1 : BUILDINGS[b.type].light;
       if (!radius) continue;
       const cx = b.x + 0.5;
       const cy = b.y + 0.5;
@@ -1770,12 +1450,8 @@ export class Renderer implements EyeSink {
   /** Height of a building's top above the ground, tiles. */
   private buildingTop(b: BuildingState): number {
     if (b.type === 'core') return this.houseTop(b);
-    if (isPixelProp(b.type)) {
-      const ps = this.propLast.get(b);
-      return ps ? (ps.oy * VIEW_PER_PX) / ISO_LIFT : 0.8;
-    }
     const sp = buildingSprite(b.type);
-    return (BUILDING_FOOT[b.type] ?? 1) - sp.oy;
+    return BUILDING_FOOT[b.type] - sp.oy;
   }
 
   /** Holding a ranged weapon (bow): faint dashed circle of its range around the own player (ground matrix). */
@@ -1873,7 +1549,7 @@ export class Renderer implements EyeSink {
   private drawPlayerLabel(p: PlayerView): void {
     if (!this.visible(p.x, p.y, 2)) return;
     const ctx = this.ctx;
-    const [x, top] = this.project(p.x, p.y, p.state.dead || p.state.sleep ? 0.45 : PLAYER_TOP);
+    const [x, top] = this.project(p.x, p.y, p.state.dead ? 0.45 : PLAYER_TOP);
     const barY = top - 9;
     this.bar(x - 17, barY, 34, p.state.hp / Math.max(1, p.state.maxHp));
     const shown = p.state.nick || p.state.name;
@@ -2246,11 +1922,7 @@ const RAID_EMOJI: Record<MonsterKind, string> = {
   poison_crawler: '🕷️',
   necromancer: '🧙',
   rock_golem: '🪨',
-  deer: '🦌',
 };
-
-/** Harvest item per planted seed (ripe-crop marker). */
-const CROP_OUT = new Map<string, ItemId>(CROPS.map((c) => [c.seed, c.out]));
 
 /** Always-positive remainder. */
 function mod(a: number, n: number): number {

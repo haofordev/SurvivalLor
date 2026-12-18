@@ -4,30 +4,14 @@
  * hotbar), invite cards (town, trade), death overlay, hurt vignette. Everything sits inside the square game view and
  * is never moved by the camera or the zoom.
  */
-import {
-  BODY_COLD,
-  BODY_HOT,
-  BODY_NORMAL,
-  CLASSES,
-  COND_INFO,
-  HOTBAR_SIZE,
-  ITEMS,
-  MONSTER_MODS,
-  MONSTER_TIERS,
-  REST_MAX,
-  STATUSES,
-  WEATHERS,
-  countItem,
-  rangedOf,
-} from '../../../shared/index';
-import type { ClassId, Inventory, MonsterMod, MonsterTier, StatusId, SurvivalCond, WeatherKind } from '../../../shared/index';
+import { CLASSES, HOTBAR_SIZE, ITEMS, MONSTER_MODS, MONSTER_TIERS, STATUSES, countItem, rangedOf } from '../../../shared/index';
+import type { ClassId, Inventory, MonsterMod, MonsterTier, StatusId } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
 import { bindTip } from './tooltip';
 import './trade.css';
-import './survival.css';
 
-export type MenuId = 'inventory' | 'character' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map' | 'journal' | 'changelog';
+export type MenuId = 'inventory' | 'character' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -35,8 +19,6 @@ export interface HudHandlers {
   onHelp(): void;
   onRespawn(): void;
   onMenu(id: MenuId): void;
-  /** Sleeping overlay "Dậy" button (C2S wake). */
-  onWake(): void;
 }
 
 interface Bar {
@@ -64,35 +46,7 @@ const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'market', icon: '🏪', label: 'Chợ', key: 'K' },
   { id: 'shop', icon: '🛍️', label: 'Cửa hàng', key: 'B' },
   { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M' },
-  { id: 'journal', icon: '📔', label: 'Nhật ký', key: 'N' },
 ];
-
-/** Survival readout (SelfState + TimeState, survival 2026-12-18). */
-export interface SurvivalView {
-  thirst: number;
-  maxThirst: number;
-  rest: number;
-  temp: number;
-  feels: number;
-  env: number;
-  wet: number;
-  cond: SurvivalCond[];
-  weather: WeatherKind;
-  weatherLeft: number;
-  fastNight: boolean;
-  /** Underground: no weather. */
-  underground: boolean;
-}
-
-/** "37,2" (one decimal, Vietnamese comma). */
-function deg(n: number): string {
-  return (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
-}
-
-function mmssShort(sec: number): string {
-  const s = Math.max(0, Math.ceil(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
 
 /** Story tracker card content (null fields hidden). */
 export interface StoryView {
@@ -103,8 +57,6 @@ export interface StoryView {
   hint: string;
   progress: { have: number; need: number } | null;
   reward: string;
-  /** "Chương 1: Những ngày đầu" (missing = no chapter line). */
-  chapter?: string;
 }
 
 function makeBar(icon: string, label: string, cls: string): Bar {
@@ -178,19 +130,6 @@ export class Hud {
   private readonly hp = makeBar('❤', 'Máu', 'bar-hp');
   private readonly hunger = makeBar('🍗', 'Đói', 'bar-hunger');
   private readonly stamina = makeBar('⚡', 'Thể lực', 'bar-stamina');
-  private readonly thirst = makeBar('💧', 'Nước', 'bar-thirst');
-  private readonly rest = makeBar('🥱', 'Tỉnh táo', 'bar-rest');
-  private readonly survRow = el('div', { class: 'surv-row' });
-  private readonly tempChip = el('span', { class: 'surv-chip surv-temp' });
-  private readonly wetChip = el('span', { class: 'surv-chip surv-wet hidden' });
-  private readonly condRow = el('span', { class: 'surv-conds' });
-  private readonly weatherBadge = el('div', { class: 'weather-badge hidden' });
-  private readonly sleepOverlay = el('div', { class: 'sleep-overlay hidden' });
-  private readonly sleepText = el('div', { class: 'sleep-text' });
-  private readonly changelogDot = el('span', { class: 'menu-dot hidden', text: '!' });
-  private surv: SurvivalView | null = null;
-  private survSig = '';
-  private sleepSig = '';
   private readonly level = el('span', { class: 'level-badge' });
   private readonly xpFill = el('div', { class: 'xp-fill' });
   private readonly xpText = el('span', { class: 'xp-text' });
@@ -334,41 +273,13 @@ export class Hud {
       this.invites,
     ]);
 
-    bindTip(this.tempChip, () => {
-      const v = this.surv;
-      if (!v) return null;
-      const lines = [`Cảm giác: ${deg(v.feels)}°C`];
-      if (!v.underground) lines.push(`Ngoài trời: ${deg(v.env)}°C (${WEATHERS[v.weather].name})`);
-      lines.push(`Bình thường ${deg(BODY_NORMAL)}°C · dưới ${deg(BODY_COLD)}°C là lạnh, trên ${deg(BODY_HOT)}°C là nóng`);
-      lines.push('Áo ấm, lửa trại, trong rào nhà làm ấm hơn; ướt mưa làm lạnh hơn');
-      return { title: `🌡️ Thân nhiệt ${deg(v.temp)}°C`, lines };
-    });
-    bindTip(this.wetChip, () => (this.surv ? { title: `💦 Ướt ${Math.round(this.surv.wet)}%`, lines: ['Ướt làm lạnh hơn. Hong khô gần lửa trại, trong rào nhà, mặc áo mưa'] } : null));
-    bindTip(this.weatherBadge, () => {
-      const v = this.surv;
-      if (!v) return null;
-      const w = WEATHERS[v.weather];
-      const lines = [w.desc, `Có thể đổi sau ~${mmssShort(v.weatherLeft)}`];
-      if (v.fastNight) lines.push('⏩ Mọi người đều đang ngủ: đêm trôi nhanh');
-      return { title: `${w.icon} ${w.name}`, lines };
-    });
-    this.survRow.append(this.tempChip, this.wetChip, this.condRow);
-    const wakeBtn = el('button', { class: 'btn btn-primary', text: '☀️ Dậy', onclick: () => h.onWake() });
-    this.sleepOverlay.append(el('div', { class: 'sleep-card' }, [el('div', { class: 'sleep-z', text: '💤' }), this.sleepText, el('div', { class: 'muted', text: 'Nhấn phím bất kỳ hoặc di chuyển để dậy' }), wakeBtn]));
-    this.topRight.insertBefore(this.weatherBadge, this.fogBadge);
-    const clBtn = el('button', { class: 'btn btn-small btn-changelog', text: '📰', title: 'Có gì mới', onclick: () => h.onMenu('changelog') }, [this.changelogDot]);
-    this.topRight.querySelector('.top-buttons')?.prepend(clBtn);
-
     this.root = el('div', { class: 'hud' }, [
       this.vignette,
       this.dangerVignette,
       el('div', { class: 'bars' }, [
         this.hp.root,
         this.hunger.root,
-        this.thirst.root,
         this.stamina.root,
-        this.rest.root,
-        this.survRow,
         el('div', { class: 'xp-row' }, [this.classChip, this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
         this.story,
         this.bossBar,
@@ -380,55 +291,8 @@ export class Hud {
       this.modeBar,
       this.combatDock,
       hotbar,
-      this.sleepOverlay,
       this.dead,
     ]);
-  }
-
-  /** Thirst, rest, body temperature, wetness, condition icons, weather badge (survival 2026-12-18). */
-  setSurvival(v: SurvivalView): void {
-    this.surv = v;
-    setBar(this.thirst, v.thirst, v.maxThirst);
-    setBar(this.rest, v.rest, REST_MAX);
-    const sig = `${deg(v.temp)}|${Math.round(v.wet)}|${v.cond.join(',')}|${v.underground ? '' : v.weather}|${v.fastNight}`;
-    if (sig === this.survSig) return;
-    this.survSig = sig;
-    this.tempChip.textContent = `🌡️ ${deg(v.temp)}°C`;
-    this.tempChip.classList.toggle('cold', v.temp < BODY_COLD);
-    this.tempChip.classList.toggle('hot', v.temp > BODY_HOT);
-    const wet = Math.round(v.wet);
-    this.wetChip.textContent = `💦 ${wet}%`;
-    this.wetChip.classList.toggle('hidden', wet <= 0);
-    const conds = v.cond.filter((c) => !!COND_INFO[c]);
-    this.condRow.replaceChildren(
-      ...conds.map((c) => {
-        const d = COND_INFO[c];
-        const e = el('span', { class: `surv-cond ${d.bad ? 'bad' : 'good'}`, text: d.icon });
-        bindTip(e, () => ({ title: `${d.icon} ${d.name}`, lines: [d.desc] }));
-        return e;
-      }),
-    );
-    if (v.underground) this.weatherBadge.classList.add('hidden');
-    else {
-      const w = WEATHERS[v.weather];
-      this.weatherBadge.textContent = `${w.icon} ${w.name}${v.fastNight ? ' · ⏩ đêm trôi nhanh' : ''}`;
-      this.weatherBadge.dataset.w = v.weather;
-      this.weatherBadge.classList.remove('hidden');
-    }
-  }
-
-  /** Sleeping overlay (null hides it). */
-  setSleeping(kind: 'bed' | 'tent' | null, fastNight: boolean): void {
-    const sig = `${kind ?? ''}|${fastNight}`;
-    if (sig === this.sleepSig) return;
-    this.sleepSig = sig;
-    this.sleepOverlay.classList.toggle('hidden', !kind);
-    if (kind) this.sleepText.textContent = `💤 Đang ngủ${kind === 'tent' ? ' trong lều' : ''}…${fastNight ? ' Mọi người đều ngủ: đêm trôi nhanh ⏩' : ''}`;
-  }
-
-  /** "!" on the 📰 button while the changelog has an unseen version. */
-  setChangelogNew(on: boolean): void {
-    this.changelogDot.classList.toggle('hidden', !on);
   }
 
   setBars(hp: number, maxHp: number, hunger: number, maxHunger: number, stamina: number, maxStamina: number): void {
@@ -634,7 +498,6 @@ export class Hud {
       this.storyReward.textContent = '';
     } else {
       this.storyHead.textContent = `🎯 Nhiệm vụ ${v.index}/${v.total}: ${v.title}`;
-      if (v.chapter) this.storyHead.prepend(el('div', { class: 'story-chapter', text: v.chapter }));
       this.storyHint.textContent = v.hint;
       this.storyProg.classList.toggle('hidden', !v.progress);
       if (v.progress) {

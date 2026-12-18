@@ -235,7 +235,7 @@ function testMap(seed: number, gen: GeneratedMap): void {
     const want = BIOMES[sites[i].biome];
     let match = 0;
     let odd: string | null = null;
-    const cnt: Record<NodeKind, number> = { tree: 0, rock: 0, bush: 0, herb: 0, mushroom: 0, clay: 0, sand: 0 };
+    const cnt: Record<NodeKind, number> = { tree: 0, rock: 0, bush: 0 };
     for (const t of tiles) {
       const ter = view.terrainAt(t.x, t.y);
       if (ter === want.terrain) match++;
@@ -250,7 +250,7 @@ function testMap(seed: number, gen: GeneratedMap): void {
       if (k) cnt[k]++;
     }
     const per100 = (n: number) => (tiles.length ? (n * 100) / tiles.length : 0);
-    measured.push({ biome: sites[i].biome, land: tiles.length, match: tiles.length ? match / tiles.length : 0, odd, dens: { tree: per100(cnt.tree), rock: per100(cnt.rock), bush: per100(cnt.bush), herb: per100(cnt.herb), mushroom: per100(cnt.mushroom), clay: per100(cnt.clay), sand: per100(cnt.sand) } });
+    measured.push({ biome: sites[i].biome, land: tiles.length, match: tiles.length ? match / tiles.length : 0, odd, dens: { tree: per100(cnt.tree), rock: per100(cnt.rock), bush: per100(cnt.bush) } });
   }
 
   check(`${tag} biome regions: size about radius ${HOME_BIOME_RADIUS}; all land is biome terrain except shore sand and the lair ground`, () => {
@@ -760,12 +760,6 @@ function testGame(seed: number, gen: GeneratedMap): void {
         const diff = qty - (invBefore.get(item) ?? 0);
         if (diff <= 0) continue;
         any = true;
-        // Survival 2026-12-18: a chest may also hold one blueprint item (BLUEPRINT_DROP).
-        if (item.startsWith('bp_')) {
-          assert(diff === 1, `${diff} blueprint items ${item}`);
-          got.push(`1 ${item}`);
-          continue;
-        }
         const entries = def.loot.filter((e) => e.item === item);
         assert(entries.length, `unexpected loot ${item}`);
         const maxQ = Math.max(...entries.map((e) => e.max)) * def.rolls;
