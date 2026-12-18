@@ -3040,7 +3040,7 @@ select option {
   grid-template-areas:
     'q z x'
     'r e atk'
-    'f v atk';
+    'f . atk';
   gap: 8px;
 }
 .tc-menu {
@@ -3084,7 +3084,6 @@ select option {
 .tc-q { grid-area: q; }
 .tc-z { grid-area: z; }
 .tc-x { grid-area: x; }
-.tc-v { grid-area: v; }
 .tc-skill {
   background: rgba(40, 60, 120, 0.6);
 }
