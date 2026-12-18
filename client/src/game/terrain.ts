@@ -1,16 +1,14 @@
 /**
- * Terrain is static after `welcome`, so it is pre-rendered top-down into 16×16-tile chunk canvases (LRU cached) and
- * drawn through the isometric ground matrix (iso.ts isoMatrix), which turns each tile into a 2:1 diamond. Water shimmer
- * is drawn live on top in the same matrix. Iso since 2026-12-17: water banks on the far edges, dungeon rock flat.
+ * Terrain is static after `welcome`, so it is pre-rendered into 16×16-tile chunk canvases (LRU cached)
+ * and blitted with rounded device-pixel rectangles (no seams). Water shimmer is drawn live on top.
  */
 import { Terrain } from '../../../shared/index';
 import { tileHash } from '../util/color';
-import { isoMatrix, isoX, isoY } from './iso';
 import { TILE } from './sprites';
 import type { ClientWorld } from './world';
 
 const CH = 16;
-/** Chunk canvases are drawn at 2× (64 px per tile) so the ground stays sharp with the close iso camera. */
+/** Chunk canvases are drawn at 2× (64 px per tile) so the ground stays sharp with the close camera (zoom ≈ 3). */
 const TSS = 2;
 const CPX = CH * TILE * TSS;
 /** A screen shows at most about 3×2 chunks with the close camera; 24 chunks of 1024² px ≈ 100 MB. */
@@ -55,12 +53,9 @@ for (const k of Object.keys(BASE)) PALETTE[Number(k)] = shadeList(BASE[Number(k)
 const DEEP_WATER = shadeList([40, 84, 138]);
 
 export interface ViewRect {
-  s: number; // device px per view unit
-  ox: number; // device px of the world origin
+  s: number; // device px per tile
+  ox: number; // device px of world origin
   oy: number;
-  /** Canvas size, device px. */
-  cw: number;
-  ch: number;
 }
 
 export class TerrainLayer {
@@ -72,30 +67,16 @@ export class TerrainLayer {
     private readonly dungeon = false,
   ) {}
 
-  /**
-   * Draws the chunks covering tiles [tx0..tx1]×[ty0..ty1] as iso diamonds: each chunk canvas (top-down, tile units)
-   * goes through the ground matrix (isoMatrix). Chunks whose projected bounds miss the canvas are skipped.
-   * Leaves ctx with the ground matrix set.
-   */
+  /** Draws chunks covering tiles [tx0..tx1]×[ty0..ty1]. ctx must have the identity transform (device px). */
   draw(ctx: CanvasRenderingContext2D, v: ViewRect, tx0: number, ty0: number, tx1: number, ty1: number): void {
     const cx0 = Math.max(0, Math.floor(tx0 / CH));
     const cy0 = Math.max(0, Math.floor(ty0 / CH));
     const cx1 = Math.min(Math.ceil(this.world.w / CH) - 1, Math.floor(tx1 / CH));
     const cy1 = Math.min(Math.ceil(this.world.h / CH) - 1, Math.floor(ty1 / CH));
     let budget = BUILDS_PER_FRAME;
-    ctx.setTransform(...isoMatrix(v.s, v.ox, v.oy));
-    ctx.imageSmoothingEnabled = true;
-    // Overlap neighbours a little: smoothing under the skewed transform would leave hairline seams.
-    const EPS = 0.04;
+    ctx.imageSmoothingEnabled = false;
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
-        const x0 = cx * CH;
-        const y0 = cy * CH;
-        const left = isoX(x0, y0 + CH) * v.s + v.ox;
-        const right = isoX(x0 + CH, y0) * v.s + v.ox;
-        const top = isoY(x0, y0) * v.s + v.oy;
-        const bottom = isoY(x0 + CH, y0 + CH) * v.s + v.oy;
-        if (right < 0 || left > v.cw || bottom < 0 || top > v.ch) continue;
         const key = cy * 4096 + cx;
         let c = this.cache.get(key);
         if (c) {
@@ -110,13 +91,18 @@ export class TerrainLayer {
             if (oldest !== undefined) this.cache.delete(oldest);
           }
         }
-        if (c) ctx.drawImage(c, x0, y0, CH + EPS, CH + EPS);
+        const x0 = Math.round(cx * CH * v.s + v.ox);
+        const y0 = Math.round(cy * CH * v.s + v.oy);
+        const x1 = Math.round((cx + 1) * CH * v.s + v.ox);
+        const y1 = Math.round((cy + 1) * CH * v.s + v.oy);
+        if (c) ctx.drawImage(c, x0, y0, x1 - x0, y1 - y0);
         else {
           ctx.fillStyle = PALETTE[this.dungeon ? Terrain.DungeonWall : Terrain.Grass][3];
-          ctx.fillRect(x0, y0, CH + EPS, CH + EPS);
+          ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
         }
       }
     }
+    ctx.imageSmoothingEnabled = true;
   }
 
   /** Animated glints on visible water tiles. ctx in tile units. */
@@ -263,37 +249,12 @@ export class TerrainLayer {
         } else if (t === Terrain.DungeonWall) {
           this.drawWall(g, tx, ty, px, py, h, h2, h3);
         } else if (t === Terrain.Water) {
-          // Iso banks: land up-left (−x) or up-right (−y) of a water tile stands above it, so a strip of earth bank
-          // along that edge reads as a vertical face; then foam where the water meets it. Edges toward +x / +y only
-          // get foam (that side's bank faces away from the camera).
-          const B = 7;
-          const bankL = !this.isWater(tx - 1, ty);
-          const bankT = !this.isWater(tx, ty - 1);
-          if (bankL) {
-            const gr = g.createLinearGradient(px, 0, px + B, 0);
-            gr.addColorStop(0, '#7a6440');
-            gr.addColorStop(1, '#4a3a26');
-            g.fillStyle = gr;
-            g.fillRect(px, py, B, TILE);
-          }
-          if (bankT) {
-            const gr = g.createLinearGradient(0, py, 0, py + B);
-            gr.addColorStop(0, '#8a7248');
-            gr.addColorStop(1, '#55442c');
-            g.fillStyle = gr;
-            g.fillRect(px, py, TILE, B);
-          }
-          g.fillStyle = 'rgba(230,245,255,0.45)';
-          if (bankL) g.fillRect(px + B, py + (bankT ? B : 0), 2, TILE - (bankT ? B : 0));
-          if (bankT) g.fillRect(px + (bankL ? B : 0), py + B, TILE - (bankL ? B : 0), 2);
-          g.fillStyle = 'rgba(230,245,255,0.3)';
+          // foam along land edges
+          g.fillStyle = 'rgba(230,245,255,0.35)';
+          if (!this.isWater(tx, ty - 1)) g.fillRect(px, py, TILE, 3);
           if (!this.isWater(tx, ty + 1)) g.fillRect(px, py + TILE - 3, TILE, 3);
+          if (!this.isWater(tx - 1, ty)) g.fillRect(px, py, 3, TILE);
           if (!this.isWater(tx + 1, ty)) g.fillRect(px + TILE - 3, py, 3, TILE);
-          // depth: darker toward deep water
-          if (!bankL && !bankT && !this.isWater(tx - 1, ty - 1)) {
-            g.fillStyle = 'rgba(74,58,38,0.8)';
-            g.fillRect(px, py, B * 0.7, B * 0.7);
-          }
         }
       }
     }
@@ -389,24 +350,51 @@ export class TerrainLayer {
       g.fillStyle = gr;
       g.fillRect(px, py, T, 12);
     }
-    if (this.terrainAt(tx - 1, ty) === Terrain.DungeonWall) {
-      const gr = g.createLinearGradient(px, 0, px + 12, 0);
-      gr.addColorStop(0, 'rgba(0,0,0,0.5)');
-      gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = gr;
-      g.fillRect(px, py, 12, T);
-    }
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    if (this.terrainAt(tx - 1, ty) === Terrain.DungeonWall) g.fillRect(px, py, 5, T);
+    if (this.terrainAt(tx + 1, ty) === Terrain.DungeonWall) g.fillRect(px + T - 3, py, 3, T);
   }
 
   /**
-   * Dungeon wall rock on the ground layer: a flat dark void (walls next to the floor are drawn as raised blocks by
-   * blocks.ts on top of this).
+   * Dungeon wall: dark rock seen from above; where the floor lies below it, the lower part is a lit brick face
+   * (pseudo 3D) with a highlight along the top edge of the face; a pale rim where floor lies above.
    */
-  private drawWall(g: CanvasRenderingContext2D, _tx: number, _ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
-    g.fillStyle = 'rgba(0,0,0,0.35)';
+  private drawWall(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    // rough rock top
+    g.fillStyle = 'rgba(0,0,0,0.25)';
     for (let k = 0; k < 4; k++) g.fillRect(px + ((h3 * (k + 2) * 13.1) % 1) * 28, py + ((h2 * (k + 7) * 7.9) % 1) * 28, 3, 2);
-    g.fillStyle = 'rgba(150,130,170,0.06)';
+    g.fillStyle = 'rgba(150,130,170,0.1)';
     for (let k = 0; k < 3; k++) g.fillRect(px + ((h2 * (k + 4) * 9.7) % 1) * 28, py + ((h * (k + 3) * 5.3) % 1) * 28, 2, 1.5);
+    if (this.terrainAt(tx, ty - 1) === Terrain.DungeonFloor) {
+      g.fillStyle = 'rgba(190,170,215,0.22)';
+      g.fillRect(px, py, T, 1.5);
+    }
+    if (this.terrainAt(tx, ty + 1) !== Terrain.DungeonFloor) return;
+    // Brick face on the lower 45%.
+    const top = py + T * 0.55;
+    const fh = py + T - top;
+    g.fillStyle = '#4e4458';
+    g.fillRect(px, top, T, fh);
+    const rows = 3;
+    const rh = fh / rows;
+    for (let r = 0; r < rows; r++) {
+      const y = top + r * rh;
+      const off = (r + tx) % 2 === 0 ? 0 : T / 4;
+      for (let k = -1; k < 3; k++) {
+        const x0 = px + off + k * (T / 2);
+        const sx = Math.max(px, x0 + 0.6);
+        const ex = Math.min(px + T, x0 + T / 2 - 0.6);
+        if (ex <= sx) continue;
+        const n = (h * (r * 3 + k + 5) * 23.1) % 1;
+        g.fillStyle = n < 0.3 ? '#5c5168' : n > 0.75 ? '#40384a' : '#544a60';
+        g.fillRect(sx, y + 0.6, ex - sx, rh - 1.2);
+      }
+    }
+    g.fillStyle = 'rgba(225,210,245,0.28)';
+    g.fillRect(px, top, T, 1.3);
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(px, py + T - 1.5, T, 1.5);
   }
 
   private deepWater(tx: number, ty: number): boolean {

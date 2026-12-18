@@ -34,14 +34,7 @@ export interface ItemDef {
    * monster radius) and over house fences; every shot takes one `ammo` from the inventory.
    * Without `ranged` a weapon is melee: HIT_RANGE, and never across an intact fence (see fenceSeparates).
    */
-  ranged?: { range: number; ammo: ItemId; /** Projectile tiles / s (COMBAT.arrowSpeed if missing). */ speed?: number };
-  /** Weapon tuning (combat.ts weaponStats; 2026-12-17): melee reach (HIT_RANGE if missing), stamina per hit
-   * (HIT_STAMINA_COST), crit chance (COMBAT.baseCritChance), swing animation ms, knockback tiles on hit. */
-  reach?: number;
-  hitStamina?: number;
-  crit?: number;
-  animMs?: number;
-  knockback?: number;
+  ranged?: { range: number; ammo: ItemId };
   /**
    * Gear piece (kind 'gear', maxStack 1): worn in equipment slot `part` (C2S equip), it adds `atk` percent to
    * the damage of every hit on a monster and `def` defense points (damage taken × 100 / (100 + def)). Each upgrade
@@ -68,13 +61,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 30 },
   stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3 } },
   stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3 } },
-  // Weapon balance 2026-12-17 (combat.ts): sword = balanced, spear = reach + knockback but slow, guardian sword = high
-  // damage late game (2 stamina a hit), bow = safe range, low damage, arrows, projectile travel time.
-  spear: { id: 'spear', name: 'Giáo', icon: '🔱', kind: 'weapon', maxStack: 1, damage: 14, cooldown: 0.85, reach: 2.4, knockback: 0.7, crit: 0.05, animMs: 300 },
-  stone_sword: { id: 'stone_sword', name: 'Kiếm đá', icon: '🗡️', kind: 'weapon', maxStack: 1, damage: 16, cooldown: 0.55, crit: 0.08, animMs: 220 },
-  guardian_sword: { id: 'guardian_sword', name: 'Kiếm hộ vệ', icon: '⚔️', kind: 'weapon', maxStack: 1, damage: 30, cooldown: 0.6, reach: 1.8, hitStamina: 2, crit: 0.12, animMs: 260 },
+  spear: { id: 'spear', name: 'Giáo', icon: '🔱', kind: 'weapon', maxStack: 1, damage: 12, cooldown: 0.7 },
+  stone_sword: { id: 'stone_sword', name: 'Kiếm đá', icon: '🗡️', kind: 'weapon', maxStack: 1, damage: 16, cooldown: 0.5 },
+  guardian_sword: { id: 'guardian_sword', name: 'Kiếm hộ vệ', icon: '⚔️', kind: 'weapon', maxStack: 1, damage: 28, cooldown: 0.5 },
   // Damage 5 since 2026-12-17 (was 10: too strong from behind the fence).
-  bow: { id: 'bow', name: 'Cung gỗ', icon: '🏹', kind: 'weapon', maxStack: 1, damage: 6, cooldown: 0.8, ranged: { range: 8, ammo: 'arrow', speed: 14 }, crit: 0.1, animMs: 250 },
+  bow: { id: 'bow', name: 'Cung gỗ', icon: '🏹', kind: 'weapon', maxStack: 1, damage: 5, cooldown: 0.8, ranged: { range: 8, ammo: 'arrow' } },
   arrow: { id: 'arrow', name: 'Mũi tên', icon: '🪶', kind: 'resource', maxStack: STACK_MAX },
   // Water flask: drink anywhere (F). Sold in the shop; at a lake or river you can drink for free (C2S drink).
   water: { id: 'water', name: 'Bình nước', icon: '💧', kind: 'food', maxStack: STACK_MAX, stamina: 60 },
@@ -179,8 +170,6 @@ export interface MonsterDef {
   speed: number; // tiles per second
   damage: number; // per attack against players, before monsterScale (progression.ts)
   attackCooldown: number; // seconds
-  /** Seconds of wind-up before a melee hit lands (MonsterState.wind). Missing = COMBAT.monsterWindupSec. */
-  windup?: number;
   aggroRange: number; // tiles
   nightOnly: boolean; // burns in daylight (unless summoned by a boss)
   /** Collision / hit radius. Missing = MONSTER_RADIUS. */

@@ -8,8 +8,6 @@ export interface TalentDeps {
   getMe(): SelfState;
   learn(id: TalentId): void;
   reset(): void;
-  /** Opens the active skills panel (J). */
-  openSkills?(): void;
 }
 
 interface Card {
@@ -62,13 +60,7 @@ export class TalentPanel extends Panel {
       cols.append(col);
     }
     this.body.append(
-      el('div', { class: 'talent-head' }, [
-        this.points,
-        this.levelInfo,
-        el('span', { class: 'spacer' }),
-        deps.openSkills ? el('button', { class: 'btn btn-small', text: '⚔️ Kỹ năng chủ động (J)', onclick: () => deps.openSkills?.() }) : null,
-        this.resetBtn,
-      ]),
+      el('div', { class: 'talent-head' }, [this.points, this.levelInfo, el('span', { class: 'spacer' }), this.resetBtn]),
       this.innateRow,
       cols,
       el('div', { class: 'section-title', text: 'Chỉ số hiện tại' }),

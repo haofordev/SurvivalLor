@@ -21,16 +21,11 @@ import {
   PLAYER_RADIUS,
   PLAYER_SPEED,
   POS_SEND_HZ,
-  SKILLS,
-  SKILL_BAR_SIZE,
-  SKILL_GCD_SEC,
-  SKILL_KEYS,
   STATION_RANGE,
   STORY,
   TALENTS,
   TRADE_INVITE_SEC,
   NODES,
-  atRank,
   canGather,
   clockLabel,
   countItem,
@@ -46,9 +41,9 @@ import {
   isNight,
   moveCircle,
   nearWater,
+  rangedOf,
   removeItem,
   talentEffects,
-  weaponStats,
 } from '../../../shared/index';
 import type {
   AdminCommand,
@@ -63,13 +58,11 @@ import type {
   PlayerState,
   S2C,
   SelfState,
-  SkillId,
   StationType,
   TalentEffects,
   TimeState,
   TownInfo,
   TradeState,
-  WeaponStats,
 } from '../../../shared/index';
 import { AdminPanel } from '../ui/admin';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
@@ -78,14 +71,13 @@ import { CraftPanel } from '../ui/craft';
 import { DungeonHud, GatePanel } from '../ui/dungeon';
 import { HelpPanel } from '../ui/help';
 import { HousePanel } from '../ui/house';
-import { Hud, type MenuId, type StatusChip, type StoryView, type TargetView } from '../ui/hud';
+import { Hud, type MenuId, type StoryView } from '../ui/hud';
 import { InventoryPanel } from '../ui/inventory';
 import { MarketPanel } from '../ui/market';
 import { Minimap } from '../ui/minimap';
 import type { Panel } from '../ui/panel';
 import { PlayersPanel } from '../ui/players';
 import { ShopPanel } from '../ui/shop';
-import { SkillBar, SkillPanel, assignBar, skillCostText, type SkillSlotView } from '../ui/skills';
 import { TalentPanel } from '../ui/talents';
 import { toast } from '../ui/toast';
 import { hideTip } from '../ui/tooltip';
@@ -94,11 +86,11 @@ import { TradePanel } from '../ui/trade';
 import { el, isTyping } from '../util/dom';
 import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
-import { FxLayer, type FxHint } from './fx';
+import { FxLayer } from './fx';
 import { Input } from './input';
-import { screenDirToWorld } from './iso';
 import { Renderer, gateLeft, monsterRadius, viewSquare, type HitBlock, type Hover, type Scene } from './render';
 import { TouchControls, isTouchDevice } from './touch';
+import { TILE } from './sprites';
 import { Treasures } from './treasures';
 import { ClientWorld } from './world';
 
@@ -145,7 +137,6 @@ type PanelName =
   | 'inventory'
   | 'craft'
   | 'talents'
-  | 'skills'
   | 'chest'
   | 'house'
   | 'town'
@@ -159,42 +150,20 @@ type PanelName =
   | 'gate';
 
 /**
- * Isometric camera (2.5D update, 2026-12-17): the game view stays a square (viewSquare, black around it, HUD inside);
- * the camera follows the own player smoothly (frame-rate independent exponential smoothing, CAM_FOLLOW per second),
- * snaps on welcome / correct / respawn / long jumps, and is clamped to the map. The mouse wheel zooms again (the new
- * spec asks for it): `tilesAcross` tiles fit across the view, TILES_DEFAULT by default, TILES_MIN..TILES_MAX, eased,
- * saved in localStorage 'wso_iso_tiles'. Zoom only changes the view, never gameplay (ranges, aggro, fog stay in
- * world tiles). History: before the isometric view the camera was top-down with a fixed 9 × 9-tile square
- * (VIEW_TILES / viewZoom) and no wheel zoom; earlier the same day 11 tiles, a fixed zoom 1.6, and wheel 0.6..1.6.
+ * Close camera (user requests 2026-12-17): the game view is a square (viewSquare, black around it, HUD inside)
+ * showing about VIEW_TILES × VIEW_TILES tiles, so players see only their yard and a little around it. The zoom
+ * follows the window size (viewZoom). Earlier the same day: 11 × 11 tiles; 11 tiles on the shorter side over the
+ * whole window; a fixed zoom of 1.6 over the whole window (about 21 × 37 tiles at 1080p); the wheel zoomed
+ * 0.6..1.6 (localStorage 'wso_zoom' / 'wso_zoom2'). The mouse wheel does not zoom.
  */
-const TILES_DEFAULT = 12;
-const TILES_MIN = 8;
-const TILES_MAX = 18;
-const TILES_PREF = 'wso_iso_tiles';
-/** Camera follow rate (1/s): about 0.3 tiles behind a walking player. */
-const CAM_FOLLOW = 12;
-/** Zoom easing rate (1/s). */
-const ZOOM_EASE = 12;
-/** Camera snaps instead of gliding when it is this far (tiles) from the player. */
-const CAM_SNAP_DIST = 6;
-/** The camera center stays this many tiles inside the map edge (the map border is water). */
-const CAM_EDGE = 3;
-/** Entity ground-speed smoothing rate (1/s) for the walk / run animation. */
-const SPEED_EASE = 10;
-/** The target bar keeps the last hit monster this long. */
-const TARGET_KEEP_MS = 8000;
-/** Optimistic skill cooldowns count until the server confirms them (or this long). */
-const SKILL_OPTIMISTIC_MS = 600;
-/** Melee / skill target search slack in tiles (remote positions are ~100 ms old). */
-const REACH_SLACK = 0.3;
+const VIEW_TILES = 9;
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 5;
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function readTilesPref(): number {
-  const v = Number(readPref(TILES_PREF));
-  return Number.isFinite(v) && v > 0 ? clamp(v, TILES_MIN, TILES_MAX) : TILES_DEFAULT;
+/** Zoom (screen px per 32-px tile) that fits VIEW_TILES tiles across the shorter side of a cssW × cssH screen. */
+function viewZoom(cssW: number, cssH: number): number {
+  const z = Math.min(cssW, cssH) / (VIEW_TILES * TILE);
+  return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
 }
 const MAX_DT = 0.1;
 const POS_INTERVAL = 1 / POS_SEND_HZ;
@@ -273,8 +242,6 @@ export class Game implements Scene {
   private readonly playersPanel: PlayersPanel;
   private readonly tradePanel: TradePanel;
   private readonly gatePanel: GatePanel;
-  private readonly skillPanel: SkillPanel;
-  private readonly skillBar: SkillBar;
   private readonly minimap: Minimap;
   /** Dungeon box under the top-right buttons (only on a dungeon floor). */
   private readonly dungeonHud: DungeonHud | null = null;
@@ -296,10 +263,6 @@ export class Game implements Scene {
   private sentY = NaN;
   private sentA = NaN;
   private lastHitAt = -1e9;
-  /** Movement slowed (ATTACK_SLOW_*) until then: after a hit, gather, shot or skill. */
-  private slowUntil = -1e9;
-  /** A skill cast also starts the normal hit cooldown (skills.ts): no hits before this. */
-  private hitReadyAt = -1e9;
   private lastWarnAt = -1e9;
   private lastDrinkAt = -1e9;
   private faceOverride: { a: number; until: number } | null = null;
@@ -314,34 +277,6 @@ export class Game implements Scene {
   private fogPrev: boolean | null = null;
   private fogNightPrev = false;
   private lastFogWarnAt = -1e9;
-  private fogged = false;
-
-  // ---- camera (world tiles; see the camera comment at the top)
-  private camX: number;
-  private camY: number;
-  private tiles: number;
-  private tilesTarget: number;
-  private camSnap = true;
-
-  // ---- animation bookkeeping
-  /** Previous ground position of every drawn entity (smoothed speed). */
-  private readonly prevPos = new WeakMap<object, { x: number; y: number }>();
-
-  // ---- targeting / skills
-  /** Hidden treasure under the cursor (right click / E opens it). */
-  private hoverTreasure: string | null = null;
-  /** Monster last hit (target bar), and when. */
-  private targetId: string | null = null;
-  private targetAt = -1e9;
-  /** skillCd from the last snapshot and when it arrived (counted down locally). */
-  private skillCdAt = 0;
-  /** Length of the cooldown in progress per skill (for the sweep). */
-  private readonly cdMax = new Map<SkillId, number>();
-  /** Optimistic cooldown ends (performance.now() ms) right after a cast, until the server confirms. */
-  private readonly optimisticCd = new Map<SkillId, number>();
-  private optimisticUntil = 0;
-  private focusAt = 0;
-  private lastSkillSendAt = -1e9;
 
   constructor(parent: HTMLElement, w: Welcome, deps: GameDeps) {
     this.deps = deps;
@@ -371,12 +306,7 @@ export class Game implements Scene {
     this.wasEvening = this.isEvening(w.time.t);
     this.wasBloodMoon = !!w.time.bloodMoon;
 
-    this.self = { id: w.you, x: w.x, y: w.y, a: 0, state: this.selfState(), swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: this.me.dead ? t0 - 1e4 : -1e9 };
-    this.camX = w.x;
-    this.camY = w.y;
-    this.tiles = this.tilesTarget = readTilesPref();
-    this.skillCdAt = t0;
-    this.focusAt = t0;
+    this.self = { id: w.you, x: w.x, y: w.y, a: 0, state: this.selfState(), swingAt: -1e9, flashAt: -1e9 };
 
     // DOM
     this.canvas = el('canvas', { class: 'view' });
@@ -409,23 +339,6 @@ export class Game implements Scene {
       this.closePanels();
       this.deps.send({ t: 'dungeonEnter', id, floor });
     }, close);
-    this.skillPanel = new SkillPanel(
-      {
-        getMe,
-        learn: (id) => this.deps.send({ t: 'skillLearn', id }),
-        reset: () => this.deps.send({ t: 'skillReset' }),
-        setBar: (bar) => this.sendSkillBar(bar),
-      },
-      close,
-    );
-    this.skillBar = new SkillBar({
-      cast: (slot) => this.castSkill(slot),
-      assign: (slot, id) => {
-        if ((this.me.skills ?? {})[id]) this.sendSkillBar(assignBar(this.me.skillBar, slot, id));
-      },
-      openPanel: () => this.togglePanel('skills'),
-    });
-    this.hud.setSkillBar(this.skillBar.root);
     this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
     this.hud.addOverlay(this.minimap.root);
     if (this.dungeon) {
@@ -462,15 +375,9 @@ export class Game implements Scene {
         close,
       ),
       talents: new TalentPanel(
-        {
-          getMe,
-          learn: (id) => this.deps.send({ t: 'talent', id }),
-          reset: () => this.deps.send({ t: 'talentReset' }),
-          openSkills: () => this.togglePanel('skills'),
-        },
+        { getMe, learn: (id) => this.deps.send({ t: 'talent', id }), reset: () => this.deps.send({ t: 'talentReset' }) },
         close,
       ),
-      skills: this.skillPanel,
       chest: this.chestPanel,
       house: new HousePanel(
         {
@@ -542,8 +449,6 @@ export class Game implements Scene {
       writePref('wso_help_seen', '1');
       this.togglePanel('help');
     }
-    // Test hook (headless E2E): localStorage wso_debug = 1 exposes the running game as window.__game.
-    if (readPref('wso_debug') === '1') (window as unknown as { __game?: Game }).__game = this;
     this.lastFrame = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -629,14 +534,13 @@ export class Game implements Scene {
         this.chestPanel.serverClosed(m.id);
         break;
       case 'fx':
-        this.fx.add(m, m.kind === 'dmg' || m.kind === 'crit' ? this.fxHint(m.x, m.y) : undefined);
+        this.fx.add(m);
         break;
       case 'correct':
         this.px = m.x;
         this.py = m.y;
         this.sentX = m.x;
         this.sentY = m.y;
-        this.camSnap = true;
         break;
       case 'container':
         if (this.chestPanel.openId === m.id) this.chestPanel.setContents(m.id, m.slots);
@@ -763,10 +667,7 @@ export class Game implements Scene {
       if (s.me.sel === this.pendingSel.slot || now - this.pendingSel.at > SEL_GRACE_MS) this.pendingSel = null;
       else sel = this.pendingSel.slot;
     }
-    this.trackSkillCds(s.me, now);
     this.me = { ...s.me, inv: normalizeInv(s.me.inv), sel };
-    this.skillCdAt = now;
-    this.focusAt = now;
     const tSig = `${this.me.level}|${this.me.innate ?? ''}|${JSON.stringify(this.me.talents ?? {})}`;
     if (tSig !== this.talentSig) {
       this.talentSig = tSig;
@@ -777,12 +678,6 @@ export class Game implements Scene {
       this.hud.hurt();
     }
     if (this.me.dead && !wasDead) this.onDeath();
-    if (!this.me.dead && wasDead) {
-      // Respawned at home: the camera jumps with the player.
-      this.self.deadAt = -1e9;
-      this.camSnap = true;
-    }
-    this.skillPanel.tick();
 
     // Players.
     const seen = new Set<string>();
@@ -792,33 +687,17 @@ export class Game implements Scene {
       else this.nicks.delete(p.name);
       if (p.id === this.you) {
         if (this.selfSnap && p.swing > this.selfSnap.swing && now - this.self.swingAt > 350) this.self.swingAt = now;
-        // Skill cast confirmed by the server: animate it unless the optimistic animation is still playing.
-        if (p.castN !== undefined && p.castN !== this.selfSnap?.castN && this.selfSnap) {
-          const ms = p.cast ? SKILLS[p.cast]?.castMs ?? 300 : 300;
-          if (now - this.self.castAt > ms) {
-            this.self.castAt = now;
-            this.self.castSkill = p.cast ?? null;
-          }
-        }
         this.selfSnap = p;
         continue;
       }
       seen.add(p.id);
       const rp = this.players.get(p.id);
       if (!rp) {
-        const np = newRemotePlayer(p, now);
-        if (p.dead) np.deadAt = now - 1e4; // already lying down
-        this.players.set(p.id, np);
+        this.players.set(p.id, newRemotePlayer(p, now));
         continue;
       }
       if (p.swing > rp.state.swing) rp.swingAt = now;
       if (p.hp < rp.state.hp) rp.flashAt = now;
-      if (p.castN !== undefined && p.castN !== rp.state.castN) {
-        rp.castAt = now;
-        rp.castSkill = p.cast ?? null;
-      }
-      if (p.dead && !rp.state.dead) rp.deadAt = now;
-      else if (!p.dead) rp.deadAt = -1e9;
       rp.state = p;
       rp.interp.push(now, p.x, p.y, p.a);
     }
@@ -830,14 +709,10 @@ export class Game implements Scene {
       seen.add(m.id);
       const mv = this.monsters.get(m.id);
       if (!mv) {
-        const nm = newMonster(m, now);
-        if (m.wind !== undefined) nm.windAt = now;
-        this.monsters.set(m.id, nm);
+        this.monsters.set(m.id, newMonster(m, now));
         continue;
       }
       if (m.hp < mv.state.hp) mv.flashAt = now;
-      // A new wind-up (telegraphed attack) started.
-      if (m.wind !== undefined && (mv.state.wind === undefined || m.wind > mv.state.wind + 0.05)) mv.windAt = now;
       mv.state = m;
       mv.interp.push(now, m.x, m.y, m.a);
     }
@@ -873,7 +748,6 @@ export class Game implements Scene {
   }
 
   private onDeath(): void {
-    this.self.deadAt = performance.now();
     // An open trade survives death (closing its window would cancel it).
     for (const p of Object.values(this.panels)) if (p.isOpen && p !== this.tradePanel) p.hide();
     this.input.leftDown = false;
@@ -901,27 +775,25 @@ export class Game implements Scene {
     const typing = isTyping();
     const keys = this.input.keys;
 
-    // Movement prediction (same collision code as the server). Keys are screen directions (W = up the screen);
-    // screenDirToWorld turns them into a unit world vector, so speed, collision and POS stay in world tiles.
+    // Movement prediction (same collision code as the server).
     if (this.canAct && !typing) {
-      let sx = 0;
-      let sy = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) sy -= 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) sy += 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) sx -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) sx += 1;
+      let dx = 0;
+      let dy = 0;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
       // Touch joystick (full speed past its dead zone, any angle).
-      if (sx === 0 && sy === 0 && (this.input.stickX !== 0 || this.input.stickY !== 0)) {
-        sx = this.input.stickX;
-        sy = this.input.stickY;
+      if (dx === 0 && dy === 0 && (this.input.stickX !== 0 || this.input.stickY !== 0)) {
+        dx = this.input.stickX;
+        dy = this.input.stickY;
       }
-      const [dx, dy] = screenDirToWorld(sx, sy);
       // No mouse (touch): face where we walk.
       if ((dx !== 0 || dy !== 0) && !this.input.mouseIn && this.touch) this.pa = Math.atan2(dy, dx);
       if (dx !== 0 || dy !== 0) {
-        // Slower for a moment after every hit, gather, shot or skill (ATTACK_SLOW_*): no free hit-and-run.
-        const speed = now < this.slowUntil ? PLAYER_SPEED * ATTACK_SLOW_MULT : PLAYER_SPEED;
-        const step = speed * dt;
+        // Slower for a moment after every hit, gather or shot (ATTACK_SLOW_*): no free hit-and-run.
+        const speed = now - this.lastHitAt < ATTACK_SLOW_SEC * 1000 ? PLAYER_SPEED * ATTACK_SLOW_MULT : PLAYER_SPEED;
+        const step = (speed * dt) / Math.hypot(dx, dy);
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false);
         this.px = r.x;
         this.py = r.y;
@@ -934,8 +806,7 @@ export class Game implements Scene {
     for (const m of this.monsters.values()) m.interp.sample(rt, m);
 
     // Camera + mouse.
-    this.updateCamera(dt);
-    this.renderer.setCamera(this.camX, this.camY, this.tiles);
+    this.renderer.setCamera(this.px, this.py, viewZoom(this.renderer.cssW, this.renderer.cssH));
     if (this.input.mouseIn) [this.mouseWX, this.mouseWY] = this.renderer.screenToWorld(this.input.mouseX, this.input.mouseY);
     if (this.faceOverride && now < this.faceOverride.until) this.pa = this.faceOverride.a;
     else if (this.input.mouseIn && this.canAct) this.pa = Math.atan2(this.mouseWY - this.py, this.mouseWX - this.px);
@@ -944,7 +815,6 @@ export class Game implements Scene {
     this.self.y = this.py;
     this.self.a = this.pa;
     this.self.state = this.selfState();
-    this.updateSpeeds(dt);
 
     this.updateHover();
     this.updateFog(dt, now);
@@ -975,47 +845,6 @@ export class Game implements Scene {
     this.minimap.update(now);
   }
 
-  /** Smooth follow (exponential, frame-rate independent), zoom easing, map clamp; snaps when asked or far away. */
-  private updateCamera(dt: number): void {
-    const w = this.world.w;
-    const h = this.world.h;
-    const tx = clamp(this.px, Math.min(CAM_EDGE, w / 2), Math.max(w - CAM_EDGE, w / 2));
-    const ty = clamp(this.py, Math.min(CAM_EDGE, h / 2), Math.max(h - CAM_EDGE, h / 2));
-    if (this.camSnap || Math.hypot(tx - this.camX, ty - this.camY) > CAM_SNAP_DIST) {
-      this.camSnap = false;
-      this.camX = tx;
-      this.camY = ty;
-    } else {
-      const f = 1 - Math.exp(-CAM_FOLLOW * dt);
-      this.camX += (tx - this.camX) * f;
-      this.camY += (ty - this.camY) * f;
-    }
-    const z = 1 - Math.exp(-ZOOM_EASE * dt);
-    this.tiles += (this.tilesTarget - this.tiles) * z;
-    if (Math.abs(this.tilesTarget - this.tiles) < 0.005) this.tiles = this.tilesTarget;
-  }
-
-  /** Smoothed ground speed (tiles / s) of every drawn entity: idle / walk / run animation. */
-  private updateSpeeds(dt: number): void {
-    if (dt <= 0) return;
-    const f = 1 - Math.exp(-SPEED_EASE * dt);
-    const step = (v: { x: number; y: number; speed: number }) => {
-      const p = this.prevPos.get(v);
-      if (p) {
-        const d = Math.hypot(v.x - p.x, v.y - p.y);
-        // A jump (teleport, respawn) is not running.
-        const inst = d > 3 ? 0 : d / dt;
-        v.speed += (inst - v.speed) * f;
-        if (v.speed < 0.02) v.speed = 0;
-        p.x = v.x;
-        p.y = v.y;
-      } else this.prevPos.set(v, { x: v.x, y: v.y });
-    };
-    step(this.self);
-    for (const p of this.players.values()) step(p);
-    for (const m of this.monsters.values()) step(m);
-  }
-
   /**
    * Night fog (màn sương): at night, outside every house fence (same helper as the server). Eases the haze,
    * shows the HUD badge, and warns once (rate-limited) when the player steps out of a fence into it.
@@ -1024,7 +853,6 @@ export class Game implements Scene {
     if (this.dungeon) {
       // No night fog underground.
       this.fog = 0;
-      this.fogged = false;
       this.hud.setFog(null);
       return;
     }
@@ -1038,7 +866,6 @@ export class Game implements Scene {
       toast(`🌫️ Bạn đã ra khỏi hàng rào: màn sương làm bạn yếu đi (−${FOG_PCT}% sát thương, nhận ×${FOG_DAMAGE_TAKEN_MULT})`, 'error', 5000);
     }
     this.fogPrev = fogged;
-    this.fogged = fogged;
     this.fogNightPrev = night;
     this.hud.setFog(fogged ? FOG_BADGE : null);
   }
@@ -1068,9 +895,6 @@ export class Game implements Scene {
     this.hud.setBars(me.hp, me.maxHp, me.hunger, me.maxHunger, me.stamina, me.maxStamina);
     this.hud.setLevel(me.level, me.xp, me.xpNext);
     this.hud.setTalentPoints(me.talentPoints);
-    this.hud.setSkillPoints(me.skillPoints ?? 0);
-    this.skillBar.update(this.skillViews(now));
-    this.hud.setStatus(this.statusChips(now));
     this.hud.setHotbar(me.inv, me.sel);
     const innate = me.innate && TALENTS[me.innate] ? me.innate : null;
     this.hud.setInnate(innate ? `${innateLabel(innate)} · mỗi cấp ${TALENTS[innate].desc} (×${INNATE_BONUS})` : null, innate ? TALENTS[innate].icon : undefined);
@@ -1099,9 +923,7 @@ export class Game implements Scene {
     this.hud.setBloodBadge(blood && !dg ? (night ? '🩸 Trăng máu — hãy cố thủ đến bình minh!' : '🩸 Đêm nay: Trăng máu') : null);
     this.hud.setPing(this.deps.getPing());
     this.hud.setDead(me.dead);
-    const boss = this.bossInView();
-    this.hud.setBoss(boss);
-    this.hud.setTarget(this.targetView(now, boss));
+    this.hud.setBoss(this.bossInView());
 
     // Days 1–2: monster territory beyond the safe ring.
     const home = dg ? null : this.home;
@@ -1199,98 +1021,74 @@ export class Game implements Scene {
     return false;
   }
 
-  /**
-   * What the cursor points at. The renderer's pick (topmost upright sprite under the cursor: monster, node, treasure,
-   * house…) comes first, so a tall tree or a monster standing in front of a house is what gets clicked; then the
-   * ground point under the cursor (screenToWorld) for flat things and near-misses.
-   */
   private updateHover(): void {
     this.hover = null;
-    this.hoverTreasure = null;
     if (!this.input.mouseIn || !this.canAct) return;
-    const pk = this.renderer.pick(this.input.mouseX, this.input.mouseY);
-    if (pk) {
-      switch (pk.kind) {
-        case 'monster': {
-          const m = this.monsters.get(pk.id);
-          if (m) {
-            this.hover = this.monsterHover(m);
-            return;
-          }
-          break;
-        }
-        case 'node': {
-          const n = this.world.nodes.get(pk.id);
-          if (n) {
-            this.hover = { kind: 'node', node: n, inRange: this.nodeInRange(n.x, n.y) };
-            return;
-          }
-          break;
-        }
-        case 'treasure':
-          if (this.treasures.visible.has(pk.id)) {
-            this.hoverTreasure = pk.id;
-            return;
-          }
-          break;
-        case 'building': {
-          const b = this.world.buildings.get(pk.id);
-          if (b && this.canInteract(b)) {
-            this.hover = { kind: 'building', b, inRange: b.type === 'core' ? this.houseReach(b) : this.distToTile(b.x, b.y) <= INTERACT_RANGE };
-            return;
-          }
-          break;
-        }
-        case 'player':
-          break; // no PvP: look at what is on the ground under the cursor
-      }
-    }
-
-    // Ground point fallback.
     const mx = this.mouseWX;
     const my = this.mouseWY;
     const tx = Math.floor(mx);
     const ty = Math.floor(my);
+
+    // Monsters first (rendered position under the cursor, range from the newest known position).
     let best: MonsterView | null = null;
     let bestD = Infinity;
     for (const m of this.monsters.values()) {
       const r = monsterRadius(m.state.kind);
       const d = Math.hypot(m.x - mx, m.y - my);
-      if (d <= r + 0.35 && d - r < bestD) {
+      if (d <= r + 0.25 && d - r < bestD) {
         best = m;
         bestD = d - r;
       }
     }
     if (best) {
-      this.hover = this.monsterHover(best);
+      const r = this.monsterReach(best);
+      const near = r.dist <= r.reach;
+      // No arrows: say so at any distance. Fence: only when the monster would otherwise be in reach.
+      const blocked = r.blocked === 'ammo' || (near && r.blocked) ? r.blocked : null;
+      this.hover = { kind: 'monster', m: best, inRange: near && !r.blocked, blocked };
       return;
     }
-    const node = this.world.nodeOnTile(tx, ty);
+    let node = this.world.nodeOnTile(tx, ty);
+    if (!node) {
+      // Tree canopies extend into the tile above the trunk.
+      const below = this.world.nodeOnTile(tx, ty + 1);
+      if (below && below.kind === 'tree' && my - ty > 0.35) node = below;
+    }
     if (node) {
       this.hover = { kind: 'node', node, inRange: this.nodeInRange(node.x, node.y) };
       return;
-    }
-    for (const t of this.treasures.visible.values()) {
-      if (t.x === tx && t.y === ty) {
-        this.hoverTreasure = t.id;
-        return;
-      }
     }
     const house = this.renderer.houseAt(mx, my);
     if (house) {
       if (this.canInteract(house)) this.hover = { kind: 'building', b: house, inRange: this.houseReach(house) };
       return;
     }
-    const b = this.world.buildingOnTile(tx, ty);
+    const b = this.world.buildingOnTile(tx, ty) ?? this.tallBuildingAbove(tx, ty, my);
     if (b && this.canInteract(b)) this.hover = { kind: 'building', b, inRange: this.distToTile(b.x, b.y) <= INTERACT_RANGE };
   }
 
-  private monsterHover(m: MonsterView): Hover {
-    const r = this.monsterReach(m);
-    const near = r.dist <= r.reach;
-    // No arrows: say so at any distance. Fence: only when the monster would otherwise be in reach.
-    const blocked = r.blocked === 'ammo' || (near && r.blocked) ? r.blocked : null;
-    return { kind: 'monster', m, inRange: near && !r.blocked, blocked };
+  /** Walls, doors, chests and towers are drawn taller than their tile: hovering their top part counts too. */
+  private tallBuildingAbove(tx: number, ty: number, my: number): BuildingState | undefined {
+    const b = this.world.buildingOnTile(tx, ty + 1);
+    if (!b) {
+      const b2 = this.world.buildingOnTile(tx, ty + 2);
+      if (b2 && b2.type === 'tower' && my - ty > 0.4) return b2;
+      return undefined;
+    }
+    if (my - ty < 0.2) return undefined;
+    switch (b.type) {
+      case 'wall_wood':
+      case 'wall_stone':
+      case 'door_wood':
+      case 'torch':
+        return my - ty > 0.6 ? b : undefined;
+      case 'chest':
+        return my - ty > 0.8 ? b : undefined;
+      case 'tower':
+        return b;
+      default:
+        return undefined;
+    }
   }
 
   private nodeInRange(tx: number, ty: number): boolean {
@@ -1302,14 +1100,6 @@ export class Game implements Scene {
   }
 
   /**
-   * The held item as a weapon (combat.ts weaponStats): reach (spear 2.4), cooldown, ranged range / ammo, stamina per
-   * hit, crit. Public so the renderer can draw range rings (e.g. the bow's range) from the same numbers.
-   */
-  get weapon(): WeaponStats {
-    return weaponStats(this.held);
-  }
-
-  /**
    * The held item against a monster (newest known position): center distance, reach (center to center),
    * and what blocks the hit even in reach (melee across an intact fence, a bow without arrows).
    */
@@ -1317,9 +1107,9 @@ export class Game implements Scene {
     const l = m.interp.latest;
     const r = monsterRadius(m.state.kind);
     const dist = Math.hypot(l.x - this.px, l.y - this.py);
-    const ws = this.weapon;
-    if (ws.ranged) return { dist, reach: ws.ranged.range + r, blocked: countItem(this.me.inv, ws.ranged.ammo) > 0 ? null : 'ammo' };
-    return { dist, reach: ws.range + r, blocked: fenceSeparates(this.world.cores.values(), this.px, this.py, l.x, l.y) ? 'fence' : null };
+    const ranged = rangedOf(this.held);
+    if (ranged) return { dist, reach: ranged.range + r, blocked: countItem(this.me.inv, ranged.ammo) > 0 ? null : 'ammo' };
+    return { dist, reach: HIT_RANGE + r, blocked: fenceSeparates(this.world.cores.values(), this.px, this.py, l.x, l.y) ? 'fence' : null };
   }
 
   /**
@@ -1332,7 +1122,7 @@ export class Game implements Scene {
     let target: { id: string; x: number; y: number } | null = null;
     let bestD = Infinity;
     let blocked: HitBlock | null = null;
-    const byCursor = aim && this.input.mouseIn && !!this.weapon.ranged;
+    const byCursor = aim && this.input.mouseIn && !!rangedOf(this.held);
     for (const m of this.monsters.values()) {
       const r = this.monsterReach(m);
       if (r.dist > r.reach) continue;
@@ -1428,8 +1218,7 @@ export class Game implements Scene {
   private hitHover(click = false): void {
     const h = this.hover;
     if (h?.kind === 'monster' && h.inRange) {
-      const l = h.m.interp.latest;
-      this.tryHit(h.m.id, l.x, l.y, true);
+      this.tryHit(h.m.id, h.m.x, h.m.y, true);
       return;
     }
     const { target } = this.monsterInReach(true);
@@ -1457,260 +1246,18 @@ export class Game implements Scene {
   private tryHit(id: string, x: number, y: number, monster = false): void {
     const now = performance.now();
     const held = this.held;
-    if (now < this.hitReadyAt) return;
     if (now - this.lastHitAt < hitCooldown(held, this.effects) * 1000 + 30) return;
-    const ws = this.weapon;
-    const cost = monster ? ws.stamina : HIT_STAMINA_COST;
-    if (this.me.stamina < cost) {
+    if (this.me.stamina < HIT_STAMINA_COST) {
       this.warn('⚡ Bạn đã kiệt sức — hãy nghỉ một chút');
       return;
     }
     this.lastHitAt = now;
-    this.slowUntil = now + ATTACK_SLOW_SEC * 1000;
-    this.me.stamina -= cost; // optimistic until the next snapshot
-    const ranged = monster ? ws.ranged : null;
+    this.me.stamina -= HIT_STAMINA_COST; // optimistic until the next snapshot
+    const ranged = monster ? rangedOf(held) : null;
     if (ranged) removeItem(this.me.inv, ranged.ammo, 1); // the shot's arrow, optimistic too
     this.deps.send({ t: 'hit', id });
     this.self.swingAt = now;
-    this.faceOverride = { a: Math.atan2(y - this.py, x - this.px), until: now + Math.max(220, ws.animMs) };
-    if (monster) {
-      this.targetId = id;
-      this.targetAt = now;
-    }
-  }
-
-  // ================================================================ skills (Q, Z, X)
-
-  /** Seconds of cooldown left of a skill: the last snapshot counted down locally, or the optimistic one after a cast. */
-  private skillCdLeft(id: SkillId, now: number): number {
-    const base = this.me.skillCd?.[id] ?? 0;
-    let left = Math.max(0, base - (now - this.skillCdAt) / 1000);
-    if (now < this.optimisticUntil) {
-      const end = this.optimisticCd.get(id);
-      if (end !== undefined) left = Math.max(left, (end - now) / 1000);
-    }
-    return left;
-  }
-
-  /** Before a new snapshot replaces `me`: remember the length of every cooldown that (re)started (for the sweep). */
-  private trackSkillCds(next: SelfState, now: number): void {
-    const cds = next.skillCd ?? {};
-    for (const k of Object.keys(cds) as SkillId[]) {
-      const v = cds[k] ?? 0;
-      if (!this.cdMax.has(k) || v > this.skillCdLeft(k, now) + 0.25) this.cdMax.set(k, v);
-    }
-    for (const k of this.cdMax.keys()) if (!(k in cds) && !(now < this.optimisticUntil && this.optimisticCd.has(k))) this.cdMax.delete(k);
-  }
-
-  /** Why the skill in a bar slot cannot be cast now, cooldown aside (null = it can). */
-  private skillReason(id: SkillId, rank: number): string | null {
-    if (this.me.dead) return 'Bạn đã gục ngã';
-    if (rank <= 0) return 'Chưa học kỹ năng này (J)';
-    const d = SKILLS[id];
-    const ws = this.weapon;
-    if (d.needs === 'bow' && !ws.ranged) return `Cần cầm cung ${ITEMS.bow.icon}`;
-    if (d.needs === 'melee' && ws.ranged) return 'Cần vũ khí cận chiến (đang cầm cung)';
-    const ammo = atRank(d.ammo, rank);
-    if (ammo > 0) {
-      const have = countItem(this.me.inv, ws.ranged?.ammo ?? 'arrow');
-      if (have < ammo) return `Thiếu mũi tên ${ITEMS.arrow.icon} (cần ${ammo}, có ${have})`;
-    }
-    const st = atRank(d.stamina, rank);
-    if (st > 0 && this.me.stamina < st) return `Không đủ thể lực (cần ${st} ⚡)`;
-    return null;
-  }
-
-  /** HUD view of every skill bar slot. */
-  private skillViews(now: number): SkillSlotView[] {
-    const out: SkillSlotView[] = [];
-    for (let i = 0; i < SKILL_BAR_SIZE; i++) {
-      const id = this.me.skillBar?.[i] ?? null;
-      if (!id || !SKILLS[id]) {
-        out.push({ id: null, rank: 0, cd: 0, cdMax: 1, reason: null, cost: '' });
-        continue;
-      }
-      const rank = this.me.skills?.[id] ?? 0;
-      const cd = this.skillCdLeft(id, now);
-      out.push({
-        id,
-        rank,
-        cd,
-        cdMax: Math.max(cd, this.cdMax.get(id) ?? atRank(SKILLS[id].cooldown, Math.max(1, rank))),
-        reason: this.skillReason(id, rank),
-        cost: skillCostText(SKILLS[id], Math.max(1, rank)),
-      });
-    }
-    return out;
-  }
-
-  /**
-   * The monster an 'enemy' skill hits: the hovered one if valid, else the nearest valid one to the player. Valid =
-   * within the skill's range (0 = the held weapon's reach) + radius, and melee skills never across an intact fence.
-   */
-  private skillTarget(id: SkillId): { id: string; x: number; y: number } | null {
-    const d = SKILLS[id];
-    const ws = this.weapon;
-    const range = d.range > 0 ? d.range : ws.ranged ? ws.ranged.range : ws.range;
-    const melee = d.needs !== 'bow';
-    const valid = (m: MonsterView): { x: number; y: number; dist: number } | null => {
-      const l = m.interp.latest;
-      const dist = Math.hypot(l.x - this.px, l.y - this.py);
-      if (dist > range + monsterRadius(m.state.kind) + REACH_SLACK) return null;
-      if (melee && fenceSeparates(this.world.cores.values(), this.px, this.py, l.x, l.y)) return null;
-      return { x: l.x, y: l.y, dist };
-    };
-    const h = this.hover;
-    if (h?.kind === 'monster') {
-      const v = valid(h.m);
-      if (v) return { id: h.m.id, x: v.x, y: v.y };
-    }
-    let best: { id: string; x: number; y: number } | null = null;
-    let bestD = Infinity;
-    for (const m of this.monsters.values()) {
-      const v = valid(m);
-      if (v && v.dist - monsterRadius(m.state.kind) < bestD) {
-        bestD = v.dist - monsterRadius(m.state.kind);
-        best = { id: m.id, x: v.x, y: v.y };
-      }
-    }
-    return best;
-  }
-
-  /** Q / Z / X (or a click on the HUD slot): cast the skill in bar slot `slot` at the mouse / the target. */
-  private castSkill(slot: number): void {
-    const now = performance.now();
-    if (!this.canAct || slot < 0 || slot >= SKILL_BAR_SIZE) return;
-    if (this.tradePanel.isOpen) return;
-    const id = this.me.skillBar?.[slot] ?? null;
-    if (!id || !SKILLS[id]) {
-      this.skillBar.pressed(slot, false);
-      this.warn('Ô kỹ năng trống: mở bảng Kỹ năng (J) để học và gắn kỹ năng');
-      return;
-    }
-    const d = SKILLS[id];
-    const rank = this.me.skills?.[id] ?? 0;
-    const reason = this.skillReason(id, rank);
-    if (reason) {
-      this.skillBar.pressed(slot, false);
-      this.warn(`${d.icon} ${reason}`);
-      return;
-    }
-    const cd = this.skillCdLeft(id, now);
-    if (cd > 0.05) {
-      this.skillBar.pressed(slot, false);
-      this.warn(`⏳ ${d.name}: còn ${cd.toFixed(1)} giây`);
-      return;
-    }
-    if (now - this.lastSkillSendAt < 150) return;
-
-    // Aim: the mouse ground point, else 2 tiles ahead along the facing.
-    let ax = this.input.mouseIn ? this.mouseWX : this.px + Math.cos(this.pa) * 2;
-    let ay = this.input.mouseIn ? this.mouseWY : this.py + Math.sin(this.pa) * 2;
-    let target: string | undefined;
-    if (d.target === 'enemy') {
-      const t = this.skillTarget(id);
-      if (!t) {
-        this.skillBar.pressed(slot, false);
-        this.warn(`${d.icon} Không có quái trong tầm của ${d.name}`);
-        return;
-      }
-      target = t.id;
-      ax = t.x;
-      ay = t.y;
-    }
-    this.lastSkillSendAt = now;
-    this.deps.send({ t: 'skill', slot, x: ax, y: ay, ...(target ? { id: target } : {}) });
-
-    // Optimistic: cost, cooldowns (own + global), animation, facing. The next snapshots confirm or correct it.
-    this.me.stamina -= atRank(d.stamina, rank);
-    const ammo = atRank(d.ammo, rank);
-    if (ammo > 0) removeItem(this.me.inv, this.weapon.ranged?.ammo ?? 'arrow', ammo);
-    const own = atRank(d.cooldown, rank);
-    this.optimisticCd.clear();
-    this.optimisticCd.set(id, now + own * 1000);
-    this.cdMax.set(id, own);
-    for (const other of this.me.skillBar ?? []) {
-      if (!other || other === id || this.skillCdLeft(other, now) >= SKILL_GCD_SEC) continue;
-      this.optimisticCd.set(other, now + SKILL_GCD_SEC * 1000);
-      this.cdMax.set(other, SKILL_GCD_SEC);
-    }
-    this.optimisticUntil = now + SKILL_OPTIMISTIC_MS;
-    this.self.castAt = now;
-    this.self.castSkill = id;
-    if (d.target !== 'self') {
-      this.faceOverride = { a: Math.atan2(ay - this.py, ax - this.px), until: now + Math.max(220, d.castMs) };
-      this.slowUntil = now + ATTACK_SLOW_SEC * 1000;
-      this.hitReadyAt = now + hitCooldown(this.held, this.effects) * 1000;
-    }
-    if (target) {
-      this.targetId = target;
-      this.targetAt = now;
-    }
-    this.skillBar.pressed(slot, true);
-  }
-
-  private sendSkillBar(bar: (SkillId | null)[]): void {
-    this.deps.send({ t: 'skillBar', bar });
-    this.me.skillBar = bar; // optimistic; the next snapshot confirms
-    this.skillPanel.refresh(true);
-  }
-
-  // ================================================================ HUD helpers (target, status, fx hints)
-
-  /** The target bar: the hovered monster, else the one last hit (for TARGET_KEEP_MS); bosses have their own bar. */
-  private targetView(now: number, boss: { name: string } | null): TargetView | null {
-    let m: MonsterView | undefined;
-    const h = this.hover;
-    if (h?.kind === 'monster') m = h.m;
-    else if (this.targetId && now - this.targetAt < TARGET_KEEP_MS) m = this.monsters.get(this.targetId);
-    if (!m) return null;
-    const d = MONSTERS[m.state.kind];
-    if (!d) return null;
-    const isBoss = !!(d.boss || d.dungeonBoss || d.nestBoss);
-    if ((d.boss || d.dungeonBoss) && boss && boss.name === d.name) return null; // already in the boss bar
-    return { name: d.name, hp: m.state.hp, maxHp: m.state.maxHp, boss: isBoss, enraged: !!m.state.enraged };
-  }
-
-  /** Combat status chips: Battle Focus, night fog, attack slowdown, exhausted. */
-  private statusChips(now: number): StatusChip[] {
-    const out: StatusChip[] = [];
-    const focus = Math.max(0, (this.me.focus ?? 0) - (now - this.focusAt) / 1000);
-    if (focus > 0.05 && !this.me.dead) {
-      const crit = SKILLS.battle_focus.critBonus;
-      const rank = this.me.skills?.battle_focus ?? 1;
-      out.push({
-        key: 'focus',
-        icon: SKILLS.battle_focus.icon,
-        text: `Tập trung ${Math.ceil(focus)}s`,
-        cls: 'good',
-        tip: `Tỉ lệ chí mạng +${Math.round(atRank(crit, rank) * 100)}% trong ${Math.ceil(focus)} giây nữa`,
-      });
-    }
-    if (this.fogged) out.push({ key: 'fog', icon: '🌫️', text: 'Sương', cls: 'bad', tip: FOG_BADGE });
-    if (now < this.slowUntil && !this.me.dead) {
-      out.push({ key: 'slow', icon: '🐢', text: 'Chậm', cls: 'info', tip: `Vừa đánh: chạy còn ${Math.round(ATTACK_SLOW_MULT * 100)}% tốc độ trong ${ATTACK_SLOW_SEC} giây` });
-    }
-    if (!this.me.dead && this.me.stamina < 1) out.push({ key: 'tired', icon: '😮‍💨', text: 'Kiệt sức', cls: 'bad', tip: 'Hết thể lực: không đánh được. Nghỉ, ăn hoặc uống nước (F).' });
-    return out;
-  }
-
-  /** Who a damage number belongs to: a player (red, "-N") or a monster (boss: fixed readable size). */
-  private fxHint(x: number, y: number): FxHint {
-    let monD = Infinity;
-    let boss = false;
-    for (const m of this.monsters.values()) {
-      const l = m.interp.latest;
-      const d = Math.hypot(l.x - x, l.y - y);
-      if (d < monD) {
-        monD = d;
-        const def = MONSTERS[m.state.kind];
-        boss = !!(def?.boss || def?.dungeonBoss || def?.nestBoss);
-      }
-    }
-    let plD = Math.hypot(this.px - x, this.py - y);
-    for (const p of this.players.values()) plD = Math.min(plD, Math.hypot(p.interp.latest.x - x, p.interp.latest.y - y));
-    if (plD < 0.9 && plD < monD) return { self: true };
-    return monD < 2.5 ? { boss } : {};
+    this.faceOverride = { a: Math.atan2(y - this.py, x - this.px), until: now + 220 };
   }
 
   /** Rate-limited error toast for repeated actions. */
@@ -1738,13 +1285,6 @@ export class Game implements Scene {
     const gate = this.nearestGate();
     if (gate) {
       this.enterGate(gate.lm);
-      return;
-    }
-    // A hidden treasure under the cursor (right click / E while pointing at it).
-    const ht = this.hoverTreasure ? this.treasures.visible.get(this.hoverTreasure) : undefined;
-    if (ht) {
-      if (this.distToTile(ht.x, ht.y) > INTERACT_RANGE) this.warn('Quá xa — hãy lại gần rương hơn');
-      else this.deps.send({ t: 'treasureOpen', id: ht.id });
       return;
     }
     const h = this.hover;
@@ -1971,7 +1511,7 @@ export class Game implements Scene {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
       return;
     }
-    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && !this.canAct) return;
+    if (name !== 'help' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'map' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -2004,9 +1544,6 @@ export class Game implements Scene {
       case 'KeyT':
         this.togglePanel('talents');
         return;
-      case 'KeyJ':
-        this.togglePanel('skills');
-        return;
       case 'KeyG':
         this.togglePanel('town');
         return;
@@ -2025,11 +1562,6 @@ export class Game implements Scene {
     }
     if (!this.canAct) return;
 
-    const skillSlot = (SKILL_KEYS as readonly string[]).indexOf(code);
-    if (skillSlot >= 0) {
-      this.castSkill(skillSlot);
-      return;
-    }
     if (code.startsWith('Digit')) {
       const n = Number(code.slice(5));
       if (n >= 1 && n <= HOTBAR_SIZE) this.selectSlot(n - 1);
@@ -2082,25 +1614,11 @@ export class Game implements Scene {
     this.onKeyDown({ code, repeat: false, preventDefault: () => undefined } as KeyboardEvent);
   }
 
-  /** Two-finger zoom: like the wheel, but proportional. */
-  private onPinch(ratio: number): void {
-    const next = clamp(this.tilesTarget * ratio, TILES_MIN, TILES_MAX);
-    if (Math.abs(next - this.tilesTarget) < 1e-3) return;
-    this.tilesTarget = next;
-    this.tiles = next; // follow the fingers without easing
-    writePref(TILES_PREF, next.toFixed(2));
-  }
+  /** The zoom follows the screen size (viewZoom): two-finger pinch does nothing, like the wheel. */
+  private onPinch(_ratio: number): void {}
 
-  /** Mouse wheel: zoom (tiles across the view, TILES_MIN..TILES_MAX), eased in updateCamera, saved for next time. */
-  private onWheel(deltaY: number): void {
-    if (!deltaY) return;
-    // Line-mode wheels report ~3, pixel-mode ~100 per notch: normalise to about ±10% per notch.
-    const d = Math.abs(deltaY) < 20 ? deltaY * 33 : deltaY;
-    const next = clamp(this.tilesTarget * Math.exp(clamp(d, -200, 200) * 0.001), TILES_MIN, TILES_MAX);
-    if (Math.abs(next - this.tilesTarget) < 1e-3) return;
-    this.tilesTarget = next;
-    writePref(TILES_PREF, next.toFixed(2));
-  }
+  /** The zoom follows the screen size (viewZoom): the wheel does nothing in the game view (input.ts still stops the page from scrolling). */
+  private onWheel(_deltaY: number): void {}
 }
 
 /** Seconds → "m:ss". */

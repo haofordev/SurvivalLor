@@ -1,13 +1,12 @@
 /**
  * Night layer: a half-resolution offscreen canvas filled with dark blue, with radial lights cut out
  * using destination-out, then composited over the world (under names / UI).
- * Iso view (2026-12-17): a light is a pool on the ground, so it is an ellipse: vertical radius = r × squash.
  */
 
 export interface Light {
   x: number; // CSS px
   y: number;
-  r: number; // CSS px (horizontal radius)
+  r: number; // CSS px
   warm: boolean;
   /** Coloured additive glow (RGB) instead of the warm fire glow, e.g. dungeon portals. */
   glow?: [number, number, number];
@@ -32,7 +31,7 @@ export class Lighting {
    * Draws darkness with lights onto ctx (identity transform, device pixels).
    * alpha = darkness × ~0.9; dpr converts CSS px to device px. dungeon: a purple-black underground darkness.
    */
-  render(ctx: CanvasRenderingContext2D, alpha: number, lights: readonly Light[], dpr: number, bloodMoon = false, dungeon = false, squash = 1): void {
+  render(ctx: CanvasRenderingContext2D, alpha: number, lights: Light[], dpr: number, bloodMoon = false, dungeon = false): void {
     const g = this.g;
     const w = this.c.width;
     const h = this.c.height;
@@ -49,8 +48,7 @@ export class Lighting {
       const x = l.x * SCALE;
       const y = l.y * SCALE;
       const r = l.r * SCALE;
-      if (x + r < 0 || y + r * squash < 0 || x - r > w || y - r * squash > h) continue;
-      g.setTransform(1, 0, 0, squash, 0, y * (1 - squash));
+      if (x + r < 0 || y + r < 0 || x - r > w || y - r > h) continue;
       const grad = g.createRadialGradient(x, y, 0, x, y, r);
       if (dungeon) {
         // Torch light: bright close by, fading steadily, so the dark closes in well inside r.
@@ -68,7 +66,6 @@ export class Lighting {
       g.fillStyle = grad;
       g.fillRect(x - r, y - r, r * 2, r * 2);
     }
-    g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
 
     ctx.drawImage(this.c, 0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -93,7 +90,6 @@ export class Lighting {
       const y = l.y * dpr;
       const r = l.r * dpr * 0.75;
       if (x + r < 0 || y + r < 0 || x - r > ctx.canvas.width || y - r > ctx.canvas.height) continue;
-      ctx.setTransform(1, 0, 0, squash, 0, y * (1 - squash));
       const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
       const [cr, cg, cb] = l.glow ?? [255, 150, 60];
       grad.addColorStop(0, `rgba(${cr},${cg},${cb},${glow.toFixed(3)})`);
@@ -101,7 +97,6 @@ export class Lighting {
       ctx.fillStyle = grad;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
   }
 }

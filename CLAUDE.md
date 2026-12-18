@@ -112,12 +112,6 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Chúa hầm ngục (`DUNGEON_BOSS`, chạy trong `bossAi` của `server/src/dungeons.ts`): thêm ×1,5 máu, đi 3,2, với xa +0,5; đập đất mỗi 5 giây (bán kính 2,6, ×1,6); lao tới; gọi 3 Bộ xương ở 60% và 30% máu; cuồng nộ dưới 30%.
   - Lệnh admin thử nghiệm mới `setLevel` (chưa có nút UI), smoke-dungeon dùng nó để admin lên cấp 15 trước khi vào hầm (cấp 1 chỉ 10 máu, giờ chết sau một đòn dơi).
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: tốc độ ×1,4 và trần 4,5; mọi số liệu kỹ năng boss; ×1,5 máu riêng cho boss.
-- Góc nhìn isometric, cân bằng chiến đấu, kỹ năng chủ động, người dùng yêu cầu tối ngày 2026-12-17 (dán một bản yêu cầu dài "Major Game Update: Isometric Camera & Combat Balance"; chi tiết ở `docs/GAME_RULES.md` §7, §8, §22, §25):
-  - Client vẽ isometric (Canvas 2D, `client/src/game/iso.ts`, `render.ts`, `characters.ts`, `blocks.ts`); server và protocol vẫn tọa độ ô. Con lăn zoom 8–18 ô (mặc định 12), thay quyết định cũ "9 × 9 ô, không zoom".
-  - Một công thức sát thương duy nhất `shared/combat.ts` (chí mạng, trần 60% máu mỗi đòn quái, quái gồng 0,3 giây, quái đẩy nhau), vũ khí khác nhau (giáo với xa + đẩy lùi, kiếm hộ vệ mạnh tốn 2 thể lực, cung 6 có mũi tên bay), đường cong sức mạnh quái có trần thay công thức tuyến tính.
-  - 9 kỹ năng chủ động (`shared/skills.ts`), phím Q / Z / X, bảng J. Người dùng gợi ý Q / E / R nhưng dặn không đụng phím tương tác và sửa nhà, nên tôi (Claude) chọn Q / Z / X.
-  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số kỹ năng, vũ khí, chí mạng, trần, gồng đòn, đường cong; điểm kỹ năng 1 + ⌊cấp/2⌋; các lựa chọn nhỏ ghi ở GAME_RULES §25.
-  - Người dùng yêu cầu push thẳng lên git khi xong.
 
 - Chơi trên điện thoại / iPad bằng web, người dùng yêu cầu ngày 2026-12-18 ("test cho có thể thao tác trên điện thoại ipad ở web"; chi tiết ở `docs/GAME_RULES.md` §22):
   - `client/src/game/touch.ts`: joystick, nút ⚔ E F R Q Z X ☰ 🗺 🎒 💬, chạm màn hình = chuột trái, hai ngón = zoom, giữ lâu = chuột phải trong bảng. Chỉ bật khi `pointer: coarse` (hoặc `localStorage.wso_touch`).
@@ -271,13 +265,6 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - `npm run typecheck` sạch; test-dungeon 38/38 (thêm test "boss skills": gọi quân, lao tới), 380/380 trên 21 seed; test-rules 69/69; test-world 178/178; smoke 81/81 (cổng 3999).
 - Kiểm tra trên working tree chung với phần "Xác sống săn đêm" của phiên khác (chưa commit lúc đó).
 - Chưa chạy E2E Chrome. Client không đổi (chỉ shared + server), nhưng deploy cần khởi động lại server.
-
-**Isometric + cân bằng chiến đấu + kỹ năng: xong, đã kiểm tra, đã push lên `main` ngày 2026-12-17 tối; CHƯA lên server thật.**
-- Làm trên máy khác (clone mới, không có `data/`): `npm install` đổi `package-lock.json`.
-- `npm run typecheck` sạch; test-rules 102/102 (33 test mới: công thức, chí mạng, trần, đường cong, vũ khí, đẩy lùi, mũi tên bay, gồng đòn, đẩy nhau, kỹ năng); test-world 178/178; test-dungeon 38/38; smoke qua 2 lần liền (có `smoke-skills.ts` 3 bước), 1 lần trước đó hỏng 1 bước không rõ (chập chờn cũ do nhân vật test cấp thấp).
-- E2E Chrome headless (các agent): renderer chụp ngày, đêm, hầm ngục, đủ loại quái; gameplay 36/37 + 7/7 (bước hỏng do test). Ảnh ở scratchpad của phiên (máy khác không có).
-- Hạn chế: nhà, cây, đá là hình đứng nhìn thẳng chứ không phải mô hình iso thật; cầu thang, cột hang boss vẽ phẳng; mũi tên bay xuyên tường hầm ngục; Mưa tên sát mặt có thể trúng một con nhiều lần.
-- Khi đưa lên server thật: chỉ đổi code (save cũ tự nhận không có kỹ năng), cần khởi động lại server và mọi người F5.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

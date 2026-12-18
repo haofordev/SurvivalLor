@@ -209,8 +209,6 @@ export class BossSystem {
 
     // Warned hits land; a slam wind-up or a charge in progress takes the whole tick.
     if (tickBossSkills(game, m, players, dt)) return;
-    // A melee wind-up in progress (MonsterState.wind) takes the tick.
-    if (mobs.tickWindup(m)) return;
 
     if (this.returning) {
       if (dLair > 2) {

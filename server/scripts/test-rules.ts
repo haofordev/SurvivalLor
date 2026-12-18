@@ -32,21 +32,6 @@ import {
   NEST_TIER_BONUS,
   NODES,
   STARTER_TOOLS,
-  tileBlocked,
-  playerHitDamage,
-  COMBAT,
-  HIT_RANGE,
-  MONSTER_SCALING,
-  SKILLS,
-  SKILL_GCD_SEC,
-  critChance,
-  monsterHitOnPlayer,
-  monsterWindup,
-  moveCircle,
-  skillPointsForLevel,
-  skillPointsSpent,
-  weaponStats,
-  type SkillId,
   RAID_MARK_SEC,
   TRADE_IDLE_SEC,
   TRADE_INVITE_SEC,
@@ -115,9 +100,7 @@ console.error = quiet(true);
 const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
-const { damageMonster, damagePlayer, setCritRandom } = await import('../src/combat');
-// No random crits unless a test asks for them (exact damage numbers).
-setCritRandom(() => 1);
+const { damageMonster, damagePlayer } = await import('../src/combat');
 const { createPlayer, findFreeSpot, playerFromSave, playerToSave, refreshEffects, spotFree, updateVitals } = await import('../src/players');
 const { giveStarterTools } = await import('../src/starter');
 const { bossRage, resetBossSkills, startBossSkill, tickBossSkills } = await import('../src/bossSkills');
@@ -125,7 +108,7 @@ const { giveXp } = await import('../src/xp');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
 const { houseLike } = await import('../src/houses');
 const { maxGuards, NestSystem } = await import('../src/nests');
-const { monsterState, separateMonsters } = await import('../src/monsters');
+const { monsterState } = await import('../src/monsters');
 
 // ---------------------------------------------------------------- Reporting
 
@@ -282,17 +265,10 @@ function testSeed(seed: number): void {
   };
   const reset = () => {
     game.monsters.clear();
-    game.projectiles.clear();
-    setCritRandom(() => 1);
     for (const c of [A, B]) {
-      refreshEffects(c.p); // undoes bigHp()
       heal(c.p);
       c.s.bannerQ.length = 0;
     }
-  };
-  /** A huge max hp (cached eff only, reset() undoes it), so the per-hit cap (COMBAT.hitCapFraction) stays out of the way. */
-  const bigHp = (p: Player) => {
-    p.eff = { ...p.eff, maxHp: 1e7 };
   };
   /**
    * The safe-zone tests need room between the fence and the red ring: with safeRadius = fence × 1.3 a level-1
@@ -395,11 +371,7 @@ function testSeed(seed: number): void {
     hold(A.p, 'bow', [['arrow', 5]]);
     const hp0 = z.hp;
     hit(game, A, z.id);
-    assert(ITEMS.bow.damage === 6, `bow damage ${ITEMS.bow.damage}`);
-    // The arrow flies (dist / speed) before the damage lands.
-    assert(z.hp === hp0 && game.projectiles.size === 1, `damage before the arrow arrived (${hp0} -> ${z.hp})`);
-    world.simTime += 1;
-    game.projectiles.update();
+    assert(ITEMS.bow.damage === 5, `bow damage ${ITEMS.bow.damage}`);
     const want = hitDamage('bow', A.p.eff);
     assert(Math.abs(hp0 - z.hp - want) < 1e-6, `wolf hp ${hp0} -> ${z.hp}, want −${want}`);
     assert(countItem(A.p.inv, 'arrow') === 4, 'no arrow used');
@@ -430,9 +402,7 @@ function testSeed(seed: number): void {
       const hp0 = w.hp;
       hit(game, A, w.id);
       const dealt = hp0 - w.hp;
-      // One rounding at the end of the pipeline (playerHitDamage), at least COMBAT.minDamage.
-      const want = playerHitDamage({ base: ITEMS.stone_sword.damage!, upgrade: 0, strengthMult: A.p.eff.damageMult, gearAtk: A.p.gear.atk, skillMult: 1, envMult: night ? FOG_DAMAGE_MULT : 1, crit: false });
-      assert(night || want === swordDmg, `day ${want} vs hitDamage ${swordDmg}`);
+      const want = night ? swordDmg * FOG_DAMAGE_MULT : swordDmg;
       assert(Math.abs(dealt - want) < 1e-6, `night=${night}: dealt ${dealt}, want ${want}`);
       game.monsters.delete(w.id);
       // Small amounts: a level 1 character has only vitalMax(1) = 10 hp, and ×3 must not kill it.
@@ -795,7 +765,7 @@ function testSeed(seed: number): void {
     const home = spotAround(game, ha, 0.8, fr - 0.8);
     A.p.x = home.x;
     A.p.y = home.y;
-    sim(game, 0.2 + COMBAT.monsterWindupSec); // a wind-up in progress finishes (and misses) first
+    sim(game, 0.2);
     assert(!z.huntKey && !z.stalker && z.raidCoreId === ha.id && !z.leaving, `stalker: huntKey ${z.huntKey}, raid ${z.raidCoreId}, leaving ${!!z.leaving}`);
     // Dawn: a stalker still hunting stops and burns.
     game.monsters.clear();
@@ -966,7 +936,6 @@ function testSeed(seed: number): void {
     const g = game.boss.current();
     assert(g, 'no world boss');
     const sk = BOSS_SKILLS.guardian!;
-    bigHp(A.p);
     const hitOf = (mult: number) => MONSTERS.guardian.damage * g.dmgMult * mult * A.p.eff.damageTakenMult * gearDefMult(A.p.gear.def);
     /** A free spot at dMin..dMax from the boss (with `line`: a straight walkable line from the boss to it). */
     const around = (dMin: number, dMax: number, line = true) => {
@@ -1100,7 +1069,6 @@ function testSeed(seed: number): void {
     assert(spot, 'no spot next to the lord');
     A.p.x = spot.x;
     A.p.y = spot.y;
-    bigHp(A.p);
     A.p.hp = 1e6;
     const mark = A.msgs.length;
     const sk = BOSS_SKILLS.nest_lord!;
@@ -1113,578 +1081,6 @@ function testSeed(seed: number): void {
     assert(lost >= slamHit * 0.99, `lost only ${fmt(lost)} (one slam is ${fmt(slamHit)})`);
     return `lost ${fmt(lost)} in ${fmt(sk.slam!.every * 0.5 + sk.slam!.delay + 0.5)} s`;
   });
-
-  // ---- Combat rebalance + active skills (2026-12-17, shared/combat.ts, shared/skills.ts, server/src/skills.ts)
-  /** A free open-world spot outside every fence with a clear straight strip of `len` tiles toward +x (monster size). */
-  const openStrip = (len: number): { x: number; y: number } => {
-    // Tiles (x − 3 .. x + len) × (y − 2 .. y + 2) all free, away from every fence; the nearest such spot to A's house.
-    const free = (tx: number, ty: number) => world.inBounds(tx, ty) && !tileBlocked(world, tx, ty, true) && !world.buildingObjAt(tx, ty);
-    let best: { x: number; y: number; d: number } | null = null;
-    for (let ty = 3; ty < world.h - 3; ty++) {
-      for (let tx = 4; tx < world.w - len - 2; tx++) {
-        const d = Math.hypot(tx - ha.x, ty - ha.y);
-        if (best && d >= best.d) continue;
-        let ok = true;
-        for (let y = ty - 2; y <= ty + 2 && ok; y++) for (let x = tx - 3; x <= tx + Math.ceil(len) + 1 && ok; x++) ok = free(x, y);
-        if (!ok || game.houses.nearAnyHouse(tx + 0.5, ty + 0.5, len + 6)) continue;
-        best = { x: tx + 0.5, y: ty + 0.5, d };
-      }
-    }
-    if (!best) throw new CheckError(`no clear strip of ${len} tiles`);
-    return { x: best.x, y: best.y };
-  };
-  const toastsSince = (c: Client, mark: number) => c.msgs.slice(mark).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
-  const fxSince = (c: Client, mark: number, kind: string) => c.msgs.slice(mark).filter((m): m is Extract<S2C, { t: 'fx' }> => m.t === 'fx' && m.kind === kind);
-  /** A monster of `kind` exactly at (x, y) (positions set directly; these tests do not run the monster AI). */
-  const monAt = (kind: MonsterKind, x: number, y: number): Monster => {
-    const m = game.mobs.add(kind, x, y);
-    m.x = x;
-    m.y = y;
-    return m;
-  };
-  const skillCast = (c: Client, slot: number, x: number, y: number, id?: string) =>
-    game.handleMessage(c.s, { t: 'skill', slot, x, y, ...(id ? { id } : {}) });
-  const want = (base: number, skillMult = 1, opts: { crit?: boolean; env?: number; upgrade?: number } = {}) =>
-    playerHitDamage({ base, upgrade: opts.upgrade ?? 0, strengthMult: A.p.eff.damageMult, gearAtk: A.p.gear.atk, skillMult, envMult: opts.env ?? 1, crit: !!opts.crit });
-  /** A at level 30, its skills / bar as given, cooldowns clear, full stamina, outside the fences by day (day 3). */
-  const combatSetup = (skills: Partial<Record<SkillId, number>> = {}, bar: (SkillId | null)[] = [null, null, null]) => {
-    reset();
-    noNests();
-    world.day = 3;
-    setNight(game, false);
-    A.p.level = 30;
-    A.p.xp = 0;
-    refreshEffects(A.p);
-    heal(A.p);
-    A.p.stamina = A.p.eff.maxStamina;
-    A.p.skills = { ...skills };
-    A.p.skillBar = [...bar];
-    A.p.skillReady = {};
-    A.p.gcdUntil = -1e9;
-    A.p.focusUntil = -1e9;
-    A.p.lastHitAt = -1e9;
-    A.p.equip = {};
-    A.p.gear = { atk: 0, def: 0, set: null };
-  };
-  const levelSaved = { level: A.p.level, xp: A.p.xp };
-
-  check(`${tag} combat: one pipeline (weapon × upgrade × Strength × gear Attack × fog, rounded once); crits ×${COMBAT.critMult} with fx 'crit'; at least ${COMBAT.minDamage}`, () => {
-    combatSetup();
-    const spot = openStrip(2);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    hold(A.p, 'stone_sword');
-    A.p.inv[0]!.lvl = 2;
-    A.p.gear = { atk: 10, def: 0, set: null };
-    const w = monAt('brute', spot.x + 1.2, spot.y);
-    const notes: string[] = [];
-    for (const [night, crit] of [[false, false], [false, true], [true, false], [true, true]] as const) {
-      setNight(game, night);
-      setCritRandom(() => (crit ? 0 : 1));
-      const mark = A.msgs.length;
-      const hp0 = w.hp;
-      hit(game, A, w.id);
-      const dealt = hp0 - w.hp;
-      const exp = playerHitDamage({ base: 16, upgrade: 2, strengthMult: A.p.eff.damageMult, gearAtk: 10, skillMult: 1, envMult: night ? FOG_DAMAGE_MULT : 1, crit });
-      const manual = Math.max(1, Math.round(16 * 1.4 * A.p.eff.damageMult * 1.1 * (night ? FOG_DAMAGE_MULT : 1) * (crit ? COMBAT.critMult : 1)));
-      assert(exp === manual && dealt === exp, `night=${night} crit=${crit}: dealt ${dealt}, pipeline ${exp}, by hand ${manual}`);
-      const fx = A.msgs.slice(mark).filter((m) => m.t === 'fx' && (m.kind === 'crit' || m.kind === 'dmg'));
-      assert(fx.length === 1 && fx[0].t === 'fx' && fx[0].kind === (crit ? 'crit' : 'dmg'), `fx ${JSON.stringify(fx)}`);
-      notes.push(`${night ? 'night' : 'day'}${crit ? ' crit' : ''} ${dealt}`);
-    }
-    // Bare hands (5) in the fog: 0.5 → at least minDamage.
-    assert(playerHitDamage({ base: 5, upgrade: 0, strengthMult: 1, gearAtk: 0, skillMult: 1, envMult: FOG_DAMAGE_MULT, crit: false }) === COMBAT.minDamage, 'min damage');
-    assert(critChance(weaponStats('stone_sword'), 0) === ITEMS.stone_sword.crit && critChance(weaponStats(null), 0) === COMBAT.baseCritChance, 'crit chances');
-    assert(critChance(weaponStats('guardian_sword'), 5) === COMBAT.maxCritChance, 'crit cap');
-    setNight(game, false);
-    game.monsters.clear();
-    return notes.join(', ');
-  });
-
-  check(`${tag} combat: a monster hit takes at most ${COMBAT.hitCapFraction * 100}% of max hp (boss ${COMBAT.bossHitCapFraction * 100}%); hunger is not capped`, () => {
-    combatSetup();
-    const max = A.p.eff.maxHp;
-    damagePlayer(game, A.p, 1e5, { fromMonster: true });
-    assert(Math.abs(max - A.p.hp - max * COMBAT.hitCapFraction) < 1e-6 && !A.p.dead, `took ${max - A.p.hp} of ${max}`);
-    heal(A.p);
-    damagePlayer(game, A.p, 1e5, { fromMonster: true, boss: true });
-    assert(Math.abs(max - A.p.hp - max * COMBAT.bossHitCapFraction) < 1e-6 && !A.p.dead, `boss took ${max - A.p.hp} of ${max}`);
-    heal(A.p);
-    const small = max * 0.1;
-    damagePlayer(game, A.p, small, { fromMonster: true });
-    const wantSmall = monsterHitOnPlayer({ amount: small, toughnessMult: A.p.eff.damageTakenMult, def: 0, envMult: 1, maxHp: max, boss: false });
-    assert(Math.abs(max - A.p.hp - wantSmall) < 1e-6, `small hit ${max - A.p.hp}, want ${wantSmall}`);
-    heal(A.p);
-    damagePlayer(game, A.p, max * 0.9, { by: 'hunger' });
-    assert(Math.abs(A.p.hp - max * 0.1) < 1e-6, `hunger damage capped: ${A.p.hp}`);
-    heal(A.p);
-    return `max ${max}: cap ${max * COMBAT.hitCapFraction}, boss ${max * COMBAT.bossHitCapFraction}`;
-  });
-
-  check(`${tag} combat: monster scaling is one capped curve (days 1/5/10/20/40, night and day); spawns use it`, () => {
-    const curve = (c: { start: number; early: number; knee: number; late: number; cap: number }, day: number) => {
-      const d = Math.max(0, day - 1);
-      return Math.min(c.cap, c.start + c.early * Math.min(d, c.knee) + c.late * Math.max(0, d - c.knee));
-    };
-    const rows: string[] = [];
-    for (const day of [1, 5, 10, 20, 40]) {
-      for (const night of [true, false]) {
-        const sc = monsterScale(day, night);
-        const c = night ? MONSTER_SCALING.night : MONSTER_SCALING.day;
-        assert(Math.abs(sc.hp - curve(c.hp, day)) < 1e-9 && Math.abs(sc.damage - curve(c.damage, day)) < 1e-9, `day ${day} night=${night}: ${JSON.stringify(sc)}`);
-        assert(sc.hp <= c.hp.cap && sc.damage <= c.damage.cap, 'over the cap');
-      }
-      const n = monsterScale(day, true);
-      rows.push(`d${day} night ×${fmt(n.hp, 2)}/×${fmt(n.damage, 2)}`);
-    }
-    assert(monsterScale(1, true).hp === 1 && Math.abs(monsterScale(1, true).damage - MONSTER_SCALING.night.damage.start) < 1e-9, 'day 1');
-    assert(monsterScale(999, true).hp === MONSTER_SCALING.night.hp.cap && monsterScale(999, false).damage === MONSTER_SCALING.day.damage.cap, 'caps');
-    for (let d = 2; d <= 60; d++) assert(monsterScale(d, true).hp >= monsterScale(d - 1, true).hp, `not monotonic at day ${d}`);
-    combatSetup();
-    world.day = 10;
-    setNight(game, true);
-    const z = game.mobs.add('zombie', A.p.x + 30, A.p.y);
-    const sc = monsterScale(10, true);
-    assert(z.maxHp === Math.round(MONSTERS.zombie.maxHp * sc.hp) && Math.abs(z.dmgMult - sc.damage) < 1e-9, `spawned zombie ${z.maxHp} hp ×${z.dmgMult}`);
-    game.monsters.delete(z.id);
-    setNight(game, false);
-    return rows.join(', ');
-  });
-
-  check(`${tag} combat: weapons differ (spear reach + knockback, guardian sword best dps, bow range ${ITEMS.bow.ranged!.range} and arrows)`, () => {
-    const sp = weaponStats('spear');
-    const sw = weaponStats('stone_sword');
-    const gs = weaponStats('guardian_sword');
-    const bow = weaponStats('bow');
-    const fist = weaponStats(null);
-    const dps = (w: ReturnType<typeof weaponStats>) => w.damage / w.cooldown;
-    assert(sp.range > sw.range && sp.range > gs.range && sw.range === HIT_RANGE, `reach spear ${sp.range} sword ${sw.range} guardian ${gs.range}`);
-    assert(sp.knockback > 0 && sw.knockback === 0, 'knockback');
-    assert(dps(gs) > dps(sw) && dps(sw) > dps(sp) && dps(sw) > dps(fist) && dps(gs) > dps(bow), `dps ${fmt(dps(fist))} ${fmt(dps(sp))} ${fmt(dps(sw))} ${fmt(dps(gs))} ${fmt(dps(bow))}`);
-    assert(gs.stamina === 2 && sw.stamina === HIT_STAMINA_COST, 'stamina per hit');
-    assert(bow.ranged && bow.ranged.range === 8 && bow.range === 8 && bow.ranged.ammo === 'arrow' && bow.ranged.speed === 14 && bow.damage === 6, `bow ${JSON.stringify(bow)}`);
-    assert(!sp.ranged && !sw.ranged && fist.damage === 5, 'melee');
-    return `dps fist ${fmt(dps(fist))}, spear ${fmt(dps(sp))}, sword ${fmt(dps(sw))}, guardian ${fmt(dps(gs))}, bow ${fmt(dps(bow))}`;
-  });
-
-  check(`${tag} combat: spear knockback pushes a monster ${ITEMS.spear.knockback} tiles away (not into walls); bosses stand`, () => {
-    combatSetup();
-    const spot = openStrip(4);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    hold(A.p, 'spear');
-    const w = monAt('brute', spot.x + 1.5, spot.y);
-    const x0 = w.x;
-    hit(game, A, w.id);
-    assert(w.hp < w.maxHp, 'no damage');
-    const pushed = w.x - x0;
-    assert(Math.abs(pushed - ITEMS.spear.knockback!) < 0.05 && Math.abs(w.y - spot.y) < 1e-6, `pushed ${fmt(pushed, 2)}`);
-    game.monsters.clear();
-    // Toward a solid tile: it stops before it, never inside.
-    let wall: { x: number; y: number } | null = null;
-    for (let ty = Math.floor(spot.y) - 40; ty < spot.y + 40 && !wall; ty++) {
-      for (let tx = Math.floor(spot.x) - 40; tx < spot.x + 40 && !wall; tx++) {
-        if (!world.inBounds(tx, ty) || !world.inBounds(tx - 4, ty)) continue;
-        if (!circleBlocked(world, tx + 0.5, ty + 0.5, 0.3, true)) continue;
-        if (!spotFree(world, tx - 2.1, ty + 0.5) || circleBlocked(world, tx - 1.1, ty + 0.5, 0.5, true) || game.houses.nearAnyHouse(tx, ty, 3)) continue;
-        wall = { x: tx, y: ty };
-      }
-    }
-    if (wall) {
-      A.p.x = wall.x - 2.1;
-      A.p.y = wall.y + 0.5;
-      const b = monAt('brute', wall.x - 1.1, wall.y + 0.5);
-      hit(game, A, b.id);
-      assert(!circleBlocked(world, b.x, b.y, 0.5, true) && b.x < wall.x, `knocked into the wall: ${fmt(b.x, 2)}`);
-      game.monsters.clear();
-    }
-    // A boss is not knocked back.
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    const lord = monAt('nest_lord', spot.x + 1.6, spot.y);
-    const lx = lord.x;
-    hit(game, A, lord.id);
-    assert(lord.hp < lord.maxHp && lord.x === lx, `boss moved ${lord.x - lx}`);
-    game.monsters.clear();
-    return `pushed ${fmt(pushed, 2)}${wall ? ', stopped by a wall' : ''}`;
-  });
-
-  check(`${tag} combat: a bow arrow flies (dist / ${ITEMS.bow.ranged!.speed}) before its damage lands, exactly once; a dead target takes nothing`, () => {
-    combatSetup();
-    const spot = openStrip(7);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    hold(A.p, 'bow', [['arrow', 10]]);
-    const w = monAt('brute', spot.x + 7, spot.y);
-    const mark = A.msgs.length;
-    hit(game, A, w.id);
-    const fx = fxSince(A, mark, 'arrow');
-    const dur = 7 / ITEMS.bow.ranged!.speed!;
-    assert(fx.length === 1 && Math.abs((fx[0].dur ?? 0) - dur) < 0.02 && fx[0].x2 === Math.round(w.x * 100) / 100, `arrow fx ${JSON.stringify(fx)}`);
-    assert(countItem(A.p.inv, 'arrow') === 9, 'no arrow used');
-    world.simTime += dur - 0.1;
-    game.projectiles.update();
-    assert(w.hp === w.maxHp, 'damage before arrival');
-    world.simTime += 0.15;
-    game.projectiles.update();
-    assert(w.maxHp - w.hp === want(6), `arrival: −${w.maxHp - w.hp}, want ${want(6)}`);
-    world.simTime += 5;
-    game.projectiles.update();
-    assert(w.maxHp - w.hp === want(6) && game.projectiles.size === 0, 'damage twice');
-    // The target dies before the arrow lands: nothing happens (no error).
-    hit(game, A, w.id);
-    damageMonster(game, w, 1e6);
-    world.simTime += 1;
-    game.projectiles.update();
-    assert(!game.monsters.has(w.id) && game.projectiles.size === 0, 'arrow at a dead monster');
-    return `${fmt(dur, 2)} s flight`;
-  });
-
-  check(`${tag} combat: monsters wind up ${COMBAT.monsterWindupSec}s (MonsterState.wind) before a melee hit; stepping out of reach makes it miss`, () => {
-    combatSetup();
-    const spot = openStrip(5);
-    const runFor = (sec: number) => {
-      for (let t = 0; t < sec - 1e-9; t += 0.05) {
-        world.simTime += 0.05;
-        game.mobs.update(0.05);
-      }
-    };
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    const w = monAt('wolf', spot.x + 0.9, spot.y);
-    runFor(0.05);
-    assert(w.windUntil !== undefined, 'no wind-up next to the player');
-    const st = monsterState(w, world.simTime);
-    assert(st.wind !== undefined && st.wind > 0 && st.wind <= monsterWindup('wolf'), `wind ${st.wind}`);
-    const hp0 = A.p.hp;
-    runFor(0.1);
-    assert(A.p.hp === hp0, 'hit before the wind-up ended');
-    runFor(monsterWindup('wolf'));
-    const took = hp0 - A.p.hp;
-    assert(took > 0 && monsterState(w, world.simTime).wind === undefined, `no hit after the wind-up (took ${took})`);
-    // Cancelled: the player steps away during the wind-up.
-    heal(A.p);
-    w.nextAttack = 0;
-    w.x = spot.x + 0.9;
-    w.y = spot.y;
-    runFor(0.05);
-    assert(w.windUntil !== undefined, 'no second wind-up');
-    const end = w.windUntil;
-    A.p.x = spot.x - 2.5; // out of reach + slack
-    const hp1 = A.p.hp;
-    while (world.simTime < end + 0.06) runFor(0.05);
-    assert(A.p.hp === hp1, `hit landed although the player stepped out (${hp1} -> ${A.p.hp})`);
-    game.monsters.clear();
-    return `took ${fmt(took)} when staying`;
-  });
-
-  check(`${tag} combat: monsters push apart below (r1 + r2) × ${COMBAT.monsterSeparation}, not into walls`, () => {
-    combatSetup();
-    const spot = openStrip(3);
-    const a = monAt('zombie', spot.x + 1, spot.y);
-    const b = monAt('zombie', spot.x + 1, spot.y);
-    const c = monAt('brute', spot.x + 1.2, spot.y);
-    const list = [a, b, c];
-    for (let i = 0; i < 6; i++) {
-      separateMonsters(list, (m, dx, dy) => {
-        const r = MONSTERS[m.kind].radius ?? 0.35;
-        const res = moveCircle(world, m.x, m.y, dx, dy, r, true);
-        m.x = res.x;
-        m.y = res.y;
-      });
-    }
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const ri = MONSTERS[list[i].kind].radius ?? 0.35;
-        const rj = MONSTERS[list[j].kind].radius ?? 0.35;
-        const d = Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y);
-        assert(d >= (ri + rj) * COMBAT.monsterSeparation * 0.95, `${i}-${j} still ${fmt(d, 2)} apart`);
-      }
-      assert(!circleBlocked(world, list[i].x, list[i].y, MONSTERS[list[i].kind].radius ?? 0.35, true), 'pushed into something solid');
-    }
-    game.monsters.clear();
-    // Through the tick too (open world; the player near, or far monsters despawn).
-    A.p.x = spot.x - 2;
-    A.p.y = spot.y;
-    const d0 = monAt('zombie', spot.x + 2, spot.y);
-    const d1 = monAt('zombie', spot.x + 2, spot.y);
-    game.mobs.update(0.05);
-    assert(Math.hypot(d0.x - d1.x, d0.y - d1.y) > 0.3, `tick did not separate: ${fmt(d0.x,3)},${fmt(d0.y,3)} ${fmt(d1.x,3)},${fmt(d1.y,3)} alive ${game.monsters.has(d0.id)} ${game.monsters.has(d1.id)} spot ${spot.x},${spot.y}`);
-    game.monsters.clear();
-  });
-
-  check(`${tag} skills: learning (unlock level, ${skillPointsForLevel(1)} point at level 1), the bar, refusals (empty, locked, no points, cooldown, GCD, stamina, ammo, weapon, fence, dead)`, () => {
-    combatSetup();
-    A.p.level = 1;
-    refreshEffects(A.p);
-    heal(A.p);
-    A.p.stamina = A.p.eff.maxStamina;
-    const spot = openStrip(3);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    hold(A.p, 'stone_sword');
-    let mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'skillLearn', id: 'whirlwind' }); // unlocks at level 4
-    assert(!A.p.skills.whirlwind && toastsSince(A, mark).some((t) => t.includes('cấp 4')), `locked: ${toastsSince(A, mark)}`);
-    game.handleMessage(A.s, { t: 'skillLearn', id: 'heavy_strike' });
-    assert(A.p.skills.heavy_strike === 1 && A.p.skillBar[0] === 'heavy_strike', `learned ${JSON.stringify(A.p.skills)} bar ${JSON.stringify(A.p.skillBar)}`);
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'skillLearn', id: 'heavy_strike' }); // 1 point at level 1
-    assert(A.p.skills.heavy_strike === 1 && toastsSince(A, mark).some((t) => t.includes('Hết điểm')), 'no points');
-    // Level 4: 3 points.
-    A.p.level = 4;
-    refreshEffects(A.p);
-    game.handleMessage(A.s, { t: 'skillLearn', id: 'second_wind' });
-    game.handleMessage(A.s, { t: 'skillLearn', id: 'whirlwind' });
-    assert(A.p.skills.second_wind === 1 && A.p.skills.whirlwind === 1 && A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind', `bar ${A.p.skillBar}`);
-    const self = game.selfStateFor(A.p);
-    assert(self.skillPoints === 0 && self.skills?.whirlwind === 1 && self.skillBar?.[2] === 'whirlwind', `SelfState ${JSON.stringify(self.skills)} ${self.skillPoints}`);
-    game.handleMessage(A.s, { t: 'skillBar', bar: ['whirlwind', 'whirlwind', 'battle_focus', 'x'] });
-    assert(A.p.skillBar.join() === 'whirlwind,,', `sanitized bar ${JSON.stringify(A.p.skillBar)}`);
-    game.handleMessage(A.s, { t: 'skillBar', bar: ['heavy_strike', 'second_wind', 'whirlwind'] });
-
-    const w = monAt('brute', spot.x + 1.2, spot.y);
-    const notes: string[] = [];
-    const refused = (what: string, fn: () => void, text: string) => {
-      const hp = w.hp;
-      const st = A.p.stamina;
-      A.p.lastSkillToastAt = -1e9;
-      const m0 = A.msgs.length;
-      fn();
-      const ts = toastsSince(A, m0);
-      assert(w.hp === hp && A.p.stamina === st && ts.some((t) => t.includes(text)), `${what}: hp ${hp}->${w.hp}, toasts ${JSON.stringify(ts)}`);
-      notes.push(what);
-    };
-    refused(
-      'empty slot',
-      () => {
-        A.p.skillBar = [null, null, null];
-        skillCast(A, 0, w.x, w.y);
-        A.p.skillBar = ['heavy_strike', 'second_wind', 'whirlwind'];
-      },
-      'trống',
-    );
-    // A cast: damage, stamina, cooldowns, cast counter, the normal hit cooldown.
-    const hp0 = w.hp;
-    const st0 = A.p.stamina;
-    const n0 = A.p.castN;
-    skillCast(A, 0, w.x, w.y, w.id);
-    assert(hp0 - w.hp === want(16, SKILLS.heavy_strike.mult[0]) && A.p.stamina === st0 - SKILLS.heavy_strike.stamina[0], `heavy strike −${hp0 - w.hp}, want ${want(16, SKILLS.heavy_strike.mult[0])}`);
-    assert(A.p.castN === n0 + 1 && A.p.cast === 'heavy_strike' && performance.now() - A.p.lastHitAt < 1000, 'cast counters / hit cooldown');
-    const pub = game.selfStateFor(A.p);
-    assert(pub.skillCd?.heavy_strike && Math.abs(pub.skillCd.heavy_strike - SKILLS.heavy_strike.cooldown[0]) < 0.11 && pub.skillCd.second_wind === SKILL_GCD_SEC, `skillCd ${JSON.stringify(pub.skillCd)}`);
-    A.p.stamina = A.p.eff.maxStamina * 0.2;
-    refused('GCD', () => skillCast(A, 1, w.x, w.y), 'đang hồi');
-    world.simTime += SKILL_GCD_SEC + 0.01;
-    refused('cooldown', () => skillCast(A, 0, w.x, w.y), 'đang hồi');
-    world.simTime += SKILLS.heavy_strike.cooldown[0];
-    A.p.stamina = 0;
-    refused('stamina', () => skillCast(A, 0, w.x, w.y), 'thể lực');
-    A.p.stamina = A.p.eff.maxStamina;
-    // Locked by level (a save from a higher level can't do that, but the server still checks it).
-    A.p.skills = { ...A.p.skills, battle_focus: 1 };
-    A.p.skillBar = ['heavy_strike', 'battle_focus', 'whirlwind'];
-    refused('unlock level', () => skillCast(A, 1, w.x, w.y), 'cấp 6');
-    // Wrong weapon both ways, ammo.
-    hold(A.p, 'bow');
-    refused('melee skill with a bow', () => skillCast(A, 0, w.x, w.y), 'cận chiến');
-    A.p.level = 30;
-    refreshEffects(A.p);
-    A.p.stamina = A.p.eff.maxStamina;
-    A.p.skills = { piercing_arrow: 1, heavy_strike: 1 };
-    A.p.skillBar = ['piercing_arrow', 'heavy_strike', null];
-    refused('no arrows', () => skillCast(A, 0, w.x, w.y), 'mũi tên');
-    hold(A.p, 'stone_sword', [['arrow', 5]]);
-    refused('bow skill with a sword', () => skillCast(A, 0, w.x, w.y), 'cung');
-    refused(
-      'no monster in reach',
-      () => {
-        A.p.x = spot.x - 3;
-        skillCast(A, 1, w.x, w.y, w.id);
-        A.p.x = spot.x;
-      },
-      'Không có quái',
-    );
-    game.monsters.clear();
-    // Fence: inside the own fence, a monster just outside: refused like a normal hit.
-    const fr = fenceRadius(ha.level ?? 1);
-    let fenceNote = 'fence (no spot)';
-    for (let k = 0; k < 24; k++) {
-      const ang = (k / 24) * Math.PI * 2;
-      const ix = ha.x + 0.5 + Math.cos(ang) * (fr - 0.45);
-      const iy = ha.y + 0.5 + Math.sin(ang) * (fr - 0.45);
-      const ox = ha.x + 0.5 + Math.cos(ang) * (fr + 0.75);
-      const oy = ha.y + 0.5 + Math.sin(ang) * (fr + 0.75);
-      if (!spotFree(world, ix, iy) || circleBlocked(world, ox, oy, 0.35, true)) continue;
-      A.p.x = ix;
-      A.p.y = iy;
-      const f = monAt('wolf', ox, oy);
-      const wHp = f.hp;
-      A.p.lastSkillToastAt = -1e9;
-      const m0 = A.msgs.length;
-      skillCast(A, 1, f.x, f.y, f.id);
-      assert(f.hp === wHp && toastsSince(A, m0).some((t) => t.includes('hàng rào')), `through the fence: ${f.hp}/${wHp} ${toastsSince(A, m0)}`);
-      fenceNote = 'fence';
-      break;
-    }
-    notes.push(fenceNote);
-    game.monsters.clear();
-    // Dead: nothing, silently.
-    A.p.dead = true;
-    const before = A.msgs.length;
-    skillCast(A, 1, A.p.x + 1, A.p.y);
-    assert(A.msgs.length === before, 'a dead player cast');
-    heal(A.p);
-    // Reset frees every point and clears the bar.
-    game.handleMessage(A.s, { t: 'skillReset' });
-    assert(skillPointsSpent(A.p.skills) === 0 && A.p.skillBar.every((x) => x === null) && game.selfStateFor(A.p).skillPoints === skillPointsForLevel(30), 'reset');
-    return notes.join(', ');
-  });
-
-  check(`${tag} skills: whirlwind hits all around, piercing arrow ×${SKILLS.piercing_arrow.pierceFalloff} per monster, multi shot uses its arrows, explosive arrow, heal, second wind, Battle Focus crits`, () => {
-    combatSetup(
-      { whirlwind: 1, shield_breaker: 1, piercing_arrow: 1, multi_shot: 1, explosive_arrow: 1, emergency_heal: 1, battle_focus: 1, second_wind: 1 },
-      ['whirlwind', 'piercing_arrow', 'multi_shot'],
-    );
-    const spot = openStrip(7);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    const ready = () => {
-      A.p.skillReady = {};
-      A.p.gcdUntil = -1e9;
-      A.p.stamina = A.p.eff.maxStamina;
-    };
-    const notes: string[] = [];
-    // Whirlwind: three brutes around within the radius, one outside.
-    hold(A.p, 'stone_sword');
-    const r = SKILLS.whirlwind.radius![0];
-    const around = [monAt('brute', spot.x + 1.3, spot.y), monAt('brute', spot.x - 1.3, spot.y), monAt('brute', spot.x, spot.y + 1.3)];
-    const far = monAt('brute', spot.x + r + 2, spot.y);
-    let mark = A.msgs.length;
-    skillCast(A, 0, spot.x + 1, spot.y);
-    const ww = want(16, SKILLS.whirlwind.mult[0]);
-    assert(around.every((m) => m.maxHp - m.hp === ww) && far.hp === far.maxHp, `whirlwind ${around.map((m) => m.maxHp - m.hp)} far ${far.maxHp - far.hp}, want ${ww}`);
-    assert(fxSince(A, mark, 'burst').some((f) => f.r === r), 'no burst fx');
-    notes.push(`whirlwind 3 × ${ww}`);
-    game.monsters.clear();
-
-    // Piercing arrow: three brutes on a line; damage on arrival, × falloff^i.
-    ready();
-    hold(A.p, 'bow', [['arrow', 20]]);
-    const line = [2, 4, 6].map((d) => monAt('brute', spot.x + d, spot.y));
-    const offLine = monAt('brute', spot.x + 3, spot.y + 2);
-    mark = A.msgs.length;
-    skillCast(A, 1, spot.x + 9, spot.y);
-    assert(line.every((m) => m.hp === m.maxHp), 'piercing damage before arrival');
-    assert(countItem(A.p.inv, 'arrow') === 20 - SKILLS.piercing_arrow.ammo![0] && fxSince(A, mark, 'arrow').length === 1, 'piercing ammo / fx');
-    world.simTime += 1;
-    game.projectiles.update();
-    const pf = SKILLS.piercing_arrow.pierceFalloff!;
-    const pm = SKILLS.piercing_arrow.mult[0];
-    const got = line.map((m) => m.maxHp - m.hp);
-    assert(got.every((g, i) => g === want(6, pm * pf ** i)) && offLine.hp === offLine.maxHp, `piercing ${got}, want ${[0, 1, 2].map((i) => want(6, pm * pf ** i))}`);
-    notes.push(`piercing ${got.join('/')}`);
-    game.monsters.clear();
-
-    // Multi shot: arrows fanned, one fx each, its arrows used.
-    ready();
-    const before = countItem(A.p.inv, 'arrow');
-    const fan = monAt('brute', spot.x + 3, spot.y);
-    mark = A.msgs.length;
-    skillCast(A, 2, spot.x + 5, spot.y);
-    const arrows = fxSince(A, mark, 'arrow');
-    assert(arrows.length === SKILLS.multi_shot.arrows![0] && countItem(A.p.inv, 'arrow') === before - SKILLS.multi_shot.ammo![0], `multi shot ${arrows.length} fx, arrows ${before} -> ${countItem(A.p.inv, 'arrow')}`);
-    world.simTime += 1;
-    game.projectiles.update();
-    assert(fan.hp < fan.maxHp, 'the middle arrow missed a monster straight ahead');
-    notes.push(`multi shot ${arrows.length} arrows, −${fan.maxHp - fan.hp}`);
-    game.monsters.clear();
-
-    // Explosive arrow: flies to the aim point, then hits everything within the radius there.
-    ready();
-    A.p.skillBar = ['explosive_arrow', 'emergency_heal', 'battle_focus'];
-    const e1 = monAt('brute', spot.x + 5, spot.y + 0.5);
-    const e2 = monAt('brute', spot.x + 5.6, spot.y - 0.6);
-    const e3 = monAt('brute', spot.x + 1, spot.y);
-    mark = A.msgs.length;
-    skillCast(A, 0, spot.x + 5, spot.y);
-    assert(e1.hp === e1.maxHp, 'explosion before arrival');
-    world.simTime += 1;
-    game.projectiles.update();
-    const ex = want(6, SKILLS.explosive_arrow.mult[0]);
-    assert(e1.maxHp - e1.hp === ex && e2.maxHp - e2.hp === ex && e3.hp === e3.maxHp, `explosion ${e1.maxHp - e1.hp}/${e2.maxHp - e2.hp}/${e3.maxHp - e3.hp}, want ${ex}`);
-    assert(fxSince(A, mark, 'burst').some((f) => f.r === SKILLS.explosive_arrow.radius![0]), 'no explosion burst');
-    game.monsters.clear();
-
-    // Emergency heal: a fraction of max hp.
-    ready();
-    A.p.hp = A.p.eff.maxHp * 0.3;
-    skillCast(A, 1, A.p.x, A.p.y);
-    assert(Math.abs(A.p.hp - A.p.eff.maxHp * (0.3 + SKILLS.emergency_heal.heal![0])) < 1e-6, `healed to ${A.p.hp}`);
-    // Second wind: a fraction of max stamina.
-    ready();
-    A.p.skillBar = ['second_wind', 'emergency_heal', 'battle_focus'];
-    A.p.stamina = 0;
-    skillCast(A, 0, A.p.x, A.p.y);
-    assert(Math.abs(A.p.stamina - A.p.eff.maxStamina * SKILLS.second_wind.restore![0]) < 1e-6, `stamina ${A.p.stamina}`);
-
-    // Battle Focus: a roll of 0.15 is no crit for a sword (8%), but is with +20%; it ends on death.
-    ready();
-    hold(A.p, 'stone_sword');
-    setCritRandom(() => 0.15);
-    const t = monAt('brute', spot.x + 1.2, spot.y);
-    hit(game, A, t.id);
-    assert(t.maxHp - t.hp === want(16), `no focus: −${t.maxHp - t.hp}`);
-    skillCast(A, 2, A.p.x, A.p.y);
-    assert(game.selfStateFor(A.p).focus === SKILLS.battle_focus.duration![0], `focus ${game.selfStateFor(A.p).focus}`);
-    mark = A.msgs.length;
-    const hpT = t.hp;
-    hit(game, A, t.id);
-    assert(hpT - t.hp === want(16, 1, { crit: true }) && fxSince(A, mark, 'crit').length === 1, `focus crit −${hpT - t.hp}, want ${want(16, 1, { crit: true })}`);
-    world.simTime += SKILLS.battle_focus.duration![0] + 0.1;
-    assert(game.selfStateFor(A.p).focus === undefined, 'focus did not end');
-    A.p.focusUntil = world.simTime + 5;
-    damagePlayer(game, A.p, 1e9, { by: 'test' });
-    assert(A.p.dead && A.p.focusUntil <= world.simTime, 'focus kept after death');
-    heal(A.p);
-    setCritRandom(() => 1);
-    game.monsters.clear();
-    return notes.join('; ');
-  });
-
-  check(`${tag} skills: shield breaker ×${SKILLS.shield_breaker.bossMult} on bosses; save → load keeps skills and the bar (old saves: none; corrupt: refunded)`, () => {
-    combatSetup({ shield_breaker: 2, heavy_strike: 1 }, ['shield_breaker', null, 'heavy_strike']);
-    const spot = openStrip(3);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    hold(A.p, 'stone_sword');
-    const lord = monAt('nest_lord', spot.x + 1.4, spot.y);
-    skillCast(A, 0, lord.x, lord.y, lord.id);
-    const sb = want(16, SKILLS.shield_breaker.mult[1] * SKILLS.shield_breaker.bossMult!);
-    assert(lord.maxHp - lord.hp === sb, `shield breaker on a boss −${lord.maxHp - lord.hp}, want ${sb}`);
-    game.monsters.clear();
-    // Save / load.
-    const save = playerToSave(A.p);
-    assert(JSON.stringify(save.skills) === JSON.stringify({ shield_breaker: 2, heavy_strike: 1 }) && save.skillBar?.join() === 'shield_breaker,,heavy_strike', `save ${JSON.stringify(save.skills)} ${save.skillBar}`);
-    const back = playerFromSave('alice', JSON.parse(JSON.stringify(save)), world);
-    assert(back.skills.shield_breaker === 2 && back.skills.heavy_strike === 1 && back.skillBar.join() === 'shield_breaker,,heavy_strike', `loaded ${JSON.stringify(back.skills)} ${back.skillBar}`);
-    const old = JSON.parse(JSON.stringify(save));
-    delete old.skills;
-    delete old.skillBar;
-    const o = playerFromSave('alice', old, world);
-    assert(skillPointsSpent(o.skills) === 0 && o.skillBar.length === 3 && o.skillBar.every((x) => x === null), 'old save');
-    const bad = playerFromSave('alice', { ...JSON.parse(JSON.stringify(save)), level: 1, skills: { heavy_strike: 3, whirlwind: 3, nope: 2 }, skillBar: ['whirlwind', 'nope'] }, world);
-    assert(skillPointsSpent(bad.skills) === 0 && bad.skillBar.every((x) => x === null), `corrupt ${JSON.stringify(bad.skills)}`);
-    return `−${sb} on the lord`;
-  });
-
-  A.p.level = levelSaved.level;
-  A.p.xp = levelSaved.xp;
-  A.p.skills = {};
-  A.p.skillBar = [null, null, null];
-  refreshEffects(A.p);
-  heal(A.p);
-  setCritRandom(() => 1);
 
   check(`${tag} no server errors logged`, () => {
     const errs = serverErrors.slice(errorsBefore);

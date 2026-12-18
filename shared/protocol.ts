@@ -39,12 +39,6 @@
  * PlayerState.armor), and dungeons: a destroyed nest opens a gate (Landmark kind 'dungeon', S2C landmarkGone when it
  * closes) to a 10-floor dungeon (dungeonEnter / dungeonDown / dungeonLeave). Each map switch is a new `welcome`; a
  * dungeon floor's welcome carries `dungeon` (DungeonView), updated by S2C `dungeon` while on that floor.
- * Also 2026-12-17 (combat.ts, skills.ts; "isometric & combat balance" update): one damage pipeline with critical hits
- * (fx kind 'crit'), weapon stats (reach, knockback, stamina, crit), bow arrows that fly (fx 'arrow', damage lands
- * when the arrow arrives), monster attack wind-up (MonsterState.wind) and enrage (MonsterState.enraged), capped
- * monster scaling, and active skills (C2S skill / skillLearn / skillReset / skillBar; SelfState.skills, skillPoints,
- * skillBar, skillCd, focus; PlayerState.cast / castN; fx 'slash', 'burst', 'summon', 'rock'). Positions in the
- * protocol stay world tiles: the isometric view is client-only.
  */
 import type {
   BiomeId,
@@ -60,7 +54,6 @@ import type {
   TalentRanks,
   TreasureTier,
 } from './types';
-import type { SkillId, SkillRanks } from './skills';
 
 export const PROTOCOL_VERSION = 3;
 
@@ -130,10 +123,6 @@ export interface MonsterState {
    * The client points edge-of-screen arrows at monsters attacking the own house.
    */
   raid?: string;
-  /** Seconds until this monster's winding-up melee hit lands (attack telegraph); missing = not winding up. */
-  wind?: number;
-  /** Boss enraged (below its enrage threshold): clients show a red aura. */
-  enraged?: boolean;
 }
 
 export interface PlayerState {
@@ -154,9 +143,6 @@ export interface PlayerState {
   nick?: string;
   /** Worn armor piece (SelfState.equip.armor), so clients can draw it; missing = none. */
   armor?: ItemId;
-  /** Last skill this player cast (animation), with castN incremented on every cast; missing = none yet. */
-  cast?: SkillId;
-  castN?: number;
 }
 
 /** Private state of the receiving player. */
@@ -176,16 +162,6 @@ export interface SelfState {
   xpNext: number; // xpToNext(level); 0 at MAX_LEVEL
   talents: TalentRanks;
   talentPoints: number; // unspent
-  /** Learned active skills (skills.ts); missing = none. */
-  skills?: SkillRanks;
-  /** Unspent skill points (skillPointsForLevel − spent). */
-  skillPoints?: number;
-  /** The SKILL_BAR_SIZE skill bar slots (keys Q, Z, X); missing = all empty. */
-  skillBar?: (SkillId | null)[];
-  /** Seconds of cooldown left per skill (only skills still cooling down), counting the global cooldown. */
-  skillCd?: Partial<Record<SkillId, number>>;
-  /** Seconds left of Battle Focus (crit bonus); missing = not active. */
-  focus?: number;
   /** Own house building id. Every player in a v3 world has one (null only for a moment before it is placed). */
   coreId: string | null;
   /** Effective core level for build requirements: max(own core level, town hall level); 0 without any. */
@@ -336,14 +312,7 @@ export interface TownInfo {
   hallLevel: number;
 }
 
-/**
- * dmg / crit (bigger, highlighted) / heal: floating numbers; amount = value.
- * arrow: a flying arrow from x,y to x2,y2 taking dur seconds (bow; damage shows when it lands).
- * rock: a boss-thrown rock from x,y to x2,y2 over dur seconds (lands with the telegraph at x2,y2).
- * slash: a weapon / skill swing at x,y, facing angle a, radius r. burst: an area hit (whirlwind, explosion) of radius r.
- * summon: a puff where a minion appears. telegraph, shot, text: as before.
- */
-export type FxKind = 'dmg' | 'crit' | 'heal' | 'text' | 'telegraph' | 'shot' | 'arrow' | 'rock' | 'slash' | 'burst' | 'summon';
+export type FxKind = 'dmg' | 'heal' | 'text' | 'telegraph' | 'shot';
 export type BannerKind = 'info' | 'level' | 'blood' | 'boss' | 'victory';
 
 // ---------------------------------------------------------------- REST
@@ -471,17 +440,6 @@ export type C2S =
   | { t: 'treasureOpen'; id: string }
   /** Refund all talent points (free). */
   | { t: 'talentReset' }
-  /**
-   * Cast the skill in skill bar `slot` (0..SKILL_BAR_SIZE-1) aimed at world point (x, y); `id` = targeted monster
-   * (optional, for 'enemy' skills). The server validates everything (skills.ts) and answers with fx / a toast.
-   */
-  | { t: 'skill'; slot: number; x: number; y: number; id?: string }
-  /** Learn one rank of a skill (one skill point). */
-  | { t: 'skillLearn'; id: SkillId }
-  /** Free respec: all skill points back, skill bar cleared. */
-  | { t: 'skillReset' }
-  /** Set the whole skill bar (learned skills or null, no duplicates). */
-  | { t: 'skillBar'; bar: (SkillId | null)[] }
   // --- market (usable anywhere)
   /** Request the listing snapshot; server replies `market`. */
   | { t: 'market' }
@@ -609,7 +567,7 @@ export type S2C =
    * telegraph: warning circle of radius r at x,y for dur seconds (boss slam), then the hit lands.
    * shot: projectile from x,y to x2,y2 (house turret or a player's bow).
    */
-  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number }
+  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number }
   /** Server moved the player (rejected move, respawn, admin): client must snap its local position here. */
   | { t: 'correct'; x: number; y: number }
   | { t: 'toast'; text: string; level?: 'info' | 'error' }

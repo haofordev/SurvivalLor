@@ -6,8 +6,7 @@
  * repair / storage, fences vs monsters, days 1–2, nests, towns, market, talents, boss, treasure,
  * persistence across a restart, Blood Moon, and replacing an old v2 world.json by a fresh v3 world.
  * Then the NPC shop and item upgrades (smoke-shop.ts), the one-tool crafting rule, the player list and
- * direct trade between two players (smoke-trade.ts), gear + dungeons (smoke-dungeon.ts), and active skills
- * (smoke-skills.ts).
+ * direct trade between two players (smoke-trade.ts), and gear + dungeons (smoke-dungeon.ts).
  *
  * Run: npm run smoke -w server   (exit code 1 on any failure)
  */
@@ -41,7 +40,6 @@ import {
 import { dungeonMode } from './smoke-dungeon';
 import { resetMode } from './smoke-reset';
 import { shopMode } from './smoke-shop';
-import { skillsMode } from './smoke-skills';
 import { tradeMode } from './smoke-trade';
 import { houseMode } from './smoke-v3';
 
@@ -293,8 +291,6 @@ async function main(): Promise<void> {
     await tradeMode({ clients });
     // Gear and dungeons (smoke-dungeon.ts): the admin wears a set, opens a gate, goes in, fights, comes out.
     await dungeonMode({ clients });
-    // Active skills (smoke-skills.ts): learn, bar, cast, cooldown refusals, kept across a server restart.
-    await skillsMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
     // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
     await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
   } catch (err) {

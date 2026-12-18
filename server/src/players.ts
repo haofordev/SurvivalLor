@@ -1,6 +1,7 @@
 /** Player state, vitals, and handlers for basic player gameplay messages. */
 import {
   CHAT_MAX_LEN,
+  FOG_DAMAGE_MULT,
   FOG_GATHER_MULT,
   HIT_RANGE,
   HIT_STAMINA_COST,
@@ -32,9 +33,13 @@ import {
   emptyInventory,
   fenceSeparates,
   gatherPowerWith,
+  gearAtkMult,
   gearStats,
+  hitCooldown,
+  hitDamage,
   nearWater,
   ownsItem,
+  rangedOf,
   removeCost,
   removeItem,
   slotLevel,
@@ -43,15 +48,7 @@ import {
   talentPointsForLevel,
   talentPointsSpent,
   tileBlocked,
-  weaponStats,
   xpToNext,
-  SKILL_BAR_SIZE,
-  sanitizeSkillBar,
-  sanitizeSkillRanks,
-  skillPointsForLevel,
-  skillPointsSpent,
-  type SkillId,
-  type SkillRanks,
   type ChatChannel,
   type CollisionWorld,
   type Equipment,
@@ -68,11 +65,10 @@ import {
   type TalentId,
   type TalentRanks,
 } from '../../shared/index';
-import { damageMonster, damagePlayer, isBossKind, playerHit } from './combat';
+import { damageMonster, damagePlayer } from './combat';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { monsterRadius, type Monster } from './monsters';
-import { fireArrow } from './projectiles';
+import { monsterRadius } from './monsters';
 import { hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
@@ -165,20 +161,6 @@ export interface Player {
    * stood in the open world when they went in (they come back there; a save stores it as their position).
    */
   dungeon?: { id: string; floor: number; backX: number; backY: number };
-  /** Active skills (shared/skills.ts): learned ranks and the skill bar. Saved. */
-  skills: SkillRanks;
-  skillBar: (SkillId | null)[];
-  /** Runtime: simTime when each skill is ready again, and the global cooldown (SKILL_GCD_SEC) end. */
-  skillReady: Partial<Record<SkillId, number>>;
-  gcdUntil: number;
-  /** Runtime: Battle Focus crit bonus and the simTime it ends (dropped on death). */
-  focusBonus: number;
-  focusUntil: number;
-  /** Last skill cast and a counter bumped on every cast (PlayerState.cast / castN, animation). */
-  cast?: SkillId;
-  castN: number;
-  /** performance.now() of the last refused-skill toast. */
-  lastSkillToastAt: number;
 }
 
 /** Where a player moves: the open world, or a dungeon floor (dungeonmap.ts). */
@@ -214,9 +196,6 @@ export interface PlayerSave {
   equip?: Equipment;
   /** Got the free starter tools (missing in saves from before 2026-12-17: they get them on their next entry). */
   kit?: boolean;
-  /** Learned active skills and the skill bar (missing in older saves = none). */
-  skills?: SkillRanks;
-  skillBar?: (SkillId | null)[];
 }
 
 let nextPlayerSeq = 1;
@@ -290,23 +269,7 @@ export function createPlayer(key: string, name: string, x: number, y: number, in
     lastDrinkAt: -1e9,
     equip: {},
     gear: { atk: 0, def: 0, set: null },
-    skills: {},
-    skillBar: Array<SkillId | null>(SKILL_BAR_SIZE).fill(null),
-    skillReady: {},
-    gcdUntil: -1e9,
-    focusBonus: 0,
-    focusUntil: -1e9,
-    castN: 0,
-    lastSkillToastAt: -1e9,
   };
-}
-
-/** Cleans saved skills: corrupt (more ranks than the level gives points for) = refund everything. */
-export function loadSkills(p: Player, rawSkills: unknown, rawBar: unknown): void {
-  let skills = sanitizeSkillRanks(rawSkills);
-  if (skillPointsSpent(skills) > skillPointsForLevel(p.level)) skills = {};
-  p.skills = skills;
-  p.skillBar = sanitizeSkillBar(rawBar, skills);
 }
 
 function sanitizeTalents(raw: unknown): TalentRanks {
@@ -365,7 +328,6 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
   p.equip = sanitizeEquip(raw.equip);
   refreshGear(p);
-  loadSkills(p, raw.skills, raw.skillBar);
   return p;
 }
 
@@ -391,8 +353,6 @@ export function playerToSave(p: Player): PlayerSave {
     goalKills: p.goalKills,
     equip: p.equip,
     kit: p.kit,
-    skills: p.skills,
-    skillBar: p.skillBar,
   };
 }
 
@@ -426,7 +386,6 @@ export function publicState(p: Player, townName: string | null): PlayerState {
     town: townName,
     ...(p.display !== p.name ? { nick: p.display } : {}),
     ...(p.equip.armor ? { armor: p.equip.armor.item } : {}),
-    ...(p.cast ? { cast: p.cast, castN: p.castN } : {}),
   };
 }
 
@@ -607,15 +566,15 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   p.lastPosAt = now;
 }
 
-function spendStamina(game: Game, s: Session, p: Player, now: number, cost = HIT_STAMINA_COST): boolean {
-  if (p.stamina < cost) {
+function spendStamina(game: Game, s: Session, p: Player, now: number): boolean {
+  if (p.stamina < HIT_STAMINA_COST) {
     if (now - p.lastStaminaToastAt > 1500) {
       p.lastStaminaToastAt = now;
       game.toast(s, 'Hết thể lực', 'error');
     }
     return false;
   }
-  p.stamina -= cost;
+  p.stamina -= HIT_STAMINA_COST;
   p.lastHitAt = now;
   p.lastHitSim = game.world.simTime;
   p.swing++;
@@ -633,7 +592,7 @@ export function needToolText(p: Player, kind: NodeKind): string {
 }
 
 /** Error toast for a refused hit, at most every 1.5 s (players hold the mouse button). */
-export function hitToast(game: Game, s: Session, p: Player, now: number, text: string): void {
+function hitToast(game: Game, s: Session, p: Player, now: number, text: string): void {
   if (now - p.lastHitToastAt <= 1500) return;
   p.lastHitToastAt = now;
   game.toast(s, text, 'error');
@@ -643,8 +602,7 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   if (p.dead || typeof m.id !== 'string') return;
   const now = performance.now();
   const held = heldItem(p);
-  const weapon = weaponStats(held);
-  if (now - p.lastHitAt < weapon.cooldown * p.eff.cooldownMult * 1000 - HIT_TOLERANCE_MS) return;
+  if (now - p.lastHitAt < hitCooldown(held, p.eff) * 1000 - HIT_TOLERANCE_MS) return;
   const world = game.world;
   const inDungeon = !!p.dungeon;
 
@@ -707,46 +665,39 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     const mon = inDungeon ? game.dungeons.monsterFor(p, m.id) : game.monsters.get(m.id);
     if (!mon) return;
     const dist = Math.hypot(mon.x - p.x, mon.y - p.y);
-    // weaponStats: reach (spear 2.4) or bow range, stamina per hit (guardian sword 2), crit, knockback.
-    if (dist > weapon.range + monsterRadius(mon.kind)) return;
-    const ranged = weapon.ranged;
+    const ranged = rangedOf(held);
     if (ranged) {
-      // Bow: long range and over fences, one arrow per shot; the damage lands when the arrow arrives.
+      // Bow: long range and over fences, one arrow per shot.
+      if (dist > ranged.range + monsterRadius(mon.kind)) return;
       if (countItem(p.inv, ranged.ammo) <= 0) {
         hitToast(game, s, p, now, `Hết ${ITEMS[ranged.ammo].name.toLowerCase()}: chế tạo thêm (C)`);
         return;
       }
-      if (!spendStamina(game, s, p, now, weapon.stamina)) return;
+      if (!spendStamina(game, s, p, now)) return;
       removeItem(p.inv, ranged.ammo, 1);
       p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-      const hit = playerHit(game, p);
-      fireArrow(game, p, mon, hit.amount, hit.crit, ranged.speed, ranged.range);
+      game.sendNear(p.x, p.y, { t: 'fx', kind: 'shot', x: round2(p.x), y: round2(p.y), x2: round2(mon.x), y2: round2(mon.y) }, zoneOf(p));
+      damageMonster(game, mon, playerDamage(game, p, held), { player: p, session: s });
       return;
     }
+    if (dist > HIT_RANGE + monsterRadius(mon.kind)) return;
     if (!inDungeon && fenceSeparates(world.byType('core'), p.x, p.y, mon.x, mon.y)) {
       hitToast(game, s, p, now, 'Không đánh xuyên hàng rào được: dùng cung 🏹 (ban ngày có thể ra ngoài rào để chém)');
       return;
     }
-    if (!spendStamina(game, s, p, now, weapon.stamina)) return;
+    if (!spendStamina(game, s, p, now)) return;
     p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-    meleeHit(game, s, p, mon, 1);
+    damageMonster(game, mon, playerDamage(game, p, held), { player: p, session: s });
   }
 }
 
 /**
- * A melee hit (normal or skill) of `p` on `mon`: damage through playerHit (crit fx), then the held weapon's
- * knockback (spear) if the monster lives and is not a boss. Range, fence and stamina are the caller's checks.
+ * Damage of one hit on a monster: weapon × talents × worn gear công (gearAtkMult), × FOG_DAMAGE_MULT in the night
+ * fog (outside every fence; never in a dungeon).
  */
-export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster, skillMult: number): void {
-  const hit = playerHit(game, p, skillMult);
-  damageMonster(game, mon, hit.amount, { player: p, session: s }, true, hit.crit);
-  const kb = weaponStats(heldItem(p)).knockback;
-  if (kb > 0 && mon.hp > 0 && !isBossKind(mon.kind)) {
-    const d = Math.hypot(mon.x - p.x, mon.y - p.y);
-    const ux = d > 1e-6 ? (mon.x - p.x) / d : Math.cos(p.a);
-    const uy = d > 1e-6 ? (mon.y - p.y) / d : Math.sin(p.a);
-    game.mobs.knockback(mon, ux, uy, kb);
-  }
+function playerDamage(game: Game, p: Player, held: ItemId | null): number {
+  const dmg = hitDamage(held, p.eff, heldLevel(p)) * gearAtkMult(p.gear.atk);
+  return game.fogged(p) ? dmg * FOG_DAMAGE_MULT : dmg;
 }
 
 export function nearStation(world: World, p: Player, station: StationType): boolean {
