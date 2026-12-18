@@ -205,11 +205,11 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   night_warden: {
     id: 'night_warden', name: 'Kẻ gác đêm', icon: '🌙', color: '#4a5aa8', role: 'Chiến đấu ban đêm', tier: 'S',
-    hidden: true, clue: 'Kẻ đứng ngoài màn sương suốt đêm trăng máu và vẫn thấy bình minh.',
-    desc: 'Người canh giữ màn đêm: ban đêm mạnh hơn hẳn và không bị màn sương làm yếu.',
+    hidden: true, clue: 'Kẻ đứng ngoài tường thành suốt đêm trăng máu và vẫn thấy bình minh.',
+    desc: 'Người canh giữ màn đêm: ban đêm mạnh hơn hẳn.',
     base: { str: 9, agi: 7, vit: 7, int: 2, end: 4 },
     growth: { str: 0.8, agi: 0.6, vit: 0.6, int: 0, end: 0.5 },
-    passive: 'Ban đêm: +30% sát thương, nhận ít hơn 20% sát thương, màn sương không làm yếu (vẫn bị quái săn).',
+    passive: 'Ban đêm: +30% sát thương, nhận ít hơn 20% sát thương.',
     skills: ['moon_slash', 'night_vigil', 'shadow_hunt', 'warding_lantern', 'eternal_night'],
     starter: ['spear'],
   },
@@ -293,8 +293,9 @@ export const CLASS_SCROLLS = Object.fromEntries(CLASS_IDS.map((c) => [c, `scroll
  * contributors. Rolled by the server next to SCROLL_DROPS (scrolls.ts).
  */
 export const CLASS_SCROLL_DROPS: Record<'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss', { chance: number; tiers: TierWeights }> = {
-  treasure: { chance: 0.03, tiers: { E: 70, D: 25, C: 5 } },
-  nest_boss: { chance: 0.06, tiers: { E: 40, D: 40, C: 20 } },
+  // Atlas 2026-12-18: random chests at most D; nest_boss = a lair reward claim (chance from lairReward).
+  treasure: { chance: 0.02, tiers: { E: 80, D: 20 } },
+  nest_boss: { chance: 0.06, tiers: { E: 30, D: 40, C: 30 } },
   dungeon_boss: { chance: 0.06, tiers: { D: 50, C: 50 } },
   world_boss: { chance: 0.2, tiers: { C: 100 } },
 };
@@ -315,7 +316,7 @@ export function pickDropClass(tier: Tier, rand: () => number = Math.random): Cla
 /**
  * Feats the server counts per character (Player.feats, saved, never sent to other players) for hidden classes:
  * deepestFloor: deepest dungeon floor reached; trees: trees felled (last hit); fogBloodMoon: Blood Moon nights survived
- * to dawn after ≥ FOG_BLOOD_MOON_SEC in the night fog that night; walked: tiles walked in the open world;
+ * to dawn after ≥ FOG_BLOOD_MOON_SEC outside every claim that night (build mode 2026-12-18: no fog any more); walked: tiles walked in the open world;
  * biomes: distinct home regions (forest / rocky / meadow) entered.
  */
 export type FeatId = 'deepestFloor' | 'trees' | 'fogBloodMoon' | 'walked' | 'biomes';

@@ -76,7 +76,7 @@ export const CLASS_PASSIVES = {
   summoner: { magic: 0.1, spirit: 1.5 },
   forest_saint: { melee: 0.2, magic: 0.2, heal: 1.2, defFlat: 10 },
   /** Night only (server): damage × (1 + nightDamage), taken × nightTaken, no night-fog penalties (fogImmune). */
-  night_warden: { nightDamage: 0.3, nightTaken: 0.8, fogImmune: true },
+  night_warden: { nightDamage: 0.3, nightTaken: 0.8 },
   /** all: every damage type; move: move speed; xp: every XP gain × (1 + xp) (server). */
   wanderer: { all: 0.15, move: 0.1, xp: 0.1 },
 } as const;

@@ -1,6 +1,6 @@
 /**
  * Gear (trang bị, shared/gear.ts): wearing, taking off and upgrading worn pieces. Usable anywhere, dungeons
- * included, except upgrading (it needs the workbench: own / town-member house fence, refused in dungeons).
+ * included, except upgrading (near an own / town workbench or a smith NPC: buildings.ts canUpgradeHere; not in dungeons).
  * Effects (công on hits, thủ on damage taken) are applied once each in the shared pipeline (shared/combat.ts), through
  * playerHit and damagePlayer in combat.ts.
  */

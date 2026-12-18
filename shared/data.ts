@@ -150,7 +150,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: STACK_MAX, food: 30, heal: 10, stamina: 50, spoilMin: 60 },
   bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 30, cures: ['bleed'] },
   stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3 } },
-  stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3 } },
+  stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3, iron_vein: 1, copper_vein: 1 } },
   // Weapon balance 2026-12-17 (combat.ts): sword = balanced, spear = reach + knockback but slow, guardian sword = high
   // damage late game (2 stamina a hit), bow = safe range, low damage, arrows, projectile travel time.
   spear: { id: 'spear', name: 'Giáo', icon: '🔱', kind: 'weapon', maxStack: 1, damage: 14, cooldown: 0.85, reach: 2.4, knockback: 0.7, crit: 0.05, animMs: 300 },
@@ -247,6 +247,18 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // Skill progression 2026-12-18 (scrolls.ts).
   skill_fragment: { id: 'skill_fragment', name: 'Mảnh kỹ năng', icon: '🧩', kind: 'resource', maxStack: STACK_MAX },
   ...skillScrollItems(),
+  // Atlas 2026-12-18 (atlas.ts): mountain ores, city salvage, iron tools, the boat, the lab key card, old maps.
+  iron_ore: { id: 'iron_ore', name: 'Quặng sắt', icon: '🔩', kind: 'resource', maxStack: STACK_MAX },
+  copper_ore: { id: 'copper_ore', name: 'Quặng đồng', icon: '🟠', kind: 'resource', maxStack: STACK_MAX },
+  scrap_metal: { id: 'scrap_metal', name: 'Sắt vụn', icon: '⚙️', kind: 'resource', maxStack: STACK_MAX },
+  iron_axe: { id: 'iron_axe', name: 'Rìu sắt', icon: '🪓', kind: 'tool', maxStack: 1, damage: 11, cooldown: 0.55, gather: { tree: 5 } },
+  iron_pickaxe: { id: 'iron_pickaxe', name: 'Cuốc sắt', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 10, cooldown: 0.55, gather: { rock: 5, iron_vein: 2, copper_vein: 2 } },
+  /** In the bag: deep water and broken bridges are walkable (collision.ts Mover.boat). */
+  boat: { id: 'boat', name: 'Thuyền gỗ', icon: '🛶', kind: 'tool', maxStack: 1 },
+  /** Opens the locked doors of the research lab (CollisionWorld.doorKey). Bound: no trade, market or shop. */
+  lab_keycard: { id: 'lab_keycard', name: 'Thẻ từ phòng thí nghiệm', icon: '🪪', kind: 'resource', maxStack: 1, bound: true },
+  /** Using it reveals one undiscovered hidden location (atlas.ts) and is used up. */
+  old_map: { id: 'old_map', name: 'Bản đồ cũ', icon: '🗺️', kind: 'resource', maxStack: STACK_MAX },
 };
 
 /**
@@ -350,10 +362,21 @@ export const NODES: Record<NodeKind, NodeDef> = {
   },
   clay: { kind: 'clay', name: 'Mỏ đất sét', maxHp: 8, blocks: false, respawnSec: 1800, drops: [{ item: 'clay', perPower: 1 }], regrowSec: 1800, on: ['shore'], color: '#b07a52' },
   sand: { kind: 'sand', name: 'Đống cát', maxHp: 8, blocks: false, respawnSec: 1200, drops: [{ item: 'sand', perPower: 1 }], regrowSec: 1200, on: ['sand'], color: '#e0cf8f' },
+  // Atlas 2026-12-18: ore veins in the mountain region (mapgen; regrow like rocks). Any pickaxe.
+  iron_vein: {
+    kind: 'iron_vein', name: 'Mạch quặng sắt', maxHp: 12, blocks: true, respawnSec: 3600, drops: [{ item: 'iron_ore', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.5 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky'], color: '#8f6a5a',
+  },
+  copper_vein: {
+    kind: 'copper_vein', name: 'Mạch quặng đồng', maxHp: 12, blocks: true, respawnSec: 3600, drops: [{ item: 'copper_ore', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.5 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky'], color: '#c07a3a',
+  },
 };
 
 /** Target node counts per 100 land tiles for the survival nodes (generation and regrowth; trees / rocks / bushes keep the mapgen counts). */
 export const SURVIVAL_NODE_DENSITY: Partial<Record<NodeKind, number>> = { herb: 0.5, mushroom: 0.4, clay: 0.25, sand: 0.3 };
+/** Atlas 2026-12-18: ore veins per 100 land tiles of the mountain region (mapgen and regrowth). */
+export const ORE_DENSITY: Partial<Record<NodeKind, number>> = { iron_vein: 1.2, copper_vein: 0.8 };
 /** Regrowth never happens within this many tiles of a player. */
 export const REGROW_PLAYER_MIN = 12;
 
@@ -395,7 +418,9 @@ export interface MonsterDef {
    * `ambushRange`, then leaps (`leap`). brute: slow, telegraphed area slam (`slam`). flyer: fast, erratic, ignores
    * other monsters' separation (bat).
    */
-  behavior?: 'melee' | 'ranged' | 'caster' | 'ambush' | 'brute' | 'flyer' | 'passive';
+  behavior?: 'melee' | 'ranged' | 'caster' | 'ambush' | 'brute' | 'flyer' | 'passive' | 'static';
+  // 'static' (atlas 2026-12-18, lair objective targets): never moves, never attacks; lair_core summons guards
+  // (`summon`), lair_egg hatches one (`summon` n 1), lair_totem shields the lair's monsters (LAIR_TOTEM_SHIELD).
   // 'passive' (survival 2026-12-18, deer): never attacks, flees from players within aggroRange; day and night;
   // spawns in its biomes up to PASSIVE_ANIMALS_PER_PLAYER per online player; never an elite, never a raider.
   /** Armor points (power.ts armorMult: damage × 100 / (100 + armor − pen)). Missing = 0. */
@@ -493,7 +518,22 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     drops: [{ item: 'raw_meat', qty: 3 }, { item: 'hide', qty: 2 }, { item: 'bone', qty: 1, chance: 0.6 }], color: '#a8743c', behavior: 'passive',
     biomes: ['forest', 'meadow', 'wild'],
   },
+  // Atlas 2026-12-18: lair objective targets (atlas.ts). HP × lairPower(danger) × day scaling like other lair monsters.
+  lair_core: {
+    kind: 'lair_core', name: 'Lõi ổ', maxHp: 500, speed: 0, damage: 0, attackCooldown: 99, aggroRange: 8, nightOnly: false, xp: 80, radius: 0.7,
+    drops: [], color: '#8a2a4a', behavior: 'static', armor: 20, summon: { kind: 'zombie', n: 2, every: 12, max: 6 },
+  },
+  lair_egg: {
+    kind: 'lair_egg', name: 'Trứng quái', maxHp: 140, speed: 0, damage: 0, attackCooldown: 99, aggroRange: 6, nightOnly: false, xp: 20, radius: 0.45,
+    drops: [], color: '#b8a86a', behavior: 'static', summon: { kind: 'wolf', n: 1, every: 25, max: 2 },
+  },
+  lair_totem: {
+    kind: 'lair_totem', name: 'Cột tà thuật', maxHp: 260, speed: 0, damage: 0, attackCooldown: 99, aggroRange: 0, nightOnly: false, xp: 30, radius: 0.5,
+    drops: [], color: '#5a3a8a', behavior: 'static', armor: 30,
+  },
 };
+/** Each living lair_totem in a lair: the lair's other monsters take this much less damage (stacks, at most 3 totems). */
+export const LAIR_TOTEM_SHIELD = 0.2;
 
 /** Passive animals (deer) alive at once per online player in the open world. */
 export const PASSIVE_ANIMALS_PER_PLAYER = 2;
@@ -560,8 +600,6 @@ export interface BuildingDef {
   station?: StationType;
   /** Owner may respawn here (bed is preferred over core). */
   spawn?: boolean;
-  /** Required effective core level (SelfState.coreLevel) to place it. Missing = 0. */
-  coreLevel?: number;
   /** Storage slots (chest). */
   container?: number;
   /** Shoots the nearest monster in range (tower). Damage is scaled by the owner's engineer talent. */
@@ -596,13 +634,13 @@ export interface BuildingDef {
 const WATERS: ItemId[] = ['water_dirty', 'water_filtered', 'water', 'water_pure', 'empty_bottle'];
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
-  /** The player's house (v3): given for free, never placed or demolished by players; hp = armor (see CORE_LEVELS). */
-  core: { type: 'core', name: 'Nhà', icon: '🏠', maxHp: 5, cost: {}, blocksPlayer: true, blocksMonster: true, light: 5, spawn: true, unique: true, color: '#c8a060' },
+  /** The player's home core (build mode 2026-12-18, build.ts): given for free, never damaged, placed or demolished by players. */
+  core: { type: 'core', name: 'Lõi nhà', icon: '🏠', maxHp: 1, cost: {}, blocksPlayer: true, blocksMonster: true, light: 5, spawn: true, unique: true, color: '#c8a060' },
   floor_wood: { type: 'floor_wood', name: 'Sàn gỗ', icon: '🟫', maxHp: 50, cost: { wood: 2 }, blocksPlayer: false, blocksMonster: false, color: '#9c7a4f' },
   wall_wood: { type: 'wall_wood', name: 'Tường gỗ', icon: '🧱', maxHp: 200, cost: { wood: 6 }, blocksPlayer: true, blocksMonster: true, color: '#7a5230' },
   door_wood: { type: 'door_wood', name: 'Cửa gỗ', icon: '🚪', maxHp: 150, cost: { wood: 8 }, blocksPlayer: false, blocksMonster: true, color: '#a0703c' },
-  wall_stone: { type: 'wall_stone', name: 'Tường đá', icon: '🪨', maxHp: 500, cost: { stone: 8, wood: 2 }, blocksPlayer: true, blocksMonster: true, coreLevel: 2, color: '#6e6e78' },
-  chest: { type: 'chest', name: 'Rương', icon: '📦', maxHp: 200, cost: { wood: 20 }, blocksPlayer: true, blocksMonster: true, coreLevel: 1, container: 12, color: '#8a5a2b' },
+  wall_stone: { type: 'wall_stone', name: 'Tường đá', icon: '🪨', maxHp: 500, cost: { stone: 8, wood: 2 }, blocksPlayer: true, blocksMonster: true, color: '#6e6e78' },
+  chest: { type: 'chest', name: 'Rương', icon: '📦', maxHp: 200, cost: { wood: 20 }, blocksPlayer: true, blocksMonster: true, container: 12, color: '#8a5a2b' },
   campfire: {
     type: 'campfire', name: 'Lửa trại', icon: '🔥', maxHp: 80, cost: { wood: 8, stone: 4 }, blocksPlayer: true, blocksMonster: true, light: 6, station: 'campfire',
     color: '#e0702a', place: true, fire: true,
@@ -622,7 +660,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   bed: { type: 'bed', name: 'Giường', icon: '🛏️', maxHp: 100, cost: { wood: 12, fiber: 10 }, blocksPlayer: false, blocksMonster: false, spawn: true, color: '#c05050', place: true, sleep: true },
   spikes: { type: 'spikes', name: 'Bẫy gai', icon: '📌', maxHp: 120, cost: { wood: 10, stone: 4 }, blocksPlayer: false, blocksMonster: false, damage: 15, color: '#5a4a3a' },
   tower: {
-    type: 'tower', name: 'Tháp canh', icon: '🗼', maxHp: 400, cost: { wood: 40, stone: 30 }, blocksPlayer: true, blocksMonster: true, light: 3, coreLevel: 3,
+    type: 'tower', name: 'Tháp canh', icon: '🗼', maxHp: 400, cost: { wood: 40, stone: 30, iron_ore: 6 }, blocksPlayer: true, blocksMonster: true, light: 3,
     attack: { range: 7, damage: 10, cooldown: 1.0 }, color: '#7c6a55',
   },
   // ---- Survival structures (2026-12-18). Non-blocking, 1 tile, inside the own fence only.
@@ -691,47 +729,10 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   },
 };
 
-/** Order of buildings in the build menu. Empty since v3: the house replaces building. */
-export const BUILD_MENU: BuildingType[] = [];
+// BUILD_MENU moved to build.ts (build mode 2026-12-18).
 
 /** Fraction of cost refunded on demolish (rounded down per item). Cores refund their placement cost only. */
 export const DEMOLISH_REFUND = 0.5;
-
-// ---------------------------------------------------------------- House (core) levels
-
-export interface CoreLevelDef {
-  level: number;
-  name: string;
-  /** Fence radius in tiles from the house tile center (also the land claim). Upgrading expands it. Was 4..14 before 2026-12-17. */
-  claimRadius: number;
-  /** Max armor (giáp) at this level, before reinforcements (see houseMaxArmor in house.ts). */
-  armor: number;
-  /** Cost to upgrade from the previous level to this one (carpenter talent reduces it). Level 1 = the free starting house. */
-  upgradeCost: Cost;
-  /** Storage slots of the house (opened like a chest). */
-  storage: number;
-  /** Built-in turret: shoots the nearest monster within claimRadius + 2 (engineer talent raises damage). */
-  turret?: { damage: number; cooldown: number };
-}
-
-export const CORE_LEVELS: CoreLevelDef[] = [
-  { level: 1, name: 'Lều gỗ', claimRadius: 3, armor: 5, upgradeCost: {}, storage: 8 },
-  { level: 2, name: 'Chòi gỗ', claimRadius: 4, armor: 10, upgradeCost: { wood: 25, stone: 10 }, storage: 12 },
-  { level: 3, name: 'Nhà gỗ', claimRadius: 4, armor: 16, upgradeCost: { wood: 50, stone: 25, fiber: 10 }, storage: 16 },
-  { level: 4, name: 'Nhà gỗ gia cố', claimRadius: 5, armor: 24, upgradeCost: { wood: 80, stone: 50, fiber: 20, coin: 10 }, storage: 20, turret: { damage: 8, cooldown: 1.5 } },
-  { level: 5, name: 'Nhà đá', claimRadius: 5, armor: 34, upgradeCost: { wood: 120, stone: 90, fiber: 30, coin: 25 }, storage: 24, turret: { damage: 10, cooldown: 1.3 } },
-  { level: 6, name: 'Nhà đá kiên cố', claimRadius: 6, armor: 46, upgradeCost: { wood: 160, stone: 140, coin: 45 }, storage: 28, turret: { damage: 12, cooldown: 1.2 } },
-  { level: 7, name: 'Đồn lũy', claimRadius: 6, armor: 60, upgradeCost: { wood: 220, stone: 200, coin: 70 }, storage: 32, turret: { damage: 14, cooldown: 1.1 } },
-  { level: 8, name: 'Thành trì', claimRadius: 7, armor: 76, upgradeCost: { wood: 300, stone: 270, coin: 100, ancient_shard: 1 }, storage: 36, turret: { damage: 17, cooldown: 1.0 } },
-  { level: 9, name: 'Pháo đài', claimRadius: 7, armor: 94, upgradeCost: { wood: 400, stone: 350, coin: 140, ancient_shard: 2 }, storage: 40, turret: { damage: 20, cooldown: 0.9 } },
-  { level: 10, name: 'Pháo đài huyền thoại', claimRadius: 8, armor: 115, upgradeCost: { wood: 500, stone: 450, coin: 200, ancient_shard: 4 }, storage: 48, turret: { damage: 24, cooldown: 0.8 } },
-];
-
-export const MAX_CORE_LEVEL = CORE_LEVELS.length;
-
-export function coreLevelDef(level: number): CoreLevelDef {
-  return CORE_LEVELS[Math.max(1, Math.min(level, MAX_CORE_LEVEL)) - 1];
-}
 
 // ---------------------------------------------------------------- Recipes (instant craft)
 
@@ -740,7 +741,7 @@ export interface RecipeDef {
   out: ItemId;
   qty: number;
   cost: Cost;
-  /** Required station within STATION_RANGE (inside the own fence workbench and campfire count as present; medical never does). */
+  /** Required station within STATION_RANGE: a placed building (build mode 2026-12-18: no more 'inside the fence counts'). */
   station?: StationType;
   /** Survival 2026-12-18: needs this blueprint learned (SelfState.blueprints). */
   blueprint?: BlueprintId;
@@ -756,6 +757,10 @@ export const RECIPES: RecipeDef[] = [
   { id: 'stone_sword', out: 'stone_sword', qty: 1, cost: { wood: 5, stone: 12, fiber: 4 }, station: 'workbench' },
   { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { ancient_shard: 2, stone: 20, wood: 10 }, station: 'workbench' },
   { id: 'bow', out: 'bow', qty: 1, cost: { wood: 10, fiber: 8 } },
+  // Atlas 2026-12-18: iron tools (mountain ores) and the boat (blueprint from quests / the shop).
+  { id: 'iron_axe', out: 'iron_axe', qty: 1, cost: { wood: 10, iron_ore: 12, copper_ore: 4 }, station: 'workbench' },
+  { id: 'iron_pickaxe', out: 'iron_pickaxe', qty: 1, cost: { wood: 10, iron_ore: 14, copper_ore: 4 }, station: 'workbench' },
+  { id: 'boat', out: 'boat', qty: 1, cost: { wood: 60, fiber: 20, iron_ore: 10, scrap_metal: 6 }, station: 'workbench', blueprint: 'boat' },
   // RPG overhaul 2026-12-18: druid staff, and what monster materials make.
   { id: 'wood_staff', out: 'wood_staff', qty: 1, cost: { wood: 12, fiber: 6, berries: 4 } },
   { id: 'antidote', out: 'antidote', qty: 1, cost: { venom_sac: 1, berries: 3 } },
@@ -808,12 +813,8 @@ export type StoryCheck =
   | { kind: 'have'; item: ItemId; qty: number }
   /** Craft the item once, or own one (bag or house storage) when checked: tools are crafted only while you own none (craftOnce). */
   | { kind: 'craft'; item: ItemId }
-  /** Own house at least this level. */
-  | { kind: 'houseLevel'; level: number }
-  /** Repair your house once. */
+  /** Repair one of your buildings once (C2S buildRepair; build mode 2026-12-18). */
   | { kind: 'repair' }
-  /** Reinforce your house once. */
-  | { kind: 'reinforce' }
   /** Kill qty monsters (any kind) after the goal starts. Progress = kills so far. */
   | { kind: 'kill'; qty: number }
   /** Open a hidden treasure chest. */
@@ -826,14 +827,21 @@ export type StoryCheck =
   | { kind: 'bloodMoon' }
   /** Claim the class scroll of the player's choice (C2S pathScroll; SelfState.pathReady). */
   | { kind: 'path' }
-  /** Survival 2026-12-18: own a placed structure of this type (counts when checked, so one built earlier counts). */
-  | { kind: 'place'; building: BuildingType }
+  /**
+   * Own at least `qty` (default 1) placed buildings of this type (counts when checked, so ones built earlier count).
+   * Survival structures and build-mode buildings alike.
+   */
+  | { kind: 'place'; building: BuildingType; qty?: number }
   /** Sleep once (C2S sleep, until rested or woken after at least 5 s). */
   | { kind: 'sleep' }
   /** Harvest a farm plot once. */
   | { kind: 'harvest' }
   /** Earn a loot share from the world boss. */
-  | { kind: 'boss' };
+  | { kind: 'boss' }
+  /** Atlas 2026-12-18: be eligible for the reward of a cleared lair (any lair, before or after the goal started). */
+  | { kind: 'lair' }
+  /** Atlas 2026-12-18: discover this many locations (known, own; the start-known ones do not count). */
+  | { kind: 'explore'; qty: number };
 
 export interface StoryGoal {
   id: string;
@@ -855,7 +863,7 @@ export const STORY: StoryGoal[] = [
   { id: 'stone', title: 'Đập đá', hint: 'Cầm Cuốc đá ⛏️ (phím 2) đập đá lấy 10 đá. Tay không không chặt cây, đập đá được', check: { kind: 'have', item: 'stone', qty: 10 }, reward: { xp: 15 } },
   // Survival 2026-12-18, chapter 1 "Những ngày đầu": fire, charcoal, the water filter, clean water.
   {
-    id: 'campfire', title: 'Lửa trại', hint: 'Mở bảng Chế tạo (C), thẻ "🏗 Công trình", đặt Lửa trại trong rào nhà (8 gỗ, 4 đá)',
+    id: 'campfire', title: 'Lửa trại', hint: 'Mở bảng Chế tạo (C), thẻ "🏗 Xây dựng", đặt Lửa trại gần Lõi nhà (8 gỗ, 4 đá)',
     check: { kind: 'place', building: 'campfire' }, reward: { xp: 15 },
     journal: 'Lửa giữ ấm, nấu chín thịt cá và đốt gỗ thành than. Than là thứ quan trọng nhất cho bộ lọc nước.',
   },
@@ -873,9 +881,11 @@ export const STORY: StoryGoal[] = [
     check: { kind: 'have', item: 'water_filtered', qty: 2 }, reward: { xp: 30, blueprints: ['farm_plot'], items: { carrot_seed: 3 } },
     journal: 'Có nước sạch rồi. Tôi tìm được vài hạt cà rốt trong lều: trồng chúng, đừng chỉ trông vào hái lượm.',
   },
-  { id: 'house2', title: 'Nâng cấp nhà', hint: 'Đến gần nhà, bấm E và nâng lên cấp 2 trước khi trời tối', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 30, coin: 10 } },
+  // Build mode 2026-12-18: walls and a door replace the house upgrade (house2).
+  { id: 'walls', title: 'Dựng tường', hint: 'Bảng Chế tạo (C), thẻ "🏗 Xây dựng": dựng 8 Tường gỗ quanh Lõi nhà trước khi trời tối', check: { kind: 'place', building: 'wall_wood', qty: 8 }, reward: { xp: 30, coin: 10 } },
+  { id: 'door', title: 'Cửa gỗ', hint: 'Đặt một Cửa gỗ vào tường: người đi qua được, quái thì không', check: { kind: 'place', building: 'door_wood' }, reward: { xp: 20 } },
   { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): chỉ cung mới bắn được quái từ trong hàng rào', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
-  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá nhà. Ở trong rào bắn cung 🏹 và sửa nhà (R) tới sáng: ngoài rào có màn sương làm bạn rất yếu', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
+  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá tường. Giữ nhà, bắn cung 🏹 và sửa tường (R) tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
     journal: 'Đêm đầu tiên đã qua. Tôi để lại bản vẽ cần câu: hồ còn nhiều cá, và cá thì không bao giờ hết.' },
   // 2026-12-18: characters start without a class ("Người sống sót"); this goal gives the scroll of one class.
   { id: 'path', title: 'Chọn con đường', hint: 'Bạn đã sống qua đêm đầu. Mở bảng Nhân vật (O), chọn một lớp và nhận Cuộn lớp 📜, rồi dùng cuộn (F hoặc chuột phải)', check: { kind: 'path' }, reward: { xp: 20 } },
@@ -893,15 +903,26 @@ export const STORY: StoryGoal[] = [
     check: { kind: 'harvest' }, reward: { xp: 40, coin: 15, blueprints: ['herbal_medicine'] },
     journal: 'Rau tự trồng thì ăn mãi không hết. Thảo dược mọc ở rìa rừng: đem về sắc thuốc chữa đau bụng.',
   },
-  { id: 'repair', title: 'Sửa hàng rào', hint: 'Quái đã làm mất giáp nhà, sửa bằng gỗ (phím R trong hàng rào)', check: { kind: 'repair' }, reward: { xp: 15 } },
-  { id: 'reinforce', title: 'Gia cố', hint: 'Dùng đá gia cố để tăng giáp tối đa của nhà', check: { kind: 'reinforce' }, reward: { xp: 20 } },
+  { id: 'repair', title: 'Sửa tường', hint: 'Quái đã đánh hỏng tường: đứng gần, bấm R để sửa', check: { kind: 'repair' }, reward: { xp: 15 } },
+  { id: 'workbench', title: 'Bàn chế tạo', hint: 'Đặt Bàn chế tạo gần nhà: nhiều công thức cần đứng gần nó', check: { kind: 'place', building: 'workbench' }, reward: { xp: 20 } },
   { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },
   { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Giao dịch với người khác (phím P) hoặc mua bán một đơn ở Chợ (phím K)', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
-  { id: 'house3', title: 'Nhà gỗ', hint: 'Nâng nhà lên cấp 3 để mở rộng hàng rào', check: { kind: 'houseLevel', level: 3 }, reward: { xp: 50, coin: 15 } },
-  { id: 'night2', title: 'Đêm thứ hai', hint: 'Đêm nay 2 con quái, mỗi đòn vào nhà mất 2 giáp. Hạ chúng trước khi rào vỡ', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
+  { id: 'stonewall', title: 'Tường đá', hint: 'Tường đá bền gấp đôi tường gỗ: dựng 6 Tường đá', check: { kind: 'place', building: 'wall_stone', qty: 6 }, reward: { xp: 50, coin: 15 } },
+  { id: 'night2', title: 'Đêm thứ hai', hint: 'Đêm nay 2 con quái kéo đến. Hạ chúng trước khi tường vỡ', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
   { id: 'treasure', title: 'Kho báu', hint: 'Rương báu giấu khắp bản đồ, chỉ thấy khi đến gần. Tìm và mở một cái', check: { kind: 'treasure' }, reward: { xp: 40, coin: 15 } },
+  // Atlas 2026-12-18: explore the big world, then clear a lair (it becomes a dungeon for good).
+  {
+    id: 'explore', title: 'Thám hiểm', hint: 'Mở bản đồ (M), đi khám phá 3 địa điểm mới: làng, trại, hang… Có thể gặp người sống sót',
+    check: { kind: 'explore', qty: 3 }, reward: { xp: 60, coin: 20, items: { old_map: 1 } },
+    journal: 'Thế giới ngoài kia rộng hơn tôi nghĩ. Có người còn sống ở các làng và trại: họ biết những chỗ tôi chưa biết.',
+  },
+  {
+    id: 'lair', title: 'Dọn ổ quái', hint: 'Vào một ổ quái (E ở cửa), phá mục tiêu và hạ Chúa ổ. Ổ đã dọn mở ra hầm ngục vĩnh viễn',
+    check: { kind: 'lair' }, reward: { xp: 150, coin: 40 },
+    journal: 'Ổ quái không tự biến mất. Phải xuống tận nơi phá nó, và dưới mỗi ổ hình như còn một thứ gì đó sâu hơn.',
+  },
   { id: 'blood', title: 'Đêm trăng máu', hint: 'Đêm thứ 3 quái kéo đến 3 đợt. Giữ nhà và sống sót', check: { kind: 'bloodMoon' }, reward: { xp: 150, coin: 40 } },
-  { id: 'house5', title: 'Nhà đá', hint: 'Nâng nhà lên cấp 5, nhà có tháp tự bắn quái từ cấp 4', check: { kind: 'houseLevel', level: 5 }, reward: { xp: 120, coin: 50 } },
+  { id: 'tower', title: 'Tháp canh', hint: 'Dựng một Tháp canh (cần quặng sắt từ núi): tháp tự bắn quái', check: { kind: 'place', building: 'tower' }, reward: { xp: 120, coin: 50 } },
   { id: 'boss', title: 'Hộ vệ cổ đại', hint: 'Cùng mọi người hạ boss ở Hang Hộ vệ cổ đại', check: { kind: 'boss' }, reward: { xp: 300, coin: 100 } },
 ];
 
@@ -922,9 +943,9 @@ export interface BiomeDef {
 }
 
 export const BIOMES: Record<BiomeId, BiomeDef> = {
-  forest: { id: 'forest', name: 'Rừng rậm', icon: '🌲', desc: 'Rất nhiều gỗ · ít sợi · gần như không có đá', terrain: 3, nodes: { tree: 12, rock: 0.5, bush: 2, herb: 0, mushroom: 0, clay: 0, sand: 0 } },
-  rocky: { id: 'rocky', name: 'Núi đá', icon: '⛰️', desc: 'Rất nhiều đá · ít gỗ và sợi', terrain: 4, nodes: { tree: 1.5, rock: 9, bush: 1, herb: 0, mushroom: 0, clay: 0, sand: 0 } },
-  meadow: { id: 'meadow', name: 'Đồng cỏ', icon: '🌾', desc: 'Rất nhiều sợi và quả mọng · ít gỗ và đá', terrain: 0, nodes: { tree: 3, rock: 1.5, bush: 10, herb: 0, mushroom: 0, clay: 0, sand: 0 } },
+  forest: { id: 'forest', name: 'Rừng rậm', icon: '🌲', desc: 'Rất nhiều gỗ · ít sợi · gần như không có đá', terrain: 3, nodes: { tree: 12, rock: 0.5, bush: 2, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0 } },
+  rocky: { id: 'rocky', name: 'Núi đá', icon: '⛰️', desc: 'Rất nhiều đá · ít gỗ và sợi', terrain: 4, nodes: { tree: 1.5, rock: 9, bush: 1, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0 } },
+  meadow: { id: 'meadow', name: 'Đồng cỏ', icon: '🌾', desc: 'Rất nhiều sợi và quả mọng · ít gỗ và đá', terrain: 0, nodes: { tree: 3, rock: 1.5, bush: 10, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0 } },
 };
 
 export const BIOME_ORDER: BiomeId[] = ['forest', 'rocky', 'meadow'];
@@ -948,36 +969,84 @@ export interface TreasureDef {
   loot: TreasureLoot[];
   xp: number;
   /**
-   * Where the server hides them. common: 8–25 tiles from a home site; rare: wilderness, ≥ 25 from homes;
-   * epic: 3–8 tiles from a nest (guarded). `count` = how many exist at once (epic: at most one per nest).
+   * Atlas 2026-12-18 (atlas.ts): random chests are LOW-grade only. mapgen makes a pool of spots per kind: 'common' in
+   * the wild (forest clearings, roadsides); 'supply' at camps, cabins, farms, riverbank shelters; building kinds inside
+   * buildings of a matching purpose (PURPOSES[p].caches). `count` = how many exist at once; an opened one comes back
+   * after TREASURE_RESPAWN_SEC at a random free spot of its pool. Scroll drops capped at RANDOM_CHEST_MAX_TIER,
+   * blueprints tier 1, gear at most RANDOM_CHEST_MAX_RARITY.
    */
   count: number;
+  /** Chance of one skill scroll (server, capped tiers) and of one tier-1 blueprint per opening. */
+  scrollChance: number;
+  blueprintChance: number;
   /** Announce the find in system chat. */
   announce: boolean;
 }
 
 export const TREASURES: Record<TreasureTier, TreasureDef> = {
   common: {
-    tier: 'common', name: 'Rương gỗ cũ', icon: '🧰', rolls: 2, xp: 10, count: 16, announce: false,
+    tier: 'common', name: 'Rương gỗ cũ', icon: '🧰', rolls: 2, xp: 10, count: 40, announce: false, scrollChance: 0.03, blueprintChance: 0.08,
     loot: [
       { item: 'wood', min: 10, max: 20 }, { item: 'stone', min: 8, max: 15 }, { item: 'fiber', min: 6, max: 12 },
       { item: 'berries', min: 4, max: 8 }, { item: 'bandage', min: 1, max: 2 }, { item: 'coin', min: 5, max: 12 },
       { item: 'arrow', min: 5, max: 10 },
     ],
   },
-  rare: {
-    tier: 'rare', name: 'Rương sắt', icon: '🗃️', rolls: 3, xp: 25, count: 10, announce: true,
+  supply: {
+    tier: 'supply', name: 'Hộp tiếp tế bỏ lại', icon: '📦', rolls: 3, xp: 15, count: 30, announce: false, scrollChance: 0.05, blueprintChance: 0.1,
     loot: [
-      { item: 'coin', min: 15, max: 30 }, { item: 'wood', min: 20, max: 35 }, { item: 'stone', min: 20, max: 35 },
-      { item: 'cooked_meat', min: 2, max: 4 }, { item: 'bandage', min: 2, max: 3 }, { item: 'arrow', min: 10, max: 20 },
-      { item: 'bow', min: 1, max: 1, chance: 0.35 }, { item: 'stone_sword', min: 1, max: 1, chance: 0.35 }, { item: 'ancient_shard', min: 1, max: 1, chance: 0.3 },
+      { item: 'water_filtered', min: 1, max: 3 }, { item: 'dried_meat', min: 1, max: 3 }, { item: 'bandage', min: 1, max: 3 }, { item: 'cloth', min: 2, max: 5 },
+      { item: 'arrow', min: 8, max: 15 }, { item: 'coin', min: 8, max: 18 }, { item: 'empty_bottle', min: 1, max: 2 }, { item: 'charcoal', min: 2, max: 4 },
     ],
   },
-  epic: {
-    tier: 'epic', name: 'Rương cổ vật', icon: '👑', rolls: 3, xp: 60, count: 8, announce: true,
+  cache: {
+    tier: 'cache', name: 'Kho nhỏ sinh tồn', icon: '🗄️', rolls: 3, xp: 15, count: 30, announce: false, scrollChance: 0.05, blueprintChance: 0.1,
     loot: [
-      { item: 'coin', min: 40, max: 80 }, { item: 'ancient_shard', min: 1, max: 2 }, { item: 'bandage', min: 3, max: 5 },
-      { item: 'spear', min: 1, max: 1 }, { item: 'guardian_sword', min: 1, max: 1, chance: 0.1 },
+      { item: 'cloth', min: 3, max: 6 }, { item: 'coin', min: 10, max: 20 }, { item: 'water_pure', min: 1, max: 2 }, { item: 'baked_potato', min: 1, max: 3 },
+      { item: 'scrap_metal', min: 1, max: 3 }, { item: 'tent', min: 1, max: 1, chance: 0.1 }, { item: 'old_map', min: 1, max: 1, chance: 0.15 },
+    ],
+  },
+  medical: {
+    tier: 'medical', name: 'Tủ thuốc', icon: '💊', rolls: 2, xp: 15, count: 14, announce: false, scrollChance: 0.03, blueprintChance: 0.1,
+    loot: [
+      { item: 'bandage', min: 2, max: 4 }, { item: 'herbal_medicine', min: 1, max: 2 }, { item: 'antiseptic', min: 1, max: 1, chance: 0.5 },
+      { item: 'antidote', min: 1, max: 2 }, { item: 'medicine', min: 1, max: 1, chance: 0.25 }, { item: 'water_pure', min: 1, max: 2 },
+    ],
+  },
+  food: {
+    tier: 'food', name: 'Kệ đồ ăn', icon: '🥫', rolls: 3, xp: 12, count: 18, announce: false, scrollChance: 0.02, blueprintChance: 0.05,
+    loot: [
+      { item: 'dried_meat', min: 2, max: 4 }, { item: 'smoked_fish', min: 1, max: 3 }, { item: 'water_pure', min: 1, max: 3 },
+      { item: 'potato', min: 2, max: 5 }, { item: 'carrot', min: 2, max: 5 }, { item: 'carrot_seed', min: 2, max: 4 }, { item: 'potato_seed', min: 1, max: 3 },
+    ],
+  },
+  tools: {
+    tier: 'tools', name: 'Hộp đồ nghề', icon: '🧰', rolls: 3, xp: 15, count: 12, announce: false, scrollChance: 0.03, blueprintChance: 0.15,
+    loot: [
+      { item: 'scrap_metal', min: 2, max: 5 }, { item: 'iron_ore', min: 2, max: 5 }, { item: 'wood', min: 10, max: 20 }, { item: 'arrow', min: 10, max: 20 },
+      { item: 'stone_sword', min: 1, max: 1, chance: 0.2 }, { item: 'fishing_rod', min: 1, max: 1, chance: 0.2 }, { item: 'reforge_stone', min: 1, max: 1, chance: 0.1 },
+    ],
+  },
+  industrial: {
+    tier: 'industrial', name: 'Thùng vật tư', icon: '🛢️', rolls: 3, xp: 15, count: 14, announce: false, scrollChance: 0.03, blueprintChance: 0.08,
+    loot: [
+      { item: 'scrap_metal', min: 4, max: 8 }, { item: 'iron_ore', min: 3, max: 6 }, { item: 'copper_ore', min: 2, max: 5 }, { item: 'charcoal', min: 3, max: 6 },
+      { item: 'cloth', min: 2, max: 4 }, { item: 'coin', min: 8, max: 16 },
+    ],
+  },
+  police: {
+    tier: 'police', name: 'Tủ đồ cảnh sát', icon: '🗃️', rolls: 3, xp: 20, count: 8, announce: false, scrollChance: 0.06, blueprintChance: 0.1,
+    loot: [
+      { item: 'arrow', min: 15, max: 25 }, { item: 'bandage', min: 2, max: 3 }, { item: 'coin', min: 15, max: 30 },
+      { item: 'hunter_vest', min: 1, max: 1, chance: 0.25 }, { item: 'hunter_boots', min: 1, max: 1, chance: 0.25 }, { item: 'hunter_gloves', min: 1, max: 1, chance: 0.25 },
+      { item: 'spear', min: 1, max: 1, chance: 0.2 },
+    ],
+  },
+  water: {
+    tier: 'water', name: 'Kho nhà máy nước', icon: '🚰', rolls: 2, xp: 15, count: 6, announce: false, scrollChance: 0.02, blueprintChance: 0.3,
+    loot: [
+      { item: 'water_pure', min: 2, max: 4 }, { item: 'charcoal', min: 3, max: 6 }, { item: 'sand', min: 4, max: 8 }, { item: 'gravel', min: 4, max: 8 },
+      { item: 'empty_bottle', min: 2, max: 4 },
     ],
   },
 };

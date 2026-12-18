@@ -81,8 +81,17 @@ import type {
 import type { SkillId, SkillRanks } from './skills';
 import type { Tier } from './tiers';
 import type { BlueprintId, ProcState, StructOp, SurvivalCond, WeatherKind } from './survival';
+import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView } from './atlas';
+import type { AlertId } from './build';
 
-export const PROTOCOL_VERSION = 3;
+/**
+ * 4 (atlas, 2026-12-18; atlas.ts): 384 × 384 world with regions, real rivers, mountains, roads, bridges, a city, towns,
+ * camps; terrain chars are atlas.ts terrainChar (not single digits any more); resource nodes streamed by chunks
+ * (S2C nodeChunks); permanent monster lairs (LairState, C2S lairEnter / lairClaim, S2C lair) replace nests (Landmark
+ * 'nest' is gone); permanent dungeon gates of cleared lairs (Landmark.permanent); map fog (welcome.explored, S2C
+ * explore), discovered locations (welcome.locations, S2C locationFound), NPCs, side quests, lore notes, bridges.
+ */
+export const PROTOCOL_VERSION = 4;
 
 /** AdminCommand resetWorld must carry this exact `confirm` text (typed by the admin). */
 export const RESET_WORLD_CONFIRM = 'RESET';
@@ -244,8 +253,10 @@ export interface SelfState {
   focus?: number;
   /** Own house building id. Every player in a v3 world has one (null only for a moment before it is placed). */
   coreId: string | null;
-  /** Effective core level for build requirements: max(own core level, town hall level); 0 without any. */
-  coreLevel: number;
+  /** Build mode 2026-12-18 (build.ts): HUD alerts (icons, soft red screen edge for danger ones) instead of warning toasts. */
+  alerts: AlertId[];
+  /** Own buildings placed (BUILD_LIMIT). */
+  built: number;
   townId: string | null;
   /** Current story goal: index into STORY (data.ts); STORY.length = the story is finished. */
   goal: number;
@@ -295,6 +306,13 @@ export interface SelfState {
   alloc: Attrs;
   /** Active statuses with seconds left and power (HUD timers; slow is also applied to the client's prediction). */
   status?: { id: StatusId; sec: number; power: number }[];
+  // ---- Atlas 2026-12-18 (atlas.ts). The boat (Mover.boat) and door keys (Mover.keys) come from `inv` on both sides.
+  /** Lore notes read (NoteState.lore ids), journal order. */
+  lore: string[];
+  /** Locations discovered by the player (own, not the town's; story goal 'explore' counts these). */
+  found: number;
+  /** Side quests: active ones with progress (QuestView details come in S2C quests). */
+  quests: { id: string; progress: number; ready: boolean }[];
 }
 
 export interface TimeState {
@@ -320,7 +338,14 @@ export interface Landmark {
    * out, and killing the boss destroys the nest until the next dawn, when it comes back one tier stronger
    * (nestPower). The server re-sends the landmark whenever `active`, `left`, `total`, `lord` or `rank` changes.
    */
-  kind: 'boss_lair' | 'nest' | 'dungeon';
+  kind: 'boss_lair' | 'dungeon';
+  /**
+   * Atlas 2026-12-18: nests are gone (lairs are LairState, S2C lair). Dungeon gate of a cleared lair: permanent
+   * (never closes, no `sec`), id "dg_<lairId>", `lair` = that lair, rank = lairDungeonRank(danger). Only the admin's
+   * test gate (AdminCommand dungeonGate) is temporary. Dungeon gates are sent like lairs: once their lair is known.
+   */
+  permanent?: boolean;
+  lair?: string;
   name: string;
   x: number; // tile
   y: number;
@@ -372,6 +397,14 @@ export interface DungeonView {
   reached: number;
   /** Players inside this dungeon right now (all floors). */
   inside: number;
+  /** Atlas: the gate never closes (a cleared lair's dungeon). gateSec is then 0 and means nothing. */
+  permanent?: boolean;
+  /**
+   * Atlas 2026-12-18: present = this "floor" is the INSIDE of a monster lair (atlas.ts), not a dungeon floor. floor 1,
+   * no stairs; `exit` leaves to the lair entrance; left / total count objective targets + boss; cleared = the lair was
+   * just cleared (everyone is sent out after LAIR_EXIT_DELAY_SEC). totems = living totems (LAIR_TOTEM_SHIELD each).
+   */
+  lair?: { id: string; name: string; objective: LairObjective; danger: number; totems: number };
 }
 
 export interface MarketListing {
@@ -513,7 +546,14 @@ export type AdminCommand =
   /** Let the player spin the Talent Wheel again (the old wheel talent stays). */
   | { cmd: 'resetWheel'; name: string }
   /** S2C adminInspect with the player's classes, skills, talents, wheel, essence, fragments. */
-  | { cmd: 'inspect'; name: string };
+  | { cmd: 'inspect'; name: string }
+  // Atlas 2026-12-18 testing aids.
+  /** The admin knows every location and lair and the whole map is explored for them. */
+  | { cmd: 'revealMap' }
+  /** Clear a lair at once (as if its objective and boss died), the admin eligible for its reward. */
+  | { cmd: 'clearLair'; id: string }
+  /** Teleport the admin to a tile of the open world (nearest walkable). */
+  | { cmd: 'teleport'; x: number; y: number };
 
 export type C2S =
   /** Own position, sent ~POS_SEND_HZ while moving. Server validates speed + collision, replies `correct` if rejected. */
@@ -596,8 +636,7 @@ export type C2S =
   | { t: 'chat'; text: string; channel?: ChatChannel }
   | { t: 'respawn' }
   // --- chests and house storage (owner, owner's town members, admin)
-  // A chest: within INTERACT_RANGE. A house (core id): inside its fence or within INTERACT_RANGE;
-  // its slot count is CORE_LEVELS[level].storage and grows on upgrade.
+  // A chest: within INTERACT_RANGE. A home core: within HOME_SLEEP_RANGE; HOME_STORAGE slots (build.ts).
   /** Server replies `container`, then re-sends it whenever the contents change until closed. */
   | { t: 'chestOpen'; id: string }
   | { t: 'chestClose' }
@@ -606,16 +645,9 @@ export type C2S =
   /** Move a whole chest stack into the inventory; what doesn't fit stays. */
   | { t: 'chestTake'; id: string; chestSlot: number }
   // --- progression
-  // --- house (own house; the player must be inside its fence or within INTERACT_RANGE of it)
-  /** Upgrade one level, paying adjustedHouseCost(CORE_LEVELS[next].upgradeCost). Armor is refilled to the new max. */
-  | { t: 'coreUpgrade' }
-  /**
-   * Repair with wood from the inventory: restores min(missing, wood × repairPerWood) armor, taking
-   * repairWoodFor(restored) wood. Works while monsters attack. Error toast when full or without wood.
-   */
-  | { t: 'coreRepair' }
-  /** Reinforce once (max maxReinforce(level)): pays adjustedHouseCost(reinforceCost(done)); +REINFORCE_ARMOR max and current armor. */
-  | { t: 'coreReinforce' }
+  // --- build mode (2026-12-18, build.ts): coreUpgrade / coreRepair / coreReinforce are gone.
+  /** Repair one own / town building within REPAIR_RANGE (missing id = the most damaged one in range; key R). */
+  | { t: 'buildRepair'; id?: string }
   /** Learn talent `id` at F, or raise it one tier, paying essence (progression.ts talentBlock / talentNextCost). */
   | { t: 'talent'; id: TalentId }
   /**
@@ -724,6 +756,23 @@ export type C2S =
   | { t: 'dungeonDown' }
   /** Leave the dungeon (from anywhere inside, alive): back to the gate's tile in the open world. Reply: a plain `welcome`. */
   | { t: 'dungeonLeave' }
+  // ---- Atlas 2026-12-18 (atlas.ts)
+  /** E at a lair entrance (INTERACT_RANGE): active = enter its instance (S2C welcome with dungeon.lair); cleared = enter its dungeon (like dungeonEnter on "dg_<id>", floor picker if reached > 1). */
+  | { t: 'lairEnter'; id: string; floor?: number }
+  /** Claim the own reward of a cleared lair, at its entrance (INTERACT_RANGE). Once per eligible player. */
+  | { t: 'lairClaim'; id: string }
+  /** E at an NPC (NPC_TALK_RANGE): S2C npcDialog. */
+  | { t: 'npcTalk'; id: string }
+  /** Use an NPC service from its dialog ('heal' medic, 'reveal' scout; 'shop' and 'smith' just open client panels). */
+  | { t: 'npcService'; npc: string; service: 'heal' | 'reveal' }
+  /** Accept an offered side quest (at its giver), give one up, or turn in a finished one at its giver. */
+  | { t: 'questAccept'; id: string }
+  | { t: 'questAbandon'; id: string }
+  | { t: 'questTurnIn'; id: string }
+  /** Repair a broken bridge (BRIDGE_REPAIR_COST, within BRIDGE_REPAIR_RANGE of any of its tiles). */
+  | { t: 'bridgeRepair'; id: string }
+  /** Read a lore note (INTERACT_RANGE): S2C lore. */
+  | { t: 'noteRead'; id: string }
   | ({ t: 'admin' } & AdminCommand)
   | { t: 'ping'; n: number };
 
@@ -749,7 +798,7 @@ export type S2C =
       you: string; // own player id
       w: number;
       h: number;
-      /** w*h chars, row-major (index y*w+x), each a digit = Terrain value. */
+      /** w*h chars, row-major (index y*w+x), atlas.ts terrainChar (charTerrain to decode). */
       terrain: string;
       dayFraction: number;
       /** Real seconds of one full day + night (for "trời tối sau m:ss" countdowns). */
@@ -757,11 +806,28 @@ export type S2C =
       time: TimeState;
       x: number; // own spawn position
       y: number;
+      /** Open world: only the nodes of the chunks listed in `chunks` (NODE_CHUNK, chunk index cy * ceil(w / NODE_CHUNK) + cx). Dungeon / lair maps: none. */
       nodes: NodeState[];
+      chunks?: number[];
       buildings: BuildingState[];
       me: SelfState;
       landmarks: Landmark[];
       town: TownInfo | null;
+      // ---- Atlas (open world only; missing on a dungeon / lair map)
+      /** Region grid, one char per REGION_CELL² cell (atlas.ts regionAt). */
+      regions?: string;
+      /** Explored cells, own ∪ town (encodeBits of a (w / EXPLORE_CELL) × (h / EXPLORE_CELL) bitset, row-major). */
+      explored?: string;
+      /** Known locations (own ∪ town ∪ start-known). */
+      locations?: MapLocation[];
+      /** Known lairs, with per-player claimable / claimed. */
+      lairs?: LairState[];
+      /** NPCs of known friendly locations. */
+      npcs?: NpcState[];
+      /** Every bridge (broken or not) of the world: bridges are not secret. */
+      bridges?: BridgeState[];
+      /** Locked door tiles and their key item (collision prediction; CollisionWorld.doorKey). */
+      doors?: { x: number; y: number; key: ItemId }[];
       /**
        * Present = this welcome is a dungeon floor (terrain = the floor map, no nodes, buildings or landmarks).
        * Missing = the open world. The client builds a fresh game view on every welcome.
@@ -772,7 +838,7 @@ export type S2C =
    * ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE.
    * treasures: hidden chests within TREASURE_SEE_RANGE of this player (missing = none).
    */
-  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; treasures?: TreasureState[] }
+  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; treasures?: TreasureState[]; notes?: NoteState[] }
   /** Node added or its hp changed. */
   | { t: 'node'; node: NodeState }
   | { t: 'nodeGone'; id: string }
@@ -835,4 +901,34 @@ export type S2C =
   /** A landmark is gone (a dungeon gate closed). */
   | { t: 'landmarkGone'; id: string }
   /** The dungeon floor the player is on changed (see DungeonView). Only sent while on a dungeon floor. */
-  | { t: 'dungeon'; d: DungeonView };
+  | { t: 'dungeon'; d: DungeonView }
+  // ---- Atlas 2026-12-18 (atlas.ts)
+  /** More resource node chunks (the player moved); the client replaces what it had for those chunks. */
+  | { t: 'nodeChunks'; chunks: { c: number; nodes: NodeState[] }[] }
+  /** Terrain changed (a bridge was repaired): [x, y, Terrain] triples. */
+  | { t: 'terrainPatch'; tiles: [number, number, number][] }
+  /** Newly explored cells (by the player or a town mate). */
+  | { t: 'explore'; cells: number[] }
+  /** A location became known (by: who found it when a town mate / NPC / map revealed it), with its lairs and NPCs. */
+  | { t: 'locationFound'; loc: MapLocation; by?: string; lairs?: LairState[]; npcs?: NpcState[] }
+  /** A known lair changed (status, inside, left, claimable / claimed for this player). */
+  | { t: 'lair'; lair: LairState }
+  /** A bridge changed (repaired). */
+  | { t: 'bridge'; b: BridgeState }
+  /** NPC dialog (reply to npcTalk; re-sent after a quest action at that NPC). */
+  | {
+      t: 'npcDialog';
+      npc: string;
+      name: string;
+      role: NpcState['role'];
+      text: string;
+      /** Quests of this NPC for the receiver: offers, active (progress), ready to turn in. */
+      quests: QuestView[];
+      services: { id: 'heal' | 'reveal' | 'shop' | 'smith'; label: string; cost?: number }[];
+    }
+  /** The receiver's side quests (offers they saw, active, ready, done), whenever they change. */
+  | { t: 'quests'; list: QuestView[] }
+  /** A lore note's text (reply to noteRead). */
+  | { t: 'lore'; id: string; title: string; text: string }
+  /** NPC changes (facing, quest marks for the receiver). */
+  | { t: 'npcs'; list: NpcState[] };

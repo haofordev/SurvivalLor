@@ -73,8 +73,8 @@ import {
   envTemp,
   feelsLike,
   hasStatus,
-  insideAnyFence,
-  insideFence,
+  HOME_SLEEP_RANGE,
+  insideAnyClaim,
   isNight,
   isSeaWater,
   spoilChance,
@@ -238,6 +238,18 @@ function nearHouse(game: Game, x: number, y: number, range: number): boolean {
   return false;
 }
 
+/**
+ * Indoors (build mode 2026-12-18): on a Floor tile of an atlas building, or on a built wooden floor (floor_wood).
+ * Shelter from the rain; counts as "in the fence" for warmth and drying.
+ */
+export function indoors(game: Game, x: number, y: number): boolean {
+  const tx = Math.floor(x);
+  const ty = Math.floor(y);
+  if (!game.world.inBounds(tx, ty)) return false;
+  if (game.world.terrainAt(tx, ty) === Terrain.Floor) return true;
+  return game.world.buildingObjAt(tx, ty)?.type === 'floor_wood';
+}
+
 /** A fire building (BuildingDef.fire: campfire, boiling pot) within CAMPFIRE_RANGE. */
 export function nearFire(game: Game, x: number, y: number): boolean {
   for (const b of game.world.buildingsNear(x, y, CAMPFIRE_RANGE + 1)) {
@@ -363,11 +375,10 @@ export function wake(game: Game, p: Player, why?: string): void {
   if (slept >= SLEEP_STORY_SEC || p.surv.rest >= REST_MAX - 0.5) game.story.onSleep(p);
 }
 
-/** In the own fence within INTERACT_RANGE of the own house or one of the own beds. */
+/** Within HOME_SLEEP_RANGE of the own core, or INTERACT_RANGE of one of the own beds (anywhere). */
 function bedSpot(game: Game, p: Player): boolean {
   const own = game.world.coreOf(p.key);
-  if (!own || !insideFence({ x: own.x, y: own.y, level: own.level ?? 1 }, p.x, p.y)) return false;
-  if (Math.hypot(own.x + 0.5 - p.x, own.y + 0.5 - p.y) <= INTERACT_RANGE) return true;
+  if (own && Math.hypot(own.x + 0.5 - p.x, own.y + 0.5 - p.y) <= HOME_SLEEP_RANGE) return true;
   for (const b of game.world.byType('bed')) {
     if (b.ownerKey === p.key && Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= INTERACT_RANGE) return true;
   }
@@ -378,7 +389,7 @@ function hasTent(p: Player): boolean {
   return p.inv.some((sl) => !!sl && !!ITEMS[sl.item].tent);
 }
 
-/** C2S sleep: a bed spot first, else a tent out of every fence by day. */
+/** C2S sleep: a bed spot first, else a tent outside every claim by day. */
 export function handleSleep(game: Game, s: Session, p: Player): void {
   if (p.dead || p.surv.sleeping) return;
   if (p.dungeon) {
@@ -390,16 +401,16 @@ export function handleSleep(game: Game, s: Session, p: Player): void {
     return;
   }
   if (!hasTent(p)) {
-    game.toast(s, 'Chỉ ngủ được trong rào nhà mình (gần nhà hoặc giường), hoặc mang theo Lều ⛺', 'error');
+    game.toast(s, 'Ngủ gần Lõi nhà hoặc giường của mình, hoặc mang theo Lều ⛺', 'error');
     return;
   }
   tentSleep(game, s, p);
 }
 
-/** Sleep in a tent (C2S sleep, or using the tent item): outside every fence, not at night. */
+/** Sleep in a tent (C2S sleep, or using the tent item): outside every claim, not at night. */
 export function tentSleep(game: Game, s: Session, p: Player): void {
-  if (insideAnyFence(game.world.byType('core'), p.x, p.y)) {
-    game.toast(s, 'Trong rào thì ngủ ở nhà: đứng gần nhà hoặc giường', 'error');
+  if (insideAnyClaim(game.world.byType('core'), p.x, p.y)) {
+    game.toast(s, 'Trong đất nhà thì ngủ gần Lõi nhà hoặc giường', 'error');
     return;
   }
   if (isNight(game.world.t, game.dayFraction)) {
@@ -536,11 +547,11 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
   if (sleeping) sv.rest = Math.min(REST_MAX, sv.rest + (REST_MAX / (sleeping.kind === 'tent' ? SLEEP_FULL_SEC.TENT : SLEEP_FULL_SEC.BED)) * dt);
   else sv.rest = Math.max(0, sv.rest - (REST_MAX / REST_EMPTY_SEC) * p.eff.fatigueMult * dt); // night_owl talent
 
-  // Shelter, fence, fire; wetness; felt and body temperature.
-  const cores = game.world.byType('core');
-  const inFence = !inDungeon && insideAnyFence(cores, p.x, p.y);
+  // Shelter (indoors: Floor tile or wooden floor; the core's roof; a tent), fire; wetness; felt and body temperature.
+  const inside = !inDungeon && indoors(game, p.x, p.y);
+  const inFence = inside; // feelsLike / drying: "in the fence" = indoors since build mode 2026-12-18
   const fire = !inDungeon && nearFire(game, p.x, p.y);
-  const sheltered = !inDungeon && (sleeping?.kind === 'tent' || nearHouse(game, p.x, p.y, HOUSE_ROOF_RANGE));
+  const sheltered = !inDungeon && (sleeping?.kind === 'tent' || inside || nearHouse(game, p.x, p.y, HOUSE_ROOF_RANGE));
   const cloth = clothing(p);
   if (!inDungeon && weather.wetPerSec > 0 && !sheltered) sv.wet = Math.min(WET_MAX, sv.wet + weather.wetPerSec * cloth.rain * p.eff.wetMult * dt); // waterproof talent
   else sv.wet = Math.max(0, sv.wet - (fire ? DRY_NEAR_FIRE_PER_SEC : inFence ? DRY_IN_FENCE_PER_SEC : DRY_PER_SEC) * dt);

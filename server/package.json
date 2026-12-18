@@ -16,7 +16,9 @@
     "test-progression": "tsx scripts/test-progression.ts",
     "test-scrolls": "tsx scripts/test-scrolls.ts",
     "test-classes": "tsx scripts/test-classes.ts",
-    "test-talents": "tsx scripts/test-talents.ts"
+    "test-talents": "tsx scripts/test-talents.ts",
+    "test-lairs": "tsx scripts/test-lairs.ts",
+    "test-atlas": "tsx scripts/test-atlas.ts"
   },
   "dependencies": {
     "tsx": "^4.19.0",

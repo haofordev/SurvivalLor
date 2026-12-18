@@ -49,11 +49,26 @@ const BURST_MS = 700;
 const FORGET_MARGIN = 0.75;
 
 /** Tier tint (bar fill, map markers). */
-export const TIER_COLOR: Record<TreasureTier, string> = { common: '#c08a4a', rare: '#a9c6e6', epic: '#ffd24a' };
+export const TIER_COLOR: Record<TreasureTier, string> = {
+  common: '#c08a4a', supply: '#9a8a5a', cache: '#7f9a6a', medical: '#e8e4dc', food: '#d89a4a',
+  tools: '#d84a3a', industrial: '#e0b030', police: '#4a6ad0', water: '#4ab0e0',
+};
 /** Prompt / progress text colours (lighter, readable on grass and gravel). */
-const TEXT_COLOR: Record<TreasureTier, string> = { common: '#ffe2b0', rare: '#d8eaff', epic: '#ffe27a' };
-const GLINT_RGB: Record<TreasureTier, string> = { common: '255,246,220', rare: '215,236,255', epic: '255,226,120' };
-const GLINTS: Record<TreasureTier, number> = { common: 1, rare: 2, epic: 3 };
+const TEXT_COLOR: Record<TreasureTier, string> = {
+  common: '#ffe2b0', supply: '#f0e4b8', cache: '#d8f0c8', medical: '#ffffff', food: '#ffe0b0',
+  tools: '#ffd0c8', industrial: '#ffe890', police: '#d0dcff', water: '#c8f0ff',
+};
+const GLINT_RGB: Record<TreasureTier, string> = {
+  common: '255,246,220', supply: '255,246,220', cache: '230,255,220', medical: '255,255,255', food: '255,236,200',
+  tools: '255,220,210', industrial: '255,236,150', police: '210,224,255', water: '200,240,255',
+};
+/** Kinds with a faint glow and more glints (rarer, better loot). */
+const GLOWS: Record<TreasureTier, boolean> = {
+  common: false, supply: false, cache: false, medical: true, food: false, tools: true, industrial: false, police: true, water: true,
+};
+const GLINTS: Record<TreasureTier, number> = {
+  common: 1, supply: 1, cache: 2, medical: 2, food: 1, tools: 2, industrial: 2, police: 3, water: 2,
+};
 
 export class Treasures {
   /** In see range right now (latest snapshot). */
@@ -153,11 +168,11 @@ export class Treasures {
       const [gx, gy] = view.project(cx, cy, 0.2);
       const seed = (hashString(t.id) % 1000) / 1000;
       const opening = this.opening?.id === t.id;
-      if (t.tier === 'epic' || dark > 0.05) {
+      if (GLOWS[t.tier] || dark > 0.05) {
         // Soft glow on the ground (an ellipse in the iso view): always for epic, faint for the others at night.
         const pulse = 0.5 + 0.5 * Math.sin(now * 0.004 + seed * 6);
-        const base = t.tier === 'epic' ? 0.16 + 0.1 * pulse + 0.18 * dark : (0.05 + 0.04 * pulse) * dark;
-        const r = (t.tier === 'epic' ? 1.15 : 0.8) * u * 1.1;
+        const base = GLOWS[t.tier] ? 0.16 + 0.1 * pulse + 0.18 * dark : (0.05 + 0.04 * pulse) * dark;
+        const r = (GLOWS[t.tier] ? 1.15 : 0.8) * u * 1.1;
         ctx.save();
         ctx.translate(gx, gy);
         ctx.scale(1, ISO_H / ISO_W + 0.15);
@@ -181,7 +196,7 @@ export class Treasures {
         const h2 = fract((cycle + 3) * 0.381966 + seed * (i + 5) * 3.71);
         const x = gx + (-0.36 + h * 0.72) * u;
         const y = gy - (0.05 + h2 * 0.5) * u;
-        const size = (t.tier === 'epic' ? 0.16 : t.tier === 'rare' ? 0.13 : 0.1) * (0.6 + 0.4 * a) * u;
+        const size = (GLINTS[t.tier] >= 3 ? 0.16 : GLINTS[t.tier] === 2 ? 0.13 : 0.1) * (0.6 + 0.4 * a) * u;
         const alpha = a * (t.tier === 'common' ? 0.55 : 0.85) * (1 + 0.3 * dark);
         star(ctx, x, y, size);
         ctx.fillStyle = `rgba(${GLINT_RGB[t.tier]},${Math.min(1, alpha).toFixed(3)})`;
@@ -372,45 +387,7 @@ function paintChest(tier: TreasureTier): HTMLCanvasElement {
   circle(g, 0, lidY + 0.005, 0.015);
   g.fill();
   g.fillRect(-0.007, lidY + 0.005, 0.014, 0.035);
-  if (tier === 'epic') {
-    // gems on the lid
-    const gems: [number, string][] = [
-      [-0.12, '#e8343c'],
-      [0.12, '#3a86f0'],
-    ];
-    for (const [gx, col] of gems) {
-      g.fillStyle = col;
-      g.beginPath();
-      g.moveTo(gx, lidY - 0.13);
-      g.lineTo(gx + 0.035, lidY - 0.09);
-      g.lineTo(gx, lidY - 0.05);
-      g.lineTo(gx - 0.035, lidY - 0.09);
-      g.closePath();
-      g.fill();
-      g.fillStyle = 'rgba(255,255,255,0.7)';
-      circle(g, gx - 0.01, lidY - 0.1, 0.008);
-      g.fill();
-    }
-  } else if (tier === 'common') {
-    // moss and a cracked plank: it has been here a long time
-    g.fillStyle = 'rgba(96,130,58,0.8)';
-    const moss: [number, number, number][] = [
-      [-0.27, lidY - 0.06, 0.04],
-      [-0.2, lidY - 0.11, 0.03],
-      [0.28, -0.04, 0.035],
-    ];
-    for (const [mx, my, r] of moss) {
-      circle(g, mx, my, r);
-      g.fill();
-    }
-    g.strokeStyle = 'rgba(40,24,10,0.8)';
-    g.lineWidth = 0.015;
-    g.beginPath();
-    g.moveTo(0.06, -0.17);
-    g.lineTo(0.1, -0.12);
-    g.lineTo(0.08, -0.08);
-    g.stroke();
-  }
+  emblem(g, tier, lidY);
   g.restore();
 
   // Soil heaped in front: hides the lower half.
@@ -448,38 +425,121 @@ function paintChest(tier: TreasureTier): HTMLCanvasElement {
   return c;
 }
 
-const PAL: Record<TreasureTier, { body: string; lid: string; line: string; hi: string; strap: string; rivet: string; lock: string; outline: string }> = {
-  common: {
-    body: '#7d5129',
-    lid: '#8c5d30',
-    line: '#4f3218',
-    hi: 'rgba(230,190,130,0.45)',
-    strap: '#5b4a3c',
-    rivet: '#a0703c',
-    lock: '#9b7a3e',
-    outline: 'rgba(30,18,8,0.8)',
-  },
-  rare: {
-    body: '#66717d',
-    lid: '#76828f',
-    line: '#3c444e',
-    hi: 'rgba(220,235,250,0.7)',
-    strap: '#353c45',
-    rivet: '#c8d2dc',
-    lock: '#c9d3dc',
-    outline: 'rgba(15,20,26,0.85)',
-  },
-  epic: {
-    body: '#c9951f',
-    lid: '#e0ad2c',
-    line: '#8f6410',
-    hi: 'rgba(255,250,200,0.85)',
-    strap: '#8a5a10',
-    rivet: '#fff0a8',
-    lock: '#f6e27a',
-    outline: 'rgba(70,40,5,0.85)',
-  },
+type ChestPal = { body: string; lid: string; line: string; hi: string; strap: string; rivet: string; lock: string; outline: string };
+const WOOD: ChestPal = {
+  body: '#7d5129', lid: '#8c5d30', line: '#4f3218', hi: 'rgba(230,190,130,0.45)',
+  strap: '#5b4a3c', rivet: '#a0703c', lock: '#9b7a3e', outline: 'rgba(30,18,8,0.8)',
 };
+const METAL = (body: string, lid: string, line: string, strap: string): ChestPal => ({
+  body, lid, line, hi: 'rgba(235,240,250,0.55)', strap, rivet: '#d0d6dc', lock: '#c9d3dc', outline: 'rgba(15,20,26,0.85)',
+});
+const PAL: Record<TreasureTier, ChestPal> = {
+  common: WOOD,
+  supply: { ...WOOD, body: '#a08a5a', lid: '#b09a68', line: '#6a5a38', strap: '#5a4a30' },
+  cache: METAL('#5a6a4a', '#6a7a58', '#3a4630', '#2e3826'),
+  medical: METAL('#e4e0d8', '#f0ece4', '#a8a49c', '#9a968e'),
+  food: { ...WOOD, body: '#a86a34', lid: '#b87a40' },
+  tools: METAL('#c03a2a', '#d04a36', '#7a2218', '#3a3a3a'),
+  industrial: METAL('#c89a20', '#d8aa2c', '#806010', '#2a2a2a'),
+  police: METAL('#2e3e78', '#3a4c8a', '#1a2448', '#1e2430'),
+  water: METAL('#3a7aa0', '#4a8ab0', '#20506a', '#2a3a48'),
+};
+
+/** Kind emblem on the chest (drawn in chest space, lid seam at lidY). */
+function emblem(g: CanvasRenderingContext2D, tier: TreasureTier, lidY: number): void {
+  const cy = -0.11;
+  switch (tier) {
+    case 'medical':
+      g.fillStyle = '#d82a2a';
+      g.fillRect(-0.035, cy - 0.08, 0.07, 0.16);
+      g.fillRect(-0.08, cy - 0.035, 0.16, 0.07);
+      break;
+    case 'food':
+      g.fillStyle = '#c8c8c8';
+      g.fillRect(-0.06, cy - 0.07, 0.12, 0.14);
+      g.fillStyle = '#d83a2a';
+      g.fillRect(-0.06, cy - 0.03, 0.12, 0.06);
+      break;
+    case 'tools':
+      g.strokeStyle = '#e8e8e8';
+      g.lineWidth = 0.03;
+      g.beginPath();
+      g.moveTo(-0.08, cy + 0.07);
+      g.lineTo(0.06, cy - 0.06);
+      g.stroke();
+      circle(g, 0.07, cy - 0.07, 0.035);
+      g.stroke();
+      break;
+    case 'industrial':
+      g.fillStyle = '#1a1a1a';
+      for (let k = -2; k <= 2; k++) {
+        g.beginPath();
+        g.moveTo(k * 0.12 - 0.03, cy + 0.08);
+        g.lineTo(k * 0.12 + 0.03, cy + 0.08);
+        g.lineTo(k * 0.12 + 0.09, cy - 0.08);
+        g.lineTo(k * 0.12 + 0.03, cy - 0.08);
+        g.closePath();
+        g.fill();
+      }
+      break;
+    case 'police':
+      g.fillStyle = '#e8c840';
+      g.beginPath();
+      g.moveTo(0, cy - 0.09);
+      g.lineTo(0.07, cy - 0.05);
+      g.lineTo(0.06, cy + 0.05);
+      g.lineTo(0, cy + 0.09);
+      g.lineTo(-0.06, cy + 0.05);
+      g.lineTo(-0.07, cy - 0.05);
+      g.closePath();
+      g.fill();
+      break;
+    case 'water':
+      g.fillStyle = '#bfeaff';
+      g.beginPath();
+      g.moveTo(0, cy - 0.09);
+      g.quadraticCurveTo(0.07, cy + 0.01, 0.05, cy + 0.05);
+      g.arc(0, cy + 0.04, 0.05, 0.2, Math.PI - 0.2);
+      g.quadraticCurveTo(-0.07, cy + 0.01, 0, cy - 0.09);
+      g.fill();
+      break;
+    case 'supply':
+      g.strokeStyle = '#4a3a20';
+      g.lineWidth = 0.02;
+      g.beginPath();
+      g.moveTo(-0.3, lidY + 0.02);
+      g.lineTo(0.3, 0.06);
+      g.moveTo(0.3, lidY + 0.02);
+      g.lineTo(-0.3, 0.06);
+      g.stroke();
+      break;
+    case 'cache':
+      g.fillStyle = 'rgba(230,240,210,0.8)';
+      g.fillRect(-0.07, cy - 0.03, 0.14, 0.06);
+      break;
+    case 'common': {
+      // moss and a cracked plank: it has been here a long time
+      g.fillStyle = 'rgba(96,130,58,0.8)';
+      const moss: [number, number, number][] = [
+        [-0.27, lidY - 0.06, 0.04],
+        [-0.2, lidY - 0.11, 0.03],
+        [0.28, -0.04, 0.035],
+      ];
+      for (const [mx, my, r] of moss) {
+        circle(g, mx, my, r);
+        g.fill();
+      }
+      g.strokeStyle = 'rgba(40,24,10,0.8)';
+      g.lineWidth = 0.015;
+      g.beginPath();
+      g.moveTo(0.06, -0.17);
+      g.lineTo(0.1, -0.12);
+      g.lineTo(0.08, -0.08);
+      g.stroke();
+      break;
+    }
+  }
+}
 
 // ---------------------------------------------------------------- helpers
 

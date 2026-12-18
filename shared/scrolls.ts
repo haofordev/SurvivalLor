@@ -59,6 +59,7 @@ export function skillUpgradeCost(tier: Tier, level: number): { fragments: number
   return { fragments: base * level, coins: 20 * level * (tierIndex(tier) + 1) };
 }
 
+/** nest_boss: the boss inside a lair (atlas.ts); the lair's claim uses lairReward instead and nest_boss is not rolled. */
 export type ScrollSource = 'normal' | 'elite' | 'champion' | 'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss';
 
 export interface ScrollDropRule {
@@ -80,7 +81,8 @@ export const SCROLL_DROPS: Record<ScrollSource, ScrollDropRule> = {
   normal: { scroll: 0.008, tiers: { F: 70, E: 30 }, fragChance: 0.04, fragments: [1, 1] },
   elite: { scroll: 0.05, tiers: { D: 50, C: 35, B: 15 }, fragChance: 0.4, fragments: [1, 2] },
   champion: { scroll: 0.15, tiers: { D: 30, C: 40, B: 30 }, fragChance: 0.7, fragments: [2, 4] },
-  treasure: { scroll: 0.12, tiers: { E: 50, D: 40, C: 10 }, fragChance: 0.5, fragments: [1, 3] },
+  // Atlas 2026-12-18: random chests are low grade (RANDOM_CHEST_MAX_TIER D); the scroll chance is TreasureDef.scrollChance.
+  treasure: { scroll: 0.05, tiers: { F: 30, E: 45, D: 25 }, fragChance: 0.25, fragments: [1, 2] },
   nest_boss: { scroll: 0.3, tiers: { C: 50, B: 35, A: 15 }, fragChance: 1, fragments: [4, 8] },
   dungeon_boss: { scroll: 0.25, tiers: { C: 40, B: 38, A: 20, S: 2 }, fragChance: 1, fragments: [3, 6] },
   world_boss: { scroll: 0.4, tiers: { A: 80, S: 17, SSS: 3 }, fragChance: 1, fragments: [10, 10] },

@@ -17,7 +17,8 @@
  * (cooldowns, build costs, stat display), so both always agree.
  */
 import { MONSTER_SCALING, scaleCurve } from './combat';
-import { REPAIR_ARMOR_PER_WOOD, STAMINA_FULL_REGEN_SEC, VITAL_PER_LEVEL } from './constants';
+import { STAMINA_FULL_REGEN_SEC, VITAL_PER_LEVEL } from './constants';
+import { buildCostMult, repairCostMult } from './build';
 import { MONSTERS, weaponCooldown } from './data';
 import { leveledDamage, leveledGatherPower } from './shop';
 import { TIER_IDS, WHEEL_ODDS, rollTier, tierIndex, type Tier } from './tiers';
@@ -162,9 +163,9 @@ export const TALENTS: Record<TalentId, TalentDef> = {
   iron_stomach: { id: 'iron_stomach', name: 'Bụng khỏe', icon: '🍗', branch: 'survival', maxRank: 2, minLevel: 1, desc: '-20% tốc độ đói' },
   endurance: { id: 'endurance', name: 'Bền bỉ', icon: '⚡', branch: 'survival', maxRank: 2, minLevel: 3, desc: '+25 thể lực tối đa, hồi thể lực +20%' },
   regeneration: { id: 'regeneration', name: 'Hồi phục', icon: '✨', branch: 'survival', maxRank: 2, minLevel: 5, desc: '+50% tốc độ hồi máu' },
-  carpenter: { id: 'carpenter', name: 'Thợ mộc', icon: '🔨', branch: 'build', maxRank: 3, minLevel: 1, desc: '-10% nguyên liệu nâng cấp và gia cố nhà' },
-  architect: { id: 'architect', name: 'Thợ sửa', icon: '🧰', branch: 'build', maxRank: 2, minLevel: 3, desc: 'Sửa nhà: mỗi gỗ hồi thêm 0.5 giáp' },
-  engineer: { id: 'engineer', name: 'Kỹ sư', icon: '🗼', branch: 'build', maxRank: 2, minLevel: 5, desc: 'Tháp của nhà +25% sát thương' },
+  carpenter: { id: 'carpenter', name: 'Thợ mộc', icon: '🔨', branch: 'build', maxRank: 3, minLevel: 1, desc: '-8% nguyên liệu xây dựng' },
+  architect: { id: 'architect', name: 'Thợ sửa', icon: '🧰', branch: 'build', maxRank: 2, minLevel: 3, desc: '-12% nguyên liệu sửa công trình' },
+  engineer: { id: 'engineer', name: 'Kỹ sư', icon: '🗼', branch: 'build', maxRank: 2, minLevel: 5, desc: 'Tháp canh +25% sát thương' },
   // ---- round B (2026-12-18); maxRank unused since tiers. desc = effect of ONE rank (F = 1 rank … SSS = 8).
   crit_eye: { id: 'crit_eye', name: 'Mắt tinh', icon: '🎯', branch: 'combat', maxRank: 3, minLevel: 3, desc: '+2% chí mạng' },
   bloodlust: { id: 'bloodlust', name: 'Khát máu', icon: '🩸', branch: 'combat', maxRank: 3, minLevel: 6, desc: 'Hạ một con quái hồi 1% máu tối đa' },
@@ -228,10 +229,10 @@ export interface TalentEffects {
   staminaRegenMult: number;
   hungerMult: number;
   regenMult: number;
-  /** House upgrade and reinforce costs (carpenter). */
-  houseCostMult: number;
-  /** Armor restored per wood when repairing a house (architect). */
-  repairPerWood: number;
+  /** Build costs (carpenter; build mode 2026-12-18, build.ts buildCostMult). */
+  buildCostMult: number;
+  /** Repair costs (architect = Thợ sửa; build.ts repairCostMult). */
+  repairCostMult: number;
   /** House turret damage (engineer). */
   turretDamageMult: number;
   // ---- round B (2026-12-18). Every field is applied by the server in the system named; the client shows them.
@@ -312,7 +313,7 @@ export function talentEffects(t: TalentTiers, level: number): TalentEffects {
   const r = (id: TalentId) => (TALENTS[id].enabled === false ? 0 : talentRank(t[id]));
   const base = vitalMax(level);
   return {
-    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: r('digger'), sand: r('digger') },
+    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: r('digger'), sand: r('digger'), iron_vein: r('miner'), copper_vein: r('miner') },
     damageMult: 1 + 0.15 * r('strength'),
     cooldownMult: Math.max(0.55, 1 - 0.08 * r('agility')),
     damageTakenMult: Math.max(0.4, 1 - 0.1 * r('toughness')),
@@ -322,8 +323,8 @@ export function talentEffects(t: TalentTiers, level: number): TalentEffects {
     staminaRegenMult: 1 + 0.2 * r('endurance'),
     hungerMult: Math.max(0.3, 1 - 0.2 * r('iron_stomach')),
     regenMult: 1 + 0.5 * r('regeneration'),
-    houseCostMult: Math.max(0.4, 1 - 0.1 * r('carpenter')),
-    repairPerWood: REPAIR_ARMOR_PER_WOOD + 0.5 * r('architect'),
+    buildCostMult: buildCostMult(r('carpenter')),
+    repairCostMult: repairCostMult(r('architect')),
     turretDamageMult: 1 + 0.25 * r('engineer'),
     critBonus: 0.02 * r('crit_eye'),
     killHeal: 0.01 * r('bloodlust'),
@@ -382,16 +383,28 @@ export function gatherPowerWith(held: ItemId | null, kind: NodeKind, eff: Talent
   return base > 0 ? base + eff.gatherBonus[kind] : 0;
 }
 
-/** House upgrade / reinforce cost after the carpenter talent: each item rounded up, at least 1. */
-export function adjustedHouseCost(cost: Cost, eff: TalentEffects): Cost {
+/** Build cost after the carpenter talent (build mode 2026-12-18): each item rounded up, at least 1. */
+export function adjustedBuildCost(cost: Cost, eff: TalentEffects): Cost {
   const out: Cost = {};
-  for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) out[item] = Math.max(1, Math.ceil(qty * eff.houseCostMult));
+  for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) out[item] = Math.max(1, Math.ceil(qty * eff.buildCostMult));
   return out;
 }
 
-/** Wood needed to restore `missing` armor (rounded up). */
-export function repairWoodFor(missing: number, eff: TalentEffects): number {
-  return Math.max(0, Math.ceil(missing / eff.repairPerWood - 1e-9));
+/**
+ * Cost to repair `missing` of `maxHp` of a building of cost `cost` (build.ts REPAIR_COST_FRACTION × proportional ×
+ * repairCostMult); each item rounded up, at least 1 of the building's first material when anything is missing.
+ */
+export function repairCost(cost: Cost, missing: number, maxHp: number, eff: TalentEffects, fraction: number): Cost {
+  const out: Cost = {};
+  if (missing <= 0 || maxHp <= 0) return out;
+  const f = (Math.min(missing, maxHp) / maxHp) * fraction * eff.repairCostMult;
+  for (const [item, qty] of Object.entries(cost) as [ItemId, number][]) {
+    const n = Math.ceil(qty * f - 1e-9);
+    if (n > 0) out[item] = n;
+  }
+  const first = Object.keys(cost)[0] as ItemId | undefined;
+  if (first && !Object.keys(out).length) out[first] = 1;
+  return out;
 }
 
 // ---------------------------------------------------------------- Monster strength (v3)

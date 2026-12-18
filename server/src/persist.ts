@@ -12,10 +12,12 @@ import { World, type WorldSaveData } from './world';
 /**
  * v1: phase 1. v2: phase 2 (levels, talents, cores, towns, market, boss).
  * v3: house mode (home sites with biomes, houses, nests, story, innate talents, hidden treasures).
- * Older files are NOT migrated: they are kept as backups/pre-v3-<stamp>.json and a fresh v3 world is
- * generated (accounts live in accounts.json and are kept).
+ * v4: atlas (384x384 world with regions, city, settlements, lairs). Terrain is rebuilt from the seed
+ * on load; only tile changes (bridge repairs, opened doors) are saved as terrainMods.
+ * Older files are NOT migrated: they are kept as backups and a fresh world is generated
+ * (accounts live in accounts.json and are kept).
  */
-export const WORLD_FILE_VERSION = 3;
+export const WORLD_FILE_VERSION = 4;
 
 /** Saved state of the systems outside World (each system validates its own part). */
 export interface WorldExtras {
@@ -23,7 +25,11 @@ export interface WorldExtras {
   market?: unknown;
   boss?: unknown;
   bloodMoon?: unknown;
-  nests?: unknown;
+  /** Monster lairs (lairs.ts LairsSave). */
+  lairs?: unknown;
+  /** Atlas side quests (quests.ts) and repaired bridges (bridges.ts), agent N. */
+  quests?: unknown;
+  bridges?: unknown;
   sites?: unknown;
   treasures?: unknown;
 }
@@ -48,7 +54,7 @@ export interface LoadedWorld {
   replacedVersion?: number;
 }
 
-/** Thrown by parseWorldFile for a readable file in a pre-v3 format. */
+/** Thrown by parseWorldFile for a readable file in an older format (before WORLD_FILE_VERSION). */
 class OldFormatError extends Error {
   constructor(readonly version: number) {
     super(`save format v${version}`);
@@ -66,7 +72,7 @@ function parseWorldFile(text: string): Omit<LoadedWorld, 'source'> {
   if (!data || typeof data !== 'object') throw new Error('not an object');
   const fileVersion = typeof data.version === 'number' ? data.version : 1;
   if (fileVersion < WORLD_FILE_VERSION) throw new OldFormatError(fileVersion);
-  const world = World.fromSave(data);
+  const world = World.fromSave(data, generateMap(data.seed, data.w, data.h));
   const players = new Map<string, Player>();
   for (const [key, raw] of Object.entries(data.players ?? {})) {
     if (raw && typeof raw === 'object') players.set(key.toLowerCase(), playerFromSave(key.toLowerCase(), raw, world));
@@ -76,7 +82,9 @@ function parseWorldFile(text: string): Omit<LoadedWorld, 'source'> {
     market: data.market,
     boss: data.boss,
     bloodMoon: data.bloodMoon,
-    nests: data.nests,
+    lairs: data.lairs,
+    quests: data.quests,
+    bridges: data.bridges,
     sites: data.sites,
     treasures: data.treasures,
   };
@@ -100,7 +108,7 @@ export function loadWorld(seed: number): LoadedWorld {
     return { ...parseWorldFile(text), source: 'file' };
   } catch (err) {
     if (err instanceof OldFormatError) {
-      // The caller keeps a copy of the old file (backups/pre-v3-*.json) before the new world is saved.
+      // The caller keeps a copy of the old file (backups/pre-v<version>-*.json) before the new world is saved.
       warn(`world.json is in the old save format v${err.version}: it will be backed up and a NEW v${WORLD_FILE_VERSION} world generated (seed ${seed}). Accounts are kept.`);
       return newWorld(seed, err.version);
     }
@@ -148,7 +156,9 @@ export function serializeWorld(game: Game): string {
     market: game.market.toSave(),
     boss: game.boss.toSave(),
     bloodMoon: game.blood.toSave(),
-    nests: game.nests.toSave(),
+    lairs: game.lairs.toSave(),
+    quests: game.quests.toSave(),
+    bridges: game.bridges.toSave(),
     sites: game.sites.toSave(),
     treasures: game.treasures.toSave(),
   };

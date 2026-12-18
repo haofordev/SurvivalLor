@@ -147,7 +147,7 @@ async function main(): Promise<void> {
       if (wasOpen) next.openWorld(`${by} (reset)`);
       log(
         `World RESET by ${by}: old world kept as ${kept}; new world ${fresh.world.w}x${fresh.world.h}, seed ${cfg.seed}` +
-          `${newMap ? ' (new map)' : ''}, ${next.sites.list().length} home sites, ${next.nests.list().length} nests, ${wasOpen ? 'opened' : 'closed'}`,
+          `${newMap ? ' (new map)' : ''}, ${next.sites.list().length} home sites, ${next.lairs.sites().length} lairs, ${wasOpen ? 'opened' : 'closed'}`,
       );
     } finally {
       resetting = false;
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
   }
   log(
     `World ${loaded.source === 'new' ? 'generated' : 'loaded'}: ${loaded.world.w}x${loaded.world.h}, ` +
-      `${loaded.world.nodes.size} nodes, ${game.sites.list().length} home sites, ${game.nests.list().length} nests, ` +
+      `${loaded.world.nodes.size} nodes, ${game.sites.list().length} home sites, ${game.lairs.sites().length} lairs, ` +
       `${loaded.world.buildings.size} buildings, ${loaded.players.size} players, day ${loaded.world.day}` +
       (loaded.replacedVersion !== undefined ? ` (replaces an old v${loaded.replacedVersion} world; accounts kept)` : ''),
   );

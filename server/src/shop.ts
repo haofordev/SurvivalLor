@@ -31,7 +31,8 @@ import {
 import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
-import { cloneInventory, nearStation, type Player } from './players';
+import { canUpgradeHere } from './buildings';
+import { cloneInventory, type Player } from './players';
 import { isInt, isItemId } from './util';
 import { giveXpWithFx } from './xp';
 
@@ -125,9 +126,9 @@ export function upgradeItem(game: Game, s: Session, p: Player, slot: Slot): bool
     game.toast(s, `Đã nâng cấp tối đa (+${ITEM_MAX_LEVEL})`, 'error');
     return false;
   }
-  // Needs the workbench, like crafting: near one, or inside your own / a town member's house fence.
-  if (p.dungeon || (!nearStation(game.world, p, 'workbench') && !game.houses.insideHomeFence(p))) {
-    game.toast(s, 'Cần đứng trong hàng rào nhà (hoặc gần bàn chế tạo) để nâng cấp', 'error');
+  // Build mode 2026-12-18 (H): near an own / town workbench, or a smith NPC (buildings.ts canUpgradeHere).
+  if (!canUpgradeHere(game, p)) {
+    game.toast(s, 'Cần đứng gần bàn chế tạo của mình hoặc thợ rèn để nâng cấp', 'error');
     return false;
   }
   const to = from + 1;

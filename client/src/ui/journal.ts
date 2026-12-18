@@ -1,10 +1,12 @@
 /**
  * Journal panel (📔 Nhật ký, key N; survival 2026-12-18): JOURNAL_INTRO and the journal pages of the STORY goals the
  * player reached (SelfState.journal), grouped by chapter (CHAPTERS), newest first, with the current goal on top.
+ * Atlas 2026-12-18: a "📜 Ghi chép" section with the lore notes read (SelfState.lore), in LORE order.
  */
 import { CHAPTERS, JOURNAL_INTRO, STORY } from '../../../shared/index';
 import type { SelfState } from '../../../shared/index';
 import { el } from '../util/dom';
+import { loreEntries } from './lore';
 import { Panel } from './panel';
 import './survival.css';
 
@@ -30,7 +32,8 @@ export class JournalPanel extends Panel {
     const me = this.getMe();
     const pages = me.journal ?? [];
     const goal = typeof me.goal === 'number' ? me.goal : -1;
-    const sig = `${pages.join(',')}|${goal}`;
+    const lore = me.lore ?? [];
+    const sig = `${pages.join(',')}|${goal}|${lore.join(',')}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     const out: HTMLElement[] = [];
@@ -53,6 +56,13 @@ export class JournalPanel extends Panel {
       const ch = g.chapter ?? 1;
       if (!byChapter.has(ch)) byChapter.set(ch, []);
       byChapter.get(ch)!.push({ title: g.title, text: g.journal });
+    }
+    // Lore notes found in the world.
+    const notes = loreEntries(lore);
+    out.push(el('div', { class: 'journal-chapter-head', text: `📜 Ghi chép (${notes.length})` }));
+    if (!notes.length) out.push(el('div', { class: 'muted journal-empty', text: 'Chưa đọc tờ giấy nào. Tìm trong nhà bỏ hoang, trại, bệnh viện… (E để đọc).' }));
+    for (const n of notes) {
+      out.push(el('details', { class: 'journal-note' }, [el('summary', { class: 'journal-page-title', text: n.title }), el('div', { class: 'journal-text lore-text', text: n.text })]));
     }
     const intro = { title: 'Trang đầu', text: JOURNAL_INTRO };
     if (!byChapter.has(1)) byChapter.set(1, []);

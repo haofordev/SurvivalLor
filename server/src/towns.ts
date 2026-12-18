@@ -1,5 +1,8 @@
 /** Towns: creation, invites, membership, town info broadcasts, persistence. */
-import { TOWN_MAX_MEMBERS, TOWN_MIN_CORE_LEVEL, TOWN_NAME_RE, type S2C, type TownInfo } from '../../shared/index';
+import { TOWN_MAX_MEMBERS, TOWN_NAME_RE, type S2C, type TownInfo } from '../../shared/index';
+
+/** Build mode 2026-12-18: founding a town needs this character level (was: a level 2 house). */
+export const TOWN_MIN_LEVEL = 3;
 import { checkChestViewers } from './chests';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -101,7 +104,7 @@ export class TownSystem {
       name: t.name,
       mayor: this.nameOf(t.mayorKey),
       members: t.members.map((k) => this.nameOf(k)),
-      hallLevel: this.game.world.coreOf(t.mayorKey)?.level ?? 0,
+      hallLevel: this.game.world.coreOf(t.mayorKey) ? 1 : 0, // no house levels since build mode: 1 = the mayor has a core
     };
   }
 
@@ -127,7 +130,7 @@ export class TownSystem {
     if (core) this.game.broadcastBuilding(core);
   }
 
-  /** A core of `ownerKey` was placed / upgraded / removed: the hall level of their town may change. */
+  /** A core of `ownerKey` was placed / removed: the town info of their town may change. */
   onCoreChanged(ownerKey: string): void {
     const t = this.byMember.get(ownerKey);
     if (t && t.mayorKey === ownerKey) this.sendTown(t);
@@ -145,8 +148,8 @@ export class TownSystem {
       this.game.toast(s, 'Bạn đã ở trong một thị trấn', 'error');
       return;
     }
-    if ((this.game.world.coreOf(p.key)?.level ?? 0) < TOWN_MIN_CORE_LEVEL) {
-      this.game.toast(s, `Cần nhà cấp ${TOWN_MIN_CORE_LEVEL} để lập thị trấn`, 'error');
+    if (p.level < TOWN_MIN_LEVEL) {
+      this.game.toast(s, `Cần đạt cấp ${TOWN_MIN_LEVEL} để lập thị trấn`, 'error');
       return;
     }
     if (this.findByName(name)) {

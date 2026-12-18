@@ -19,6 +19,10 @@ import {
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   FOG_BLOOD_MOON_SEC,
+  BUILDINGS,
+  REPAIR_COST_FRACTION,
+  insideAnyClaim,
+  repairCost,
   INV_SIZE,
   ITEMS,
   SICK_SEC,
@@ -63,7 +67,8 @@ const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
 const { PATH_GOAL, findFreeSpot, pathReady, playerFromSave, playerToSave, refreshPower } = await import('../src/players');
-const { damageMonster, damagePlayer, fogPenalty, playerHit, setCritRandom } = await import('../src/combat');
+const { damageMonster, damagePlayer, playerHit, setCritRandom } = await import('../src/combat');
+const { repairCostFor } = await import('../src/buildings');
 const { classGatherPower, classGatherXp, classTurretMult, useClassScroll } = await import('../src/classes');
 const { skillCooldown } = await import('../src/skills');
 const { applyStatus, tickPlayerStatus } = await import('../src/status');
@@ -141,7 +146,7 @@ function setNight(night: boolean): void {
   assert(isNight(world.t, df) === night, 'setNight');
 }
 
-/** An open spot far from every house (no fence, so no fog shelter and no fence between player and dummy). */
+/** An open spot far from every core (outside every claim). */
 let spot: { x: number; y: number } | null = null;
 for (let i = 0; i < 2000 && !spot; i++) {
   const x = 20 + Math.floor(Math.random() * (world.w - 40));
@@ -285,24 +290,37 @@ check('gatherer: gather power +2 with a tool (0 without), deep dig ×(1 + power)
   return `tree +${got} wood, axe ×${r.toFixed(2)}`;
 });
 
-check('engineer: turret ×1.4 (owner class), repair +1 armor per wood', () => {
-  become(p, 'engineer', 15, 'stone_sword', [['wood', 10]]);
+check('engineer: turret ×1.4 (owner class), wall repair at 1 / (1 + repair bonus) of the cost', () => {
+  become(p, 'engineer', 15, 'stone_sword');
   assert(near(classTurretMult(p), 1.4) && classTurretMult(q) === 1, 'turret mult');
   const b = game.houses.houseOf(p.key);
   assert(b, 'no house');
   p.x = b.x + 0.5;
   p.y = b.y + 1.5;
-  const keepMax = b.maxHp;
-  b.maxHp = 1000;
-  b.hp = 0;
-  const per = p.eff.repairPerWood + CLASS_PASSIVES.engineer.repair;
-  game.handleMessage(A.s, { t: 'coreRepair' });
-  const got = b.hp;
-  b.maxHp = keepMax;
-  b.hp = keepMax;
-  const want = Math.floor(10 * per);
-  assert(got === want && want === 10 * (1 + 1), `repaired ${got}, want ${want} (${lastToast(A)})`);
-  return `+${got} armor for 10 wood`;
+  let tile: { x: number; y: number } | null = null;
+  for (let dy = -2; dy <= 2 && !tile; dy++) {
+    for (let dx = -2; dx <= 2 && !tile; dx++) {
+      const tx = Math.floor(p.x) + dx;
+      const ty = Math.floor(p.y) + dy;
+      if ((dx || dy) && !world.buildingObjAt(tx, ty) && !world.nodeObjAt(tx, ty) && Math.hypot(tx + 0.5 - p.x, ty + 0.5 - p.y) >= 1) tile = { x: tx, y: ty };
+    }
+  }
+  assert(tile, 'no tile for a wall');
+  const wall = world.addBuilding('wall_wood', tile.x, tile.y, p.name);
+  wall.maxHp = 2000;
+  wall.hp = 0.5; // missing 2000 (rounded up)
+  const missing = Math.ceil(wall.maxHp - wall.hp);
+  const cost = repairCostFor(p, wall, missing);
+  const plain = repairCost(BUILDINGS.wall_wood.cost, missing, wall.maxHp, p.eff, REPAIR_COST_FRACTION);
+  const want = repairCost(BUILDINGS.wall_wood.cost, missing, wall.maxHp, { ...p.eff, repairCostMult: p.eff.repairCostMult / (1 + CLASS_PASSIVES.engineer.repair) }, REPAIR_COST_FRACTION);
+  assert(JSON.stringify(cost) === JSON.stringify(want) && (cost.wood ?? 0) < (plain.wood ?? 0), `engineer ${JSON.stringify(cost)}, plain ${JSON.stringify(plain)}`);
+  p.inv = emptyInventory(INV_SIZE);
+  addItem(p.inv, 'wood', cost.wood ?? 0);
+  game.handleMessage(A.s, { t: 'buildRepair', id: wall.id });
+  const got = wall.hp;
+  world.removeBuilding(wall);
+  assert(got === wall.maxHp && countItem(p.inv, 'wood') === 0, `repaired to ${got} / ${wall.maxHp} (${lastToast(A)})`);
+  return `${missing} HP for ${cost.wood} wood (plain ${plain.wood})`;
 });
 
 check('healer: items heal +50%; sick / infected last half as long', () => {
@@ -329,7 +347,7 @@ check('assassin: ×1.5 on a monster at full hp only', () => {
   assert(near(full, CLASS_PASSIVES.assassin.opener) && near(hurt, 1), `full ×${full.toFixed(3)} hurt ×${hurt.toFixed(3)}`);
 });
 
-check('night warden: night +30% damage, ×0.8 taken, no fog penalty (others fogged outside fences at night)', () => {
+check('night warden: night +30% damage, ×0.8 taken (no fog any more for anyone)', () => {
   become(p, 'night_warden', 15, 'spear');
   clearMonsters();
   const z = dummy('zombie', 1.2);
@@ -338,16 +356,13 @@ check('night warden: night +30% damage, ×0.8 taken, no fog penalty (others fogg
   setNight(true);
   const night = hitAs('night_warden', z);
   assert(near(night / day, 1 + CLASS_PASSIVES.night_warden.nightDamage), `night ×${(night / day).toFixed(3)}`);
-  assert(game.fogged(p) && !fogPenalty(game, p), 'warden in the fog without penalty');
   p.hp = p.eff.maxHp = 100000;
   const taken = damagePlayer(game, p, 100, { fromMonster: true });
   p.cls = null;
   p.hp = 100000;
-  assert(fogPenalty(game, p), 'no class: fog penalty');
   const takenNone = damagePlayer(game, p, 100, { fromMonster: true });
   p.cls = 'night_warden';
-  // The classless hit also has the fog ×3 the warden does not.
-  assert(near(taken / takenNone, CLASS_PASSIVES.night_warden.nightTaken / 3, 0.03), `taken ${taken} vs ${takenNone}`);
+  assert(near(taken / takenNone, CLASS_PASSIVES.night_warden.nightTaken, 0.03), `taken ${taken} vs ${takenNone}`);
   setNight(false);
   refreshPower(p);
   return `night ×${(night / day).toFixed(2)}, taken ${taken.toFixed(1)} vs ${takenNone.toFixed(1)}`;
@@ -501,14 +516,14 @@ check('feats: walk counts open-world steps (not teleports); deepest floor; biome
   assert(same && back.featBiomes === p.featBiomes, `round trip ${JSON.stringify(back.feats)} vs ${JSON.stringify(p.feats)}`);
 });
 
-check('Blood Moon fog feat: ≥ FOG_BLOOD_MOON_SEC in the fog that night, alive at dawn → +1 (not on a normal night)', () => {
+check('Blood Moon feat: ≥ FOG_BLOOD_MOON_SEC outside every claim that night, alive at dawn → +1 (not on a normal night)', () => {
   become(p, null, 1);
   p.feats = {};
   p.hp = p.eff.maxHp = 1e6;
   world.day = 3;
   assert(game.blood.isBloodDay(3), 'day 3 not blood');
   setNight(true);
-  assert(game.fogged(p), 'not in the fog');
+  assert(!insideAnyClaim(world.byType('core'), p.x, p.y), 'inside a claim');
   for (let t = 0; t < FOG_BLOOD_MOON_SEC + 2; t += 0.5) {
     world.simTime += 0.5;
     tickFeats(game, p, 0.5);

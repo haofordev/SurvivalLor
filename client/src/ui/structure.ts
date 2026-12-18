@@ -333,5 +333,5 @@ export class StructurePanel extends Panel {
 
 /** Toast after a placement / struct error is the server's job; this is a local "where is it" helper. */
 export function placeHint(type: string): void {
-  toast(`🏗 Chọn ô trong hàng rào nhà để đặt ${BUILDINGS[type as keyof typeof BUILDINGS]?.name ?? type}: chuột trái đặt, chuột phải / Esc hủy`, 'info', 4000);
+  toast(`🏗 Chọn ô để đặt ${BUILDINGS[type as keyof typeof BUILDINGS]?.name ?? type}: chuột trái đặt, chuột phải / Esc hủy`, 'info', 4000);
 }

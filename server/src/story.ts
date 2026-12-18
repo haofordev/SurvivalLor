@@ -3,7 +3,7 @@
  * Completing a goal pays its reward (XP + coins) and starts the next one; goals that are
  * already met when they start complete at once.
  */
-import { BLUEPRINTS, ITEMS, STORY, addItem, countItem, ownsItem, type ItemId, type StoryGoal } from '../../shared/index';
+import { BLUEPRINTS, ITEMS, STORY, addItem, countItem, ownsItem, type BuildingType, type ItemId, type StoryGoal } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
 import type { Player } from './players';
@@ -12,7 +12,12 @@ import { giveXp } from './xp';
 
 type StoryEvent =
   | { kind: 'craft'; item: ItemId }
-  | { kind: 'repair' | 'reinforce' | 'treasure' | 'trade' | 'night' | 'bloodMoon' | 'boss' | 'sleep' | 'harvest' };
+  | { kind: 'repair' | 'treasure' | 'trade' | 'night' | 'bloodMoon' | 'boss' | 'sleep' | 'harvest' };
+
+/** Places discovered so far (atlas exploration, N's Player.found; 0 until that field exists). */
+function foundOf(p: Player): number {
+  return (p as unknown as { found?: number }).found ?? 0;
+}
 
 export class StorySystem {
   constructor(private readonly game: Game) {}
@@ -21,16 +26,25 @@ export class StorySystem {
     return STORY[p.goal];
   }
 
-  /** SelfState.goalProgress: count held for 'have', kills so far for 'kill', else 0. */
+  /** SelfState.goalProgress: count held for 'have', kills so far for 'kill', own buildings for 'place', places found for 'explore', else 0. */
   progress(p: Player): number {
     const c = STORY[p.goal]?.check;
     if (!c) return 0;
     if (c.kind === 'have') return Math.min(countItem(p.inv, c.item), c.qty);
     if (c.kind === 'kill') return Math.min(p.goalKills, c.qty);
+    if (c.kind === 'place') return Math.min(this.ownCount(p, c.building), c.qty ?? 1);
+    if (c.kind === 'explore') return Math.min(foundOf(p), c.qty);
     return 0;
   }
 
-  /** Re-checks state goals ('have', 'houseLevel'); called periodically and after relevant actions. */
+  /** Own buildings of a type. */
+  private ownCount(p: Player, type: BuildingType): number {
+    let n = 0;
+    for (const b of this.game.world.byType(type)) if (b.ownerKey === p.key) n++;
+    return n;
+  }
+
+  /** Re-checks state goals ('have', 'place', 'explore', 'lair'); called periodically and after relevant actions. */
   check(p: Player): void {
     this.advance(p, null);
   }
@@ -51,10 +65,6 @@ export class StorySystem {
 
   onRepair(p: Player): void {
     this.advance(p, { kind: 'repair' });
-  }
-
-  onReinforce(p: Player): void {
-    this.advance(p, { kind: 'reinforce' });
   }
 
   onTreasure(p: Player): void {
@@ -96,21 +106,25 @@ export class StorySystem {
     switch (c.kind) {
       case 'have':
         return countItem(p.inv, c.item) >= c.qty;
-      case 'houseLevel':
-        return (this.game.world.coreOf(p.key)?.level ?? 0) >= c.level;
       case 'kill':
         return p.goalKills >= c.qty;
       case 'path':
         return p.pathClaimed;
       case 'place':
-        // Owning a placed structure of that type counts (built earlier too).
-        for (const b of this.game.world.byType(c.building)) if (b.ownerKey === p.key) return true;
-        return false;
+        // Owning qty (default 1) placed buildings of that type counts (built earlier too).
+        return this.ownCount(p, c.building) >= (c.qty ?? 1);
+      case 'explore':
+        return foundOf(p) >= c.qty;
+      case 'lair': {
+        // A lair whose reward this account is eligible for (lairs.ts, L), claimed or not.
+        const lairs = (this.game as unknown as { lairs?: { eligibleCount?(key: string): number } }).lairs;
+        return (lairs?.eligibleCount?.(p.key) ?? 0) >= 1;
+      }
       case 'craft':
         // Owning one counts at any check: tools are crafted only while you own none (craftOnce), so a player
         // whose bow sits in the house storage could otherwise never finish the goal.
         if ((ev?.kind === 'craft' && ev.item === c.item) || ownsItem(p.inv, this.game.storedTools(p.key), c.item)) return true;
-        // RPG overhaul 2026-12-18: the "Cung tên" goal (a weapon that shoots over the fence) also accepts the druid staff.
+        // RPG overhaul 2026-12-18: the "Cung tên" goal (a ranged weapon) also accepts the druid staff.
         return c.item === 'bow' && ownsItem(p.inv, this.game.storedTools(p.key), 'wood_staff');
       default:
         return ev?.kind === c.kind;

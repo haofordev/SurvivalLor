@@ -315,6 +315,8 @@ export type BlueprintId =
   | 'antiseptic'
   | 'raincoat'
   | 'hearty_meals'
+  // Atlas 2026-12-18: the boat (quests, NPC traders, lair rewards).
+  | 'boat'
   // Tier 3: settlement development
   | 'purifier'
   | 'well'
@@ -347,6 +349,7 @@ export const BLUEPRINTS: Record<BlueprintId, BlueprintDef> = {
   antiseptic: { id: 'antiseptic', name: 'Thuốc sát trùng', tier: 2, desc: 'Chế tạo thuốc chữa nhiễm trùng', price: 400 },
   raincoat: { id: 'raincoat', name: 'Áo mưa', tier: 2, desc: 'Chế tạo áo mưa (không ướt)', price: 350 },
   hearty_meals: { id: 'hearty_meals', name: 'Món ăn bổ dưỡng', tier: 2, desc: 'Nấu súp rau, canh cá, khoai nướng (No đủ chất)', price: 400 },
+  boat: { id: 'boat', name: 'Thuyền gỗ', tier: 2, desc: 'Chế tạo thuyền: đi trên nước sâu, qua cầu gãy, ra đảo', price: 600 },
   purifier: { id: 'purifier', name: 'Máy lọc tiên tiến', tier: 3, desc: 'Công trình: nước chưa lọc thành nước tinh khiết' },
   well: { id: 'well', name: 'Giếng', tier: 3, desc: 'Công trình: tự có nước sạch' },
   medical_station: { id: 'medical_station', name: 'Trạm y tế', tier: 3, desc: 'Công trình: chế tạo thuốc tốt, bộ sơ cứu' },
@@ -367,12 +370,12 @@ export function blueprintOfItem(item: ItemId): BlueprintId | null {
   return id in BLUEPRINTS ? id : null;
 }
 
-/** Blueprint drop pools: treasure tier / nest / dungeon boss pick one at random from their tiers. */
-export const BLUEPRINT_DROP: Record<'common' | 'rare' | 'epic' | 'nest' | 'dungeon', { tiers: (1 | 2 | 3)[]; chance: number }> = {
-  common: { tiers: [1], chance: 0.15 },
-  rare: { tiers: [1, 2], chance: 0.35 },
-  epic: { tiers: [2, 3], chance: 0.6 },
-  nest: { tiers: [2, 3], chance: 0.4 },
+/**
+ * Blueprint drop pools. Atlas 2026-12-18: random chests ('chest', chance per kind = TreasureDef.blueprintChance)
+ * give tier 1 only; lairs use lairReward (atlas.ts); dungeon bosses as before.
+ */
+export const BLUEPRINT_DROP: Record<'chest' | 'dungeon', { tiers: (1 | 2 | 3)[]; chance: number }> = {
+  chest: { tiers: [1], chance: 0.1 },
   dungeon: { tiers: [2, 3], chance: 0.3 },
 };
 

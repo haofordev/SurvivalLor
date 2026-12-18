@@ -1,7 +1,6 @@
 /** Player state, vitals, and handlers for basic player gameplay messages. */
 import {
   CHAT_MAX_LEN,
-  FOG_GATHER_MULT,
   HIT_RANGE,
   HIT_STAMINA_COST,
   HOTBAR_SIZE,
@@ -38,7 +37,6 @@ import {
   countItem,
   craftOnce,
   emptyInventory,
-  fenceSeparates,
   gatherPowerWith,
   gearStats,
   nearWater,
@@ -81,6 +79,7 @@ import {
   type TalentRanks,
   type TalentTiers,
   type Tier,
+  type AlertId,
 } from '../../shared/index';
 import {
   CRAFT_RARITY_WEIGHTS,
@@ -109,7 +108,9 @@ import {
   type PowerStats,
   type StatusInst,
 } from '../../shared/index';
-import { damageMonster, damagePlayer, fogPenalty, isBossKind, onMeleeLanded, playerHit, type PlayerHitOpts } from './combat';
+import { noteNoStation } from './alerts';
+import { stationNear } from './buildings';
+import { damageMonster, damagePlayer, isBossKind, onMeleeLanded, playerHit, type PlayerHitOpts } from './combat';
 import { applyStatus, cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -137,6 +138,7 @@ import {
 import { craftIsFree, gatherYieldMult } from './talentHooks';
 import { classGatherPower, classGatherXp, classItemHeal, useClassScroll } from './classes';
 import { featAdd, sanitizeBiomeMask, sanitizeFeats, tickFeats } from './feats';
+import { atlasFromSave, atlasToSave, newAtlasFields } from './explore';
 import { useSkillScroll } from './skills';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
@@ -205,8 +207,8 @@ export interface Player {
   huntersSent: number;
   safeSince: number;
   /**
-   * Night stalkers (runtime, NIGHT_STALK_* in constants.ts): outside every fence at night, last warning
-   * (simTime), spawn timer, stalkers sent this trip, and when the player last got back inside a fence.
+   * Night stalkers (runtime, NIGHT_STALK_* in constants.ts): outside every claim at night (HUD alert stalked), last warning
+   * (simTime), spawn timer, stalkers sent this trip, and when the player last got back inside a claim.
    */
   stalkOut: boolean;
   stalkWarnAt: number;
@@ -222,7 +224,7 @@ export interface Player {
   /** simTime of the last damage taken (hp regen). */
   lastDamageSim: number;
   lastStaminaToastAt: number;
-  /** performance.now() of the last "can't hit through the fence" / "no arrows" toast. */
+  /** performance.now() of the last "no arrows" / "need a tool" toast. */
   lastHitToastAt: number;
   /** performance.now() of the last `drink` (DRINK_COOLDOWN_SEC; runtime only, not saved). */
   lastDrinkAt: number;
@@ -275,6 +277,18 @@ export interface Player {
   /** Round B 2026-12-18 (feats.ts): feats for hidden classes, and the visited home biomes (bitmask). Saved. */
   feats: Feats;
   featBiomes: number;
+  // ---- Atlas 2026-12-18 (agent N: explore.ts, quests.ts, notes.ts). Saved (atlasFromSave / atlasToSave in explore.ts).
+  /** Explored EXPLORE_CELL² cells, own (bitset, row-major). */
+  explored: Uint8Array;
+  /** Location ids (and hidden lair ids) the player discovered or was told about. */
+  known: Set<string>;
+  /** Own discoveries (story goal 'explore'). */
+  found: number;
+  /** LORE keys read, in reading order. */
+  lore: string[];
+  /** Active side quests and their progress. */
+  quests: Map<string, { progress: number }>;
+  questsDone: Set<string>;
 }
 
 /** Key of the per-class saved data (Player.classAlloc / classBars): a class, or 'none' for no class. */
@@ -366,6 +380,13 @@ export interface PlayerSave {
   /** Round B 2026-12-18 (feats.ts; missing = none). */
   feats?: Feats;
   featBiomes?: number;
+  // ---- Atlas 2026-12-18 (agent N, explore.ts AtlasSave).
+  explored?: string;
+  known?: string[];
+  found?: number;
+  lore?: string[];
+  quests?: Record<string, number>;
+  questsDone?: string[];
 }
 
 /** Index of the story goal "Chọn con đường" (class scroll). */
@@ -474,6 +495,7 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     surv: newSurvState(1),
     feats: {},
     featBiomes: 0,
+    ...newAtlasFields(), // atlas (agent N)
   };
 }
 
@@ -639,6 +661,7 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.surv = survFromSave(raw.surv, p.level);
   p.feats = sanitizeFeats(raw.feats);
   p.featBiomes = sanitizeBiomeMask(raw.featBiomes);
+  atlasFromSave(p, raw); // atlas (agent N)
   return p;
 }
 
@@ -683,6 +706,7 @@ export function playerToSave(p: Player): PlayerSave {
     surv: survToSave(p.surv),
     feats: p.feats,
     featBiomes: p.featBiomes,
+    ...atlasToSave(p), // atlas (agent N)
   };
 }
 
@@ -726,7 +750,10 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
   };
 }
 
-export function selfState(p: Player, base: { coreId: string | null; coreLevel: number; townId: string | null; goalProgress: number; now?: number }): SelfState {
+export function selfState(
+  p: Player,
+  base: { coreId: string | null; townId: string | null; goalProgress: number; now?: number; alerts?: AlertId[]; built?: number },
+): SelfState {
   const status = selfStatusList(p, base.now ?? 0);
   return {
     id: p.id,
@@ -748,7 +775,8 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     wheel: p.wheel,
     wheelSeen: p.wheelSeen,
     coreId: base.coreId,
-    coreLevel: base.coreLevel,
+    alerts: base.alerts ?? [],
+    built: base.built ?? 0,
     townId: base.townId,
     goal: p.goal,
     goalProgress: base.goalProgress,
@@ -761,6 +789,10 @@ export function selfState(p: Player, base: { coreId: string | null; coreLevel: n
     alloc: p.alloc,
     ...survSelfState(p, base.now ?? 0),
     ...(status ? { status } : {}),
+    // Atlas (agent N): Game.selfStateFor fills `quests` from quests.ts.
+    lore: p.lore,
+    found: p.found,
+    quests: [],
   };
 }
 
@@ -1003,15 +1035,6 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     }
     if (!spendStamina(game, s, p, now)) return;
     p.a = Math.atan2(cy - p.y, cx - p.x);
-    if (fogPenalty(game, p)) {
-      // Night fog: FOG_GATHER_MULT of the power on average (rounded at random, so nodes keep whole hp).
-      const f = power * FOG_GATHER_MULT;
-      power = Math.floor(f) + (Math.random() < f - Math.floor(f) ? 1 : 0);
-      if (power <= 0) {
-        game.send(s, { t: 'fx', kind: 'text', x: cx, y: cy, text: '🌫️ trượt' });
-        return;
-      }
-    }
     const dmg = Math.min(power, node.hp);
     const parts: string[] = [];
     let units = 0;
@@ -1062,8 +1085,8 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     const range = ranged ? ranged.range + (ranged.magic ? 0 : p.power.rangeBonus) : weapon.range;
     if (dist > range + monsterRadius(mon.kind)) return;
     if (ranged) {
-      // Bow: long range and over fences, one arrow per shot; the damage lands when the arrow arrives.
-      // Staff (ranged.magic, no ammo): a magic bolt, also over fences.
+      // Bow: long range, one arrow per shot; the damage lands when the arrow arrives.
+      // Staff (ranged.magic, no ammo): a magic bolt.
       const ammo = ranged.ammo;
       if (ammo && countItem(p.inv, ammo) <= 0) {
         hitToast(game, s, p, now, `Hết ${ITEMS[ammo].name.toLowerCase()}: chế tạo thêm (C)`);
@@ -1076,10 +1099,6 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       fireArrow(game, p, mon, hit.amount, hit.crit, ranged.speed, range, true, ranged.magic ? 'bolt' : 'arrow');
       return;
     }
-    if (!inDungeon && fenceSeparates(world.byType('core'), p.x, p.y, mon.x, mon.y)) {
-      hitToast(game, s, p, now, 'Không đánh xuyên hàng rào được: dùng cung 🏹 (ban ngày có thể ra ngoài rào để chém)');
-      return;
-    }
     if (!spendStamina(game, s, p, now, weapon.stamina)) return;
     p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
     meleeHit(game, s, p, mon, 1);
@@ -1088,7 +1107,7 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
 
 /**
  * A melee hit (normal or skill) of `p` on `mon`: damage through playerHit (crit fx), then the held weapon's
- * knockback (spear) if the monster lives and is not a boss. Range, fence and stamina are the caller's checks.
+ * knockback (spear) if the monster lives and is not a boss. Range and stamina are the caller's checks.
  */
 export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster, skillMult: number, opts: PlayerHitOpts & { knockback?: number } = {}): { amount: number; crit: boolean } {
   const hit = playerHit(game, p, skillMult, undefined, { ...opts, target: mon });
@@ -1135,15 +1154,14 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
     game.toast(s, `Cần bản thiết kế ${BLUEPRINTS[recipe.blueprint].name} 📘`, 'error');
     return;
   }
-  // No station in a dungeon (the fence / station checks are open-world positions).
+  // No station in a dungeon (stations are open-world buildings).
   if (recipe.station && p.dungeon) {
     game.toast(s, `Không có ${STATION_NAMES[recipe.station]} trong hầm ngục`, 'error');
     return;
   }
-  // Inside the fence of your own (or a town member's) house every station counts as present, except the medical
-  // station: only a placed one counts.
-  const fenceCounts = recipe.station !== 'medical' && game.houses.insideHomeFence(p);
-  if (recipe.station && !nearStation(game.world, p, recipe.station) && !fenceCounts) {
+  // Build mode 2026-12-18: a real station within STATION_RANGE (no more "inside the fence counts as every station").
+  if (recipe.station && !stationNear(game, p, recipe.station)) {
+    noteNoStation(game, p);
     game.toast(s, `Cần đứng gần ${STATION_NAMES[recipe.station]}`, 'error');
     return;
   }
@@ -1207,6 +1225,11 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   }
   if (def.tent) {
     tentSleep(game, s, p);
+    return;
+  }
+  // Atlas (agent N): the Old map reveals an undiscovered hidden location.
+  if (slot.item === 'old_map') {
+    game.explore.useOldMap(s, p, m.slot);
     return;
   }
   if (!def.food && !def.heal && !def.stamina && !def.cleanse && !def.thirst && !def.cures && !def.buff) {
@@ -1347,7 +1370,10 @@ export function handleChat(game: Game, s: Session, m: Msg): void {
   game.broadcastAll(channel === 'all' ? { t: 'chat', from: s.display, text } : { t: 'chat', from: s.display, text, channel });
 }
 
-/** Respawn always happens at the player's own house (out of a dungeon too: then the client gets a new `welcome`). */
+/**
+ * Respawn at the own bed nearest to the death spot, else next to the own core (out of a dungeon too: then the client
+ * gets a new `welcome`).
+ */
 export function handleRespawn(game: Game, s: Session, p: Player): void {
   if (!p.dead) return;
   const world = game.world;
@@ -1368,5 +1394,5 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   p.lastPosAt = performance.now();
   if (fromDungeon) game.sendWelcome(s, p);
   else game.send(s, { t: 'correct', x: p.x, y: p.y });
-  log(`${p.name} respawned at home${fromDungeon ? ' (died in a dungeon)' : ''}`);
+  log(`${p.name} respawned${fromDungeon ? ' (died in a dungeon)' : ''}`);
 }

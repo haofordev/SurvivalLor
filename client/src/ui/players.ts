@@ -147,7 +147,7 @@ export class PlayersPanel extends Panel {
     const biome = p.biome ? BIOMES[p.biome] : null;
     const meta = el('div', { class: 'pl-meta' }, [
       el('span', { text: `Lv ${p.level}${cls ? ` · ${cls.name}` : ''}` }),
-      p.houseLevel > 0 ? el('span', { text: `🏠 ${p.houseLevel}`, title: `Nhà cấp ${p.houseLevel}` }) : null,
+      p.houseLevel > 0 ? el('span', { text: '🏠', title: 'Đã có Lõi nhà' }) : null,
       biome ? el('span', { text: `${biome.icon} ${biome.name}`, title: biome.desc }) : null,
       p.town ? el('span', { text: `🏘️ ${p.town}`, title: 'Thành' }) : null,
     ]);

@@ -30,12 +30,13 @@ import {
   blueprintOfItem,
   countItem,
   emptyInventory,
-  fenceRadius,
+  BUILD_LIMIT,
+  BLUEPRINT_DROP,
+  HOME_CLAIM_RADIUS,
+  adjustedBuildCost,
   houseDist,
-  insideFence,
   shopBuyPrice,
   shopSellPrice,
-  structureLimit,
   tileBlocked,
   type BlueprintId,
   type BuildingType,
@@ -68,10 +69,9 @@ const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
-const { houseLike } = await import('../src/houses');
 const { learnBlueprint } = await import('../src/survival');
 const { stepStructures, rollBlueprintDrop, giveBlueprintDrop, structuresOf } = await import('../src/structures');
-const { backfillSurvivalNodes, regrowNodes, REGROW_FENCE_GAP } = await import('../src/nodes');
+const { backfillSurvivalNodes, regrowNodes } = await import('../src/nodes');
 const { isPassive } = await import('../src/monsters');
 
 let passed = 0;
@@ -157,21 +157,23 @@ function testSeed(seed: number): void {
   assert(ha && hb, 'players have no houses');
   game.weather.set('clear', false);
 
-  /** Free tiles inside alice's fence (not the house tile, no node / building / water), nearest first. */
+  /** Build mode: structures go anywhere a building may; these tests use tiles within 4 of the core (own claim, in reach from the core). */
+  const NEAR = 4;
+  /** Free tiles within NEAR of a core (not the core tile, no node / building / water), nearest first. */
   const freeTiles = (h: Building): { x: number; y: number }[] => {
-    const r = Math.ceil(fenceRadius(h.level ?? 1));
+    const r = NEAR;
     const list: { x: number; y: number; d: number }[] = [];
     for (let y = h.y - r; y <= h.y + r; y++) {
       for (let x = h.x - r; x <= h.x + r; x++) {
         if (!world.inBounds(x, y) || (x === h.x && y === h.y)) continue;
-        if (!insideFence(houseLike(h), x + 0.5, y + 0.5)) continue;
+        if (houseDist(h, x + 0.5, y + 0.5) > NEAR) continue;
         if (world.buildingObjAt(x, y) || world.nodeObjAt(x, y) || world.terrainAt(x, y) === Terrain.Water) continue;
-        list.push({ x, y, d: houseDist(houseLike(h), x + 0.5, y + 0.5) });
+        list.push({ x, y, d: houseDist(h, x + 0.5, y + 0.5) });
       }
     }
     return list.sort((a, b) => a.d - b.d);
   };
-  /** Stand next to tile t (at the house center: every fence tile of a level-1 house is in reach). */
+  /** Stand on the core tile (every freeTiles tile is within BUILD_RANGE). */
   const standAt = (c: Client, h: Building) => {
     c.p.dead = false;
     c.p.x = h.x + 0.5;
@@ -191,58 +193,52 @@ function testSeed(seed: number): void {
   standAt(A, ha);
   standAt(B, hb);
 
-  check(`${tag} place: refused without the blueprint, outside the fence, on the house tile, on a used tile, without materials`, () => {
+  check(`${tag} place: refused without the blueprint, in someone else's claim, on the core tile, on a used tile, without materials`, () => {
     clearStructures();
     const tiles = freeTiles(ha);
-    assert(tiles.length >= 4, `only ${tiles.length} free tiles in the fence`);
+    assert(tiles.length >= 4, `only ${tiles.length} free tiles near the core`);
     give(A.p, [['wood', 100], ['stone', 100], ['clay', 50], ['cloth', 50]]);
     assert(!place(A, 'rain_collector', tiles[0]), 'placed without the blueprint');
     assert(/bản thiết kế/.test(lastToast(A)), lastToast(A));
-    const r = fenceRadius(ha.level ?? 1);
-    let outside: { x: number; y: number } | null = null;
-    for (let d = Math.ceil(r) + 1; d < r + 6 && !outside; d++) {
-      for (const [dx, dy] of [[d, 0], [-d, 0], [0, d], [0, -d]]) {
-        const x = ha.x + dx;
-        const y = ha.y + dy;
-        if (world.inBounds(x, y) && !world.buildingObjAt(x, y) && !world.nodeObjAt(x, y) && world.terrainAt(x, y) !== Terrain.Water) outside = { x, y };
-      }
-    }
-    assert(outside, 'no free tile just outside the fence');
-    assert(!place(A, 'campfire', outside), 'placed outside the fence');
-    assert(!place(A, 'campfire', { x: ha.x, y: ha.y }) && world.buildingObjAt(ha.x, ha.y)?.type === 'core', 'placed on the house tile');
-    assert(!place(B, 'campfire', tiles[0]), "bob placed in alice's fence");
+    assert(!place(A, 'campfire', { x: ha.x, y: ha.y }) && world.buildingObjAt(ha.x, ha.y)?.type === 'core', 'placed on the core tile');
+    // Bob in Alice's claim (standing on her core tile's neighbour area): refused.
+    const bAt = { x: B.p.x, y: B.p.y };
+    B.p.x = ha.x + 0.5;
+    B.p.y = ha.y + 0.5;
+    give(B.p, [['wood', 100], ['stone', 100]]);
+    assert(!place(B, 'campfire', tiles[0]) && /Đất này thuộc/.test(lastToast(B)), `bob placed in alice's claim: ${lastToast(B)}`);
+    B.p.x = bAt.x;
+    B.p.y = bAt.y;
     const fire = place(A, 'campfire', tiles[0]);
     assert(fire, `campfire not placed: ${lastToast(A)}`);
-    assert(countItem(A.p.inv, 'wood') === 100 - BUILDINGS.campfire.cost.wood! && countItem(A.p.inv, 'stone') === 100 - BUILDINGS.campfire.cost.stone!, 'cost not taken');
+    const paid = adjustedBuildCost(BUILDINGS.campfire.cost, A.p.eff);
+    assert(countItem(A.p.inv, 'wood') === 100 - paid.wood! && countItem(A.p.inv, 'stone') === 100 - paid.stone!, 'cost not taken');
     assert(!place(A, 'bed', tiles[0]), 'placed on a used tile');
     give(A.p, [['wood', 1]]);
     assert(!place(A, 'campfire', tiles[1]) && /Thiếu/.test(lastToast(A)), `placed without materials: ${lastToast(A)}`);
-    const node = [...world.nodes.values()].find((n) => insideFence(houseLike(ha), n.x + 0.5, n.y + 0.5));
+    const node = [...world.nodes.values()].find((n) => houseDist(ha, n.x + 0.5, n.y + 0.5) <= NEAR);
     if (node) {
       give(A.p, [['wood', 100], ['stone', 100]]);
       assert(!place(A, 'campfire', node), 'placed on a node');
     }
-    return `${tiles.length} free fence tiles`;
+    return `${tiles.length} free tiles near the core`;
   });
 
-  check(`${tag} place: limit structureLimit(house level), counting the owner's structures; a failed create gives the cost back`, () => {
+  check(`${tag} place: counts toward BUILD_LIMIT (${BUILD_LIMIT}) with the walls; a failed create gives the cost back`, () => {
     clearStructures();
     learn(A.p, 'farm_plot');
     const tiles = freeTiles(ha);
-    const limit = structureLimit(ha.level ?? 1);
     give(A.p, [['wood', 999], ['fiber', 999]]);
-    let n = 0;
-    for (const t of tiles) {
-      if (n >= limit) break;
-      if (place(A, 'farm_plot', t)) n++;
+    assert(place(A, 'farm_plot', tiles[0]), `farm plot not placed: ${lastToast(A)}`);
+    assert(structuresOf(game, A.p.key).length === 1, 'structuresOf count');
+    const realCount = world.buildingCount;
+    try {
+      world.buildingCount = () => BUILD_LIMIT + 1;
+      assert(!place(A, 'farm_plot', tiles[1]), 'placed past the limit');
+      assert(lastToast(A).includes(String(BUILD_LIMIT)), lastToast(A));
+    } finally {
+      world.buildingCount = realCount;
     }
-    assert(n === limit, `placed ${n}, limit ${limit}`);
-    const next = tiles.find((t) => !world.buildingObjAt(t.x, t.y));
-    if (next) {
-      assert(!place(A, 'farm_plot', next), 'placed past the limit');
-      assert(/chỉ đặt được/.test(lastToast(A)), lastToast(A));
-    }
-    assert(structuresOf(game, A.p.key).length === limit, 'structuresOf count');
     // Failure path: creating throws → cost back, nothing placed.
     clearStructures();
     give(A.p, [['wood', 50], ['stone', 50]]);
@@ -256,7 +252,7 @@ function testSeed(seed: number): void {
       world.addBuilding = real;
     }
     assert(countItem(A.p.inv, 'wood') === 50 && countItem(A.p.inv, 'stone') === 50, `cost not given back: ${countItem(A.p.inv, 'wood')} wood`);
-    return `limit ${limit} at level ${ha.level}`;
+    return `limit ${BUILD_LIMIT}`;
   });
 
   check(`${tag} campfire: input waits for fuel; wood as fuel cooks; take output; wood as input burns one unit itself`, () => {
@@ -408,13 +404,13 @@ function testSeed(seed: number): void {
     struct(A, fire, 'put', { slot: slotOf(A.p, 'wood'), qty: 2, as: 'fuel' });
     stepStructures(game, 12);
     const save = JSON.parse(JSON.stringify(world.toSave()));
-    const w2 = World.fromSave(save);
+    const w2 = World.fromSave(save, gen);
     const b2 = w2.buildings.get(fire.id)!;
     assert(b2 && canon(b2.proc) === canon(fire.proc), `${JSON.stringify(b2?.proc)} vs ${JSON.stringify(fire.proc)}`);
     assert(w2.survivalV === 1 && JSON.stringify(w2.nodeTargets) === JSON.stringify(world.nodeTargets), 'survival flags not saved');
     // An older save without proc still loads with an empty state.
     delete save.buildings.find((b: { id: string }) => b.id === fire.id).proc;
-    assert(JSON.stringify(World.fromSave(save).buildings.get(fire.id)!.proc) === '{}', 'old save proc');
+    assert(JSON.stringify(World.fromSave(save, gen).buildings.get(fire.id)!.proc) === '{}', 'old save proc');
   });
 
   check(`${tag} nodes: a new map has the survival nodes on their terrain; backfill once into an old world; regrowth away from players and fences`, () => {
@@ -436,7 +432,7 @@ function testSeed(seed: number): void {
     assert(again === 0, `second backfill added ${again}`);
     for (const n of world.nodes.values()) {
       if (!(n.kind in SURVIVAL_NODE_DENSITY)) continue;
-      for (const h of world.byType('core')) assert(!insideFence(houseLike(h), n.x + 0.5, n.y + 0.5), `${n.kind} inside a fence`);
+      for (const h of world.byType('core')) assert(houseDist(h, n.x + 0.5, n.y + 0.5) >= 1.5, `${n.kind} on or next to a core`);
     }
     // Regrowth: remove 6 herbs and 6 trees far from everyone, run time, they come back elsewhere.
     const herbsBefore = world.countRenewable().herb!;
@@ -454,7 +450,7 @@ function testSeed(seed: number): void {
     assert(fresh.length >= 12, `fresh ${fresh.length}`);
     for (const n of fresh) {
       for (const p of [A.p, B.p]) assert(Math.hypot(p.x - n.x - 0.5, p.y - n.y - 0.5) >= REGROW_PLAYER_MIN, `${n.kind} regrew near a player`);
-      for (const h of world.byType('core')) assert(houseDist(houseLike(h), n.x + 0.5, n.y + 0.5) >= fenceRadius(h.level ?? 1) + REGROW_FENCE_GAP, `${n.kind} regrew in a fence`);
+      for (const h of world.byType('core')) assert(houseDist(h, n.x + 0.5, n.y + 0.5) >= 1.5, `${n.kind} regrew on or next to a core`);
     }
     return `new map ${JSON.stringify(counts)}; backfill +${added}`;
   });
@@ -510,14 +506,14 @@ function testSeed(seed: number): void {
   check(`${tag} blueprint drops: tiers per pool; giveBlueprintDrop puts the item in the bag`, () => {
     let r = 0;
     const seq = (vals: number[]) => () => vals[r++ % vals.length];
-    for (const pool of ['common', 'rare', 'epic', 'nest', 'dungeon'] as const) {
+    for (const pool of ['chest', 'dungeon'] as const) {
       for (let k = 0; k < 20; k++) {
         r = 0;
         const item = rollBlueprintDrop(pool, seq([0, k / 20]));
         assert(item, `${pool}: no drop at roll 0`);
         const id = blueprintOfItem(item);
         assert(id, `${item} is not a blueprint item`);
-        const tiers = { common: [1], rare: [1, 2], epic: [2, 3], nest: [2, 3], dungeon: [2, 3] }[pool];
+        const tiers = BLUEPRINT_DROP[pool].tiers as number[];
         assert(tiers.includes(BLUEPRINTS[id].tier), `${pool} gave tier ${BLUEPRINTS[id].tier}`);
       }
       r = 0;
@@ -525,7 +521,7 @@ function testSeed(seed: number): void {
     }
     give(A.p, []);
     r = 0;
-    const got = giveBlueprintDrop(game, A.p, 'nest', seq([0, 0]));
+    const got = giveBlueprintDrop(game, A.p, 'dungeon', seq([0, 0]));
     assert(got && countItem(A.p.inv, got) === 1, 'not given');
   });
 

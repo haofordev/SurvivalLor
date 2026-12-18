@@ -1,9 +1,9 @@
 /**
- * Rules added 2026-12-17: night fog (màn sương), nests with a daily garrison and a boss (Chúa ổ) that come back
- * stronger the next day after being destroyed, the days 1–2
- * safe zone (limited hunters, every monster near joins the chase, back inside the red ring = safe), bow damage.
+ * Open-world rules (build mode, atlas 2026-12-18): building / demolish / repair, doors, night raids on player walls,
+ * HUD alerts, no night fog, the days 1–2 safe zone (limited hunters, every monster near joins the chase, back inside
+ * the red ring = safe), night stalkers, boss skills (world boss and the lair boss kind nest_lord), bow damage.
  * No network, no ports: the real server modules run headless inside a Game with fake sockets (like test-world.ts),
- * and time is stepped by hand (beats + monsters + nests), so a run is reproducible.
+ * and time is stepped by hand (beats + monsters), so a run is reproducible.
  *
  *   npx tsx scripts/test-rules.ts            (from server/; or: npm run test-rules -w server)
  *   npx tsx scripts/test-rules.ts 7 99       (only these seeds)
@@ -19,8 +19,6 @@ import {
   BOSS_SKILLS,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
-  FOG_DAMAGE_MULT,
-  FOG_DAMAGE_TAKEN_MULT,
   HIT_STAMINA_COST,
   HUNTERS_PER_TRIP_BASE,
   HUNTER_REFILL_SEC,
@@ -28,10 +26,22 @@ import {
   INV_SIZE,
   ITEMS,
   MONSTERS,
-  NEST_REWARD,
-  NEST_TIER_BONUS,
   NODES,
   STARTER_TOOLS,
+  BUILDINGS,
+  BUILD_LIMIT,
+  BUILD_RANGE,
+  DEMOLISH_REFUND,
+  HOME_CLAIM_RADIUS,
+  RAID_BUILDING_HITS,
+  REPAIR_COST_FRACTION,
+  SAFE_RADIUS,
+  adjustedBuildCost,
+  canPlaceOnTile,
+  insideAnyClaim,
+  raidBuildingDamage,
+  repairCost,
+  type BuildingType,
   tileBlocked,
   playerHitDamage,
   COMBAT,
@@ -62,20 +72,14 @@ import {
   holdsOffer,
   mergeOffer,
   ownsItem,
-  fenceRadius,
   gatherPower,
   gatherPowerWith,
   gearDefMult,
   hitDamage,
   houseDist,
-  inFog,
-  insideFence,
   isNight,
   monsterScale,
-  nestGarrison,
   nightStalkers,
-  nestPower,
-  safeRadius,
   talentEffects,
   healAmount,
   BOSS_CC_MULT,
@@ -110,7 +114,6 @@ import {
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
 import type { Monster } from '../src/monsters';
-import type { Nest } from '../src/nests';
 import type { Player } from '../src/players';
 import type { Building } from '../src/world';
 
@@ -136,7 +139,7 @@ console.error = quiet(true);
 const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
-const { damageMonster, damagePlayer, monsterHitsPlayer, setCritRandom, VAMPIRIC_HEAL } = await import('../src/combat');
+const { damageBuilding, damageMonster, damagePlayer, monsterHitsPlayer, setCritRandom, VAMPIRIC_HEAL } = await import('../src/combat');
 const { applyStatus, monsterDisabled, monsterMoveMult, PLAYER_CC_AS_SLOW, tauntTarget, tickMonsterStatus, tickPlayerStatus } = await import('../src/status');
 const { sanitizeSlots } = await import('../src/util');
 // No random crits unless a test asks for them (exact damage numbers).
@@ -148,8 +151,8 @@ const { giveStarterTools } = await import('../src/starter');
 const { bossRage, resetBossSkills, startBossSkill, tickBossSkills } = await import('../src/bossSkills');
 const { giveXp } = await import('../src/xp');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
-const { houseLike } = await import('../src/houses');
-const { maxGuards, NestSystem } = await import('../src/nests');
+const { placementError, removeBuilding, repairCostFor, builtCount } = await import('../src/buildings');
+const { alertsFor } = await import('../src/alerts');
 const { monsterState, separateMonsters } = await import('../src/monsters');
 
 // ---------------------------------------------------------------- Reporting
@@ -238,7 +241,7 @@ function setNight(game: Game, night: boolean): void {
   assert(isNight(game.world.t, df) === night, 'setNight');
 }
 
-/** Steps the parts of the tick these rules live in (beats, monsters, nests) by `sec` seconds of open-world time. */
+/** Steps the parts of the tick these rules live in (beats, monsters) by `sec` seconds of open-world time. */
 function sim(game: Game, sec: number, dt = 0.05): void {
   for (let t = 0; t < sec - 1e-9; t += dt) {
     game.world.simTime += dt;
@@ -247,7 +250,7 @@ function sim(game: Game, sec: number, dt = 0.05): void {
   }
 }
 
-/** A free spot for a player whose distance from house `b` is in [dMin, dMax], outside every other fence. */
+/** A free spot for a player whose distance from core `b` is in [dMin, dMax], outside every other claim. */
 function spotAround(game: Game, b: Building, dMin: number, dMax: number, avoid?: { x: number; y: number; r: number }): { x: number; y: number } {
   const world = game.world;
   const cx = b.x + 0.5;
@@ -258,9 +261,9 @@ function spotAround(game: Game, b: Building, dMin: number, dMax: number, avoid?:
     const x = Math.floor(cx + Math.cos(ang) * d) + 0.5;
     const y = Math.floor(cy + Math.sin(ang) * d) + 0.5;
     if (!world.inBounds(Math.floor(x), Math.floor(y)) || !spotFree(world, x, y)) continue;
-    const dh = houseDist(houseLike(b), x, y);
+    const dh = houseDist(b, x, y);
     if (dh < dMin || dh > dMax) continue;
-    if (game.houses.nearAnyHouse(x, y, 0) !== insideFence(houseLike(b), x, y)) continue; // inside some other fence
+    if (insideAnyClaim([...world.byType('core')].filter((c) => c.id !== b.id), x, y)) continue; // inside some other claim
     if (avoid && Math.hypot(x - avoid.x, y - avoid.y) < avoid.r) continue;
     return { x, y };
   }
@@ -294,18 +297,10 @@ function heal(p: Player): void {
   p.hp = p.eff.maxHp;
 }
 
-function nestLandmarks(c: Client, id: string) {
-  return c.msgs.filter((m): m is Extract<S2C, { t: 'landmark' }> => m.t === 'landmark' && m.lm.id === id).map((m) => m.lm);
-}
-
 /** Banners sent to the client since `from` (message index), plus the ones still queued (banners are rate-limited). */
 function banners(c: Client, from = 0): string[] {
   const sent = c.msgs.slice(from).filter((m): m is Extract<S2C, { t: 'banner' }> => m.t === 'banner').map((m) => m.text);
   return [...sent, ...c.s.bannerQ.map((b) => b.text)];
-}
-
-function guardsOf(game: Game, n: Nest): Monster[] {
-  return [...game.monsters.values()].filter((m) => m.nestId === n.id && m.kind !== 'nest_lord');
 }
 
 // ---------------------------------------------------------------- Tests
@@ -342,13 +337,6 @@ function testSeed(seed: number): void {
   const ha = game.houses.houseOf(A.p.key)!;
   const hb = game.houses.houseOf(B.p.key)!;
   assert(ha && hb, 'players have no houses');
-  const realNestUpdate = game.nests.update.bind(game.nests);
-  const noNests = () => {
-    game.nests.update = () => {};
-  };
-  const withNests = () => {
-    game.nests.update = realNestUpdate;
-  };
   const reset = () => {
     game.monsters.clear();
     game.projectiles.clear();
@@ -363,24 +351,9 @@ function testSeed(seed: number): void {
   const bigHp = (p: Player) => {
     p.eff = { ...p.eff, maxHp: 1e7 };
   };
-  /**
-   * The safe-zone tests need room between the fence and the red ring: with safeRadius = fence × 1.3 a level-1
-   * house leaves under one tile, so they run with A's house at level 10 (fence 8, ring 10.4).
-   */
-  const withBigHouse = <T,>(fn: () => T): T => {
-    const lv = ha.level;
-    ha.level = 10;
-    try {
-      return fn();
-    } finally {
-      ha.level = lv;
-    }
-  };
-
   // ---- Vitals by level (2026-12-17: 10 × level, was 100 for everyone)
   check(`${tag} vitals: max hp / hunger / stamina = 10 × level (+ talents); level up raises them; drain and regen scale with the max`, () => {
     reset();
-    noNests();
     setNight(game, false);
     const p = A.p;
     const saved = { level: p.level, xp: p.xp, talents: p.talents };
@@ -447,489 +420,6 @@ function testSeed(seed: number): void {
       p.hunger = p.eff.maxHunger;
       p.stamina = p.eff.maxStamina;
     }
-  });
-
-  // ---- Bow
-  check(`${tag} bow: ${ITEMS.bow.damage} damage per arrow (was 10), over the fence by day`, () => {
-    reset();
-    noNests();
-    world.day = 3;
-    setNight(game, false);
-    const fr = fenceRadius(ha.level ?? 1);
-    // A wolf just outside the fence, the player just inside on the same side (well within 8 tiles).
-    const out = spotAround(game, ha, fr + 1.5, fr + 3);
-    const ang = Math.atan2(out.y - ha.y - 0.5, out.x - ha.x - 0.5);
-    const inside = findFreeSpot(world, ha.x + 0.5 + Math.cos(ang) * (fr - 1.5), ha.y + 0.5 + Math.sin(ang) * (fr - 1.5), 3)!;
-    assert(inside && insideFence(houseLike(ha), inside.x, inside.y), 'no spot inside the fence');
-    A.p.x = inside.x;
-    A.p.y = inside.y;
-    const z = addMonster(game, 'wolf', out.x, out.y);
-    assert(Math.hypot(z.x - A.p.x, z.y - A.p.y) <= ITEMS.bow.ranged!.range, 'wolf out of bow range');
-    hold(A.p, 'bow', [['arrow', 5]]);
-    const hp0 = z.hp;
-    hit(game, A, z.id);
-    assert(ITEMS.bow.damage === 6, `bow damage ${ITEMS.bow.damage}`);
-    // The arrow flies (dist / speed) before the damage lands.
-    assert(z.hp === hp0 && game.projectiles.size === 1, `damage before the arrow arrived (${hp0} -> ${z.hp})`);
-    world.simTime += 1;
-    game.projectiles.update();
-    const want = wantHit(A.p, ITEMS.bow.damage!, 1, { type: 'ranged' });
-    assert(Math.abs(hp0 - z.hp - want) < 1e-6, `wolf hp ${hp0} -> ${z.hp}, want −${want}`);
-    assert(countItem(A.p.inv, 'arrow') === 4, 'no arrow used');
-    return `−${want}`;
-  });
-
-  // ---- Fog
-  check(`${tag} fog: at night outside every fence, hits do ×${FOG_DAMAGE_MULT} and monsters hit ×${FOG_DAMAGE_TAKEN_MULT}; none inside a fence or by day`, () => {
-    reset();
-    noNests();
-    world.day = 3;
-    const fr = fenceRadius(ha.level ?? 1);
-    const outside = spotAround(game, ha, fr + 3, fr + 8);
-    const inside = spotAround(game, ha, 0.8, fr - 0.8);
-    hold(A.p, 'stone_sword');
-    const swordDmg = wantHit(A.p, ITEMS.stone_sword.damage!);
-    const results: string[] = [];
-    for (const night of [false, true]) {
-      setNight(game, night);
-      A.p.x = outside.x;
-      A.p.y = outside.y;
-      assert(game.fogged(A.p) === night, `fogged ${game.fogged(A.p)} at night=${night} outside`);
-      assert(inFog(night, world.byType('core'), A.p.x, A.p.y) === night, 'shared inFog disagrees');
-      const w = addMonster(game, 'wolf', A.p.x + 1.2, A.p.y);
-      // Put it right next to the player, in reach.
-      w.x = A.p.x + 0.9;
-      w.y = A.p.y;
-      const hp0 = w.hp;
-      hit(game, A, w.id);
-      const dealt = hp0 - w.hp;
-      // One rounding at the end of the pipeline (playerHitDamage), at least COMBAT.minDamage.
-      const want = wantHit(A.p, ITEMS.stone_sword.damage!, 1, { env: night ? FOG_DAMAGE_MULT : 1 });
-      assert(night || want === swordDmg, `day ${want} vs hitDamage ${swordDmg}`);
-      assert(Math.abs(dealt - want) < 1e-6, `night=${night}: dealt ${dealt}, want ${want}`);
-      game.monsters.delete(w.id);
-      // Small amounts: a level 1 character has only vitalMax(1) = 10 hp, and ×3 must not kill it.
-      heal(A.p);
-      damagePlayer(game, A.p, 2, { fromMonster: true });
-      const taken = A.p.eff.maxHp - A.p.hp;
-      const wantTaken = 2 * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def) * (night ? FOG_DAMAGE_TAKEN_MULT : 1);
-      assert(Math.abs(taken - wantTaken) < 1e-6, `night=${night}: took ${taken}, want ${wantTaken}`);
-      heal(A.p);
-      damagePlayer(game, A.p, 2); // starvation etc.: never scaled
-      assert(Math.abs(A.p.eff.maxHp - A.p.hp - 2) < 1e-6, 'non-monster damage was scaled');
-      heal(A.p);
-      results.push(`${night ? 'night' : 'day'}: dealt ${fmt(dealt)}, took ${fmt(taken)}`);
-    }
-    setNight(game, true);
-    A.p.x = inside.x;
-    A.p.y = inside.y;
-    assert(!game.fogged(A.p), 'fog inside the own fence');
-    heal(A.p);
-    damagePlayer(game, A.p, 2, { fromMonster: true });
-    assert(Math.abs(A.p.eff.maxHp - A.p.hp - 2 * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def)) < 1e-6, 'took fog damage inside the fence');
-    // Inside someone else's fence counts too.
-    const inB = spotAround(game, hb, 0.8, fenceRadius(hb.level ?? 1) - 0.8);
-    A.p.x = inB.x;
-    A.p.y = inB.y;
-    assert(!game.fogged(A.p), "fog inside another player's fence");
-    heal(A.p);
-    return results.join('; ');
-  });
-
-  check(`${tag} fog: gathering at night outside gives about ×0.1 (random rounding, "🌫️ trượt")`, () => {
-    reset();
-    noNests();
-    setNight(game, true);
-    hold(A.p, 'stone_axe'); // trees need an axe since 2026-12-17
-    const fr = fenceRadius(ha.level ?? 1);
-    const trees = [...world.nodes.values()].filter((n) => n.kind === 'tree' && !game.houses.nearAnyHouse(n.x + 0.5, n.y + 0.5, 1));
-    const HITS = 200;
-    let hits = 0;
-    const mark = A.msgs.length;
-    for (const tree of trees) {
-      const spot = findFreeSpot(world, tree.x + 0.5, tree.y + 1.5, 2);
-      if (!spot || Math.hypot(spot.x - tree.x - 0.5, spot.y - tree.y - 0.5) > 1.9) continue;
-      A.p.x = spot.x;
-      A.p.y = spot.y;
-      if (!game.fogged(A.p)) continue;
-      while (hits < HITS && world.nodes.has(tree.id)) {
-        hit(game, A, tree.id);
-        hits++;
-      }
-      if (hits >= HITS) break;
-    }
-    assert(hits === HITS, `only ${hits} hits`);
-    const wood = countItem(A.p.inv, 'wood');
-    const misses = A.msgs.slice(mark).filter((m) => m.t === 'fx' && m.kind === 'text' && m.text === '🌫️ trượt').length;
-    // Stone axe: power 3 (+ lumberjack ranks) → about 0.1 × that per hit.
-    const power = gatherPowerWith('stone_axe', 'tree', A.p.eff, 0);
-    const expect = HITS * power * 0.1;
-    assert(wood > 0 && wood <= expect * 2 + 5, `${wood} wood from ${HITS} hits (expected about ${fmt(expect)})`);
-    assert(misses > 0, 'no "🌫️ trượt" fx');
-    void fr;
-    return `${wood} wood from ${HITS} hits at power ${power} (expected about ${fmt(expect)}), ${misses} misses`;
-  });
-
-  // ---- Nests
-  const nest = [...game.nests.list()].sort((a, b) => Math.hypot(a.x - ha.x, a.y - ha.y) - Math.hypot(b.x - ha.x, b.y - ha.y))[0];
-  check(`${tag} nests: fixed garrison nestGarrison(day) in the landmark; guards out ≤ maxGuards; a killed guard is gone, a despawned one comes back`, () => {
-    reset();
-    withNests();
-    world.day = 3;
-    setNight(game, false);
-    assert(nest, 'no nest');
-    const lm = game.nests.landmark(nest);
-    assert(lm.active && lm.total === nestGarrison(1) && lm.left === lm.total && !lm.lord, `landmark ${JSON.stringify(lm)}`);
-    // Stand near the nest (B stays home, far away).
-    const stand = findFreeSpot(world, nest.x + 0.5 + 9, nest.y + 0.5, 6)!;
-    A.p.x = stand.x;
-    A.p.y = stand.y;
-    sim(game, 20);
-    const out = guardsOf(game, nest);
-    assert(out.length > 0 && out.length <= Math.min(maxGuards(world.day), nest.left), `${out.length} guards out, max ${maxGuards(world.day)}, left ${nest.left}`);
-    const left0 = nest.left;
-    const mark = A.msgs.length;
-    damageMonster(game, out[0], 1e6, { player: A.p, session: A.s });
-    assert(nest.left === left0 - 1, `left ${left0} -> ${nest.left} after a kill`);
-    const sent = nestLandmarks(A, nest.id).slice(-1)[0];
-    assert(A.msgs.length > mark && sent?.left === nest.left, 'no landmark update after the kill');
-    game.monsters.delete(guardsOf(game, nest)[0]?.id ?? '');
-    assert(nest.left === left0 - 1, 'a despawned guard counted as killed');
-    heal(A.p);
-    return `garrison ${lm.total}, ${out.length} out at once, left ${left0} -> ${nest.left}`;
-  });
-
-  check(`${tag} nests: all guards dead → Chúa ổ comes out (banner); its death destroys the nest and rewards helpers ≥5%; next dawn it is back +${NEST_TIER_BONUS * 100}%`, () => {
-    withNests();
-    world.day = 3;
-    setNight(game, false);
-    const stand = findFreeSpot(world, nest.x + 0.5 + 9, nest.y + 0.5, 6)!;
-    // Kill guards as they come out until none are left.
-    let kills = 0;
-    for (let i = 0; i < 400 && nest.left > 0; i++) {
-      A.p.x = stand.x;
-      A.p.y = stand.y;
-      heal(A.p);
-      sim(game, 0.5);
-      for (const g of guardsOf(game, nest)) {
-        damageMonster(game, g, 1e6, { player: A.p, session: A.s });
-        kills++;
-      }
-    }
-    assert(nest.left === 0, `left ${nest.left} after ${kills} kills`);
-    const mark = A.msgs.length;
-    const markB = B.msgs.length;
-    let lord: Monster | undefined;
-    for (let i = 0; i < 40 && !lord; i++) {
-      A.p.x = stand.x;
-      A.p.y = stand.y;
-      heal(A.p);
-      sim(game, 0.5);
-      lord = [...game.monsters.values()].find((m) => m.kind === 'nest_lord' && m.nestId === nest.id);
-    }
-    assert(lord, 'no Chúa ổ');
-    assert(game.nests.landmark(nest).lord, 'landmark lord false');
-    assert(banners(A, mark).includes('👑 Chúa ổ đã xuất hiện!'), 'no lord banner for A');
-    assert(!banners(B, markB).includes('👑 Chúa ổ đã xuất hiện!'), 'B (far away) got the lord banner');
-    assert(lord.maxHp >= MONSTERS.nest_lord.maxHp, `lord hp ${lord.maxHp}`);
-    // B chips 3% (no share), A deals the rest.
-    const coinsA = countItem(A.p.inv, 'coin');
-    const shardsA = countItem(A.p.inv, 'ancient_shard');
-    const coinsB = countItem(B.p.inv, 'coin');
-    const lvA = A.p.level * 1e6 + A.p.xp;
-    damageMonster(game, lord, lord.maxHp * 0.03, { player: B.p, session: B.s });
-    damageMonster(game, lord, lord.maxHp, { player: A.p, session: A.s });
-    assert(!game.monsters.has(lord.id), 'lord still alive');
-    const gotCoins = countItem(A.p.inv, 'coin') - coinsA;
-    assert(gotCoins >= NEST_REWARD.coinMin && gotCoins <= NEST_REWARD.coinMax, `A got ${gotCoins} coins`);
-    assert(countItem(A.p.inv, 'ancient_shard') - shardsA === NEST_REWARD.shards, 'A got no shard');
-    assert(A.p.level * 1e6 + A.p.xp > lvA, 'A got no XP');
-    assert(countItem(B.p.inv, 'coin') === coinsB, 'B (3%) got coins');
-    const lm = game.nests.landmark(nest);
-    assert(!lm.active && !lm.lord && nest.destroyed && lm.rank === 1, `after the kill: ${JSON.stringify(lm)}`);
-    assert(banners(B, markB).includes('🔥 Ổ quái đã bị tiêu diệt!'), 'no destroyed banner for everyone');
-    // Destroyed: nothing comes out, not even after a long time, until the next dawn.
-    sim(game, 60);
-    assert(!guardsOf(game, nest).length && nest.destroyed, 'guards came out of a destroyed nest');
-    world.day = 4;
-    game.nests.onDawn();
-    const lm2 = game.nests.landmark(nest);
-    assert(lm2.active && lm2.total === nestGarrison(4) && lm2.left === lm2.total && lm2.rank === 1, `after dawn: ${JSON.stringify(lm2)}`);
-    // Its monsters are now ×1.5.
-    A.p.x = stand.x;
-    A.p.y = stand.y;
-    sim(game, 6);
-    const g = guardsOf(game, nest)[0];
-    assert(g, 'no guard after the rebuild');
-    const want = Math.round(MONSTERS[g.kind].maxHp * monsterScale(4, false).hp * nestPower(1));
-    const wantDmg = monsterScale(4, false).damage * nestPower(1);
-    assert(g.maxHp === want && Math.abs(g.dmgMult - wantDmg) < 1e-9, `guard ${g.kind} hp ${g.maxHp} (want ${want}), dmg ×${fmt(g.dmgMult, 2)} (want ×${fmt(wantDmg, 2)})`);
-    heal(A.p);
-    return `${kills} guards killed, lord ${lord.maxHp} hp, A +${gotCoins} 🪙 +${NEST_REWARD.shards} 💎; back at dawn with ${lm2.total} guards, ${g.kind} hp ${g.maxHp} (×${nestPower(1)})`;
-  });
-
-  check(`${tag} nests: killed guards come back at the next dawn (garrison refilled to nestGarrison(day)); untouched nests too`, () => {
-    reset();
-    withNests();
-    world.day = 4;
-    setNight(game, false);
-    const stand = findFreeSpot(world, nest.x + 0.5 + 9, nest.y + 0.5, 6)!;
-    A.p.x = stand.x;
-    A.p.y = stand.y;
-    sim(game, 6);
-    for (const g of guardsOf(game, nest)) damageMonster(game, g, 1e6, { player: A.p, session: A.s });
-    const left = nest.left;
-    assert(left < nest.total, 'nothing killed');
-    sim(game, 30);
-    assert(nest.left <= left, 'killed guards came back the same day');
-    world.day = 5;
-    game.nests.onDawn();
-    assert(nest.left === nestGarrison(5) && nest.total === nestGarrison(5), `after dawn ${nest.left}/${nest.total}`);
-    assert(game.nests.list().every((n) => n.destroyed || n.lordId || n.total === nestGarrison(5)), 'some nest not refilled');
-    heal(A.p);
-    return `left ${left} -> ${nest.left}/${nest.total}`;
-  });
-
-  check(`${tag} nests: save → load keeps garrisons and destroyed state; old saves get a full garrison`, () => {
-    const saved = JSON.parse(JSON.stringify(game.nests.toSave()));
-    const n2 = new NestSystem(game);
-    n2.load(saved);
-    assert(JSON.stringify(n2.toSave()) === JSON.stringify(saved), 'differs after load');
-    const old = { nextId: saved.nextId, list: saved.list.map((n: { id: string; x: number; y: number }) => ({ id: n.id, x: n.x, y: n.y })) };
-    const n3 = new NestSystem(game);
-    world.day = 2;
-    n3.load(old);
-    assert(n3.list().every((n) => n.total === nestGarrison(2) && n.left === n.total && !n.destroyed && n.tier === 0), 'old save not filled');
-    assert(saved.list.some((n: { tier: number }) => n.tier === 1), 'tier not saved');
-    return `${saved.list.length} nests`;
-  });
-
-  // ---- Days 1–2 safe zone
-  check(`${tag} day 1: inside the red ring no monster attacks (except raiders); outside every monster within ${HUNT_ALERT_RANGE} joins the hunt`, () =>
-    withBigHouse(() => {
-      reset();
-      noNests();
-      world.day = 1;
-      setNight(game, false);
-      const sr = safeRadius(ha.level ?? 1);
-      const fr = fenceRadius(ha.level ?? 1);
-      // Sheltered: between the fence and the ring, a wolf right next to the player does nothing.
-      const safe = spotAround(game, ha, fr + 0.6, sr - 0.4);
-      A.p.x = safe.x;
-      A.p.y = safe.y;
-      const w = addMonster(game, 'wolf', safe.x + 0.9, safe.y);
-      sim(game, 3);
-      assert(A.p.hp === A.p.eff.maxHp, `sheltered player hurt: ${A.p.hp}`);
-      assert(!w.huntKey, 'wolf hunts a sheltered player');
-      // Outside the ring: monsters within the alert range start hunting.
-      game.monsters.clear();
-      const outside = spotAround(game, ha, sr + 3, sr + 6);
-      A.p.x = outside.x;
-      A.p.y = outside.y;
-      // Toward the map center (a house near the east edge has no room on that side).
-      const farDx = (outside.x < world.w / 2 ? 1 : -1) * (HUNT_ALERT_RANGE - 4);
-      const far = addMonster(game, 'wolf', outside.x + farDx, outside.y);
-      const d0 = Math.hypot(far.x - A.p.x, far.y - A.p.y);
-      sim(game, 0.1);
-      assert(far.huntKey === A.p.key, `wolf ${fmt(d0)} away did not join the hunt`);
-      sim(game, 1.5);
-      const d1 = Math.hypot(far.x - A.p.x, far.y - A.p.y);
-      assert(d1 < d0 - 1, `hunter did not come closer (${fmt(d0)} -> ${fmt(d1)})`);
-      heal(A.p);
-      return `wolf ${fmt(d0)} -> ${fmt(d1)} tiles`;
-    }),
-  );
-
-  check(`${tag} day 1: at most ${HUNTERS_PER_TRIP_BASE}+day hunters per trip; refills after ${HUNTER_REFILL_SEC}s back inside`, () =>
-    withBigHouse(() => {
-      reset();
-      noNests();
-      world.day = 1;
-      setNight(game, false);
-      const sr = safeRadius(ha.level ?? 1);
-      const outside = spotAround(game, ha, sr + 4, sr + 8);
-      let maxSent = 0;
-      for (let s = 0; s < 60; s++) {
-        A.p.x = outside.x;
-        A.p.y = outside.y;
-        heal(A.p);
-        sim(game, 1);
-        for (const m of [...game.monsters.values()]) if (Math.hypot(m.x - A.p.x, m.y - A.p.y) <= 20) game.monsters.delete(m.id);
-        maxSent = Math.max(maxSent, A.p.huntersSent);
-      }
-      const budget = HUNTERS_PER_TRIP_BASE + world.day;
-      assert(maxSent === budget, `${maxSent} hunters sent in 60 s (budget ${budget})`);
-      const home = spotAround(game, ha, 0.8, fenceRadius(ha.level ?? 1) - 0.8);
-      A.p.x = home.x;
-      A.p.y = home.y;
-      sim(game, HUNTER_REFILL_SEC - 2);
-      assert(A.p.huntersSent === budget, 'budget refilled too early');
-      sim(game, 3);
-      assert(A.p.huntersSent === 0, 'budget did not refill');
-      return `budget ${budget}`;
-    }),
-  );
-
-  check(`${tag} day 1: back inside the red ring the hunters give up (walk away), nest guards go home; night raiders still attack`, () =>
-    withBigHouse(() => {
-      reset();
-      noNests();
-      world.day = 1;
-      setNight(game, false);
-      const sr = safeRadius(ha.level ?? 1);
-      const fr = fenceRadius(ha.level ?? 1);
-      // A hunter and a recruited nest guard right outside the ring, hunting A who just got back inside.
-      const edge = spotAround(game, ha, sr + 1, sr + 2.5);
-      const safe = spotAround(game, ha, fr + 0.6, sr - 0.4);
-      assert(safe && houseDist(houseLike(ha), safe.x, safe.y) > fr + 0.5 && houseDist(houseLike(ha), safe.x, safe.y) < sr, 'no spot inside the ring');
-      A.p.x = safe.x;
-      A.p.y = safe.y;
-      const hunter = addMonster(game, 'wolf', edge.x, edge.y, { huntKey: A.p.key });
-      const guard = addMonster(game, 'wolf', edge.x, edge.y, { huntKey: A.p.key, nestId: nest.id });
-      sim(game, 0.2);
-      assert(!hunter.huntKey && hunter.leaving, 'hunter did not give up');
-      assert(!guard.huntKey && !guard.leaving, 'guard did not drop the hunt (or walks away instead of home)');
-      sim(game, 3);
-      assert(A.p.hp === A.p.eff.maxHp, `hurt in the red ring: ${A.p.hp}`);
-      // Night: a raider still attacks a player standing between the fence and the ring.
-      game.monsters.clear();
-      setNight(game, true);
-      const r = addMonster(game, 'zombie', safe.x + 0.9, safe.y, { raidCoreId: ha.id });
-      r.x = safe.x + 0.8;
-      r.y = safe.y;
-      sim(game, 2);
-      const lost = A.p.eff.maxHp - A.p.hp;
-      assert(lost > 0, 'the raider did not attack');
-      heal(A.p);
-      setNight(game, false);
-      return `raider hit for ${fmt(lost)}`;
-    }),
-  );
-
-  check(`${tag} day 3: a night hunter left over from day 2 stops hunting and burns in the sun; a nest guard keeps its shade`, () => {
-    reset();
-    noNests();
-    world.day = 3;
-    setNight(game, false);
-    const fr = fenceRadius(ha.level ?? 1);
-    const spot = spotAround(game, ha, fr + 3, fr + 6);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    const hunter = addMonster(game, 'zombie', spot.x + 8, spot.y, { huntKey: A.p.key, noBurn: true });
-    const guard = addMonster(game, 'zombie', spot.x + 8, spot.y + 1, { huntKey: A.p.key, noBurn: true, nestId: nest.id });
-    const hp0 = hunter.hp;
-    sim(game, 0.2);
-    assert(!hunter.huntKey && !hunter.noBurn, `hunter: huntKey ${hunter.huntKey}, noBurn ${hunter.noBurn}`);
-    assert(!guard.huntKey && guard.noBurn, `guard: huntKey ${guard.huntKey}, noBurn ${guard.noBurn}`);
-    sim(game, 2);
-    const burnt = !game.monsters.has(hunter.id) || hunter.hp < hp0;
-    assert(burnt, `the leftover hunter does not burn (${fmt(hp0)} -> ${fmt(hunter.hp)})`);
-    heal(A.p);
-    return `hunter hp ${fmt(hp0)} -> ${game.monsters.has(hunter.id) ? fmt(hunter.hp) : 'burnt'}`;
-  });
-
-  check(`${tag} night 4: outside the fence zombies stalk the player (at most nightStalkers(day) a trip); back home they raid that fence; at dawn they stop`, () => {
-    const armor = ha.hp;
-    try {
-      return stalkTest();
-    } finally {
-      ha.hp = armor; // 40 s of night 4 (raiders too) may break A's fence; the next checks need it intact
-      game.monsters.clear();
-    }
-  });
-  function stalkTest(): string {
-    reset();
-    noNests();
-    world.day = 4;
-    setNight(game, true);
-    const fr = fenceRadius(ha.level ?? 1);
-    const spot = spotAround(game, ha, fr + 3, fr + 6);
-    const budget = nightStalkers(world.day);
-    // Level 30 (300 hp) and healed 4×/s, so the stalkers (×3 in the fog) cannot kill A during the test.
-    const lv = A.p.level;
-    A.p.level = 30;
-    refreshEffects(A.p);
-    let maxSent = 0;
-    for (let s = 0; s < 160; s++) {
-      A.p.x = spot.x;
-      A.p.y = spot.y;
-      heal(A.p);
-      sim(game, 0.25);
-      maxSent = Math.max(maxSent, A.p.stalkSent);
-    }
-    A.p.level = lv;
-    refreshEffects(A.p);
-    heal(A.p);
-    assert(maxSent === budget, `${maxSent} stalkers sent in 40 s (budget ${budget})`);
-    const stalkers = [...game.monsters.values()].filter((m) => m.stalker && m.huntKey === A.p.key);
-    assert(stalkers.length >= 1, 'no stalker hunting A');
-    const z = stalkers[0];
-    const scale = monsterScale(4, true);
-    assert(Math.abs(z.dmgMult - scale.damage) < 1e-9, `stalker damage ×${z.dmgMult}, want ×${scale.damage}`);
-    // A runs home: the stalker does not give up, it raids A's fence.
-    const home = spotAround(game, ha, 0.8, fr - 0.8);
-    A.p.x = home.x;
-    A.p.y = home.y;
-    sim(game, 0.2 + COMBAT.monsterWindupSec); // a wind-up in progress finishes (and misses) first
-    assert(!z.huntKey && !z.stalker && z.raidCoreId === ha.id && !z.leaving, `stalker: huntKey ${z.huntKey}, raid ${z.raidCoreId}, leaving ${!!z.leaving}`);
-    // Dawn: a stalker still hunting stops and burns.
-    game.monsters.clear();
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    const z2 = addMonster(game, 'zombie', spot.x + 8, spot.y, { huntKey: A.p.key, stalker: true });
-    setNight(game, false);
-    sim(game, 0.2);
-    assert(!z2.huntKey && !z2.stalker && !z2.noBurn, `at dawn: huntKey ${z2.huntKey}, stalker ${z2.stalker}`);
-    heal(A.p);
-    return `${budget} stalkers, raid ${ha.id}`;
-  }
-
-  check(`${tag} day 3: no safe zone any more (a wolf next to a player outside the fence attacks)`, () => {
-    reset();
-    noNests();
-    world.day = 3;
-    setNight(game, false);
-    const fr = fenceRadius(ha.level ?? 1);
-    const spot = spotAround(game, ha, fr + 2, fr + 6);
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    const w = addMonster(game, 'wolf', spot.x + 0.9, spot.y);
-    w.x = spot.x + 0.8;
-    w.y = spot.y;
-    sim(game, 2);
-    assert(A.p.hp < A.p.eff.maxHp, 'wolf did not attack on day 3');
-    heal(A.p);
-  });
-
-  check(`${tag} raid marker: MonsterState.raid = the house a raider is sent at, or whose fence it hit in the last ${RAID_MARK_SEC}s; gone once it leaves`, () => {
-    reset();
-    noNests();
-    world.day = 2;
-    setNight(game, true);
-    const fr = fenceRadius(ha.level ?? 1);
-    A.p.x = ha.x + 0.5;
-    A.p.y = ha.y + 1.6;
-    const out = spotAround(game, ha, fr + 1.5, fr + 3);
-    const raider = addMonster(game, 'zombie', out.x, out.y, { raidCoreId: ha.id });
-    const stray = addMonster(game, 'wolf', out.x, out.y);
-    const now = () => world.simTime;
-    assert(monsterState(raider, now()).raid === ha.id, 'raider not marked');
-    assert(monsterState(stray, now()).raid === undefined, 'stray marked before any hit');
-    game.houses.fenceHit(stray, ha);
-    assert(monsterState(stray, now()).raid === ha.id, 'stray not marked after a fence hit');
-    stray.hitCoreAt = now() - RAID_MARK_SEC - 0.5;
-    assert(monsterState(stray, now()).raid === undefined, `stray still marked ${RAID_MARK_SEC}s after its last hit`);
-    // The client gets it in the snapshot.
-    A.msgs.length = 0;
-    (game as unknown as { sendSnapshots(): void }).sendSnapshots();
-    const snap = A.msgs.find((m) => m.t === 'snap');
-    assert(snap && snap.t === 'snap', 'no snapshot');
-    const ms = snap.monsters.find((m) => m.id === raider.id);
-    assert(ms?.raid === ha.id, `snapshot raid: ${JSON.stringify(ms)}`);
-    game.mobs.startLeaving(raider, ha);
-    assert(monsterState(raider, now()).raid === undefined, 'leaving raider still marked');
-    setNight(game, false);
-    return `fence radius ${fr}, raider marked, stray marked for ${RAID_MARK_SEC}s after its hit`;
   });
 
   // ---- Direct trade timers (Date.now shifted by hand; the trade flows themselves are in smoke-trade.ts)
@@ -1032,10 +522,9 @@ function testSeed(seed: number): void {
     return `given ${g1.given.join(', ')}`;
   });
 
-  // ---- Boss skills (2026-12-17, bossSkills.ts): unit steps on the world boss, then the nest lord through its AI.
+  // ---- Boss skills (2026-12-17, bossSkills.ts): unit steps on the world boss, then the lair boss kind (nest_lord) through its AI.
   check(`${tag} boss skills: slam / charge / rock throw land after their warning on who stays; dodged by leaving; summons and rage at their HP; heals walking home`, () => {
     reset();
-    noNests();
     setNight(game, false);
     game.boss.forceSpawn();
     const g = game.boss.current();
@@ -1174,34 +663,6 @@ function testSeed(seed: number): void {
     return notes.join('; ');
   });
 
-  check(`${tag} boss skills: the nest lord uses them through its AI (slam warning, then the hit)`, () => {
-    reset();
-    noNests();
-    setNight(game, false);
-    const n = [...game.nests.list()][0];
-    assert(n, 'no nest');
-    const lord = addMonster(game, 'nest_lord', n.x + 0.5, n.y + 0.5, { nestId: n.id });
-    const spot = findFreeSpot(world, lord.x + 1.5, lord.y, 3);
-    assert(spot, 'no spot next to the lord');
-    A.p.x = spot.x;
-    A.p.y = spot.y;
-    bigHp(A.p);
-    A.p.hp = 1e6;
-    // The nest lord slams only from phase 2 (≤ 66% hp, B's boss phases).
-    lord.hp = lord.maxHp * 0.6;
-    lord.phase = 2;
-    const mark = A.msgs.length;
-    const sk = BOSS_SKILLS.nest_lord!;
-    sim(game, sk.slam!.every * 0.5 + sk.slam!.delay + 0.5);
-    const warned = A.msgs.slice(mark).some((m) => m.t === 'fx' && m.kind === 'telegraph' && m.r === sk.slam!.radius);
-    const lost = 1e6 - A.p.hp;
-    heal(A.p);
-    assert(warned, 'no slam warning from the nest lord');
-    const slamHit = MONSTERS.nest_lord.damage * lord.dmgMult * sk.slam!.mult * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def);
-    assert(lost >= slamHit * 0.99, `lost only ${fmt(lost)} (one slam is ${fmt(slamHit)})`);
-    return `lost ${fmt(lost)} in ${fmt(sk.slam!.every * 0.5 + sk.slam!.delay + 0.5)} s`;
-  });
-
   // ---- Combat rebalance + active skills (2026-12-17, shared/combat.ts, shared/skills.ts, server/src/skills.ts)
   /** A free open-world spot outside every fence with a clear straight strip of `len` tiles toward +x (monster size). */
   const openStrip = (len: number): { x: number; y: number } => {
@@ -1236,7 +697,6 @@ function testSeed(seed: number): void {
   /** A at level 30, its skills / bar as given, cooldowns clear, full stamina, outside the fences by day (day 3). */
   const combatSetup = (skills: Partial<Record<SkillId, number>> = {}, bar: (SkillId | null)[] = [null, null, null]) => {
     reset();
-    noNests();
     world.day = 3;
     setNight(game, false);
     A.p.level = 30;
@@ -1263,7 +723,571 @@ function testSeed(seed: number): void {
   };
   const levelSaved = { level: A.p.level, xp: A.p.xp };
 
-  check(`${tag} combat: one pipeline (weapon × upgrade × Strength × gear Attack × fog, rounded once); crits ×${COMBAT.critMult} with fx 'crit'; at least ${COMBAT.minDamage}`, () => {
+  // ---- Bow (build mode: no fence, the bow just shoots 8 tiles)
+  check(`${tag} bow: ${ITEMS.bow.damage} damage per arrow, the arrow flies before it lands; one arrow per shot`, () => {
+    reset();
+    world.day = 3;
+    setNight(game, false);
+    const spot = openStrip(5);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    const z = game.mobs.add('wolf', spot.x + 4, spot.y);
+    z.x = spot.x + 4;
+    z.y = spot.y;
+    assert(Math.hypot(z.x - A.p.x, z.y - A.p.y) <= ITEMS.bow.ranged!.range, 'wolf out of bow range');
+    hold(A.p, 'bow', [['arrow', 5]]);
+    const hp0 = z.hp;
+    hit(game, A, z.id);
+    assert(ITEMS.bow.damage === 6, `bow damage ${ITEMS.bow.damage}`);
+    assert(z.hp === hp0 && game.projectiles.size === 1, `damage before the arrow arrived (${hp0} -> ${z.hp})`);
+    world.simTime += 1;
+    game.projectiles.update();
+    const want = wantHit(A.p, ITEMS.bow.damage!, 1, { type: 'ranged' });
+    assert(Math.abs(hp0 - z.hp - want) < 1e-6, `wolf hp ${hp0} -> ${z.hp}, want −${want}`);
+    assert(countItem(A.p.inv, 'arrow') === 4, 'no arrow used');
+    return `−${want}`;
+  });
+
+  // ---- No fog any more (build mode 2026-12-18): night outside every claim = day
+  check(`${tag} no fog: at night outside every claim hits, gathering and damage taken are as by day; melee works where the old fence stood`, () => {
+    reset();
+    world.day = 3;
+    const outside = spotAround(game, ha, HOME_CLAIM_RADIUS + 3, HOME_CLAIM_RADIUS + 8);
+    hold(A.p, 'stone_sword');
+    const results: string[] = [];
+    for (const night of [false, true]) {
+      setNight(game, night);
+      A.p.x = outside.x;
+      A.p.y = outside.y;
+      const w = addMonster(game, 'wolf', A.p.x + 1.2, A.p.y);
+      w.x = A.p.x + 0.9;
+      w.y = A.p.y;
+      const hp0 = w.hp;
+      hit(game, A, w.id);
+      const dealt = hp0 - w.hp;
+      const want = wantHit(A.p, ITEMS.stone_sword.damage!);
+      assert(Math.abs(dealt - want) < 1e-6, `night=${night}: dealt ${dealt}, want ${want}`);
+      game.monsters.delete(w.id);
+      heal(A.p);
+      damagePlayer(game, A.p, 2, { fromMonster: true });
+      const taken = A.p.eff.maxHp - A.p.hp;
+      const wantTaken = 2 * A.p.eff.damageTakenMult * gearDefMult(A.p.power.def);
+      assert(Math.abs(taken - wantTaken) < 1e-6, `night=${night}: took ${taken}, want ${wantTaken}`);
+      heal(A.p);
+      results.push(`${night ? 'night' : 'day'}: dealt ${fmt(dealt)}, took ${fmt(taken)}`);
+    }
+    // Gathering at night outside: full power, no "🌫️ trượt".
+    setNight(game, true);
+    hold(A.p, 'stone_axe');
+    const power = gatherPowerWith('stone_axe', 'tree', A.p.eff, 0);
+    let gathered = -1;
+    for (const tree of world.nodes.values()) {
+      if (tree.kind !== 'tree' || game.houses.nearAnyHouse(tree.x + 0.5, tree.y + 0.5, 1)) continue;
+      const spot = findFreeSpot(world, tree.x + 0.5, tree.y + 1.5, 2);
+      if (!spot || Math.hypot(spot.x - tree.x - 0.5, spot.y - tree.y - 0.5) > 1.9) continue;
+      A.p.x = spot.x;
+      A.p.y = spot.y;
+      const mark = A.msgs.length;
+      hit(game, A, tree.id);
+      gathered = countItem(A.p.inv, 'wood');
+      assert(!A.msgs.slice(mark).some((m) => m.t === 'fx' && m.kind === 'text' && m.text === '🌫️ trượt'), 'fog miss fx');
+      break;
+    }
+    assert(gathered >= power, `night gathering gave ${gathered}, power ${power}`);
+    // Where a level-1 fence stood (radius 3): player at 2.6 from the core, wolf at 3.5 on the same ray.
+    setNight(game, false);
+    hold(A.p, 'stone_sword');
+    let across = 'no spot';
+    for (let k = 0; k < 24; k++) {
+      const ang = (k / 24) * Math.PI * 2;
+      const ix = ha.x + 0.5 + Math.cos(ang) * 2.6;
+      const iy = ha.y + 0.5 + Math.sin(ang) * 2.6;
+      const ox = ha.x + 0.5 + Math.cos(ang) * 3.5;
+      const oy = ha.y + 0.5 + Math.sin(ang) * 3.5;
+      if (!spotFree(world, ix, iy) || circleBlocked(world, ox, oy, 0.35, true)) continue;
+      A.p.x = ix;
+      A.p.y = iy;
+      const f = game.mobs.add('wolf', ox, oy);
+      f.x = ox;
+      f.y = oy;
+      const hp0 = f.hp;
+      hit(game, A, f.id);
+      assert(f.hp < hp0, `no hit where the fence was (${hp0} -> ${f.hp})`);
+      across = `hit ${fmt(hp0 - f.hp)} across`;
+      break;
+    }
+    game.monsters.clear();
+    heal(A.p);
+    results.push(`night gather ${gathered}/${power}`, across);
+    return results.join('; ');
+  });
+
+  // ---- Build mode (2026-12-18, buildings.ts): placement, cost, limit, demolish, repair
+  /** Gives `p` exactly the (carpenter-adjusted) cost of `type`, plus `extra`. */
+  const giveCost = (p: Player, type: BuildingType, extra: [ItemId, number][] = []) => {
+    p.inv = emptyInventory(INV_SIZE);
+    for (const [it, q] of Object.entries(adjustedBuildCost(BUILDINGS[type].cost, p.eff)) as [ItemId, number][]) addItem(p.inv, it, q);
+    for (const [it, q] of extra) addItem(p.inv, it, q);
+  };
+  /** A tile `p` may build on, between dMin and dMax tiles from the player (nearest first). */
+  const buildTile = (p: Player, dMin = 1.5, dMax = 4): { x: number; y: number } => {
+    let best: { x: number; y: number; d: number } | null = null;
+    for (let ty = Math.floor(p.y - dMax - 1); ty <= p.y + dMax + 1; ty++) {
+      for (let tx = Math.floor(p.x - dMax - 1); tx <= p.x + dMax + 1; tx++) {
+        const d = Math.hypot(tx + 0.5 - p.x, ty + 0.5 - p.y);
+        if (d < dMin || d > dMax || (best && d >= best.d)) continue;
+        if (placementError(game, p, 'wall_wood', tx, ty) !== null) continue;
+        best = { x: tx, y: ty, d };
+      }
+    }
+    if (!best) throw new CheckError(`no build tile ${dMin}..${dMax} around ${fmt(p.x)},${fmt(p.y)}`);
+    return { x: best.x, y: best.y };
+  };
+  const build = (c: Client, type: BuildingType, t: { x: number; y: number }) => {
+    game.handleMessage(c.s, { t: 'build', type, x: t.x, y: t.y });
+    const b = world.buildingObjAt(t.x, t.y);
+    return b && b.type === type && b.ownerKey === c.p.key ? b : undefined;
+  };
+  /** Removes every non-core building of A and B (tests leave the land as they found it). */
+  const clearBuilt = () => {
+    for (const b of [...world.buildings.values()]) if (b.type !== 'core' && (b.ownerKey === A.p.key || b.ownerKey === B.p.key)) removeBuilding(game, b);
+  };
+  const toastsAt = (c: Client, mark: number) => c.msgs.slice(mark).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
+
+  check(`${tag} build: anywhere allowed (own claim, open land), not in someone else's claim, not out of range / on a taken tile / a no-build zone / past BUILD_LIMIT ${BUILD_LIMIT}; carpenter cost`, () => {
+    reset();
+    clearBuilt();
+    world.day = 3;
+    setNight(game, false);
+    const home = spotAround(game, ha, 1.5, 4);
+    A.p.x = home.x;
+    A.p.y = home.y;
+    const n0 = builtCount(game, A.p.key);
+    // Inside the own claim.
+    const t1 = buildTile(A.p);
+    giveCost(A.p, 'wall_wood');
+    const w1 = build(A, 'wall_wood', t1);
+    assert(w1, `own claim: wall not built (${toastsAt(A, 0).slice(-2)})`);
+    assert(A.p.inv.every((s) => !s), `cost not taken: ${JSON.stringify(A.p.inv.filter(Boolean))}`);
+    assert(builtCount(game, A.p.key) === n0 + 1 && game.selfStateFor(A.p).built === n0 + 1, `built ${builtCount(game, A.p.key)}`);
+    // The same tile again: refused, nothing paid.
+    giveCost(A.p, 'wall_wood');
+    let mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'build', type: 'wall_wood', x: t1.x, y: t1.y });
+    assert(builtCount(game, A.p.key) === n0 + 1 && countItem(A.p.inv, 'wood') === BUILDINGS.wall_wood.cost.wood, 'built on a taken tile');
+    assert(toastsAt(A, mark).length > 0, 'no toast for a taken tile');
+    // Out of range.
+    let far: { x: number; y: number } | null = null;
+    for (let k = 0; k < 16 && !far; k++) {
+      const ang = (k / 16) * Math.PI * 2;
+      const tx = Math.floor(A.p.x + Math.cos(ang) * (BUILD_RANGE + 2));
+      const ty = Math.floor(A.p.y + Math.sin(ang) * (BUILD_RANGE + 2));
+      if (canPlaceOnTile(world, tx, ty)) far = { x: tx, y: ty };
+    }
+    assert(far, 'no far tile');
+    mark = A.msgs.length;
+    game.handleMessage(A.s, { t: 'build', type: 'wall_wood', x: far.x, y: far.y });
+    assert(!world.buildingObjAt(far.x, far.y) && toastsAt(A, mark).some((t) => t.includes('Quá xa')), `far: ${toastsAt(A, mark)}`);
+    // Open land outside every claim.
+    const open = spotAround(game, ha, HOME_CLAIM_RADIUS + 3, HOME_CLAIM_RADIUS + 8);
+    A.p.x = open.x;
+    A.p.y = open.y;
+    const t2 = buildTile(A.p);
+    assert(!insideAnyClaim(world.byType('core'), t2.x + 0.5, t2.y + 0.5), 'open tile inside a claim');
+    giveCost(A.p, 'wall_wood');
+    assert(build(A, 'wall_wood', t2), `open land: wall not built (${toastsAt(A, 0).slice(-2)})`);
+    // Bob inside Alice's claim: refused.
+    const bHome = { x: B.p.x, y: B.p.y };
+    B.p.x = home.x;
+    B.p.y = home.y;
+    A.p.x = open.x + 30; // out of the way (placementError refuses a tile a player stands on)
+    const t3 = buildTile({ ...B.p, key: A.p.key, name: A.p.name } as Player); // a tile Alice could use, next to Bob
+    giveCost(B.p, 'wall_wood');
+    mark = B.msgs.length;
+    game.handleMessage(B.s, { t: 'build', type: 'wall_wood', x: t3.x, y: t3.y });
+    assert(!world.buildingObjAt(t3.x, t3.y) && toastsAt(B, mark).some((t) => t.includes('Đất này thuộc')), `claim: ${toastsAt(B, mark)}`);
+    B.p.x = bHome.x;
+    B.p.y = bHome.y;
+    A.p.x = open.x;
+    A.p.y = open.y;
+    // A no-build circle (atlas) on the tile.
+    const atlasHolder = world as unknown as { atlas?: Record<string, unknown> };
+    const realAtlas = atlasHolder.atlas;
+    const t4 = buildTile(A.p);
+    try {
+      atlasHolder.atlas = Object.assign(Object.create((realAtlas ?? null) as object | null) as Record<string, unknown>, { noBuild: [{ x: t4.x + 0.5, y: t4.y + 0.5, r: 1 }] });
+      assert(placementError(game, A.p, 'wall_wood', t4.x, t4.y) === 'Không xây được trong khu vực này', `noBuild: ${placementError(game, A.p, 'wall_wood', t4.x, t4.y)}`);
+    } finally {
+      atlasHolder.atlas = realAtlas;
+    }
+    // BUILD_LIMIT (the count faked: 400 walls are slow).
+    const realCount = world.buildingCount;
+    try {
+      world.buildingCount = () => BUILD_LIMIT + 1;
+      assert((placementError(game, A.p, 'wall_wood', t4.x, t4.y) ?? '').includes(String(BUILD_LIMIT)), 'limit not enforced');
+    } finally {
+      world.buildingCount = realCount;
+    }
+    // Carpenter: the cost is adjustedBuildCost.
+    A.p.eff = { ...A.p.eff, buildCostMult: 0.6 };
+    const cheap = adjustedBuildCost(BUILDINGS.wall_stone.cost, A.p.eff);
+    assert((cheap.stone ?? 0) < BUILDINGS.wall_stone.cost.stone!, `carpenter cost ${JSON.stringify(cheap)}`);
+    giveCost(A.p, 'wall_stone');
+    assert(build(A, 'wall_stone', t4), 'carpenter: wall not built with the reduced cost');
+    assert(A.p.inv.every((s) => !s), 'carpenter: wrong amount taken');
+    clearBuilt();
+    return `limit ${BUILD_LIMIT}, stone wall ${JSON.stringify(BUILDINGS.wall_stone.cost)} → ${JSON.stringify(cheap)} at ×0.6`;
+  });
+
+  check(`${tag} build: demolish gives back ${DEMOLISH_REFUND * 100}% (own only, never the core); repair pays repairCost × ${REPAIR_COST_FRACTION} for the HP restored, partly when short`, () => {
+    reset();
+    clearBuilt();
+    world.day = 3;
+    const home = spotAround(game, ha, 1.5, 4);
+    A.p.x = home.x;
+    A.p.y = home.y;
+    const t = buildTile(A.p);
+    giveCost(A.p, 'wall_stone');
+    const w = build(A, 'wall_stone', t);
+    assert(w, 'wall not built');
+    // Bob cannot demolish it (not his, not his claim).
+    const bHome = { x: B.p.x, y: B.p.y };
+    B.p.x = A.p.x;
+    B.p.y = A.p.y;
+    game.handleMessage(B.s, { t: 'demolish', id: w.id });
+    assert(world.buildings.has(w.id), "bob demolished alice's wall");
+    B.p.x = bHome.x;
+    B.p.y = bHome.y;
+    // The core never.
+    game.handleMessage(A.s, { t: 'demolish', id: ha.id });
+    assert(world.buildings.has(ha.id), 'the core was demolished');
+    // Repair: nothing in the bag → refused; exact cost → full; half → part.
+    w.hp = Math.floor(w.maxHp / 2);
+    const missing = Math.ceil(w.maxHp - w.hp);
+    A.p.inv = emptyInventory(INV_SIZE);
+    game.handleMessage(A.s, { t: 'buildRepair', id: w.id });
+    assert(w.hp === Math.floor(w.maxHp / 2), 'repaired for free');
+    const full = repairCostFor(A.p, w, missing);
+    const shared = repairCost(BUILDINGS.wall_stone.cost, missing, w.maxHp, A.p.eff, REPAIR_COST_FRACTION);
+    assert(JSON.stringify(full) === JSON.stringify(shared), `repair cost ${JSON.stringify(full)} vs shared ${JSON.stringify(shared)}`);
+    for (const [it, q] of Object.entries(full) as [ItemId, number][]) addItem(A.p.inv, it, q);
+    game.handleMessage(A.s, { t: 'buildRepair' }); // key R: the most damaged in range
+    assert(w.hp === w.maxHp && A.p.inv.every((s) => !s), `full repair: hp ${w.hp}/${w.maxHp}, left ${JSON.stringify(A.p.inv.filter(Boolean))}`);
+    w.hp = 1;
+    const all = repairCostFor(A.p, w, w.maxHp - 1);
+    for (const [it, q] of Object.entries(all) as [ItemId, number][]) addItem(A.p.inv, it, Math.ceil(q / 2));
+    game.handleMessage(A.s, { t: 'buildRepair', id: w.id });
+    assert(w.hp > 1 && w.hp < w.maxHp, `partial repair: hp ${w.hp}`);
+    // Demolish: DEMOLISH_REFUND of what was paid.
+    A.p.inv = emptyInventory(INV_SIZE);
+    game.handleMessage(A.s, { t: 'demolish', id: w.id });
+    assert(!world.buildings.has(w.id), 'not demolished');
+    for (const [it, q] of Object.entries(w.paid) as [ItemId, number][]) {
+      assert(countItem(A.p.inv, it) === Math.floor(q * DEMOLISH_REFUND), `refund ${it}: ${countItem(A.p.inv, it)} of ${q}`);
+    }
+    clearBuilt();
+    return `full repair of ${missing} HP: ${JSON.stringify(full)}`;
+  });
+
+  check(`${tag} doors block monsters, not players; walls block both`, () => {
+    reset();
+    clearBuilt();
+    const home = spotAround(game, ha, 1.5, 4);
+    A.p.x = home.x;
+    A.p.y = home.y;
+    const t = buildTile(A.p);
+    const door = world.addBuilding('door_wood', t.x, t.y, A.p.name);
+    assert(tileBlocked(world, t.x, t.y, true) && !tileBlocked(world, t.x, t.y, false), 'door: monsters pass or players blocked');
+    removeBuilding(game, door);
+    const wall = world.addBuilding('wall_wood', t.x, t.y, A.p.name);
+    assert(tileBlocked(world, t.x, t.y, true) && tileBlocked(world, t.x, t.y, false), 'wall does not block');
+    removeBuilding(game, wall);
+    return `door at ${t.x},${t.y}`;
+  });
+
+  check(`${tag} raid: a raider sent at a walled-in core hits a wall (raidBuildingDamage), ${RAID_BUILDING_HITS} hits, then leaves; MonsterState.raid; a destroyed wall is gone with the wall_down alert`, () => {
+    reset();
+    clearBuilt();
+    world.day = 2;
+    setNight(game, true);
+    // A ring of strong walls 2 tiles around A's core (tiles the terrain already blocks stay as they are).
+    const walls: Building[] = [];
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== 2) continue;
+        const tx = ha.x + dx;
+        const ty = ha.y + dy;
+        if (world.buildingObjAt(tx, ty) || tileBlocked(world, tx, ty, true)) continue;
+        const w = world.addBuilding('wall_stone', tx, ty, A.p.name);
+        w.hp = w.maxHp = 1e6;
+        walls.push(w);
+      }
+    }
+    assert(walls.length >= 4, `only ${walls.length} walls`);
+    // A stays far away (the raider walks to the core, not after A).
+    const away = spotAround(game, ha, HOME_CLAIM_RADIUS + 20, HOME_CLAIM_RADIUS + 30);
+    A.p.x = away.x;
+    A.p.y = away.y;
+    const out = spotAround(game, ha, 6, 9);
+    const z = addMonster(game, 'zombie', out.x, out.y, { raidCoreId: ha.id });
+    z.hp = z.maxHp = 1e6;
+    assert(monsterState(z, world.simTime).raid === ha.id, 'raider not marked');
+    assert(alertsFor(game, A.p).includes('raid'), `alerts ${alertsFor(game, A.p)}`);
+    let t = 0;
+    for (; t < 120 && !z.leaving; t += 0.5) {
+      // Only this raider: the night raids of the online players would add more.
+      for (const m of [...game.monsters.values()]) if (m !== z) game.monsters.delete(m.id);
+      sim(game, 0.5);
+    }
+    assert(z.leaving, `raider never left (hits ${z.raidHits}, at ${fmt(z.x)},${fmt(z.y)})`);
+    assert(z.raidHits === RAID_BUILDING_HITS, `left after ${z.raidHits} hits`);
+    const damaged = walls.filter((w) => w.hp < w.maxHp);
+    assert(damaged.length >= 1, 'no wall was hit');
+    const lost = damaged.reduce((s, w) => s + w.maxHp - w.hp, 0);
+    const per = raidBuildingDamage(MONSTERS.zombie.damage * z.dmgMult, MONSTERS.zombie.buildingMult);
+    assert(lost === per * RAID_BUILDING_HITS, `walls lost ${lost}, ${per} a hit × ${RAID_BUILDING_HITS}`);
+    assert(monsterState(z, world.simTime).raid === undefined, 'leaving raider still marked');
+    // A wall at 1 HP broken by a raider: gone, buildingGone broadcast, wall_down alert for the owner.
+    const w0 = walls[0];
+    w0.hp = w0.maxHp = 1;
+    const mark = A.msgs.length;
+    damageBuilding(game, w0, 5, true);
+    assert(!world.buildings.has(w0.id), 'destroyed wall still there');
+    assert(A.msgs.slice(mark).some((m) => m.t === 'buildingGone' && m.id === w0.id), 'no buildingGone');
+    const al = alertsFor(game, A.p);
+    assert(al.includes('wall_down') && al.includes('raid'), `alerts after the wall fell: ${al}`);
+    assert(JSON.stringify(game.selfStateFor(A.p).alerts) === JSON.stringify(al), 'SelfState.alerts differs');
+    world.simTime += 11;
+    assert(!alertsFor(game, A.p).includes('wall_down'), 'wall_down alert did not expire');
+    game.monsters.clear();
+    clearBuilt();
+    setNight(game, false);
+    return `${walls.length} walls, left after ${z.raidHits} hits in ${fmt(t)} s, ${per} per hit`;
+  });
+
+  check(`${tag} raid marker: a stray monster hitting a wall of A's marks A's core for ${RAID_MARK_SEC}s`, () => {
+    reset();
+    clearBuilt();
+    world.day = 2;
+    setNight(game, true);
+    const home = spotAround(game, ha, 1.5, 4);
+    A.p.x = home.x;
+    A.p.y = home.y;
+    const t = buildTile(A.p);
+    const wall = world.addBuilding('wall_wood', t.x, t.y, A.p.name);
+    const stray = addMonster(game, 'wolf', t.x + 0.5, t.y + 1.5);
+    assert(monsterState(stray, world.simTime).raid === undefined, 'stray marked before any hit');
+    stray.nextAttack = 0;
+    game.mobs.hitBuilding(stray, wall);
+    assert(monsterState(stray, world.simTime).raid === ha.id, 'stray not marked after a wall hit');
+    stray.hitCoreAt = world.simTime - RAID_MARK_SEC - 0.5;
+    assert(monsterState(stray, world.simTime).raid === undefined, `still marked ${RAID_MARK_SEC}s after its last hit`);
+    game.monsters.clear();
+    clearBuilt();
+    setNight(game, false);
+  });
+
+  // ---- Days 1–2 safe zone (SAFE_RADIUS around the own core)
+  check(`${tag} day 1: within ${SAFE_RADIUS} of the own core no monster attacks (except raiders); outside every monster within ${HUNT_ALERT_RANGE} joins the hunt; the hunted alert`, () => {
+    reset();
+    world.day = 1;
+    setNight(game, false);
+    const safe = spotAround(game, ha, 2, SAFE_RADIUS - 0.5);
+    A.p.x = safe.x;
+    A.p.y = safe.y;
+    const w = addMonster(game, 'wolf', safe.x + 0.9, safe.y);
+    sim(game, 3);
+    assert(A.p.hp === A.p.eff.maxHp, `sheltered player hurt: ${A.p.hp}`);
+    assert(!w.huntKey, 'wolf hunts a sheltered player');
+    assert(!alertsFor(game, A.p).includes('hunted'), 'hunted alert in the safe zone');
+    game.monsters.clear();
+    const outside = spotAround(game, ha, SAFE_RADIUS + 3, SAFE_RADIUS + 6);
+    A.p.x = outside.x;
+    A.p.y = outside.y;
+    const farDx = (outside.x < world.w / 2 ? 1 : -1) * (HUNT_ALERT_RANGE - 4);
+    const far = addMonster(game, 'wolf', outside.x + farDx, outside.y);
+    const d0 = Math.hypot(far.x - A.p.x, far.y - A.p.y);
+    sim(game, 0.1);
+    assert(far.huntKey === A.p.key, `wolf ${fmt(d0)} away did not join the hunt`);
+    assert(alertsFor(game, A.p).includes('hunted'), `alerts ${alertsFor(game, A.p)}`);
+    sim(game, 1.5);
+    const d1 = Math.hypot(far.x - A.p.x, far.y - A.p.y);
+    assert(d1 < d0 - 1, `hunter did not come closer (${fmt(d0)} -> ${fmt(d1)})`);
+    heal(A.p);
+    return `wolf ${fmt(d0)} -> ${fmt(d1)} tiles`;
+  });
+
+  check(`${tag} day 1: at most ${HUNTERS_PER_TRIP_BASE}+day hunters per trip; refills after ${HUNTER_REFILL_SEC}s back inside`, () => {
+    reset();
+    world.day = 1;
+    setNight(game, false);
+    const outside = spotAround(game, ha, SAFE_RADIUS + 4, SAFE_RADIUS + 8);
+    A.p.huntersSent = 0;
+    A.p.danger = false;
+    A.p.hunterAcc = 0;
+    let maxSent = 0;
+    for (let s = 0; s < 60; s++) {
+      A.p.x = outside.x;
+      A.p.y = outside.y;
+      heal(A.p);
+      sim(game, 1);
+      for (const m of [...game.monsters.values()]) if (Math.hypot(m.x - A.p.x, m.y - A.p.y) <= 20) game.monsters.delete(m.id);
+      maxSent = Math.max(maxSent, A.p.huntersSent);
+    }
+    const budget = HUNTERS_PER_TRIP_BASE + world.day;
+    assert(maxSent === budget, `${maxSent} hunters sent in 60 s (budget ${budget})`);
+    const home = spotAround(game, ha, 1.5, 4);
+    A.p.x = home.x;
+    A.p.y = home.y;
+    sim(game, HUNTER_REFILL_SEC - 2);
+    assert(A.p.huntersSent === budget, 'budget refilled too early');
+    sim(game, 3);
+    assert(A.p.huntersSent === 0, 'budget did not refill');
+    return `budget ${budget}`;
+  });
+
+  check(`${tag} day 1: back inside the safe zone the hunters give up (walk away); night raiders still attack`, () => {
+    reset();
+    world.day = 1;
+    setNight(game, false);
+    const edge = spotAround(game, ha, SAFE_RADIUS + 1, SAFE_RADIUS + 2.5);
+    const safe = spotAround(game, ha, SAFE_RADIUS - 2.5, SAFE_RADIUS - 0.5);
+    A.p.x = safe.x;
+    A.p.y = safe.y;
+    const hunter = addMonster(game, 'wolf', edge.x, edge.y, { huntKey: A.p.key });
+    sim(game, 0.2);
+    assert(!hunter.huntKey && hunter.leaving, 'hunter did not give up');
+    sim(game, 3);
+    assert(A.p.hp === A.p.eff.maxHp, `hurt in the safe zone: ${A.p.hp}`);
+    game.monsters.clear();
+    setNight(game, true);
+    const r = addMonster(game, 'zombie', safe.x + 0.9, safe.y, { raidCoreId: ha.id });
+    r.x = safe.x + 0.8;
+    r.y = safe.y;
+    sim(game, 2);
+    const lost = A.p.eff.maxHp - A.p.hp;
+    assert(lost > 0, 'the raider did not attack');
+    heal(A.p);
+    setNight(game, false);
+    return `raider hit for ${fmt(lost)}`;
+  });
+
+  check(`${tag} day 3: a night hunter left over from day 2 stops hunting and burns in the sun`, () => {
+    reset();
+    world.day = 3;
+    setNight(game, false);
+    const spot = spotAround(game, ha, HOME_CLAIM_RADIUS + 3, HOME_CLAIM_RADIUS + 6);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    const hunter = addMonster(game, 'zombie', spot.x + 8, spot.y, { huntKey: A.p.key, noBurn: true });
+    const hp0 = hunter.hp;
+    sim(game, 0.2);
+    assert(!hunter.huntKey && !hunter.noBurn, `hunter: huntKey ${hunter.huntKey}, noBurn ${hunter.noBurn}`);
+    sim(game, 2);
+    const burnt = !game.monsters.has(hunter.id) || hunter.hp < hp0;
+    assert(burnt, `the leftover hunter does not burn (${fmt(hp0)} -> ${fmt(hunter.hp)})`);
+    heal(A.p);
+    return `hunter hp ${fmt(hp0)} -> ${game.monsters.has(hunter.id) ? fmt(hunter.hp) : 'burnt'}`;
+  });
+
+  check(`${tag} night 4: outside every claim zombies stalk the player (at most nightStalkers(day) a trip, stalked alert); back home they raid that core; at dawn they stop`, () => {
+    try {
+      return stalkTest();
+    } finally {
+      game.monsters.clear();
+    }
+  });
+  function stalkTest(): string {
+    reset();
+    world.day = 4;
+    setNight(game, true);
+    const spot = spotAround(game, ha, HOME_CLAIM_RADIUS + 3, HOME_CLAIM_RADIUS + 6);
+    assert(!insideAnyClaim(world.byType('core'), spot.x, spot.y), 'spot inside a claim');
+    const budget = nightStalkers(world.day);
+    const lv = A.p.level;
+    A.p.level = 30;
+    refreshEffects(A.p);
+    let maxSent = 0;
+    let stalked = false;
+    for (let s = 0; s < 160; s++) {
+      A.p.x = spot.x;
+      A.p.y = spot.y;
+      heal(A.p);
+      sim(game, 0.25);
+      maxSent = Math.max(maxSent, A.p.stalkSent);
+      stalked ||= alertsFor(game, A.p).includes('stalked');
+    }
+    A.p.level = lv;
+    refreshEffects(A.p);
+    heal(A.p);
+    assert(maxSent === budget, `${maxSent} stalkers sent in 40 s (budget ${budget})`);
+    assert(stalked, 'no stalked alert');
+    const stalkers = [...game.monsters.values()].filter((m) => m.stalker && m.huntKey === A.p.key);
+    assert(stalkers.length >= 1, 'no stalker hunting A');
+    const z = stalkers[0];
+    const scale = monsterScale(4, true);
+    assert(Math.abs(z.dmgMult - scale.damage) < 1e-9, `stalker damage ×${z.dmgMult}, want ×${scale.damage}`);
+    const home = spotAround(game, ha, 1.5, HOME_CLAIM_RADIUS - 1);
+    A.p.x = home.x;
+    A.p.y = home.y;
+    sim(game, 0.2 + COMBAT.monsterWindupSec);
+    assert(!z.huntKey && !z.stalker && z.raidCoreId === ha.id && !z.leaving, `stalker: huntKey ${z.huntKey}, raid ${z.raidCoreId}, leaving ${!!z.leaving}`);
+    game.monsters.clear();
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    const z2 = addMonster(game, 'zombie', spot.x + 8, spot.y, { huntKey: A.p.key, stalker: true });
+    setNight(game, false);
+    sim(game, 0.2);
+    assert(!z2.huntKey && !z2.stalker && !z2.noBurn, `at dawn: huntKey ${z2.huntKey}, stalker ${z2.stalker}`);
+    heal(A.p);
+    return `${budget} stalkers, raid ${ha.id}`;
+  }
+
+  check(`${tag} day 3: no safe zone any more (a wolf next to a player attacks, even near the core)`, () => {
+    reset();
+    world.day = 3;
+    setNight(game, false);
+    const spot = spotAround(game, ha, 2, SAFE_RADIUS - 1);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    const w = addMonster(game, 'wolf', spot.x + 0.9, spot.y);
+    w.x = spot.x + 0.8;
+    w.y = spot.y;
+    sim(game, 2);
+    assert(A.p.hp < A.p.eff.maxHp, 'wolf did not attack on day 3');
+    heal(A.p);
+  });
+
+  check(`${tag} alerts: no_station after a craft without its station (expires); crafting next to a workbench; boss alert for a hurt boss within 20 tiles`, () => {
+    reset();
+    clearBuilt();
+    world.day = 3;
+    setNight(game, false);
+    const spot = spotAround(game, ha, HOME_CLAIM_RADIUS + 3, HOME_CLAIM_RADIUS + 8);
+    A.p.x = spot.x;
+    A.p.y = spot.y;
+    A.p.inv = emptyInventory(INV_SIZE);
+    addItem(A.p.inv, 'wood', 5);
+    addItem(A.p.inv, 'stone', 12);
+    addItem(A.p.inv, 'fiber', 4);
+    game.handleMessage(A.s, { t: 'craft', recipe: 'stone_sword' });
+    assert(countItem(A.p.inv, 'stone_sword') === 0, 'crafted without a workbench');
+    assert(alertsFor(game, A.p).includes('no_station'), `alerts ${alertsFor(game, A.p)}`);
+    world.simTime += 4;
+    assert(!alertsFor(game, A.p).includes('no_station'), 'no_station did not expire');
+    const t = buildTile(A.p, 1, 2.5);
+    world.addBuilding('workbench', t.x, t.y, A.p.name);
+    game.handleMessage(A.s, { t: 'craft', recipe: 'stone_sword' });
+    assert(countItem(A.p.inv, 'stone_sword') === 1, 'not crafted next to the workbench');
+    const boss = addMonster(game, 'nest_lord', spot.x + 6, spot.y);
+    assert(!alertsFor(game, A.p).includes('boss'), 'boss alert before it noticed anyone');
+    boss.hp = boss.maxHp - 1;
+    assert(alertsFor(game, A.p).includes('boss'), 'no boss alert');
+    game.monsters.clear();
+    clearBuilt();
+  });
+
+  check(`${tag} combat: one pipeline (weapon × upgrade × Strength × gear Attack, rounded once; no fog); crits ×${COMBAT.critMult} with fx 'crit'; at least ${COMBAT.minDamage}`, () => {
     combatSetup();
     const spot = openStrip(2);
     A.p.x = spot.x;
@@ -1282,15 +1306,15 @@ function testSeed(seed: number): void {
       const hp0 = w.hp;
       hit(game, A, w.id);
       const dealt = hp0 - w.hp;
-      const exp = want(16, 1, { upgrade: 2, env: night ? FOG_DAMAGE_MULT : 1, crit });
-      const manual = Math.max(1, Math.round(16 * 1.4 * A.p.eff.damageMult * A.p.power.meleeMult * 1.1 * (night ? FOG_DAMAGE_MULT : 1) * (crit ? A.p.power.critMult : 1)));
+      const exp = want(16, 1, { upgrade: 2, crit });
+      const manual = Math.max(1, Math.round(16 * 1.4 * A.p.eff.damageMult * A.p.power.meleeMult * 1.1 * (crit ? A.p.power.critMult : 1)));
       assert(exp === manual && dealt === exp, `night=${night} crit=${crit}: dealt ${dealt}, pipeline ${exp}, by hand ${manual}`);
       const fx = A.msgs.slice(mark).filter((m) => m.t === 'fx' && (m.kind === 'crit' || m.kind === 'dmg'));
       assert(fx.length === 1 && fx[0].t === 'fx' && fx[0].kind === (crit ? 'crit' : 'dmg'), `fx ${JSON.stringify(fx)}`);
       notes.push(`${night ? 'night' : 'day'}${crit ? ' crit' : ''} ${dealt}`);
     }
-    // Bare hands (5) in the fog: 0.5 → at least minDamage.
-    assert(playerHitDamage({ base: 5, upgrade: 0, strengthMult: 1, gearAtk: 0, skillMult: 1, envMult: FOG_DAMAGE_MULT, crit: false }) === COMBAT.minDamage, 'min damage');
+    // A tiny hit (×0.1) still does at least minDamage.
+    assert(playerHitDamage({ base: 5, upgrade: 0, strengthMult: 1, gearAtk: 0, skillMult: 1, envMult: 0.1, crit: false }) === COMBAT.minDamage, 'min damage');
     assert(critChance(weaponStats('stone_sword'), 0) === ITEMS.stone_sword.crit && critChance(weaponStats(null), 0) === COMBAT.baseCritChance, 'crit chances');
     assert(critChance(weaponStats('guardian_sword'), 5) === COMBAT.maxCritChance, 'crit cap');
     setNight(game, false);
@@ -1510,7 +1534,7 @@ function testSeed(seed: number): void {
     game.monsters.clear();
   });
 
-  check(`${tag} skills: owned skills, the bar (sanitized), refusals (empty, cooldown, GCD, stamina, ammo, weapon, fence, dead)`, () => {
+  check(`${tag} skills: owned skills, the bar (sanitized), refusals (empty, cooldown, GCD, stamina, ammo, weapon, dead)`, () => {
     // Since 2026-12-18 skills are owned levels (scrolls, S2's test-scrolls); this test sets them directly.
     combatSetup({ heavy_strike: 1, second_wind: 1, whirlwind: 1 });
     A.p.level = 4;
@@ -1590,28 +1614,6 @@ function testSeed(seed: number): void {
       'Không có quái',
     );
     game.monsters.clear();
-    // Fence: inside the own fence, a monster just outside: refused like a normal hit.
-    const fr = fenceRadius(ha.level ?? 1);
-    let fenceNote = 'fence (no spot)';
-    for (let k = 0; k < 24; k++) {
-      const ang = (k / 24) * Math.PI * 2;
-      const ix = ha.x + 0.5 + Math.cos(ang) * (fr - 0.45);
-      const iy = ha.y + 0.5 + Math.sin(ang) * (fr - 0.45);
-      const ox = ha.x + 0.5 + Math.cos(ang) * (fr + 0.75);
-      const oy = ha.y + 0.5 + Math.sin(ang) * (fr + 0.75);
-      if (!spotFree(world, ix, iy) || circleBlocked(world, ox, oy, 0.35, true)) continue;
-      A.p.x = ix;
-      A.p.y = iy;
-      const f = monAt('wolf', ox, oy);
-      const wHp = f.hp;
-      A.p.lastSkillToastAt = -1e9;
-      const m0 = A.msgs.length;
-      skillCast(A, 1, f.x, f.y, f.id);
-      assert(f.hp === wHp && toastsSince(A, m0).some((t) => t.includes('hàng rào')), `through the fence: ${f.hp}/${wHp} ${toastsSince(A, m0)}`);
-      fenceNote = 'fence';
-      break;
-    }
-    notes.push(fenceNote);
     game.monsters.clear();
     // Dead: nothing, silently.
     A.p.dead = true;
@@ -2117,16 +2119,20 @@ function testSeed(seed: number): void {
     game.handleMessage(A.s, { t: 'marketPost', give: { item: 'stone_sword', qty: 1 }, want: { item: 'coin', qty: 10 } });
     assert(A.p.inv[0]?.rar === 3 && toastTexts(mark).some((t) => t.includes('đồ thường')), `market: ${toastTexts(mark)}`);
     assert(!isPlainSlot(rare) && isPlainSlot({ item: 'stone_sword', qty: 1 }), 'isPlainSlot');
-    // Crafting a weapon rolls a rarity (or not) and keeps it in the bag; reforge needs a stone and the fence.
+    // Crafting a weapon rolls a rarity (or not) and keeps it in the bag; reforge needs a stone and an own workbench.
     A.p.inv = emptyInventory(INV_SIZE);
     A.p.inv[0] = { item: 'stone_sword', qty: 1, rar: 2, aff: [{ id: 'str', v: 3 }, { id: 'agi', v: 3 }] };
-    A.p.x = ha.x + 0.5;
-    A.p.y = ha.y + 0.5;
+    const benchSpot = spotAround(game, ha, 1.5, 4);
+    A.p.x = benchSpot.x;
+    A.p.y = benchSpot.y;
+    const bt = buildTile(A.p, 1, 2.5);
+    const bench = world.addBuilding('workbench', bt.x, bt.y, A.p.name);
     game.handleMessage(A.s, { t: 'reforge', slot: 0 });
     assert(A.p.inv[0]?.aff?.[0].v === 3 && A.p.inv[0]?.aff?.[1].v === 3, 'reforged without a stone');
     addItem(A.p.inv, 'reforge_stone', 1);
     game.handleMessage(A.s, { t: 'reforge', slot: 0 });
     assert(countItem(A.p.inv, 'reforge_stone') === 0 && A.p.inv[0]?.rar === 2 && A.p.inv[0]?.aff?.length === 2, `reforge ${JSON.stringify(A.p.inv[0])}`);
+    removeBuilding(game, bench);
     return `rolled ${JSON.stringify(sl.aff)}`;
   });
 

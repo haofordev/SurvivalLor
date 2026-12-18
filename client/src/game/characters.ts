@@ -64,6 +64,9 @@ export const MONSTER_TOP: Record<MonsterKind, number> = {
   necromancer: 1.25,
   rock_golem: 1.4,
   deer: 1.25,
+  lair_core: 1.3,
+  lair_egg: 1.15,
+  lair_totem: 1.7,
 };
 /** Half width of each figure on screen, in tiles (pick boxes). */
 export const MONSTER_HALF_W: Record<MonsterKind, number> = {
@@ -81,6 +84,9 @@ export const MONSTER_HALF_W: Record<MonsterKind, number> = {
   necromancer: 0.38,
   rock_golem: 0.65,
   deer: 0.45,
+  lair_core: 0.75,
+  lair_egg: 0.5,
+  lair_totem: 0.35,
 };
 /** Flying monsters hover this high (tiles). */
 export const FLY_HEIGHT: Partial<Record<MonsterKind, number>> = { bat: 0.72 };
@@ -370,6 +376,10 @@ export class Figures {
     const kind = st.kind;
     const def = MONSTERS[kind];
     if (!def) return;
+    if (kind === 'lair_core' || kind === 'lair_egg' || kind === 'lair_totem') {
+      drawLairTarget(ctx, kind, now, dying, now - m.flashAt, ax, ay, s, m.id);
+      return;
+    }
     const a = this.anim(m);
     const fe = now - m.flashAt;
     const hurt = fe >= 0 && fe < 150 ? 1 - fe / 150 : 0;
@@ -997,3 +1007,114 @@ function fishLine(ctx: CanvasRenderingContext2D, tx: number, ty: number, ax: num
 // keep the old helpers referenced (rarity colours by index)
 void GEAR_TIERS;
 void CLASS_OF_INDEX;
+
+// ---------------------------------------------------------------- lair targets (static objectives)
+
+/** Static lair objective (heart / egg / totem) at foot (ax, ay), s as for the auras (device px per tile). */
+function drawLairTarget(ctx: CanvasRenderingContext2D, kind: MonsterKind, now: number, dying: number, flashMs: number, ax: number, ay: number, s: number, id: string): void {
+  const u = s; // same units as the auras (tiles)
+  let seed = 0;
+  for (let i = 0; i < id.length; i++) seed = (seed * 31 + id.charCodeAt(i)) & 1023;
+  const t = now / 1000 + seed;
+  const a0 = ctx.globalAlpha;
+  const fade = dying >= 0 ? Math.max(0, 1 - dying) : 1;
+  ctx.save();
+  ctx.setTransform(u, 0, 0, u, ax, ay);
+  ctx.globalAlpha = a0 * fade;
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, kind === 'lair_totem' ? 0.35 : 0.6, 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (kind === 'lair_core') {
+    const p = 1 + 0.06 * Math.sin(t * 3.2);
+    // tendrils
+    ctx.strokeStyle = '#5a1a2a';
+    ctx.lineWidth = 0.08;
+    for (let k = 0; k < 6; k++) {
+      const an = (k / 6) * Math.PI * 2 + 0.3;
+      ctx.beginPath();
+      ctx.moveTo(0, -0.1);
+      ctx.quadraticCurveTo(Math.cos(an) * 0.5, -0.05 + Math.sin(an) * 0.12, Math.cos(an) * 0.85, Math.sin(an) * 0.25);
+      ctx.stroke();
+    }
+    const g = ctx.createRadialGradient(-0.12, -0.75, 0.05, 0, -0.55, 0.65 * p);
+    g.addColorStop(0, '#ff7a8a');
+    g.addColorStop(0.5, '#a8243a');
+    g.addColorStop(1, '#3a0a16');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(0, -0.5, 0.58 * p, 0.52 * p, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // veins
+    ctx.strokeStyle = 'rgba(255,170,190,0.5)';
+    ctx.lineWidth = 0.03;
+    for (let k = 0; k < 4; k++) {
+      ctx.beginPath();
+      ctx.moveTo(-0.3 + k * 0.2, -0.85);
+      ctx.quadraticCurveTo(-0.2 + k * 0.15, -0.5, -0.25 + k * 0.18, -0.15);
+      ctx.stroke();
+    }
+    ctx.fillStyle = `rgba(255,60,90,${(0.2 + 0.15 * Math.sin(t * 3.2)).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, -0.5, 0.8 * p, 0.7 * p, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'lair_egg') {
+    const wob = Math.sin(t * 2.4) * 0.04;
+    ctx.rotate(wob);
+    const g = ctx.createRadialGradient(-0.12, -0.8, 0.05, 0, -0.5, 0.6);
+    g.addColorStop(0, '#f4ecc8');
+    g.addColorStop(0.6, '#b8a870');
+    g.addColorStop(1, '#5a4e2a');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, -1.05);
+    ctx.bezierCurveTo(0.42, -1.0, 0.5, -0.1, 0, -0.02);
+    ctx.bezierCurveTo(-0.5, -0.1, -0.42, -1.0, 0, -1.05);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(70,90,40,0.55)';
+    for (let k = 0; k < 6; k++) {
+      ctx.beginPath();
+      ctx.arc(-0.2 + ((k * 37) % 40) / 100, -0.25 - ((k * 53) % 70) / 100, 0.045, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // something moves inside
+    ctx.fillStyle = `rgba(120,200,80,${(0.12 + 0.1 * Math.sin(t * 4)).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, -0.5, 0.25, 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // totem: dark pole, glowing runes, a skull on top
+    ctx.fillStyle = '#2a2026';
+    ctx.fillRect(-0.13, -1.5, 0.26, 1.5);
+    ctx.fillStyle = '#3a2e34';
+    ctx.fillRect(-0.13, -1.5, 0.08, 1.5);
+    ctx.fillStyle = '#d8d0c0';
+    ctx.beginPath();
+    ctx.arc(0, -1.6, 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1010';
+    ctx.fillRect(-0.09, -1.65, 0.06, 0.06);
+    ctx.fillRect(0.03, -1.65, 0.06, 0.06);
+    const glow = 0.55 + 0.45 * Math.sin(t * 2.6);
+    ctx.fillStyle = `rgba(190,80,255,${glow.toFixed(3)})`;
+    for (let k = 0; k < 4; k++) {
+      const yy = -1.3 + k * 0.3;
+      ctx.fillRect(-0.05, yy, 0.1, 0.04);
+      ctx.fillRect(-0.02, yy - 0.05, 0.04, 0.14);
+    }
+    ctx.fillStyle = `rgba(190,80,255,${(0.12 * glow).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, -0.8, 0.45, 0.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (flashMs >= 0 && flashMs < 150) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(255,255,255,${(0.35 * (1 - flashMs / 150)).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, kind === 'lair_totem' ? -0.8 : -0.5, 0.6, kind === 'lair_totem' ? 0.95 : 0.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.globalAlpha = a0;
+}

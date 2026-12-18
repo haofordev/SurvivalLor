@@ -7,7 +7,6 @@
  */
 import {
   ESSENCE_PER_LEVEL,
-  REPAIR_ARMOR_PER_WOOD,
   TALENTS,
   TALENT_BRANCHES,
   TALENT_ESSENCE_CAP,
@@ -217,9 +216,9 @@ export class TalentPanel extends Panel {
       ['🪓 Sức chặt cây', `+${e.gatherBonus.tree}`, e.gatherBonus.tree > 0],
       ['⛏️ Sức đập đá', `+${e.gatherBonus.rock}`, e.gatherBonus.rock > 0],
       ['🫐 Sức hái', `+${e.gatherBonus.bush}`, e.gatherBonus.bush > 0],
-      ['🔨 Nguyên liệu nâng cấp / gia cố nhà', pct(e.houseCostMult - 1), e.houseCostMult !== 1],
-      ['🧰 Giáp hồi mỗi gỗ khi sửa', String(e.repairPerWood), e.repairPerWood !== REPAIR_ARMOR_PER_WOOD],
-      ['🗼 Sát thương tháp nhà', pct(e.turretDamageMult - 1), e.turretDamageMult !== 1],
+      ['🔨 Nguyên liệu xây dựng', pct(e.buildCostMult - 1), e.buildCostMult !== 1],
+      ['🧰 Nguyên liệu sửa công trình', pct(e.repairCostMult - 1), e.repairCostMult !== 1],
+      ['🗼 Sát thương tháp canh', pct(e.turretDamageMult - 1), e.turretDamageMult !== 1],
     ];
     // Round B effects: listed only when a talent changes them (42 talents would make a very long list).
     const extra: [string, string, boolean][] = [

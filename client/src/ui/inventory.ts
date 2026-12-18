@@ -124,7 +124,7 @@ export class InventoryPanel extends Panel {
     }
     const stones = countItem(inv, 'reforge_stone');
     const slot = this.picked;
-    const why = stones <= 0 ? `Cần ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name} (chế tạo từ nguyên liệu quái)` : !home ? 'Về trong hàng rào nhà để rèn lại' : '';
+    const why = stones <= 0 ? `Cần ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name} (chế tạo từ nguyên liệu quái)` : !home ? 'Đứng gần bàn chế tạo để rèn lại' : '';
     this.actions.classList.remove('hidden');
     this.actions.replaceChildren(
       slotNameEl(picked, 'inv-act-name'),

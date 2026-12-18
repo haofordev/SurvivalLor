@@ -7,6 +7,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import {
+  NODE_CHUNK,
+  charTerrain,
   HIT_RANGE,
   PLAYER_RADIUS,
   PLAYER_SPEED,
@@ -161,7 +163,8 @@ export type Msg<K extends S2C['t']> = Extract<S2C, { t: K }>;
 export class LiveWorld implements CollisionWorld {
   readonly w: number;
   readonly h: number;
-  private readonly terrain: string;
+  /** Decoded terrain (welcome chars are atlas.ts terrainChar; terrainPatch updates it). */
+  private readonly terrain: Uint8Array;
   readonly nodes = new Map<number, NodeState>();
   readonly buildings = new Map<string, BuildingState>();
   private readonly bGrid = new Map<number, BuildingState>();
@@ -169,13 +172,14 @@ export class LiveWorld implements CollisionWorld {
   constructor(wel: Msg<'welcome'>) {
     this.w = wel.w;
     this.h = wel.h;
-    this.terrain = wel.terrain;
+    this.terrain = new Uint8Array(wel.w * wel.h);
+    for (let i = 0; i < this.terrain.length; i++) this.terrain[i] = charTerrain(wel.terrain[i] ?? '0');
     for (const n of wel.nodes) this.nodes.set(n.y * this.w + n.x, n);
     for (const b of wel.buildings) this.setBuilding(b);
   }
 
   terrainAt(x: number, y: number): Terrain {
-    return Number(this.terrain[y * this.w + x]) as Terrain;
+    return this.terrain[y * this.w + x] as Terrain;
   }
 
   nodeAt(x: number, y: number): NodeKind | null {
@@ -202,6 +206,17 @@ export class LiveWorld implements CollisionWorld {
     if (m.t === 'node') this.nodes.set(m.node.y * this.w + m.node.x, m.node);
     else if (m.t === 'nodeGone') {
       for (const [k, n] of this.nodes) if (n.id === m.id) this.nodes.delete(k);
+    } else if (m.t === 'nodeChunks') {
+      // A chunk's nodes are replaced wholesale (NODE_CHUNK × NODE_CHUNK, index cy * ceil(w / NODE_CHUNK) + cx).
+      const cols = Math.ceil(this.w / NODE_CHUNK);
+      for (const ch of m.chunks) {
+        const cx = ch.c % cols;
+        const cy = Math.floor(ch.c / cols);
+        for (const [k, n] of this.nodes) if (Math.floor(n.x / NODE_CHUNK) === cx && Math.floor(n.y / NODE_CHUNK) === cy) this.nodes.delete(k);
+        for (const n of ch.nodes) this.nodes.set(n.y * this.w + n.x, n);
+      }
+    } else if (m.t === 'terrainPatch') {
+      for (const [x, y, t] of m.tiles) if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.terrain[y * this.w + x] = t;
     } else if (m.t === 'building') this.setBuilding(m.b);
     else if (m.t === 'buildingGone') {
       const b = this.buildings.get(m.id);

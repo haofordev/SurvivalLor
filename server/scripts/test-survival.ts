@@ -39,9 +39,8 @@ import {
   blueprintItem,
   countItem,
   emptyInventory,
-  fenceRadius,
   hasStatus,
-  insideAnyFence,
+  insideAnyClaim,
   isNight,
   spoilChance,
   vitalMax,
@@ -186,7 +185,7 @@ function testSeed(seed: number): void {
   };
   const atHouse = (p: Player) => {
     const b = world.coreOf(p.key)!;
-    // A free spot inside the fence, within 2 tiles of the house.
+    // A free spot within 2.5 tiles of the core (sleep range, own claim).
     for (let r = 1; r <= 2.5; r += 0.25) {
       for (let k = 0; k < 16; k++) {
         const x = b.x + 0.5 + Math.cos((k / 16) * Math.PI * 2) * r;
@@ -200,13 +199,13 @@ function testSeed(seed: number): void {
     }
     throw new CheckError('no free spot near the house');
   };
-  /** A free land spot outside every fence (and 10+ tiles from every house) where waterNear(range) matches `want`. */
+  /** A free land spot outside every claim (and 10+ tiles from every core) where waterNear(range) matches `want`. */
   const findSpot = (want: (w: { fresh: boolean; sea: boolean }) => boolean, range: number): { x: number; y: number } | null => {
     for (let ty = 2; ty < world.h - 2; ty++) {
       for (let tx = 2; tx < world.w - 2; tx++) {
         const x = tx + 0.5;
         const y = ty + 0.5;
-        if (!spotFree(world, x, y) || insideAnyFence(cores, x, y)) continue;
+        if (!spotFree(world, x, y) || insideAnyClaim(cores, x, y)) continue;
         let near = false;
         for (const b of cores) if (Math.hypot(b.x - x, b.y - y) < 10) near = true;
         if (near) continue;
@@ -342,10 +341,14 @@ function testSeed(seed: number): void {
     mark = A.msgs.length;
     use(A, blueprintItem('herbal_medicine'));
     assert(countItem(A.p.inv, blueprintItem('herbal_medicine')) === 1 && toasts(A, mark).some((t) => t.includes('đã biết')), `known: ${toasts(A, mark)}`);
-    // In the fence the campfire station counts; the water bottle comes back.
+    // Build mode: a real campfire within STATION_RANGE (the home no longer counts as every station); the water bottle comes back.
+    const ft = [[-1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1], [-2, 0]].map(([dx, dy]) => ({ x: Math.floor(A.p.x) + dx, y: Math.floor(A.p.y) + dy })).find((t) => !world.buildingObjAt(t.x, t.y) && !world.nodeObjAt(t.x, t.y) && Math.hypot(t.x + 0.5 - A.p.x, t.y + 0.5 - A.p.y) <= 2.5);
+    assert(ft, 'no tile for a campfire');
+    const fire = world.addBuilding('campfire', ft.x, ft.y, A.p.name);
     game.handleMessage(A.s, { t: 'craft', recipe: 'herbal_medicine' });
+    world.removeBuilding(fire);
     assert(countItem(A.p.inv, 'herbal_medicine') === 1 && countItem(A.p.inv, 'empty_bottle') === 1 && countItem(A.p.inv, 'water_filtered') === 1, `craft: med ${countItem(A.p.inv, 'herbal_medicine')}, bottles ${countItem(A.p.inv, 'empty_bottle')}`);
-    // Medical recipes need a placed medical station, the fence is not enough.
+    // Medical recipes need a placed medical station.
     sv.learnBlueprint(A.p, 'medical_station');
     addItem(A.p.inv, 'antiseptic', 1);
     addItem(A.p.inv, 'herb', 4);
@@ -359,7 +362,7 @@ function testSeed(seed: number): void {
     assert(countItem(A.p.inv, 'medicine') === 1, 'medicine near a medical station');
   });
 
-  check(`${tag} sleep: bed at the house, tent out of fences by day, refusals, wake on move / attack / monster / rested`, () => {
+  check(`${tag} sleep: near the core, tent out of claims by day, refusals, wake on move / attack / monster / rested`, () => {
     reset(A.p);
     setNight(false);
     atHouse(A.p);
@@ -392,7 +395,7 @@ function testSeed(seed: number): void {
     A.p.lastCombatSim = world.simTime;
     vitals(0.25);
     assert(!A.p.surv.sleeping, 'combat did not wake');
-    // Tent: out of every fence, by day, tent in the bag.
+    // Tent: out of every claim, by day, tent in the bag.
     place(A.p, dry);
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'sleep' });
@@ -683,7 +686,6 @@ function testSeed(seed: number): void {
     const errs = serverErrors.slice(errorsBefore);
     assert(!errs.length, errs.join('\n'));
   });
-  void fenceRadius;
 }
 
 const seeds = process.argv.slice(2).map(Number).filter((n) => Number.isFinite(n));

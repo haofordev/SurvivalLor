@@ -16,7 +16,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Game sinh tồn nhiều người chơi trên trình duyệt, cho đồng nghiệp trong công ty chơi cùng. Host trên máy này hoặc một VPS. Đồ họa không quan trọng, chơi được và dễ vào là chính.
 - Người dùng nói tiếng Việt, nên trả lời bằng tiếng Việt.
 - Người dùng muốn nhanh: thích chia nhiều agent làm song song, hay hỏi "xong chưa". Hãy báo tiến độ ngắn gọn và ước lượng thời gian trung thực.
-- Repo: `git@github.com:haofordev/SurvivalLor.git`, chỉ một nhánh `main`. SSH đã cài trên máy người dùng; dùng git identity global của họ.
+- Repo: `git@github.com:haofordev/SurvivalLor.git`. Từ 2026-12-18 người dùng yêu cầu: commit và push lên nhánh `ether`, KHÔNG push `main` nữa. SSH đã cài trên máy người dùng; dùng git identity global của họ.
 
 ## Quyết định đã chốt với người dùng
 
@@ -154,6 +154,11 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - 10 lớp mới theo danh sách đã đề xuất ở đợt A: Thợ săn, Thợ khai thác (E), Kỹ sư, Thầy lang (D), Sát thủ, Pháp sư nguyên tố (C), lớp ẩn Triệu hồi sư (B), Kiếm thánh rừng (A), Kẻ gác đêm (S), Người lữ hành vĩnh cửu (SSS). Mỗi lớp 4 kỹ năng + 1 tuyệt kỹ (50 kỹ năng mới).
   - 29 thiên phú mới, 9 nhóm (thêm Chiến lợi phẩm, Chế tạo, Thám hiểm, Trồng trọt, Buôn bán); tổng 42.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (chỉ số, nội tại, kỹ năng, thiên phú, tỉ lệ rơi cuộn lớp, giá cuộn lớp ở cửa hàng 800 xu); điều kiện và câu gợi ý của 4 lớp ẩn; lớp ẩn tự mở khóa (không có cuộn rơi, cuộn chỉ admin tặng, gắn nhân vật) kèm 4 kỹ năng thường; kỹ năng lớp ẩn chỉ rơi / chế cho người đã mở lớp đó; thêm bậc S, SSS vào bảng rơi cuộn của Chúa hầm ngục, Hộ vệ cổ đại; chỉ số gốc lớp ẩn cao hơn.
+- Bản đồ lớn + ổ quái vĩnh viễn ("World Map Expansion & Monster Lair Rework") và quay lại tự xây, người dùng yêu cầu ngày 2026-12-18 (luật ở đầu `shared/atlas.ts` và `shared/build.ts`):
+  - Người dùng chọn: làm hết một lần (bản đồ, ổ quái, rương, bản đồ M, NPC, nhiệm vụ phụ, câu chuyện, cầu, thuyền, chìa khóa); reset sạch như nút Reset (chỉ giữ tài khoản, biệt danh); sương mù bản đồ riêng từng người cộng chung thị trấn.
+  - Ổ quái thành địa điểm vĩnh viễn có bên trong, dọn xong không bao giờ mọc lại (thay quyết định cũ "ổ hồi lại hôm sau +50%"), mỗi người góp sức nhận rương thưởng riêng, cổng hầm ngục mở vĩnh viễn. Rương ngẫu nhiên tối đa bậc D.
+  - Giữa lúc làm, người dùng yêu cầu thêm: "remove the house upgrade and fences, we should back to build freely, remove [outside the fences] decrease dmg and take more dmg, remove all the text warning or make the warning UX/UI". Người dùng chọn: giữ Lõi nhà (hồi sinh, kho, ngủ) không rào, không cấp; tự xây ở đâu cũng được; quái đêm phá tường, cửa tự xây; có đất riêng quanh Lõi nhà; cảnh báo chữ đổi thành biểu tượng HUD.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số trong `atlas.ts`, `build.ts` (384 × 384, 28 ổ, nguy hiểm 1–5, thưởng ổ, đất riêng 9 ô, vùng an toàn ngày 1–2 10 ô, 15 đòn phá công trình, giá sửa…), quặng sắt / đồng, thuyền, thẻ từ phòng thí nghiệm, nhiệm vụ cốt truyện mới (Thám hiểm, Dọn ổ quái, Dựng tường, Cửa gỗ, Bàn chế tạo, Tường đá, Tháp canh thay các nhiệm vụ nâng nhà).
 
 ## Trạng thái
 
@@ -334,12 +339,21 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - E2E Chrome headless của agent giao diện 21/21, ba lượt liền: vòng quay, bảng T, J, O, admin, tải lại trang giữa lúc quay. Chưa thử: vòng quay trên điện thoại, cuộn rơi từ quái trong trình duyệt.
 - Khi đưa lên server thật: chỉ đổi code; save cũ tự chuyển (thiên phú thành bậc, bẩm sinh thành lượt quay, điểm chưa dùng thành tinh hoa, lớp đang có thành lớp đã mở); cần khởi động lại server và mọi người F5.
 
-**Bậc F → SSS, đợt B (10 lớp mới có 4 lớp ẩn, 50 kỹ năng, 29 thiên phú): xong, đã kiểm tra ngày 2026-12-18; CHƯA commit, CHƯA lên server thật.**
+**Bậc F → SSS, đợt B (10 lớp mới có 4 lớp ẩn, 50 kỹ năng, 29 thiên phú): xong, đã kiểm tra ngày 2026-12-18; đã push; CHƯA lên server thật.**
 - Hợp đồng `shared/` do tôi viết (`classes.ts` `HIDDEN_UNLOCKS`, `CLASS_SCROLL_DROPS`; `power.ts` `CLASS_PASSIVES`, `BEAST_KINDS`; `progression.ts` 29 thiên phú và các trường `TalentEffects` mới; `skills.ts` 50 kỹ năng; `scrolls.ts` `droppableSkills`; `shop.ts` giá theo thiên phú), rồi 3 agent song song: S1 (server lớp: `server/src/feats.ts` mới kiểm tra lớp ẩn mỗi giây, nội tại lớp trong `classes.ts`, `combat.ts`, `skills.ts`, `status.ts`, cuộn lớp rơi trong `scrollDrops.ts`), S2 (server thiên phú: `server/src/talentHooks.ts` mới, gắn vào survival, structures, treasures, shop, market, dungeons, nests, boss, xp, players), giao diện (trang phục 10 lớp, bảng T 9 nhóm, bảng O có lớp ẩn "❔ ???" và gợi ý, J, cửa hàng, chợ, tooltip cuộn lớp).
 - Lựa chọn nhỏ của agent: "ban đêm" của Kẻ gác đêm theo đồng hồ thế giới (cả trong hầm); Ném đá, Phi dao bay qua rào, Kiếm lá thì không; cuộn lớp rơi được báo chat; thịt, da thêm của Thợ săn chỉ ngoài thế giới; +2 sức của Thợ khai thác chỉ khi dụng cụ đang cầm đã thu được nguồn đó; thành tích "màn sương đêm trăng máu" mất khi chết, không lưu; Nhặt xu cộng cả xu boss; Chịu rét không đẩy cảm nhận quá 22 °C; tưới cây lấy thời hạn dài hơn.
 - `npm run typecheck` sạch; test-world 178/178; test-rules 126/126; test-progression 8/8; test-scrolls 35/35; test-classes (mới) 21/21; test-talents (mới) 36/36; test-dungeon 38/38; test-monsters 30/30; test-survival 30/30; test-structures 26/26. E2E Chrome headless của agent giao diện 21/21.
-- Smoke đầy đủ: lượt đầu hỏng bước "rương báu ẩn" (bot outsider chờ snapshot quá giờ, cùng lúc bị sói giết); bước này giờ in khoảng cách, rương thấy được và thiên phú Thính báu khi hỏng.
+- Smoke đầy đủ: lượt đầu hỏng bước "rương báu ẩn" (bot outsider chờ snapshot quá giờ, cùng lúc bị sói giết); bước này giờ in khoảng cách, rương thấy được và thiên phú Thính báu khi hỏng. Lượt chạy lại (cổng 3943) qua hết 92 bước.
+- Đã commit `15159b1`, đẩy lên `main` và nhánh `ether` (người dùng yêu cầu).
 - Khi đưa lên server thật: chỉ đổi code; save cũ không cần chuyển (lớp mới, thiên phú mới, thành tích bắt đầu từ 0); cần khởi động lại server và mọi người F5.
+
+**Bản đồ lớn + ổ quái vĩnh viễn + tự xây lại: xong, đã kiểm tra ngày 2026-12-18; đã commit và push lên nhánh `ether` (không phải `main`); CHƯA lên server thật.**
+- Làm bằng 6 agent song song sau khi tôi viết hợp đồng `shared/atlas.ts`, `shared/build.ts`, `shared/lore.ts`, `server/src/atlasTypes.ts`: W (sinh bản đồ `mapgen.ts` viết lại, `world.ts`, `persist.ts` bản 4, `sites.ts`, `nodes.ts`, `ecology.ts` mới), L (`lairs.ts` mới thay `nests.ts` đã xóa, `dungeons.ts`, `dungeonmap.ts` 8 kiểu ổ, `treasures.ts` 9 loại rương), N (`explore.ts`, `nodestream.ts`, `npcs.ts`, `quests.ts`, `notes.ts`, `bridges.ts`, `atlasAdmin.ts` mới; 21 ghi chép trong `lore.ts`), H (bỏ hàng rào / cấp nhà / màn sương; `alerts.ts` mới, `buildings.ts`, `houses.ts`, quái phá tường), C1 (client vẽ địa hình mới, công trình, NPC, cửa ổ; `atlasArt.ts`), C2 (bản đồ M, NPC, sổ nhiệm vụ L, ghi chép, cảnh báo biểu tượng, thẻ Xây dựng, bảng Lõi nhà; `atlasUi.ts`, `npc.ts`, `quests.ts`, `lore.ts`, `atlas.css`).
+- Lựa chọn nhỏ của agent (người dùng chưa duyệt): nhận thưởng ổ khi túi đầy thì từ chối (không mất), ổ kiểu boss luôn có boss, rương ngẫu nhiên không trong 3 ô cửa ổ và mọc lại chỗ khác; `found` chỉ tính chỗ tự tìm; nhiệm vụ thứ 3 trở đi chờ nhiệm vụ trước; ghi chép +15 XP; thành phố 82 × 82, 4 sông, 3 đèo, tối thiểu 4 cầu (1–2 gãy), tối đa 22 chỗ nhà; cảnh báo tường vỡ 10 giây, thiếu trạm 3 giây; thị trấn cần cấp 3; trăng máu 120 XP + 20 xu; công trình sinh tồn tính vào giới hạn 400; sói sinh theo vùng trên mọi đất.
+- `npm run typecheck` sạch; test-world 459/459; test-rules 123/123; test-dungeon 38/38; test-monsters 28/28; test-survival 30/30; test-structures 26/26; test-progression 8/8; test-scrolls 35/35; test-classes 21/21; test-talents 36/36; test-lairs (mới) 31/31; test-atlas (mới) 20/20; smoke đầy đủ (cổng 3944) qua 105 bước, gồm `smoke-lairs.ts`, `smoke-atlas.ts`.
+- E2E Chrome headless của C2 20/20 với server thật (cổng tạm); C1 kiểm tra đồ họa bằng trang thử 11 cảnh. Ảnh ở scratchpad của phiên.
+- `smoke-lib.ts` `LiveWorld` giờ giải mã địa hình bằng `charTerrain` (trước dùng `Number(char)`, sai với ký tự base-36).
+- Khi đưa lên server thật: file thế giới bản 4 nên thế giới cũ được tự sao lưu (`backups/pre-v4-*`) và tạo thế giới mới (chơi lại từ ngày 1, giữ tài khoản, như người dùng đã chọn); cần khởi động lại server và mọi người F5.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
@@ -400,7 +414,7 @@ npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần s
   4. Báo người dùng, chờ đồng ý rồi mới đưa lên server thật.
 - Mỗi lần cập nhật: thêm mục mới ở đầu `CHANGELOG.md` (người chơi đọc, viết ngắn, tiếng Việt).
 - Git:
-  - Chỉ commit khi người dùng yêu cầu. Đẩy lên `main`.
+  - Chỉ commit khi người dùng yêu cầu. Đẩy lên nhánh `ether` (không đẩy `main`, người dùng yêu cầu ngày 2026-12-18).
   - Không commit `data/`, `client/dist`, `node_modules`.
   - Trước khi commit, quét để chắc không có mật khẩu trong file.
 

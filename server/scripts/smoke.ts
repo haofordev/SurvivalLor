@@ -3,7 +3,7 @@
  *
  * Basics: login / open / accounts / nick / move / gather / craft / night / close, restart, persistence.
  * House mode (smoke-v3.ts): houses + biome sites, innate talent, story goals, house upgrade / reinforce /
- * repair / storage, fences vs monsters, days 1–2, nests, towns, market, talents, boss, treasure,
+ * building / walls vs raiders / repair / storage, days 1–2, towns, market, talents, boss, treasure,
  * persistence across a restart, Blood Moon, and replacing an old v2 world.json by a fresh v3 world.
  * Then the NPC shop and item upgrades (smoke-shop.ts), the one-tool crafting rule, the player list and
  * direct trade between two players (smoke-trade.ts), gear + dungeons (smoke-dungeon.ts), and active skills
@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CloseCode, HOTBAR_SIZE, ITEMS, NODES, countItem, insideFence, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
+import { CloseCode, HOTBAR_SIZE, ITEMS, NODES, countItem, insideClaim, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
 import {
   ADMIN_PASSWORD,
   Client,
@@ -38,8 +38,10 @@ import {
   walkPath,
   type Msg,
 } from './smoke-lib';
+import { atlasMode } from './smoke-atlas';
 import { classesMode } from './smoke-classes';
 import { dungeonMode } from './smoke-dungeon';
+import { lairsMode } from './smoke-lairs';
 import { resetMode } from './smoke-reset';
 import { shopMode } from './smoke-shop';
 import { skillsMode } from './smoke-skills';
@@ -122,7 +124,7 @@ async function main(): Promise<void> {
       assert(r.ok && !r.isAdmin && r.username === 'tester', 'login by case-insensitive username failed');
     });
 
-    await step('tester connects: welcome with own house, spawn inside its fence', async () => {
+    await step('tester connects: welcome with own home core, spawn inside its claim', async () => {
       tester = track(await Client.open(testerToken, 'tester'));
       welcome = await tester.waitFor('welcome');
       const st = await tester.waitFor('status');
@@ -131,7 +133,7 @@ async function main(): Promise<void> {
       assert(welcome.cycleSeconds > 0, 'welcome.cycleSeconds missing');
       const house = welcome.buildings.find((b) => b.id === welcome.me.coreId);
       assert(house && house.type === 'core' && house.owner === 'tester', 'tester has no house in welcome');
-      assert(insideFence({ x: house.x, y: house.y, level: house.level ?? 1 }, welcome.x, welcome.y), 'spawn is not inside the fence');
+      assert(insideClaim(house, welcome.x, welcome.y), 'spawn is not inside the claim');
       return `${welcome.w}x${welcome.h}, house ${house.x},${house.y} (${house.biome}), spawn ${welcome.x.toFixed(1)},${welcome.y.toFixed(1)}`;
     });
 
@@ -301,6 +303,10 @@ async function main(): Promise<void> {
     if (want('skills')) await skillsMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
     // Classes (smoke-classes.ts): classless gathering, look, pathScroll refusal, class scrolls (starter items, same class refused), attributes, a skill per class, change.
     if (want('classes')) await classesMode({ clients });
+    // Atlas exploration and people (smoke-atlas.ts, agent N): welcome atlas fields, chunks, discovery, NPC, quest, note, bridge.
+    if (want('atlas')) await atlasMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
+    // Monster lairs (smoke-lairs.ts, agent L): reveal, enter, clearLair, claim once (kept over a reconnect), permanent dungeon.
+    if (want('lairs')) await lairsMode({ clients });
     // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
     if (want('reset')) await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
   } catch (err) {

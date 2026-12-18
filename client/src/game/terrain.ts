@@ -26,6 +26,17 @@ const BASE: Record<number, RGB> = {
   [Terrain.Rocky]: [126, 116, 101],
   [Terrain.DungeonFloor]: [70, 64, 74],
   [Terrain.DungeonWall]: [34, 30, 40],
+  // Atlas 2026-12-18
+  [Terrain.Mountain]: [72, 66, 60],
+  [Terrain.Shallow]: [92, 156, 176],
+  [Terrain.Road]: [150, 122, 84],
+  [Terrain.Pavement]: [92, 92, 96],
+  [Terrain.Floor]: [140, 110, 76],
+  [Terrain.Wall]: [60, 58, 60],
+  [Terrain.Bridge]: [52, 104, 160],
+  [Terrain.BrokenBridge]: [52, 104, 160],
+  [Terrain.LockedDoor]: [80, 82, 88],
+  [Terrain.Farmland]: [110, 82, 52],
 };
 
 /** Flat colours per terrain for the minimap / full map. */
@@ -37,6 +48,16 @@ export const MAP_COLORS: Record<number, RGB> = {
   [Terrain.Rocky]: [138, 128, 112],
   [Terrain.DungeonFloor]: [104, 96, 112],
   [Terrain.DungeonWall]: [30, 26, 36],
+  [Terrain.Mountain]: [92, 84, 76],
+  [Terrain.Shallow]: [104, 168, 190],
+  [Terrain.Road]: [176, 146, 100],
+  [Terrain.Pavement]: [120, 120, 126],
+  [Terrain.Floor]: [156, 124, 88],
+  [Terrain.Wall]: [64, 60, 64],
+  [Terrain.Bridge]: [150, 110, 62],
+  [Terrain.BrokenBridge]: [120, 70, 50],
+  [Terrain.LockedDoor]: [200, 60, 50],
+  [Terrain.Farmland]: [128, 96, 58],
 };
 export const MAP_DEEP_WATER: RGB = [38, 78, 130];
 const SHADES = 8;
@@ -71,6 +92,17 @@ export class TerrainLayer {
     private readonly world: ClientWorld,
     private readonly dungeon = false,
   ) {}
+
+  /** Drops the cached chunk canvases around tile (tx, ty) (terrain patch: a repaired bridge). */
+  invalidate(tx: number, ty: number): void {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const cx = Math.floor((tx + dx) / CH);
+        const cy = Math.floor((ty + dy) / CH);
+        this.cache.delete(cy * 4096 + cx);
+      }
+    }
+  }
 
   /**
    * Draws the chunks covering tiles [tx0..tx1]×[ty0..ty1] as iso diamonds: each chunk canvas (top-down, tile units)
@@ -127,7 +159,20 @@ export class TerrainLayer {
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const i = ty * w.w + tx;
-        if (w.terrain[i] !== Terrain.Water) continue;
+        const ter = w.terrain[i];
+        if (ter === Terrain.Shallow) {
+          // slow ripple rings on fords and banks
+          const h = w.hash[i];
+          const e = (t * 0.35 + h * 7) % 1;
+          if (h > 0.55) continue;
+          const cx = tx + 0.25 + ((h * 5.7) % 1) * 0.5;
+          const cy = ty + 0.25 + ((h * 9.3) % 1) * 0.5;
+          const r = 0.06 + e * 0.32;
+          ctx.moveTo(cx + r, cy);
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          continue;
+        }
+        if (ter !== Terrain.Water) continue;
         const h = w.hash[i];
         const s = Math.sin(t + h * 40);
         if (s < 0.55) continue;
@@ -144,10 +189,19 @@ export class TerrainLayer {
     ctx.stroke();
   }
 
+  /** Water-like for banks and foam (deep water, fords, bridge decks over water). */
   private isWater(tx: number, ty: number): boolean {
     const w = this.world;
     if (!w.inBounds(tx, ty)) return true;
-    return w.terrain[ty * w.w + tx] === Terrain.Water;
+    const t = w.terrain[ty * w.w + tx];
+    return t === Terrain.Water || t === Terrain.Shallow || t === Terrain.Bridge || t === Terrain.BrokenBridge;
+  }
+
+  private isDeep(tx: number, ty: number): boolean {
+    const w = this.world;
+    if (!w.inBounds(tx, ty)) return true;
+    const t = w.terrain[ty * w.w + tx];
+    return t === Terrain.Water || t === Terrain.BrokenBridge || t === Terrain.Bridge;
   }
 
   private renderChunk(cx: number, cy: number): HTMLCanvasElement {
@@ -170,7 +224,7 @@ export class TerrainLayer {
         const t = w.terrain[i];
         const shade = Math.floor(w.hash[i] * SHADES);
         let pal = PALETTE[t] ?? PALETTE[Terrain.Grass];
-        if (t === Terrain.Water && this.deepWater(tx, ty)) pal = DEEP_WATER;
+        if ((t === Terrain.Water || t === Terrain.Bridge || t === Terrain.BrokenBridge) && this.deepWater(tx, ty)) pal = DEEP_WATER;
         g.fillStyle = pal[shade];
         g.fillRect(x * TILE, y * TILE, TILE, TILE);
       }
@@ -262,6 +316,20 @@ export class TerrainLayer {
           this.drawFlagstones(g, tx, ty, px, py, h, h2, h3);
         } else if (t === Terrain.DungeonWall) {
           this.drawWall(g, tx, ty, px, py, h, h2, h3);
+        } else if (t === Terrain.Shallow) {
+          this.drawShallow(g, tx, ty, px, py, h, h2, h3);
+        } else if (t === Terrain.Road) {
+          this.drawRoad(g, tx, ty, px, py, h, h2, h3);
+        } else if (t === Terrain.Pavement) {
+          this.drawPavement(g, tx, ty, px, py, h, h2, h3);
+        } else if (t === Terrain.Floor || t === Terrain.LockedDoor) {
+          this.drawFloor(g, tx, ty, px, py, h, h2);
+        } else if (t === Terrain.Farmland) {
+          this.drawFarmland(g, tx, ty, px, py, h, h2, h3);
+        } else if (t === Terrain.Mountain || t === Terrain.Wall) {
+          this.drawWall(g, tx, ty, px, py, h, h2, h3);
+        } else if (t === Terrain.Bridge || t === Terrain.BrokenBridge) {
+          this.drawBridge(g, tx, ty, px, py, h, h2, t === Terrain.BrokenBridge);
         } else if (t === Terrain.Water) {
           // Iso banks: land up-left (−x) or up-right (−y) of a water tile stands above it, so a strip of earth bank
           // along that edge reads as a vertical face; then foam where the water meets it. Edges toward +x / +y only
@@ -410,7 +478,205 @@ export class TerrainLayer {
   }
 
   private deepWater(tx: number, ty: number): boolean {
-    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (!this.isWater(tx + dx, ty + dy)) return false;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (!this.isDeep(tx + dx, ty + dy)) return false;
     return true;
+  }
+
+  // ---------------------------------------------------------------- atlas terrains (2026-12-18)
+
+  /** Shallow water (fords, banks): light, sandy bottom pebbles, foam where it meets land. */
+  private drawShallow(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    g.fillStyle = 'rgba(210,190,130,0.22)';
+    for (let k = 0; k < 4; k++) {
+      g.beginPath();
+      g.ellipse(px + ((h3 * (k + 2) * 13.1) % 1) * 28 + 2, py + ((h2 * (k + 7) * 7.9) % 1) * 28 + 2, 2.2, 1.4, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.strokeStyle = 'rgba(230,248,255,0.25)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(px + 4 + h * 6, py + 10 + h2 * 10);
+    g.quadraticCurveTo(px + 14, py + 6 + h3 * 8, px + 26 - h2 * 4, py + 12 + h * 8);
+    g.stroke();
+    g.fillStyle = 'rgba(235,250,255,0.4)';
+    if (!this.isWater(tx, ty - 1)) g.fillRect(px, py, T, 2);
+    if (!this.isWater(tx - 1, ty)) g.fillRect(px, py, 2, T);
+    if (!this.isWater(tx, ty + 1)) g.fillRect(px, py + T - 2, T, 2);
+    if (!this.isWater(tx + 1, ty)) g.fillRect(px + T - 2, py, 2, T);
+  }
+
+  /** Dirt road: two darker wheel ruts along its direction, pebbles, grass creeping at the edges. */
+  private drawRoad(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    const road = (dx: number, dy: number) => {
+      const o = this.terrainAt(tx + dx, ty + dy);
+      return o === Terrain.Road || o === Terrain.Pavement || o === Terrain.Bridge;
+    };
+    const horiz = road(-1, 0) || road(1, 0);
+    const vert = road(0, -1) || road(0, 1);
+    g.fillStyle = 'rgba(90,68,42,0.35)';
+    if (horiz || !vert) {
+      g.fillRect(px, py + T * 0.28, T, 3);
+      g.fillRect(px, py + T * 0.66, T, 3);
+    }
+    if (vert) {
+      g.fillRect(px + T * 0.28, py, 3, T);
+      g.fillRect(px + T * 0.66, py, 3, T);
+    }
+    g.fillStyle = 'rgba(70,56,40,0.5)';
+    for (let k = 0; k < 3; k++) g.fillRect(px + ((h3 * (k + 2) * 13.1) % 1) * 29, py + ((h2 * (k + 7) * 7.9) % 1) * 29, 2, 2);
+    g.fillStyle = 'rgba(80,120,50,0.45)';
+    if (!road(0, -1) && !horiz) g.fillRect(px, py, T, 2);
+    if (h > 0.8) g.fillRect(px + h2 * 26, py + h3 * 26, 3, 2);
+  }
+
+  /** City pavement: cracked asphalt, faded lane dashes on long stretches, weeds in the cracks. */
+  private drawPavement(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    const pav = (dx: number, dy: number) => this.terrainAt(tx + dx, ty + dy) === Terrain.Pavement;
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    for (let k = 0; k < 6; k++) g.fillRect(px + ((h3 * (k + 2) * 13.1) % 1) * 29, py + ((h2 * (k + 7) * 7.9) % 1) * 29, 2, 1.5);
+    // lane marks: a stretch three wide along x or y gets a dash on its middle row
+    if (pav(-1, 0) && pav(1, 0) && pav(0, -1) && pav(0, 1) && ((tx + ty) & 3) < 2) {
+      g.fillStyle = 'rgba(225,215,150,0.32)';
+      if ((ty % 6) === 3) g.fillRect(px + 4, py + T / 2 - 1, T - 10, 2.5);
+      else if ((tx % 6) === 3) g.fillRect(px + T / 2 - 1, py + 4, 2.5, T - 10);
+    }
+    if (h2 > 0.62) {
+      g.strokeStyle = 'rgba(30,30,34,0.6)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(px + 3 + h3 * 8, py + 4 + h * 10);
+      g.lineTo(px + 12 + h * 8, py + 14 + h3 * 4);
+      g.lineTo(px + 20 + h2 * 8, py + 12 + h * 12);
+      g.lineTo(px + 28, py + 26 - h3 * 6);
+      g.stroke();
+      if (h3 > 0.6) {
+        g.fillStyle = 'rgba(90,130,60,0.6)';
+        g.fillRect(px + 12 + h * 8, py + 13 + h3 * 4, 3, 2);
+      }
+    }
+  }
+
+  /** Building floor: worn planks (houses) or tiles (city), shadow from walls on the far sides. */
+  private drawFloor(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number): void {
+    const T = TILE;
+    const tiles = (Math.floor(tx / 6) + Math.floor(ty / 6)) % 3 === 0;
+    if (tiles) {
+      g.fillStyle = 'rgba(200,196,186,0.55)';
+      g.fillRect(px, py, T, T);
+      g.strokeStyle = 'rgba(60,56,50,0.35)';
+      g.lineWidth = 1;
+      g.strokeRect(px + 0.5, py + 0.5, T / 2, T / 2);
+      g.strokeRect(px + T / 2 + 0.5, py + T / 2 + 0.5, T / 2 - 1, T / 2 - 1);
+    } else {
+      g.strokeStyle = 'rgba(70,48,28,0.45)';
+      g.lineWidth = 1;
+      for (let k = 1; k < 4; k++) {
+        g.beginPath();
+        g.moveTo(px, py + k * 8);
+        g.lineTo(px + T, py + k * 8);
+        g.stroke();
+      }
+      g.beginPath();
+      g.moveTo(px + 8 + h * 14, py);
+      g.lineTo(px + 8 + h * 14, py + 8);
+      g.moveTo(px + 4 + h2 * 20, py + 16);
+      g.lineTo(px + 4 + h2 * 20, py + 24);
+      g.stroke();
+    }
+    if (h2 > 0.9) {
+      g.fillStyle = 'rgba(40,30,20,0.25)';
+      g.beginPath();
+      g.ellipse(px + 16, py + 16, 6, 4, h, 0, Math.PI * 2);
+      g.fill();
+    }
+    const wall = (dx: number, dy: number) => {
+      const o = this.terrainAt(tx + dx, ty + dy);
+      return o === Terrain.Wall || o === Terrain.Mountain;
+    };
+    if (wall(0, -1)) {
+      const gr = g.createLinearGradient(0, py, 0, py + 10);
+      gr.addColorStop(0, 'rgba(0,0,0,0.45)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.fillRect(px, py, T, 10);
+    }
+    if (wall(-1, 0)) {
+      const gr = g.createLinearGradient(px, 0, px + 10, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0.4)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.fillRect(px, py, 10, T);
+    }
+  }
+
+  /** Farmland: crop rows (furrows along x) with small green sprouts. */
+  private drawFarmland(g: CanvasRenderingContext2D, _tx: number, ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    for (let r = 0; r < 4; r++) {
+      const y = py + r * 8;
+      g.fillStyle = 'rgba(70,48,28,0.55)';
+      g.fillRect(px, y + 5, T, 3);
+      g.fillStyle = 'rgba(160,124,84,0.35)';
+      g.fillRect(px, y + 2, T, 2);
+      if ((ty + r) % 2 === 0) {
+        g.fillStyle = h3 > 0.5 ? 'rgba(120,170,60,0.85)' : 'rgba(150,170,70,0.75)';
+        for (let k = 0; k < 4; k++) g.fillRect(px + 3 + k * 8 + ((h * (k + 1) * 3.1) % 1) * 3, y + 2 + (h2 > 0.5 ? 0 : 1), 2.5, 3);
+      }
+    }
+  }
+
+  /** Bridge deck over water: planks across the crossing, posts and rails on the water sides; broken: gaps. */
+  private drawBridge(g: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, h: number, h2: number, broken: boolean): void {
+    const T = TILE;
+    const deck = (dx: number, dy: number) => {
+      const o = this.terrainAt(tx + dx, ty + dy);
+      return o === Terrain.Bridge || o === Terrain.BrokenBridge || o === Terrain.Road || o === Terrain.Pavement;
+    };
+    const wet = (dx: number, dy: number) => {
+      const o = this.terrainAt(tx + dx, ty + dy);
+      return o === Terrain.Water || o === Terrain.Shallow;
+    };
+    // Runs along x when its x neighbours are deck / land and a y neighbour is water.
+    const alongX = (deck(-1, 0) || deck(1, 0)) && !(deck(0, -1) && deck(0, 1));
+    const planks = 5;
+    const pw = T / planks;
+    for (let k = 0; k < planks; k++) {
+      // broken: some planks missing (water shows), the rest dark and tilted
+      const miss = broken && tileHash(tx * 5 + k, ty * 3 + k) < 0.45;
+      if (miss) continue;
+      const n = tileHash(tx * 3 + k, ty * 7);
+      g.fillStyle = broken ? (n > 0.5 ? '#5a4632' : '#4a3a2a') : n > 0.6 ? '#9c7448' : n > 0.3 ? '#8c6840' : '#a47c4e';
+      if (alongX) g.fillRect(px + k * pw + 0.5, py + 3, pw - 1.2, T - 6);
+      else g.fillRect(px + 3, py + k * pw + 0.5, T - 6, pw - 1.2);
+    }
+    g.fillStyle = broken ? '#3a2a1c' : '#5e4228';
+    if (alongX) {
+      if (wet(0, -1) || !deck(0, -1)) g.fillRect(px, py, T, 3);
+      if (wet(0, 1) || !deck(0, 1)) g.fillRect(px, py + T - 3, T, 3);
+      if (!broken && (tx & 1) === 0) {
+        g.fillStyle = '#4a3220';
+        g.fillRect(px + 2, py, 4, 4);
+        g.fillRect(px + 2, py + T - 4, 4, 4);
+      }
+    } else {
+      if (wet(-1, 0) || !deck(-1, 0)) g.fillRect(px, py, 3, T);
+      if (wet(1, 0) || !deck(1, 0)) g.fillRect(px + T - 3, py, 3, T);
+      if (!broken && (ty & 1) === 0) {
+        g.fillStyle = '#4a3220';
+        g.fillRect(px, py + 2, 4, 4);
+        g.fillRect(px + T - 4, py + 2, 4, 4);
+      }
+    }
+    if (broken && h > 0.4) {
+      g.strokeStyle = 'rgba(20,10,6,0.6)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(px + 4 + h2 * 8, py + 6);
+      g.lineTo(px + 14 + h * 10, py + 22);
+      g.stroke();
+    }
   }
 }

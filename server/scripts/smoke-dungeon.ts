@@ -126,7 +126,7 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
     const snap = await admin.waitFor('snap', undefined, { since: admin.mark() });
     assert(snap.players.length === 1 && snap.players[0].id === wel.you, `players ${snap.players.map((p) => p.name)}`);
     assert(snap.monsters.length > 0 && snap.monsters.every((m) => FLOOR_KINDS.has(m.kind)), `monsters ${snap.monsters.map((m) => m.kind)}`);
-    await expectToast(admin, () => admin.send({ t: 'coreRepair' }), /^Không làm được trong hầm ngục$/);
+    await expectToast(admin, () => admin.send({ t: 'drink' }), /^Không làm được trong hầm ngục$/);
     await expectToast(admin, () => admin.send({ t: 'dungeonDown' }), /^Cầu thang còn khóa/);
     const lm = await watcher.waitFor('landmark', (m) => m.lm.id === gate.id && m.lm.inside === 1);
     return `${view.total} monsters, ${snap.monsters.length} in view; "${banner.sub}"; watcher sees inside ${lm.lm.inside}`;

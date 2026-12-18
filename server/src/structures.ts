@@ -1,7 +1,8 @@
 /**
  * Survival structures (công trình sinh tồn, survival 2026-12-18; rules in shared/survival.ts, numbers in data.ts
  * BUILDINGS with `place`). Server-authoritative:
- * - C2S place: put a structure on a tile inside the own house fence (blueprint, cost, limit, free tile). Paid and
+ * - C2S place: put a structure on a tile (blueprint, cost after the carpenter talent; the build-mode placement rules of
+ *   buildings.ts placementError: range, free tile, claims, no-build areas, BUILD_LIMIT). Paid and
  *   created in one step: if creating fails, the cost is given back.
  * - C2S struct: put / take / plant / water / fertilize / harvest / pickup / sleep on one structure (owner or a town
  *   member of the owner; pickup only the owner), within INTERACT_RANGE + 0.5.
@@ -20,15 +21,13 @@ import {
   PLOT_WATER_SEC,
   SPOIL_CHECK_SEC,
   STRUCTURE_TYPES,
-  Terrain,
   addItem,
+  adjustedBuildCost,
   blueprintItem,
   blueprintsOfTiers,
   canAfford,
   cropOf,
-  insideFence,
   removeCost,
-  structureLimit,
   type BuildingDef,
   type BuildingType,
   type Cost,
@@ -37,13 +36,12 @@ import {
   type Slot,
   type StructOp,
 } from '../../shared/index';
-import { removeBuilding } from './buildings';
+import { placementError, removeBuilding } from './buildings';
 import { canAccessContainer, pushContainer } from './chests';
 import { randomRound, talentRandom } from './talentHooks';
 import type { Game, Session } from './game';
-import { houseLike } from './houses';
 import { log } from './log';
-import { tileHasEntity, type Player } from './players';
+import type { Player } from './players';
 import { knowsBlueprint, spoilStacks, startSleep } from './survival';
 import { addSlot, hasKey, isInt } from './util';
 import { procWire, type Building } from './world';
@@ -121,17 +119,11 @@ export function handlePlace(game: Game, s: Session, p: Player, m: Msg): void {
   const { x, y } = m;
   const world = game.world;
   if (!isInt(x) || !isInt(y) || !world.inBounds(x, y)) return;
-  const core = world.coreOf(p.key);
-  if (!core) return err('Bạn chưa có nhà');
-  if (!insideFence(houseLike(core), x + 0.5, y + 0.5)) return err('Chỉ đặt công trình trong hàng rào nhà mình');
-  if (x === core.x && y === core.y) return err('Không đặt lên ô nhà');
   if (world.buildingObjAt(x, y)) return err('Ô này đã có công trình');
   if (world.nodeObjAt(x, y)) return err('Ô này đang có cây, đá hoặc bụi: dọn đi trước');
-  if (world.terrainAt(x, y) === Terrain.Water) return err('Không đặt trên nước');
-  if ((def.blocksPlayer || def.blocksMonster) && tileHasEntity(game, x, y, true, true)) return err('Có người hoặc quái đang đứng ở ô này');
-  const limit = structureLimit(core.level ?? 1);
-  if (structuresOf(game, p.key).length >= limit) return err(`Nhà cấp ${core.level ?? 1} chỉ đặt được ${limit} công trình: nâng cấp nhà hoặc thu hồi bớt`);
-  const cost: Cost = { ...def.cost };
+  const why = placementError(game, p, type, x, y, s.isAdmin);
+  if (why) return err(why);
+  const cost: Cost = adjustedBuildCost(def.cost, p.eff);
   if (!canAfford(p.inv, cost)) return err(`Thiếu nguyên liệu: cần ${costText(cost)}`);
 
   removeCost(p.inv, cost);

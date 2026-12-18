@@ -1,5 +1,5 @@
 /** Town (thành) panel: create / invites when townless; members, invite, kick, leave when in a town. */
-import { CORE_LEVELS, TOWN_MAX_MEMBERS, TOWN_MIN_CORE_LEVEL, TOWN_NAME_RE } from '../../../shared/index';
+import { TOWN_MAX_MEMBERS, TOWN_NAME_RE } from '../../../shared/index';
 import type { C2S, TownInfo } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
@@ -17,8 +17,10 @@ export interface TownDeps {
   getTown(): TownInfo | null;
   getInvites(): PendingInvite[];
   removeInvite(id: string): void;
-  /** Level of the player's own core (0 = none). */
-  ownCoreLevel(): number;
+  /** Character level (build mode 2026-12-18: founding a town needs TOWN_MIN_PLAYER_LEVEL). */
+  playerLevel?(): number;
+  /** Obsolete (cores have no levels any more); used only when playerLevel is missing. */
+  ownCoreLevel?(): number;
   isOnline(name: string): boolean;
   send(msg: C2S): void;
 }
@@ -35,6 +37,9 @@ function textInput(placeholder: string, maxLength: number, onEnter: () => void):
   });
   return input;
 }
+
+/** Character level needed to found a town (build mode: cores have no levels; the server checks the same). */
+export const TOWN_MIN_PLAYER_LEVEL = 3;
 
 export class TownPanel extends Panel {
   // no-town view
@@ -63,7 +68,7 @@ export class TownPanel extends Panel {
     this.createName = textInput('Tên thành (3–20 ký tự)', 20, create);
     this.createBtn = el('button', { class: 'btn btn-primary', text: '🏗️ Lập thành', onclick: create });
     this.noTown.append(
-      el('div', { class: 'town-intro', text: 'Bạn chưa thuộc thành nào. Lập thành để mở kho và chế tạo ở nhà của nhau, chat kênh Thành và cùng giữ nhà khi quái đến.' }),
+      el('div', { class: 'town-intro', text: 'Bạn chưa thuộc thị trấn nào. Lập thị trấn để cùng xây trên đất riêng của nhau, mở kho, dùng chung bản đồ đã khám phá, chat kênh Thành và cùng giữ nhà khi quái đến.' }),
       el('div', { class: 'section-title', text: 'Lập thành mới' }),
       this.requirement,
       el('div', { class: 'row' }, [this.createName, this.createBtn]),
@@ -99,7 +104,7 @@ export class TownPanel extends Panel {
     const town = this.deps.getTown();
     const invites = this.deps.getInvites();
     const online = town ? town.members.map((m) => (this.deps.isOnline(m) ? 1 : 0)).join('') : '';
-    const sig = `${JSON.stringify(town)}|${JSON.stringify(invites)}|${online}|${this.deps.ownCoreLevel()}`;
+    const sig = `${JSON.stringify(town)}|${JSON.stringify(invites)}|${online}|${this.level()}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     this.noTown.classList.toggle('hidden', !!town);
@@ -109,9 +114,9 @@ export class TownPanel extends Panel {
   }
 
   private renderNoTown(invites: PendingInvite[]): void {
-    const lvl = this.deps.ownCoreLevel();
-    const ok = lvl >= TOWN_MIN_CORE_LEVEL;
-    this.requirement.textContent = `${ok ? '✔' : '✘'} Yêu cầu: nhà chính của bạn cấp ≥ ${TOWN_MIN_CORE_LEVEL} (hiện tại: ${lvl ? `cấp ${lvl}` : 'chưa có'})`;
+    const lvl = this.level();
+    const ok = lvl >= TOWN_MIN_PLAYER_LEVEL;
+    this.requirement.textContent = `${ok ? '✔' : '✘'} Yêu cầu: nhân vật cấp ≥ ${TOWN_MIN_PLAYER_LEVEL} (hiện tại: cấp ${lvl})`;
     this.requirement.className = `town-req ${ok ? 'ok' : 'bad'}`;
     this.createBtn.disabled = !ok;
     this.inviteList.replaceChildren(
@@ -148,12 +153,10 @@ export class TownPanel extends Panel {
   private renderTown(town: TownInfo): void {
     const me = this.deps.username;
     const isMayor = town.mayor === me;
-    const hall = town.hallLevel > 0 ? `cấp ${town.hallLevel} · ${CORE_LEVELS[town.hallLevel - 1]?.name ?? ''}` : 'chưa có';
     this.header.replaceChildren(
       el('div', { class: 'town-name', text: `🏘️ ${town.name}` }),
       el('div', { class: 'town-meta' }, [
         el('span', {}, ['Thị trưởng: ', el('b', { text: `👑 ${town.mayor}` })]),
-        el('span', { text: `Tòa thị chính: ${hall}` }),
         el('span', { text: `Thành viên: ${town.members.length}/${TOWN_MAX_MEMBERS}` }),
       ]),
     );
@@ -178,14 +181,18 @@ export class TownPanel extends Panel {
     this.mayorTools.classList.toggle('hidden', !isMayor);
   }
 
+  private level(): number {
+    return this.deps.playerLevel?.() ?? this.deps.ownCoreLevel?.() ?? 0;
+  }
+
   private create(): void {
     const name = this.createName.value.trim();
     if (!TOWN_NAME_RE.test(name)) {
       toast('Tên thành dài 3–20 ký tự, chỉ gồm chữ, số và khoảng trắng', 'error');
       return;
     }
-    if (this.deps.ownCoreLevel() < TOWN_MIN_CORE_LEVEL) {
-      toast(`Cần nhà chính cấp ${TOWN_MIN_CORE_LEVEL} để lập thành`, 'error');
+    if (this.level() < TOWN_MIN_PLAYER_LEVEL) {
+      toast(`Cần nhân vật cấp ${TOWN_MIN_PLAYER_LEVEL} để lập thị trấn`, 'error');
       return;
     }
     this.deps.send({ t: 'townCreate', name });

@@ -8,6 +8,8 @@ Toàn bộ luật chơi, để người và Claude hiểu game mà không cần 
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc.
 - Ký hiệu **(v3)**: luật của bản "chế độ nhà" (protocol v3), lên server thật ngày 2026-12-17. Luật v2 bị thay thế được ghi chú ở từng mục.
 
+> **Từ 2026-12-18 (bản đồ lớn + tự xây, mục 39–41):** không còn hàng rào, cấp nhà, giáp nhà, màn sương, ổ quái kiểu cũ (mọc lại hôm sau), vùng tài nguyên 192 × 192. Các mục 1, 7 (phần hàng rào, màn sương), 9, 10, 11, 12, 13 (phần cấp nhà) và các nhiệm vụ nâng nhà ở mục 17 là luật cũ, giữ lại để tham khảo. Luật mới ở mục 39–41 thắng khi mâu thuẫn.
+
 ## 1. Vòng chơi (v3)
 
 1. Lần đầu vào game, mỗi người được cấp sẵn **một ngôi nhà có hàng rào**:
@@ -1138,3 +1140,72 @@ Mỗi cấp bên dưới là hiệu ứng của 1 cấp: bậc F = 1 … SSS = 8
 | ⚖️ Buôn bán | 🏷️ Trả giá (2): mua cửa hàng rẻ hơn 3%; 💹 Thương nhân (4): bán cho cửa hàng đắt hơn 4%; 🏪 Sạp hàng (3): +1 đơn ở Chợ |
 
 - Vòng quay thiên phú giờ chọn trong 42 thiên phú. 13 thiên phú cũ giữ nguyên (mục 16).
+
+## 39. Bản đồ lớn và khám phá (từ 2026-12-18)
+
+Luật ở đầu `shared/atlas.ts`; sinh bản đồ `server/src/mapgen.ts`; khám phá, NPC, nhiệm vụ, ghi chép, cầu ở `server/src/explore.ts`, `npcs.ts`, `quests.ts`, `notes.ts`, `bridges.ts`.
+
+- Bản đồ **384 × 384** ô, sinh từ seed: các vùng Rừng, Núi, Ven sông, Đồng cỏ, Thành phố (82 × 82, 7 khu: bệnh viện, siêu thị, cảnh sát, nhà máy, kho, trường, ga tàu…), Hoang dã; thị trấn, làng, trại, hang, mỏ, nhà máy nước, phòng thí nghiệm, trang trại, nhà gỗ, đài phát thanh, đảo giữa hồ.
+- **Địa hình mới:** núi (không đi qua, có đèo), nước nông (lội được, chậm ×0,6), nước sâu (cần 🛶 Thuyền), đường, vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường nhà đổ nát, cửa khóa (phòng thí nghiệm, cần 🪪 Thẻ từ), ruộng.
+- **Cầu gãy:** 1–2 cầu gãy lúc đầu. Đứng gần, bấm E: tốn 60 gỗ, 30 đá, 8 quặng sắt, +80 XP, cả server đi qua được.
+- **Thuyền** (bản thiết kế từ nhiệm vụ ven sông; 60 gỗ, 20 sợi, 10 quặng sắt, 6 sắt vụn): có trong túi thì đi được trên nước sâu (chậm ×0,8). Đảo giữa hồ chỉ tới được bằng thuyền.
+- Tài nguyên theo vùng; **quặng sắt, quặng đồng** trên đá núi (cần cuốc); Rìu sắt, Cuốc sắt ở bàn chế tạo. Quái hoang dã chọn theo vùng (`server/src/ecology.ts`).
+- **Sương mù bản đồ:** bản đồ M (kéo, lăn chuột / chụm hai ngón để zoom, bấm địa điểm để xem thẻ thông tin) chỉ hiện chỗ mình đã đi qua (bán kính 14 ô), cộng chỗ thành viên cùng thị trấn đã đi. Thành phố, thị trấn, làng, đài phát thanh biết sẵn; hang, trại, phòng thí nghiệm, đảo… phải tự tìm (tới gần), hỏi trinh sát (40 xu) hoặc dùng 🗺️ Bản đồ cũ.
+- **NPC** ở làng, trại, thị trấn (không bị đánh): thương nhân (mở cửa hàng), giao nhiệm vụ, thầy thuốc (hồi đầy máu, chữa bệnh, 5 xu × cấp), thợ rèn (nâng cấp đồ khi đứng gần), trinh sát, đài phát thanh, già làng. Bấm E để nói chuyện.
+- **Nhiệm vụ phụ** (sổ nhiệm vụ phím **L**): mỗi người giao nhiệm vụ có 3–5 nhiệm vụ gắn với nơi thật (dọn ổ quái gần, săn quái, mang đồ, đi tới nơi ẩn, sửa cầu, đọc ghi chép), tối đa 5 nhiệm vụ cùng lúc. **Chuỗi đài phát thanh** (5 bước): tìm nguồn tín hiệu → bệnh viện → dọn ổ dưới bệnh viện (nhận Thẻ từ) → vào phòng thí nghiệm → đọc ghi chép cuối; thưởng 1.500 XP, 300 xu, 2 mảnh cổ vật, bản thiết kế bậc 3, 3 tinh hoa.
+- **Ghi chép** 📜 rải trên bản đồ (21 bài, câu chuyện "Dự án Bình Minh"): bấm E để đọc, lần đầu +15 XP, đọc lại ở Nhật ký (N).
+- Tài nguyên chỉ được gửi theo vùng quanh người chơi (gói vào game ~250 KB thay vì ~1,1 MB).
+- Nhiệm vụ cốt truyện mới: **Thám hiểm** (tự tìm 3 địa điểm, thưởng Bản đồ cũ), **Dọn ổ quái**.
+
+## 40. Ổ quái vĩnh viễn (từ 2026-12-18)
+
+Thay ổ quái và cổng hầm ngục 20 phút của mục 11, 23. Luật ở `shared/atlas.ts` (LAIRS); server `server/src/lairs.ts`, `dungeons.ts`, `dungeonmap.ts`.
+
+- **28 ổ quái** cố định, nguy hiểm 1–5 (xa nhà, trong thành phố, trên núi thì nguy hiểm hơn). Mỗi nhà có ít nhất 2 ổ trong vòng 45 ô. Có ổ ẩn trên bản đồ tới khi tìm thấy.
+- 8 kiểu theo nơi: hang, mỏ, nhà máy, hầm bệnh viện, cống ngầm, phế tích, tổ, ga tàu. Bấm E ở cửa để **vào bên trong** (bản đồ riêng 40 × 40, tối).
+- **Mục tiêu** mỗi ổ: hạ Chúa ổ, phá Lõi ổ (gọi xác sống), đập 4 trứng (nở sói), hoặc phá 3 cột tà thuật (mỗi cột còn đứng làm quái khác chịu ít hơn 20% sát thương). Ổ nguy hiểm từ 2 có Chúa ổ canh mục tiêu. HUD hiện mục tiêu và số còn lại.
+- **Dọn xong là xong mãi:** ổ không bao giờ mọc lại, cả server được báo, người trong ổ được đưa ra sau 20 giây. Ổ trống người 10 phút khi chưa dọn xong thì bên trong làm lại từ đầu.
+- **Phần thưởng riêng từng người:** ai gây ít nhất 5% sát thương vào mục tiêu + Chúa ổ (hoặc đang ở trong và đã đánh) được nhận **một lần** ở cửa ổ (E), lúc nào cũng được, kể cả sau khi khởi động lại. Túi phải đủ chỗ, không thì chưa nhận (không mất gì). Thưởng tăng theo nguy hiểm: xu, XP, tinh hoa, mảnh cổ vật, tinh thạch, cơ hội cuộn kỹ năng, cuộn lớp, bản thiết kế, trang bị. Ổ dưới bệnh viện luôn cho 🪪 Thẻ từ.
+- Dọn xong, ổ mở **cổng hầm ngục vĩnh viễn** (10 tầng như mục 23, không hết giờ, nhớ tầng sâu nhất đã tới).
+- Admin: "Dọn ổ ngay", "Tới cửa ổ", "Mở hết bản đồ", dịch chuyển tới tọa độ.
+
+### Rương ngẫu nhiên
+
+Thay bảng rương báu mục 12. Chỉ là nguồn đồ cấp thấp.
+
+- 9 loại theo nơi: thường (bãi trống, ven đường), tiếp tế (trại, nhà gỗ, trang trại, bờ sông), kho (nhà đổ nát) và theo tòa nhà: y tế, đồ ăn, dụng cụ, công nghiệp, cảnh sát, nước.
+- Đồ tối đa **bậc D** (cuộn kỹ năng, cuộn lớp), bản thiết kế chỉ bậc 1, trang bị tối đa Hiếm; không có mảnh cổ vật, kiếm hộ vệ, tinh thạch, đồ chìa khóa.
+- Mở xong, 15 phút sau rương mới xuất hiện ở **chỗ khác** cùng loại; không bao giờ trong vòng 3 ô cửa ổ quái.
+
+## 41. Tự xây, Lõi nhà, cảnh báo biểu tượng (từ 2026-12-18)
+
+Người dùng yêu cầu: "bỏ nâng cấp nhà và hàng rào, quay lại tự xây; bỏ luật ngoài rào giảm sát thương và nhận thêm sát thương; bỏ cảnh báo chữ hoặc làm thành UI". Luật ở đầu `shared/build.ts`; server `server/src/houses.ts`, `buildings.ts`, `alerts.ts`.
+
+- **Lõi nhà** (thay ngôi nhà có rào): mỗi người một cái, do server đặt. Không bị phá, không có cấp, không giáp. Dùng để hồi sinh (giường gần chỗ chết được ưu tiên), **kho 24 ô** (chủ, thị trấn, admin), **ngủ** trong 3 ô.
+- **Đất riêng** bán kính 9 ô quanh Lõi nhà: người khác (không cùng thị trấn) không xây được ở đó.
+- **Tự xây ở đâu cũng được** (bảng Chế tạo C, thẻ "🏗 Xây dựng"), trừ: đất riêng người khác, trong làng / trại / thị trấn và tòa nhà, gần cửa ổ quái (3 ô), trên nước, núi, đường đá. Tối đa 400 công trình mỗi người (tính cả công trình sinh tồn). Thiên phú Thợ mộc giảm giá.
+
+| Công trình | Giá | Máu | Ghi chú |
+|---|---|---|---|
+| 🧱 Tường gỗ | 6 gỗ | 200 | chặn người và quái |
+| 🚪 Cửa gỗ | 8 gỗ | 150 | người đi qua, quái không |
+| 🪨 Tường đá | 8 đá, 2 gỗ | 500 | |
+| 🟫 Sàn gỗ | 2 gỗ | 50 | |
+| 🕯️ Đuốc | 2 gỗ, 1 sợi | 40 | sáng 4 ô |
+| 🛠️ Bàn chế tạo | 15 gỗ, 5 đá | 120 | trạm chế tạo, nâng cấp đồ |
+| 📦 Rương | 20 gỗ | 200 | 12 ô |
+| 🛏️ Giường | 12 gỗ, 10 sợi | 100 | hồi sinh, ngủ |
+| 📌 Bẫy gai | 10 gỗ, 4 đá | 120 | 15 sát thương quái giẫm lên |
+| 🗼 Tháp canh | gỗ, đá, 6 quặng sắt | | tự bắn quái |
+
+- **Sửa** (phím R, trong 3 ô): tốn một nửa giá theo phần máu đã mất. **Phá** công trình của mình trả lại một phần nguyên liệu.
+- **Trạm chế tạo phải có thật:** bàn chế tạo, lửa trại, trạm y tế trong tầm; không còn "đứng trong rào là có đủ trạm". Nâng cấp đồ cần bàn chế tạo hoặc đứng gần thợ rèn NPC.
+- **Quái phá nhà ban đêm:** đêm N có N con (tối đa 10) đi tới Lõi nhà của người đang online (hoặc thành viên thị trấn). Gặp tường, cửa chắn đường thì đánh nó (sát thương × 1,5, khổng lồ ×2), mỗi con tối đa **15 đòn** rồi bỏ đi. Chủ nhà ở gần thì nó đánh người trước. Công trình về 0 máu thì mất. Trăng máu: 3 đợt như cũ; sáng sau trăng máu người còn sống được 120 XP + 20 xu.
+- **Bỏ màn sương**: ở ngoài ban đêm không còn bị giảm sát thương hay nhận thêm sát thương; không còn luật "không đánh xuyên hàng rào". Ra ngoài ban đêm vẫn bị **xác sống săn** (ngoài mọi đất riêng), chạy về nhà thì chúng thành quái phá nhà.
+- **Ngày 1–2:** vùng an toàn bán kính 10 ô quanh Lõi nhà; ra ngoài bị quái săn như mục 11.
+- **Cảnh báo bằng biểu tượng** trên HUD (rê chuột / chạm để xem): bị săn, xác sống săn đêm, nhà bị tấn công, tường bị phá, boss gần, thiếu trạm chế tạo; kèm viền đỏ nhẹ quanh màn hình khi nguy hiểm. Bỏ các chữ cảnh báo to cũ. Thông báo lỗi nhỏ, 2 giây, trùng nhau thì gộp (×N), tối đa 3 cái.
+- Lập thị trấn cần **nhân vật cấp 3** (thay nhà cấp 2).
+- Nhiệm vụ cốt truyện thay các nhiệm vụ nâng nhà: Dựng tường (8 tường gỗ), Cửa gỗ, Sửa tường, Bàn chế tạo, Tường đá (6), Tháp canh.
+- Sói sinh theo vùng trên mọi loại đất (trước chỉ trong rừng).
+- File thế giới bản 4: địa hình không lưu (sinh lại từ seed), chỉ lưu ô đã đổi (cầu đã sửa). Thế giới cũ không nạp được: phải chơi lại từ đầu (giữ tài khoản).
+

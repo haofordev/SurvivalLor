@@ -34,7 +34,6 @@ import {
   countItem,
   emptyAttrs,
   hasRarity,
-  insideFence,
   isClassId,
   ownsItem,
   removeItem,
@@ -53,9 +52,9 @@ import {
   type SkillId,
 } from '../../shared/index';
 import type { Game, Session } from './game';
-import { houseLike } from './houses';
+import { canUpgradeHere } from './buildings';
 import { log } from './log';
-import { classKey, nearStation, pathReady, refreshPower, type Player } from './players';
+import { classKey, pathReady, refreshPower, type Player } from './players';
 import { itemList } from './starter';
 import { isInt } from './util';
 
@@ -64,13 +63,6 @@ type Msg = Record<string, unknown>;
 /** Seconds since `p` last dealt or took damage (world time). */
 export function sinceCombat(game: Game, p: Player): number {
   return game.world.simTime - p.lastCombatSim;
-}
-
-/** Inside the fence of the player's own house (class change). */
-export function insideOwnFence(game: Game, p: Player): boolean {
-  if (p.dungeon) return false;
-  const b = game.houses.houseOf(p.key);
-  return !!b && insideFence(houseLike(b), p.x, p.y);
 }
 
 /** Gives the class's starter items each unless already owned (bag, house storage, worn); arrows only on `first`. */
@@ -280,8 +272,8 @@ export function handleReforge(game: Game, s: Session, p: Player, m: Msg): void {
     game.toast(s, 'Chỉ rèn lại được vũ khí, trang bị từ độ hiếm Tốt trở lên', 'error');
     return;
   }
-  if (p.dungeon || (!nearStation(game.world, p, 'workbench') && !game.houses.insideHomeFence(p))) {
-    game.toast(s, 'Cần đứng trong hàng rào nhà để rèn lại', 'error');
+  if (!canUpgradeHere(game, p)) {
+    game.toast(s, 'Cần đứng gần bàn chế tạo của mình hoặc thợ rèn để rèn lại', 'error');
     return;
   }
   if (countItem(p.inv, 'reforge_stone') < 1) {

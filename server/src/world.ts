@@ -1,29 +1,39 @@
 /**
- * World state: terrain, resource nodes, buildings, pending regrowth, time.
+ * World state: terrain, resource nodes, buildings, pending regrowth, time, and the atlas (2026-12-18).
  * Implements the shared CollisionWorld so shared collision helpers work on it directly.
+ *
+ * Atlas: the terrain and the Atlas (locations, lairs, NPCs, notes, bridges, doors, chest spots, no-build circles) are
+ * generated from the seed (mapgen.ts) on every load; the save keeps only the tiles changed at runtime
+ * (`terrainMods`, e.g. repaired bridges: setTerrain). Nodes are indexed by NODE_CHUNK chunks for streaming
+ * (nodesInChunk; chunk index cy * ceil(w / NODE_CHUNK) + cx).
  */
 import {
   BIOMES,
   BUILDINGS,
+  HOME_STORAGE,
   ITEMS,
-  MAX_CORE_LEVEL,
   NODES,
   NODES_REGROW,
-  coreLevelDef,
-  houseMaxArmor,
-  maxReinforce,
+  NODE_CHUNK,
+  REGION_ORDER,
+  charTerrain,
+  terrainChar,
   type BiomeId,
   type BuildingState,
   type BuildingType,
   type CollisionWorld,
   type Cost,
+  type ItemId,
   type NodeKind,
   type NodeState,
   type ProcState,
+  type RegionId,
   type Slot,
   type Terrain,
 } from '../../shared/index';
-import type { GeneratedMap } from './mapgen';
+import type { Atlas } from './atlasTypes';
+import { log, warn } from './log';
+import { MAPGEN_VERSION, type GeneratedMap } from './mapgen';
 import { hasKey, idNumber, isInt, isNum, parseSlot, sanitizeCost, sanitizeSlots } from './util';
 
 export interface ResourceNode {
@@ -40,7 +50,7 @@ export interface Building {
   x: number;
   y: number;
   hp: number;
-  /** Per building: talents (architect) and core levels change it. */
+  /** Per building (talents may change it). Cores: 1 (never damaged). */
   maxHp: number;
   /** Owner display name. */
   owner: string;
@@ -48,13 +58,13 @@ export interface Building {
   ownerKey: string;
   /** Cost actually paid when placed (after talents); demolish refunds a share of this. */
   paid: Cost;
-  /** Cores (houses) only: 1..MAX_CORE_LEVEL. */
+  /** Cores only: always 1 (build mode 2026-12-18: no core levels). */
   level?: number;
-  /** Cores (houses) only: reinforcements made (each +REINFORCE_ARMOR max armor). */
+  /** @deprecated v3 house reinforcements; never set any more. */
   reinforce?: number;
   /** Cores (houses) only: resource biome of the home site. */
   biome?: BiomeId;
-  /** Containers: chest slots, or house storage (CORE_LEVELS[level].storage slots). */
+  /** Containers: chest slots, or the core's storage (HOME_STORAGE slots). */
   slots?: (Slot | null)[];
   /** House turret: simTime of the next allowed shot (runtime only). */
   nextShot?: number;
@@ -92,8 +102,12 @@ export interface WorldSaveData {
   seed: number;
   w: number;
   h: number;
-  /** w*h digits, row-major, Terrain values. */
-  terrain: string;
+  /** v3 and older: w*h digits. v4: not saved (terrain comes from the seed + terrainMods). */
+  terrain?: string;
+  /** v4: tiles changed at runtime, [tile index, terrain char] (terrainChar). */
+  terrainMods?: [number, string][];
+  /** v4: MAPGEN_VERSION the world was generated with. */
+  genV?: number;
   spawn: { x: number; y: number };
   simTime: number;
   day: number;
@@ -129,9 +143,10 @@ export interface AddBuildingOptions {
   proc?: ProcState;
 }
 
-/** Storage slot count of a house at `level`. */
-export function houseStorage(level: number): number {
-  return coreLevelDef(level).storage;
+/** Storage slot count of a home core (no levels any more: always HOME_STORAGE). */
+export function houseStorage(level = 1): number {
+  void level;
+  return HOME_STORAGE;
 }
 
 export class World implements CollisionWorld {
@@ -139,8 +154,19 @@ export class World implements CollisionWorld {
   readonly h: number;
   readonly seed: number;
   readonly terrain: Uint8Array;
-  readonly terrainString: string;
   readonly spawn: { x: number; y: number };
+  /** The atlas of this world (regenerated from the seed on load; never saved). */
+  readonly atlas: Atlas;
+  /** Region index (REGION_ORDER) of every tile, as generated. */
+  readonly tileRegions: Uint8Array;
+  /** Terrain as generated (runtime changes are the difference, saved as terrainMods). */
+  private readonly baseTerrain: Uint8Array;
+  private terrainCache: string | null = null;
+  private readonly doorKeys = new Map<number, ItemId>();
+  /** Chunks per row (NODE_CHUNK). */
+  readonly chunksW: number;
+  readonly chunksH: number;
+  private readonly chunkNodes: Set<ResourceNode>[];
   /** Boss lair tile; set by boss.ts right after loading. */
   lair: { x: number; y: number } = { x: 0, y: 0 };
   /** Seconds of open-world time ever simulated (drives respawns, and regrowth when NODES_REGROW). */
@@ -163,22 +189,26 @@ export class World implements CollisionWorld {
   private nextNodeId = 1;
   private nextBuildingId = 1;
 
-  private constructor(seed: number, w: number, h: number, terrain: Uint8Array, spawn: { x: number; y: number }) {
+  private constructor(seed: number, map: GeneratedMap, spawn: { x: number; y: number }) {
     this.seed = seed;
-    this.w = w;
-    this.h = h;
-    this.terrain = terrain;
+    this.w = map.w;
+    this.h = map.h;
+    this.baseTerrain = map.terrain;
+    this.terrain = map.terrain.slice();
     this.spawn = spawn;
-    let s = '';
-    for (let i = 0; i < terrain.length; i++) s += String.fromCharCode(48 + terrain[i]);
-    this.terrainString = s;
-    this.nodeGrid = new Array(w * h);
-    this.buildingGrid = new Array(w * h);
+    this.atlas = map.atlas;
+    this.tileRegions = map.tileRegions;
+    for (const d of map.atlas.doors) this.doorKeys.set(d.y * this.w + d.x, d.key);
+    this.nodeGrid = new Array(this.w * this.h);
+    this.buildingGrid = new Array(this.w * this.h);
+    this.chunksW = Math.ceil(this.w / NODE_CHUNK);
+    this.chunksH = Math.ceil(this.h / NODE_CHUNK);
+    this.chunkNodes = Array.from({ length: this.chunksW * this.chunksH }, () => new Set<ResourceNode>());
   }
 
-  /** A fresh world from a generated map (terrain is final: it cannot change after a client got `welcome`). */
+  /** A fresh world from a generated map. */
   static fromMap(seed: number, map: GeneratedMap): World {
-    const world = new World(seed, map.w, map.h, map.terrain, map.spawn);
+    const world = new World(seed, map, map.spawn);
     for (const n of map.nodes) if (!world.nodeGrid[n.y * map.w + n.x]) world.addNode(n.kind, n.x, n.y);
     if (map.lair && world.inBounds(map.lair.x, map.lair.y)) world.lair = { x: map.lair.x, y: map.lair.y };
     // A new map already has the survival nodes (mapgen); renewable kinds keep today's counts as their targets.
@@ -187,18 +217,26 @@ export class World implements CollisionWorld {
     return world;
   }
 
-  /** Rebuilds a world from saved data (v3). Throws on structurally invalid data; skips bad entries. */
-  static fromSave(d: WorldSaveData): World {
+  /**
+   * Rebuilds a world from saved data (v4) and the map generated from its seed (`map` = generateMap(d.seed, d.w, d.h)).
+   * Throws on structurally invalid data; skips bad entries.
+   */
+  static fromSave(d: WorldSaveData, map: GeneratedMap): World {
     const { w, h } = d;
     if (!isInt(w) || !isInt(h) || w < 16 || h < 16 || w > 2048 || h > 2048) throw new Error('invalid map size');
-    if (typeof d.terrain !== 'string' || d.terrain.length !== w * h || !/^[0-4]*$/.test(d.terrain)) {
-      throw new Error('invalid terrain');
+    if (map.w !== w || map.h !== h) throw new Error(`map size ${map.w}x${map.h} does not match the save (${w}x${h})`);
+    if (d.genV !== undefined && d.genV !== MAPGEN_VERSION) {
+      warn(`world.json was generated by map generator v${d.genV}, this server has v${MAPGEN_VERSION}: places may have moved`);
     }
-    const terrain = new Uint8Array(w * h);
-    for (let i = 0; i < terrain.length; i++) terrain[i] = d.terrain.charCodeAt(i) - 48;
-    const spawn =
-      d.spawn && isNum(d.spawn.x) && isNum(d.spawn.y) ? { x: d.spawn.x, y: d.spawn.y } : { x: Math.floor(w / 2) + 0.5, y: Math.floor(h / 2) + 0.5 };
-    const world = new World(isInt(d.seed) ? d.seed : 0, w, h, terrain, spawn);
+    const spawn = d.spawn && isNum(d.spawn.x) && isNum(d.spawn.y) ? { x: d.spawn.x, y: d.spawn.y } : map.spawn;
+    const world = new World(isInt(d.seed) ? d.seed : 0, map, spawn);
+    let mods = 0;
+    for (const m of Array.isArray(d.terrainMods) ? d.terrainMods : []) {
+      if (!Array.isArray(m) || !isInt(m[0]) || m[0] < 0 || m[0] >= w * h || typeof m[1] !== 'string' || m[1].length !== 1) continue;
+      world.terrain[m[0]] = charTerrain(m[1]);
+      mods++;
+    }
+    if (mods) log(`World: ${mods} changed terrain tiles restored`);
     world.simTime = isNum(d.simTime) && d.simTime >= 0 ? d.simTime : 0;
     world.day = isInt(d.day) && d.day >= 1 ? d.day : 1;
     world.t = isNum(d.t) && d.t >= 0 && d.t < 1 ? d.t : 0;
@@ -212,6 +250,7 @@ export class World implements CollisionWorld {
     const validTile = (x: unknown, y: unknown): boolean => isInt(x) && isInt(y) && world.inBounds(x, y);
     for (const n of Array.isArray(d.nodes) ? d.nodes : []) {
       if (!n || !hasKey(NODES, n.kind) || !validTile(n.x, n.y) || world.nodeGrid[n.y * w + n.x]) continue;
+      if (!world.nodeTerrainOk(n.x, n.y)) continue; // the generator moved something under it
       const hp = isNum(n.hp) ? Math.max(1, Math.min(NODES[n.kind].maxHp, n.hp)) : NODES[n.kind].maxHp;
       world.addNode(n.kind, n.x, n.y, hp, typeof n.id === 'string' ? n.id : undefined);
     }
@@ -230,8 +269,6 @@ export class World implements CollisionWorld {
         hp: isNum(b.hp) ? b.hp : undefined,
         maxHp: isNum(b.maxHp) && b.maxHp > 0 ? b.maxHp : undefined,
         paid: sanitizeCost(b.paid) ?? undefined,
-        level: isInt(b.level) ? b.level : undefined,
-        reinforce: isInt(b.reinforce) ? b.reinforce : undefined,
         biome: hasKey(BIOMES, b.biome) ? b.biome : undefined,
         slots: b.slots,
         proc: sanitizeProc(b.proc),
@@ -241,11 +278,14 @@ export class World implements CollisionWorld {
   }
 
   toSave(): WorldSaveData {
+    const terrainMods: [number, string][] = [];
+    for (let i = 0; i < this.terrain.length; i++) if (this.terrain[i] !== this.baseTerrain[i]) terrainMods.push([i, terrainChar(this.terrain[i] as Terrain)]);
     return {
       seed: this.seed,
       w: this.w,
       h: this.h,
-      terrain: this.terrainString,
+      genV: MAPGEN_VERSION,
+      terrainMods,
       spawn: this.spawn,
       simTime: this.simTime,
       day: this.day,
@@ -260,8 +300,6 @@ export class World implements CollisionWorld {
       regrow: this.regrow.map((r) => ({ ...r })),
       buildings: [...this.buildings.values()].map((b) => {
         const out: BuildingSave = { id: b.id, type: b.type, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp, owner: b.owner, paid: b.paid };
-        if (b.level !== undefined) out.level = b.level;
-        if (b.reinforce !== undefined) out.reinforce = b.reinforce;
         if (b.biome) out.biome = b.biome;
         if (b.slots) out.slots = b.slots;
         if (b.proc) out.proc = b.proc;
@@ -278,6 +316,79 @@ export class World implements CollisionWorld {
 
   terrainAt(tx: number, ty: number): Terrain {
     return this.terrain[ty * this.w + tx] as Terrain;
+  }
+
+  /** Key item of a LockedDoor tile (atlas.doors), null if none. */
+  doorKey(tx: number, ty: number): ItemId | null {
+    return this.doorKeys.get(ty * this.w + tx) ?? null;
+  }
+
+  /** welcome.terrain: one char per tile (terrainChar), cached until the next setTerrain. */
+  get terrainString(): string {
+    if (this.terrainCache === null) {
+      const parts: string[] = [];
+      for (let y = 0; y < this.h; y++) {
+        let row = '';
+        for (let x = 0; x < this.w; x++) row += terrainChar(this.terrain[y * this.w + x] as Terrain);
+        parts.push(row);
+      }
+      this.terrainCache = parts.join('');
+    }
+    return this.terrainCache;
+  }
+
+  /**
+   * Changes one tile at runtime (bridge repair…). Saved (terrainMods). The caller tells clients (S2C terrainPatch).
+   * Returns false when out of bounds or unchanged.
+   */
+  setTerrain(tx: number, ty: number, t: Terrain): boolean {
+    if (!this.inBounds(tx, ty)) return false;
+    const i = ty * this.w + tx;
+    if (this.terrain[i] === t) return false;
+    this.terrain[i] = t;
+    this.terrainCache = null;
+    return true;
+  }
+
+  /** Region of a tile (atlas cell grid; the map UI uses the same). */
+  regionAt(tx: number, ty: number): RegionId {
+    return this.atlas.regionAt(tx, ty);
+  }
+
+  /** Region of a tile at tile resolution (as generated; ecology / regrowth). */
+  tileRegion(tx: number, ty: number): RegionId {
+    if (!this.inBounds(tx, ty)) return 'wild';
+    return REGION_ORDER[this.tileRegions[ty * this.w + tx]] ?? 'wild';
+  }
+
+  /** A node may stand on this tile's terrain at all (not water, walls, roads, floors…). */
+  nodeTerrainOk(tx: number, ty: number): boolean {
+    const t = this.terrainAt(tx, ty);
+    return t === 0 || t === 2 || t === 3 || t === 4; // Grass, Sand, Forest, Rocky
+  }
+
+  // ---------------------------------------------------------------- Node chunks (streaming)
+
+  /** Chunk index of a tile (cy * chunksW + cx). */
+  chunkOf(tx: number, ty: number): number {
+    return Math.floor(ty / NODE_CHUNK) * this.chunksW + Math.floor(tx / NODE_CHUNK);
+  }
+
+  /** Nodes of one chunk (empty for an invalid index). */
+  nodesInChunk(c: number): ResourceNode[] {
+    const set = this.chunkNodes[c];
+    return set ? [...set] : [];
+  }
+
+  /** Chunk indices within `radius` chunks (Chebyshev) of the tile's chunk, in bounds. */
+  chunksAround(tx: number, ty: number, radius: number): number[] {
+    const cx = Math.floor(tx / NODE_CHUNK);
+    const cy = Math.floor(ty / NODE_CHUNK);
+    const out: number[] = [];
+    for (let y = Math.max(0, cy - radius); y <= Math.min(this.chunksH - 1, cy + radius); y++) {
+      for (let x = Math.max(0, cx - radius); x <= Math.min(this.chunksW - 1, cx + radius); x++) out.push(y * this.chunksW + x);
+    }
+    return out;
   }
 
   nodeAt(tx: number, ty: number): NodeKind | null {
@@ -340,12 +451,14 @@ export class World implements CollisionWorld {
     const node: ResourceNode = { id: nodeId, kind, x, y, hp };
     this.nodes.set(nodeId, node);
     this.nodeGrid[y * this.w + x] = node;
+    this.chunkNodes[this.chunkOf(x, y)]?.add(node);
     return node;
   }
 
   removeNode(node: ResourceNode): void {
     this.nodes.delete(node.id);
     if (this.nodeGrid[node.y * this.w + node.x] === node) this.nodeGrid[node.y * this.w + node.x] = undefined;
+    this.chunkNodes[this.chunkOf(node.x, node.y)]?.delete(node);
   }
 
   addBuilding(type: BuildingType, x: number, y: number, owner: string, opts: AddBuildingOptions = {}): Building {
@@ -357,28 +470,24 @@ export class World implements CollisionWorld {
       if (n >= this.nextBuildingId) this.nextBuildingId = n + 1;
     }
     const isCore = type === 'core';
-    const level = isCore ? Math.max(1, Math.min(MAX_CORE_LEVEL, opts.level ?? 1)) : undefined;
-    const reinforce = isCore ? Math.max(0, Math.min(maxReinforce(level!), opts.reinforce ?? 0)) : undefined;
-    // A house's max armor always follows its level and reinforcements; other buildings keep theirs.
-    const maxHp = isCore ? houseMaxArmor(level!, reinforce) : opts.maxHp && opts.maxHp > 0 ? opts.maxHp : def.maxHp;
+    // A core is never damaged (hp = maxHp = BUILDINGS.core.maxHp); other buildings keep theirs.
+    const maxHp = isCore ? def.maxHp : opts.maxHp && opts.maxHp > 0 ? opts.maxHp : def.maxHp;
     const ownerKey = owner.toLowerCase();
     const b: Building = {
       id: bid,
       type,
       x,
       y,
-      // A house can sit at 0 armor (fence broken); other buildings exist only while hp > 0.
-      hp: Math.max(isCore ? 0 : 1, Math.min(maxHp, opts.hp ?? maxHp)),
+      hp: isCore ? maxHp : Math.max(1, Math.min(maxHp, opts.hp ?? maxHp)),
       maxHp,
       owner,
       ownerKey,
       paid: opts.paid ?? { ...def.cost },
     };
     if (isCore) {
-      b.level = level;
-      b.reinforce = reinforce;
+      b.level = 1;
       if (opts.biome) b.biome = opts.biome;
-      b.slots = sanitizeSlots(opts.slots, houseStorage(level!));
+      b.slots = sanitizeSlots(opts.slots, HOME_STORAGE);
     } else if (def.container) b.slots = sanitizeSlots(opts.slots, def.container);
     if (def.place && (def.process || def.rain || def.produce || def.farm)) b.proc = opts.proc ?? {};
     this.buildings.set(bid, b);
@@ -441,9 +550,8 @@ export function nodeState(n: ResourceNode): NodeState {
 export function buildingState(b: Building, town: string | null = null): BuildingState {
   const st: BuildingState = { id: b.id, type: b.type, x: b.x, y: b.y, hp: Math.ceil(b.hp), maxHp: Math.round(b.maxHp), owner: b.owner };
   if (b.type === 'core') {
-    st.level = b.level ?? 1;
+    st.level = 1;
     st.town = town;
-    st.reinforce = b.reinforce ?? 0;
     if (b.biome) st.biome = b.biome;
   }
   if (b.proc) st.proc = procWire(b.proc);

@@ -48,6 +48,10 @@ const FRAMES: Record<MonsterKind, Frame> = {
   necromancer: { W: 110, H: 104, ax: 55, ay: 90, k: 1.05 },
   rock_golem: { W: 150, H: 130, ax: 75, ay: 112, k: 1.3 },
   deer: { W: 120, H: 120, ax: 60, ay: 100, k: 1 },
+  // lair targets are drawn by the renderer (drawLairTarget), these frames are only for scale / boxes
+  lair_core: { W: 140, H: 130, ax: 70, ay: 112, k: 1.4 },
+  lair_egg: { W: 110, H: 120, ax: 55, ay: 104, k: 1.1 },
+  lair_totem: { W: 90, H: 150, ax: 45, ay: 134, k: 1.2 },
 };
 
 /** Model scale per kind (the renderer uses it for name plates, boxes). */

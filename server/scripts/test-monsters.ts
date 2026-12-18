@@ -1,7 +1,7 @@
 /**
  * Monster archetypes, tiers, ecology and boss phases (RPG overhaul 2026-12-18; server/src/monsterai.ts).
  * No network, no ports: the real server modules run headless inside a Game with fake sockets (like test-rules.ts),
- * and time is stepped by hand (monsters + projectiles only; random spawns and nests are switched off).
+ * and time is stepped by hand (monsters + projectiles only; random spawns are switched off).
  *
  *   npx tsx scripts/test-monsters.ts            (from server/; or: npm run test-monsters -w server)
  *   npx tsx scripts/test-monsters.ts 7 99       (only these seeds)
@@ -99,7 +99,7 @@ function rng(seed: number): () => number {
 
 // ---------------------------------------------------------------- Pure checks (no world)
 
-check('tiers: roll rates follow tierChance; nest guards at half; elite / champion multiply hp, damage, speed, add mods', () => {
+check('tiers: roll rates follow tierChance; rollTier factor 0.5 halves it; elite / champion multiply hp, damage, speed, add mods', () => {
   const N = 40000;
   const notes: string[] = [];
   for (const [day, floor] of [[1, 0], [6, 0], [10, 3]] as const) {
@@ -122,7 +122,7 @@ check('tiers: roll rates follow tierChance; nest guards at half; elite / champio
   for (let i = 0; i < N; i++) if (AI.rollTier(10, 0, r, AI.NEST_TIER_FACTOR)) half++;
   const full = tierChance(10, 0);
   const want = (full.elite + full.champion) * AI.NEST_TIER_FACTOR;
-  assert(Math.abs(half / N - want) < 0.01, `nest guards ${fmt((half / N) * 100, 2)}% want ${fmt(want * 100, 2)}%`);
+  assert(Math.abs(half / N - want) < 0.01, `factor 0.5: ${fmt((half / N) * 100, 2)}% want ${fmt(want * 100, 2)}%`);
   return notes.join(', ');
 });
 
@@ -197,9 +197,8 @@ function testSeed(seed: number): void {
   A.p = A.s.player!;
   B.p = B.s.player!;
   world.day = 5;
-  // Only the AI under test: no random spawns, no nests.
+  // Only the AI under test: no random spawns.
   (game.mobs as unknown as { spawn: () => void }).spawn = () => {};
-  game.nests.update = () => {};
 
   const setNight = (night: boolean) => {
     const df = game.dayFraction;
@@ -520,51 +519,6 @@ function testSeed(seed: number): void {
     AI.bossTick(game, boss, [A.p, B.p]);
     assert(boss.maxHp === base && Math.abs(boss.hp / boss.maxHp - 0.5) < 1e-6, `back to 1 player: ${fmt(boss.hp)}/${boss.maxHp}`);
     return `base ${base} → ×1.5`;
-  });
-
-  check(`${tag} nest lord phases: no slam in phase 1, slam in phase 2, bigger slam + poison pool in phase 3`, () => {
-    reset();
-    // Its skills run in the nest AI (nests.ts): a lord of a real nest, nodes around it cleared.
-    const n = game.nests.list()[0];
-    assert(n, 'no nest');
-    for (let dy = -8; dy <= 8; dy++) for (let dx = -8; dx <= 8; dx++) {
-      const node = world.nodeObjAt(n.x + dx, n.y + dy);
-      if (node) world.removeNode(node);
-    }
-    const spot = findFreeSpot(world, n.x + 0.5, n.y + 0.5, 5, MONSTERS.nest_lord.radius, true);
-    assert(spot, 'no spot at the nest');
-    const boss = game.mobs.add('nest_lord', spot.x, spot.y, { nestId: n.id, noBurn: true });
-    n.lordId = boss.id;
-    const stick = () => {
-      A.p.hp = 1e6;
-      A.p.x = boss.x + 1.2;
-      A.p.y = boss.y;
-    };
-    stick();
-    const mark = A.msgs.length;
-    sim(6, stick);
-    const p1 = fxOf(A, mark, 'text').filter((f) => f.text === '⚠ Đập đất!').length;
-    assert(p1 === 0, `slammed ${p1}× in phase 1`);
-    boss.hp = boss.maxHp * 0.5;
-    const mark2 = A.msgs.length;
-    sim(8, () => {
-      A.p.hp = 1e6;
-      A.p.x = boss.x + 1.2;
-      A.p.y = boss.y;
-    });
-    const tg2 = fxOf(A, mark2, 'telegraph').map((f) => f.r ?? 0);
-    assert(tg2.length >= 1, 'no slam in phase 2');
-    boss.hp = boss.maxHp * 0.25;
-    const mark3 = A.msgs.length;
-    sim(10, () => {
-      A.p.hp = 1e6;
-      A.p.x = boss.x + 1.2;
-      A.p.y = boss.y;
-    });
-    const big = fxOf(A, mark3, 'telegraph').filter((f) => (f.r ?? 0) > tg2[0] + 0.1);
-    assert(big.length >= 1, `no bigger slam in phase 3 (${JSON.stringify(fxOf(A, mark3, 'telegraph').map((f) => f.r))})`);
-    assert(fxOf(A, mark3, 'poison').length >= 1, 'no poison pool');
-    return `slam r ${tg2[0]} → ${big[0].r}`;
   });
 
   check(`${tag} ecology at spawn: a tile in a home site region takes the site's biome, open land is 'wild'`, () => {

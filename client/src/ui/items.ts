@@ -293,8 +293,8 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   }
   if (d.ranged) {
     const ammo = d.ranged.ammo;
-    if (d.ranged.magic) lines.push(`🔮 Phép: tầm ${d.ranged.range} ô, bắn qua hàng rào, không cần đạn · sát thương phép (Trí tuệ)`);
-    else lines.push(`🎯 Tầm bắn ${d.ranged.range} ô, bắn được qua hàng rào${ammo ? ` · mỗi phát 1 ${ITEMS[ammo].icon} ${ITEMS[ammo].name}` : ''}`);
+    if (d.ranged.magic) lines.push(`🔮 Phép: tầm ${d.ranged.range} ô, không cần đạn · sát thương phép (Trí tuệ)`);
+    else lines.push(`🎯 Tầm bắn ${d.ranged.range} ô${ammo ? ` · mỗi phát 1 ${ITEMS[ammo].icon} ${ITEMS[ammo].name}` : ''}`);
   }
   if (d.gather) {
     for (const [kind, power] of Object.entries(d.gather)) {
@@ -305,9 +305,9 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (d.gear) lines.push(...gearTipLines(slot));
   for (const a of slot.aff ?? []) lines.push({ text: `◆ ${affixLabel(a)}`, cls: 'affix', color: RARITIES[rar].color });
   if (isUpgradeable(slot.item)) {
-    lines.push(lvl >= ITEM_MAX_LEVEL ? `⚒ Nâng cấp: +${lvl} (tối đa)` : `⚒ Nâng cấp: +${lvl}/${ITEM_MAX_LEVEL} · bảng Chế tạo (C), trong rào nhà`);
+    lines.push(lvl >= ITEM_MAX_LEVEL ? `⚒ Nâng cấp: +${lvl} (tối đa)` : `⚒ Nâng cấp: +${lvl}/${ITEM_MAX_LEVEL} · bảng Chế tạo (C), gần bàn chế tạo hoặc thợ rèn`);
   }
-  if (rar > 0) lines.push({ text: '💠 Rèn lại chỉ số phụ bằng Đá rèn (Túi đồ hoặc thẻ ⚒ Nâng cấp, trong rào nhà)', cls: 'muted' });
+  if (rar > 0) lines.push({ text: '💠 Rèn lại chỉ số phụ bằng Đá rèn (Túi đồ hoặc thẻ ⚒ Nâng cấp, gần bàn chế tạo)', cls: 'muted' });
   if (!opts.noCompare) lines.push(...compareLines(slot));
   if (d.food || d.heal || d.stamina || d.thirst) lines.push(d.thirst && d.thirst > 0 && !d.food ? 'F / chuột phải: uống' : 'F / chuột phải: dùng');
   if (slot.item === 'empty_bottle') lines.push('Cầm bình đứng sát hồ bấm F để múc nước (nước chưa lọc)');

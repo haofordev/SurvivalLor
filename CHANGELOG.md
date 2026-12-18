@@ -4,6 +4,28 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-18 · Bản đồ lớn, ổ quái vĩnh viễn, tự xây lại
+
+### Thế giới mới (chơi lại từ ngày 1, giữ tài khoản)
+- Bản đồ **384 × 384**: thành phố nhiều khu, thị trấn, làng, trại, núi có đèo, sông có cầu, hồ có đảo, phòng thí nghiệm bị khóa.
+- **Bản đồ M** mới: kéo, zoom, bấm địa điểm xem thông tin. Chỉ thấy chỗ mình (và thị trấn) đã đi qua.
+- Cầu gãy sửa được (gỗ, đá, quặng sắt). Có **🛶 Thuyền** để qua nước sâu. Quặng sắt, đồng trên núi; Rìu sắt, Cuốc sắt.
+
+### Người và chuyện
+- **NPC** ở làng và trại: thương nhân, thầy thuốc, thợ rèn, trinh sát, người giao nhiệm vụ, đài phát thanh.
+- **Nhiệm vụ phụ** (phím **L**) và chuỗi cốt truyện "Dự án Bình Minh". **Ghi chép** rải khắp bản đồ.
+
+### Ổ quái vĩnh viễn
+- 28 ổ quái có bên trong: hạ Chúa ổ, phá Lõi ổ, đập trứng hoặc phá cột tà thuật. Dọn xong là **xong mãi**.
+- Ai góp sức nhận **rương thưởng riêng** ở cửa ổ. Ổ dọn xong mở **hầm ngục vĩnh viễn**.
+- Rương ngẫu nhiên chỉ ra đồ cấp thấp (tối đa bậc D).
+
+### Tự xây lại
+- **Bỏ hàng rào, cấp nhà, giáp nhà và màn sương.** Nhà là **Lõi nhà** (hồi sinh, kho, ngủ) với đất riêng 9 ô.
+- **Tự xây** tường, cửa, sàn, đuốc, bàn chế tạo, rương, giường, bẫy, tháp ở thẻ "🏗 Xây dựng". Quái đêm đập tường, cửa: phím R để sửa.
+- Chế tạo cần trạm thật (bàn chế tạo, lửa trại).
+- Cảnh báo giờ là **biểu tượng trên HUD**, không còn chữ to che màn hình.
+
 ## 2026-12-18 · 10 lớp mới, 29 thiên phú mới
 
 ### Lớp mới

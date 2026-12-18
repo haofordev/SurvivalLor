@@ -16,7 +16,6 @@ import {
   VIEW_RANGE,
   addItem,
   craftOnceItems,
-  inFog,
   isNight,
   sanitizeAttrAlloc,
   type BannerKind,
@@ -30,7 +29,8 @@ import { displayName, type Account, type Accounts } from './auth';
 import { DayBeats } from './beats';
 import { BloodMoon } from './bloodmoon';
 import { BossSystem, clearLair } from './boss';
-import { effectiveCoreLevel, handleBuild, handleDemolish } from './buildings';
+import { builtCount, handleBuild, handleBuildRepair, handleDemolish } from './buildings';
+import { alertsFor } from './alerts';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
 import { handleAttrAdd, handleAttrReset, handleClassSwitch, handlePathScroll, handleLook, handleReforge } from './classes';
 import { clampClassAllocs, handleProgressionAdmin, handleWheelSeen, handleWheelSpin } from './progression';
@@ -42,7 +42,7 @@ import { log, logError } from './log';
 import type { GeneratedMap } from './mapgen';
 import { Market } from './market';
 import { MonsterSystem, monsterState, type Monster } from './monsters';
-import { NestSystem } from './nests';
+import { LairSystem } from './lairs';
 import { ProjectileSystem } from './projectiles';
 import { handleScrollCraft, handleSkill, handleSkillBar, handleSkillUpgrade, skillSelfState } from './skills';
 import { serializeWorld, type WorldExtras } from './persist';
@@ -81,9 +81,17 @@ import { TownSystem } from './towns';
 import { TradeSystem } from './trade';
 import { TreasureSystem } from './treasures';
 import { WeatherSystem } from './weather';
+// Atlas 2026-12-18 (agent N)
+import { handleAtlasAdmin } from './atlasAdmin';
+import { BridgeSystem } from './bridges';
+import { ExploreSystem } from './explore';
+import { NodeStream } from './nodestream';
+import { NoteSystem } from './notes';
+import { NpcSystem } from './npcs';
+import { QuestSystem } from './quests';
 import { clockMult, giveSurvivalKit, handleFish, handleSleep, handleWake, nightSkipActive, stopFishing, wake, worldEnv } from './survival';
 import { isInt, isItemId, itemLabel } from './util';
-import { buildingState, nodeState, type Building, type World } from './world';
+import { buildingState, type Building, type World } from './world';
 import { handleTalent, handleTalentReset } from './xp';
 
 export interface Session {
@@ -124,9 +132,7 @@ const DUNGEON_BLOCKED = new Set([
   'chestOpen',
   'chestPut',
   'chestTake',
-  'coreUpgrade',
-  'coreRepair',
-  'coreReinforce',
+  'buildRepair',
   'treasureOpen',
   'drink',
   'itemUpgrade',
@@ -135,7 +141,7 @@ const DUNGEON_BLOCKED = new Set([
   'fish',
 ]);
 /** C2S messages that wake a sleeping player (survival.ts) and stop fishing. */
-const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'coreRepair', 'dungeonEnter']);
+const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter']);
 const STOP_FISHING = new Set([...WAKING, 'select', 'swap', 'sleep']);
 
 export interface GameOptions {
@@ -169,7 +175,8 @@ export class Game {
   readonly boss: BossSystem;
   readonly houses: HouseSystem;
   readonly sites: SiteManager;
-  readonly nests: NestSystem;
+  /** Monster lairs (atlas 2026-12-18, lairs.ts): status, claims, entering; replaces the nests. */
+  readonly lairs: LairSystem;
   readonly story: StorySystem;
   readonly beats: DayBeats;
   readonly treasures: TreasureSystem;
@@ -178,6 +185,13 @@ export class Game {
   readonly projectiles: ProjectileSystem;
   /** Weather of the open world (survival 2026-12-18, weather.ts): isRaining(), isHeavyRain(). */
   readonly weather: WeatherSystem;
+  // Atlas 2026-12-18 (agent N): map fog and discovery, node streaming, NPCs, side quests, lore notes, bridges.
+  readonly explore: ExploreSystem;
+  readonly nodeStream: NodeStream;
+  readonly npcs: NpcSystem;
+  readonly quests: QuestSystem;
+  readonly notes: NoteSystem;
+  readonly bridges: BridgeSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private readonly resetHook?: (by: string, newMap: boolean) => Promise<void>;
@@ -203,7 +217,7 @@ export class Game {
     this.boss = new BossSystem(this);
     this.houses = new HouseSystem(this);
     this.sites = new SiteManager();
-    this.nests = new NestSystem(this);
+    this.lairs = new LairSystem(this);
     this.story = new StorySystem(this);
     this.beats = new DayBeats(this);
     this.treasures = new TreasureSystem(this);
@@ -211,6 +225,12 @@ export class Game {
     this.dungeons = new DungeonSystem(this);
     this.projectiles = new ProjectileSystem(this);
     this.weather = new WeatherSystem(this);
+    this.explore = new ExploreSystem(this);
+    this.nodeStream = new NodeStream(this);
+    this.npcs = new NpcSystem(this);
+    this.quests = new QuestSystem(this);
+    this.notes = new NoteSystem(this);
+    this.bridges = new BridgeSystem(this);
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -224,12 +244,13 @@ export class Game {
     loadPart('boss', () => this.boss.load(ex.boss));
     loadPart('blood moon', () => this.blood.load(ex.bloodMoon));
     loadPart('home sites', () => this.sites.load(ex.sites));
-    loadPart('nests', () => this.nests.load(ex.nests));
+    loadPart('lairs', () => this.lairs.load((ex as { lairs?: unknown }).lairs));
     loadPart('treasures', () => this.treasures.load(ex.treasures));
+    loadPart('bridges', () => this.bridges.load(ex.bridges)); // atlas (agent N)
+    loadPart('quests', () => this.quests.load(ex.quests)); // atlas (agent N)
     this.boss.setup();
     if (opts.generated) {
       this.sites.init(opts.generated.sites);
-      this.nests.init(opts.generated.nests);
       clearLair(this.world);
     }
     loadPart('treasure placement', () => this.treasures.setup());
@@ -247,12 +268,6 @@ export class Game {
   get adminOnline(): boolean {
     for (const s of this.sessions.values()) if (s.isAdmin) return true;
     return false;
-  }
-
-  /** Night fog (màn sương): it is night and the player is outside every house fence. See FOG_* constants. Never in a dungeon. */
-  fogged(p: Player): boolean {
-    if (p.dungeon) return false;
-    return inFog(isNight(this.world.t, this.dayFraction), this.world.byType('core'), p.x, p.y);
   }
 
   /**
@@ -315,6 +330,8 @@ export class Game {
    * skipped: they get a fresh `welcome` with the whole open world when they come back.
    */
   broadcastWorld(msg: S2C): void {
+    // Atlas node streaming (nodestream.ts): node events only to sessions that have the node's chunk.
+    if (msg.t === 'node' || msg.t === 'nodeGone') return this.nodeStream.broadcast(msg);
     const data = JSON.stringify(msg);
     for (const s of this.sessions.values()) if (s.inWorld && !s.player?.dungeon && s.ws.readyState === 1) s.ws.send(data);
   }
@@ -383,14 +400,16 @@ export class Game {
   selfStateFor(p: Player): SelfState {
     const st = selfState(p, {
       coreId: this.world.coreOf(p.key)?.id ?? null,
-      coreLevel: effectiveCoreLevel(this, p.key),
       townId: this.towns.townIdOf(p.key),
       goalProgress: this.story.progress(p),
       now: this.world.simTime,
+      alerts: alertsFor(this, p),
+      built: builtCount(this, p.key),
     });
     const stored = this.storedTools(p.key);
     if (stored.length) st.stored = stored;
     Object.assign(st, skillSelfState(p, this.world.simTime));
+    st.quests = this.quests.summary(p); // atlas (agent N)
     return st;
   }
 
@@ -527,7 +546,7 @@ export class Game {
     s.openChest = null;
     this.sendWelcome(s, p);
     if (newHouse) {
-      this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Thu gỗ, đá và nâng cấp nhà. Ngày 1–2 đừng đi xa: ngoài kia là ổ quái.');
+      this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Đây là Lõi nhà: hồi sinh, cất đồ, ngủ. Thu gỗ, đá rồi xây tường quanh nhà trước khi trời tối.');
       const biome = this.world.coreOf(p.key)?.biome;
       if (biome) this.toast(s, `Vùng nhà bạn: ${BIOMES[biome].icon} ${BIOMES[biome].name} (${BIOMES[biome].desc})`);
     }
@@ -568,9 +587,10 @@ export class Game {
       w: this.world.w,
       h: this.world.h,
       terrain: this.world.terrainString,
-      nodes: [...this.world.nodes.values()].map(nodeState),
+      ...this.nodeStream.welcome(s, p.x, p.y), // atlas: nodes + chunks around the player (agent N)
       buildings: [...this.world.buildings.values()].map((b) => this.bState(b)),
-      landmarks: [this.boss.landmark(), ...this.nests.landmarks(), ...this.dungeons.landmarks()],
+      landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks()],
+      ...this.explore.welcomeFields(s, p), // atlas fields (agent N)
     });
   }
 
@@ -665,8 +685,16 @@ export class Game {
         return this.dungeons.handleDown(s, p);
       case 'dungeonLeave':
         return this.dungeons.handleLeave(s, p);
+      // Monster lairs (atlas 2026-12-18, lairs.ts)
+      case 'lairEnter':
+        return this.lairs.handleEnter(s, p, m);
+      case 'lairClaim':
+        return this.lairs.handleClaim(s, p, m);
       case 'build':
-        return handleBuild(this, s);
+        handleBuild(this, s, p, m);
+        return;
+      case 'buildRepair':
+        return handleBuildRepair(this, s, p, m);
       case 'demolish':
         return handleDemolish(this, s, p, m);
       case 'select':
@@ -701,12 +729,6 @@ export class Game {
       case 'chestTake':
         return handleChestTake(this, s, p, m);
       // Progression
-      case 'coreUpgrade':
-        return this.houses.handleUpgrade(s, p);
-      case 'coreRepair':
-        return this.houses.handleRepair(s, p);
-      case 'coreReinforce':
-        return this.houses.handleReinforce(s, p);
       case 'treasureOpen':
         return this.treasures.handleOpen(s, p, m);
       case 'talent':
@@ -785,6 +807,21 @@ export class Game {
         return this.trades.handleReady(s, p, m);
       case 'tradeCancel':
         return this.trades.handleCancel(s, p);
+      // Atlas 2026-12-18 (agent N): NPCs, side quests, bridges, lore notes
+      case 'npcTalk':
+        return this.npcs.handleTalk(s, p, m);
+      case 'npcService':
+        return this.npcs.handleService(s, p, m);
+      case 'questAccept':
+        return this.quests.handleAccept(s, p, m);
+      case 'questAbandon':
+        return this.quests.handleAbandon(s, p, m);
+      case 'questTurnIn':
+        return this.quests.handleTurnIn(s, p, m);
+      case 'bridgeRepair':
+        return this.bridges.handleRepair(s, p, m);
+      case 'noteRead':
+        return this.notes.handleRead(s, p, m);
     }
   }
 
@@ -794,6 +831,7 @@ export class Game {
       return;
     }
     if (handleProgressionAdmin(this, s, m)) return;
+    if (handleAtlasAdmin(this, s, m)) return; // revealMap, teleport (agent N)
     switch (m.cmd) {
       case 'open':
         this.openWorld(s.name);
@@ -917,6 +955,9 @@ export class Game {
         this.toast(s, `Đã đặt ${target.name} lên cấp ${m.level}`);
         return;
       }
+      case 'clearLair':
+        this.lairs.adminClear(s, m.id);
+        return;
       case 'dungeonGate': {
         const p = s.player;
         if (!this.open || !s.inWorld || !p) {
@@ -1047,7 +1088,6 @@ export class Game {
     const wasBloodMoon = this.blood.isBloodDay(prevDay);
     this.beats.onDawn(prevDay);
     this.blood.onDawn(prevDay);
-    this.nests.onDawn();
     this.story.onDawn(wasBloodMoon);
   }
 
@@ -1083,12 +1123,18 @@ export class Game {
     this.boss.update();
     this.mobs.update(dt);
     this.dungeons.update(dt);
+    this.lairs.update(dt);
     this.projectiles.update();
     updateTurrets(this);
     updateStructures(this, dt);
     updateNodeRegrowth(this, dt);
     this.treasures.update(dt);
     this.trades.update();
+    // Atlas (agent N)
+    this.explore.tick(dt);
+    this.nodeStream.tick(dt);
+    this.npcs.tick(dt);
+    this.quests.tick(dt);
 
     if (++this.tickCount % SNAPSHOT_EVERY_TICKS === 0) {
       this.sendSnapshots();
@@ -1139,7 +1185,8 @@ export class Game {
         .filter((o) => Math.hypot(o.m.x - e.p.x, o.m.y - e.p.y) <= VIEW_RANGE)
         .map((o) => o.st);
       const treasures = e.zone === undefined ? this.treasures.visibleTo(e.p) : [];
-      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}) });
+      const notes = e.zone === undefined ? this.notes.visibleTo(e.p) : []; // atlas (agent N)
+      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}), ...(notes.length ? { notes } : {}) });
     }
   }
 

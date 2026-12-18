@@ -113,7 +113,7 @@ function treeSprite(seed: number): Sprite {
   });
 }
 
-function rockSprite(seed: number): Sprite {
+function rockSprite(seed: number, ore?: 'iron' | 'copper'): Sprite {
   const r = rng(seed);
   const base = 125 + Math.floor(r() * 25);
   return makeSprite(-0.1, -0.1, 1.2, 1.2, (g) => {
@@ -150,6 +150,30 @@ function rockSprite(seed: number): Sprite {
     g.strokeStyle = `rgba(60,60,66,0.6)`;
     g.lineWidth = 0.025;
     line(g, 0.42 + r() * 0.1, 0.5, 0.55, 0.66);
+    if (ore) {
+      // ore veins: rusty streaks (iron) or orange with green patina (copper)
+      const main = ore === 'iron' ? '#a0502a' : '#d07a34';
+      const alt = ore === 'iron' ? '#6a3018' : '#4aa088';
+      g.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const x0 = 0.28 + r() * 0.44;
+        const y0 = 0.36 + r() * 0.3;
+        g.strokeStyle = i % 2 ? alt : main;
+        g.lineWidth = 0.035 + r() * 0.02;
+        g.beginPath();
+        g.moveTo(x0, y0);
+        g.quadraticCurveTo(x0 + 0.06, y0 + 0.02, x0 + 0.1 - r() * 0.05, y0 + 0.08);
+        g.stroke();
+      }
+      for (let i = 0; i < 6; i++) {
+        g.fillStyle = i % 3 === 2 ? alt : main;
+        circle(g, 0.3 + r() * 0.4, 0.35 + r() * 0.32, 0.025 + r() * 0.02);
+        g.fill();
+      }
+      g.fillStyle = 'rgba(255,240,200,0.7)';
+      circle(g, 0.4 + r() * 0.2, 0.42, 0.015);
+      g.fill();
+    }
   });
 }
 
@@ -192,7 +216,7 @@ function bushSprite(seed: number): Sprite {
 }
 
 /** Vector node sprites (the survival kinds herb / mushroom / clay / sand are pixel props, art/props.ts). */
-const VARIANTS: Partial<Record<NodeKind, number>> = { tree: 5, rock: 3, bush: 2 };
+const VARIANTS: Partial<Record<NodeKind, number>> = { tree: 5, rock: 3, bush: 2, iron_vein: 2, copper_vein: 2 };
 const nodeCache = new Map<string, Sprite>();
 
 export function nodeSprite(kind: NodeKind, hash: number): Sprite {
@@ -201,7 +225,16 @@ export function nodeSprite(kind: NodeKind, hash: number): Sprite {
   let s = nodeCache.get(key);
   if (!s) {
     const seed = 1000 + v * 7919;
-    s = kind === 'tree' ? treeSprite(seed) : kind === 'rock' ? rockSprite(seed) : bushSprite(seed);
+    s =
+      kind === 'tree'
+        ? treeSprite(seed)
+        : kind === 'rock'
+          ? rockSprite(seed)
+          : kind === 'iron_vein'
+            ? rockSprite(seed + 17, 'iron')
+            : kind === 'copper_vein'
+              ? rockSprite(seed + 31, 'copper')
+              : bushSprite(seed);
     nodeCache.set(key, s);
   }
   return s;

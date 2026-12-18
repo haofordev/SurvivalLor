@@ -9,9 +9,9 @@
  *
  * The server validates every cast (the rules in the header of shared/skills.ts): alive, the slot holds an owned skill
  * of the active class (or a common one), the skill's own cooldown and the global
- * cooldown (SKILL_GCD_SEC), the held weapon (`needs`), stamina, ammo, a target in range, and fences (melee skills never
- * cross an intact fence, like normal hits; bow and magic skills go over them). Damage goes through playerHit (shared
- * playerHitDamage with skillMult), so crits, rarity, class power, armor, statuses and the night fog apply exactly as
+ * cooldown (SKILL_GCD_SEC), the held weapon (`needs`), stamina, ammo and a target in range (no fence rule since build
+ * mode 2026-12-18). Damage goes through playerHit (shared
+ * playerHitDamage with skillMult), so crits, rarity, class power, armor and statuses apply exactly as
  * for normal hits. Bow skills and the poison thorn fly (projectiles.ts): their damage lands on arrival. Statuses go
  * through status.ts applyStatus (CC diminishing returns, boss rules). Works on dungeon floors too (their own monster map).
  *
@@ -39,7 +39,6 @@ import {
   atRank,
   circleBlocked,
   countItem,
-  fenceSeparates,
   isSkillId,
   removeItem,
   sanitizeSkillBar,
@@ -297,11 +296,6 @@ export function handleSkillBar(_game: Game, _s: Session, p: Player, m: Msg): voi
 
 // ---------------------------------------------------------------- Casting
 
-/** Melee across an intact fence (open world only). */
-function fenced(game: Game, p: Player, m: Monster): boolean {
-  return !p.dungeon && fenceSeparates(game.world.byType('core'), p.x, p.y, m.x, m.y);
-}
-
 /** Monsters along the ray from (x, y) in direction (ux, uy) up to `range`, nearest first, with their distance. */
 function alongRay(list: Iterable<Monster>, x: number, y: number, ux: number, uy: number, range: number): { m: Monster; t: number }[] {
   const hits: { m: Monster; t: number }[] = [];
@@ -424,8 +418,8 @@ function playersAround(game: Game, p: Player, x: number, y: number, r: number): 
 }
 
 /**
- * Evasive roll: moves `p` up to `dist` tiles along (ux, uy) in small steps, stopping before anything solid (players
- * pass fences as always). Returns the distance moved.
+ * Evasive roll: moves `p` up to `dist` tiles along (ux, uy) in small steps, stopping before anything solid.
+ * Returns the distance moved.
  */
 export function dashPlayer(game: Game, p: Player, ux: number, uy: number, dist: number): number {
   const map = game.mapOf(p);
@@ -464,13 +458,13 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
 
   switch (d.target) {
     case 'enemy': {
-      // One monster: in melee reach (range 0, never across a fence), or within range (mark, thorn: over fences).
+      // One monster: in melee reach (range 0), or within range (mark, thorn).
       const melee = d.range <= 0;
       const reach = melee ? weapon.range : d.range;
       const inReach = [...monstersOfPlayer(game, p).values()].filter((m) => m.hp > 0 && !m.hidden && Math.hypot(m.x - p.x, m.y - p.y) <= reach + monsterRadius(m.kind));
-      const open = melee ? inReach.filter((m) => !fenced(game, p, m)) : inReach;
+      const open = inReach;
       if (!open.length) {
-        refuse(game, s, p, inReach.length ? 'Không đánh xuyên hàng rào được' : 'Không có quái trong tầm');
+        refuse(game, s, p, 'Không có quái trong tầm');
         return false;
       }
       const mon = open.find((m) => m.id === targetId) ?? open.reduce((a, b) => (Math.hypot(b.x - aimX, b.y - aimY) < Math.hypot(a.x - aimX, a.y - aimY) ? b : a));
@@ -509,7 +503,6 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
       }
       game.sendNear(p.x, p.y, { t: 'fx', kind: 'burst', x: round2(p.x), y: round2(p.y), r: radius }, zone);
       for (const m of list) {
-        if (fenced(game, p, m)) continue;
         const hit = meleeHit(game, session, p, m, mult, { type, magicBase, knockback: d.id === 'whirlwind' ? WHIRLWIND_KNOCKBACK : 0 });
         statusOnMonster(game, p, d, rank, m, hit.amount);
       }
@@ -520,12 +513,12 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
     case 'direction': {
       p.a = aimA;
       // Bow skills: the bow's arrow speed and the ranger's range bonus. Round B thrown skills without ammo (rock toss,
-      // throwing knives) fly over fences like arrows; a melee-weapon skill (leaf blade) never hits across an intact fence.
+      // throwing knives) fly like arrows.
       const bow = d.needs === 'bow';
       const speed = bow ? (weapon.ranged?.speed ?? COMBAT.arrowSpeed) : COMBAT.arrowSpeed;
       const range = d.range + (bow ? p.power.rangeBonus : 0);
       const fxKind: 'arrow' | 'bolt' = bow || d.arrows ? 'arrow' : 'bolt';
-      const list = [...monstersOfPlayer(game, p).values()].filter((m) => !m.hidden && !(d.needs === 'melee' && fenced(game, p, m)));
+      const list = [...monstersOfPlayer(game, p).values()].filter((m) => !m.hidden);
       const onLand = (m: Monster, amount: number): void => {
         statusOnMonster(game, p, d, rank, m, amount);
         if (type === 'melee') onMeleeLanded(game, p, m, amount);

@@ -40,7 +40,6 @@ import {
   gearAtkMult,
   gearDefMult,
   gearStats,
-  insideFence,
   isNight,
   itemUpgradeCost,
   nestPower,
@@ -86,7 +85,6 @@ setCritRandom(() => 1);
 (await import('../src/monsterai')).setTierRandom(() => 1);
 const { findFreeSpot, playerFromSave, playerToSave, publicState, refreshPower } = await import('../src/players');
 const { generateMap, mulberry32: worldRng } = await import('../src/mapgen');
-const { houseLike } = await import('../src/houses');
 const { BIG_RADIUS, SPOT_MIN_EXIT_DIST, SPOT_RADIUS, bfsSteps, circleReach, DungeonFloorMap, generateFloor, mulberry32 } = await import('../src/dungeonmap');
 const { AGGRO_MAX, BOSS_LEASH_STEPS, randomGear } = await import('../src/dungeons');
 
@@ -350,28 +348,18 @@ function testGame(seed: number): void {
   }
   setNight(game, false);
   world.day = 3;
-  game.nests.update = () => {};
 
-  // ---- Gate from a destroyed nest
+  // ---- A temporary gate (admin test gate; lair dungeons are covered by test-lairs.ts)
   let gateId = '';
   let gate!: Landmark;
-  check(`${tag} gate: killing a Chúa ổ opens a dungeon gate on the nest (landmark to the open world, banner + chat say where)`, () => {
-    const nest = game.nests.list().find((n) => !n.destroyed);
-    assert(nest, 'no nest');
-    const spot = findFreeSpot(world, nest.x + 0.5, nest.y + 0.5, 6, MONSTERS.nest_lord.radius ?? 0.35, true);
-    assert(spot, 'no spot for the lord');
-    const lord = game.mobs.add('nest_lord', spot.x, spot.y, { nestId: nest.id, noBurn: true, power: nestPower(nest.tier) });
-    nest.lordId = lord.id;
-    nest.left = 0;
-    const tier = nest.tier;
+  check(`${tag} gate: the admin test gate opens a temporary dungeon gate (landmark to the open world, chat says where)`, () => {
+    const spot = findFreeSpot(world, world.spawn.x + 6, world.spawn.y + 6, 12, 0.6, true);
+    assert(spot, 'no spot for the gate');
     const mark = B.msgs.length;
-    damageMonster(game, lord, lord.maxHp * 2, { player: A.p, session: A.s });
-    assert(nest.destroyed, 'nest not destroyed');
+    const d = game.dungeons.openGate(Math.floor(spot.x), Math.floor(spot.y), 1);
     const lm = msgsOf(B, 'landmark', mark).map((m) => m.lm).find((l) => l.kind === 'dungeon');
     assert(lm, 'B got no dungeon landmark');
-    assert(lm.x === nest.x && lm.y === nest.y && lm.active && lm.sec === DUNGEON_GATE_SEC && lm.rank === tier && lm.reached === 0 && lm.inside === 0, json(lm));
-    const sub = msgsOf(B, 'banner', mark).find((b) => b.text === '🔥 Ổ quái đã bị tiêu diệt!')?.sub ?? B.s.bannerQ.find((b) => b.text === '🔥 Ổ quái đã bị tiêu diệt!')?.sub;
-    assert(sub?.includes(`⛓ Cổng hầm ngục đã mở tại (${nest.x}, ${nest.y}) trong 20 phút`), `banner sub: ${sub}`);
+    assert(lm.id === d.id && lm.active && lm.sec === DUNGEON_GATE_SEC && lm.rank === 1 && lm.reached === 0 && lm.inside === 0 && !lm.permanent, json(lm));
     assert(msgsOf(B, 'chat', mark).some((m) => m.text.includes('Cổng hầm ngục đã mở')), 'no chat line');
     assert(game.dungeons.landmarks().some((l) => l.id === lm.id), 'landmarks() misses the gate');
     gateId = lm.id;
@@ -448,7 +436,6 @@ function testGame(seed: number): void {
     assert(!game.worldPlayers().includes(A.p) && game.allPlayers().includes(A.p), 'worldPlayers / allPlayers');
     // An open-world zombie right on A's coordinates, at night: it goes for B (open world) or nobody, never A.
     setNight(game, true);
-    assert(!game.fogged(A.p), 'fog in a dungeon');
     B.p.x = world.spawn.x;
     B.p.y = world.spawn.y;
     const z = game.mobs.add('zombie', A.p.x, A.p.y, { noBurn: true });
@@ -472,9 +459,9 @@ function testGame(seed: number): void {
 
   check(`${tag} inside: house actions, drinking, stations and gathering are refused; crafting without a station works`, () => {
     let mark = A.msgs.length;
-    for (const t of ['coreRepair', 'coreUpgrade', 'drink', 'treasureOpen', 'gearUpgrade']) game.handleMessage(A.s, { t, part: 'armor', id: 'x' });
+    for (const t of ['drink', 'treasureOpen', 'gearUpgrade', 'fish']) game.handleMessage(A.s, { t, part: 'armor', id: 'x' });
     const refused = toasts(A, mark).filter((t) => t === 'Không làm được trong hầm ngục').length;
-    assert(refused === 5, `refused ${refused}/5: ${toasts(A, mark)}`);
+    assert(refused === 4, `refused ${refused}/4: ${toasts(A, mark)}`);
     A.p.inv = emptyInventory(INV_SIZE);
     addItem(A.p.inv, 'wood', 50);
     addItem(A.p.inv, 'stone', 50);
@@ -888,8 +875,7 @@ function testGame(seed: number): void {
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'respawn' });
     wel = lastWelcome(A, mark);
-    const home = game.houses.houseOf(A.p.key)!;
-    assert(wel && !wel.dungeon && !A.p.dungeon && !A.p.dead && insideFence(houseLike(home), A.p.x, A.p.y), `respawn at ${A.p.x},${A.p.y}`);
+    assert(wel && !wel.dungeon && !A.p.dungeon && !A.p.dead && wel.w === world.w, `respawn at ${A.p.x},${A.p.y}`);
     assert(!msgsOf(A, 'correct', mark).length, 'correct after a dungeon respawn');
     // Disconnect inside → at the gate; reconnect → open world.
     assert(C.p.dungeon, 'C not inside');
@@ -960,13 +946,8 @@ function testGame(seed: number): void {
     return `closed at simTime ${fmt(d.until)}`;
   });
 
-  check(`${tag} gates: a nest beaten again replaces its old gate; closing the world brings everyone out and ends every dungeon`, () => {
-    const g1 = game.dungeons.openGate(10, 10, 1, 'nestX');
-    const mc = C.msgs.length;
-    const g2 = game.dungeons.openGate(10, 10, 2, 'nestX');
-    assert(msgsOf(C, 'landmarkGone', mc).some((m) => m.id === g1.id), 'old gate not gone');
-    assert(game.dungeons.landmarks().filter((l) => l.x === 10 && l.y === 10).length === 1, 'two gates on one nest');
-    assert(!internals(game).dungeons.has(g1.id), 'empty old dungeon kept');
+  check(`${tag} gates: closing the world brings everyone out and ends every dungeon`, () => {
+    const g2 = game.dungeons.openGate(10, 10, 2);
     enter(game, B, g2.id);
     assert(B.p.dungeon?.id === g2.id, 'B not in g2');
     const back = { x: B.p.dungeon.backX, y: B.p.dungeon.backY };
@@ -1009,11 +990,12 @@ function testGame(seed: number): void {
     return `T1 set atk ${10 + 4 + 5} def ${10 + 4 + 6 + 5}`;
   });
 
-  check(`${tag} gear: a worn piece is upgraded at home (tier ≥ 2 costs crystals too); saves keep it, bad saves are cleaned`, () => {
+  check(`${tag} gear: a worn piece is upgraded near a smith (tier ≥ 2 costs crystals too); saves keep it, bad saves are cleaned`, () => {
     const p = A.p;
-    const home = game.houses.houseOf(p.key)!;
-    p.x = home.x + 0.5;
-    p.y = home.y + 0.5 + 1;
+    // Upgrades need a workbench or a smith nearby (build mode): a smith stand-in.
+    const gn = game as unknown as { npcs?: { nearSmith?: (p: Player) => boolean } };
+    gn.npcs ??= {};
+    gn.npcs.nearSmith = () => true;
     p.equip = { armor: { item: 'crystal_armor', qty: 1 } };
     p.gear = gearStats(p.equip);
     p.inv = emptyInventory(INV_SIZE);

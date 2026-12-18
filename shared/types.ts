@@ -14,11 +14,36 @@ import type { Tier } from './tiers';
  * DungeonFloor / DungeonWall (2026-12-17): only in dungeon floor maps (dungeon.ts), never in the open world.
  * A wall blocks players and monsters like water (tileBlocked); the floor is walkable.
  */
-export const Terrain = { Grass: 0, Water: 1, Sand: 2, Forest: 3, Rocky: 4, DungeonFloor: 5, DungeonWall: 6 } as const;
+/*
+ * Atlas (2026-12-18, atlas.ts): Mountain (never walkable), Shallow (fresh water you wade through, ×0.6 speed), Road and
+ * Pavement (×1.1), Floor (building inside: walkable, shelter), Wall (building wall: blocks), Bridge (walkable over
+ * water), BrokenBridge (blocks like water until repaired; a boat crosses), LockedDoor (blocks unless the mover holds
+ * the door's key, CollisionWorld.doorKey), Farmland (walkable crop rows, visual). Encoded with atlas.ts terrainChar.
+ */
+export const Terrain = {
+  Grass: 0,
+  Water: 1,
+  Sand: 2,
+  Forest: 3,
+  Rocky: 4,
+  DungeonFloor: 5,
+  DungeonWall: 6,
+  Mountain: 7,
+  Shallow: 8,
+  Road: 9,
+  Pavement: 10,
+  Floor: 11,
+  Wall: 12,
+  Bridge: 13,
+  BrokenBridge: 14,
+  LockedDoor: 15,
+  Farmland: 16,
+} as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
 /** herb, mushroom, clay, sand (survival 2026-12-18, survival.ts): gathered by hand or any tool. */
-export type NodeKind = 'tree' | 'rock' | 'bush' | 'herb' | 'mushroom' | 'clay' | 'sand';
+/** iron_vein, copper_vein (atlas 2026-12-18): mountain ores, need a pickaxe. */
+export type NodeKind = 'tree' | 'rock' | 'bush' | 'herb' | 'mushroom' | 'clay' | 'sand' | 'iron_vein' | 'copper_vein';
 /**
  * nest_lord = Chúa ổ: a monster nest's boss, out once the nest's guards are all dead (see NestSystem).
  * skeleton, bat, dungeon_lord (2026-12-17): dungeon monsters (dungeon.ts); dungeon_lord is the boss of every dungeon floor.
@@ -39,15 +64,19 @@ export type MonsterKind =
   | 'necromancer'
   | 'rock_golem'
   // Survival 2026-12-18: passive animal (hunting), flees from players.
-  | 'deer';
+  | 'deer'
+  // Atlas 2026-12-18: lair objective targets (behavior 'static': never move; atlas.ts LairObjective).
+  | 'lair_core'
+  | 'lair_egg'
+  | 'lair_totem';
 /** medical (2026-12-18): only a placed medical station counts (not 'inside the fence'). */
 export type StationType = 'workbench' | 'campfire' | 'medical';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
 export type BiomeId = 'forest' | 'rocky' | 'meadow';
 
-/** Hidden treasure chest (rương báu) quality. */
-export type TreasureTier = 'common' | 'rare' | 'epic';
+/** Random chest kind (atlas.ts TreasureKind, 2026-12-18; before: 'common' | 'rare' | 'epic'). Low-grade loot only. */
+export type TreasureTier = 'common' | 'supply' | 'cache' | 'medical' | 'food' | 'tools' | 'industrial' | 'police' | 'water';
 
 export type BuildingType =
   | 'core'
@@ -164,7 +193,16 @@ export type ItemId =
   | `bp_${BlueprintId}`
   // Skill progression 2026-12-18 (scrolls.ts): skill fragments and one Skill Scroll per skill (sk_<SkillId>).
   | 'skill_fragment'
-  | `sk_${SkillId}`;
+  | `sk_${SkillId}`
+  // Atlas 2026-12-18 (atlas.ts): ores, salvage, iron tools, the boat, the lab key card, old maps.
+  | 'iron_ore'
+  | 'copper_ore'
+  | 'scrap_metal'
+  | 'iron_axe'
+  | 'iron_pickaxe'
+  | 'boat'
+  | 'lab_keycard'
+  | 'old_map';
 
 /** Equipment slots (trang bị, gear.ts): weapon (vũ khí), armor (áo giáp), hands (găng tay), feet (giày). */
 /** cloak (áo khoác, 2026-12-18): clothing for warmth / rain (ItemDef.warmth, rainproof); not part of gear sets. */

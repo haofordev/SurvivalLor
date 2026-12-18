@@ -11,10 +11,8 @@ import {
   CLASS_PASSIVES,
   COMBAT,
   DROP_RARITY_WEIGHTS,
-  FOG_DAMAGE_MULT,
   EXHAUSTED_DAMAGE,
   REST_EXHAUSTED,
-  FOG_DAMAGE_TAKEN_MULT,
   ITEMS,
   MAGIC_BASE_DAMAGE,
   MONSTERS,
@@ -40,6 +38,7 @@ import {
   type MonsterTier,
   type Slot,
 } from '../../shared/index';
+import { noteRaidHit } from './alerts';
 import { removeBuilding } from './buildings';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -81,15 +80,6 @@ export function focusBonus(game: Game, p: Player): number {
 /** Crit chance of the held weapon of `p`: weapon + power (AGI, ranger, affixes) + Battle Focus + crit_eye talent, capped. */
 export function playerCritChance(game: Game, p: Player): number {
   return critChance(weaponStats(p.inv[p.sel]?.item ?? null), p.power.critBonus + focusBonus(game, p) + talentCritBonus(p));
-}
-
-/**
- * The night-fog penalties (FOG_DAMAGE_MULT on hits and gathering, FOG_DAMAGE_TAKEN_MULT on damage taken) apply to `p`:
- * in the fog (game.fogged) and not a night warden (round B passive: fog immune; still hunted by stalkers, which use
- * the fog itself).
- */
-export function fogPenalty(game: Game, p: Player): boolean {
-  return p.cls !== 'night_warden' && game.fogged(p);
 }
 
 /** Assassin opener (×), night warden night damage (+) and hunter beast damage (×) of `p` on `t` (1 = none). */
@@ -138,7 +128,8 @@ export interface PlayerHitOpts {
 /**
  * One hit of player `p` with the item it holds, through playerHitDamage: weapon base × rarity × upgrade, Strength
  * talent, class + attributes of the damage type (× warrior crowd bonus for melee), gear Attack, `skillMult`, statuses
- * (rage, mark), target armor − penetration, night fog, and a crit roll unless `forceCrit` decides it.
+ * (rage, mark), target armor − penetration, and a crit roll unless `forceCrit` decides it. No night fog any more
+ * (build mode 2026-12-18): envMult is always 1.
  */
 export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: boolean, opts: PlayerHitOpts = {}): { amount: number; crit: boolean } {
   const now = game.world.simTime;
@@ -179,7 +170,7 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
     statusMult,
     armor: t && !opts.ignoreArmor ? monsterArmor(t) : 0,
     pen: p.power.pen,
-    envMult: fogPenalty(game, p) ? FOG_DAMAGE_MULT : 1,
+    envMult: 1,
     crit,
     critMult: p.power.critMult,
   });
@@ -189,7 +180,7 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
 
 /**
  * Damages a player. `fromMonster` = a monster or boss hit: monsterHitOnPlayer (toughness talent and class passive,
- * defense from power, statuses, night fog, per-hit cap; `boss` = the boss cap) and it cancels a treasure opening.
+ * defense from power, statuses, per-hit cap (no night fog since build mode 2026-12-18); `boss` = the boss cap) and it cancels a treasure opening.
  * Starvation, damage over time and the like do none of that. Returns the damage dealt.
  */
 export function damagePlayer(
@@ -207,7 +198,7 @@ export function damagePlayer(
         def: p.power.def,
         // Round B: night warden takes × nightTaken at night.
         statusMult: statusTakenMult(p.status, now) * (wardenNight(game, p) ? CLASS_PASSIVES.night_warden.nightTaken : 1),
-        envMult: fogPenalty(game, p) ? FOG_DAMAGE_TAKEN_MULT : 1,
+        envMult: 1,
         maxHp: p.eff.maxHp,
         boss: !!opts.boss,
       })
@@ -226,7 +217,7 @@ export function damagePlayer(
     p.status = []; // every status ends with death (Battle Focus too; skill cooldowns keep running)
     game.systemChat(`${p.display} đã gục ngã`);
     // `by` (the monster kind, or what else killed them) only goes to the server log.
-    log(`${p.name} died${opts.by ? ` (${opts.by}${game.fogged(p) ? ', in the fog' : ''})` : ''}`);
+    log(`${p.name} died${opts.by ? ` (${opts.by})` : ''}`);
   }
   return dmg;
 }
@@ -326,6 +317,7 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
   if (!(amount > 0) || !map || map.get(m.id) !== m) return;
   if (attacker && 'player' in attacker) amount *= talentBossMult(attacker.player, m); // boss_slayer talent
+  if (m.zone) amount *= game.lairs.damageTakenMult(m); // lair totems shield (lairs.ts)
   const def = MONSTERS[m.kind];
   const dealt = Math.min(amount, Math.max(0, m.hp));
   m.hp -= amount;
@@ -333,9 +325,9 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   if (m.hidden) m.hidden = false; // a hit ambusher is revealed
   if (attacker && 'player' in attacker) attacker.player.lastCombatSim = game.world.simTime;
   if (def.boss && attacker && 'player' in attacker) game.boss.recordDamage(attacker.player.key, dealt);
-  if (def.nestBoss && attacker && 'player' in attacker) game.nests.recordDamage(m, attacker.player.key, dealt);
+  if (m.zone && attacker && 'player' in attacker) game.lairs.recordDamage(m, attacker.player.key, dealt); // lair eligibility (lairs.ts)
   if (def.dungeonBoss && attacker && 'player' in attacker) game.dungeons.recordDamage(m, attacker.player.key, dealt);
-  // Fog hits do tiny damage: show one decimal instead of a rounded 0.
+  // Tiny hits (passive damage): show one decimal instead of a rounded 0.
   if (showFx) {
     const shown = amount < 1 ? Math.round(amount * 10) / 10 : Math.round(amount);
     game.sendNear(m.x, m.y, { t: 'fx', kind: crit ? 'crit' : 'dmg', x: round2(m.x), y: round2(m.y), amount: shown }, m.zone);
@@ -361,13 +353,15 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
     game.boss.onDeath(m);
     return;
   }
-  if (m.nestId) game.nests.onMonsterDeath(m);
   if (def.nestBoss) {
     // Nest boss: the nest rewards every helper (NEST_REWARD); the killer still counts a kill.
     if (attacker && 'player' in attacker) game.story.onKill(attacker.player);
     return;
   }
   if (!attacker) return;
+  // Side quests (quests.ts, N): a kill credited to a player or a tower owner.
+  const killer = 'towerOwner' in attacker ? game.players.get(attacker.towerOwner) : attacker.player;
+  if (killer) (game as unknown as { quests?: { onKill?(p: Player, kind: MonsterKind, x: number, y: number): void } }).quests?.onKill?.(killer, m.kind, m.x, m.y);
   // Summoned minions (necromancer, bosses): half XP, no drops.
   const xp = m.minionOf ? Math.floor(def.xp / 2) : def.xp;
   if ('towerOwner' in attacker) {
@@ -402,15 +396,16 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   game.story.onKill(player);
 }
 
-/** Damages a building. A house only loses armor (clamped at 0, never destroyed); other buildings break at 0. */
-export function damageBuilding(game: Game, b: Building, amount: number): void {
-  if (!game.world.buildings.has(b.id) || !(amount > 0)) return;
-  if (b.type === 'core') {
-    game.houses.damage(b, amount);
-    return;
-  }
+/**
+ * Damages a building (raiders, build mode 2026-12-18). The home core is never damaged; any other building is
+ * destroyed at 0 HP (gone, nothing refunded, contents lost; the owner gets the wall_down alert). `byRaider`: the
+ * owner gets the raid alert (alerts.ts).
+ */
+export function damageBuilding(game: Game, b: Building, amount: number, byRaider = false): void {
+  if (b.type === 'core' || !game.world.buildings.has(b.id) || !(amount > 0)) return;
   b.hp -= amount;
+  if (byRaider) noteRaidHit(game, b.ownerKey);
   game.sendNear(b.x + 0.5, b.y + 0.5, { t: 'fx', kind: 'dmg', x: b.x + 0.5, y: b.y + 0.5, amount: Math.round(amount) });
   if (b.hp > 0) game.broadcastBuilding(b);
-  else removeBuilding(game, b);
+  else removeBuilding(game, b, 'destroyed');
 }

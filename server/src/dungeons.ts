@@ -1,6 +1,15 @@
 /**
- * Dungeons (hầm ngục): gates opened by destroyed nests, 10 floors of monsters and bosses, rewards.
- * The rule book is the doc comment of shared/dungeon.ts; floor maps come from dungeonmap.ts.
+ * Dungeons (hầm ngục): 10 floors of monsters and bosses, rewards. The rule book is the doc comment of shared/dungeon.ts;
+ * floor maps come from dungeonmap.ts.
+ *
+ * Atlas 2026-12-18 (shared/atlas.ts LAIRS): three kinds of Dungeon live here, all on the same zone machinery:
+ * - 'gate': the admin's temporary test gate (AdminCommand dungeonGate), DUNGEON_GATE_SEC, rank 0 (as before);
+ * - 'lair': the inside of an ACTIVE monster lair (id "li_<lairId>", one floor laid out by generateLair from the lair's
+ *   seed): guards, objective targets (static), the boss (nest_lord, run by the floor boss AI below with the nest lord's
+ *   phases), DungeonView.lair. Clearing it calls lairs.ts (status, rewards are claimed later);
+ * - 'lairDungeon': the permanent dungeon of a CLEARED lair (id "dg_<lairId>", never closes, rank =
+ *   lairDungeonRank(danger), day = the day of the first entrant of this instance). The deepest floor reached is saved
+ *   by lairs.ts. An instance with nobody inside is dropped (floors are fresh next time).
  *
  * A player on a dungeon floor has Player.dungeon set (players.ts) and moves on that floor's own map. Monsters of a
  * floor live in the floor's own Map (never in game.monsters) and run the small AI below, so no open-world system
@@ -10,6 +19,17 @@
  */
 import { randomInt } from 'node:crypto';
 import {
+  LAIR_BOSS_DANGER,
+  LAIR_EGGS,
+  LAIR_EXIT_DELAY_SEC,
+  LAIR_RESET_EMPTY_SEC,
+  LAIR_THEMES,
+  LAIR_TOTEMS,
+  LAIR_TOTEM_SHIELD,
+  lairGuards,
+  lairPower,
+  monsterScale,
+  type LairObjective,
   DUNGEON_BOSS,
   DUNGEON_BOSS_SLAM,
   DUNGEON_FINAL_BOSS,
@@ -59,7 +79,8 @@ import {
   type Host,
 } from './monsterai';
 import { applyStatus, monsterMoveMult } from './status';
-import { DungeonFloorMap, generateFloor, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
+import type { LairSite } from './atlasTypes';
+import { DungeonFloorMap, generateFloor, generateLair, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import { giveBlueprintDrop } from './structures';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
 import { rollMonsterDrops, talentCoins } from './talentHooks';
@@ -137,7 +158,32 @@ interface Floor {
   pools: { x: number; y: number; r: number; until: number; next: number; dps: number }[];
   /** Archetype host (monsterai.ts), made with the floor. */
   host: Host;
+  /** "Floor" used for monster levels and tier rolls (a lair: its danger). */
+  levelFloor: number;
+  /** What the boss calls in (phase 2 summons). */
+  summonKind: MonsterKind;
+  /** The inside of an active lair. */
+  lair?: LairRun;
 }
+
+/** Objective state of an active lair's instance (atlas.ts LAIRS). */
+export interface LairRun {
+  site: LairSite;
+  /** Living objective targets (lair_core / lair_egg / lair_totem ids). */
+  targets: Set<string>;
+  /** Living totems (subset of targets): LAIR_TOTEM_SHIELD each. */
+  totems: Set<string>;
+  /** Objective targets + boss at the start. */
+  total: number;
+  /** Damage dealt to the objective targets and the boss, by account key (reward eligibility). */
+  damage: Map<string, number>;
+  /** Accounts that hit anything in this instance. */
+  hitters: Set<string>;
+  /** Cleared (once): the instance stops; everyone is sent out at exitAt. */
+  cleared: boolean;
+}
+/** Most totems that count for the shield. */
+export const LAIR_TOTEM_MAX = 3;
 
 /**
  * Chúa hầm ngục phases (RPG overhaul 2026-12-18, like the nest lord): P1 melee + charge; P2 adds the ground slam and
@@ -152,14 +198,21 @@ const BOSS_POOL_POISON_SEC = 3;
 
 interface Dungeon {
   id: string;
+  /** 'gate' (admin test gate, temporary), 'lair' (inside an active lair), 'lairDungeon' (a cleared lair's dungeon, permanent). */
+  kind: 'gate' | 'lair' | 'lairDungeon';
+  /** Lair of a 'lair' / 'lairDungeon'. */
+  lairId?: string;
+  /** 'lair' cleared: everyone inside is sent out at this simTime. */
+  exitAt?: number;
+  /** simTime since which nobody is inside (an active lair's instance is dropped after LAIR_RESET_EMPTY_SEC). */
+  emptySince?: number;
   /** Gate tile in the open world. */
   x: number;
   y: number;
-  /** Tier of the beaten nest (×nestPower(rank)). */
+  /** Power rank (×nestPower(rank)): 0 for the admin gate, lairDungeonRank(danger) for a lair's dungeon. */
   rank: number;
-  /** Day the gate opened (dungeonScale). */
+  /** Day the gate opened / the instance began (dungeonScale). */
   day: number;
-  nestId?: string;
   seed: number;
   /** simTime at which the gate closes. */
   until: number;
@@ -174,6 +227,21 @@ interface Dungeon {
   pushAt: number;
 }
 
+/** Objective targets of a lair by its objective (atlas.ts). */
+const OBJECTIVE_TARGETS: Record<LairObjective, { kind: MonsterKind | null; count: number }> = {
+  boss: { kind: null, count: 0 },
+  core: { kind: 'lair_core', count: 1 },
+  eggs: { kind: 'lair_egg', count: LAIR_EGGS },
+  totems: { kind: 'lair_totem', count: LAIR_TOTEMS },
+};
+/** Banner sub-line of a lair by its objective. */
+const OBJECTIVE_TEXT: Record<LairObjective, string> = {
+  boss: 'Hạ Chúa ổ',
+  core: 'Phá Lõi ổ',
+  eggs: 'Đập hết trứng quái',
+  totems: 'Phá các Cột tà thuật',
+};
+
 export class DungeonSystem {
   private readonly dungeons = new Map<string, Dungeon>();
   /** Steps (on foot) from a monster to its target when the chase began (pickTarget). */
@@ -185,18 +253,17 @@ export class DungeonSystem {
 
   // ---------------------------------------------------------------- Gates
 
-  /** Opens a gate on tile (x, y) for DUNGEON_GATE_SEC; a nest's older open gate closes (players inside go on). */
-  openGate(x: number, y: number, rank: number, nestId?: string): Dungeon {
+  /** Opens a temporary gate (admin test gate) on tile (x, y) for DUNGEON_GATE_SEC. */
+  openGate(x: number, y: number, rank: number): Dungeon {
     const game = this.game;
-    if (nestId) for (const old of [...this.dungeons.values()]) if (old.nestId === nestId && old.open) this.closeGate(old);
     const now = game.world.simTime;
     const d: Dungeon = {
       id: `dg${this.nextId++}`,
+      kind: 'gate',
       x,
       y,
       rank: Math.max(0, Math.floor(rank)),
       day: game.world.day,
-      nestId,
       seed: randomInt(1, 2 ** 31 - 1),
       until: now + DUNGEON_GATE_SEC,
       open: true,
@@ -208,7 +275,7 @@ export class DungeonSystem {
     this.dungeons.set(d.id, d);
     game.broadcastWorld({ t: 'landmark', lm: this.landmark(d) });
     game.systemChat(`⛓ ${GATE_NAME} đã mở tại (${x}, ${y}) trong ${Math.round(DUNGEON_GATE_SEC / 60)} phút: ${DUNGEON_FLOORS} tầng quái và boss`);
-    log(`Dungeon ${d.id} gate opened at ${x},${y} (rank ${d.rank}, day ${d.day}${nestId ? `, nest ${nestId}` : ''})`);
+    log(`Dungeon ${d.id} gate opened at ${x},${y} (rank ${d.rank}, day ${d.day})`);
     return d;
   }
 
@@ -228,6 +295,7 @@ export class DungeonSystem {
   private remove(d: Dungeon): void {
     this.dungeons.delete(d.id);
     for (const f of d.floors.values()) this.zones.delete(f.zone);
+    if (d.lairId) this.game.lairs.markDirty(d.lairId);
     log(`Dungeon ${d.id} ended (reached floor ${d.reached})`);
   }
 
@@ -246,9 +314,47 @@ export class DungeonSystem {
     };
   }
 
-  /** Open gates, for the open-world welcome. */
+  /** Open temporary gates (admin test gates), for the open-world welcome. Lair dungeon gates: lairs.ts. */
   landmarks(): Landmark[] {
-    return [...this.dungeons.values()].filter((d) => d.open).map((d) => this.landmark(d));
+    return [...this.dungeons.values()].filter((d) => d.open && d.kind === 'gate').map((d) => this.landmark(d));
+  }
+
+  /** Players inside the dungeon / lair instance with this id right now. */
+  insideOf(id: string): number {
+    return this.dungeons.get(id)?.inside.size ?? 0;
+  }
+
+  /** The run of an active lair's instance ("li_<lairId>"), if it exists. */
+  lairRun(lairId: string): LairRun | undefined {
+    return this.dungeons.get(`li_${lairId}`)?.floors.get(1)?.lair;
+  }
+
+  /** The lair run a monster belongs to (it lives inside an active lair's instance). */
+  lairRunOf(m: Monster): LairRun | undefined {
+    return m.zone ? this.zones.get(m.zone)?.lair : undefined;
+  }
+
+  /** Objective targets + boss still alive in an active lair's instance (null when there is no instance). */
+  lairLeft(lairId: string): { left: number; total: number } | null {
+    const f = this.dungeons.get(`li_${lairId}`)?.floors.get(1);
+    if (!f?.lair) return null;
+    return { left: f.lair.targets.size + (f.bossId && f.monsters.has(f.bossId) ? 1 : 0), total: f.lair.total };
+  }
+
+  /** Multiplier of damage taken by m: living totems of its lair shield the lair's other monsters. */
+  damageTakenMult(m: Monster): number {
+    const run = this.lairRunOf(m);
+    if (!run || m.kind === 'lair_totem' || run.cleared) return 1;
+    return Math.max(0, 1 - LAIR_TOTEM_SHIELD * Math.min(LAIR_TOTEM_MAX, run.totems.size));
+  }
+
+  /** A player hit a monster inside a lair (eligibility: objective / boss damage and "hit anything"). */
+  recordLairHit(m: Monster, key: string, amount: number): void {
+    const f = m.zone ? this.zones.get(m.zone) : undefined;
+    const run = f?.lair;
+    if (!f || !run || run.cleared) return;
+    run.hitters.add(key);
+    if ((run.targets.has(m.id) || m.id === f.bossId) && amount > 0) run.damage.set(key, (run.damage.get(key) ?? 0) + amount);
   }
 
   // ---------------------------------------------------------------- Lookups (combat, snapshots, movement)
@@ -295,11 +401,22 @@ export class DungeonSystem {
       left: f.monsters.size,
       total: f.total,
       rank: d.rank,
-      gateSec: d.open ? Math.max(0, Math.round(d.until - this.game.world.simTime)) : 0,
+      gateSec: d.kind === 'gate' && d.open ? Math.max(0, Math.round(d.until - this.game.world.simTime)) : 0,
       reached: d.reached,
       inside: d.inside.size,
     };
     if (f.layout.stairs) v.stairs = { x: f.layout.stairs.x, y: f.layout.stairs.y };
+    if (d.kind === 'lairDungeon') v.permanent = true;
+    const run = f.lair;
+    if (run) {
+      const site = run.site;
+      const left = run.targets.size + (f.bossId && f.monsters.has(f.bossId) ? 1 : 0);
+      v.left = left;
+      v.total = run.total;
+      v.cleared = run.cleared;
+      v.permanent = true;
+      v.lair = { id: site.id, name: site.name, objective: site.objective, danger: site.danger, totems: Math.min(LAIR_TOTEM_MAX, run.totems.size) };
+    }
     return v;
   }
 
@@ -315,10 +432,11 @@ export class DungeonSystem {
     }
   }
 
-  /** inside / reached changed: views to the players inside, the gate landmark to the open world. */
+  /** inside / reached changed: views to the players inside, the gate landmark (or the lair) to the open world. */
   private changed(d: Dungeon): void {
     this.pushViews(d);
-    if (d.open) this.game.broadcastWorld({ t: 'landmark', lm: this.landmark(d) });
+    if (d.lairId) this.game.lairs.markDirty(d.lairId);
+    else if (d.open) this.game.broadcastWorld({ t: 'landmark', lm: this.landmark(d) });
   }
 
   // ---------------------------------------------------------------- Floors
@@ -351,6 +469,8 @@ export class DungeonSystem {
       day: d.day,
       pools: [],
       host: undefined as unknown as Host,
+      levelFloor: n,
+      summonKind: 'skeleton',
     };
     f.host = this.floorHost(f);
     const scale = f.scale;
@@ -374,18 +494,253 @@ export class DungeonSystem {
 
   /** A floor monster; `tiered` = may roll elite / champion (tierChance(day, floor)). */
   private spawn(f: Floor, kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number, tiered = false): Monster {
-    const m = this.game.mobs.create(kind, x, y, hpMult, dmgMult, f.n);
-    if (tiered && !MONSTERS[kind].dungeonBoss) {
-      const tier = rollTier(f.day, f.n);
-      if (tier) applyTier(m, tier, f.day, f.n);
+    const m = this.game.mobs.create(kind, x, y, hpMult, dmgMult, f.levelFloor);
+    const def = MONSTERS[kind];
+    if (tiered && !def.dungeonBoss && !def.nestBoss && def.behavior !== 'static') {
+      const tier = rollTier(f.day, f.levelFloor);
+      if (tier) applyTier(m, tier, f.day, f.levelFloor);
     }
-    if (!m.tier) m.lv = monsterLevel(f.day, f.n);
+    if (!m.tier) m.lv = monsterLevel(f.day, f.levelFloor);
     m.zone = f.zone;
     m.noBurn = true;
     m.homeX = x;
     m.homeY = y;
     f.monsters.set(m.id, m);
     return m;
+  }
+
+  // ---------------------------------------------------------------- Lairs (atlas 2026-12-18)
+
+  /** C2S lairEnter on an ACTIVE lair (lairs.ts checked range and status): into its instance, created on demand. */
+  enterLair(s: Session, p: Player, site: LairSite): void {
+    const id = `li_${site.id}`;
+    let d = this.dungeons.get(id);
+    if (!d) {
+      d = this.newDungeon(id, 'lair', site, 0);
+      this.ensureLairFloor(d, site);
+    }
+    log(`${p.name} entered lair ${site.id} (${site.theme}, danger ${site.danger})`);
+    this.place(s, p, d, 1);
+  }
+
+  /** C2S lairEnter on a CLEARED lair (or dungeonEnter on "dg_<lairId>"): into its permanent dungeon. */
+  enterLairDungeon(s: Session, p: Player, site: LairSite, rank: number, reached: number, floor: unknown): void {
+    const game = this.game;
+    const id = `dg_${site.id}`;
+    const deepest = Math.max(1, reached);
+    let n = deepest;
+    if (floor !== undefined) {
+      if (!isInt(floor) || floor < 1 || floor > deepest) {
+        game.toast(s, deepest > 1 ? `Chỉ vào được tầng 1 đến ${deepest}` : 'Chỉ vào được tầng 1', 'error');
+        return;
+      }
+      n = floor;
+    }
+    let d = this.dungeons.get(id);
+    if (!d) d = this.newDungeon(id, 'lairDungeon', site, rank);
+    d.reached = Math.max(d.reached, reached);
+    log(`${p.name} entered the dungeon of lair ${site.id} at floor ${n}`);
+    this.place(s, p, d, n);
+  }
+
+  private newDungeon(id: string, kind: 'lair' | 'lairDungeon', site: LairSite, rank: number): Dungeon {
+    const now = this.game.world.simTime;
+    const d: Dungeon = {
+      id,
+      kind,
+      lairId: site.id,
+      x: site.x,
+      y: site.y,
+      rank,
+      day: this.game.world.day,
+      seed: kind === 'lair' ? site.seed : randomInt(1, 2 ** 31 - 1),
+      until: Infinity,
+      open: true,
+      floors: new Map(),
+      reached: 0,
+      inside: new Set(),
+      pushAt: now + VIEW_PUSH_SEC,
+    };
+    this.dungeons.set(id, d);
+    return d;
+  }
+
+  /**
+   * The one floor of an active lair: generateLair(site.seed) by theme, guards (lairGuards(danger), LAIR_THEMES.guards
+   * weights), the objective targets deep inside, the boss (nest_lord) next to them from LAIR_BOSS_DANGER (always for
+   * objective 'boss'). HP / damage = monsterScale(day, night) × lairPower(danger).
+   */
+  private ensureLairFloor(d: Dungeon, site: LairSite): Floor {
+    const have = d.floors.get(1);
+    if (have) return have;
+    const theme = LAIR_THEMES[site.theme];
+    const want = OBJECTIVE_TARGETS[site.objective];
+    const layout = generateLair(site.seed, site.theme, want.count, lairGuards(site.danger));
+    const map = new DungeonFloorMap(layout.w, layout.h, layout.terrain);
+    const day = this.game.world.day;
+    const base = monsterScale(day, true);
+    const power = lairPower(site.danger);
+    const guardKinds = Object.entries(theme.guards).filter(([, w]) => (w ?? 0) > 0) as [MonsterKind, number][];
+    guardKinds.sort((a, b) => b[1] - a[1]);
+    const f: Floor = {
+      dungeonId: d.id,
+      n: 1,
+      zone: `${d.id}:1`,
+      layout: { w: layout.w, h: layout.h, terrain: layout.terrain, rooms: [], exit: layout.exit, boss: layout.boss, bossRoom: -1, spots: layout.guards },
+      map,
+      monsters: new Map(),
+      total: 0,
+      bossId: null,
+      cleared: false,
+      damage: new Map(),
+      slam: null,
+      nextSlam: 0,
+      charge: null,
+      nextCharge: 0,
+      summoned: 0,
+      scale: { hp: base.hp * power, damage: base.damage * power },
+      fighting: false,
+      fields: new Map(),
+      day,
+      pools: [],
+      host: undefined as unknown as Host,
+      levelFloor: Math.max(1, site.danger),
+      summonKind: guardKinds[0]?.[0] ?? 'zombie',
+    };
+    f.host = this.floorHost(f);
+    const run: LairRun = { site, targets: new Set(), totems: new Set(), total: 0, damage: new Map(), hitters: new Set(), cleared: false };
+    f.lair = run;
+    // Guards: kinds picked by weight (deterministic from the seed, so a lair always has the same garrison).
+    const rng = mulberry32((site.seed ^ 0x5bd1e995) >>> 0);
+    const sum = guardKinds.reduce((a, [, w]) => a + w, 0);
+    for (const g of layout.guards) {
+      let r = rng() * sum;
+      let kind = guardKinds[0]?.[0] ?? 'zombie';
+      for (const [k, w] of guardKinds) {
+        r -= w;
+        if (r < 0) {
+          kind = k;
+          break;
+        }
+      }
+      this.spawn(f, kind, g.x + 0.5, g.y + 0.5, f.scale.hp, f.scale.damage, true);
+    }
+    if (want.kind) {
+      for (const t of layout.targets) {
+        const m = this.spawn(f, want.kind, t.x + 0.5, t.y + 0.5, f.scale.hp, f.scale.damage);
+        m.a = 0;
+        run.targets.add(m.id);
+        if (want.kind === 'lair_totem') run.totems.add(m.id);
+      }
+    }
+    if (site.danger >= LAIR_BOSS_DANGER || site.objective === 'boss') {
+      const boss = this.spawn(f, 'nest_lord', layout.boss.x + 0.5, layout.boss.y + 0.5, f.scale.hp, f.scale.damage);
+      f.bossId = boss.id;
+    }
+    run.total = run.targets.size + (f.bossId ? 1 : 0);
+    f.total = f.monsters.size;
+    d.floors.set(1, f);
+    this.zones.set(f.zone, f);
+    log(`Lair ${site.id} (${site.theme}/${site.objective}, danger ${site.danger}): instance with ${layout.guards.length} guards, ${run.targets.size} targets${f.bossId ? ', boss' : ''}`);
+    return f;
+  }
+
+  /** Objective targets: never move or attack; a core / egg calls in its summon while a player is within its aggro range. */
+  private staticTick(f: Floor, m: Monster, players: Player[]): void {
+    const sm = MONSTERS[m.kind].summon;
+    const run = f.lair;
+    if (!sm || (run && run.cleared)) return;
+    const range = MONSTERS[m.kind].aggroRange;
+    if (!players.some((p) => !p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= range)) return;
+    const now = this.game.world.simTime;
+    if (m.nextSummon === undefined) m.nextSummon = now + sm.every * 0.3;
+    if (now < m.nextSummon) return;
+    m.nextSummon = now + sm.every;
+    let living = 0;
+    for (const x of f.monsters.values()) if (x.minionOf === m.id) living++;
+    const room = Math.min(sm.n, sm.max - living);
+    let made = 0;
+    for (let i = 0; i < room; i++) if (f.host.summon(sm.kind, m.x, m.y, m)) made++;
+    if (made) {
+      f.total = Math.max(f.total, f.monsters.size);
+      this.say(f, m, m.kind === 'lair_egg' ? '🥚 Nở!' : '📯 Gọi quân!');
+    }
+  }
+
+  /** A monster of an active lair died: kill pay, objective bookkeeping, and the clear (exactly once). */
+  private lairDeath(d: Dungeon, f: Floor, run: LairRun, m: Monster, killer: { player: Player; session: Session | null } | null): void {
+    const game = this.game;
+    const wasBoss = m.id === f.bossId;
+    if (wasBoss) f.bossId = null;
+    run.targets.delete(m.id);
+    run.totems.delete(m.id);
+    if (killer) {
+      const { player, session } = killer;
+      const def = MONSTERS[m.kind];
+      const parts: string[] = [];
+      let overflow = false;
+      if (!m.minionOf && !wasBoss) {
+        for (const g of rollMonsterDrops(player, def.drops)) {
+          const n = g.qty - addItem(player.inv, g.item, g.qty);
+          if (n > 0) parts.push(`+${n} ${ITEMS[g.item].icon}`);
+          if (n < g.qty) overflow = true;
+        }
+      }
+      const xp = Math.round(def.xp * (m.minionOf ? 0.5 : 1) * (wasBoss ? lairPower(run.site.danger) : 1));
+      if (xp > 0) parts.push(`· +${xp} XP`);
+      if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
+      if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
+      giveXp(game, player, xp);
+      game.story.onKill(player);
+    }
+    if (!run.cleared && run.targets.size === 0 && !f.bossId) this.clearRun(d, f, run);
+    else if (run.targets.has(m.id) || wasBoss || MONSTERS[m.kind].behavior === 'static') this.changed(d);
+    else this.pushViews(d);
+  }
+
+  /** Clears an active lair's instance (exactly once): lairs.ts decides the rewards; everyone is sent out later. */
+  private clearRun(d: Dungeon, f: Floor, run: LairRun, extraEligible?: string): void {
+    if (run.cleared) return;
+    run.cleared = true;
+    f.cleared = true;
+    f.slam = null;
+    f.charge = null;
+    d.exitAt = this.game.world.simTime + LAIR_EXIT_DELAY_SEC;
+    const inside = [...d.inside];
+    this.game.lairs.onCleared(run.site, run, inside, extraEligible);
+    this.changed(d);
+  }
+
+  /** Admin clearLair: clears the instance if one runs (everyone inside as usual); false = no instance. */
+  forceClearLair(lairId: string, adminKey: string): boolean {
+    const d = this.dungeons.get(`li_${lairId}`);
+    const f = d?.floors.get(1);
+    if (!d || !f?.lair) return false;
+    if (f.lair.cleared) return true;
+    this.clearRun(d, f, f.lair, adminKey);
+    return true;
+  }
+
+  /** LAIR_EXIT_DELAY_SEC after a clear: everyone still inside goes back out to the entrance; the instance ends. */
+  private sendAllOut(d: Dungeon): void {
+    const game = this.game;
+    for (const key of [...d.inside]) {
+      const s = game.sessionOf(key);
+      const p = game.players.get(key);
+      if (!p || p.dungeon?.id !== d.id) {
+        d.inside.delete(key);
+        continue;
+      }
+      game.trades.cancelForMove(p.key);
+      if (s) closeChestFor(game, s);
+      p.dungeon = undefined;
+      d.inside.delete(key);
+      p.x = d.x + 0.5;
+      p.y = d.y + 0.5;
+      ensureValidPosition(game.world, p);
+      if (s && s.inWorld) game.sendWelcome(s, p);
+    }
+    this.remove(d);
   }
 
   // ---------------------------------------------------------------- Moving players between maps
@@ -406,8 +761,18 @@ export class DungeonSystem {
     p.y = f.layout.exit.y + 0.5;
     ensureValidPosition(f.map, p);
     d.inside.add(p.key);
+    d.emptySince = undefined;
     if (n > d.reached) d.reached = n;
+    if (d.kind === 'lairDungeon' && d.lairId) this.game.lairs.setReached(d.lairId, n);
     game.sendWelcome(s, p);
+    if (f.lair) {
+      const run = f.lair;
+      const left = run.targets.size + (f.bossId && f.monsters.has(f.bossId) ? 1 : 0);
+      const goal = OBJECTIVE_TEXT[run.site.objective] + (run.site.objective !== 'boss' && f.bossId ? ' và hạ Chúa ổ' : '');
+      game.banner(s, 'info', `${LAIR_THEMES[run.site.theme].icon} ${run.site.name.toUpperCase()}`, run.cleared ? 'Ổ quái đã bị dọn sạch' : `${goal} · còn ${left}/${run.total}`);
+      this.changed(d);
+      return;
+    }
     const last = n >= DUNGEON_FLOORS;
     const left = f.monsters.size;
     const sub = f.cleared
@@ -433,8 +798,15 @@ export class DungeonSystem {
     const d = this.dungeons.get(info.id);
     if (!d) return;
     d.inside.delete(p.key);
-    if (!d.open && !d.inside.size) this.remove(d);
-    else this.changed(d);
+    if (!d.inside.size) {
+      if (d.kind === 'gate' && !d.open) return this.remove(d);
+      if (d.kind === 'lairDungeon') return this.remove(d); // floors are fresh next time; reached is kept by lairs.ts
+      if (d.kind === 'lair') {
+        if (d.floors.get(1)?.lair?.cleared) return this.remove(d);
+        d.emptySince = this.game.world.simTime;
+      }
+    }
+    this.changed(d);
   }
 
   /** C2S dungeonEnter {id, floor?}. */
@@ -445,8 +817,13 @@ export class DungeonSystem {
       game.toast(s, 'Bạn đang ở trong hầm ngục', 'error');
       return;
     }
+    // A cleared lair's permanent gate ("dg_<lairId>"): lairs.ts checks the lair and enters its dungeon.
+    if (typeof m.id === 'string' && m.id.startsWith('dg_')) {
+      game.lairs.handleEnter(s, p, { id: m.id.slice(3), floor: m.floor });
+      return;
+    }
     const d = typeof m.id === 'string' ? this.dungeons.get(m.id) : undefined;
-    if (!d || !d.open) {
+    if (!d || !d.open || d.kind !== 'gate') {
       game.toast(s, `${GATE_NAME} đã đóng`, 'error');
       return;
     }
@@ -534,8 +911,10 @@ export class DungeonSystem {
       }
     }
     if (this.dungeons.size) log(`${this.dungeons.size} dungeon(s) ended (world closed)`);
+    const lairIds = [...this.dungeons.values()].map((d) => d.lairId).filter((id): id is string => !!id);
     this.dungeons.clear();
     this.zones.clear();
+    for (const id of lairIds) this.game.lairs.markDirty(id);
   }
 
   // ---------------------------------------------------------------- Tick
@@ -545,6 +924,18 @@ export class DungeonSystem {
     const game = this.game;
     const now = game.world.simTime;
     for (const d of [...this.dungeons.values()]) {
+      if (d.kind === 'lair') {
+        if (d.exitAt !== undefined && now >= d.exitAt) this.sendAllOut(d);
+        else if (!d.inside.size && d.emptySince !== undefined && now - d.emptySince >= LAIR_RESET_EMPTY_SEC) {
+          log(`Lair instance ${d.id} dropped (empty for ${LAIR_RESET_EMPTY_SEC} s)`);
+          this.remove(d);
+        }
+        continue;
+      }
+      if (d.kind === 'lairDungeon') {
+        if (!d.inside.size) this.remove(d);
+        continue;
+      }
       if (d.open && now >= d.until) this.closeGate(d);
       else if (!d.open && !d.inside.size) this.remove(d);
     }
@@ -571,6 +962,11 @@ export class DungeonSystem {
   private updateFloor(f: Floor, players: Player[], dt: number): void {
     for (const m of [...f.monsters.values()]) {
       if (f.monsters.get(m.id) !== m) continue;
+      if (behaviorOf(m.kind) === 'static') {
+        preTick(this.game, m, f.monsters, dt); // statuses (damage over time) only; it never moves or attacks
+        if (f.monsters.get(m.id) === m) this.staticTick(f, m, players);
+        continue;
+      }
       if (m.minionOf && m.minionVanish && !f.monsters.has(m.minionOf)) {
         f.monsters.delete(m.id);
         f.total = Math.max(0, f.total - 1);
@@ -684,7 +1080,10 @@ export class DungeonSystem {
 
   /** Walking speed of a floor monster (dungeonSpeed; the boss has its own, faster when enraged), with tiers and statuses. */
   private speedOf(f: Floor, m: Monster): number {
-    const base = m.id !== f.bossId ? dungeonSpeed(MONSTERS[m.kind].speed) : DUNGEON_BOSS.speed * (this.enraged(m) ? DUNGEON_BOSS.enrage.speed : 1);
+    // Lair monsters walk at their open-world speed (no dungeon buff); the lair boss as the nest lord.
+    const kindSpeed = f.lair ? MONSTERS[m.kind].speed : dungeonSpeed(MONSTERS[m.kind].speed);
+    const bossSpeed = f.lair ? MONSTERS[m.kind].speed : DUNGEON_BOSS.speed;
+    const base = m.id !== f.bossId ? kindSpeed : bossSpeed * (this.enraged(m) ? DUNGEON_BOSS.enrage.speed : 1);
     return moveSpeed(m, base, this.game.world.simTime);
   }
 
@@ -772,7 +1171,7 @@ export class DungeonSystem {
         const x = m.x + Math.cos(a) * r;
         const y = m.y + Math.sin(a) * r;
         if (circleBlocked(f.map, x, y, 0.4, true) || !this.lineClear(f.map, m.x, m.y, x, y, 0.4)) continue;
-        const s = this.spawn(f, 'skeleton', x, y, f.scale.hp, f.scale.damage);
+        const s = this.spawn(f, f.summonKind, x, y, f.scale.hp, f.scale.damage);
         s.homeX = m.homeX;
         s.homeY = m.homeY;
         s.minionOf = m.id;
@@ -990,6 +1389,7 @@ export class DungeonSystem {
   /** Pushes crowding monsters of a floor apart (collision avoidance, never into walls). */
   private separate(f: Floor): void {
     separateMonsters([...f.monsters.values()].filter((m) => behaviorOf(m.kind) !== 'flyer' && !m.hidden), (m, dx, dy) => {
+      if (behaviorOf(m.kind) === 'static') return; // objective targets never move
       const res = moveCircle(f.map, m.x, m.y, dx, dy, wallRadius(m), true);
       m.x = res.x;
       m.y = res.y;
@@ -1010,6 +1410,10 @@ export class DungeonSystem {
     const d = f ? this.dungeons.get(f.dungeonId) : undefined;
     if (!f || !d) return;
     const killer = attacker && 'player' in attacker ? attacker : null;
+    if (f.lair) {
+      this.lairDeath(d, f, f.lair, m, killer);
+      return;
+    }
     if (m.id === f.bossId) {
       this.bossDefeated(d, f, m);
       if (killer) this.game.story.onKill(killer.player);

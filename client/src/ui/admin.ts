@@ -1,6 +1,6 @@
 /** In-game admin panel. */
 import { CLASSES, CLASS_IDS, ITEMS, SKILLS, SKILL_IDS, SKILL_MAX_LEVEL, STACK_MAX, TALENTS, TALENT_ORDER, TIERS, TIER_IDS } from '../../../shared/index';
-import type { AdminCommand, ClassId, ItemId, S2C, SkillId, TalentId, Tier } from '../../../shared/index';
+import type { AdminCommand, ClassId, ItemId, LairState, S2C, SkillId, TalentId, Tier } from '../../../shared/index';
 import { el } from '../util/dom';
 import { accountTools } from './accounts';
 import { resetWorldTools, type ResetWorldTools } from './resetWorld';
@@ -25,6 +25,8 @@ export class AdminPanel extends Panel {
   constructor(
     private readonly send: (cmd: AdminCommand) => void,
     onClose: () => void,
+    /** Lairs the client knows (game.atlas.lairs); the admin can revealMap first to know them all. */
+    private readonly getLairs: () => Iterable<LairState> = () => [],
   ) {
     super('⚙ Quản trị', 'panel-admin', onClose);
 
@@ -126,6 +128,7 @@ export class AdminPanel extends Panel {
         class: 'hint',
         text: 'Mở một cổng hầm ngục (bậc 0) ngay chỗ bạn đứng ngoài thế giới, như vừa diệt một ổ quái. Không dùng được khi đang ở trong hầm ngục.',
       }),
+      this.atlasTools(),
       el('div', { class: 'section-title', text: 'Đặt ngày (thử nghiệm)' }),
       el('div', { class: 'row admin-day' }, [
         el('span', { class: 'muted', text: 'Ngày' }),
@@ -140,6 +143,67 @@ export class AdminPanel extends Panel {
       accountTools((cmd) => this.send(cmd)),
       this.resetTools.root,
     );
+  }
+
+  /** Atlas testing aids (2026-12-18): reveal the map, teleport to a tile, clear a lair at once. */
+  private atlasTools(): HTMLElement {
+    const tx = el('input', { type: 'number', min: 0, placeholder: 'x', class: 'qty-input', title: 'Ô x' });
+    const ty = el('input', { type: 'number', min: 0, placeholder: 'y', class: 'qty-input', title: 'Ô y' });
+    const lair = el('select', { class: 'admin-lair' });
+    const fillLairs = () => {
+      const keep = lair.value;
+      const list = [...this.getLairs()].sort((a, b) => a.danger - b.danger || a.name.localeCompare(b.name));
+      lair.replaceChildren(
+        ...(list.length
+          ? list.map((l) =>
+              el('option', {
+                value: l.id,
+                text: `${'💀'.repeat(Math.max(1, l.danger))} ${l.name}${l.status === 'cleared' ? ' (đã dọn)' : ''} · ${Math.round(l.x)}, ${Math.round(l.y)}`,
+              }),
+            )
+          : [el('option', { value: '', text: 'Chưa biết ổ nào (bấm 🗺 Mở hết bản đồ)' })]),
+      );
+      if (keep && list.some((l) => l.id === keep)) lair.value = keep;
+    };
+    lair.addEventListener('focus', fillLairs);
+    lair.addEventListener('pointerdown', fillLairs);
+    fillLairs();
+    const teleport = () => {
+      const x = Math.floor(Number(tx.value));
+      const y = Math.floor(Number(ty.value));
+      if (!tx.value || !ty.value || !Number.isFinite(x) || !Number.isFinite(y)) {
+        toast('Nhập tọa độ x, y', 'error');
+        return;
+      }
+      this.send({ cmd: 'teleport', x, y });
+    };
+    const toLair = () => {
+      const l = [...this.getLairs()].find((v) => v.id === lair.value);
+      if (l) this.send({ cmd: 'teleport', x: Math.round(l.x), y: Math.round(l.y) + 2 });
+    };
+    const clear = () => {
+      if (!lair.value) {
+        toast('Chọn một ổ quái', 'error');
+        return;
+      }
+      this.send({ cmd: 'clearLair', id: lair.value });
+    };
+    return el('div', { class: 'admin-atlas' }, [
+      el('div', { class: 'section-title', text: 'Bản đồ, ổ quái (thử nghiệm)' }),
+      el('div', { class: 'row' }, [el('button', { class: 'btn btn-small', text: '🗺 Mở hết bản đồ', onclick: () => this.send({ cmd: 'revealMap' }) })]),
+      el('div', { class: 'row admin-teleport' }, [
+        el('span', { class: 'muted', text: 'Dịch chuyển tới ô' }),
+        tx,
+        ty,
+        el('button', { class: 'btn btn-small', text: '✨ Đi', onclick: teleport }),
+      ]),
+      el('div', { class: 'row admin-lairs' }, [
+        lair,
+        el('button', { class: 'btn btn-small', text: '✨ Tới cửa ổ', onclick: toLair }),
+        el('button', { class: 'btn btn-small btn-danger', text: '✔ Dọn ổ ngay', onclick: clear }),
+      ]),
+      el('div', { class: 'hint', text: 'Dọn ổ ngay: như vừa hoàn thành mục tiêu và hạ boss của ổ; bạn được tính là người góp sức (nhận rương thưởng ở cửa ổ), cổng hầm ngục mở.' }),
+    ]);
   }
 
   /** Answer to AdminCommand inspect (S2C adminInspect). */

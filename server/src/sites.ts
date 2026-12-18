@@ -1,31 +1,37 @@
 /**
- * Home sites (v3): pre-computed places for players' houses (mapgen.ts), each with a resource biome.
- * A player claims one the first time they enter the world: a free site far from the other houses
- * (preferring the biome fewest players have, so neighbours trade). When every site is taken, a new
- * site is placed dynamically with the same distance rules (relaxed to "as far as possible" if the map is
- * full); terrain cannot change after clients got it, so only its NODES are reshaped to its biome.
+ * Home sites (atlas 2026-12-18): pre-computed places for players' home cores (mapgen.ts placeHomes), each with the
+ * resource biome of its region. A player claims one the first time they enter the world: a free site far from the
+ * other cores (preferring the biome fewest players have, so neighbours trade). When every site is taken, a new site is
+ * placed dynamically with the generation rules (regions forest / mountain / grassland / riverlands, never the city,
+ * clear ground, HOME_MIN_DISTANCE from cores, LAIR_HOME_MIN from lairs and the boss lair, outside every no-build circle
+ * and building), relaxed to "as far as possible" when the map is full. Terrain and nodes are not reshaped any more
+ * (the region decides the resources); only blocking nodes right around the new core are removed.
  */
-import { BIOMES, BIOME_ORDER, HOME_EDGE_MARGIN, HOME_LAIR_MIN, HOME_MIN_DISTANCE, NEST_HOME_MIN, type BiomeId } from '../../shared/index';
+import { BIOMES, BIOME_ORDER, HOME_CLAIM_RADIUS, HOME_EDGE_MARGIN, HOME_LAIR_MIN, HOME_MIN_DISTANCE, LAIR_HOME_MIN, NODES, type BiomeId, type RegionId } from '../../shared/index';
 import { log } from './log';
-import { minTileDist, regionTiles, shapeRegionNodes, siteTerrainOk, tileDist, type HomeSite, type NodeStore, type Tile } from './mapgen';
+import { minTileDist, regionBiome, siteTerrainOk, tileDist, type HomeSite, type Tile } from './mapgen';
 import { hasKey, isInt } from './util';
 import type { ResourceNode, World } from './world';
 
 export type { HomeSite } from './mapgen';
 
 /** Random tiles tried when placing a dynamic site. */
-const DYNAMIC_SAMPLES = 2500;
-/** A free site counts as "far" if its distance to the nearest house is at least this share of the best one. */
+const DYNAMIC_SAMPLES = 4000;
+/** A free site counts as "far" if its distance to the nearest core is at least this share of the best one. */
 const FAR_SHARE = 0.75;
-/** Nodes are never added this close to the boss lair (boss.ts clears it). */
-const LAIR_CLEAR = 4;
+/** Regions a home may stand in. */
+const HOME_REGIONS: ReadonlySet<RegionId> = new Set<RegionId>(['forest', 'mountain', 'grassland', 'riverlands']);
+/** Blocking nodes this close to a new dynamic site are removed (so the core and the spawn spot are free). */
+const DYNAMIC_CLEAR = 2.5;
+/** Dynamic sites stay this far outside buildings of atlas locations. */
+const BUILDING_GAP = HOME_CLAIM_RADIUS + 2;
 
 export interface ClaimContext {
-  /** All existing houses (tiles). */
+  /** All existing cores (tiles). */
   houses: readonly Tile[];
-  /** All monster nests (tiles). */
-  nests: readonly Tile[];
-  /** Tiles where reshaping must not add a node (treasures, players, monsters). */
+  /** @deprecated (nests are gone; lairs come from world.atlas). Ignored. */
+  nests?: readonly Tile[];
+  /** Tiles that must stay as they are (treasures, players, monsters). */
   blocked?: (x: number, y: number) => boolean;
 }
 
@@ -33,9 +39,9 @@ export interface SiteClaim {
   x: number;
   y: number;
   biome: BiomeId;
-  /** Ids of nodes removed while reshaping (broadcast nodeGone first)... */
+  /** Ids of nodes removed around a new dynamic site (broadcast nodeGone). */
   removedNodes: string[];
-  /** ...then the nodes added (broadcast node). Both are empty unless a dynamic site was created. */
+  /** Always empty now (kept for the caller). */
   addedNodes: ResourceNode[];
 }
 
@@ -53,7 +59,7 @@ export class SiteManager {
     this.sites = sites.map((s) => ({ x: s.x, y: s.y, biome: s.biome, owner: s.owner ? s.owner.toLowerCase() : null }));
   }
 
-  /** Saved sites; anything malformed is skipped (missing / garbage = no sites: every house is placed dynamically). */
+  /** Saved sites; anything malformed is skipped (missing / garbage = no sites: every core is placed dynamically). */
   load(raw: unknown): void {
     const d = raw as Partial<SitesSave> | null | undefined;
     if (!d || typeof d !== 'object' || !Array.isArray(d.sites)) return;
@@ -93,10 +99,7 @@ export class SiteManager {
 
   // ---------------------------------------------------------------- Claiming
 
-  /**
-   * The site for a player's house: the one they already own, else a free site, else a new dynamic one
-   * (whose nodes are reshaped in `world`; regrowth inside its region is dropped). Marks it owned.
-   */
+  /** The site for a player's core: the one they already own, else a free site, else a new dynamic one. Marks it owned. */
   claim(world: World, ownerKey: string, ctx: ClaimContext): SiteClaim {
     const key = ownerKey.toLowerCase();
     const own = this.siteOf(key);
@@ -110,10 +113,10 @@ export class SiteManager {
     return this.claimDynamic(world, key, ctx);
   }
 
-  /** A free site can still take a house: land and no building on its 3×3, far enough from houses and nests. */
+  /** A free site can still take a core: no building on its 3×3, far enough from the other cores. */
   private siteUsable(world: World, s: Tile, ctx: ClaimContext): boolean {
     if (!this.tileClear(world, s.x, s.y)) return false;
-    return minTileDist(s.x, s.y, ctx.houses) >= HOME_MIN_DISTANCE && minTileDist(s.x, s.y, ctx.nests) >= NEST_HOME_MIN;
+    return minTileDist(s.x, s.y, ctx.houses) >= HOME_MIN_DISTANCE;
   }
 
   private tileClear(world: World, x: number, y: number): boolean {
@@ -125,7 +128,7 @@ export class SiteManager {
     return true;
   }
 
-  /** Far from the other houses ("each in their own corner"), then the biome fewest players have, then random. */
+  /** Far from the other cores ("each in their own corner"), then the biome fewest players have, then random. */
   private pickFree(free: HomeSite[], ctx: ClaimContext): HomeSite {
     let pool = free;
     if (ctx.houses.length) {
@@ -141,47 +144,76 @@ export class SiteManager {
 
   /** Sites per biome (only owned ones if `ownedOnly`). */
   private biomeUse(ownedOnly: boolean): Record<BiomeId, number> {
-    const used: Record<BiomeId, number> = { forest: 0, rocky: 0, meadow: 0 };
-    for (const s of this.sites) if (!ownedOnly || s.owner) used[s.biome]++;
+    const used = Object.fromEntries(BIOME_ORDER.map((b) => [b, 0])) as Record<BiomeId, number>;
+    for (const s of this.sites) if (!ownedOnly || s.owner) used[s.biome] = (used[s.biome] ?? 0) + 1;
     return used;
   }
 
   private claimDynamic(world: World, key: string, ctx: ClaimContext): SiteClaim {
     const spot = this.dynamicSpot(world, ctx);
-    const used = this.biomeUse(false);
-    const minUse = Math.min(...BIOME_ORDER.map((b) => used[b]));
-    const options = BIOME_ORDER.filter((b) => used[b] === minUse);
-    const biome = options[Math.floor(Math.random() * options.length)];
+    const biome = regionBiome(world.tileRegion(spot.x, spot.y));
     const site: HomeSite = { x: spot.x, y: spot.y, biome, owner: key };
     this.sites.push(site);
-    const { removed, added } = this.reshapeNodes(world, this.sites.length - 1, ctx);
-    log(`Dynamic home site at ${site.x},${site.y} (${biome}) for ${key}: ${removed.length} nodes removed, ${added.length} added`);
-    return { x: site.x, y: site.y, biome, removedNodes: removed, addedNodes: added };
+    const removed: string[] = [];
+    const r = Math.ceil(DYNAMIC_CLEAR);
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.hypot(dx, dy) > DYNAMIC_CLEAR) continue;
+        const n = world.nodeObjAt(spot.x + dx, spot.y + dy);
+        if (!n || !NODES[n.kind].blocks) continue;
+        world.removeNode(n);
+        removed.push(n.id);
+      }
+    }
+    world.regrow = world.regrow.filter((g) => tileDist(g.x, g.y, spot.x, spot.y) > HOME_CLAIM_RADIUS);
+    log(`Dynamic home site at ${site.x},${site.y} (${biome}) for ${key}: ${removed.length} nodes removed`);
+    return { x: site.x, y: site.y, biome, removedNodes: removed, addedNodes: [] };
+  }
+
+  /** Generation rules that never relax: region, terrain, buildings, no-build circles. */
+  private hardOk(world: World, x: number, y: number, ctx: ClaimContext): boolean {
+    if (!HOME_REGIONS.has(world.tileRegion(x, y))) return false;
+    if (!siteTerrainOk(world, x, y) || !this.tileClear(world, x, y)) return false;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (ctx.blocked?.(x + dx, y + dy)) return false;
+        const t = world.terrainAt(x + dx, y + dy);
+        if (t === 9 || t === 16) return false; // Road, Farmland
+      }
+    }
+    const atlas = world.atlas;
+    for (const c of atlas.noBuild) if (tileDist(x, y, c.x, c.y) < c.r + HOME_CLAIM_RADIUS + 1) return false;
+    for (const b of atlas.buildings) {
+      const dx = Math.max(b.x - 1 - x, 0, x - (b.x + b.w));
+      const dy = Math.max(b.y - 1 - y, 0, y - (b.y + b.h));
+      if (Math.hypot(dx, dy) < BUILDING_GAP) return false;
+    }
+    return true;
   }
 
   /**
-   * A random tile with the site rules (terrain, HOME_MIN_DISTANCE from every home, HOME_LAIR_MIN from the
-   * lair, NEST_HOME_MIN from nests). If none is left: keep the lair / nest rules if possible and maximise
-   * the distance to the nearest home.
+   * A random tile with the site rules (hardOk, HOME_MIN_DISTANCE from every home, LAIR_HOME_MIN from lairs,
+   * HOME_LAIR_MIN from the boss lair). If none is left: keep the lair rules if possible and maximise the distance
+   * to the nearest home.
    */
   private dynamicSpot(world: World, ctx: ClaimContext): Tile {
     const homes: Tile[] = [...this.sites, ...ctx.houses];
-    const lair = world.lair;
+    const lairs: Tile[] = world.atlas.lairs;
+    const boss = world.lair;
     const m = HOME_EDGE_MARGIN;
     const valid: Tile[] = [];
     let best: { x: number; y: number; score: number } | null = null;
     for (let i = 0; i < DYNAMIC_SAMPLES; i++) {
       const x = m + Math.floor(Math.random() * (world.w - 2 * m));
       const y = m + Math.floor(Math.random() * (world.h - 2 * m));
-      if (!siteTerrainOk(world, x, y) || !this.tileClear(world, x, y)) continue;
+      if (!this.hardOk(world, x, y, ctx)) continue;
       const minHome = minTileDist(x, y, homes);
-      const lairOk = tileDist(x, y, lair.x, lair.y) >= HOME_LAIR_MIN;
-      const nestOk = minTileDist(x, y, ctx.nests) >= NEST_HOME_MIN;
-      if (minHome >= HOME_MIN_DISTANCE && lairOk && nestOk) {
+      const lairOk = minTileDist(x, y, lairs) >= LAIR_HOME_MIN && tileDist(x, y, boss.x, boss.y) >= HOME_LAIR_MIN;
+      if (minHome >= HOME_MIN_DISTANCE && lairOk) {
         valid.push({ x, y });
         continue;
       }
-      const score = (lairOk ? 2000 : 0) + (nestOk ? 1000 : 0) + Math.min(minHome, 999);
+      const score = (lairOk ? 1000 : 0) + Math.min(minHome, 999);
       if (!best || score > best.score) best = { x, y, score };
     }
     if (valid.length) return valid[Math.floor(Math.random() * valid.length)];
@@ -190,37 +222,5 @@ export class SiteManager {
       return { x: best.x, y: best.y };
     }
     return { x: Math.floor(world.spawn.x), y: Math.floor(world.spawn.y) };
-  }
-
-  /** Makes the nodes of site `index`'s region (as generateMap would) match its biome. Terrain stays. */
-  private reshapeNodes(world: World, index: number, ctx: ClaimContext): { removed: string[]; added: ResourceNode[] } {
-    const site = this.sites[index];
-    const tiles = regionTiles(world, index, this.sites, world.seed);
-    const inRegion = new Set(tiles.map((t) => t.y * world.w + t.x));
-    world.regrow = world.regrow.filter((r) => !inRegion.has(r.y * world.w + r.x));
-    const removed: string[] = [];
-    const added: ResourceNode[] = [];
-    const store: NodeStore = {
-      kindAt: (x, y) => world.nodeAt(x, y),
-      remove: (x, y) => {
-        const n = world.nodeObjAt(x, y);
-        if (!n) return;
-        world.removeNode(n);
-        const i = added.indexOf(n);
-        if (i >= 0) added.splice(i, 1);
-        else removed.push(n.id);
-      },
-      add: (kind, x, y) => {
-        added.push(world.addNode(kind, x, y));
-      },
-    };
-    const blocked = (x: number, y: number): boolean => {
-      if (world.buildingObjAt(x, y)) return true;
-      if (tileDist(x, y, world.lair.x, world.lair.y) <= LAIR_CLEAR) return true;
-      for (const n of ctx.nests) if (Math.abs(n.x - x) <= 1 && Math.abs(n.y - y) <= 1) return true;
-      return !!ctx.blocked?.(x, y);
-    };
-    shapeRegionNodes(tiles, site, site.biome, store, Math.random, world.seed, blocked);
-    return { removed, added };
   }
 }

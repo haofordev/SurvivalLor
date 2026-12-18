@@ -1,31 +1,57 @@
 /**
- * Renewable resource nodes (survival 2026-12-18). Replaces the old per-node regrowth (NODES_REGROW, still off):
+ * Renewable resource nodes (survival 2026-12-18, atlas 2026-12-18). Replaces the old per-node regrowth (NODES_REGROW, off):
  * - Every NodeKind with NodeDef.regrowSec keeps a target count (World.nodeTargets: the count when the world was
- *   created, or when the survival nodes were first backfilled into an older world). While a kind is below its target,
- *   one node comes back at a random fitting spot (mapgen nodeTerrainFits) every regrowSec / missing seconds of
- *   open-world time, never within REGROW_PLAYER_MIN of a player, inside any fence + REGROW_FENCE_GAP, near a nest or
- *   the boss lair, on a building, a node, a hidden chest or a creature.
- * - Older worlds (World.survivalV 0) get the survival nodes (herb, mushroom, clay, sand) once at SURVIVAL_NODE_DENSITY,
- *   away from houses and nests (backfillSurvivalNodes, run on the first open-world tick).
+ *   created). While a kind is below its target, one node comes back at a random fitting spot every
+ *   regrowSec / missing seconds of open-world time.
+ * - A fitting spot: terrain fits the kind (mapgen nodeTerrainFits), the tile's region grows that kind
+ *   (mapgen regionNodeDensity: ore veins only on mountain Rocky, almost nothing in the city; survival kinds anywhere
+ *   but the city), never within REGROW_PLAYER_MIN of a player, inside a home claim (HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP
+ *   around every core), in a no-build circle (locations, lair entrances), in or right next to an atlas building, near
+ *   the boss lair, on a road / bridge / floor (terrain), a building, a node, a hidden chest or a creature.
+ * - Older worlds (World.survivalV 0) get the survival nodes once (backfillSurvivalNodes). Fresh atlas worlds are
+ *   generated with them already.
  */
-import { NODES, REGROW_PLAYER_MIN, SURVIVAL_NODE_DENSITY, Terrain, fenceRadius, type NodeKind } from '../../shared/index';
+import { HOME_CLAIM_RADIUS, NODES, REGROW_PLAYER_MIN, SURVIVAL_NODE_DENSITY, Terrain, type NodeKind } from '../../shared/index';
 import type { Game } from './game';
-import { houseLike } from './houses';
 import { log } from './log';
-import { SURVIVAL_KINDS, SURVIVAL_NODE_NEST_GAP, SURVIVAL_NODE_SITE_GAP, minTileDist, nodeTerrainFits } from './mapgen';
+import { SURVIVAL_KINDS, SURVIVAL_NODE_SITE_GAP, nodeTerrainFits, regionNodeDensity } from './mapgen';
 import { tileHasEntity } from './players';
-import { nodeState } from './world';
+import { nodeState, type World } from './world';
 
-/** Regrown nodes stay this far outside every fence. */
-export const REGROW_FENCE_GAP = 2;
+/** Regrown nodes stay this far outside every home claim. */
+export const REGROW_CLAIM_GAP = 1;
+/** @deprecated fences are gone; kept for old imports (same meaning as REGROW_CLAIM_GAP). */
+export const REGROW_FENCE_GAP = REGROW_CLAIM_GAP;
 /** Random tiles tried per regrowth attempt. */
-const REGROW_TRIES = 60;
+const REGROW_TRIES = 80;
 /** At most this much regrowth progress is banked per kind (seconds), so a long failure streak cannot flood later. */
 const MAX_BANK_FACTOR = 2;
 /** Regrowth runs this often (seconds). */
 const REGROW_TICK = 1;
+/** Nodes never (re)grow this close to the boss lair (boss.ts clears it). */
+const BOSS_LAIR_CLEAR = 4;
 
 const accs = new WeakMap<Game, number>();
+/** Per world: 1 = static no-node tile (atlas buildings + 1 tile, no-build circles). */
+const forbidden = new WeakMap<World, Uint8Array>();
+
+function forbiddenMask(world: World): Uint8Array {
+  let m = forbidden.get(world);
+  if (m) return m;
+  m = new Uint8Array(world.w * world.h);
+  const mark = (x: number, y: number) => {
+    if (x >= 0 && y >= 0 && x < world.w && y < world.h) m![y * world.w + x] = 1;
+  };
+  for (const b of world.atlas.buildings) {
+    for (let y = b.y - 2; y <= b.y + b.h + 1; y++) for (let x = b.x - 2; x <= b.x + b.w + 1; x++) mark(x, y);
+  }
+  for (const c of world.atlas.noBuild) {
+    const r = Math.ceil(c.r);
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= c.r * c.r) mark(c.x + dx, c.y + dy);
+  }
+  forbidden.set(world, m);
+  return m;
+}
 
 /** Every tick while the world is open (game.ts): backfill once, then regrowth once a second. */
 export function updateNodeRegrowth(game: Game, dt: number): void {
@@ -39,21 +65,27 @@ export function updateNodeRegrowth(game: Game, dt: number): void {
   regrowNodes(game, acc);
 }
 
-/** A free tile where a node of `kind` may (re)appear now. `forBackfill` uses the generation gaps (houses, nests). */
+/** The region of (x, y) grows `kind` at all. */
+function regionGrows(world: World, kind: NodeKind, x: number, y: number): boolean {
+  const region = world.tileRegion(x, y);
+  if (SURVIVAL_KINDS.includes(kind)) return region !== 'city';
+  return regionNodeDensity(region, kind) > 0;
+}
+
+/** A free tile where a node of `kind` may (re)appear now. `forBackfill` uses the generation gap around cores. */
 export function nodeSpotOk(game: Game, kind: NodeKind, x: number, y: number, forBackfill = false): boolean {
   const world = game.world;
   if (x < 1 || y < 1 || x >= world.w - 1 || y >= world.h - 1) return false;
-  if (world.terrainAt(x, y) === Terrain.Water || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
-  if (!nodeTerrainFits(world, kind, x, y)) return false;
+  if (!world.nodeTerrainOk(x, y) || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
+  if (forbiddenMask(world)[y * world.w + x]) return false;
+  if (!nodeTerrainFits(world, kind, x, y) || !regionGrows(world, kind, x, y)) return false;
   const cx = x + 0.5;
   const cy = y + 0.5;
+  const gap = forBackfill ? Math.max(SURVIVAL_NODE_SITE_GAP, HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP) : HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP;
   for (const b of world.byType('core')) {
-    const h = houseLike(b);
-    const gap = forBackfill ? Math.max(SURVIVAL_NODE_SITE_GAP, fenceRadius(h.level) + REGROW_FENCE_GAP) : fenceRadius(h.level) + REGROW_FENCE_GAP;
-    if (Math.hypot(cx - (h.x + 0.5), cy - (h.y + 0.5)) < gap) return false;
+    if (Math.hypot(cx - (b.x + 0.5), cy - (b.y + 0.5)) < gap) return false;
   }
-  if (minTileDist(x, y, game.nests.list()) <= SURVIVAL_NODE_NEST_GAP) return false;
-  if (Math.hypot(x - world.lair.x, y - world.lair.y) <= 4) return false;
+  if (Math.hypot(x - world.lair.x, y - world.lair.y) <= BOSS_LAIR_CLEAR) return false;
   if (game.treasures.occupies(x, y)) return false;
   if (!forBackfill) {
     for (const p of game.worldPlayers()) if (Math.hypot(p.x - cx, p.y - cy) < REGROW_PLAYER_MIN) return false;

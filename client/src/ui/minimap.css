@@ -58,35 +58,10 @@
   }
 }
 
-.panel.panel-map {
-  max-height: calc(100vh - 30px);
-  max-width: calc(100vw - 30px);
-}
 
-.panel-map .panel-body {
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 16px;
-}
 
-.fullmap-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 
-.fullmap-canvas {
-  display: block;
-  border-radius: 10px;
-  border: 1px solid var(--border-soft);
-  background: #17283a;
-}
 
-.map-info {
-  color: var(--muted);
-  font-size: 12px;
-  max-width: 100%;
-}
 
 .map-legend {
   width: 250px;

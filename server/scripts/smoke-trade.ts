@@ -7,7 +7,10 @@
  * overflow a bag moves nothing, cancel); a player in a trade cannot be invited; leaving ends the trade.
  */
 import {
+  BUILDINGS,
   TRADE_INVITE_COOLDOWN_SEC,
+  adjustedBuildCost,
+  canPlaceOnTile,
   countAtLevel,
   countItem,
   itemUpgradeCost,
@@ -17,7 +20,7 @@ import {
   type Slot,
   type TradeState,
 } from '../../shared/index';
-import { ADMIN_PASSWORD, Client, assert, createAccount, login, sleep, step } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, createAccount, login, selfEffects, sleep, step } from './smoke-lib';
 
 export interface TradeModeContext {
   /** Every client opened (closed at the end by smoke.ts). */
@@ -178,7 +181,30 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
     return `stored ${JSON.stringify(me.stored)}; "${refused}"; taken back, stored ${JSON.stringify(back.stored ?? null)}`;
   });
 
-  await step('trade setup: trader1 upgrades the axe to +1 inside the fence; trader1 has coins, trader2 has wood', async () => {
+  await step('trade setup: trader1 builds a workbench and upgrades the axe to +1 next to it; trader1 has coins, trader2 has wood', async () => {
+    // Build mode: item upgrades need an own workbench within STATION_RANGE.
+    const benchCost = adjustedBuildCost(BUILDINGS.workbench.cost, selfEffects(t1.me!));
+    await topUp(t1, benchCost);
+    const woodBefore = count(t1, 'wood');
+    const buildMark = t1.mark();
+    const px = Math.floor(t1.pos.x);
+    const py = Math.floor(t1.pos.y);
+    let built = false;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const x = px + dx;
+      const y = py + dy;
+      if (!canPlaceOnTile(t1.world!, x, y)) continue;
+      const mark = t1.mark();
+      t1.send({ t: 'build', type: 'workbench', x, y });
+      built = await Promise.race([
+        t1.waitFor('building', (m) => m.b.x === x && m.b.y === y && m.b.type === 'workbench', { since: mark }).then(() => true),
+        t1.waitFor('toast', (m) => m.level === 'error', { since: mark }).then(() => false),
+      ]);
+      if (built) break;
+    }
+    assert(built, 'trader1 could not build a workbench');
+    // Wait for the paid cost in a snapshot, so topUp below does not count stale wood / stone.
+    await t1.waitMe((x) => countItem(x.inv, 'wood') <= woodBefore - (benchCost.wood ?? 0), { since: buildMark });
     await topUp(t1, itemUpgradeCost(1));
     const slot = t1.me!.inv.findIndex((s) => s?.item === 'stone_axe');
     const m0 = t1.mark();

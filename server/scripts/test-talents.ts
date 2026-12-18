@@ -37,10 +37,8 @@ import {
   craftRarityWeights,
   cropOf,
   emptyInventory,
-  fenceRadius,
   houseDist,
-  insideAnyFence,
-  insideFence,
+  insideAnyClaim,
   isNight,
   itemUpgradeCost,
   itemUpgradeCostFor,
@@ -84,7 +82,6 @@ const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
 const { setTalents, spotFree, updateVitals, refreshEffects } = await import('../src/players');
-const { houseLike } = await import('../src/houses');
 const sv = await import('../src/survival');
 const { stepStructures } = await import('../src/structures');
 const { learnBlueprint } = await import('../src/survival');
@@ -214,7 +211,7 @@ function testSeed(seed: number): void {
       for (let tx = 2; tx < world.w - 2; tx++) {
         const x = tx + 0.5;
         const y = ty + 0.5;
-        if (!spotFree(world, x, y) || insideAnyFence(cores, x, y)) continue;
+        if (!spotFree(world, x, y) || insideAnyClaim(cores, x, y)) continue;
         let close = false;
         for (const b of cores) if (Math.hypot(b.x - x, b.y - y) < 10) close = true;
         if (close) continue;
@@ -235,16 +232,16 @@ function testSeed(seed: number): void {
     c.p.x = ha.x + 0.5;
     c.p.y = ha.y + 0.5;
   };
-  /** Free tiles inside alice's fence, nearest first. */
+  /** Free tiles within 4 of a core (own claim, in build reach from the core tile), nearest first. */
   const freeTiles = (h: Building): { x: number; y: number }[] => {
-    const r = Math.ceil(fenceRadius(h.level ?? 1));
+    const r = 4;
     const list: { x: number; y: number; d: number }[] = [];
     for (let y = h.y - r; y <= h.y + r; y++) {
       for (let x = h.x - r; x <= h.x + r; x++) {
         if (!world.inBounds(x, y) || (x === h.x && y === h.y)) continue;
-        if (!insideFence(houseLike(h), x + 0.5, y + 0.5)) continue;
+        if (houseDist(h, x + 0.5, y + 0.5) > r) continue;
         if (world.buildingObjAt(x, y) || world.nodeObjAt(x, y) || world.terrainAt(x, y) === Terrain.Water) continue;
-        list.push({ x, y, d: houseDist(houseLike(h), x + 0.5, y + 0.5) });
+        list.push({ x, y, d: houseDist(h, x + 0.5, y + 0.5) });
       }
     }
     return list.sort((a, b) => a.d - b.d);
@@ -388,7 +385,7 @@ function testSeed(seed: number): void {
       for (const [dx, dy] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) {
         const x = n.x + 0.5 + dx;
         const y = n.y + 0.5 + dy;
-        if (spotFree(world, x, y) && !insideAnyFence(cores, x, y)) spot = { x, y, id: n.id };
+        if (spotFree(world, x, y) && !insideAnyClaim(cores, x, y)) spot = { x, y, id: n.id };
         if (spot) break;
       }
       if (spot) break;
@@ -417,7 +414,7 @@ function testSeed(seed: number): void {
       for (let tx = 4; tx < world.w - 4; tx++) {
         const x = tx + 0.5;
         const y = ty + 0.5;
-        if (insideAnyFence(cores, x, y)) continue;
+        if (insideAnyClaim(cores, x, y)) continue;
         let ok = true;
         for (let k = 0; k <= 12 && ok; k++) ok = spotFree(world, x + (step * k) / 12, y);
         if (ok) {
@@ -483,6 +480,9 @@ function testSeed(seed: number): void {
   check(`${tag} smith: item upgrade cost ×`, ['upgradeCostMult'], () => {
     reset(A.p, { smith: 'SSS' });
     standHome(A);
+    clearStructures();
+    const wb = freeTiles(ha)[0];
+    world.addBuilding('workbench', wb.x, wb.y, A.p.name); // build mode: upgrades need an own workbench (or a smith NPC)
     give(A.p, [['stone_axe', 1], ['wood', 100], ['stone', 100], ['coin', 100]]);
     const want = itemUpgradeCostFor(1, 'stone_axe', A.p.eff);
     assert(want.wood === Math.ceil(itemUpgradeCost(1).wood! * 0.4), JSON.stringify(want));

@@ -1,10 +1,11 @@
 /**
  * Always-visible HUD: stat bars + level/XP, hotbar, clock / online / ping, side menu, mode bar,
- * Blood Moon badge, night fog badge, boss bar, current-target bar, combat dock (status chips + skill bar, above the
+ * Blood Moon badge, alert icons (SelfState.alerts) with a soft red screen edge, boss bar, current-target bar, combat dock (status chips + skill bar, above the
  * hotbar), invite cards (town, trade), death overlay, hurt vignette. Everything sits inside the square game view and
  * is never moved by the camera or the zoom.
  */
 import {
+  ALERTS,
   BODY_COLD,
   BODY_HOT,
   BODY_NORMAL,
@@ -21,14 +22,15 @@ import {
   countItem,
   rangedOf,
 } from '../../../shared/index';
-import type { ClassId, Inventory, MonsterMod, MonsterTier, StatusId, SurvivalCond, WeatherKind } from '../../../shared/index';
+import type { AlertId, ClassId, Inventory, MonsterMod, MonsterTier, StatusId, SurvivalCond, WeatherKind } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot } from './items';
-import { bindTip } from './tooltip';
+import { bindTip, hideTip, showTip } from './tooltip';
 import './trade.css';
 import './survival.css';
+import './atlas.css';
 
-export type MenuId = 'inventory' | 'character' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map' | 'journal' | 'changelog';
+export type MenuId = 'inventory' | 'character' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map' | 'quests' | 'journal' | 'changelog';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -59,12 +61,13 @@ const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'craft', icon: '🛠️', label: 'Chế tạo', key: 'C' },
   { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T' },
   { id: 'skills', icon: '⚔️', label: 'Kỹ năng', key: 'J' },
-  { id: 'house', icon: '🏠', label: 'Nhà', key: 'E' },
+  { id: 'house', icon: '🏠', label: 'Lõi nhà', key: 'E' },
   { id: 'town', icon: '🏘️', label: 'Thành', key: 'G' },
   { id: 'players', icon: '👥', label: 'Người chơi', key: 'P' },
   { id: 'market', icon: '🏪', label: 'Chợ', key: 'K' },
   { id: 'shop', icon: '🛍️', label: 'Cửa hàng', key: 'B' },
   { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M' },
+  { id: 'quests', icon: '📜', label: 'Nhiệm vụ', key: 'L' },
   { id: 'journal', icon: '📔', label: 'Nhật ký', key: 'N' },
 ];
 
@@ -201,7 +204,9 @@ export class Hud {
   private readonly online = el('span', { class: 'info-item' });
   private readonly ping = el('span', { class: 'info-item' });
   private readonly bloodBadge = el('div', { class: 'blood-badge hidden' });
-  private readonly fogBadge = el('div', { class: 'fog-badge hidden' });
+  /** Build mode 2026-12-18: SelfState.alerts as icons (build.ts ALERTS) under the bars. */
+  private readonly alertRow = el('div', { class: 'alert-row hidden' });
+  private alertSig = '';
   private readonly adminBtn: HTMLButtonElement;
   private readonly talentDot = el('span', { class: 'menu-dot hidden' });
   private readonly skillDot = el('span', { class: 'menu-dot hidden' });
@@ -232,7 +237,6 @@ export class Hud {
   private readonly countMain = el('div', { class: 'countdown-main' });
   private readonly countSub = el('div', { class: 'countdown-sub' });
   private readonly dangerVignette = el('div', { class: 'danger-vignette hidden' });
-  private readonly dangerText = el('div', { class: 'danger-warning hidden' });
   private readonly story = el('div', { class: 'story-card hidden' });
   private readonly storyHead = el('div', { class: 'story-head' });
   private readonly storyHint = el('div', { class: 'story-hint' });
@@ -242,7 +246,6 @@ export class Hud {
   private readonly storyReward = el('div', { class: 'story-reward' });
   private readonly topRight: HTMLElement;
   private countSig = '';
-  private dangerSig = '';
   private storySig = '';
   private storyIndex = -1;
   private readonly dead: HTMLElement;
@@ -255,7 +258,6 @@ export class Hud {
   private pingText = '';
   private modeText = '';
   private bloodText = '';
-  private fogText = '';
   private bossSig = '';
   private talentPts = -1;
   private isDead = false;
@@ -313,7 +315,7 @@ export class Hud {
       el('div', { class: 'dead-card' }, [
         el('div', { class: 'dead-skull', text: '💀' }),
         el('div', { class: 'dead-title', text: 'Bạn đã gục ngã' }),
-        el('div', { class: 'dead-sub', text: 'Bạn sẽ hồi sinh tại nhà của mình.' }),
+        el('div', { class: 'dead-sub', text: 'Bạn sẽ hồi sinh ở giường gần nhất hoặc Lõi nhà.' }),
         this.respawnBtn,
       ]),
     ]);
@@ -332,7 +334,7 @@ export class Hud {
     this.topRight = el('div', { class: 'top-right' }, [
       el('div', { class: 'info' }, [this.clock, this.online, this.ping]),
       this.countdown,
-      this.fogBadge,
+      this.weatherBadge,
       this.bloodBadge,
       el('div', { class: 'top-buttons' }, [this.adminBtn, el('button', { class: 'btn btn-small', text: '❓ Trợ giúp (H)', onclick: () => h.onHelp() })]),
       this.invites,
@@ -344,10 +346,10 @@ export class Hud {
       const lines = [`Cảm giác: ${deg(v.feels)}°C`];
       if (!v.underground) lines.push(`Ngoài trời: ${deg(v.env)}°C (${WEATHERS[v.weather].name})`);
       lines.push(`Bình thường ${deg(BODY_NORMAL)}°C · dưới ${deg(BODY_COLD)}°C là lạnh, trên ${deg(BODY_HOT)}°C là nóng`);
-      lines.push('Áo ấm, lửa trại, trong rào nhà làm ấm hơn; ướt mưa làm lạnh hơn');
+      lines.push('Áo ấm, lửa trại, ở trong nhà (sàn có mái) làm ấm hơn; ướt mưa làm lạnh hơn');
       return { title: `🌡️ Thân nhiệt ${deg(v.temp)}°C`, lines };
     });
-    bindTip(this.wetChip, () => (this.surv ? { title: `💦 Ướt ${Math.round(this.surv.wet)}%`, lines: ['Ướt làm lạnh hơn. Hong khô gần lửa trại, trong rào nhà, mặc áo mưa'] } : null));
+    bindTip(this.wetChip, () => (this.surv ? { title: `💦 Ướt ${Math.round(this.surv.wet)}%`, lines: ['Ướt làm lạnh hơn. Hong khô gần lửa trại, vào trong nhà, mặc áo mưa'] } : null));
     bindTip(this.weatherBadge, () => {
       const v = this.surv;
       if (!v) return null;
@@ -359,7 +361,6 @@ export class Hud {
     this.survRow.append(this.tempChip, this.wetChip, this.condRow);
     const wakeBtn = el('button', { class: 'btn btn-primary', text: '☀️ Dậy', onclick: () => h.onWake() });
     this.sleepOverlay.append(el('div', { class: 'sleep-card' }, [el('div', { class: 'sleep-z', text: '💤' }), this.sleepText, el('div', { class: 'muted', text: 'Nhấn phím bất kỳ hoặc di chuyển để dậy' }), wakeBtn]));
-    this.topRight.insertBefore(this.weatherBadge, this.fogBadge);
     const clBtn = el('button', { class: 'btn btn-small btn-changelog', text: '📰', title: 'Có gì mới', onclick: () => h.onMenu('changelog') }, [this.changelogDot]);
     this.topRight.querySelector('.top-buttons')?.prepend(clBtn);
 
@@ -373,12 +374,12 @@ export class Hud {
         this.stamina.root,
         this.rest.root,
         this.survRow,
+        this.alertRow,
         el('div', { class: 'xp-row' }, [this.classChip, this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
         this.story,
         this.bossBar,
         this.targetBar,
       ]),
-      this.dangerText,
       this.topRight,
       menu,
       this.modeBar,
@@ -612,15 +613,41 @@ export class Hud {
     this.countSub.classList.toggle('hidden', !sub);
   }
 
-  /** Days 1–2 monster territory warning (null hides it). */
-  setDanger(text: string | null): void {
-    const t = text ?? '';
-    if (t === this.dangerSig) return;
-    const was = !!this.dangerSig;
-    this.dangerSig = t;
-    this.dangerText.textContent = t;
-    this.dangerText.classList.toggle('hidden', !t);
-    if (!!t !== was) this.dangerVignette.classList.toggle('hidden', !t);
+  /** Obsolete (build mode 2026-12-18: warnings are alert icons, setAlerts). Kept so old callers compile; ignored. */
+  setDanger(_text: string | null): void {}
+
+  /**
+   * HUD alerts (SelfState.alerts): one icon per alert under the bars, tooltip on hover / tap with ALERTS[id].name and
+   * desc; a soft pulsing red screen edge while any danger alert is on. No text banners.
+   */
+  setAlerts(ids: readonly AlertId[] | undefined): void {
+    const list = (ids ?? []).filter((id) => !!ALERTS[id]);
+    const sig = list.join(',');
+    if (sig === this.alertSig) return;
+    const before = new Set(this.alertSig ? this.alertSig.split(',') : []);
+    this.alertSig = sig;
+    this.alertRow.classList.toggle('hidden', !list.length);
+    this.alertRow.replaceChildren(
+      ...list.map((id) => {
+        const a = ALERTS[id];
+        const e = el('span', { class: `alert-ico${a.danger ? ' danger' : ''}${before.has(id) ? '' : ' new'}`, text: a.icon });
+        e.dataset.alert = id;
+        const tip = () => ({ title: `${a.icon} ${a.name}`, color: a.danger ? '#ff8a7a' : undefined, lines: [a.desc] });
+        bindTip(e, tip);
+        // Touch: a tap shows the tooltip for a moment.
+        e.addEventListener('pointerdown', (ev) => {
+          if (ev.pointerType === 'mouse') return;
+          ev.stopPropagation();
+          const r = e.getBoundingClientRect();
+          showTip(r.right, r.top, tip());
+          window.setTimeout(hideTip, 2500);
+        });
+        return e;
+      }),
+    );
+    const danger = list.some((id) => ALERTS[id].danger);
+    this.dangerVignette.classList.toggle('hidden', !danger);
+    this.dangerVignette.classList.toggle('soft', danger);
   }
 
   /** Story tracker card; flashes when the goal changes. */
@@ -682,14 +709,8 @@ export class Hud {
     this.bloodBadge.classList.toggle('hidden', !t);
   }
 
-  /** Night fog (màn sương) badge under the countdown while the player is in the fog (null hides it). */
-  setFog(text: string | null): void {
-    const t = text ?? '';
-    if (t === this.fogText) return;
-    this.fogText = t;
-    this.fogBadge.textContent = t;
-    this.fogBadge.classList.toggle('hidden', !t);
-  }
+  /** Obsolete (no night fog since build mode 2026-12-18). Kept so old callers compile; ignored. */
+  setFog(_text: string | null): void {}
 
   setOnline(n: number): void {
     if (n === this.onlineN) return;

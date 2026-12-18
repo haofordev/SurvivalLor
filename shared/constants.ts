@@ -1,8 +1,11 @@
 /** Shared tuning constants. World units are tiles. */
 
-/** Size of newly generated worlds (v3: bigger, so every house gets its own corner). Saved worlds keep their size. */
-export const MAP_W = 192;
-export const MAP_H = 192;
+/**
+ * Size of newly generated worlds. Atlas (2026-12-18): 384 × 384 with regions, rivers, mountains, a city (atlas.ts);
+ * before: 192 × 192. Saved worlds keep their size.
+ */
+export const MAP_W = 384;
+export const MAP_H = 384;
 
 export const TICK_HZ = 20; // server simulation rate
 export const SNAPSHOT_HZ = 10; // server -> client snapshot rate
@@ -105,20 +108,15 @@ export const BOSS_LOOT_MIN_SHARE = 0.05;
 // Players no longer build: they gather, upgrade / reinforce / repair the house, and survive the nights.
 
 /** Two players' houses are at least this far apart (tile centers) when the server picks a home site. */
-export const HOME_MIN_DISTANCE = 40;
+/** Atlas 2026-12-18: 40 → 56 on the 384 map. */
+export const HOME_MIN_DISTANCE = 56;
 /** Home sites keep at least this far from the map edge. */
 export const HOME_EDGE_MARGIN = 12;
 /** Home sites keep at least this far from the boss lair. */
 export const HOME_LAIR_MIN = 24;
 
-/** Days 1..EARLY_DAYS: farther than safeRadius(level) from your own house is monster territory (vùng ổ quái). */
+/** Days 1..EARLY_DAYS: farther than SAFE_RADIUS (build.ts) from your own core is monster territory (vùng săn). */
 export const EARLY_DAYS = 2;
-/**
- * safeRadius(level) = fence radius × SAFE_SCALE: the safe zone grows with the house level (level 1: 3 × 1.3 = 3.9
- * tiles, level 10: 8 × 1.3 = 10.4). User requests 2026-12-17: first "thu nhỏ phạm vi an toàn" (fence + 14 → + 6),
- * then "phạm vi hàng rào + 20 hoặc 30 [%], dựa vào cấp nhà".
- */
-export const SAFE_SCALE = 1.3;
 
 /**
  * Days 1..EARLY_DAYS, outside the safe zone: at most HUNTERS_PER_TRIP_BASE + day hunters are sent after a
@@ -149,46 +147,12 @@ export function nightStalkers(day: number): number {
   return Math.min(5, 2 + Math.floor(Math.max(1, day) / 3));
 }
 
-/** Monster nest (ổ quái): radius of its marked ground. Its guards (and its boss) stay within NEST_LEASH of it. */
-export const NEST_RADIUS = 5;
-export const NEST_LEASH = 14;
-/** No house within this distance of a nest, and no nest this close to a house. */
-export const NEST_HOME_MIN = 24;
-/**
- * A nest has a fixed garrison for the day: nestGarrison(day) guards. A killed guard does not come back that day.
- * Once all are dead its boss, Chúa ổ (nest_lord), comes out; killing it destroys the nest and gives NEST_REWARD
- * to everyone who dealt at least NEST_LOOT_MIN_SHARE of its max HP.
- * Every dawn ("hôm sau") each nest gets a full garrison for the new day, and a destroyed nest is rebuilt at the same
- * spot. Each destruction raises the nest's tier by one: its guards and boss get ×nestPower(tier) HP and damage
- * (+NEST_TIER_BONUS per tier, on top of monsterScale), and its reward ×nestPower(tier) coins and XP.
- */
-export function nestGarrison(day: number): number {
-  return Math.min(10, 4 + Math.max(1, Math.floor(day)));
-}
 export const NEST_TIER_BONUS = 0.5;
 export function nestPower(tier: number): number {
   return 1 + NEST_TIER_BONUS * Math.max(0, Math.floor(tier));
 }
-export const NEST_LOOT_MIN_SHARE = 0.05;
-/** Reward for destroying a nest (per helper): coins in [min, max] and XP = MONSTERS.nest_lord.xp (both × nestPower), ancient shards. */
-export const NEST_REWARD = { coinMin: 25, coinMax: 40, shards: 1 } as const;
 
-/**
- * Night fog (màn sương): at night a player outside every house fence deals FOG_DAMAGE_MULT damage, gathers
- * with FOG_GATHER_MULT power (on average: each hit rounds randomly) and takes FOG_DAMAGE_TAKEN_MULT × damage
- * from monsters. Inside any fence there is no fog: the night is fought from behind the fence (bow, repair).
- */
-export const FOG_DAMAGE_MULT = 0.1;
-export const FOG_GATHER_MULT = 0.1;
-export const FOG_DAMAGE_TAKEN_MULT = 3;
 
-/** A monster hits a house fence at most once per this many seconds. */
-export const FENCE_HIT_INTERVAL = 3;
-/**
- * A monster that has hit a house fence this many times gives up: it walks away from the house
- * (no longer attacking) and despawns after LEAVE_SEC or once LEAVE_DIST tiles beyond the fence.
- */
-export const RAID_HITS_BEFORE_LEAVE = 10;
 /** A monster that hit a house fence counts as attacking it (MonsterState.raid) for this many seconds after the hit. */
 export const RAID_MARK_SEC = 6;
 export const LEAVE_SEC = 20;
@@ -208,11 +172,6 @@ export const NIGHT_QUIET_MARGIN = 25;
  * (server/src/nodes.ts), not on the tile that was used up.
  */
 export const NODES_REGROW = false;
-/** Armor restored per wood when repairing (architect talent raises it, see talentEffects). */
-export const REPAIR_ARMOR_PER_WOOD = 1;
-/** Each reinforcement (gia cố) adds this much max armor; a house can be reinforced 2 × its level times. */
-export const REINFORCE_ARMOR = 3;
-export const REINFORCE_PER_LEVEL = 2;
 
 /** Each home site shapes the terrain and nodes within this radius to its biome (see BIOMES). */
 export const HOME_BIOME_RADIUS = 22;

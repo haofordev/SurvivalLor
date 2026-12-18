@@ -5,8 +5,9 @@
  * Feats are counted per character (Player.feats, saved, never sent to other players):
  * - deepestFloor: deepest dungeon floor stood on (feat tick);
  * - trees: trees felled by this player's last hit (players.ts gather → featAdd);
- * - fogBloodMoon: Blood Moon nights survived to dawn (alive at dawn, no death that night) after ≥ FOG_BLOOD_MOON_SEC in
- *   the night fog that night (feat tick; runtime fog seconds, so leaving the game during the night loses them);
+ * - fogBloodMoon: Blood Moon nights survived to dawn (alive at dawn, no death that night) after ≥ FOG_BLOOD_MOON_SEC
+ *   outside every claim that night (build mode 2026-12-18: no fog any more; feat tick, runtime seconds, so leaving
+ *   the game during the night loses them; never counted on a dungeon floor);
  * - walked: tiles walked in the open world (feat tick: distance between ticks; jumps over WALK_JUMP_MAX tiles, i.e.
  *   respawn / gate teleports, do not count);
  * - biomes: distinct home regions (forest / rocky / meadow, monsterai.ts biomeAt within BIOME_RADIUS) stood in;
@@ -23,6 +24,7 @@ import {
   FOG_BLOOD_MOON_SEC,
   SKILLS,
   hiddenUnlockMet,
+  insideAnyClaim,
   isNight,
   sanitizeClassList,
   type BiomeId,
@@ -173,7 +175,7 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
   r.lastY = p.y;
   r.world = inWorld;
 
-  // Blood Moon fog: seconds in the fog during a Blood Moon night; counted at the dawn after it if still alive.
+  // Blood Moon outside: seconds outside every claim during a Blood Moon night; counted at the dawn after it if still alive.
   const night = isNight(w.t, game.dayFraction);
   if (p.dead) {
     r.fogSec = 0;
@@ -183,7 +185,7 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
       r.fogDay = w.day;
       r.fogSec = 0;
     }
-    if (game.fogged(p)) r.fogSec += dt;
+    if (inWorld && !insideAnyClaim(w.byType('core'), p.x, p.y)) r.fogSec += dt;
   } else if (r.fogDay >= 0 && w.day > r.fogDay && !night) {
     if (r.fogSec >= FOG_BLOOD_MOON_SEC) featAdd(p, 'fogBloodMoon', 1);
     r.fogDay = -1;
@@ -199,7 +201,7 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
   checkHiddenUnlocks(game, p);
 }
 
-/** Runtime fog seconds of the current Blood Moon night (tests). */
+/** Runtime seconds outside every claim of the current Blood Moon night (tests). */
 export function featFogSec(p: Player): number {
   return rt(p).fogSec;
 }

@@ -4,7 +4,7 @@
  * Server enforces; client uses the same helpers for the build preview.
  */
 import { CORE_MIN_DISTANCE } from './constants';
-import { coreLevelDef } from './data';
+import { HOME_CLAIM_RADIUS } from './build';
 
 export interface ClaimCore {
   x: number; // core tile
@@ -15,7 +15,8 @@ export interface ClaimCore {
 }
 
 export function claimRadius(level: number): number {
-  return coreLevelDef(level).claimRadius;
+  void level;
+  return HOME_CLAIM_RADIUS;
 }
 
 /** Tile (tx, ty) lies inside the core's claim (tile center to tile center). */

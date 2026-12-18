@@ -1,53 +1,68 @@
 /**
- * Hidden treasure chests (rương báu, v3). The server hides TREASURES[tier].count chests per tier:
- * common 8–25 tiles from a home, rare in the wilderness ≥ 25 from every home, epic 3–8 tiles from a nest
- * (at most one per nest). A player only learns of a chest within TREASURE_SEE_RANGE (snap.treasures).
- * Opening takes a TREASURE_OPEN_SEC channel that moving away, dying or taking damage cancels; the loot goes
- * into the inventory and the chest comes back elsewhere (same tier) after TREASURE_RESPAWN_SEC.
+ * Random chests (atlas 2026-12-18, shared/atlas.ts RANDOM CHESTS): the LOW-grade loot source. For each of the
+ * TREASURES kinds (common, supply, cache, medical, food, tools, industrial, police, water) the server keeps
+ * TREASURES[kind].count chests (at most the pool size) at spots of that kind's pool, chosen by mapgen
+ * (game.world.atlas.chestSpots[kind]). A spot is free when it is walkable, has no node, building or other chest, and is
+ * more than NO_BUILD_NEAR_ENTRANCE tiles from every lair entrance.
+ *
+ * A player only learns of a chest within TREASURE_SEE_RANGE (+ treasure_sense talent; snap.treasures). Opening takes
+ * a TREASURE_OPEN_SEC channel (quick_hands talent) that moving away, dying or taking damage cancels and needs
+ * TREASURE_FREE_SLOTS free slots; the whole loot must fit or the channel is cancelled and nothing is lost. The opened
+ * chest comes back TREASURE_RESPAWN_SEC later at a RANDOM free spot of its pool, never the same spot while another is
+ * free (no camping).
+ *
+ * Loot (rollChestLoot): TREASURES[kind].loot (RANDOM_CHEST_BANNED items never), gear / weapons with a rarity of at
+ * most RANDOM_CHEST_MAX_RARITY, a skill scroll with TreasureDef.scrollChance (× scroll_seeker) of a tier at most
+ * RANDOM_CHEST_MAX_TIER, fragments (SCROLL_DROPS.treasure), a class scroll (CLASS_SCROLL_DROPS.treasure, tiers capped
+ * likewise), a tier-1 blueprint with TreasureDef.blueprintChance.
  */
 import {
+  CLASS_SCROLLS,
+  CLASS_SCROLL_DROPS,
+  DROP_RARITY_WEIGHTS,
   INTERACT_RANGE,
   ITEMS,
+  NO_BUILD_NEAR_ENTRANCE,
+  RANDOM_CHEST_BANNED,
+  RANDOM_CHEST_MAX_RARITY,
+  RANDOM_CHEST_MAX_TIER,
+  SCROLL_DROPS,
   TREASURES,
   TREASURE_FREE_SLOTS,
   TREASURE_OPEN_SEC,
   TREASURE_RESPAWN_SEC,
   TREASURE_SEE_RANGE,
-  Terrain,
   addItem,
+  applyRoll,
+  blueprintItem,
+  blueprintsOfTiers,
+  hasRarity,
+  pickDropClass,
+  pickScrollSkill,
+  rollTier,
+  skillScrollItem,
+  tierIndex,
+  tileBlocked,
+  type ClassId,
   type ItemId,
+  type Slot,
+  type TierWeights,
   type TreasureDef,
   type TreasureState,
   type TreasureTier,
 } from '../../shared/index';
-import { rollBlueprintDrop } from './structures';
-import { giveScrollDrop } from './scrollDrops';
-import { talentCoins } from './talentHooks';
+import type { Atlas } from './atlasTypes';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { minTileDist, tileDist, type Tile } from './mapgen';
 import type { Player } from './players';
-import { hasKey, idNumber, isInt, isNum, round2 } from './util';
+import { classesOf } from './scrollDrops';
+import { talentCoins } from './talentHooks';
+import { hasKey, idNumber, isInt, isNum, putSlot, round2 } from './util';
 import { giveXp } from './xp';
 
-const TIERS: TreasureTier[] = ['common', 'rare', 'epic'];
-/** Placement distances (tiles, tile center to tile center). */
-const COMMON_MIN = 8;
-const COMMON_MAX = 25;
-const RARE_MIN_HOME = 25;
-const EPIC_MIN = 3;
-const EPIC_MAX = 8;
-/** No two chests closer than this. */
-const CHEST_MIN_APART = 6;
-/** Chests keep this far from the boss lair tile. */
-const LAIR_MIN = 6;
-/** Chests keep this far from the map edge. */
-const EDGE = 3;
-/** A placed chest stays at least this many tiles outside every house fence. */
-const FENCE_MARGIN = 1;
-/** Seconds of open-world time between top-up / fence checks. */
+/** Seconds of open-world time between top-up checks. */
 const TOP_UP_EVERY = 10;
-/** A respawn that found no spot tries again after this many seconds. */
+/** A respawn that found no free spot tries again after this many seconds. */
 const RETRY_SEC = 30;
 /** Cancel when farther than this from the chest tile center while opening. */
 const CANCEL_RANGE = INTERACT_RANGE + 0.5;
@@ -61,8 +76,11 @@ interface Chest {
 
 interface Pending {
   tier: TreasureTier;
-  /** simTime at which a new chest of this tier is hidden. */
+  /** simTime at which a new chest of this kind appears. */
   at: number;
+  /** Spot of the opened chest (not reused while another spot of the pool is free). */
+  fx?: number;
+  fy?: number;
 }
 
 interface Opening {
@@ -78,6 +96,78 @@ export interface TreasuresSave {
   pending: Pending[];
 }
 
+/** Rarity weights of chest gear: DROP_RARITY_WEIGHTS.treasure with everything above RANDOM_CHEST_MAX_RARITY removed. */
+export const CHEST_RARITY_WEIGHTS: number[] = DROP_RARITY_WEIGHTS.treasure.map((w, r) => (r <= RANDOM_CHEST_MAX_RARITY ? w : 0));
+
+/** Tier weights with every tier above RANDOM_CHEST_MAX_TIER removed (an empty result keeps the lowest tier). */
+export function capTiers(w: TierWeights): TierWeights {
+  const out: TierWeights = {};
+  for (const [t, v] of Object.entries(w) as [keyof TierWeights, number][]) if (tierIndex(t) <= tierIndex(RANDOM_CHEST_MAX_TIER) && v > 0) out[t] = v;
+  return Object.keys(out).length ? out : { F: 1 };
+}
+
+/** Who opens the chest, for the loot roll (classes lean scroll picks, talents). */
+export interface ChestOpener {
+  cls: ClassId | null;
+  classes: readonly ClassId[];
+  scrollChanceMult: number;
+  coins: (qty: number) => number;
+}
+
+/**
+ * `rolls` random picks from the loot table; each pays out with its `chance` (missing = always) a uniform
+ * quantity in min..max; the same item adds up. Never empty (re-rolled, then the first entry).
+ */
+export function rollLoot(def: TreasureDef, rand: () => number = Math.random): Map<ItemId, number> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const out = new Map<ItemId, number>();
+    for (let r = 0; r < def.rolls; r++) {
+      const e = def.loot[Math.floor(rand() * def.loot.length)];
+      if (e.chance !== undefined && rand() >= e.chance) continue;
+      const qty = e.min + Math.floor(rand() * (e.max - e.min + 1));
+      out.set(e.item, (out.get(e.item) ?? 0) + qty);
+    }
+    if (out.size) return out;
+  }
+  const e = def.loot[0];
+  return new Map([[e.item, e.min]]);
+}
+
+/** The whole loot of one chest, capped (see the file comment). Gear / weapons come one slot each with their roll. */
+export function rollChestLoot(def: TreasureDef, who: ChestOpener, rand: () => number = Math.random): Slot[] {
+  const out: Slot[] = [];
+  const banned = new Set<ItemId>(RANDOM_CHEST_BANNED);
+  for (const [item, qty0] of rollLoot(def, rand)) {
+    if (banned.has(item)) continue;
+    const qty = item === 'coin' ? Math.max(1, who.coins(qty0)) : qty0;
+    if (hasRarity(item)) for (let i = 0; i < qty; i++) out.push(applyRoll({ item, qty: 1 }, CHEST_RARITY_WEIGHTS, who.cls, rand));
+    else out.push({ item, qty });
+  }
+  const rule = SCROLL_DROPS.treasure;
+  if (rand() < def.scrollChance * who.scrollChanceMult) {
+    const skill = pickScrollSkill(rollTier(capTiers(rule.tiers), rand), who.classes, rand);
+    if (skill) out.push({ item: skillScrollItem(skill), qty: 1 });
+  }
+  if (rand() < rule.fragChance) {
+    const [a, b] = rule.fragments;
+    out.push({ item: 'skill_fragment', qty: a + Math.floor(rand() * (b - a + 1)) });
+  }
+  if (rand() < CLASS_SCROLL_DROPS.treasure.chance) {
+    const cls = pickDropClass(rollTier(capTiers(CLASS_SCROLL_DROPS.treasure.tiers), rand), rand);
+    if (cls) out.push({ item: CLASS_SCROLLS[cls], qty: 1 });
+  }
+  if (rand() < def.blueprintChance) {
+    const ids = blueprintsOfTiers([1]);
+    if (ids.length) out.push({ item: blueprintItem(ids[Math.min(ids.length - 1, Math.floor(rand() * ids.length))]), qty: 1 });
+  }
+  return out.filter((s) => !banned.has(s.item));
+}
+
+function putLoot(inv: (Slot | null)[], s: Slot): boolean {
+  if (s.rar || s.aff || s.lvl) return putSlot(inv, { ...s });
+  return addItem(inv, s.item, s.qty) === 0;
+}
+
 export class TreasureSystem {
   private readonly chests = new Map<string, Chest>();
   /** Tile index -> chest. */
@@ -90,6 +180,15 @@ export class TreasureSystem {
 
   constructor(private readonly game: Game) {}
 
+  private get atlas(): Atlas | undefined {
+    return (this.game.world as unknown as { atlas?: Atlas }).atlas;
+  }
+
+  /** Spot pool of a kind (atlas.chestSpots). */
+  pool(tier: TreasureTier): { x: number; y: number }[] {
+    return this.atlas?.chestSpots?.[tier] ?? [];
+  }
+
   // ---------------------------------------------------------------- Persistence
 
   load(raw: unknown): void {
@@ -101,13 +200,19 @@ export class TreasureSystem {
       const r = c as Partial<Chest> | null;
       if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !/^t\d+$/.test(r.id) || this.chests.has(r.id)) continue;
       if (!hasKey(TREASURES, r.tier) || !isInt(r.x) || !isInt(r.y) || !world.inBounds(r.x, r.y)) continue;
-      if (world.terrainAt(r.x, r.y) === Terrain.Water || this.byTile.has(this.tileIndex(r.x, r.y))) continue;
+      if (tileBlocked(world, r.x, r.y, false) || this.byTile.has(this.tileIndex(r.x, r.y))) continue;
       this.add({ id: r.id, tier: r.tier, x: r.x, y: r.y });
       this.nextId = Math.max(this.nextId, idNumber(r.id) + 1);
     }
     for (const p of Array.isArray(d.pending) ? (d.pending as unknown[]) : []) {
       const r = p as Partial<Pending> | null;
-      if (r && typeof r === 'object' && hasKey(TREASURES, r.tier) && isNum(r.at)) this.pending.push({ tier: r.tier, at: r.at });
+      if (!r || typeof r !== 'object' || !hasKey(TREASURES, r.tier) || !isNum(r.at)) continue;
+      const e: Pending = { tier: r.tier, at: r.at };
+      if (isInt(r.fx) && isInt(r.fy)) {
+        e.fx = r.fx;
+        e.fy = r.fy;
+      }
+      this.pending.push(e);
     }
   }
 
@@ -119,16 +224,16 @@ export class TreasureSystem {
     };
   }
 
-  /** Call once after loading or generating, when sites and nests exist: hides the missing chests. */
+  /** Call once after loading or generating: places the missing chests. */
   setup(): void {
     this.topUp();
-    const n = (tier: TreasureTier) => [...this.chests.values()].filter((c) => c.tier === tier).length;
-    log(`Treasures: ${n('common')} common, ${n('rare')} rare, ${n('epic')} epic hidden (${this.pending.length} waiting to respawn)`);
+    const counts = (Object.keys(TREASURES) as TreasureTier[]).map((t) => `${[...this.chests.values()].filter((c) => c.tier === t).length} ${t}`);
+    log(`Treasures: ${counts.join(', ')} (${this.pending.length} waiting to respawn)`);
   }
 
   // ---------------------------------------------------------------- Queries
 
-  /** A chest stands on this tile (no node may regrow / be added there). */
+  /** A chest stands on this tile (no node may regrow / be added there, nothing built). */
   occupies(tx: number, ty: number): boolean {
     return this.byTile.has(this.tileIndex(tx, ty));
   }
@@ -141,6 +246,11 @@ export class TreasureSystem {
       if (Math.hypot(p.x - (c.x + 0.5), p.y - (c.y + 0.5)) <= range) out.push({ id: c.id, x: c.x, y: c.y, tier: c.tier });
     }
     return out;
+  }
+
+  /** Every live chest (tests, admin). */
+  list(): Readonly<Chest>[] {
+    return [...this.chests.values()];
   }
 
   // ---------------------------------------------------------------- Opening
@@ -210,7 +320,7 @@ export class TreasureSystem {
         continue;
       }
       const c = this.chests.get(o.id);
-      if (p.dungeon) this.cancel(o, null); // went down into a dungeon
+      if (p.dungeon) this.cancel(o, null); // went into a dungeon / lair
       else if (!c) this.cancel(o, 'rương đã biến mất');
       else if (p.dead) this.cancel(o, 'bạn đã gục ngã');
       else if (this.distTo(p, c) > CANCEL_RANGE) this.cancel(o, 'bạn đã đi quá xa rương');
@@ -221,36 +331,31 @@ export class TreasureSystem {
   private complete(o: Opening, s: Session, p: Player, c: Chest): void {
     const game = this.game;
     const def = TREASURES[c.tier];
-    const loot = rollLoot(def);
-    // Round B: coin_finder talent (talentCoins).
-    const coins = loot.get('coin');
-    if (coins) loot.set('coin', Math.max(1, talentCoins(p, coins)));
-    // Everything must fit (the free slots may have filled up during the channel).
+    const loot = rollChestLoot(def, {
+      cls: p.cls ?? null,
+      classes: classesOf(p),
+      scrollChanceMult: p.eff.scrollChanceMult ?? 1,
+      coins: (q) => talentCoins(p, q),
+    });
+    // Everything must fit (the free slots may have filled up during the channel); nothing is lost otherwise.
     const copy = p.inv.map((slot) => (slot ? { ...slot } : null));
-    for (const [item, qty] of loot) {
-      if (addItem(copy, item, qty) > 0) {
-        this.cancel(o, `túi đồ không đủ chỗ (cần ${TREASURE_FREE_SLOTS} ô trống)`);
-        return;
-      }
+    if (!loot.every((sl) => putLoot(copy, sl))) {
+      this.cancel(o, `túi đồ không đủ chỗ (cần ${TREASURE_FREE_SLOTS} ô trống)`);
+      return;
     }
-    // Survival 2026-12-18: a chance of one blueprint item of the tier's pool (BLUEPRINT_DROP); only if it fits too.
-    const bp = rollBlueprintDrop(c.tier);
-    if (bp && addItem(copy, bp, 1) === 0) loot.set(bp, (loot.get(bp) ?? 0) + 1);
-    for (const [item, qty] of loot) addItem(p.inv, item, qty);
+    for (const sl of loot) putLoot(p.inv, sl);
     this.openings.delete(o.key);
     this.remove(c);
-    this.pending.push({ tier: c.tier, at: game.world.simTime + TREASURE_RESPAWN_SEC });
+    this.pending.push({ tier: c.tier, at: game.world.simTime + TREASURE_RESPAWN_SEC, fx: c.x, fy: c.y });
 
     game.send(s, { t: 'opening', id: c.id, dur: 0 });
-    const short = [...loot].map(([item, qty]) => `+${qty} ${ITEMS[item].icon}`);
+    const short = loot.map((sl) => `+${sl.qty} ${ITEMS[sl.item].icon}`);
     game.send(s, { t: 'fx', kind: 'text', x: round2(c.x + 0.5), y: round2(c.y + 0.5), text: `${short.join(' ')} · +${def.xp} XP` });
-    const long = [...loot].map(([item, qty]) => `${qty} ${ITEMS[item].icon} ${ITEMS[item].name}`);
+    const long = loot.map((sl) => `${sl.qty} ${ITEMS[sl.item].icon} ${ITEMS[sl.item].name}`);
     game.toast(s, `${def.icon} ${def.name}: ${long.join(', ')} (+${def.xp} XP)`);
     if (def.announce) game.systemChat(`💰 ${p.display} đã tìm thấy ${def.name}!`);
-    log(`${p.name} opened ${def.name} ${c.id} at ${c.x},${c.y}: ${[...loot].map(([item, qty]) => `${qty} ${item}`).join(', ')}`);
+    log(`${p.name} opened ${def.name} ${c.id} at ${c.x},${c.y}: ${loot.map((sl) => `${sl.qty} ${sl.item}${sl.rar ? `(r${sl.rar})` : ''}`).join(', ')}`);
     giveXp(game, p, def.xp);
-    // Skill scrolls / fragments (scrollDrops.ts): iron and relic chests only.
-    if (c.tier !== 'common') giveScrollDrop(game, p, 'treasure');
     game.story.onTreasure(p);
   }
 
@@ -263,9 +368,10 @@ export class TreasureSystem {
     if (this.pending.some((p) => p.at <= now)) {
       const due = this.pending.filter((p) => p.at <= now);
       this.pending = this.pending.filter((p) => p.at > now);
-      const ctx = this.placeContext();
       for (const p of due) {
-        if (!this.place(p.tier, ctx)) this.pending.push({ tier: p.tier, at: now + RETRY_SEC });
+        if (!this.place(p.tier, p.fx !== undefined && p.fy !== undefined ? { x: p.fx, y: p.fy } : undefined)) {
+          this.pending.push({ ...p, at: now + RETRY_SEC });
+        }
       }
     }
     this.topUpAcc += dt;
@@ -275,126 +381,40 @@ export class TreasureSystem {
     }
   }
 
-  /** Target count per tier (epic: one per nest at most). */
-  private target(tier: TreasureTier): number {
-    const n = TREASURES[tier].count;
-    return tier === 'epic' ? Math.min(n, this.game.nests.list().length) : n;
+  /** Target count of a kind: TreasureDef.count, at most the pool size. */
+  target(tier: TreasureTier): number {
+    return Math.min(TREASURES[tier].count, this.pool(tier).length);
   }
 
-  /**
-   * Hides chests until each tier has its target (live + waiting to respawn), and moves chests that a house
-   * fence has grown over (upgrades) to a new spot.
-   */
+  /** Places chests until each kind has its target (live + waiting to respawn). */
   private topUp(): void {
-    const ctx = this.placeContext();
-    const opening = new Set([...this.openings.values()].map((o) => o.id));
-    for (const c of [...this.chests.values()]) {
-      if (opening.has(c.id) || !this.game.houses.nearAnyHouse(c.x + 0.5, c.y + 0.5, 0)) continue;
-      this.remove(c);
-      if (!this.place(c.tier, ctx)) this.pending.push({ tier: c.tier, at: this.game.world.simTime + RETRY_SEC });
-    }
-    for (const tier of TIERS) {
+    for (const tier of Object.keys(TREASURES) as TreasureTier[]) {
       let have = this.pending.filter((p) => p.tier === tier).length;
       for (const c of this.chests.values()) if (c.tier === tier) have++;
-      for (let i = have; i < this.target(tier); i++) if (!this.place(tier, ctx)) break;
+      for (let i = have; i < this.target(tier); i++) if (!this.place(tier)) break;
     }
   }
 
   // ---------------------------------------------------------------- Placement
 
-  private placeContext(): PlaceContext {
-    const game = this.game;
-    const sites: Tile[] = game.sites.list().map((s) => ({ x: s.x, y: s.y }));
-    const homes = [...sites];
-    for (const b of game.houses.all()) if (minTileDist(b.x, b.y, sites) > 1) homes.push({ x: b.x, y: b.y });
-    const regrow = new Set(game.world.regrow.map((r) => this.tileIndex(r.x, r.y)));
-    return { homes, nests: game.nests.list().map((n) => ({ x: n.x, y: n.y })), regrow };
+  /** Free spot: in bounds, walkable, no node / building / chest, not within NO_BUILD_NEAR_ENTRANCE of a lair entrance. */
+  spotFree(x: number, y: number): boolean {
+    const world = this.game.world;
+    if (!world.inBounds(x, y) || tileBlocked(world, x, y, false)) return false;
+    if (world.nodeObjAt(x, y) || world.buildingObjAt(x, y) || this.byTile.has(this.tileIndex(x, y))) return false;
+    for (const l of this.atlas?.lairs ?? []) if (Math.hypot(l.x - x, l.y - y) <= NO_BUILD_NEAR_ENTRANCE) return false;
+    return true;
   }
 
-  /** Hides one chest of `tier`; false if no valid spot was found. */
-  private place(tier: TreasureTier, ctx: PlaceContext): boolean {
-    const spot = tier === 'common' ? this.commonSpot(ctx) : tier === 'rare' ? this.rareSpot(ctx) : this.epicSpot(ctx);
-    if (!spot) return false;
+  /** Places one chest of `tier` at a random free spot of its pool, avoiding `not` while another spot is free. */
+  private place(tier: TreasureTier, not?: { x: number; y: number }): boolean {
+    const free = this.pool(tier).filter((t) => this.spotFree(t.x, t.y));
+    if (!free.length) return false;
+    const others = not ? free.filter((t) => t.x !== not.x || t.y !== not.y) : free;
+    const list = others.length ? others : free;
+    const spot = list[Math.floor(Math.random() * list.length)];
     this.add({ id: `t${this.nextId++}`, tier, x: spot.x, y: spot.y });
     return true;
-  }
-
-  /** On land, nothing on it, outside every fence, away from other chests, the lair and the edge. */
-  private spotOk(x: number, y: number, ctx: PlaceContext): boolean {
-    const world = this.game.world;
-    if (x < EDGE || y < EDGE || x >= world.w - EDGE || y >= world.h - EDGE) return false;
-    if (world.terrainAt(x, y) === Terrain.Water || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
-    if (ctx.regrow.has(this.tileIndex(x, y)) || this.byTile.has(this.tileIndex(x, y))) return false;
-    if (tileDist(x, y, world.lair.x, world.lair.y) < LAIR_MIN) return false;
-    if (this.game.houses.nearAnyHouse(x + 0.5, y + 0.5, FENCE_MARGIN)) return false;
-    for (const c of this.chests.values()) if (tileDist(x, y, c.x, c.y) < CHEST_MIN_APART) return false;
-    return true;
-  }
-
-  /** A random spot at distance lo..hi from `center` (tile), or null. */
-  private ringSpot(center: Tile, lo: number, hi: number, ctx: PlaceContext, extra: (x: number, y: number) => boolean, tries = 80): Tile | null {
-    for (let k = 0; k < tries; k++) {
-      const ang = Math.random() * Math.PI * 2;
-      const d = lo + Math.random() * (hi - lo);
-      const x = Math.floor(center.x + 0.5 + Math.cos(ang) * d);
-      const y = Math.floor(center.y + 0.5 + Math.sin(ang) * d);
-      const cd = tileDist(x, y, center.x, center.y);
-      if (cd < lo || cd > hi) continue;
-      if (extra(x, y) && this.spotOk(x, y, ctx)) return { x, y };
-    }
-    return null;
-  }
-
-  /** common: COMMON_MIN..COMMON_MAX from a home, spread evenly over the homes. */
-  private commonSpot(ctx: PlaceContext): Tile | null {
-    const homes = ctx.homes
-      .map((h) => {
-        let n = 0;
-        for (const c of this.chests.values()) if (c.tier === 'common' && tileDist(c.x, c.y, h.x, h.y) <= COMMON_MAX) n++;
-        return { h, n, r: Math.random() };
-      })
-      .sort((a, b) => a.n - b.n || a.r - b.r);
-    for (const { h } of homes) {
-      const spot = this.ringSpot(h, COMMON_MIN, COMMON_MAX, ctx, (x, y) => minTileDist(x, y, ctx.homes) >= COMMON_MIN);
-      if (spot) return spot;
-    }
-    return null;
-  }
-
-  /** rare: wilderness, ≥ RARE_MIN_HOME from every home; best of a few candidates (spread out). */
-  private rareSpot(ctx: PlaceContext): Tile | null {
-    const world = this.game.world;
-    const rares = [...this.chests.values()].filter((c) => c.tier === 'rare');
-    let best: Tile | null = null;
-    let bestD = -1;
-    let found = 0;
-    for (let k = 0; k < 4000 && found < 25; k++) {
-      const x = EDGE + Math.floor(Math.random() * (world.w - 2 * EDGE));
-      const y = EDGE + Math.floor(Math.random() * (world.h - 2 * EDGE));
-      if (minTileDist(x, y, ctx.homes) < RARE_MIN_HOME || !this.spotOk(x, y, ctx)) continue;
-      found++;
-      const d = Math.min(minTileDist(x, y, rares), 200) + Math.random();
-      if (d > bestD) {
-        bestD = d;
-        best = { x, y };
-      }
-    }
-    return best;
-  }
-
-  /** epic: EPIC_MIN..EPIC_MAX from a nest that has no epic chest yet. */
-  private epicSpot(ctx: PlaceContext): Tile | null {
-    const epics = [...this.chests.values()].filter((c) => c.tier === 'epic');
-    const free = ctx.nests.filter((n) => !epics.some((c) => tileDist(c.x, c.y, n.x, n.y) <= EPIC_MAX));
-    for (let i = free.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [free[i], free[j]] = [free[j], free[i]];
-    }
-    for (const n of free) {
-      const spot = this.ringSpot(n, EPIC_MIN, EPIC_MAX, ctx, () => true, 120);
-      if (spot) return spot;
-    }
-    return null;
   }
 
   private add(c: Chest): void {
@@ -410,31 +430,4 @@ export class TreasureSystem {
   private tileIndex(x: number, y: number): number {
     return y * this.game.world.w + x;
   }
-}
-
-interface PlaceContext {
-  /** Every home site plus every house not on a site (tiles). */
-  homes: Tile[];
-  nests: Tile[];
-  /** Tile indices with a node waiting to regrow. */
-  regrow: Set<number>;
-}
-
-/**
- * `rolls` random picks from the loot table; each pays out with its `chance` (missing = always) a uniform
- * quantity in min..max; the same item adds up. Never empty (re-rolled, then the first entry).
- */
-export function rollLoot(def: TreasureDef, rand: () => number = Math.random): Map<ItemId, number> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const out = new Map<ItemId, number>();
-    for (let r = 0; r < def.rolls; r++) {
-      const e = def.loot[Math.floor(rand() * def.loot.length)];
-      if (e.chance !== undefined && rand() >= e.chance) continue;
-      const qty = e.min + Math.floor(rand() * (e.max - e.min + 1));
-      out.set(e.item, (out.get(e.item) ?? 0) + qty);
-    }
-    if (out.size) return out;
-  }
-  const e = def.loot[0];
-  return new Map([[e.item, e.min]]);
 }

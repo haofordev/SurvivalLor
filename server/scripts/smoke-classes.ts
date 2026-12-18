@@ -22,7 +22,7 @@ import {
   SKILLS,
   countItem,
   houseDist,
-  safeRadius,
+  SAFE_RADIUS,
   type BuildingState,
   type ClassId,
   type ItemId,
@@ -242,8 +242,8 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     // The stone axe (a melee tool): the sword kills a day-2 wolf in one Heavy Strike, before the bleed can show.
     await prepareSkill(c, name, 'heavy_strike', 'stone_axe');
     await give(c, name, 'bandage', 5);
-    const h = { x: home.x, y: home.y, level: home.level ?? 1 };
-    const limit = safeRadius(h.level) + 1.5;
+    const h = { x: home.x, y: home.y };
+    const limit = SAFE_RADIUS + 1.5;
     const path = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => houseDist(h, tx + 0.5, ty + 0.5) > limit);
     assert(path, 'no path out of the safe zone');
     const mark = c.mark();

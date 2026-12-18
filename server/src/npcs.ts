@@ -1,0 +1,286 @@
+/**
+ * NPCs of the atlas (2026-12-18, shared/atlas.ts "NPCs"; agent N). They stand still in friendly settlements and camps,
+ * never take damage (they are not monsters) and are sent to a player once their location is known (welcome.npcs,
+ * locationFound.npcs, S2C npcs with the per-player quest marks).
+ *
+ * - C2S npcTalk within NPC_TALK_RANGE (+ NPC_RANGE_SLACK): S2C npcDialog with a role-flavored line (varied by NPC and
+ *   by the quest state), the NPC's quests for the player (quests.ts) and its services.
+ * - Services: medic 'heal' (MEDIC_COST_PER_LEVEL × level coins: full hp, cures sick / infected / poison / bleed / burn),
+ *   scout 'reveal' (SCOUT_REVEAL_COST coins: one undiscovered hidden location, preferring one with an active lair, then
+ *   the nearest), trader 'shop' (the client opens the global shop), smith 'smith' (the client opens the upgrade tab;
+ *   nearSmith(p) allows item / gear upgrades within SMITH_RANGE).
+ * - S2C npcs is re-sent when a player's marks change (checked once a second).
+ */
+import {
+  MEDIC_COST_PER_LEVEL,
+  NPC_TALK_RANGE,
+  SCOUT_REVEAL_COST,
+  SMITH_RANGE,
+  countItem,
+  removeItem,
+  type NpcRole,
+  type NpcState,
+  type S2C,
+  type StatusId,
+} from '../../shared/index';
+import type { NpcSite } from './atlasTypes';
+import { atlasOf, directionText, lairsOf } from './explore';
+import type { Game, Session } from './game';
+import { log } from './log';
+import { zoneOf, type Player } from './players';
+import { cleanseStatus } from './status';
+import { round2 } from './util';
+
+/** Tolerance on top of NPC_TALK_RANGE for latency. */
+export const NPC_RANGE_SLACK = 0.5;
+const CURED: StatusId[] = ['sick', 'infected', 'poison', 'bleed', 'burn'];
+const MARK_TICK_SEC = 1;
+
+type Service = Extract<S2C, { t: 'npcDialog' }>['services'][number];
+
+/** Dialog lines per role: idle (nothing to do), offer (has quests to give), ready (a quest to turn in). */
+const LINES: Record<NpcRole, { idle: string[]; offer: string[]; ready: string[] }> = {
+  trader: {
+    idle: [
+      'Hàng nào cũng có, miễn là bạn có xu. Thời buổi này đừng mặc cả nhiều.',
+      'Tôi đi khắp các trại mua bán. Nghe nói ai sửa được cầu hay ra được đảo thì sẽ được chỉ cách đóng thuyền, nhưng bản vẽ đó tôi không bán.',
+      'Gỗ, đá, đồ ăn, nước sạch... cứ xem đi. Bản vẽ thuyền thì phải giúp người ta mới có, tiền không mua được.',
+    ],
+    offer: ['Tôi đang cần người giúp một việc, trả công hậu.', 'Có việc cho bạn đây, làm xong tôi trả công.'],
+    ready: ['Xong rồi à? Lại đây nhận công.', 'Bạn làm nhanh thật. Đây là phần của bạn.'],
+  },
+  quest: {
+    idle: ['Cảm ơn đã ghé qua. Hiện tôi chưa có việc gì cần nhờ.', 'Ngoài kia ngày càng nguy hiểm. Cẩn thận nhé.', 'Nếu thấy ai cần giúp, hãy chỉ họ tới đây.'],
+    offer: ['Bạn trông đáng tin. Tôi có việc muốn nhờ.', 'Chúng tôi đang gặp khó, bạn giúp được không?', 'Có vài việc ở quanh đây chưa ai dám làm.'],
+    ready: ['Bạn đã làm được rồi! Cả trại nợ bạn một lần.', 'Tin tốt đấy. Đây, phần thưởng của bạn.'],
+  },
+  medic: {
+    idle: [
+      'Bị thương, sốt hay trúng độc thì tới đây. Tôi lấy ít xu để mua thuốc thôi.',
+      'Nhớ lọc nước trước khi uống. Nửa số bệnh nhân của tôi là do nước bẩn.',
+      'Vết cắn mà để lâu sẽ nhiễm trùng. Đừng chủ quan.',
+    ],
+    offer: ['Thuốc men sắp cạn rồi. Bạn giúp tôi một việc được không?'],
+    ready: ['Cảm ơn, có cái này tôi cứu thêm được vài người.'],
+  },
+  smith: {
+    idle: [
+      'Đồ của bạn cần rèn lại à? Đứng gần lò, tôi chỉ cho.',
+      'Quặng sắt trên núi tốt lắm, có thì mang tới đây mà rèn.',
+      'Một món đồ tốt cứu mạng bạn nhiều hơn mười lọ thuốc.',
+    ],
+    offer: ['Lò rèn thiếu nguyên liệu. Giúp tôi nhé?'],
+    ready: ['Tốt lắm. Lò lại đỏ lửa rồi, đây là công của bạn.'],
+  },
+  scout: {
+    idle: [
+      'Tôi biết vài chỗ không có trên bản đồ của bạn. Trả ít xu, tôi chỉ cho.',
+      'Đi đường lớn thì an toàn hơn. Đường tắt qua núi toàn ổ quái.',
+      'Sông sâu không lội được, phải tìm chỗ nước nông hoặc cầu.',
+    ],
+    offer: ['Tôi phát hiện vài thứ đáng ngờ, cần người đi kiểm tra.'],
+    ready: ['Đúng như tôi nghĩ. Cảm ơn, đây là phần của bạn.'],
+  },
+  radio: {
+    idle: [
+      'Máy phát vẫn chạy mỗi giờ. Chỉ cần còn một người nghe thấy là đủ.',
+      'Đêm qua tín hiệu lạ lại vang lên, đều đặn như nhịp tim.',
+      'Tôi đã nghe đủ chuyện qua cái loa này để biết mọi thứ bắt đầu từ phòng thí nghiệm.',
+    ],
+    offer: ['Có một tín hiệu tôi không giải mã được. Tôi cần người đi tìm nguồn của nó.', 'Bạn có muốn biết chuyện gì đã thật sự xảy ra không?'],
+    ready: ['Bạn tìm được gì rồi? Kể tôi nghe đi.', 'Vậy là tín hiệu không nói dối. Đây, cầm lấy.'],
+  },
+  elder: {
+    idle: [
+      'Hồi trước làng này đông vui lắm. Giờ chỉ còn ít người giữ lửa.',
+      'Người ta bảo mọi chuyện bắt đầu từ nước. Tôi thì tin là từ lòng tham.',
+      'Ai đi qua đây cũng là khách. Nghỉ chân một lát đi.',
+    ],
+    offer: ['Làng cần người giúp. Tôi già rồi, không tự làm được.', 'Con giúp làng một việc nhé?'],
+    ready: ['Cả làng cảm ơn con. Đây là chút lòng thành.'],
+  },
+};
+
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+export class NpcSystem {
+  private acc = 0;
+  private readonly marks = new WeakMap<Session, string>();
+  /** Dialog line rotation per NPC (each talk shows the next line). */
+  private readonly talkN = new Map<string, number>();
+
+  constructor(private readonly game: Game) {}
+
+  private sites(): NpcSite[] {
+    return atlasOf(this.game)?.npcs ?? [];
+  }
+
+  site(id: string): NpcSite | undefined {
+    return this.sites().find((n) => n.id === id);
+  }
+
+  /** Within SMITH_RANGE of a smith NPC in the open world: item / gear upgrades allowed. */
+  nearSmith(p: Player): boolean {
+    if (p.dungeon) return false;
+    return this.sites().some((n) => n.role === 'smith' && Math.hypot(p.x - n.x, p.y - n.y) <= SMITH_RANGE);
+  }
+
+  /** In talking range of NPC `n` (open world). */
+  inRange(p: Player, n: NpcSite): boolean {
+    return !p.dungeon && Math.hypot(p.x - n.x, p.y - n.y) <= NPC_TALK_RANGE + NPC_RANGE_SLACK;
+  }
+
+  state(n: NpcSite, p: Player): NpcState {
+    const mark = this.game.quests.markFor(p, n.id);
+    return { id: n.id, name: n.name, role: n.role, x: n.x, y: n.y, a: n.a, loc: n.loc, look: n.look, ...(mark ? { mark } : {}) };
+  }
+
+  /** NPCs of locations known to p (with p's quest marks). */
+  views(p: Player): NpcState[] {
+    return this.sites()
+      .filter((n) => this.game.explore.knows(p, n.loc))
+      .map((n) => this.state(n, p));
+  }
+
+  services(n: NpcSite, p: Player): Service[] {
+    switch (n.role) {
+      case 'trader':
+        return [{ id: 'shop', label: '🛒 Mua bán' }];
+      case 'medic':
+        return [{ id: 'heal', label: '⚕️ Chữa trị (đầy máu, hết bệnh)', cost: MEDIC_COST_PER_LEVEL * p.level }];
+      case 'smith':
+        return [{ id: 'smith', label: '⚒️ Nâng cấp đồ' }];
+      case 'scout':
+        return [{ id: 'reveal', label: '🧭 Chỉ đường tới một nơi bí mật', cost: SCOUT_REVEAL_COST }];
+      default:
+        return [];
+    }
+  }
+
+  private line(n: NpcSite, p: Player): string {
+    const qs = this.game.quests.forNpc(p, n.id);
+    const set = LINES[n.role] ?? LINES.quest;
+    const pool = qs.some((q) => q.status === 'ready') ? set.ready : qs.some((q) => q.status === 'offer') ? set.offer : set.idle;
+    const k = this.talkN.get(n.id) ?? 0;
+    this.talkN.set(n.id, k + 1);
+    const text = pool[(hashStr(n.id) + k) % pool.length]!;
+    const locName = atlasOf(this.game)?.locationById.get(n.loc)?.name;
+    return k === 0 && locName ? `Chào ${p.display}, đây là ${locName}. ${text}` : text;
+  }
+
+  /** S2C npcDialog for p at NPC n. */
+  dialog(n: NpcSite, p: Player): S2C {
+    return { t: 'npcDialog', npc: n.id, name: n.name, role: n.role, text: this.line(n, p), quests: this.game.quests.forNpc(p, n.id), services: this.services(n, p) };
+  }
+
+  /** Re-sends the dialog of NPC `id` (after a quest action there). */
+  refresh(s: Session, p: Player, id: string): void {
+    const n = this.site(id);
+    if (n && this.inRange(p, n)) this.game.send(s, this.dialog(n, p));
+  }
+
+  handleTalk(s: Session, p: Player, m: Record<string, unknown>): void {
+    const n = typeof m.id === 'string' ? this.site(m.id) : undefined;
+    if (!n || p.dead) return;
+    if (!this.inRange(p, n)) {
+      this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
+      return;
+    }
+    this.game.quests.noteTalk(p, n.id);
+    this.game.send(s, this.dialog(n, p));
+    this.game.quests.sendList(s, p);
+  }
+
+  handleService(s: Session, p: Player, m: Record<string, unknown>): void {
+    const n = typeof m.npc === 'string' ? this.site(m.npc) : undefined;
+    if (!n || p.dead) return;
+    if (!this.inRange(p, n)) {
+      this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
+      return;
+    }
+    if (m.service === 'heal' && n.role === 'medic') this.heal(s, p, n);
+    else if (m.service === 'reveal' && n.role === 'scout') this.reveal(s, p, n);
+  }
+
+  private pay(s: Session, p: Player, cost: number): boolean {
+    if (countItem(p.inv, 'coin') < cost) {
+      this.game.toast(s, `Cần ${cost} 🪙`, 'error');
+      return false;
+    }
+    removeItem(p.inv, 'coin', cost);
+    return true;
+  }
+
+  private heal(s: Session, p: Player, n: NpcSite): void {
+    const now = this.game.world.simTime;
+    const sick = p.status.some((st) => CURED.includes(st.id) && st.until > now);
+    if (p.hp >= p.eff.maxHp - 0.01 && !sick) {
+      this.game.toast(s, 'Bạn đang khỏe, không cần chữa');
+      return;
+    }
+    const cost = MEDIC_COST_PER_LEVEL * p.level;
+    if (!this.pay(s, p, cost)) return;
+    const healed = p.eff.maxHp - p.hp;
+    p.hp = p.eff.maxHp;
+    cleanseStatus(p, CURED);
+    if (healed >= 1) this.game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(healed) }, zoneOf(p));
+    this.game.toast(s, `⚕️ ${n.name} đã chữa cho bạn (−${cost} 🪙)`);
+    log(`${p.name} healed by ${n.name} for ${cost} coins`);
+  }
+
+  /** Undiscovered hidden locations for p, best first: with an active lair, then nearest. */
+  revealCandidates(p: Player): string[] {
+    const a = atlasOf(this.game);
+    if (!a) return [];
+    const lairs = lairsOf(this.game);
+    const activeLair = new Set(a.lairs.filter((l) => !(lairs?.isCleared?.(l.id) ?? false)).map((l) => l.loc));
+    return a.locations
+      .filter((l) => l.hidden && !this.game.explore.knows(p, l.id))
+      .map((l) => ({ id: l.id, lair: activeLair.has(l.id) ? 0 : 1, d: Math.hypot(l.x - p.x, l.y - p.y) }))
+      .sort((x, y) => x.lair - y.lair || x.d - y.d)
+      .map((c) => c.id);
+  }
+
+  private reveal(s: Session, p: Player, n: NpcSite): void {
+    const id = this.revealCandidates(p)[0];
+    const loc = id ? atlasOf(this.game)?.locationById.get(id) : undefined;
+    if (!loc) {
+      this.game.toast(s, 'Tôi không còn biết nơi nào mà bạn chưa biết', 'error');
+      return;
+    }
+    if (!this.pay(s, p, SCOUT_REVEAL_COST)) return;
+    this.game.explore.reveal(p, loc.id, n.name);
+    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(n.x, n.y, loc.x, loc.y)}." (−${SCOUT_REVEAL_COST} 🪙)`);
+  }
+
+  /** Re-sends S2C npcs to sessions whose marks changed. */
+  tick(dt: number): void {
+    this.acc += dt;
+    if (this.acc < MARK_TICK_SEC) return;
+    this.acc = 0;
+    if (!this.sites().length) return;
+    for (const s of this.game.sessions.values()) {
+      const p = s.player;
+      if (!s.inWorld || !p || p.dungeon) continue;
+      const list = this.views(p);
+      const sig = markSig(list);
+      if (this.marks.get(s) === sig) continue;
+      const first = !this.marks.has(s);
+      this.marks.set(s, sig);
+      if (!first) this.game.send(s, { t: 'npcs', list });
+    }
+  }
+
+  /** Forget the mark signature of a session (a new welcome carries the full list). */
+  resetSession(s: Session, p: Player): void {
+    this.marks.set(s, markSig(this.views(p)));
+  }
+}
+
+function markSig(list: NpcState[]): string {
+  return list.map((n) => `${n.id}${n.mark ?? ''}`).join(',');
+}

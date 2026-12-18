@@ -1,6 +1,6 @@
 /**
  * Monster archetypes, tiers and boss phases (RPG overhaul 2026-12-18). Shared by the open-world AI (monsters.ts,
- * nests.ts, boss.ts) and the dungeon AI (dungeons.ts) through a small `Host` (how to walk, line of sight, fences).
+ * nests.ts, boss.ts) and the dungeon AI (dungeons.ts) through a small `Host` (how to walk, line of sight).
  *
  * - Tiers: a wild or dungeon monster may spawn elite / champion (tierChance): MONSTER_TIERS multipliers and random
  *   distinct MONSTER_MODS. swift: speed × SWIFT_MULT. frenzied: attack cooldown ÷ FRENZY_RATE. regenerating: heals
@@ -19,7 +19,6 @@ import {
   MONSTER_MODS,
   MONSTER_TIERS,
   PLAYER_RADIUS,
-  fenceSeparates,
   monsterLevel,
   moveCircle,
   statusIds,
@@ -273,13 +272,13 @@ export function bossTick(game: Game, m: Monster, players: Player[]): void {
 export interface Host {
   game: Game;
   zone?: string;
-  /** Walks toward (x, y) at most `step` tiles (open world: fences get hit; dungeon: along corridors). */
+  /** Walks toward (x, y) at most `step` tiles (open world: buildings in the way get hit; dungeon: along corridors). */
   moveTo(m: Monster, x: number, y: number, step: number): void;
   /** Walks straight away from (x, y). */
   moveAway(m: Monster, x: number, y: number, step: number): void;
   /** Nothing blocks a shot from (x0, y0) to (x1, y1). */
   los(x0: number, y0: number, x1: number, y1: number): boolean;
-  /** An intact fence stands between m and p (open world). */
+  /** Something stands between m and p that melee may not cross (none since build mode 2026-12-18: always false in the open world). */
   separated(m: Monster, p: Player): boolean;
   /** p may be hit by m right now (alive, same map, not sheltered). */
   canHit(m: Monster, p: Player): boolean;
@@ -297,22 +296,20 @@ export function openWorldHost(game: Game): Host {
     game,
     moveTo: (m, x, y, step) => mobs.moveTo(m, x, y, step),
     moveAway: (m, x, y, step) => {
-      // Straight back, never into or through a fence (backing off must not turn into a fence hit).
+      // Straight back (backing off never hits a building).
       if (!(step > 0)) return;
       const d = Math.hypot(m.x - x, m.y - y) || 1;
       const r = monsterRadius(m.kind);
       const res = moveCircle(game.world, m.x, m.y, ((m.x - x) / d) * step, ((m.y - y) / d) * step, r, true);
-      if (game.houses.fenceBetween(m.x, m.y, res.x, res.y, r)) return;
       m.x = res.x;
       m.y = res.y;
     },
     los: () => true,
-    separated: (m, p) => fenceSeparates(game.world.byType('core'), m.x, m.y, p.x, p.y),
+    separated: () => false,
     canHit: (m, p) =>
       !p.dead &&
       !p.dungeon &&
       !!game.sessionOf(p.key)?.inWorld &&
-      !fenceSeparates(game.world.byType('core'), m.x, m.y, p.x, p.y) &&
       (!!m.raidCoreId || !mobs.isSheltered(p)),
     speed: (m) => mobs.speedOf(m),
     summon: (kind, x, y, by) => {
@@ -527,7 +524,7 @@ export function archetypeEngage(host: Host, m: Monster, target: Player, dist: nu
       host.moveAway(m, target.x, target.y, host.speed(m) * dt);
       return true;
     }
-    if (separated) return false; // behind a fence: walk up and hit the fence like anyone
+    if (separated) return false; // (dungeon hosts only) walk up like anyone
     const clear = host.los(m.x, m.y, target.x, target.y);
     const step = host.speed(m) * dt;
     if (dist < r.keepAway - 0.6 && clear) {
@@ -565,7 +562,7 @@ export function alertPack(host: Host, m: Monster, p: Player): void {
   if (m.kind !== 'wolf' && m.kind !== 'corrupted_wolf') return;
   const now = host.game.world.simTime;
   for (const o of host.monsters()) {
-    if (o === m || (o.kind !== 'wolf' && o.kind !== 'corrupted_wolf') || o.huntKey || o.raidCoreId || o.leaving || o.nestId) continue;
+    if (o === m || (o.kind !== 'wolf' && o.kind !== 'corrupted_wolf') || o.huntKey || o.raidCoreId || o.leaving) continue;
     if (o.packKey && (o.packUntil ?? 0) > now) continue;
     if (Math.hypot(o.x - m.x, o.y - m.y) > PACK_RANGE) continue;
     o.packKey = p.key;
