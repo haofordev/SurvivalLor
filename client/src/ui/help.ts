@@ -112,8 +112,10 @@ function combatTips(): HTMLElement {
 function classTips(): HTMLElement {
   return el('div', { class: 'tips tips-classes' }, [
     el('div', { class: 'tips-head', text: '🧙 Lớp nhân vật, chỉ số, độ hiếm' }),
-    el('div', { text: `4 lớp: ${CLASS_IDS.map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].role.toLowerCase()})`).join(', ')}. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 tự chọn; dùng cuộn (F hoặc chuột phải) để mở khóa lớp. Mở nhiều lớp thì đổi qua lại miễn phí ở bảng Nhân vật (O). Cuộn khác mua bán, giao dịch được.` }),
-    el('div', { text: `🎡 Thiên phú có bậc F → SSS (${TIER_IDS.join(' ')}). Mỗi nhân vật quay Vòng quay thiên phú một lần. Mỗi cấp lên được ${ESSENCE_PER_LEVEL} ✨ tinh hoa để học thiên phú mới hoặc nâng bậc (tới ${TALENT_ESSENCE_CAP}); tẩy miễn phí, hoàn lại tinh hoa.` }),
+    el('div', {
+      text: `${CLASS_IDS.filter((c) => !CLASSES[c].hidden).length} lớp: ${CLASS_IDS.filter((c) => !CLASSES[c].hidden).map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].tier})`).join(', ')}, và ${CLASS_IDS.filter((c) => CLASSES[c].hidden).length} lớp bí ẩn ❔. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 bậc F tự chọn; dùng cuộn (F hoặc chuột phải) để mở khóa lớp. Cuộn lớp khác rơi từ rương báu, Chúa ổ, Chúa hầm ngục, Hộ vệ cổ đại; cuộn Thợ săn, Thợ khai thác có bán ở Cửa hàng (B); mua bán, giao dịch được. Lớp bí ẩn không có cuộn: xem lời gợi ý ở bảng Nhân vật (O), làm được thì lớp tự mở. Mở nhiều lớp thì đổi qua lại miễn phí ở bảng O.`,
+    }),
+    el('div', { text: `🎡 Thiên phú có bậc F → SSS (${TIER_IDS.join(' ')}), chia 9 nhánh (chiến đấu, thu thập, chiến lợi phẩm, sinh tồn, chế tạo, thám hiểm, trồng trọt, buôn bán, nhà cửa; mỗi nhánh một thẻ trong bảng T). Mỗi nhân vật quay Vòng quay thiên phú một lần. Mỗi cấp lên được ${ESSENCE_PER_LEVEL} ✨ tinh hoa để học thiên phú mới hoặc nâng bậc (tới ${TALENT_ESSENCE_CAP}); tẩy miễn phí, hoàn lại tinh hoa.` }),
     el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),
     el('div', { text: `💎 Vũ khí và trang bị có độ hiếm: ${RARITY_IDS.map((r) => RARITIES[r].name).join(' → ')}. Càng hiếm càng mạnh và càng nhiều chỉ số phụ. Đá rèn 💠 đổi lại chỉ số phụ (trong rào nhà).` }),
   ]);

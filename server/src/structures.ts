@@ -39,6 +39,7 @@ import {
 } from '../../shared/index';
 import { removeBuilding } from './buildings';
 import { canAccessContainer, pushContainer } from './chests';
+import { randomRound, talentRandom } from './talentHooks';
 import type { Game, Session } from './game';
 import { houseLike } from './houses';
 import { log } from './log';
@@ -287,8 +288,10 @@ function water(game: Game, s: Session, p: Player, b: Building, def: BuildingDef,
   if (copy[slot as number]!.qty <= 0) copy[slot as number] = null;
   if (back && addItem(copy, back, 1) > 0) return err('Túi đồ đầy: không có chỗ cho bình rỗng');
   p.inv.splice(0, p.inv.length, ...copy);
-  b.proc.water = PLOT_WATER_SEC;
-  game.toast(s, `Đã tưới nước (${Math.round(PLOT_WATER_SEC / 60)} phút)`);
+  // Round B: irrigator talent of the one watering (eff.waterDurMult).
+  const dur = PLOT_WATER_SEC * p.eff.waterDurMult;
+  b.proc.water = Math.max(b.proc.water ?? 0, dur);
+  game.toast(s, `Đã tưới nước (${Math.round(dur / 60)} phút)`);
   pushStructure(game, b);
 }
 
@@ -312,8 +315,9 @@ function harvest(game: Game, s: Session, p: Player, b: Building, def: BuildingDe
   const crop = pr.crop ? cropOf(pr.crop) : undefined;
   if (!crop) return err('Luống đất chưa trồng gì');
   if ((pr.grow ?? 0) < 1) return err(`${crop.name} chưa lớn (${Math.floor((pr.grow ?? 0) * 100)}%)`);
-  const n = crop.min + Math.floor(Math.random() * (crop.max - crop.min + 1));
-  const seed = Math.random() < crop.seedChance ? 1 : 0;
+  // Round B: harvester (quantity × harvestMult, rounded at random) and seed_saver (+ seedReturn) of the harvester.
+  const n = randomRound((crop.min + Math.floor(talentRandom() * (crop.max - crop.min + 1))) * p.eff.harvestMult);
+  const seed = talentRandom() < Math.min(1, crop.seedChance + p.eff.seedReturn) ? 1 : 0;
   const copy = p.inv.map((x) => (x ? { ...x } : null));
   if (addItem(copy, crop.out, n) > 0 || (seed && addItem(copy, crop.seed, seed) > 0)) return err('Túi đồ không đủ chỗ');
   p.inv.splice(0, p.inv.length, ...copy);
@@ -396,10 +400,12 @@ export function stepStructures(game: Game, sec: number, spoil = false): void {
       const def = BUILDINGS[b.type];
       const pr = b.proc;
       if (pr) {
-        if (def.process) stepProcess(def, pr, sec);
+        // Round B: the owner's talents run the structure, online or not: cook (processing), green_thumb, irrigator (rain).
+        const eff = game.players.get(b.ownerKey ?? '')?.eff;
+        if (def.process) stepProcess(def, pr, sec / (eff?.processTimeMult ?? 1));
         if (def.rain) stepCollector(pr, def.rain, weather.rain ? sec * (weather.heavy ? 2 : 1) : 0);
         if (def.produce) stepCollector(pr, def.produce, sec);
-        if (def.farm) stepFarm(pr, sec, weather.rain);
+        if (def.farm) stepFarm(pr, sec, weather.rain, eff?.cropGrowMult ?? 1, eff?.waterDurMult ?? 1);
         if (spoil) {
           const arr: (Slot | null)[] = [pr.in ?? null, pr.out ?? null];
           if (spoilStacks(arr, Math.random) > 0) {
@@ -481,13 +487,13 @@ function stepCollector(pr: ProcState, def: { out: ItemId; sec: number; capacity:
   else delete pr.prog;
 }
 
-function stepFarm(pr: ProcState, sec: number, raining: boolean): void {
-  if (raining) pr.water = PLOT_WATER_SEC;
+function stepFarm(pr: ProcState, sec: number, raining: boolean, growMult = 1, waterMult = 1): void {
+  if (raining) pr.water = Math.max(pr.water ?? 0, PLOT_WATER_SEC * waterMult);
   const crop = pr.crop ? cropOf(pr.crop) : undefined;
   const wet = pr.water ?? 0;
   if (crop && (pr.grow ?? 0) < 1 && wet > 0) {
     const t = Math.min(sec, wet);
-    pr.grow = Math.min(1, (pr.grow ?? 0) + (t / crop.growSec) * (pr.fert ? FERTILIZER_SPEED : 1));
+    pr.grow = Math.min(1, (pr.grow ?? 0) + (t / crop.growSec) * (pr.fert ? FERTILIZER_SPEED : 1) * growMult);
   }
   if (!raining && wet > 0) {
     const w = wet - sec;

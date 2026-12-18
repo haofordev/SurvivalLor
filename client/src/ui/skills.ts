@@ -102,6 +102,12 @@ export function statusText(st: SkillStatus, rank: number): string {
     case 'counter':
       what = `phản ${fmt(p)}× mỗi đòn`;
       break;
+    case 'gather_boost':
+      what = `+${pct(p)} sức thu thập`;
+      break;
+    case 'venom_blade':
+      what = `đòn cận chiến gây độc ${pct(p)} đòn mỗi giây`;
+      break;
     default:
       what = '';
   }
@@ -118,12 +124,13 @@ export function skillRankLine(d: SkillDef, rank: number, staminaMult = 1): strin
   if (d.executeBelow) parts.push(`×${fmt(d.executeMult ?? 1)} khi quái dưới ${pct(d.executeBelow)} máu`);
   if (d.radius) parts.push(`bán kính ${fmt(atRank(d.radius, rank))} ô`);
   if (d.pierce) parts.push(`xuyên ${atRank(d.pierce, rank)} quái (mỗi con sau ×${fmt(d.pierceFalloff ?? 1)})`);
-  if (d.arrows) parts.push(`${atRank(d.arrows, rank)} mũi tên, quạt ${d.spreadDeg ?? 0}°`);
+  if (d.arrows) parts.push(`${atRank(d.arrows, rank)} ${atRank(d.ammo, rank) || d.needs === 'bow' ? 'mũi tên' : 'phát'}, quạt ${d.spreadDeg ?? 0}°`);
   if (d.dash) parts.push(`lướt ${fmt(atRank(d.dash, rank))} ô`);
   if (d.heal) parts.push(`hồi ${pct(atRank(d.heal, rank) * lm)} máu${d.allies ? ' cho mọi người trong vòng' : ''}`);
   if (d.restore) parts.push(`hồi ${pct(atRank(d.restore, rank))} thể lực`);
   if (d.status) parts.push(statusText(d.status, rank));
   if (d.selfStatus) parts.push(`${d.target === 'aura' || d.allies ? 'đồng đội: ' : ''}${statusText(d.selfStatus, rank)}`);
+  if (d.cleanse) parts.push('giải độc, chảy máu, bỏng, bệnh');
   parts.push(`hồi chiêu ${fmt(Math.round(atRank(d.cooldown, rank) * skillLevelCd(d, rank) * 10) / 10)} giây`);
   const st = Math.round(atRank(d.stamina, rank) * staminaMult * 10) / 10;
   if (st) parts.push(`${fmt(st)} ⚡`);
@@ -484,9 +491,11 @@ export class SkillPanel extends Panel {
 
     // Locked classes.
     const locked = CLASS_IDS.filter((id) => !classes.includes(id) && CLASSES[id].enabled !== false && !CLASSES[id].hidden);
-    this.others.hidden = locked.length === 0;
+    // Hidden classes (round B): only "❔ ???", their tier and the clue until unlocked; their skills stay secret.
+    const secret = CLASS_IDS.filter((id) => !classes.includes(id) && CLASSES[id].enabled !== false && CLASSES[id].hidden);
+    this.others.hidden = locked.length + secret.length === 0;
     this.others.replaceChildren(
-      el('summary', { text: '🔒 Kỹ năng của lớp chưa mở khóa (cần Cuộn lớp 📜)' }),
+      el('summary', { text: '🔒 Kỹ năng của lớp chưa mở khóa (cần Cuộn lớp 📜, lớp bí ẩn tự mở)' }),
       ...locked.map((id) => {
         const k = CLASSES[id];
         return el('div', { class: 'skill-other-row' }, [
@@ -500,6 +509,16 @@ export class SkillPanel extends Panel {
               return chip;
             }),
         ]);
+      }),
+      ...secret.map((id) => {
+        const k = CLASSES[id];
+        const row = el('div', { class: 'skill-other-row skill-other-secret' }, [
+          el('span', { class: 'skill-other-cls', text: '❔ ???' }),
+          tierBadge(k.tier),
+          el('span', { class: 'skill-other-clue', text: `“${k.clue ?? 'Lớp bí ẩn'}”` }),
+        ]);
+        bindTip(row, () => ({ title: '❔ Lớp bí ẩn', sub: `Bậc ${k.tier}`, lines: [`“${k.clue ?? '…'}”`, { text: 'Không có cuộn: tự mở khóa khi đạt điều kiện, kèm mọi kỹ năng thường của lớp.', cls: 'muted' }] }));
+        return row;
       }),
     );
 

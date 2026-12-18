@@ -219,3 +219,8 @@
     grid-column: 1 / -1;
   }
 }
+
+/* Round B: price changed by the Trả giá / Thương nhân talents. */
+.shop-price.discount {
+  color: #8fe07a;
+}

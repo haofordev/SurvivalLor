@@ -31,6 +31,7 @@ import {
   type ItemId,
 } from '../../shared/index';
 import { pushContainer } from './chests';
+import { classRepairBonus } from './classes';
 import type { Game, Session } from './game';
 import { log } from './log';
 import type { Monster } from './monsters';
@@ -308,12 +309,14 @@ export class HouseSystem {
       return;
     }
     const wood = countItem(p.inv, 'wood');
-    const restored = Math.min(missing, Math.floor(wood * p.eff.repairPerWood));
+    // Round B engineer passive: + armor per wood (classes.ts classRepairBonus).
+    const eff = { ...p.eff, repairPerWood: p.eff.repairPerWood + classRepairBonus(p) };
+    const restored = Math.min(missing, Math.floor(wood * eff.repairPerWood));
     if (wood <= 0 || restored <= 0) {
       game.toast(s, 'Cần gỗ để sửa nhà', 'error');
       return;
     }
-    const used = repairWoodFor(restored, p.eff);
+    const used = repairWoodFor(restored, eff);
     removeItem(p.inv, 'wood', used);
     const wasBroken = b.hp <= 0;
     b.hp += restored;

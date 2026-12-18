@@ -274,8 +274,13 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (d.cleanse) lines.push('🧴 Giải độc, cầm máu, dập lửa (hết Trúng độc, Chảy máu, Bỏng)');
   if (d.classScroll) {
     const c = CLASSES[d.classScroll];
-    lines.push(`📜 Dùng (F khi cầm, chuột phải) để thành ${c.icon} ${c.name}. Cuộn mất đi; điểm chỉ số và kỹ năng lớp cũ được hoàn lại`);
+    lines.push({ text: `${c.icon} Lớp ${c.name} · bậc ${c.tier} (${TIERS[c.tier].name}) · ${c.role}`, color: TIERS[c.tier].color });
+    lines.push(`📜 Dùng (F khi cầm, chuột phải) để mở khóa ${c.icon} ${c.name} và chuyển sang lớp này (cần 10 giây không chiến đấu). Cuộn mất đi. Lần đầu mở khóa được tặng kỹ năng đầu tiên của lớp`);
     lines.push(`✦ ${c.passive}`);
+    const p = progress();
+    if (p?.classes.includes(d.classScroll)) lines.push({ text: '✔ Đã mở khóa lớp này: đổi lớp ở bảng Nhân vật (O)', cls: 'good' });
+    if (c.hidden) lines.push({ text: '❔ Lớp bí ẩn', cls: 'muted' });
+    if (d.bound) lines.push({ text: '🔒 Khóa với nhân vật: không giao dịch, không bán', cls: 'bad' });
   }
   if (d.skillScroll) lines.push(...scrollLines(slot.item));
   if (slot.item === 'skill_fragment') lines.push('🧩 Nâng cấp kỹ năng hoặc chế Cuộn kỹ năng (bảng Kỹ năng, phím J)');

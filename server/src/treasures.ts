@@ -22,6 +22,7 @@ import {
 } from '../../shared/index';
 import { rollBlueprintDrop } from './structures';
 import { giveScrollDrop } from './scrollDrops';
+import { talentCoins } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { minTileDist, tileDist, type Tile } from './mapgen';
@@ -132,11 +133,12 @@ export class TreasureSystem {
     return this.byTile.has(this.tileIndex(tx, ty));
   }
 
-  /** Chests within TREASURE_SEE_RANGE of the player: the only way chests ever reach a client. */
+  /** Chests within TREASURE_SEE_RANGE (+ treasure_sense talent, eff.treasureRange) of the player: the only way chests ever reach a client. */
   visibleTo(p: Player): TreasureState[] {
     const out: TreasureState[] = [];
+    const range = TREASURE_SEE_RANGE + p.eff.treasureRange;
     for (const c of this.chests.values()) {
-      if (Math.hypot(p.x - (c.x + 0.5), p.y - (c.y + 0.5)) <= TREASURE_SEE_RANGE) out.push({ id: c.id, x: c.x, y: c.y, tier: c.tier });
+      if (Math.hypot(p.x - (c.x + 0.5), p.y - (c.y + 0.5)) <= range) out.push({ id: c.id, x: c.x, y: c.y, tier: c.tier });
     }
     return out;
   }
@@ -172,8 +174,10 @@ export class TreasureSystem {
       }
     }
     if (cur) this.cancel(cur, null);
-    this.openings.set(p.key, { key: p.key, id, end: game.world.simTime + TREASURE_OPEN_SEC });
-    game.send(s, { t: 'opening', id, dur: TREASURE_OPEN_SEC });
+    // Round B: quick_hands talent (eff.treasureOpenMult).
+    const dur = Math.round(TREASURE_OPEN_SEC * p.eff.treasureOpenMult * 100) / 100;
+    this.openings.set(p.key, { key: p.key, id, end: game.world.simTime + dur });
+    game.send(s, { t: 'opening', id, dur });
   }
 
   /** Hook: the player took damage (monster / boss). Cancels their opening. */
@@ -218,6 +222,9 @@ export class TreasureSystem {
     const game = this.game;
     const def = TREASURES[c.tier];
     const loot = rollLoot(def);
+    // Round B: coin_finder talent (talentCoins).
+    const coins = loot.get('coin');
+    if (coins) loot.set('coin', Math.max(1, talentCoins(p, coins)));
     // Everything must fit (the free slots may have filled up during the channel).
     const copy = p.inv.map((slot) => (slot ? { ...slot } : null));
     for (const [item, qty] of loot) {

@@ -1,7 +1,7 @@
 /** Player market: barter listings with server-held escrow; sales complete while the seller is offline. */
 import {
   ITEMS,
-  MARKET_MAX_LISTINGS,
+  marketOrderLimit,
   MARKET_MAX_QTY,
   addItem,
   canFit,
@@ -125,8 +125,10 @@ export class Market {
       this.game.toast(s, 'Chợ chỉ nhận đồ thường: đồ đã nâng cấp hoặc có độ hiếm hãy bán bằng giao dịch trực tiếp (P)', 'error');
       return;
     }
-    if (this.openCount(p.key) >= MARKET_MAX_LISTINGS) {
-      this.game.toast(s, `Bạn chỉ có thể đăng tối đa ${MARKET_MAX_LISTINGS} đơn`, 'error');
+    // Round B: stall_keeper talent adds orders (marketOrderLimit).
+    const limit = marketOrderLimit(p.eff);
+    if (this.openCount(p.key) >= limit) {
+      this.game.toast(s, `Bạn chỉ có thể đăng tối đa ${limit} đơn`, 'error');
       return;
     }
     removeItem(p.inv, give.item, give.qty);

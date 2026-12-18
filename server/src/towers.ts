@@ -3,6 +3,7 @@
  * fenceRadius + 2. Damage scales with the owner's engineer talent (online or not).
  */
 import { coreLevelDef, fenceRadius } from '../../shared/index';
+import { classTurretMult } from './classes';
 import { damageMonster } from './combat';
 import type { Game } from './game';
 import type { Monster } from './monsters';
@@ -30,7 +31,9 @@ export function updateTurrets(game: Game): void {
     }
     if (!best) continue;
     b.nextShot = now + turret.cooldown;
-    const mult = game.players.get(b.ownerKey)?.eff.turretDamageMult ?? 1;
+    const owner = game.players.get(b.ownerKey);
+    // Engineer talent (eff) × round B engineer class passive (classes.ts classTurretMult).
+    const mult = (owner?.eff.turretDamageMult ?? 1) * classTurretMult(owner);
     const dmg = Math.round(turret.damage * mult);
     game.sendNear(cx, cy, { t: 'fx', kind: 'shot', x: cx, y: cy, x2: round2(best.x), y2: round2(best.y) });
     damageMonster(game, best, dmg, { towerOwner: b.ownerKey });

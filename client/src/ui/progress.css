@@ -460,6 +460,21 @@
   color: var(--muted);
 }
 
+/* Hidden classes (round B): "❔ ???" + tier + clue, a bit mysterious instead of greyed out. */
+.ch-class-row.ch-class-hidden {
+  opacity: 0.85;
+  flex-wrap: wrap;
+  border-left-color: #6a5a90;
+  background: linear-gradient(90deg, rgba(60, 40, 90, 0.35), rgba(0, 0, 0, 0.25));
+}
+
+.ch-class-clue {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  font-style: italic;
+  color: #c8b8e8;
+}
+
 /* ------------------------------------------------------------ admin progression */
 
 .admin-prog {
@@ -491,4 +506,90 @@
 
 .admin-inspect:empty {
   display: none;
+}
+
+/* ------------------------------------------------------------ talent branch tabs (round B: 9 branches, 42 talents) */
+
+.talent-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.talent-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(140, 110, 70, 0.35);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  position: relative;
+}
+
+.talent-tab:hover {
+  border-color: #c9a040;
+}
+
+.talent-tab.on {
+  background: rgba(201, 160, 64, 0.22);
+  border-color: #e0b850;
+  color: #ffe9b0;
+  font-weight: 800;
+}
+
+.talent-tab-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.talent-tab.has-owned .talent-tab-count {
+  color: #8fe07a;
+}
+
+.talent-tab.has-learnable::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd76a;
+  box-shadow: 0 0 6px rgba(255, 215, 106, 0.8);
+}
+
+.talent-cols.talent-cols-tabbed {
+  display: block;
+}
+
+.talent-col.talent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.talent-col.talent-grid[hidden] {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .talent-tab-name {
+    display: none;
+  }
+}
+
+.skill-other-row.skill-other-secret {
+  flex-wrap: wrap;
+  opacity: 0.9;
+}
+
+.skill-other-clue {
+  font-size: 11.5px;
+  font-style: italic;
+  color: #c8b8e8;
 }

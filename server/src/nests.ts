@@ -30,6 +30,7 @@ import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
 import { tauntedBy } from './monsterai';
 import { giveBlueprintDrop } from './structures';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
+import { talentCoins } from './talentHooks';
 import type { Game } from './game';
 import { log } from './log';
 import { nestSpotsNearHouse } from './mapgen';
@@ -318,7 +319,7 @@ export class NestSystem {
       const p = game.players.get(key);
       if (!p) continue;
       names.push(p.display);
-      const coins = Math.round(randomInt(NEST_REWARD.coinMin, NEST_REWARD.coinMax + 1) * power);
+      const coins = talentCoins(p, Math.round(randomInt(NEST_REWARD.coinMin, NEST_REWARD.coinMax + 1) * power)); // coin_finder talent
       const lostCoins = addItem(p.inv, 'coin', coins);
       const lostShards = addItem(p.inv, 'ancient_shard', NEST_REWARD.shards);
       giveXp(game, p, xp);

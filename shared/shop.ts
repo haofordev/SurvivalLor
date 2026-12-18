@@ -16,7 +16,10 @@
  */
 import { ITEMS, gatherPower, weaponDamage } from './data';
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem } from './survival';
-import type { Cost, ItemId, NodeKind, Slot } from './types';
+import { CLASS_SCROLLS, CLASS_SCROLL_SHOP } from './classes';
+import type { ClassId, Cost, ItemId, NodeKind, Slot } from './types';
+import type { TalentEffects } from './progression';
+import { MARKET_MAX_LISTINGS } from './constants';
 
 // ---------------------------------------------------------------- Shop
 
@@ -50,6 +53,8 @@ export const SHOP_ITEMS: ShopEntry[] = [
   { item: 'cloth', price: 8 },
   { item: 'charcoal', price: 6 },
   ...BLUEPRINT_IDS.filter((id) => BLUEPRINTS[id].price).map((id) => ({ item: blueprintItem(id), price: BLUEPRINTS[id].price! })),
+  // Round B (2026-12-18): tier E class scrolls (classes.ts CLASS_SCROLL_SHOP).
+  ...(Object.entries(CLASS_SCROLL_SHOP) as [ClassId, number][]).map(([c, price]) => ({ item: CLASS_SCROLLS[c], price })),
 ];
 
 /** Coins per unit to buy `item` from the shop, or null when the shop does not trade it. */
@@ -61,6 +66,29 @@ export function shopBuyPrice(item: ItemId): number | null {
 export function shopSellPrice(item: ItemId): number | null {
   const price = shopBuyPrice(item);
   return price === null ? null : Math.max(1, Math.floor(price * SHOP_BUYBACK));
+}
+
+/**
+ * Round B (2026-12-18): price a player pays per unit after the bargainer talent (TalentEffects.shopBuyMult):
+ * ceil(price × mult), at least 1. null when the shop does not trade it. Server and client both use this.
+ */
+export function shopBuyPriceFor(item: ItemId, eff: Pick<TalentEffects, 'shopBuyMult'>): number | null {
+  const price = shopBuyPrice(item);
+  return price === null ? null : Math.max(1, Math.ceil(price * eff.shopBuyMult - 1e-9));
+}
+
+/**
+ * Round B (2026-12-18): coins per unit the shop pays a player after the merchant talent (TalentEffects.shopSellMult):
+ * floor(buy-back × mult), at least 1. The talent caps (buy ≥ 0.7, sell ≤ 1.3 × half) keep it below the buy price.
+ */
+export function shopSellPriceFor(item: ItemId, eff: Pick<TalentEffects, 'shopSellMult'>): number | null {
+  const back = shopSellPrice(item);
+  return back === null ? null : Math.max(1, Math.floor(back * eff.shopSellMult + 1e-9));
+}
+
+/** Round B (2026-12-18): open market orders a player may have: MARKET_MAX_LISTINGS + the stall_keeper talent. */
+export function marketOrderLimit(eff: Pick<TalentEffects, 'marketSlots'>): number {
+  return MARKET_MAX_LISTINGS + Math.max(0, Math.floor(eff.marketSlots));
 }
 
 // ---------------------------------------------------------------- Item upgrades
@@ -97,6 +125,16 @@ export function itemUpgradeCost(to: number, item?: ItemId): Cost {
   const tier = item ? ITEMS[item].gear?.tier ?? 0 : 0;
   if (tier >= 2) cost.crystal = 2 * (tier - 1) * to;
   return cost;
+}
+
+/**
+ * Round B (2026-12-18): itemUpgradeCost after the smith talent (TalentEffects.upgradeCostMult): every entry
+ * × mult, rounded up, at least 1. Server (shop.ts upgradeItem) and client (upgrade tab) both use this.
+ */
+export function itemUpgradeCostFor(to: number, item: ItemId | undefined, eff: Pick<TalentEffects, 'upgradeCostMult'>): Cost {
+  const out: Cost = {};
+  for (const [k, q] of Object.entries(itemUpgradeCost(to, item)) as [ItemId, number][]) out[k] = Math.max(1, Math.ceil(q * eff.upgradeCostMult - 1e-9));
+  return out;
 }
 
 /** Base damage of `held` at upgrade level `lvl` (before talents and gear atk, gear.ts). Bare hands have no level. */

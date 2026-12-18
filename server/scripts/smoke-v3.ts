@@ -239,13 +239,18 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     await give(mayor, 'mayor', 'wood', 10);
     const t1 = await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[0].title}`), { since: m1 });
     const me1 = await mayor.waitMe((me) => me.goal === 1, { since: m1 });
-    assert(me1.xp === xp0 + STORY[0].reward.xp, `xp ${xp0} -> ${me1.xp}`);
+    // Round B: the scholar talent (maybe the wheel's innate talent) multiplies XP, rounded at random.
+    const xpOk = (gain: number, base: number) => {
+      const x = base * eff(me1).xpMult;
+      return gain === Math.floor(x) || gain === Math.ceil(x);
+    };
+    assert(xpOk(me1.xp - xp0, STORY[0].reward.xp), `xp ${xp0} -> ${me1.xp}`);
     // Goal 2 (since 2026-12-17, when the axe became a free starter tool): have 10 stone.
     const m2 = mayor.mark();
     await give(mayor, 'mayor', 'stone', 10);
     const t2 = await mayor.waitFor('toast', (t) => t.text.startsWith(`🎯 Hoàn thành: ${STORY[1].title}`), { since: m2 });
     const me2 = await mayor.waitMe((me) => me.goal === 2, { since: m2 });
-    assert(me2.xp === me1.xp + STORY[1].reward.xp, `xp ${me1.xp} -> ${me2.xp}`);
+    assert(xpOk(me2.xp - me1.xp, STORY[1].reward.xp), `xp ${me1.xp} -> ${me2.xp}`);
     return `"${t1.text}" / "${t2.text}"`;
   });
 
@@ -558,7 +563,9 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(best, 'no reachable treasure');
       const t = best;
       target = t;
-      const far = Math.hypot(t.x + 0.5 - c.pos.x, t.y + 0.5 - c.pos.y) > TREASURE_SEE_RANGE + 0.5;
+      // Round B: the treasure_sense talent (maybe the wheel's innate talent) adds to the sight range.
+      const cEff = talentEffects(c.me!.talents, c.me!.level);
+      const far = Math.hypot(t.x + 0.5 - c.pos.x, t.y + 0.5 - c.pos.y) > TREASURE_SEE_RANGE + cEff.treasureRange + 0.5;
       if (far && attempt === 0) {
         const s = await c.waitFor('snap', undefined, { since: c.mark() });
         assert(!(s.treasures ?? []).some((x) => x.id === t.id), 'treasure visible from far away');
@@ -568,8 +575,12 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
         const seen = await c.waitFor('snap', (s) => (s.treasures ?? []).some((x) => x.id === t.id), { since: c.mark() });
         seenCount = seen.treasures!.length;
       } catch (err) {
-        await c.waitFor('snap', undefined, { since: c.mark() });
-        if (!c.me!.dead) throw err;
+        await c.waitFor('snap', undefined, { since: c.mark(), timeout: 8000 });
+        if (!c.me!.dead) {
+          const d = Math.hypot(t.x + 0.5 - c.pos.x, t.y + 0.5 - c.pos.y).toFixed(2);
+          const vis = (lastOf(c, 'snap')?.treasures ?? []).map((x) => x.id).join(',') || 'none';
+          throw new Error(`${(err as Error).message} (chest ${t.id} at ${t.x},${t.y}, me at ${c.pos.x.toFixed(1)},${c.pos.y.toFixed(1)}, dist ${d}, visible: ${vis}, sense +${cEff.treasureRange})`);
+        }
         // What was around at death, for the failure message.
         const around = (lastOf(c, 'snap')?.monsters ?? []).filter((m) => Math.hypot(m.x - c.pos.x, m.y - c.pos.y) <= 6);
         deaths.push(around.map((m) => m.kind).join('+') || 'nothing near');
@@ -582,7 +593,9 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       const mark = c.mark();
       c.send({ t: 'treasureOpen', id: target.id });
       const start = await c.waitFor('opening', (o) => o.id === target.id, { since: mark });
-      assert(Math.abs(start.dur - TREASURE_OPEN_SEC) < 1e-6, `opening dur ${start.dur}`);
+      // Round B: the quick_hands talent (maybe the wheel's innate talent) shortens the opening.
+      const want = Math.round(TREASURE_OPEN_SEC * talentEffects(c.me!.talents, c.me!.level).treasureOpenMult * 100) / 100;
+      assert(Math.abs(start.dur - want) < 1e-6, `opening dur ${start.dur}, want ${want}`);
       const end = await c.waitFor('opening', (o) => o.id === target.id && o.dur === 0, { since: mark, timeout: 8000 });
       opened = !c.msgs.slice(mark, c.msgs.indexOf(end)).some((m) => m.t === 'toast' && m.level === 'error');
       if (!opened) await ensureAlive(c);

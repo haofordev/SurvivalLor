@@ -15,12 +15,31 @@ import {
 import type { Game, Session } from './game';
 import { log } from './log';
 import { refreshEffects, setTalents, type Player } from './players';
+import { randomRound, xpGainMult } from './talentHooks';
 import { hasKey, round2 } from './util';
 
-/** Adds XP (online or offline player), leveling up as many times as needed; every level-up gives ESSENCE_PER_LEVEL essence. */
+/**
+ * XP actually gained from a base `amount`: × xpGainMult (scholar talent, wanderer class; round B 2026-12-18),
+ * rounded at random so a +4% still counts on 1-XP gathers. Without a multiplier: Math.round as before.
+ */
+export function scaledXp(p: Player, amount: number): number {
+  if (!(amount > 0)) return 0;
+  const m = xpGainMult(p);
+  return m === 1 ? Math.round(amount) : randomRound(amount * m);
+}
+
+/**
+ * Adds XP (online or offline player), leveling up as many times as needed; every level-up gives ESSENCE_PER_LEVEL essence.
+ * `amount` is the base XP: scaledXp applies the talent / class multiplier here, so callers never multiply it.
+ */
 export function giveXp(game: Game, p: Player, amount: number): void {
-  if (!(amount > 0) || p.level >= MAX_LEVEL) return;
-  p.xp += Math.round(amount);
+  addXp(game, p, scaledXp(p, amount));
+}
+
+/** Adds already-scaled XP. */
+function addXp(game: Game, p: Player, gainedXp: number): void {
+  if (!(gainedXp > 0) || p.level >= MAX_LEVEL) return;
+  p.xp += gainedXp;
   let gained = 0;
   while (p.level < MAX_LEVEL && p.xp >= xpToNext(p.level)) {
     p.xp -= xpToNext(p.level);
@@ -39,9 +58,10 @@ export function giveXp(game: Game, p: Player, amount: number): void {
 
 /** XP with a floating "+N XP" over the player (when online). */
 export function giveXpWithFx(game: Game, p: Player, amount: number): void {
+  const gained = scaledXp(p, amount);
   const s = game.sessionOf(p.key);
-  if (s && s.inWorld && amount > 0) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${amount} XP` });
-  giveXp(game, p, amount);
+  if (s && s.inWorld && gained > 0) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${gained} XP` });
+  addXp(game, p, gained);
 }
 
 /** C2S talent { id }: learn at F or raise one tier, paying essence (talentBlock / talentNextCost). */

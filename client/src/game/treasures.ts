@@ -90,12 +90,15 @@ export class Treasures {
     }
     for (const [id, t] of this.known) {
       if (seen.has(id)) continue;
-      if (Math.hypot(t.x + 0.5 - selfX, t.y + 0.5 - selfY) < TREASURE_SEE_RANGE - FORGET_MARGIN) {
+      if (Math.hypot(t.x + 0.5 - selfX, t.y + 0.5 - selfY) < TREASURE_SEE_RANGE + this.extraRange - FORGET_MARGIN) {
         this.known.delete(id);
         this.version++;
       }
     }
   }
+
+  /** Extra sight range from the treasure_sense talent (TalentEffects.treasureRange), set by Game. */
+  extraRange = 0;
 
   /** S2C `opening`: dur seconds of channeling; 0 = finished or cancelled. */
   onOpening(id: string, dur: number): void {

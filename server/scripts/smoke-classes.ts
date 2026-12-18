@@ -308,6 +308,21 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     return `guardian → druid (staff, empty alloc, own bar), back: vit ${back.alloc.vit}, bar ${guardBar}`;
   });
 
+  await step('classes (round B): a gatherer scroll unlocks a tier E class (Bổ củi free); Deep Dig puts gather_boost on SelfState.status', async () => {
+    const { c, name } = players.get('warrior')!;
+    // The heavy strike earlier counts as combat: useScroll retries until the lockout is over.
+    const refused = await useScroll(c, name, 'gatherer');
+    assert(refused === null, `refused: ${refused}`);
+    const me = await c.waitMe((m) => m.cls === 'gatherer' && (m.skills?.cleave_chop ?? 0) === 1 && m.classes.includes('warrior'));
+    assert(me.skillBar?.includes('cleave_chop'), `bar ${JSON.stringify(me.skillBar)}`);
+    await prepareSkill(c, name, 'deep_dig', 'stone_axe');
+    const mark = c.mark();
+    c.send({ t: 'skill', slot: 0, x: c.pos.x + 1, y: c.pos.y });
+    const boosted = await c.waitMe((m) => !!m.status?.some((s) => s.id === 'gather_boost'), { since: mark });
+    const st = boosted.status!.find((s) => s.id === 'gather_boost')!;
+    return `classes ${JSON.stringify(boosted.classes)}, gather_boost ${st.sec} s ×${1 + st.power}`;
+  });
+
   // Leave the world on the day the earlier modes left it.
   admin.send({ t: 'admin', cmd: 'setDay', day: dayBefore });
   await sleep(200);

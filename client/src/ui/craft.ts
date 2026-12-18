@@ -25,7 +25,7 @@ import {
   hitDamage,
   isUpgradeable,
   itemLabel,
-  itemUpgradeCost,
+  itemUpgradeCostFor,
   ownsItem,
   slotLevel,
   slotRarity,
@@ -275,7 +275,7 @@ export class CraftPanel extends Panel {
     inv.forEach((s, i) => {
       if (s && isUpgradeable(s.item)) upgSig += `${i}:${s.item}:${slotLevel(s)},`;
     });
-    const effSig = `${eff.damageMult}|${eff.gatherBonus.tree},${eff.gatherBonus.rock},${eff.gatherBonus.bush}`;
+    const effSig = `${eff.upgradeCostMult}|${eff.damageMult}|${eff.gatherBonus.tree},${eff.gatherBonus.rock},${eff.gatherBonus.bush}`;
     const stored = this.deps.getStored() ?? [];
     const equip = this.deps.getEquip();
     const placedSig = [...placed].map(([t, n]) => `${t}${n}`).join(',');
@@ -481,7 +481,7 @@ export class CraftPanel extends Panel {
     if (next === null) {
       action = el('span', { class: 'upg-max', text: `Đã tối đa (+${ITEM_MAX_LEVEL})` });
     } else {
-      const cost = itemUpgradeCost(next, slot.item);
+      const cost = itemUpgradeCostFor(next, slot.item, eff);
       const afford = canAfford(inv, cost);
       info.append(el('div', { class: 'craft-cost' }, [costChips(cost, inv)]));
       action = el('button', {

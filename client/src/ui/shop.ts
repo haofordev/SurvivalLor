@@ -1,9 +1,10 @@
 /**
  * Shop (Cửa hàng, key B): buy SHOP_ITEMS for coins and sell them back at half price (shopSellPrice).
- * Usable anywhere. The server is authoritative; buttons are disabled when the request could not succeed.
+ * Round B (2026-12-18): prices shown and checked are the player's own (shopBuyPriceFor / shopSellPriceFor with the
+ * Trả giá / Thương nhân talents), the same helpers the server uses. Usable anywhere. The server is authoritative; buttons are disabled when the request could not succeed.
  */
-import { ITEMS, SHOP_ITEMS, SHOP_MAX_QTY, addItem, countItem, removeItem, shopSellPrice } from '../../../shared/index';
-import type { C2S, Inventory, ItemId } from '../../../shared/index';
+import { ITEMS, SHOP_ITEMS, SHOP_MAX_QTY, addItem, countItem, removeItem, shopBuyPriceFor, shopSellPriceFor } from '../../../shared/index';
+import type { C2S, Inventory, ItemId, TalentEffects } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip } from './items';
 import { Panel } from './panel';
@@ -14,7 +15,11 @@ import './shop.css';
 export interface ShopDeps {
   getInv(): Inventory;
   send(msg: C2S): void;
+  /** Own talent effects (shop prices: shopBuyMult, shopSellMult). Missing = list prices. */
+  getEffects?(): Pick<TalentEffects, 'shopBuyMult' | 'shopSellMult'>;
 }
+
+const NO_TALENTS = { shopBuyMult: 1, shopSellMult: 1 };
 
 /** Quick quantities for the buy / sell buttons. */
 const QUICK = [1, 10, 100];
@@ -32,6 +37,8 @@ interface Row {
   buyQty: HTMLButtonElement;
   sellBtns: HTMLButtonElement[];
   sellAll: HTMLButtonElement;
+  buyLabel: HTMLElement;
+  sellLabel: HTMLElement;
 }
 
 function cloneInv(inv: Inventory): Inventory {
@@ -92,7 +99,9 @@ export class ShopPanel extends Panel {
     const list = el('div', { class: 'shop-list' });
     for (const entry of SHOP_ITEMS) {
       const d = ITEMS[entry.item];
-      const sell = shopSellPrice(entry.item) ?? 0;
+      const sell = shopSellPriceFor(entry.item, NO_TALENTS) ?? 0;
+      const buyLabel = el('span', { class: 'shop-price buy' });
+      const sellLabel = el('span', { class: 'shop-price sell' });
       const icon = el('div', { class: 'shop-icon', text: d.icon });
       bindTip(icon, () => itemTip({ item: entry.item, qty: 1 }));
       const have = el('span', { class: 'shop-have' });
@@ -112,12 +121,12 @@ export class ShopPanel extends Panel {
           icon,
           el('div', { class: 'shop-info' }, [el('span', { class: 'shop-name', text: d.name }), have]),
           el('div', { class: 'shop-actions' }, [
-            el('div', { class: 'shop-group' }, [el('span', { class: 'shop-price buy', text: `Mua ${entry.price} ${COIN}/cái` }), ...buyBtns, qty, buyQty]),
-            el('div', { class: 'shop-group' }, [el('span', { class: 'shop-price sell', text: `Bán ${sell} ${COIN}/cái` }), ...sellBtns, sellAll]),
+            el('div', { class: 'shop-group' }, [buyLabel, ...buyBtns, qty, buyQty]),
+            el('div', { class: 'shop-group' }, [sellLabel, ...sellBtns, sellAll]),
           ]),
         ]),
       );
-      this.rows.push({ item: entry.item, buy: entry.price, sell, have, buyBtns, qty, buyQty, sellBtns, sellAll });
+      this.rows.push({ item: entry.item, buy: entry.price, sell, have, buyBtns, qty, buyQty, sellBtns, sellAll, buyLabel, sellLabel });
     }
     this.body.append(
       el('div', { class: 'shop-head' }, [this.coins, el('span', { class: 'shop-note', text: 'Cửa hàng mua lại bằng một nửa giá bán' })]),
@@ -157,12 +166,24 @@ export class ShopPanel extends Panel {
     let sig = '';
     for (const s of inv) sig += s ? `${s.item}:${s.qty},` : '-,';
     for (const r of this.rows) sig += `|${r.qty.value}`;
+    const eff = this.deps.getEffects?.() ?? NO_TALENTS;
+    sig += `|${eff.shopBuyMult}|${eff.shopSellMult}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
     this.coins.textContent = `${COIN} Xu của bạn: ${countItem(inv, 'coin')}`;
     for (const r of this.rows) {
       const name = ITEMS[r.item].name;
+      const list = SHOP_ITEMS.find((e) => e.item === r.item)?.price ?? r.buy;
+      r.buy = shopBuyPriceFor(r.item, eff) ?? list;
+      r.sell = shopSellPriceFor(r.item, eff) ?? 0;
+      r.buyLabel.textContent = `Mua ${r.buy} ${COIN}/cái`;
+      r.buyLabel.classList.toggle('discount', r.buy < list);
+      r.buyLabel.title = r.buy < list ? `Giá gốc ${list} ${COIN}, rẻ hơn nhờ thiên phú Trả giá` : '';
+      const base = shopSellPriceFor(r.item, NO_TALENTS) ?? 0;
+      r.sellLabel.textContent = `Bán ${r.sell} ${COIN}/cái`;
+      r.sellLabel.classList.toggle('discount', r.sell > base);
+      r.sellLabel.title = r.sell > base ? `Giá gốc ${base} ${COIN}, đắt hơn nhờ thiên phú Thương nhân` : '';
       const have = countItem(inv, r.item);
       r.have.textContent = `Đang có: ${have}`;
       QUICK.forEach((n, i) => {

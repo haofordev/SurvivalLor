@@ -84,6 +84,7 @@ import {
 } from '../../shared/index';
 import {
   CRAFT_RARITY_WEIGHTS,
+  craftRarityWeights,
   MIN_COOLDOWN_MULT,
   RARITIES,
   applyRoll,
@@ -103,11 +104,12 @@ import {
   type Attrs,
   type CcMemory,
   type ClassId,
+  type Feats,
   type Look,
   type PowerStats,
   type StatusInst,
 } from '../../shared/index';
-import { damageMonster, damagePlayer, isBossKind, playerHit, type PlayerHitOpts } from './combat';
+import { damageMonster, damagePlayer, fogPenalty, isBossKind, onMeleeLanded, playerHit, type PlayerHitOpts } from './combat';
 import { applyStatus, cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -132,7 +134,9 @@ import {
   type SurvSave,
   type SurvState,
 } from './survival';
-import { useClassScroll } from './classes';
+import { craftIsFree, gatherYieldMult } from './talentHooks';
+import { classGatherPower, classGatherXp, classItemHeal, useClassScroll } from './classes';
+import { featAdd, sanitizeBiomeMask, sanitizeFeats, tickFeats } from './feats';
 import { useSkillScroll } from './skills';
 import { nodeState, World } from './world';
 import { giveXp } from './xp';
@@ -268,6 +272,9 @@ export interface Player {
   lastCombatSim: number;
   /** Survival 2026-12-18 (survival.ts): thirst, rest, body temperature, wetness, blueprints, journal, sleep, fishing. Saved in part. */
   surv: SurvState;
+  /** Round B 2026-12-18 (feats.ts): feats for hidden classes, and the visited home biomes (bitmask). Saved. */
+  feats: Feats;
+  featBiomes: number;
 }
 
 /** Key of the per-class saved data (Player.classAlloc / classBars): a class, or 'none' for no class. */
@@ -356,6 +363,9 @@ export interface PlayerSave {
   goalId?: string;
   /** Survival 2026-12-18 (missing in older saves = defaults). */
   surv?: SurvSave;
+  /** Round B 2026-12-18 (feats.ts; missing = none). */
+  feats?: Feats;
+  featBiomes?: number;
 }
 
 /** Index of the story goal "Chọn con đường" (class scroll). */
@@ -462,6 +472,8 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     cc: {},
     lastCombatSim: -1e9,
     surv: newSurvState(1),
+    feats: {},
+    featBiomes: 0,
   };
 }
 
@@ -625,6 +637,8 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   if (!tiered) for (const id of STARTER_SKILLS) if (!p.skills[id]) p.skills[id] = 1;
   loadClassData(p, raw.classAlloc, raw.classBars);
   p.surv = survFromSave(raw.surv, p.level);
+  p.feats = sanitizeFeats(raw.feats);
+  p.featBiomes = sanitizeBiomeMask(raw.featBiomes);
   return p;
 }
 
@@ -667,6 +681,8 @@ export function playerToSave(p: Player): PlayerSave {
     storyV: 3,
     goalId: STORY[p.goal]?.id ?? STORY_DONE,
     surv: survToSave(p.surv),
+    feats: p.feats,
+    featBiomes: p.featBiomes,
   };
 }
 
@@ -822,6 +838,7 @@ export function updateVitals(game: Game, dt: number): void {
       refreshPower(p);
     }
     tickPlayerStatus(game, p, now);
+    tickFeats(game, p, dt); // round B: hidden-class feats and unlocks (feats.ts)
     if (p.dead) {
       clearActivity(p);
       continue;
@@ -901,7 +918,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
     y > 0 &&
     x < world.w &&
     y < world.h &&
-    moved <= PLAYER_SPEED * p.power.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * elapsed * 1.25 + 0.25 &&
+    moved <= PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * elapsed * 1.25 + 0.25 &&
     !circleBlocked(world, x, y, PLAYER_RADIUS, false) &&
     !pathCrossesSolid(world, p.x, p.y, x, y);
   if (!ok) {
@@ -977,7 +994,8 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     const cy = node.y + 0.5;
     if (Math.hypot(cx - p.x, cy - p.y) > HIT_RANGE + 0.5) return;
     const def = NODES[node.kind];
-    let power = gatherPowerWith(held, node.kind, p.eff, heldLevel(p));
+    // Round B classes: gatherer +2, deep dig (gather_boost) × (1 + power) (classes.ts classGatherPower).
+    let power = classGatherPower(game, p, gatherPowerWith(held, node.kind, p.eff, heldLevel(p)));
     if (power <= 0) {
       // Trees and rocks need their tool (NodeDef.tool): bare hands and weapons do nothing.
       hitToast(game, s, p, now, needToolText(p, node.kind));
@@ -985,7 +1003,7 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     }
     if (!spendStamina(game, s, p, now)) return;
     p.a = Math.atan2(cy - p.y, cx - p.x);
-    if (game.fogged(p)) {
+    if (fogPenalty(game, p)) {
       // Night fog: FOG_GATHER_MULT of the power on average (rounded at random, so nodes keep whole hp).
       const f = power * FOG_GATHER_MULT;
       power = Math.floor(f) + (Math.random() < f - Math.floor(f) ? 1 : 0);
@@ -998,8 +1016,11 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     const parts: string[] = [];
     let units = 0;
     let overflow = false;
+    // Round B: lucky_gather talent, a hit may pay twice (talentHooks gatherYieldMult; node hp loses dmg once).
+    const yieldMult = gatherYieldMult(p);
+    if (yieldMult > 1) parts.push('🍀');
     for (const drop of def.drops) {
-      const qty = Math.floor(dmg * drop.perPower);
+      const qty = Math.floor(dmg * drop.perPower) * yieldMult;
       if (qty <= 0) continue;
       const got = qty - addItem(p.inv, drop.item, qty);
       if (got > 0) parts.push(`+${got} ${ITEMS[drop.item].icon}`);
@@ -1013,13 +1034,14 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       if (got > 0) parts.push(`+${got} ${ITEMS[b.item].icon}`);
       if (got < b.qty) overflow = true;
     }
-    const xp = units * XP_REWARDS.gatherPerUnit;
+    const xp = classGatherXp(p, units * XP_REWARDS.gatherPerUnit);
     if (xp > 0) parts.push(`· +${xp} XP`);
     if (parts.length) game.send(s, { t: 'fx', kind: 'text', x: cx, y: cy, text: parts.join(' ') });
     if (overflow) game.toast(s, 'Túi đồ đã đầy', 'error');
     node.hp -= dmg;
     if (node.hp <= 0) {
       world.removeNode(node);
+      if (node.kind === 'tree') featAdd(p, 'trees', 1); // round B: hidden class feat (feats.ts)
       // Gone for good unless regrowth is turned on (NODES_REGROW).
       if (NODES_REGROW) world.regrow.push({ id: node.id, kind: node.kind, x: node.x, y: node.y, at: world.simTime + def.respawnSec });
       game.broadcastWorld({ t: 'nodeGone', id: node.id });
@@ -1071,6 +1093,7 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
 export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster, skillMult: number, opts: PlayerHitOpts & { knockback?: number } = {}): { amount: number; crit: boolean } {
   const hit = playerHit(game, p, skillMult, undefined, { ...opts, target: mon });
   damageMonster(game, mon, hit.amount, { player: p, session: s }, true, hit.crit);
+  onMeleeLanded(game, p, mon, hit.amount); // round B: envenom (venom_blade) poison
   const kb = Math.max(weaponStats(heldItem(p)).knockback, opts.knockback ?? 0);
   if (kb > 0 && mon.hp > 0 && !isBossKind(mon.kind)) {
     const d = Math.hypot(mon.x - p.x, mon.y - p.y);
@@ -1130,12 +1153,15 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   }
   // Simulate on a copy: paying the cost may free the slot the output needs.
   const next = cloneInventory(p.inv);
-  removeCost(next, recipe.cost);
+  // Round B talents (talentHooks): thrifty = chance the craft takes no ingredients (and gives nothing back);
+  // artisan shifts the rarity weights (craftRarityWeights).
+  const free = craftIsFree(p);
+  if (!free) removeCost(next, recipe.cost);
   // Weapons and gear get a rarity and affixes (CRAFT_RARITY_WEIGHTS, leaning to the crafter's class).
-  const rolled = hasRarity(recipe.out) ? applyRoll({ item: recipe.out, qty: 1 }, CRAFT_RARITY_WEIGHTS, p.cls) : null;
+  const rolled = hasRarity(recipe.out) ? applyRoll({ item: recipe.out, qty: 1 }, craftRarityWeights(CRAFT_RARITY_WEIGHTS, p.eff.craftRarity), p.cls) : null;
   let left = rolled ? addSlot(next, rolled) + (recipe.qty > 1 ? addItem(next, recipe.out, recipe.qty - 1) : 0) : addItem(next, recipe.out, recipe.qty);
   // What the recipe gives back (the bottle of a water ingredient) must fit too.
-  for (const [item, qty] of Object.entries(recipe.returns ?? {}) as [ItemId, number][]) left += addItem(next, item, qty);
+  if (!free) for (const [item, qty] of Object.entries(recipe.returns ?? {}) as [ItemId, number][]) left += addItem(next, item, qty);
   if (left > 0) {
     game.toast(s, 'Túi đồ đã đầy', 'error');
     return;
@@ -1145,7 +1171,7 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   const name = ITEMS[recipe.out].name;
   const rar = rolled ? slotRarity(rolled) : 0;
   const tag = rar > 0 ? ` (${RARITIES[rar].name})` : '';
-  game.toast(s, recipe.qty > 1 ? `Đã chế tạo: ${name} ×${recipe.qty}` : `Đã chế tạo: ${name}${tag}`);
+  game.toast(s, (recipe.qty > 1 ? `Đã chế tạo: ${name} ×${recipe.qty}` : `Đã chế tạo: ${name}${tag}`) + (free ? ' · ♻️ không mất nguyên liệu' : ''));
   game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${XP_REWARDS.craft} XP` });
   giveXp(game, p, XP_REWARDS.craft);
   game.story.onCraft(p, recipe.out);
@@ -1191,7 +1217,7 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   const sv = p.surv;
   const maxThirst = vitalMax(p.level);
   const hunger = def.food ? Math.min(def.food, p.eff.maxHunger - p.hunger) : 0;
-  const heal = def.heal ? Math.min(def.heal, p.eff.maxHp - p.hp) : 0;
+  const heal = def.heal ? Math.min(classItemHeal(p, def.heal), p.eff.maxHp - p.hp) : 0;
   const stamina = def.stamina ? Math.min(def.stamina, p.eff.maxStamina - p.stamina) : 0;
   // Thirst is a fraction of the max; negative (dried meat) makes thirstier and never counts as a reason to use.
   const thirst = def.thirst ? (def.thirst > 0 ? Math.min(def.thirst * maxThirst, maxThirst - sv.thirst) : Math.max(def.thirst * maxThirst, -sv.thirst)) : 0;

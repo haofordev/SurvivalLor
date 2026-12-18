@@ -60,7 +60,58 @@ export type SkillId =
   | 'entangling_roots'
   | 'healing_circle'
   | 'spirit_companion'
-  | 'wrath_of_nature';
+  | 'wrath_of_nature'
+  // round B classes (2026-12-18)
+  | 'snare_trap'
+  | 'poison_arrow'
+  | 'beast_call'
+  | 'volley'
+  | 'apex_predator'
+  | 'cleave_chop'
+  | 'deep_dig'
+  | 'rock_toss'
+  | 'quake_stomp'
+  | 'landslide'
+  | 'firebomb'
+  | 'auto_turret'
+  | 'shock_trap'
+  | 'reinforced_plating'
+  | 'artillery'
+  | 'mend'
+  | 'purify'
+  | 'toxic_cloud'
+  | 'life_link'
+  | 'sanctuary'
+  | 'backstab'
+  | 'shadow_step'
+  | 'throwing_knives'
+  | 'envenom'
+  | 'death_dance'
+  | 'fireball'
+  | 'frost_nova'
+  | 'lightning_bolt'
+  | 'elemental_ward'
+  | 'meteor'
+  | 'spirit_wolf'
+  | 'soul_bolt'
+  | 'spirit_shield'
+  | 'soul_harvest'
+  | 'legion'
+  | 'leaf_blade'
+  | 'forest_embrace'
+  | 'thorn_whirl'
+  | 'ancient_root'
+  | 'verdant_judgment'
+  | 'moon_slash'
+  | 'night_vigil'
+  | 'shadow_hunt'
+  | 'warding_lantern'
+  | 'eternal_night'
+  | 'traveler_strike'
+  | 'wind_walk'
+  | 'star_shower'
+  | 'timeless'
+  | 'worlds_end';
 
 /** RPG overhaul 2026-12-18: class trees replace the warrior / ranger trees; 'common' is open to every class. */
 export type SkillTree = ClassId | 'common';
@@ -144,6 +195,8 @@ export interface SkillDef {
   status?: SkillStatus;
   /** Status put on the caster (self / dash), or on every player in the area (aura, point with allies). */
   selfStatus?: SkillStatus;
+  /** Removes poison, bleed, burn, sick, infected from the players it affects (self / aura / point with allies). Round B. */
+  cleanse?: boolean;
   /** Point skill that affects players (healing circle) instead of monsters. */
   allies?: boolean;
   /** Cast animation length, ms (client). */
@@ -350,6 +403,366 @@ export const SKILLS: Record<SkillId, SkillDef> = {
     unlockLevel: 15, maxRank: 3, needs: null, target: 'point', range: 8,
     cooldown: [60, 55, 50], stamina: [8, 8, 8], mult: [2.8, 3.2, 3.6], radius: [3, 3.3, 3.6],
     status: { id: 'root', dur: [2, 2.5, 3], power: [1, 1, 1] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- hunter (round B, 2026-12-18)
+  snare_trap: {
+    id: 'snare_trap', tree: 'hunter', name: 'Bẫy thú', icon: '🪤', tier: 'E', kind: 'utility',
+    desc: 'Đặt bẫy ở chỗ ngắm: quái trong vùng bị trói chân và trầy xước.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'point', range: 7,
+    cooldown: [14, 13, 12], stamina: [3, 3, 3], mult: [0.4, 0.5, 0.6],
+    radius: [1.4, 1.6, 1.8], dmgType: 'ranged', status: { id: 'root', dur: [2, 2.5, 3], power: [1, 1, 1] }, castMs: 400,
+  },
+  poison_arrow: {
+    id: 'poison_arrow', tree: 'hunter', name: 'Tên tẩm độc', icon: '🏹', tier: 'E', kind: 'active',
+    desc: 'Bắn một mũi tên tẩm độc vào một con quái.',
+    unlockLevel: 3, maxRank: 3, needs: 'bow', target: 'enemy', range: 9,
+    cooldown: [8, 7, 6], stamina: [2, 2, 2], mult: [1.2, 1.4, 1.6],
+    ammo: [1, 1, 1], status: { id: 'poison', dur: [5, 6, 7], power: [0.3, 0.4, 0.5] }, castMs: 400,
+  },
+  beast_call: {
+    id: 'beast_call', tree: 'hunter', name: 'Gọi chó săn', icon: '🐕', tier: 'D', kind: 'active',
+    desc: 'Gọi một con chó săn chạy theo mình, cứ mỗi giây cắn con quái gần nhất trong 5 ô.',
+    unlockLevel: 6, maxRank: 3, needs: null, target: 'self', range: 5,
+    cooldown: [40, 36, 32], stamina: [4, 4, 4], mult: [0.6, 0.75, 0.9],
+    dmgType: 'ranged', selfStatus: { id: 'spirit', dur: [12, 14, 16], power: [0.8, 1, 1.2] }, castMs: 400,
+  },
+  volley: {
+    id: 'volley', tree: 'hunter', name: 'Loạt tên', icon: '🎯', tier: 'D', kind: 'active',
+    desc: 'Bắn một loạt tên tỏa rộng.',
+    unlockLevel: 9, maxRank: 3, needs: 'bow', target: 'direction', range: 8,
+    cooldown: [14, 13, 12], stamina: [4, 4, 4], mult: [0.9, 1, 1.1],
+    ammo: [4, 5, 6], arrows: [4, 5, 6], spreadDeg: 50, castMs: 400,
+  },
+  apex_predator: {
+    id: 'apex_predator', tree: 'hunter', name: 'Kẻ săn mồi đỉnh cao', icon: '🐺', tier: 'B', kind: 'ultimate',
+    desc: 'Tuyệt kỹ: phát bắn chí mạng vào một con quái, đánh dấu nó cho cả đội. Tốn 3 mũi tên.',
+    unlockLevel: 15, maxRank: 3, needs: 'bow', target: 'enemy', range: 10,
+    cooldown: [55, 50, 45], stamina: [6, 6, 6], mult: [4, 4.6, 5.2],
+    ammo: [3, 3, 3], bossMult: 1.3, status: { id: 'marked', dur: [10, 10, 12], power: [0.25, 0.3, 0.35] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- gatherer (round B, 2026-12-18)
+  cleave_chop: {
+    id: 'cleave_chop', tree: 'gatherer', name: 'Bổ củi', icon: '🪓', tier: 'E', kind: 'active',
+    desc: 'Bổ mạnh vào một con quái như bổ củi, gây chảy máu.',
+    unlockLevel: 1, maxRank: 3, needs: 'melee', target: 'enemy', range: 0,
+    cooldown: [7, 6, 5], stamina: [3, 3, 3], mult: [1.8, 2.1, 2.4],
+    status: { id: 'bleed', dur: [3, 3, 4], power: [0.15, 0.2, 0.25] }, castMs: 400,
+  },
+  deep_dig: {
+    id: 'deep_dig', tree: 'gatherer', name: 'Đào sâu', icon: '⛏️', tier: 'E', kind: 'utility',
+    desc: 'Trong một lúc, sức chặt cây, đập đá, hái lượm tăng mạnh.',
+    unlockLevel: 2, maxRank: 3, needs: null, target: 'self', range: 0,
+    cooldown: [60, 55, 50], stamina: [3, 3, 3], mult: [],
+    dmgType: 'melee', selfStatus: { id: 'gather_boost', dur: [20, 25, 30], power: [0.5, 0.75, 1] }, castMs: 400,
+  },
+  rock_toss: {
+    id: 'rock_toss', tree: 'gatherer', name: 'Ném đá', icon: '🪨', tier: 'D', kind: 'active',
+    desc: 'Ném một tảng đá thẳng về phía trước, làm chậm con quái trúng đòn.',
+    unlockLevel: 5, maxRank: 3, needs: null, target: 'direction', range: 8,
+    cooldown: [9, 8, 7], stamina: [3, 3, 3], mult: [1.4, 1.6, 1.8],
+    dmgType: 'melee', pierce: [1, 1, 1], status: { id: 'slow', dur: [2, 2, 3], power: [0.3, 0.35, 0.4] }, castMs: 400,
+  },
+  quake_stomp: {
+    id: 'quake_stomp', tree: 'gatherer', name: 'Dậm đất', icon: '🦶', tier: 'D', kind: 'active',
+    desc: 'Dậm mạnh xuống đất, làm choáng quái xung quanh.',
+    unlockLevel: 8, maxRank: 3, needs: 'melee', target: 'around', range: 0,
+    cooldown: [14, 13, 12], stamina: [5, 5, 5], mult: [1.1, 1.3, 1.5],
+    radius: [2, 2.2, 2.4], status: { id: 'stun', dur: [0.6, 0.8, 1], power: [1, 1, 1] }, castMs: 400,
+  },
+  landslide: {
+    id: 'landslide', tree: 'gatherer', name: 'Lở núi', icon: '🏔️', tier: 'B', kind: 'ultimate',
+    desc: 'Tuyệt kỹ: gọi đá lở xuống chỗ ngắm, gây sát thương lớn và làm choáng.',
+    unlockLevel: 15, maxRank: 3, needs: null, target: 'point', range: 7,
+    cooldown: [60, 55, 50], stamina: [8, 8, 8], mult: [2.8, 3.2, 3.6],
+    dmgType: 'melee', radius: [2.6, 2.9, 3.2], status: { id: 'stun', dur: [1, 1.2, 1.4], power: [1, 1, 1] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- engineer (round B, 2026-12-18)
+  firebomb: {
+    id: 'firebomb', tree: 'engineer', name: 'Bom lửa', icon: '💣', tier: 'D', kind: 'active',
+    desc: 'Ném bom lửa vào chỗ ngắm, làm bỏng quái trong vùng.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'point', range: 7,
+    cooldown: [9, 8, 7], stamina: [3, 3, 3], mult: [1.4, 1.6, 1.8],
+    dmgType: 'ranged', radius: [1.6, 1.8, 2], status: { id: 'burn', dur: [3, 4, 4], power: [0.2, 0.25, 0.3] }, castMs: 400,
+  },
+  auto_turret: {
+    id: 'auto_turret', tree: 'engineer', name: 'Máy bắn tự động', icon: '🗼', tier: 'D', kind: 'active',
+    desc: 'Một máy bắn nhỏ bay theo mình, cứ mỗi giây bắn con quái gần nhất trong 6 ô.',
+    unlockLevel: 3, maxRank: 3, needs: null, target: 'self', range: 6,
+    cooldown: [40, 36, 32], stamina: [4, 4, 4], mult: [0.8, 1, 1.2],
+    dmgType: 'ranged', selfStatus: { id: 'spirit', dur: [15, 18, 20], power: [1, 1, 1] }, castMs: 400,
+  },
+  shock_trap: {
+    id: 'shock_trap', tree: 'engineer', name: 'Bẫy điện', icon: '⚡', tier: 'C', kind: 'active',
+    desc: 'Bẫy điện ở chỗ ngắm làm choáng quái trong vùng.',
+    unlockLevel: 6, maxRank: 3, needs: null, target: 'point', range: 6,
+    cooldown: [16, 14, 12], stamina: [3, 3, 3], mult: [0.6, 0.7, 0.8],
+    dmgType: 'ranged', radius: [1.4, 1.6, 1.8], status: { id: 'stun', dur: [1, 1.2, 1.4], power: [1, 1, 1] }, castMs: 400,
+  },
+  reinforced_plating: {
+    id: 'reinforced_plating', tree: 'engineer', name: 'Giáp gia cố', icon: '🔩', tier: 'C', kind: 'utility',
+    desc: 'Bọc thép lên người: giảm mạnh sát thương nhận vào nhưng đi chậm lại.',
+    unlockLevel: 9, maxRank: 3, needs: null, target: 'self', range: 0,
+    cooldown: [28, 25, 22], stamina: [3, 3, 3], mult: [],
+    dmgType: 'melee', selfStatus: { id: 'iron', dur: [5, 6, 7], power: [0.35, 0.4, 0.45] }, castMs: 400,
+  },
+  artillery: {
+    id: 'artillery', tree: 'engineer', name: 'Pháo kích', icon: '💥', tier: 'A', kind: 'ultimate',
+    desc: 'Tuyệt kỹ: gọi pháo kích xuống chỗ ngắm, sát thương rất lớn và làm bỏng.',
+    unlockLevel: 15, maxRank: 3, needs: null, target: 'point', range: 10,
+    cooldown: [60, 55, 50], stamina: [8, 8, 8], mult: [3, 3.4, 3.8],
+    dmgType: 'ranged', radius: [3, 3.3, 3.6], status: { id: 'burn', dur: [4, 4, 5], power: [0.25, 0.3, 0.35] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- healer (round B, 2026-12-18)
+  mend: {
+    id: 'mend', tree: 'healer', name: 'Chữa thương', icon: '💗', tier: 'D', kind: 'utility',
+    desc: 'Hồi máu cho mọi người trong vùng ở chỗ ngắm.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'point', range: 7,
+    cooldown: [10, 9, 8], stamina: [3, 3, 3], mult: [],
+    allies: true, radius: [2, 2.3, 2.6], heal: [0.15, 0.18, 0.21], castMs: 400,
+  },
+  purify: {
+    id: 'purify', tree: 'healer', name: 'Thanh tẩy', icon: '✨', tier: 'D', kind: 'utility',
+    desc: 'Mình và đồng đội quanh mình hết độc, chảy máu, bỏng, đau bụng, nhiễm trùng, rồi hồi máu dần.',
+    unlockLevel: 3, maxRank: 3, needs: null, target: 'aura', range: 0,
+    cooldown: [20, 18, 16], stamina: [3, 3, 3], mult: [],
+    dmgType: 'magic', radius: [5, 5.5, 6], cleanse: true, selfStatus: { id: 'regen', dur: [4, 5, 6], power: [0.03, 0.04, 0.05] }, castMs: 400,
+  },
+  toxic_cloud: {
+    id: 'toxic_cloud', tree: 'healer', name: 'Khí độc', icon: '☁️', tier: 'C', kind: 'active',
+    desc: 'Đám khí độc ở chỗ ngắm làm quái trúng độc nặng.',
+    unlockLevel: 6, maxRank: 3, needs: null, target: 'point', range: 7,
+    cooldown: [12, 11, 10], stamina: [3, 3, 3], mult: [0.5, 0.6, 0.7],
+    radius: [1.8, 2, 2.2], status: { id: 'poison', dur: [6, 7, 8], power: [0.4, 0.5, 0.6] }, castMs: 400,
+  },
+  life_link: {
+    id: 'life_link', tree: 'healer', name: 'Vòng sinh mệnh', icon: '💞', tier: 'C', kind: 'utility',
+    desc: 'Mình và đồng đội quanh mình được che chở trong vài giây.',
+    unlockLevel: 9, maxRank: 3, needs: null, target: 'aura', range: 0,
+    cooldown: [30, 27, 24], stamina: [3, 3, 3], mult: [],
+    dmgType: 'magic', radius: [5, 5.5, 6], selfStatus: { id: 'guard', dur: [6, 7, 8], power: [0.15, 0.2, 0.25] }, castMs: 400,
+  },
+  sanctuary: {
+    id: 'sanctuary', tree: 'healer', name: 'Thánh địa', icon: '🌟', tier: 'A', kind: 'ultimate',
+    desc: 'Tuyệt kỹ: vùng thánh ở chỗ ngắm hồi rất nhiều máu, giải mọi độc và bệnh, rồi hồi máu dần.',
+    unlockLevel: 15, maxRank: 3, needs: null, target: 'point', range: 8,
+    cooldown: [75, 70, 65], stamina: [6, 6, 6], mult: [],
+    allies: true, cleanse: true, radius: [3.5, 3.8, 4.1], heal: [0.35, 0.42, 0.5], selfStatus: { id: 'regen', dur: [8, 9, 10], power: [0.05, 0.06, 0.07] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- assassin (round B, 2026-12-18)
+  backstab: {
+    id: 'backstab', tree: 'assassin', name: 'Đâm lén', icon: '🗡️', tier: 'C', kind: 'active',
+    desc: 'Đâm hiểm vào một con quái, gây chảy máu nặng.',
+    unlockLevel: 1, maxRank: 3, needs: 'melee', target: 'enemy', range: 0,
+    cooldown: [8, 7, 6], stamina: [3, 3, 3], mult: [2.4, 2.8, 3.2],
+    status: { id: 'bleed', dur: [4, 5, 5], power: [0.2, 0.25, 0.3] }, castMs: 400,
+  },
+  shadow_step: {
+    id: 'shadow_step', tree: 'assassin', name: 'Bước bóng', icon: '👤', tier: 'C', kind: 'utility',
+    desc: 'Lướt qua bóng tối về phía con trỏ; trong lúc lướt mọi đòn quái đều trượt.',
+    unlockLevel: 2, maxRank: 3, needs: null, target: 'dash', range: 0,
+    cooldown: [9, 8, 7], stamina: [3, 3, 3], mult: [],
+    dmgType: 'melee', dash: [4, 4.5, 5], selfStatus: { id: 'evade', dur: [0.8, 0.9, 1], power: [1, 1, 1] }, castMs: 400,
+  },
+  throwing_knives: {
+    id: 'throwing_knives', tree: 'assassin', name: 'Phi dao', icon: '🔪', tier: 'B', kind: 'active',
+    desc: 'Phóng một loạt dao tỏa hình quạt.',
+    unlockLevel: 5, maxRank: 3, needs: null, target: 'direction', range: 7,
+    cooldown: [10, 9, 8], stamina: [3, 3, 3], mult: [0.9, 1, 1.1],
+    dmgType: 'melee', arrows: [3, 3, 4], spreadDeg: 30, castMs: 400,
+  },
+  envenom: {
+    id: 'envenom', tree: 'assassin', name: 'Tẩm độc', icon: '🧪', tier: 'B', kind: 'utility',
+    desc: 'Tẩm độc lưỡi dao: mỗi đòn cận chiến làm quái trúng độc.',
+    unlockLevel: 8, maxRank: 3, needs: null, target: 'self', range: 0,
+    cooldown: [30, 27, 24], stamina: [3, 3, 3], mult: [],
+    dmgType: 'melee', selfStatus: { id: 'venom_blade', dur: [10, 12, 14], power: [0.3, 0.4, 0.5] }, castMs: 400,
+  },
+  death_dance: {
+    id: 'death_dance', tree: 'assassin', name: 'Vũ điệu tử thần', icon: '💀', tier: 'A', kind: 'ultimate',
+    desc: 'Tuyệt kỹ: lướt chém mọi quái quanh mình, gây sát thương rất lớn và chảy máu.',
+    unlockLevel: 15, maxRank: 3, needs: 'melee', target: 'around', range: 0,
+    cooldown: [55, 50, 45], stamina: [7, 7, 7], mult: [3.2, 3.6, 4],
+    radius: [2.6, 2.9, 3.2], status: { id: 'bleed', dur: [5, 5, 6], power: [0.3, 0.35, 0.4] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- elementalist (round B, 2026-12-18)
+  fireball: {
+    id: 'fireball', tree: 'elementalist', name: 'Cầu lửa', icon: '🔥', tier: 'C', kind: 'active',
+    desc: 'Quả cầu lửa nổ ở chỗ ngắm, làm bỏng quái trong vùng.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'point', range: 8,
+    cooldown: [6, 5, 5], stamina: [3, 3, 3], mult: [1.8, 2.1, 2.4],
+    radius: [1.4, 1.6, 1.8], status: { id: 'burn', dur: [3, 3, 4], power: [0.25, 0.3, 0.35] }, castMs: 400,
+  },
+  frost_nova: {
+    id: 'frost_nova', tree: 'elementalist', name: 'Băng giá', icon: '❄️', tier: 'C', kind: 'active',
+    desc: 'Luồng băng tỏa ra quanh mình, làm chậm mọi quái.',
+    unlockLevel: 3, maxRank: 3, needs: null, target: 'around', range: 0,
+    cooldown: [14, 13, 12], stamina: [4, 4, 4], mult: [0.9, 1.1, 1.3],
+    dmgType: 'magic', radius: [2.4, 2.7, 3], status: { id: 'slow', dur: [3, 3.5, 4], power: [0.45, 0.5, 0.55] }, castMs: 400,
+  },
+  lightning_bolt: {
+    id: 'lightning_bolt', tree: 'elementalist', name: 'Sét đánh', icon: '⚡', tier: 'B', kind: 'active',
+    desc: 'Tia sét đánh thẳng vào một con quái, làm nó choáng.',
+    unlockLevel: 6, maxRank: 3, needs: null, target: 'enemy', range: 9,
+    cooldown: [10, 9, 8], stamina: [3, 3, 3], mult: [2.2, 2.6, 3],
+    status: { id: 'stun', dur: [0.6, 0.8, 1], power: [1, 1, 1] }, castMs: 400,
+  },
+  elemental_ward: {
+    id: 'elemental_ward', tree: 'elementalist', name: 'Lá chắn nguyên tố', icon: '🔰', tier: 'B', kind: 'utility',
+    desc: 'Lá chắn nguyên tố giảm sát thương nhận vào trong vài giây.',
+    unlockLevel: 9, maxRank: 3, needs: null, target: 'self', range: 0,
+    cooldown: [30, 27, 24], stamina: [3, 3, 3], mult: [],
+    dmgType: 'magic', selfStatus: { id: 'guard', dur: [8, 9, 10], power: [0.25, 0.3, 0.35] }, castMs: 400,
+  },
+  meteor: {
+    id: 'meteor', tree: 'elementalist', name: 'Mưa thiên thạch', icon: '☄️', tier: 'A', kind: 'ultimate',
+    desc: 'Tuyệt kỹ: thiên thạch rơi xuống chỗ ngắm, sát thương phép cực lớn và làm bỏng.',
+    unlockLevel: 15, maxRank: 3, needs: null, target: 'point', range: 10,
+    cooldown: [60, 55, 50], stamina: [8, 8, 8], mult: [3.4, 3.9, 4.4],
+    radius: [3, 3.4, 3.8], status: { id: 'burn', dur: [4, 5, 5], power: [0.3, 0.35, 0.4] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- summoner (round B, 2026-12-18)
+  spirit_wolf: {
+    id: 'spirit_wolf', tree: 'summoner', name: 'Sói linh hồn', icon: '🐺', tier: 'B', kind: 'active', hidden: true,
+    desc: 'Gọi một con sói linh hồn chạy theo mình, cứ mỗi giây cắn con quái gần nhất trong 6 ô.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'self', range: 6,
+    cooldown: [35, 32, 29], stamina: [4, 4, 4], mult: [1, 1.15, 1.3],
+    selfStatus: { id: 'spirit', dur: [16, 18, 20], power: [1, 1, 1] }, castMs: 400,
+  },
+  soul_bolt: {
+    id: 'soul_bolt', tree: 'summoner', name: 'Hồn tiễn', icon: '👻', tier: 'B', kind: 'active', hidden: true,
+    desc: 'Bắn một tia hồn vào một con quái, làm nó chậm lại.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'enemy', range: 9,
+    cooldown: [6, 5, 5], stamina: [2, 2, 2], mult: [1.6, 1.9, 2.2],
+    status: { id: 'slow', dur: [2, 2, 3], power: [0.3, 0.35, 0.4] }, castMs: 400,
+  },
+  spirit_shield: {
+    id: 'spirit_shield', tree: 'summoner', name: 'Khiên linh hồn', icon: '🛡️', tier: 'A', kind: 'utility', hidden: true,
+    desc: 'Linh hồn che chở mình và đồng đội quanh mình.',
+    unlockLevel: 5, maxRank: 3, needs: null, target: 'aura', range: 0,
+    cooldown: [30, 27, 24], stamina: [3, 3, 3], mult: [],
+    dmgType: 'magic', radius: [5, 5.5, 6], selfStatus: { id: 'guard', dur: [6, 7, 8], power: [0.25, 0.3, 0.35] }, castMs: 400,
+  },
+  soul_harvest: {
+    id: 'soul_harvest', tree: 'summoner', name: 'Gặt hồn', icon: '💀', tier: 'A', kind: 'active', hidden: true,
+    desc: 'Rút hồn mọi quái quanh mình, rồi hồi máu dần.',
+    unlockLevel: 8, maxRank: 3, needs: null, target: 'around', range: 0,
+    cooldown: [18, 16, 14], stamina: [4, 4, 4], mult: [1.6, 1.9, 2.2],
+    dmgType: 'magic', radius: [3, 3.3, 3.6], selfStatus: { id: 'regen', dur: [5, 6, 7], power: [0.03, 0.04, 0.05] }, castMs: 400,
+  },
+  legion: {
+    id: 'legion', tree: 'summoner', name: 'Đạo quân linh hồn', icon: '👥', tier: 'S', kind: 'ultimate', hidden: true,
+    desc: 'Tuyệt kỹ: đạo quân linh hồn tràn qua chỗ ngắm, sát thương phép rất lớn và trói chân quái.',
+    unlockLevel: 15, maxRank: 3, needs: null, target: 'point', range: 8,
+    cooldown: [60, 55, 50], stamina: [8, 8, 8], mult: [3.2, 3.6, 4],
+    radius: [3, 3.3, 3.6], status: { id: 'root', dur: [2, 2.5, 3], power: [1, 1, 1] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- forest_saint (round B, 2026-12-18)
+  leaf_blade: {
+    id: 'leaf_blade', tree: 'forest_saint', name: 'Kiếm lá', icon: '🍃', tier: 'A', kind: 'active', hidden: true,
+    desc: 'Chém ra một luồng lá sắc bay thẳng, xuyên qua nhiều quái.',
+    unlockLevel: 1, maxRank: 3, needs: 'melee', target: 'direction', range: 6,
+    cooldown: [8, 7, 6], stamina: [3, 3, 3], mult: [1.8, 2.1, 2.4],
+    pierce: [3, 4, 5], pierceFalloff: 0.8, status: { id: 'bleed', dur: [3, 3, 4], power: [0.2, 0.25, 0.3] }, castMs: 400,
+  },
+  forest_embrace: {
+    id: 'forest_embrace', tree: 'forest_saint', name: 'Rừng ôm ấp', icon: '🌳', tier: 'A', kind: 'utility', hidden: true,
+    desc: 'Hồi một phần máu ngay rồi hồi dần.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'self', range: 0,
+    cooldown: [40, 36, 32], stamina: [3, 3, 3], mult: [],
+    dmgType: 'magic', heal: [0.2, 0.25, 0.3], selfStatus: { id: 'regen', dur: [6, 7, 8], power: [0.04, 0.05, 0.06] }, castMs: 400,
+  },
+  thorn_whirl: {
+    id: 'thorn_whirl', tree: 'forest_saint', name: 'Lốc gai', icon: '🌿', tier: 'A', kind: 'active', hidden: true,
+    desc: 'Xoay kiếm thành lốc gai quanh mình, làm quái trúng độc.',
+    unlockLevel: 5, maxRank: 3, needs: 'melee', target: 'around', range: 0,
+    cooldown: [12, 11, 10], stamina: [5, 5, 5], mult: [1.6, 1.9, 2.2],
+    radius: [2.4, 2.6, 2.8], status: { id: 'poison', dur: [4, 5, 6], power: [0.3, 0.35, 0.4] }, castMs: 400,
+  },
+  ancient_root: {
+    id: 'ancient_root', tree: 'forest_saint', name: 'Rễ cổ thụ', icon: '🌲', tier: 'S', kind: 'active', hidden: true,
+    desc: 'Rễ cổ thụ trồi lên ở chỗ ngắm, trói chặt quái trong vùng.',
+    unlockLevel: 8, maxRank: 3, needs: null, target: 'point', range: 8,
+    cooldown: [18, 16, 14], stamina: [4, 4, 4], mult: [1.4, 1.6, 1.8],
+    dmgType: 'magic', radius: [2.4, 2.7, 3], status: { id: 'root', dur: [3, 3.5, 4], power: [1, 1, 1] }, castMs: 400,
+  },
+  verdant_judgment: {
+    id: 'verdant_judgment', tree: 'forest_saint', name: 'Phán quyết đại ngàn', icon: '⚔️', tier: 'S', kind: 'ultimate', hidden: true,
+    desc: 'Tuyệt kỹ: một nhát chém mang sức mạnh cả khu rừng vào một con quái, làm nó choáng; mạnh hơn nữa lên boss.',
+    unlockLevel: 15, maxRank: 3, needs: 'melee', target: 'enemy', range: 0,
+    cooldown: [55, 50, 45], stamina: [7, 7, 7], mult: [5, 5.8, 6.6],
+    bossMult: 1.5, status: { id: 'stun', dur: [1.2, 1.4, 1.6], power: [1, 1, 1] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- night_warden (round B, 2026-12-18)
+  moon_slash: {
+    id: 'moon_slash', tree: 'night_warden', name: 'Trảm nguyệt', icon: '🌙', tier: 'A', kind: 'active', hidden: true,
+    desc: 'Chém một vòng trăng khuyết quanh mình.',
+    unlockLevel: 1, maxRank: 3, needs: 'melee', target: 'around', range: 0,
+    cooldown: [8, 7, 6], stamina: [4, 4, 4], mult: [1.6, 1.9, 2.2],
+    radius: [2.2, 2.4, 2.6], castMs: 400,
+  },
+  night_vigil: {
+    id: 'night_vigil', tree: 'night_warden', name: 'Canh đêm', icon: '🕯️', tier: 'A', kind: 'utility', hidden: true,
+    desc: 'Tăng sát thương và tốc độ đánh trong vài giây.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'self', range: 0,
+    cooldown: [40, 36, 32], stamina: [4, 4, 4], mult: [],
+    dmgType: 'melee', selfStatus: { id: 'rage', dur: [10, 12, 14], power: [0.25, 0.3, 0.35] }, castMs: 400,
+  },
+  shadow_hunt: {
+    id: 'shadow_hunt', tree: 'night_warden', name: 'Săn trong bóng tối', icon: '🌑', tier: 'S', kind: 'active', hidden: true,
+    desc: 'Chém một con quái; nếu nó còn dưới 35% máu thì sát thương gấp đôi.',
+    unlockLevel: 5, maxRank: 3, needs: 'melee', target: 'enemy', range: 0,
+    cooldown: [12, 11, 10], stamina: [4, 4, 4], mult: [3, 3.4, 3.8],
+    executeBelow: 0.35, executeMult: 2, castMs: 400,
+  },
+  warding_lantern: {
+    id: 'warding_lantern', tree: 'night_warden', name: 'Đèn trấn yểm', icon: '🏮', tier: 'S', kind: 'utility', hidden: true,
+    desc: 'Thắp đèn trấn yểm: mình và đồng đội quanh mình được che chở.',
+    unlockLevel: 8, maxRank: 3, needs: null, target: 'aura', range: 0,
+    cooldown: [40, 36, 32], stamina: [4, 4, 4], mult: [],
+    dmgType: 'melee', radius: [6, 6.5, 7], selfStatus: { id: 'guard', dur: [8, 9, 10], power: [0.3, 0.35, 0.4] }, castMs: 400,
+  },
+  eternal_night: {
+    id: 'eternal_night', tree: 'night_warden', name: 'Đêm vĩnh hằng', icon: '🌌', tier: 'SSS', kind: 'ultimate', hidden: true,
+    desc: 'Tuyệt kỹ: bóng đêm nuốt chửng mọi quái quanh mình, sát thương cực lớn và làm choáng.',
+    unlockLevel: 15, maxRank: 3, needs: 'melee', target: 'around', range: 0,
+    cooldown: [70, 65, 60], stamina: [9, 9, 9], mult: [4, 4.6, 5.2],
+    radius: [4, 4.4, 4.8], status: { id: 'stun', dur: [1.5, 1.7, 2], power: [1, 1, 1] }, castMs: 650,
+  },
+  // ---------------------------------------------------------------- wanderer (round B, 2026-12-18)
+  traveler_strike: {
+    id: 'traveler_strike', tree: 'wanderer', name: 'Đòn lữ khách', icon: '👣', tier: 'S', kind: 'active', hidden: true,
+    desc: 'Một đòn mạnh vào một con quái, dùng với món gì cũng được.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'enemy', range: 0,
+    cooldown: [6, 5, 5], stamina: [3, 3, 3], mult: [2.6, 3, 3.4],
+    dmgType: 'melee', castMs: 400,
+  },
+  wind_walk: {
+    id: 'wind_walk', tree: 'wanderer', name: 'Bộ pháp gió', icon: '🌬️', tier: 'S', kind: 'utility', hidden: true,
+    desc: 'Lướt như gió về phía con trỏ; trong lúc lướt mọi đòn quái đều trượt.',
+    unlockLevel: 1, maxRank: 3, needs: null, target: 'dash', range: 0,
+    cooldown: [8, 7, 6], stamina: [2, 2, 2], mult: [],
+    dmgType: 'melee', dash: [5, 5.5, 6], selfStatus: { id: 'evade', dur: [1, 1.1, 1.2], power: [1, 1, 1] }, castMs: 400,
+  },
+  star_shower: {
+    id: 'star_shower', tree: 'wanderer', name: 'Mưa sao', icon: '🌠', tier: 'S', kind: 'active', hidden: true,
+    desc: 'Sao rơi xuống chỗ ngắm, làm bỏng quái trong vùng.',
+    unlockLevel: 5, maxRank: 3, needs: null, target: 'point', range: 9,
+    cooldown: [12, 11, 10], stamina: [4, 4, 4], mult: [2.2, 2.5, 2.8],
+    dmgType: 'magic', radius: [2.4, 2.7, 3], status: { id: 'burn', dur: [3, 3, 4], power: [0.25, 0.3, 0.35] }, castMs: 400,
+  },
+  timeless: {
+    id: 'timeless', tree: 'wanderer', name: 'Vô thời hạn', icon: '⏳', tier: 'SSS', kind: 'utility', hidden: true,
+    desc: 'Hồi lại phần lớn thể lực và một phần máu ngay lập tức.',
+    unlockLevel: 8, maxRank: 3, needs: null, target: 'self', range: 0,
+    cooldown: [90, 80, 70], stamina: [0, 0, 0], mult: [],
+    restore: [0.6, 0.8, 1], heal: [0.3, 0.35, 0.4], castMs: 400,
+  },
+  worlds_end: {
+    id: 'worlds_end', tree: 'wanderer', name: 'Tận cùng thế giới', icon: '🌍', tier: 'SSS', kind: 'ultimate', hidden: true,
+    desc: 'Tuyệt kỹ: sức mạnh của mọi vùng đất đã đi qua dồn vào một đòn quanh mình, sát thương cực lớn và làm chậm.',
+    unlockLevel: 15, maxRank: 3, needs: null, target: 'around', range: 0,
+    cooldown: [80, 75, 70], stamina: [10, 10, 10], mult: [5, 5.8, 6.6],
+    dmgType: 'melee', radius: [5, 5.5, 6], status: { id: 'slow', dur: [4, 4, 5], power: [0.5, 0.55, 0.6] }, castMs: 650,
   },
 };
 

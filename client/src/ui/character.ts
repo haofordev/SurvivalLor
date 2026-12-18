@@ -224,7 +224,7 @@ export class CharacterPanel extends Panel {
     const rows: [string, string, string, string?][] = [
       ['⚔️', 'Sát thương cận chiến', signedPct(pctOf(p.meleeMult)), 'Từ Sức mạnh và nội tại lớp. Nhân với sát thương vũ khí.'],
       ['🏹', 'Sát thương tầm xa', signedPct(pctOf(p.rangedMult)), 'Cung: từ Nhanh nhẹn và nội tại lớp.'],
-      ['🔮', 'Sát thương phép', signedPct(pctOf(p.magicMult)), 'Gậy và phép Druid: từ Trí tuệ và nội tại lớp.'],
+      ['🔮', 'Sát thương phép', signedPct(pctOf(p.magicMult)), 'Gậy và kỹ năng phép: từ Trí tuệ và nội tại lớp.'],
       ['🗡️', 'Công (đồ)', `+${Math.round(p.atk)}%`, 'Từ trang bị và chỉ số phụ: mọi đòn × (1 + công / 100).'],
       ['💥', 'Chí mạng', `${Math.round(crit * 100)}%`, `Vũ khí đang cầm ${Math.round(ws.crit * 100)}% + thưởng ${Math.round(p.critBonus * 100)}% (Nhanh nhẹn, lớp, đồ).`],
       ['✴️', 'Sát thương chí mạng', `×${p.critMult.toFixed(2).replace('.', ',')}`],
@@ -285,12 +285,20 @@ export class CharacterPanel extends Panel {
       const c = CLASSES[id];
       const isUnlocked = unlocked.includes(id);
       if (c.enabled === false) continue;
-      if (c.hidden && !isUnlocked) {
-        list.append(el('div', { class: 'ch-class-row locked' }, [el('span', { text: '❔' }), el('span', { class: 'ch-class-name', text: '???' }), el('span', { class: 'ch-class-lock', text: c.clue ?? 'Lớp bí ẩn' })]));
+      const scrollSlot = me.inv.findIndex((x) => x?.item === CLASS_SCROLLS[id]);
+      // Hidden classes (round B): only "❔ ???", the tier and the clue until unlocked (or an admin-given scroll is in the bag).
+      if (c.hidden && !isUnlocked && scrollSlot < 0) {
+        const row = el('div', { class: 'ch-class-row locked ch-class-hidden' }, [
+          el('span', { text: '❔' }),
+          el('span', { class: 'ch-class-name', text: '???' }),
+          tierBadge(c.tier),
+          el('span', { class: 'ch-class-clue', text: `“${c.clue ?? 'Lớp bí ẩn'}”` }),
+        ]);
+        bindTip(row, () => ({ title: '❔ Lớp bí ẩn', sub: `Bậc ${c.tier} · ${TIERS[c.tier].name}`, lines: [`“${c.clue ?? '…'}”`, { text: 'Không có cuộn: tự mở khóa khi bạn làm được điều lời gợi ý nói.', cls: 'muted' }] }));
+        list.append(row);
         continue;
       }
       const active = me.cls === id;
-      const scrollSlot = me.inv.findIndex((x) => x?.item === CLASS_SCROLLS[id]);
       let action: HTMLElement;
       if (active) action = el('span', { class: 'ch-class-active', text: '● Đang dùng' });
       else if (isUnlocked) {

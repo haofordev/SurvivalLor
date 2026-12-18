@@ -55,6 +55,12 @@ export const ICON = {
     }),
   skull: () => pix('skull', ['.kkk.', 'kwwwk', 'kekek', 'kwwwk', '.kwk.'], { k: '#1a1020', w: '#e8e0d0', e: '#7a2aff' }),
   ember: () => pix('ember', ['oy', 'yo'], { o: '#ff8a2a', y: '#ffe08a' }),
+  /** Round B class statuses: Đào sâu (gather_boost) golden pickaxe, Tẩm độc (venom_blade) dagger and green drops. */
+  pickGold: () =>
+    pix('pickGold', ['.kkkkk.', 'kyYYYyk', 'k..w..k', '...w...', '...w...', '...w...'], { k: '#3a2400', y: '#e0a020', Y: '#fff0a0', w: '#8a5a32' }),
+  venomBlade: () =>
+    pix('venomBlade', ['....k', '...kg', '..kgk', '.kgk.', 'kgk..', 'bk...'], { k: '#10300a', g: '#9be050', b: '#5a3a20' }),
+  venomDrop: () => pix('venomDrop', ['.k.', 'kgk', 'kGk', '.k.'], { k: '#10300a', g: '#7cd33a', G: '#d8ffb0' }),
   /** Sleep "Z" (survival 2026-12-18). */
   zee: () => pix('zee', ['kkkkkk.', 'kwwwwwk', 'kkkkwk.', '..kwk..', '.kwkkkk', 'kwwwwwk', '.kkkkkk'], { k: '#1a2040', w: '#e8f0ff' }),
 };

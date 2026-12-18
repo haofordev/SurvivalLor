@@ -7,6 +7,7 @@
  * armor and tiers (elite / champion kill rewards here: more XP, coins, a chance of a rolled weapon / gear piece).
  */
 import {
+  BEAST_KINDS,
   CLASS_PASSIVES,
   COMBAT,
   DROP_RARITY_WEIGHTS,
@@ -44,8 +45,10 @@ import type { Game, Session } from './game';
 import { log } from './log';
 import { monsterRadius, type Monster } from './monsters';
 import { zoneOf, type Player } from './players';
+import { classBeastMult, classToolMeleeMult, wardenNight } from './classes';
 import { giveScrollDrop, killSource } from './scrollDrops';
 import { applyStatus } from './status';
+import { onTalentKill, rollMonsterDrops, talentBossMult, talentCoins, talentCritBonus, talentDropChance } from './talentHooks';
 import { putSlot, round2 } from './util';
 import type { Building } from './world';
 import { giveXp, giveXpWithFx } from './xp';
@@ -75,10 +78,40 @@ export function focusBonus(game: Game, p: Player): number {
   return statusPower(p.status, 'focus', game.world.simTime);
 }
 
-/** Crit chance of the held weapon of `p`: weapon + power (AGI, ranger, affixes) + Battle Focus, capped. */
+/** Crit chance of the held weapon of `p`: weapon + power (AGI, ranger, affixes) + Battle Focus + crit_eye talent, capped. */
 export function playerCritChance(game: Game, p: Player): number {
-  return critChance(weaponStats(p.inv[p.sel]?.item ?? null), p.power.critBonus + focusBonus(game, p));
+  return critChance(weaponStats(p.inv[p.sel]?.item ?? null), p.power.critBonus + focusBonus(game, p) + talentCritBonus(p));
 }
+
+/**
+ * The night-fog penalties (FOG_DAMAGE_MULT on hits and gathering, FOG_DAMAGE_TAKEN_MULT on damage taken) apply to `p`:
+ * in the fog (game.fogged) and not a night warden (round B passive: fog immune; still hunted by stalkers, which use
+ * the fog itself).
+ */
+export function fogPenalty(game: Game, p: Player): boolean {
+  return p.cls !== 'night_warden' && game.fogged(p);
+}
+
+/** Assassin opener (×), night warden night damage (+) and hunter beast damage (×) of `p` on `t` (1 = none). */
+export function classHitMult(game: Game, p: Player, t: Monster | undefined): number {
+  let m = 1;
+  if (wardenNight(game, p)) m *= 1 + CLASS_PASSIVES.night_warden.nightDamage;
+  if (t) {
+    m *= classBeastMult(p, t.kind);
+    if (p.cls === 'assassin' && t.hp >= t.maxHp) m *= CLASS_PASSIVES.assassin.opener;
+  }
+  return m;
+}
+
+/** venom_blade (Tẩm độc) poison of a melee hit (normal or skill) of `p` that dealt `amount` to `mon`. */
+export function onMeleeLanded(game: Game, p: Player, mon: Monster, amount: number): void {
+  const v = statusPower(p.status, 'venom_blade', game.world.simTime);
+  if (!(v > 0) || !(amount > 0) || mon.hp <= 0) return;
+  applyStatus(game, { kind: 'monster', m: mon }, 'poison', VENOM_BLADE_SEC, v * amount, p.key);
+}
+
+/** Seconds of the poison each envenomed melee hit puts on (power = status power × the hit). */
+export const VENOM_BLADE_SEC = 4;
 
 /** Monster armor: its own (Monster.armor, set at spawn with the 'armored' mod) or the kind's. */
 export function monsterArmor(m: Monster): number {
@@ -118,6 +151,7 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
   const isWeapon = !!(held && ITEMS[held].damage);
   const base = useMagicBase ? MAGIC_BASE_DAMAGE : w.damage;
   let classMult = typeMult(p.power, type);
+  if (type === 'melee') classMult *= classToolMeleeMult(p, held);
   if (type === 'melee' && p.cls === 'warrior') {
     let near = 0;
     const R = CLASS_PASSIVES.warrior.crowdRadius;
@@ -125,14 +159,14 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
     classMult *= 1 + warriorCrowdBonus(p.cls, near);
   }
   const t = opts.target;
-  let statusMult = 1 + statusPower(p.status, 'rage', now);
+  let statusMult = (1 + statusPower(p.status, 'rage', now)) * classHitMult(game, p, opts.target);
   // Survival 2026-12-18: exhausted (rest < REST_EXHAUSTED) hits weaker; covers melee, ranged and skills.
   if (p.surv.rest < REST_EXHAUSTED) statusMult *= EXHAUSTED_DAMAGE;
   if (t) {
     statusMult *= statusVulnMult(t.status, now);
     if (p.cls === 'ranger' && hasStatus(t.status, 'marked', now)) statusMult *= 1 + CLASS_PASSIVES.ranger.markBonus;
   }
-  const crit = forceCrit ?? rollCrit(critChance(w, p.power.critBonus + focusBonus(game, p)));
+  const crit = forceCrit ?? rollCrit(critChance(w, p.power.critBonus + focusBonus(game, p) + talentCritBonus(p)));
   const amount = playerHitDamage({
     base,
     rarity: useMagicBase || !isWeapon ? 0 : slotRarity(slot),
@@ -145,7 +179,7 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
     statusMult,
     armor: t && !opts.ignoreArmor ? monsterArmor(t) : 0,
     pen: p.power.pen,
-    envMult: game.fogged(p) ? FOG_DAMAGE_MULT : 1,
+    envMult: fogPenalty(game, p) ? FOG_DAMAGE_MULT : 1,
     crit,
     critMult: p.power.critMult,
   });
@@ -171,8 +205,9 @@ export function damagePlayer(
         amount,
         toughnessMult: p.eff.damageTakenMult,
         def: p.power.def,
-        statusMult: statusTakenMult(p.status, now),
-        envMult: game.fogged(p) ? FOG_DAMAGE_TAKEN_MULT : 1,
+        // Round B: night warden takes × nightTaken at night.
+        statusMult: statusTakenMult(p.status, now) * (wardenNight(game, p) ? CLASS_PASSIVES.night_warden.nightTaken : 1),
+        envMult: fogPenalty(game, p) ? FOG_DAMAGE_TAKEN_MULT : 1,
         maxHp: p.eff.maxHp,
         boss: !!opts.boss,
       })
@@ -269,12 +304,13 @@ export function tierKillBonus(game: Game, m: Monster, player: Player, parts: str
     giveXp(game, player, extraXp);
     parts.push(`· +${extraXp} XP ${T.name}`);
   }
-  if (T.coins > 0) {
-    const got = T.coins - addItem(player.inv, 'coin', T.coins);
+  const coins = talentCoins(player, T.coins);
+  if (coins > 0) {
+    const got = coins - addItem(player.inv, 'coin', coins);
     if (got > 0) parts.push(`+${got} ${ITEMS.coin.icon}`);
-    if (got < T.coins) overflow = true;
+    if (got < coins) overflow = true;
   }
-  if (Math.random() < T.gearChance) {
+  if (Math.random() < talentDropChance(player, T.gearChance)) {
     const slot = rollTierDrop(m.tier, game.world.day, player.cls);
     if (putSlot(player.inv, slot)) parts.push(`+ ${ITEMS[slot.item].icon} ${ITEMS[slot.item].name}`);
     else overflow = true;
@@ -289,6 +325,7 @@ export function tierKillBonus(game: Game, m: Monster, player: Player, parts: str
 export function damageMonster(game: Game, m: Monster, amount: number, attacker?: Attacker, showFx = true, crit = false): void {
   const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
   if (!(amount > 0) || !map || map.get(m.id) !== m) return;
+  if (attacker && 'player' in attacker) amount *= talentBossMult(attacker.player, m); // boss_slayer talent
   const def = MONSTERS[m.kind];
   const dealt = Math.min(amount, Math.max(0, m.hp));
   m.hp -= amount;
@@ -305,6 +342,7 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   }
   if (m.hp > 0) return;
   map.delete(m.id);
+  if (attacker && 'player' in attacker) onTalentKill(game, attacker.player); // bloodlust talent
   // Skill scrolls / fragments (scrollDrops.ts): the killer of a normal / elite / champion monster (not minions, not bosses).
   if (attacker && 'player' in attacker && !m.minionOf && !def.boss && !def.nestBoss && !def.dungeonBoss) {
     giveScrollDrop(game, attacker.player, killSource(m.tier));
@@ -344,8 +382,13 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   const parts: string[] = [];
   let overflow = false;
   if (!m.minionOf) {
-    for (const drop of def.drops) {
-      if (drop.chance !== undefined && Math.random() >= drop.chance) continue;
+    // Talents (scavenger, coin_finder) through rollMonsterDrops; round B hunter: +meat, +hide from beasts.
+    const drops = rollMonsterDrops(player, def.drops);
+    if (player.cls === 'hunter' && BEAST_KINDS.includes(m.kind)) {
+      const H = CLASS_PASSIVES.hunter;
+      drops.push({ item: 'raw_meat', qty: H.extraMeat }, { item: 'hide', qty: H.extraHide });
+    }
+    for (const drop of drops) {
       const got = drop.qty - addItem(player.inv, drop.item, drop.qty);
       if (got > 0) parts.push(`+${got} ${ITEMS[drop.item].icon}`);
       if (got < drop.qty) overflow = true;

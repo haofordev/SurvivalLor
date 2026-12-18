@@ -64,6 +64,7 @@ import {
   nearWater,
   removeItem,
   talentEffects,
+  marketOrderLimit,
   weaponStats,
   BODY_NORMAL,
   CHAPTERS,
@@ -479,7 +480,7 @@ export class Game implements Scene {
       },
       close,
     );
-    this.marketPanel = new MarketPanel({ username: this.status.username, getInv, send }, close);
+    this.marketPanel = new MarketPanel({ username: this.status.username, getInv, send, orderLimit: () => marketOrderLimit(this.talents) }, close);
     this.playersPanel = new PlayersPanel({ username: this.status.username, send }, close);
     this.tradePanel = new TradePanel({ getInv, send }, close);
     this.gatePanel = new GatePanel((id, floor) => {
@@ -662,7 +663,7 @@ export class Game implements Scene {
       players: this.playersPanel,
       trade: this.tradePanel,
       market: this.marketPanel,
-      shop: new ShopPanel({ getInv, send }, close),
+      shop: new ShopPanel({ getInv, send, getEffects: () => this.talents }, close),
       admin: this.adminPanel,
       help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day, () => this.togglePanel('changelog')),
       map: this.minimap.panel,
@@ -956,6 +957,7 @@ export class Game implements Scene {
     if (tSig !== this.talentSig) {
       this.talentSig = tSig;
       this.talents = talentEffects(this.me.talents ?? {}, this.me.level);
+      this.treasures.extraRange = this.talents.treasureRange;
       this.powerSig = '';
     }
     this.refreshPower();
@@ -1264,9 +1266,9 @@ export class Game implements Scene {
       if ((dx !== 0 || dy !== 0) && !this.input.mouseIn && this.touch) this.pa = Math.atan2(dy, dx);
       if (dx !== 0 || dy !== 0) {
         // Slower for a moment after every hit, gather, shot or skill (ATTACK_SLOW_*): no free hit-and-run.
-        // Class / attribute move speed (power.ts moveMult) and statuses (slow, root, iron wall) as on the server.
+        // Class / attribute move speed (power.ts moveMult), talent Lanh lẹ (eff.moveMult) and statuses (slow, root, iron wall) as on the server.
         const tiredMult = this.me.cond?.includes('exhausted') ? EXHAUSTED_MOVE : 1;
-        const base = PLAYER_SPEED * this.powerStats.moveMult * this.statusMove(now) * tiredMult;
+        const base = PLAYER_SPEED * this.powerStats.moveMult * this.talents.moveMult * this.statusMove(now) * tiredMult;
         const speed = now < this.slowUntil ? base * ATTACK_SLOW_MULT : base;
         const step = speed * dt;
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false);
@@ -2775,13 +2777,15 @@ function statusTip(id: StatusInst['id'], power: number, left: number): string {
     iron: `nhận ít hơn ${p}% sát thương, đi chậm`,
     rage: `+${p}% sát thương, đánh nhanh hơn, nhận thêm 10% sát thương`,
     counter: 'phản lại đòn quái đánh trúng',
-    spirit: 'linh thú tấn công quái gần nhất',
+    spirit: 'bạn đồng hành (linh thú, chó săn, máy bắn, sói linh hồn) tấn công quái gần nhất',
     evade: 'mọi đòn quái đều trượt',
     focus: `+${p}% chí mạng`,
     sick: 'thể lực hồi chậm, đói và khát nhanh, mất máu dần · uống thuốc thảo dược',
     infected: 'không hồi máu, mất máu dần · dùng thuốc sát trùng',
     clean: 'không bị nhiễm trùng',
     well_fed: 'hồi máu và thể lực nhanh hơn',
+    gather_boost: `sức thu thập +${p}%`,
+    venom_blade: 'đòn cận chiến làm quái trúng độc',
   };
   return `${what[id] ?? STATUSES[id].name} · còn ${Math.ceil(left)} giây${id === 'poison' || id === 'bleed' || id === 'burn' ? ' · 🧴 Thuốc giải chữa được' : ''}`;
 }

@@ -12,6 +12,7 @@ import {
 } from '../../shared/index';
 import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
 import { tauntedBy } from './monsterai';
+import { talentCoins } from './talentHooks';
 import type { Game } from './game';
 import { log } from './log';
 import { mulberry32 } from './mapgen';
@@ -182,7 +183,7 @@ export class BossSystem {
       if (dealt < BOSS_LOOT_MIN_SHARE * m.maxHp) continue;
       const p = game.players.get(key);
       if (!p) continue;
-      const coins = 40 + randomInt(0, 21);
+      const coins = talentCoins(p, 40 + randomInt(0, 21)); // coin_finder talent
       const shards = key === topKey ? 2 : 1;
       const lostCoins = addItem(p.inv, 'coin', coins);
       const lostShards = addItem(p.inv, 'ancient_shard', shards);

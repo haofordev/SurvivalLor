@@ -38,9 +38,13 @@
  */
 import type { AttrId, Attrs, ClassId, ItemId, Look } from './types';
 import type { SkillId } from './skills';
-import type { Tier } from './tiers';
+import { TIER_IDS, tierIndex, type Tier, type TierWeights } from './tiers';
 
-export const CLASS_IDS: ClassId[] = ['warrior', 'ranger', 'guardian', 'druid'];
+export const CLASS_IDS: ClassId[] = [
+  'warrior', 'ranger', 'guardian', 'druid',
+  'hunter', 'gatherer', 'engineer', 'healer', 'assassin', 'elementalist',
+  'summoner', 'forest_saint', 'night_warden', 'wanderer',
+];
 export const ATTR_IDS: AttrId[] = ['str', 'agi', 'vit', 'int', 'end'];
 
 export const ATTR_INFO: Record<AttrId, { name: string; short: string; icon: string; desc: string }> = {
@@ -71,7 +75,7 @@ export interface ClassDef {
   clue?: string;
   /** false = switched off (no scroll works, never dropped). Missing = true. */
   enabled?: boolean;
-  /** Attributes at level 1 (sum 25 for every class). */
+  /** Attributes at level 1 (sum 25 for tiers F..C; hidden classes more: B 27, A 28, S 29, SSS 32). */
   base: Attrs;
   /** Added every level after the first (sum 2 for every class). Fractions accumulate, totals are floored. */
   growth: Attrs;
@@ -122,6 +126,102 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     passive: 'Hồi máu ×1,25; sát thương phép +15%; kỹ năng tốn ít hơn 20% thể lực.',
     skills: ['nature_burst', 'poison_thorn', 'entangling_roots', 'healing_circle', 'spirit_companion', 'wrath_of_nature'],
     starter: ['wood_staff'],
+  },
+  // ---------------------------------------------------------------- round B (2026-12-18)
+  hunter: {
+    id: 'hunter', name: 'Thợ săn', icon: '🐾', color: '#b07a3a', role: 'Săn thú, bẫy, bắn cung', tier: 'E',
+    desc: 'Giỏi săn thú hoang: bắn cung, đặt bẫy, gọi chó săn, thu nhiều thịt và da.',
+    base: { str: 4, agi: 8, vit: 5, int: 2, end: 6 },
+    growth: { str: 0.25, agi: 1, vit: 0.5, int: 0, end: 0.25 },
+    passive: 'Cung +10% sát thương; +25% sát thương lên thú (sói, sói hóa ác, bọ độc, nai); thú bị hạ rơi thêm 1 thịt sống và 1 da thú.',
+    skills: ['snare_trap', 'poison_arrow', 'beast_call', 'volley', 'apex_predator'],
+    starter: ['bow'],
+    starterArrows: 30,
+  },
+  gatherer: {
+    id: 'gatherer', name: 'Thợ khai thác', icon: '⛏️', color: '#b8946a', role: 'Khai thác, cận chiến bằng rìu cuốc', tier: 'E',
+    desc: 'Tiều phu kiêm thợ mỏ: chặt, đập, hái nhanh hơn ai hết và đánh bằng chính rìu cuốc.',
+    base: { str: 8, agi: 3, vit: 6, int: 1, end: 7 },
+    growth: { str: 0.75, agi: 0, vit: 0.5, int: 0, end: 0.75 },
+    passive: 'Sức thu thập +2 với mọi nguồn; XP từ thu thập +25%; cầm rìu hoặc cuốc đánh quái +15% sát thương.',
+    skills: ['cleave_chop', 'deep_dig', 'rock_toss', 'quake_stomp', 'landslide'],
+    starter: [],
+  },
+  engineer: {
+    id: 'engineer', name: 'Kỹ sư', icon: '🔧', color: '#d0a040', role: 'Bom, bẫy, máy móc, giữ nhà', tier: 'D',
+    desc: 'Chế bom, bẫy điện, máy bắn tự động; tháp nhà bắn mạnh hơn, sửa nhà tốt hơn.',
+    base: { str: 5, agi: 5, vit: 6, int: 5, end: 4 },
+    growth: { str: 0.5, agi: 0.5, vit: 0.5, int: 0.5, end: 0 },
+    passive: 'Kỹ năng tầm xa +10%; tháp nhà mình +40% sát thương; sửa nhà mỗi gỗ hồi thêm 1 giáp.',
+    skills: ['firebomb', 'auto_turret', 'shock_trap', 'reinforced_plating', 'artillery'],
+    starter: ['stone_sword'],
+  },
+  healer: {
+    id: 'healer', name: 'Thầy lang', icon: '⚕️', color: '#6fd6b0', role: 'Hồi máu, giải độc, chữa bệnh', tier: 'D',
+    desc: 'Hồi máu cho cả đội, giải độc và bệnh, đầu độc quái bằng khí độc.',
+    base: { str: 2, agi: 3, vit: 7, int: 9, end: 4 },
+    growth: { str: 0, agi: 0, vit: 0.75, int: 1, end: 0.25 },
+    passive: 'Sức hồi máu ×1,4; đồ ăn, băng gạc, thuốc hồi thêm 50% máu; bệnh tự hết nhanh gấp đôi.',
+    skills: ['mend', 'purify', 'toxic_cloud', 'life_link', 'sanctuary'],
+    starter: ['wood_staff'],
+  },
+  assassin: {
+    id: 'assassin', name: 'Sát thủ', icon: '🗡️', color: '#7a5aa0', role: 'Chí mạng, đánh lén, né tránh', tier: 'C',
+    desc: 'Đánh nhanh, chí mạng cao, lướt qua bóng tối, tẩm độc lưỡi dao.',
+    base: { str: 6, agi: 10, vit: 4, int: 1, end: 4 },
+    growth: { str: 0.5, agi: 1, vit: 0.25, int: 0, end: 0.25 },
+    passive: 'Cận chiến +10%; +15% chí mạng, sát thương chí mạng +50%; đòn đầu vào quái còn đầy máu ×1,5.',
+    skills: ['backstab', 'shadow_step', 'throwing_knives', 'envenom', 'death_dance'],
+    starter: ['stone_sword'],
+  },
+  elementalist: {
+    id: 'elementalist', name: 'Pháp sư nguyên tố', icon: '🔥', color: '#ff7a3a', role: 'Phép lửa, băng, sét', tier: 'C',
+    desc: 'Gọi lửa, băng, sét: sát thương phép vùng rất lớn, làm bỏng, chậm, choáng.',
+    base: { str: 1, agi: 4, vit: 4, int: 11, end: 5 },
+    growth: { str: 0, agi: 0, vit: 0.5, int: 1.25, end: 0.25 },
+    passive: 'Sát thương phép +25%; hồi chiêu kỹ năng phép −10%.',
+    skills: ['fireball', 'frost_nova', 'lightning_bolt', 'elemental_ward', 'meteor'],
+    starter: ['wood_staff'],
+  },
+  summoner: {
+    id: 'summoner', name: 'Triệu hồi sư', icon: '👻', color: '#8ad0ff', role: 'Linh hồn, triệu hồi', tier: 'B',
+    hidden: true, clue: 'Những linh hồn dưới lòng đất chỉ nghe lời người hiểu thiên nhiên đã xuống tới tầng sâu.',
+    desc: 'Gọi linh hồn chiến đấu cùng mình, che chở đồng đội, gặt hồn quái.',
+    base: { str: 2, agi: 4, vit: 6, int: 11, end: 4 },
+    growth: { str: 0, agi: 0.25, vit: 0.5, int: 1.25, end: 0.25 },
+    passive: 'Sát thương phép +10%; linh thú, chó săn, máy bắn, sói linh hồn mạnh ×1,5 và ở lâu ×1,5.',
+    skills: ['spirit_wolf', 'soul_bolt', 'spirit_shield', 'soul_harvest', 'legion'],
+    starter: ['wood_staff'],
+  },
+  forest_saint: {
+    id: 'forest_saint', name: 'Kiếm thánh rừng', icon: '🌳', color: '#3fb860', role: 'Kiếm và phép của rừng', tier: 'A',
+    hidden: true, clue: 'Thanh kiếm ngủ trong rừng sâu chỉ thức dậy với chiến binh đã đốn ngàn cây.',
+    desc: 'Kiếm sĩ được rừng già chọn: chém xuyên, gai độc, rễ cổ thụ, tự hồi máu.',
+    base: { str: 9, agi: 5, vit: 6, int: 5, end: 3 },
+    growth: { str: 0.75, agi: 0.25, vit: 0.5, int: 0.5, end: 0.4 },
+    passive: 'Cận chiến và phép +20%; sức hồi máu ×1,2; +10 thủ.',
+    skills: ['leaf_blade', 'forest_embrace', 'thorn_whirl', 'ancient_root', 'verdant_judgment'],
+    starter: ['stone_sword'],
+  },
+  night_warden: {
+    id: 'night_warden', name: 'Kẻ gác đêm', icon: '🌙', color: '#4a5aa8', role: 'Chiến đấu ban đêm', tier: 'S',
+    hidden: true, clue: 'Kẻ đứng ngoài màn sương suốt đêm trăng máu và vẫn thấy bình minh.',
+    desc: 'Người canh giữ màn đêm: ban đêm mạnh hơn hẳn và không bị màn sương làm yếu.',
+    base: { str: 9, agi: 7, vit: 7, int: 2, end: 4 },
+    growth: { str: 0.8, agi: 0.6, vit: 0.6, int: 0, end: 0.5 },
+    passive: 'Ban đêm: +30% sát thương, nhận ít hơn 20% sát thương, màn sương không làm yếu (vẫn bị quái săn).',
+    skills: ['moon_slash', 'night_vigil', 'shadow_hunt', 'warding_lantern', 'eternal_night'],
+    starter: ['spear'],
+  },
+  wanderer: {
+    id: 'wanderer', name: 'Người lữ hành vĩnh cửu', icon: '🌍', color: '#f0e6a0', role: 'Toàn năng', tier: 'SSS',
+    hidden: true, clue: 'Người đã đi khắp thế gian, mang trong mình bốn con đường.',
+    desc: 'Người đã đi khắp thế gian: mọi chỉ số cao, mọi loại sát thương đều mạnh.',
+    base: { str: 7, agi: 7, vit: 7, int: 4, end: 7 },
+    growth: { str: 0.6, agi: 0.6, vit: 0.6, int: 0.6, end: 0.6 },
+    passive: 'Mọi sát thương +15%; chạy nhanh +10%; XP +10%.',
+    skills: ['traveler_strike', 'wind_walk', 'star_shower', 'timeless', 'worlds_end'],
+    starter: [],
   },
 };
 
@@ -183,12 +283,77 @@ export function totalAttrs(cls: ClassId | null, level: number, alloc: Partial<At
 export const CLASS_CHANGE_COMBAT_SEC = 10;
 
 /** The scroll item of each class. */
-export const CLASS_SCROLLS: Record<ClassId, ItemId> = {
-  warrior: 'scroll_warrior',
-  ranger: 'scroll_ranger',
-  guardian: 'scroll_guardian',
-  druid: 'scroll_druid',
+export const CLASS_SCROLLS = Object.fromEntries(CLASS_IDS.map((c) => [c, `scroll_${c}`])) as Record<ClassId, ItemId>;
+
+// ---------------------------------------------------------------- round B (2026-12-18): new class sources, hidden classes
+
+/**
+ * Class scroll drops (non-hidden, enabled classes; the tier picks among classes of that tier, uniformly). Iron and
+ * relic treasure chests, nest boss and dungeon boss contributors (+classScrollFloorBonus × floor), ancient guardian
+ * contributors. Rolled by the server next to SCROLL_DROPS (scrolls.ts).
+ */
+export const CLASS_SCROLL_DROPS: Record<'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss', { chance: number; tiers: TierWeights }> = {
+  treasure: { chance: 0.03, tiers: { E: 70, D: 25, C: 5 } },
+  nest_boss: { chance: 0.06, tiers: { E: 40, D: 40, C: 20 } },
+  dungeon_boss: { chance: 0.06, tiers: { D: 50, C: 50 } },
+  world_boss: { chance: 0.2, tiers: { C: 100 } },
 };
+export const CLASS_SCROLL_FLOOR_BONUS = 0.01;
+
+/** Class scrolls sold by the shop (coins each); only tier E. Buy-back follows SHOP_BUYBACK. */
+export const CLASS_SCROLL_SHOP: Partial<Record<ClassId, number>> = { hunter: 800, gatherer: 800 };
+
+/** A non-hidden enabled class of `tier` (the next lower tier that has one), or null. */
+export function pickDropClass(tier: Tier, rand: () => number = Math.random): ClassId | null {
+  for (let i = tierIndex(tier); i >= 0; i--) {
+    const pool = CLASS_IDS.filter((c) => CLASSES[c].tier === TIER_IDS[i] && !CLASSES[c].hidden && CLASSES[c].enabled !== false);
+    if (pool.length) return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))];
+  }
+  return null;
+}
+
+/**
+ * Feats the server counts per character (Player.feats, saved, never sent to other players) for hidden classes:
+ * deepestFloor: deepest dungeon floor reached; trees: trees felled (last hit); fogBloodMoon: Blood Moon nights survived
+ * to dawn after ≥ FOG_BLOOD_MOON_SEC in the night fog that night; walked: tiles walked in the open world;
+ * biomes: distinct home regions (forest / rocky / meadow) entered.
+ */
+export type FeatId = 'deepestFloor' | 'trees' | 'fogBloodMoon' | 'walked' | 'biomes';
+export type Feats = Partial<Record<FeatId, number>>;
+export const FOG_BLOOD_MOON_SEC = 90;
+
+export interface HiddenUnlock {
+  level: number;
+  /** All of these classes unlocked. */
+  classes?: ClassId[];
+  /** At least this many classes unlocked. */
+  classCount?: number;
+  feats: Feats;
+}
+
+/**
+ * Hidden classes: when every condition holds (checked by the server on level-up, feat changes and class unlocks),
+ * the class is unlocked directly (no scroll), with ALL its non-ultimate skills at level 1; banner + chat announce
+ * ("Bí mật được hé lộ"). The UI shows only CLASSES[cls].clue until then. Their scrolls (scroll_<cls>) are bound and
+ * never dropped (admin only).
+ */
+export const HIDDEN_UNLOCKS: Partial<Record<ClassId, HiddenUnlock>> = {
+  summoner: { level: 12, classes: ['druid'], feats: { deepestFloor: 5 } },
+  forest_saint: { level: 15, classes: ['warrior'], feats: { trees: 1000 } },
+  night_warden: { level: 18, feats: { fogBloodMoon: 1 } },
+  wanderer: { level: 25, classCount: 4, feats: { walked: 50000, biomes: 3 } },
+};
+
+/** Whether the hidden class `cls` is earned now (false for non-hidden classes). */
+export function hiddenUnlockMet(cls: ClassId, level: number, classes: readonly ClassId[], feats: Feats): boolean {
+  const u = HIDDEN_UNLOCKS[cls];
+  if (!u) return false;
+  if (level < u.level) return false;
+  if (u.classes && !u.classes.every((c) => classes.includes(c))) return false;
+  if (u.classCount && classes.length < u.classCount) return false;
+  for (const [k, v] of Object.entries(u.feats) as [FeatId, number][]) if ((feats[k] ?? 0) < v) return false;
+  return true;
+}
 
 /** Cleans a saved unlocked-classes list: known enabled class ids, no duplicates, in CLASS_IDS order. */
 export function sanitizeClassList(v: unknown): ClassId[] {

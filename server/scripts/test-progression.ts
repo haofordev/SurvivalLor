@@ -25,6 +25,7 @@ import {
   INV_SIZE,
   STARTER_SKILLS,
   TALENT_LEARN_ESSENCE,
+  TALENT_ORDER,
   TALENT_UPGRADE_ESSENCE,
   TIER_IDS,
   addItem,
@@ -203,9 +204,9 @@ await check('wheel: one spin; saved to world.json before S2C wheel; tier owned +
 
 await check('wheel: rolled tier never lowers an owned / base tier (maxTier); odds roughly WHEEL_ODDS', () => {
   const p = playerFromSave('w', { name: 'w', level: 1, goal: 0, talentV: 2, talents: { strength: 'S' }, talentBase: { strength: 'S' } } as never, world);
-  // rand: first call picks the tier (0 → F), second the talent (strength is TALENT_ORDER[3]).
+  // rand: first call picks the tier (0 → F), second the talent (strength's index in TALENT_ORDER; round B: 42 talents).
   let k = 0;
-  const seq = [0, 3.5 / 13];
+  const seq = [0, (TALENT_ORDER.indexOf('strength') + 0.5) / TALENT_ORDER.length];
   const r = applyWheel(p, () => seq[k++ % 2]);
   assert(r.tier === 'F' && r.talent === 'strength' && p.talents.strength === 'S' && p.talentBase.strength === 'S', `${JSON.stringify(r)} ${JSON.stringify(p.talents)}`);
   const counts: Record<string, number> = {};

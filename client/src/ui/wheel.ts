@@ -87,7 +87,7 @@ export class TalentWheel {
             odds,
             el('div', {
               class: 'muted wheel-note',
-              text: 'Ra ngẫu nhiên một thiên phú (trong 13 loại) ở một bậc. Bậc càng cao hiệu ứng càng mạnh (F = 1 … SSS = 8 cấp). Đây là bậc gốc: tẩy thiên phú không mất. Mỗi nhân vật quay một lần.',
+              text: `Ra ngẫu nhiên một thiên phú (trong ${TALENT_ORDER.filter((id) => TALENTS[id].enabled !== false).length} loại, 9 nhánh) ở một bậc. Bậc càng cao hiệu ứng càng mạnh (F = 1 … SSS = 8 cấp). Đây là bậc gốc: tẩy thiên phú không mất. Mỗi nhân vật quay một lần.`,
             }),
             this.reveal,
             el('div', { class: 'wheel-actions' }, [this.spinBtn, this.okBtn, this.laterBtn]),

@@ -189,7 +189,8 @@ export class ClassPicker {
     this.look = { ...initialLook };
     this.editor = new LookEditor(this.look, (l) => (this.look = l));
     const grid = el('div', { class: 'cp-cards' });
-    for (const id of CLASS_IDS) {
+    // "Chọn con đường" offers the four starting classes (tier F); round B classes come from drops, the shop and hidden feats.
+    for (const id of CLASS_IDS.filter((c) => CLASSES[c].tier === 'F' && !CLASSES[c].hidden && CLASSES[c].enabled !== false)) {
       const c = CLASSES[id];
       const card = el('div', { class: 'cp-card', role: 'button', tabindex: '0' }, [
         el('div', { class: 'cp-card-head' }, [

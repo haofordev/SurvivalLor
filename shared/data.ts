@@ -5,6 +5,7 @@
  */
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem, type BlueprintId, type ProcState } from './survival';
 import { SKILLS, SKILL_IDS, type SkillId } from './skills';
+import { CLASSES, CLASS_IDS } from './classes';
 import { scrollBound, skillScrollItem } from './scrolls';
 import type { BiomeId, ClassId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StationType, StatusId, TreasureTier } from './types';
 
@@ -108,6 +109,19 @@ function blueprintItems(): Record<`bp_${BlueprintId}`, ItemDef> {
   return out;
 }
 
+/** The scroll_* class scroll items, one per class (classes.ts CLASS_SCROLLS); hidden classes' scrolls are bound. */
+function classScrollItems(): Record<`scroll_${ClassId}`, ItemDef> {
+  const out = {} as Record<`scroll_${ClassId}`, ItemDef>;
+  for (const c of CLASS_IDS) {
+    const item = `scroll_${c}` as const;
+    out[item] = {
+      id: item, name: `Cuộn ${CLASSES[c].name}`, icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: c,
+      ...(CLASSES[c].hidden ? { bound: true } : {}),
+    };
+  }
+  return out;
+}
+
 /** The sk_* Skill Scroll items, one per skill (scrolls.ts). */
 function skillScrollItems(): Record<`sk_${SkillId}`, ItemDef> {
   const out = {} as Record<`sk_${SkillId}`, ItemDef>;
@@ -180,10 +194,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   /** Reforge stone: re-rolls the affixes of one weapon / gear piece (C2S reforge, rarity.ts). */
   reforge_stone: { id: 'reforge_stone', name: 'Đá rèn', icon: '💠', kind: 'resource', maxStack: STACK_MAX },
   // Class scrolls (2026-12-18): the story goal "Chọn con đường" gives one of the player's choice; they can be traded.
-  scroll_warrior: { id: 'scroll_warrior', name: 'Cuộn Chiến binh', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'warrior' },
-  scroll_ranger: { id: 'scroll_ranger', name: 'Cuộn Xạ thủ', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'ranger' },
-  scroll_guardian: { id: 'scroll_guardian', name: 'Cuộn Hộ vệ', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'guardian' },
-  scroll_druid: { id: 'scroll_druid', name: 'Cuộn Druid', icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: 'druid' },
+  // Class scrolls (Cuộn lớp): one per class, generated from CLASSES (round B 2026-12-18; hidden classes bound).
+  ...classScrollItems(),
   // ---- Survival 2026-12-18 (survival.ts). Water ladder: dirty < filtered < water (clean) < pure.
   empty_bottle: { id: 'empty_bottle', name: 'Bình rỗng', icon: '🫙', kind: 'resource', maxStack: STACK_MAX },
   water_dirty: { id: 'water_dirty', name: 'Nước chưa lọc', icon: '🥤', kind: 'food', maxStack: STACK_MAX, thirst: 0.4, stamina: 20, illness: 0.25, returns: 'empty_bottle' },

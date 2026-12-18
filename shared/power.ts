@@ -19,7 +19,7 @@ import { attrPointsForLevel, totalAttrs } from './classes';
 import { COMBAT } from './combat';
 import { affixAttrs, sumAffixes } from './rarity';
 import type { TalentEffects } from './progression';
-import type { Attrs, ClassId, Equipment, Slot } from './types';
+import type { Attrs, ClassId, Equipment, MonsterKind, Slot } from './types';
 
 /** What one attribute point does (power.ts reads only this table). */
 export const ATTR_SCALING = {
@@ -59,7 +59,30 @@ export const CLASS_PASSIVES = {
   ranger: { ranged: 0.15, crit: 0.1, range: 1.5, markBonus: 0.15 },
   guardian: { defMult: 1.25, defFlat: 10, taken: 0.9 },
   druid: { heal: 1.25, magic: 0.15, skillStamina: 0.8 },
+  // Round B (2026-12-18). Static parts are folded in computePower; the rest is applied by the server where noted.
+  /** beast: × (1 + beast) damage on BEAST_KINDS (server); extra meat / hide on beasts killed (server). */
+  hunter: { ranged: 0.1, beast: 0.25, extraMeat: 1, extraHide: 1 },
+  /** gather: + gather power on every node kind (server, like the talents); gatherXp: × XP from gathering (server);
+   * toolMelee: melee × (1 + toolMelee) while holding an axe or pickaxe (server). */
+  gatherer: { gather: 2, gatherXp: 0.25, toolMelee: 0.15 },
+  /** turret: own house turret damage × (1 + turret) (server); repair: + armor per wood (server). */
+  engineer: { ranged: 0.1, turret: 0.4, repair: 1 },
+  /** itemHeal: hp from food / medicine items × (1 + itemHeal) (server); illness: sick / infected duration × (server). */
+  healer: { heal: 1.4, itemHeal: 0.5, illness: 0.5 },
+  /** opener: × damage on a monster at full hp (server). */
+  assassin: { melee: 0.1, crit: 0.15, critDmg: 0.5, opener: 1.5 },
+  elementalist: { magic: 0.25, magicCd: 0.9 },
+  /** spirit: spirit-type selfStatus (spirit companion, beast call, auto turret, spirit wolf) power and duration × (server). */
+  summoner: { magic: 0.1, spirit: 1.5 },
+  forest_saint: { melee: 0.2, magic: 0.2, heal: 1.2, defFlat: 10 },
+  /** Night only (server): damage × (1 + nightDamage), taken × nightTaken, no night-fog penalties (fogImmune). */
+  night_warden: { nightDamage: 0.3, nightTaken: 0.8, fogImmune: true },
+  /** all: every damage type; move: move speed; xp: every XP gain × (1 + xp) (server). */
+  wanderer: { all: 0.15, move: 0.1, xp: 0.1 },
 } as const;
+
+/** Monster kinds the hunter's passive counts as beasts. */
+export const BEAST_KINDS: MonsterKind[] = ['wolf', 'corrupted_wolf', 'poison_crawler', 'deer'];
 
 /** Attack cooldown never goes below this fraction of the weapon's (talent and AGI and rage together). */
 export const MIN_COOLDOWN_MULT = 0.45;
@@ -85,7 +108,7 @@ export interface PowerStats {
   critMult: number;
   /** Weapon cooldown × this (AGI); combined with the agility talent in withPower, floored at MIN_COOLDOWN_MULT. */
   attackSpeedMult: number;
-  /** Cooldown × this for magic (druid) skills (INT). */
+  /** Cooldown × this for magic skills (skillDamageType 'magic'; INT, elementalist passive). Before round B: druid-tree skills only. */
   magicCdMult: number;
   /** Total defense points: (gear def + def affixes + END) × guardian, + guardian flat. Used as 100 / (100 + def). */
   def: number;
@@ -134,21 +157,29 @@ export function computePower(i: PowerInputs): PowerStats {
   const R = CLASS_PASSIVES.ranger;
   const G = CLASS_PASSIVES.guardian;
   const D = CLASS_PASSIVES.druid;
+  const P = CLASS_PASSIVES;
   const c = i.cls;
+  // Round B static passives: + fraction per damage type.
+  const allB = c === 'wanderer' ? P.wanderer.all : 0;
+  const meleeB = allB + (c === 'warrior' ? W.melee : c === 'assassin' ? P.assassin.melee : c === 'forest_saint' ? P.forest_saint.melee : 0);
+  const rangedB = allB + (c === 'ranger' ? R.ranged : c === 'hunter' ? P.hunter.ranged : c === 'engineer' ? P.engineer.ranged : 0);
+  const magicB = allB + (c === 'druid' ? D.magic : c === 'elementalist' ? P.elementalist.magic : c === 'summoner' ? P.summoner.magic : c === 'forest_saint' ? P.forest_saint.magic : 0);
 
-  const meleeMult = (1 + S.strMelee * a.str) * (c === 'warrior' ? 1 + W.melee : 1);
-  const rangedMult = (1 + S.agiRanged * a.agi) * (c === 'ranger' ? 1 + R.ranged : 1);
-  const magicMult = (1 + S.intMagic * a.int) * (c === 'druid' ? 1 + D.magic : 1);
-  const critBonus = S.agiCritMax * dr(a.agi, S.agiCritK) + (c === 'ranger' ? R.crit : 0) + (aff.crit ?? 0) / 100;
-  const critMult = COMBAT.critMult + (aff.critDmg ?? 0) / 100;
+  const meleeMult = (1 + S.strMelee * a.str) * (1 + meleeB);
+  const rangedMult = (1 + S.agiRanged * a.agi) * (1 + rangedB);
+  const magicMult = (1 + S.intMagic * a.int) * (1 + magicB);
+  const critBonus = S.agiCritMax * dr(a.agi, S.agiCritK) + (c === 'ranger' ? R.crit : c === 'assassin' ? P.assassin.crit : 0) + (aff.crit ?? 0) / 100;
+  const critMult = COMBAT.critMult + (aff.critDmg ?? 0) / 100 + (c === 'assassin' ? P.assassin.critDmg : 0);
   const attackSpeedMult = 1 - S.agiSpeedMax * dr(a.agi, S.agiSpeedK);
-  const magicCdMult = 1 - S.intCdMax * dr(a.int, S.intCdK);
+  const magicCdMult = (1 - S.intCdMax * dr(a.int, S.intCdK)) * (c === 'elementalist' ? P.elementalist.magicCd : 1);
   let def = i.gearDef + (aff.def ?? 0) + S.endDef * a.end;
   if (c === 'guardian') def = def * G.defMult + G.defFlat;
+  if (c === 'forest_saint') def += P.forest_saint.defFlat;
   const atk = i.gearAtk + (aff.atk ?? 0);
   const pen = aff.pen ?? 0;
-  const healMult = (1 + S.intHeal * a.int + (aff.heal ?? 0) / 100) * (c === 'druid' ? D.heal : 1);
-  const moveMult = 1 + S.agiMoveMax * dr(a.agi, S.agiMoveK);
+  const healClass = c === 'druid' ? D.heal : c === 'healer' ? P.healer.heal : c === 'forest_saint' ? P.forest_saint.heal : 1;
+  const healMult = (1 + S.intHeal * a.int + (aff.heal ?? 0) / 100) * healClass;
+  const moveMult = (1 + S.agiMoveMax * dr(a.agi, S.agiMoveK)) * (c === 'wanderer' ? 1 + P.wanderer.move : 1);
   const maxHpMult = 1 + S.vitHp * a.vit;
   const maxStaminaMult = 1 + S.endStamina * a.end;
   const staminaRegenMult = 1 + S.endRegen * a.end;

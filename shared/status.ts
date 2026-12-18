@@ -55,6 +55,9 @@ export const STATUSES: Record<StatusId, StatusDef> = {
   infected: { id: 'infected', name: 'Nhiễm trùng', icon: '🦠', buff: false, kind: 'debuff', color: '#a05ad0' },
   clean: { id: 'clean', name: 'Sát trùng', icon: '🧪', buff: true, kind: 'buff', color: '#8fd8e8' },
   well_fed: { id: 'well_fed', name: 'No đủ chất', icon: '😋', buff: true, kind: 'buff', color: '#f0b050' },
+  // Round B classes 2026-12-18.
+  gather_boost: { id: 'gather_boost', name: 'Đào sâu', icon: '⛏️', buff: true, kind: 'buff', color: '#d8b46a' },
+  venom_blade: { id: 'venom_blade', name: 'Tẩm độc', icon: '🗡️', buff: true, kind: 'buff', color: '#8be04a' },
 };
 
 export const STATUS_IDS = Object.keys(STATUSES) as StatusId[];

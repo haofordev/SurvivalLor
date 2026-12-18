@@ -120,6 +120,8 @@ const RUNE = mat('#8fd8ff', { emissive: true });
 const FLETCH = mat('#f0ece0');
 const FLETCH_RED = mat('#c83a2a');
 const CHAIN = mat('#7d858f', { shiny: true });
+const PLAID = mat('#a85a2a');
+const SCARF = mat('#a83a2a');
 const MOUTH = mat('#9a4a44', { flat: true });
 
 interface Outfit {
@@ -147,7 +149,26 @@ interface Outfit {
   /** Torso detail shader (class look). */
   torso: (s: Sample, sh: TorsoCtx) => Mat | undefined;
   sleeveWide: number;
+  // ---- round B (2026-12-18) extras; missing = the round 1 look (druid colors for robe / cuffs, green hood rim).
+  /** Hood rim color. */
+  hoodRim?: Mat;
+  /** Robe hem band and front seam. */
+  robeHem?: Mat;
+  robeSeam?: Mat;
+  /** Cuff of wide sleeves. */
+  cuff?: Mat;
+  /** Short mantle over the shoulders (druid: green). */
+  mantle?: Mat;
+  /** Accessories drawn on top (see drawExtras). */
+  extras?: Extra[];
 }
+
+/**
+ * Accessories of the round B classes: hardhat (gatherer), goggles + toolbelt (engineer), mask (assassin), wizard hat
+ * + flame in hand (elementalist), wisps (summoner), leaves on shoulders + leaf crown (forest saint), lantern (night
+ * warden), fur collar (hunter), traveler hat + backpack (wanderer), healer cross badge.
+ */
+type Extra = 'hardhat' | 'goggles' | 'toolbelt' | 'mask' | 'wizhat' | 'flame' | 'wisps' | 'leaves' | 'lantern' | 'fur' | 'hat' | 'pack';
 
 interface TorsoCtx {
   beltU: number;
@@ -243,7 +264,7 @@ function outfitOf(cls: ClassId | null, tier: number): Outfit {
       return {
         shirt: CLOTH.purple, sleeve: CLOTH.purple, forearm: CLOTH.purple, glove: null, pants: CLOTH.purpleDark, shin: CLOTH.purpleDark,
         boots: LEATHER_DARK, belt: CLOTH.mantle, buckle: GOLD, pauldron: null, pauldronR: 0, cape: null, capeTrim: null, capeLen: 0,
-        hood: null, helmet: false, robe: CLOTH.purple, skirt: null, circlet: true, quiver: false, shield: false, sleeveWide: 0.03,
+        hood: null, helmet: false, robe: CLOTH.purple, skirt: null, circlet: true, quiver: false, shield: false, sleeveWide: 0.03, mantle: CLOTH.mantle,
         torso: (s, c) => {
           const t = tierTorso(s, c, cls);
           if (t) return t;
@@ -253,6 +274,192 @@ function outfitOf(cls: ClassId | null, tier: number): Outfit {
           return undefined;
         },
       };
+    // ---------------------------------------------------------------- round B classes (2026-12-18)
+    case 'hunter': {
+      // fur and leather: brown jerkin, fur shoulders and collar, short pelt cape, quiver; bow is the starter weapon
+      const jerkin = mat('#7a5232');
+      const fur = mat('#a08a6a');
+      return {
+        shirt: jerkin, sleeve: LEATHER, forearm: LEATHER_DARK, glove: LEATHER_DARK, pants: mat('#4a4030'), shin: mat('#4a4030'),
+        boots: mat('#3e2a1c'), belt: LEATHER_DARK, buckle: mat('#e8dcc0'), pauldron: fur, pauldronR: 0.08, cape: mat('#8a6e4e'),
+        capeTrim: fur, capeLen: 0.36, hood: null, helmet: false, robe: null, skirt: null, circlet: false, quiver: true, shield: false,
+        sleeveWide: 0, extras: ['fur'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls) ?? beltFx(s, c);
+          if (t) return t;
+          if (Math.abs(s.u - (c.chestU - 0.05) - s.r * 1.0) < 0.017) return LEATHER_DARK; // quiver strap
+          if (s.nf > 0.3 && Math.abs(Math.sin(s.u * 160 + s.r * 40)) > 0.94) return fur; // fur patches
+          return undefined;
+        },
+      };
+    }
+    case 'gatherer': {
+      // work clothes: orange work shirt with rolled sleeves, denim overalls, work gloves, yellow hard hat
+      const shirt = mat('#c8783a');
+      const denim = mat('#3a5a8a');
+      return {
+        shirt, sleeve: shirt, forearm: null, glove: mat('#c8a060'), pants: denim, shin: denim, boots: mat('#5a3a1c'),
+        belt: LEATHER_DARK, buckle: STEEL, pauldron: null, pauldronR: 0, cape: null, capeTrim: null, capeLen: 0, hood: null,
+        helmet: false, robe: null, skirt: null, circlet: false, quiver: false, shield: false, sleeveWide: 0, extras: ['hardhat'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls);
+          if (t) return t;
+          // overall bib and straps
+          if (s.nf > 0.1 && Math.abs(s.r) < 0.05 && s.u < c.chestU - 0.01) return s.nf > 0.7 && Math.abs(s.r) < 0.012 && Math.abs(s.u - (c.chestU - 0.06)) < 0.015 ? STEEL : denim;
+          if (Math.abs(Math.abs(s.r) - 0.045) < 0.012 && s.u >= c.chestU - 0.01) return denim;
+          if (s.u < c.beltU + 0.01) return denim;
+          if (Math.abs(Math.sin(s.u * 90)) > 0.93 || Math.abs(Math.sin(s.r * 90)) > 0.95) return PLAID; // plaid
+          return undefined;
+        },
+      };
+    }
+    case 'engineer': {
+      // steel-blue work coat, leather apron, tool belt with pouches, brass goggles on the forehead
+      const coat = mat('#4a5a6a');
+      const apron = mat('#7a5232');
+      return {
+        shirt: coat, sleeve: coat, forearm: LEATHER, glove: LEATHER_DARK, pants: mat('#3a3a40'), shin: mat('#3a3a40'), boots: LEATHER_DARK,
+        belt: LEATHER_DARK, buckle: GOLD, pauldron: STEEL_DARK, pauldronR: 0.06, cape: null, capeTrim: null, capeLen: 0, hood: null,
+        helmet: false, robe: null, skirt: apron, circlet: false, quiver: false, shield: false, sleeveWide: 0, extras: ['goggles', 'toolbelt'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls) ?? beltFx(s, c);
+          if (t) return t;
+          if (s.nf > 0.35 && Math.abs(s.r) < 0.055 && s.u < c.chestU + 0.01) return Math.abs(s.u - (c.chestU - 0.08)) < 0.02 && s.nf > 0.8 ? LEATHER_DARK : apron; // apron + pocket
+          if (Math.abs(Math.abs(s.r) - 0.05) < 0.01 && s.nf > 0 && s.u >= c.chestU + 0.01) return LEATHER_DARK; // apron straps
+          return undefined;
+        },
+      };
+    }
+    case 'healer': {
+      // white robe with teal trim, teal cross on the chest, teal mantle
+      const white = mat('#eae6dc');
+      const teal = mat('#3fb0a0');
+      const tealDark = mat('#2a7a70');
+      return {
+        shirt: white, sleeve: white, forearm: white, glove: null, pants: mat('#cfc8b8'), shin: mat('#cfc8b8'), boots: mat('#8a6a4a'),
+        belt: teal, buckle: GOLD, pauldron: null, pauldronR: 0, cape: null, capeTrim: null, capeLen: 0, hood: null, helmet: false,
+        robe: white, skirt: null, circlet: false, quiver: false, shield: false, sleeveWide: 0.03, robeHem: teal, robeSeam: tealDark, cuff: teal,
+        mantle: teal,
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls);
+          if (t) return t;
+          if (Math.abs(s.u - c.beltU) < 0.016) return teal;
+          // teal cross
+          if (s.nf > 0.55 && ((Math.abs(s.r) < 0.012 && Math.abs(s.u - (c.chestU - 0.08)) < 0.05) || (Math.abs(s.u - (c.chestU - 0.07)) < 0.012 && Math.abs(s.r) < 0.04))) return teal;
+          return undefined;
+        },
+      };
+    }
+    case 'assassin': {
+      // dark leathers, purple sash, dark hood and a face mask, short scarf
+      const dark = mat('#2a2530');
+      const purple = mat('#5a2a6a');
+      return {
+        shirt: dark, sleeve: dark, forearm: LEATHER_DARK, glove: mat('#1a1418'), pants: mat('#24202a'), shin: mat('#24202a'), boots: mat('#18141a'),
+        belt: purple, buckle: STEEL, pauldron: null, pauldronR: 0, cape: purple, capeTrim: null, capeLen: 0.46, hood: mat('#2a2230'),
+        helmet: false, robe: null, skirt: null, circlet: false, quiver: false, shield: false, sleeveWide: 0, hoodRim: purple, extras: ['mask'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls) ?? beltFx(s, c);
+          if (t) return t;
+          if (Math.abs(s.u - (c.chestU - 0.03) + s.r * 1.2) < 0.02) return purple; // sash
+          if (s.nf > 0.5 && Math.abs(s.r - 0.03) < 0.008 && s.u < c.chestU) return STEEL_DARK; // knife sheath
+          return undefined;
+        },
+      };
+    }
+    case 'elementalist': {
+      // orange-red robe, glowing ember hem, gold sash, pointed hat, a flame in the left hand
+      const robe = mat('#c8401a');
+      const dark = mat('#7a1e10');
+      return {
+        shirt: robe, sleeve: robe, forearm: robe, glove: null, pants: dark, shin: dark, boots: LEATHER_DARK, belt: GOLD, buckle: ROYAL,
+        pauldron: null, pauldronR: 0, cape: null, capeTrim: null, capeLen: 0, hood: null, helmet: false, robe, skirt: null, circlet: false,
+        quiver: false, shield: false, sleeveWide: 0.03, robeHem: mat('#ffb040', { emissive: true }), robeSeam: dark, cuff: GOLD, extras: ['wizhat', 'flame'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls);
+          if (t) return t;
+          if (Math.abs(s.u - c.beltU) < 0.016) return GOLD;
+          if (s.nf > 0.4 && Math.abs(Math.abs(s.r) * 1.4 - (c.chestU + 0.04 - s.u)) < 0.016 && s.u > c.beltU) return GOLD; // V collar
+          return undefined;
+        },
+      };
+    }
+    case 'summoner': {
+      // pale blue robe and hood, glowing rune hem, spirit wisps by the hands
+      const pale = mat('#a8d4f0');
+      const deep = mat('#5a8ab0');
+      return {
+        shirt: pale, sleeve: pale, forearm: pale, glove: null, pants: deep, shin: deep, boots: mat('#3a4a6a'), belt: deep, buckle: mat('#c8f0ff', { emissive: true }),
+        pauldron: null, pauldronR: 0, cape: null, capeTrim: null, capeLen: 0, hood: pale, helmet: false, robe: pale, skirt: null, circlet: false,
+        quiver: false, shield: false, sleeveWide: 0.03, hoodRim: deep, robeHem: mat('#c8f0ff', { emissive: true }), robeSeam: deep, cuff: deep, extras: ['wisps'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls);
+          if (t) return t;
+          if (Math.abs(s.u - c.beltU) < 0.016) return deep;
+          if (s.nf > 0.6 && Math.abs(s.r) < 0.02 && Math.abs(s.u - (c.chestU - 0.06)) < 0.02) return RUNE; // soul gem
+          return undefined;
+        },
+      };
+    }
+    case 'forest_saint': {
+      // green armor, leaves on the shoulders, leaf crown, moss cape with gold trim
+      const armor = mat('#3f8a4a', { shiny: true });
+      const armorDark = mat('#2a5a32', { shiny: true });
+      return {
+        shirt: armor, sleeve: armorDark, forearm: armor, glove: armorDark, pants: mat('#2a4a2a'), shin: armor, boots: mat('#4a3420'),
+        belt: LEATHER_DARK, buckle: GOLD, pauldron: mat('#5fae4a', { shiny: true }), pauldronR: 0.085, cape: mat('#2f6a30'), capeTrim: GOLD,
+        capeLen: 0.18, hood: null, helmet: false, robe: null, skirt: mat('#3f7a36'), circlet: false, quiver: false, shield: false, sleeveWide: 0,
+        extras: ['leaves'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls) ?? beltFx(s, c);
+          if (t) return t;
+          // gold leaf emblem
+          if (s.nf > 0.6 && Math.abs(s.r) < 0.03 - Math.abs(s.u - (c.chestU - 0.06)) * 0.6 && Math.abs(s.u - (c.chestU - 0.06)) < 0.045) return GOLD;
+          if (s.u > c.chestU + 0.04) return armorDark;
+          return undefined;
+        },
+      };
+    }
+    case 'night_warden': {
+      // dark blue plate, silver trim, night cape, a lantern at the hip
+      const plate = mat('#2a3a6a', { shiny: true });
+      const plateDark = mat('#1a2448', { shiny: true });
+      const silver = mat('#c8d0e8', { shiny: true });
+      return {
+        shirt: plate, sleeve: plateDark, forearm: plate, glove: STEEL_DARK, pants: mat('#1a2040'), shin: plate, boots: plateDark,
+        belt: LEATHER_DARK, buckle: silver, pauldron: mat('#3a4a8a', { shiny: true }), pauldronR: 0.085, cape: mat('#141a3a'), capeTrim: silver,
+        capeLen: 0.14, hood: null, helmet: false, robe: null, skirt: plateDark, circlet: false, quiver: false, shield: false, sleeveWide: 0, extras: ['lantern'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls) ?? beltFx(s, c);
+          if (t) return t;
+          // silver crescent moon on the chest
+          const du = s.u - (c.chestU - 0.06);
+          const d1 = Math.hypot(s.r, du);
+          const d2 = Math.hypot(s.r - 0.014, du + 0.004);
+          if (s.nf > 0.55 && d1 < 0.032 && d2 > 0.026) return silver;
+          if (Math.abs(s.u - (c.chestU + 0.035)) < 0.01) return silver;
+          return undefined;
+        },
+      };
+    }
+    case 'wanderer': {
+      // sand traveler cloak and mantle, wide hat, scarf, backpack with a bedroll
+      const sand = mat('#c8a870');
+      const sandDark = mat('#8a6a40');
+      return {
+        shirt: mat('#d8c08a'), sleeve: sand, forearm: LEATHER, glove: LEATHER_DARK, pants: mat('#7a6448'), shin: mat('#7a6448'), boots: LEATHER_DARK,
+        belt: LEATHER_DARK, buckle: GOLD, pauldron: null, pauldronR: 0, cape: sand, capeTrim: sandDark, capeLen: 0.1, hood: null, helmet: false,
+        robe: null, skirt: null, circlet: false, quiver: false, shield: false, sleeveWide: 0, mantle: sand, extras: ['hat', 'pack'],
+        torso: (s, c) => {
+          const t = tierTorso(s, c, cls) ?? beltFx(s, c);
+          if (t) return t;
+          if (Math.abs(s.u - (c.chestU - 0.05) + s.r * 1.1) < 0.016) return LEATHER_DARK; // pack strap
+          if (Math.abs(s.u - (c.chestU - 0.05) - s.r * 1.1) < 0.016) return LEATHER_DARK;
+          if (s.u > c.chestU + 0.02) return SCARF; // red scarf
+          return undefined;
+        },
+      };
+    }
     default: {
       // survivor clothes; worn armor changes the vest
       const vest = tier === 1 ? CLOTH.vest : tier === 2 ? CLOTH.crystalPlate : tier === 3 ? CLOTH.royalVest : null;
@@ -755,8 +962,8 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     const sw = (pose.fl[0] - pose.fr[0]) * 0.2;
     R.capsule(pelvis[0], 0, hipU + 0.1, pelvis[0] - 0.03 + sw, 0, 0.07, 0.1, 0.165, out.robe, (s) => {
       if (s.u < 0.035) return null;
-      if (s.u < 0.085) return CLOTH.mantle;
-      if (s.nf > 0.5 && Math.abs(s.r) < 0.014) return CLOTH.purpleDark;
+      if (s.u < 0.085) return out.robeHem ?? CLOTH.mantle;
+      if (s.nf > 0.5 && Math.abs(s.r) < 0.014) return out.robeSeam ?? CLOTH.purpleDark;
       return undefined;
     });
   }
@@ -764,7 +971,8 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   // neck, head, face
   R.capsule(...neck, ...head, 0.045, 0.045, skin);
   R.sphere(...head, headR, skin);
-  const covered: 'none' | 'hood' | 'helmet' = out.helmet ? 'helmet' : out.hood ? 'hood' : 'none';
+  const hatted = !!out.extras?.some((x) => x === 'hardhat' || x === 'wizhat' || x === 'hat');
+  const covered: 'none' | 'hood' | 'helmet' = out.helmet ? 'helmet' : out.hood || hatted ? 'hood' : 'none';
   // eyes / mouth (only on the side facing the viewer: dot() tests the normal)
   for (const s of [-1, 1]) {
     const a = s * 0.42;
@@ -783,7 +991,7 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   if (out.hood) {
     R.sphere(head[0] - 0.018, head[1], head[2] + 0.012, headR + 0.032, out.hood, (s) => {
       if (s.nf > 0.28 && s.nu < 0.52 && s.nu > -0.8) return null;
-      if (s.nf > 0.28 && s.nu < 0.6) return CLOTH.greenDark; // hood rim
+      if (s.nf > 0.28 && s.nu < 0.6) return out.hoodRim ?? CLOTH.greenDark; // hood rim
       return undefined;
     });
     // hood tip
@@ -825,7 +1033,7 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     const [elbow, hd] = ik(shp, hand, 0.165, 0.165, hint3(s));
     R.capsule(...shp, ...elbow, 0.045, 0.04, out.sleeve);
     R.capsule(...elbow, ...hd, 0.038 + out.sleeveWide * 0.4, 0.034 + out.sleeveWide, out.forearm ?? skin, (smp) =>
-      out.sleeveWide > 0.02 && smp.t > 0.82 ? CLOTH.mantle : undefined,
+      out.sleeveWide > 0.02 && smp.t > 0.82 ? (out.cuff ?? CLOTH.mantle) : undefined,
     );
     R.sphere(...hd, 0.036, out.glove ?? skin);
     if (out.pauldron) R.sphere(...add(shp, [-0.005, s * 0.012, 0.012]), out.pauldronR, out.pauldron, spec.tier === 3 ? (smp) => (smp.nu < -0.15 ? ROYAL : undefined) : undefined);
@@ -834,10 +1042,11 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   };
   const handL = arm(-1, pose.hl);
   const handR = arm(1, pose.hr);
-  if (out.cape === null && spec.cls === 'druid') {
-    // druid mantle over the shoulders
-    R.capsule(...add(shL, [-0.01, 0.01, 0.0]), ...add(shR, [-0.01, -0.01, 0.0]), 0.06, 0.06, CLOTH.mantle, (s) => (s.u < chestU - 0.02 ? null : undefined));
+  if (out.mantle) {
+    // mantle over the shoulders (druid green, healer teal, wanderer sand)
+    R.capsule(...add(shL, [-0.01, 0.01, 0.0]), ...add(shR, [-0.01, -0.01, 0.0]), 0.06, 0.06, out.mantle, (s) => (s.u < chestU - 0.02 ? null : undefined));
   }
+  if (out.extras) drawExtras(R, out.extras, { head, headR, shL, shR, chest, pelvis, chestU, hipU, hipW, handL, handR, sway: pose.sway, cloak: cloakKind > 0 });
 
   // cape (two panels folding toward a center line)
   if (out.cape && !cloakKind) {
@@ -915,6 +1124,142 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   R.mark('hand', ...handR);
   R.mark('lhand', ...handL);
   R.mark('head', head[0], head[1], head[2] + headR + 0.05);
+}
+
+// ---------------------------------------------------------------- round B class accessories (2026-12-18)
+
+const HARDHAT = mat('#f0c020', { shiny: true });
+const HARDHAT_RIDGE = mat('#d8a810', { shiny: true });
+const FUR_DARK = mat('#8a7458');
+const HAT_STRAW = mat('#b89a60');
+const HAT_BAND = mat('#6a4a2a');
+const WIZ_HAT = mat('#8a2010');
+const LENS = mat('#9ff0ff', { emissive: true });
+const FLAME = mat('#ffb040', { emissive: true });
+const FLAME_CORE = mat('#fff2a0', { emissive: true });
+const WISP = mat('#c8f0ff', { emissive: true });
+const LANTERN = mat('#ffd27a', { emissive: true });
+const LEAF = mat('#5fae4a');
+const LEAF_LIGHT = mat('#8fd060');
+const FUR = mat('#c8b490');
+const MASK = mat('#1c1820');
+const PACK = mat('#6a4a2a');
+const BEDROLL = mat('#8a3a2a');
+
+interface ExtraCtx {
+  head: V3;
+  headR: number;
+  shL: V3;
+  shR: V3;
+  chest: V3;
+  pelvis: V3;
+  chestU: number;
+  hipU: number;
+  hipW: number;
+  handL: V3;
+  handR: V3;
+  sway: number;
+  /** A survival cloak is worn (hides the backpack). */
+  cloak: boolean;
+}
+
+/** A flat ring of small spheres (hat brims, crowns). */
+function ring(R: Raster, c: V3, rad: number, n: number, size: number, m: Mat | ((i: number) => Mat)): void {
+  R.newPart();
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    R.sphere(c[0] + Math.cos(a) * rad, c[1] + Math.sin(a) * rad, c[2], size, typeof m === 'function' ? m(i) : m, undefined, true);
+  }
+}
+
+function drawExtras(R: Raster, extras: Extra[], x: ExtraCtx): void {
+  const { head, headR } = x;
+  for (const e of extras) {
+    switch (e) {
+      case 'hardhat':
+        // dome + brim + a small lamp in front
+        R.sphere(head[0] - 0.004, head[1], head[2] + 0.02, headR + 0.03, HARDHAT, (s) => (s.nu < 0.02 ? null : Math.abs(s.nr) < 0.1 && s.nu > 0.4 ? HARDHAT_RIDGE : undefined));
+        ring(R, [head[0] + 0.01, head[1], head[2] + 0.025], headR + 0.03, 14, 0.026, HARDHAT);
+        R.sphere(head[0] + headR + 0.02, head[1], head[2] + 0.06, 0.02, LENS);
+        break;
+      case 'goggles': {
+        // strap around the head, two brass lenses on the forehead
+        // (outside the hair cap, which is up to headR + 0.018)
+        R.sphere(head[0], head[1], head[2], headR + 0.026, LEATHER_DARK, (s) => (Math.abs(s.nu - 0.3) < 0.11 ? undefined : null));
+        for (const k of [-1, 1]) {
+          const a = k * 0.4;
+          const p: V3 = [head[0] + Math.cos(a) * (headR + 0.025), head[1] + Math.sin(a) * (headR + 0.025), head[2] + 0.05];
+          R.sphere(...p, 0.036, GOLD);
+          R.sphere(p[0] + 0.02 * Math.cos(a), p[1] + 0.02 * Math.sin(a), p[2], 0.024, LENS, undefined, true);
+        }
+        break;
+      }
+      case 'toolbelt': {
+        // pouches and a wrench on the belt
+        for (const k of [-1, 1]) R.sphere(x.pelvis[0] + 0.05, k * (x.hipW + 0.035), x.hipU + 0.07, 0.035, LEATHER, (s) => (s.nu > 0.6 ? LEATHER_DARK : undefined));
+        R.capsule(x.pelvis[0] + 0.03, x.hipW + 0.05, x.hipU + 0.1, x.pelvis[0] + 0.05, x.hipW + 0.06, x.hipU - 0.03, 0.012, 0.012, STEEL);
+        break;
+      }
+      case 'mask':
+        // cloth over nose and mouth, under the eyes
+        R.sphere(head[0] + 0.004, head[1], head[2], headR + 0.008, MASK, (s) => (s.nf > 0.15 && s.nu < -0.14 && s.nu > -0.85 ? undefined : null));
+        break;
+      case 'wizhat': {
+        const tip: V3 = [head[0] - 0.1 - x.sway * 0.05, head[1], head[2] + headR + 0.24];
+        R.capsule(head[0] - 0.01, head[1], head[2] + headR * 0.55, ...tip, 0.12, 0.012, WIZ_HAT, (s) => (s.t < 0.12 ? GOLD : undefined));
+        ring(R, [head[0], head[1], head[2] + headR * 0.45], headR + 0.05, 14, 0.03, WIZ_HAT);
+        break;
+      }
+      case 'flame': {
+        const p: V3 = add(x.handL, [0.02, 0, 0.07]);
+        R.sphere(...p, 0.03, FLAME);
+        R.sphere(p[0], p[1], p[2] + 0.035, 0.016, FLAME_CORE, undefined, true);
+        R.glowAt(...p, 6, FLAME);
+        break;
+      }
+      case 'wisps':
+        for (const [h, k] of [[x.handL, -1], [x.handR, 1]] as [V3, number][]) {
+          const p: V3 = add(h, [0.02, k * 0.04, 0.12]);
+          R.sphere(...p, 0.022, WISP);
+          R.glowAt(...p, 5, WISP);
+        }
+        break;
+      case 'leaves':
+        for (const sh of [x.shL, x.shR]) {
+          const k = sh === x.shL ? -1 : 1;
+          R.newPart();
+          for (let i = 0; i < 3; i++) R.sphere(sh[0] - 0.02 + i * 0.02, sh[1] + k * (0.03 + i * 0.012), sh[2] + 0.06 + (i === 1 ? 0.02 : 0), 0.022, i === 1 ? LEAF_LIGHT : LEAF, undefined, true);
+        }
+        ring(R, [head[0] - 0.004, head[1], head[2] + 0.06], headR + 0.03, 10, 0.026, (i) => (i % 3 === 0 ? LEAF_LIGHT : LEAF));
+        break;
+      case 'lantern': {
+        // hanging at the left hip, warm glow
+        const top: V3 = [x.pelvis[0] + 0.03, -(x.hipW + 0.08), x.hipU + 0.04];
+        const body: V3 = [top[0], top[1], top[2] - 0.07];
+        R.capsule(...top, body[0], body[1], body[2] + 0.03, 0.008, 0.008, STEEL_DARK);
+        R.sphere(...body, 0.036, LANTERN, (s) => (Math.abs(s.nu) > 0.75 ? DARK : undefined));
+        R.glowAt(...body, 8, LANTERN);
+        break;
+      }
+      case 'fur':
+        R.capsule(...add(x.shL, [-0.015, 0.025, 0.03]), ...add(x.shR, [-0.015, -0.025, 0.03]), 0.062, 0.062, FUR, (s) =>
+          Math.abs(Math.sin(s.f * 97 + s.u * 131 + s.r * 71)) > 0.85 ? FUR_DARK : undefined,
+        );
+        break;
+      case 'hat': {
+        R.sphere(head[0] - 0.006, head[1], head[2] + 0.04, headR + 0.012, HAT_STRAW, (s) => (s.nu < 0.15 ? null : s.nu < 0.32 ? HAT_BAND : undefined));
+        ring(R, [head[0], head[1], head[2] + 0.05], headR + 0.06, 16, 0.034, HAT_STRAW);
+        break;
+      }
+      case 'pack': {
+        if (x.cloak) break;
+        const backF = x.chest[0] - 0.13;
+        R.capsule(backF, 0, x.chestU - 0.01, x.pelvis[0] - 0.12, 0, x.hipU + 0.12, 0.08, 0.075, PACK, (s) => (Math.abs(s.u - (x.chestU - 0.08)) < 0.012 ? LEATHER_DARK : undefined));
+        R.capsule(backF - 0.01, -0.12, x.chestU + 0.06, backF - 0.01, 0.12, x.chestU + 0.06, 0.05, 0.05, BEDROLL, (s) => (Math.abs(s.r) > 0.06 && Math.abs(s.r) < 0.075 ? LEATHER_DARK : undefined), true);
+        break;
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- cloaks (survival 2026-12-18)

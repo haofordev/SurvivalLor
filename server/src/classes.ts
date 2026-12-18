@@ -19,7 +19,9 @@ import {
   ATTR_ADD_MAX,
   ATTR_IDS,
   ATTR_INFO,
+  BEAST_KINDS,
   CLASSES,
+  CLASS_PASSIVES,
   CLASS_CHANGE_COMBAT_SEC,
   CLASS_SCROLLS,
   NO_CLASS_NAME,
@@ -42,7 +44,10 @@ import {
   sanitizeLook,
   sanitizeSkillBar,
   slotRarity,
+  isNight,
+  statusPower,
   type AttrId,
+  type MonsterKind,
   type ClassId,
   type ItemId,
   type SkillId,
@@ -137,9 +142,19 @@ function starterToast(game: Game, s: Session, r: { given: ItemId[]; full: boolea
   if (r.full) game.toast(s, 'Túi đồ đầy: một số đồ khởi đầu không vừa', 'error');
 }
 
+/** Classes the story goal "Chọn con đường" may give (the client picker's 4): enabled, not hidden, tier F. */
+export function pathScrollClass(cls: ClassId): boolean {
+  const d = CLASSES[cls];
+  return !!d && d.enabled !== false && !d.hidden && d.tier === 'F';
+}
+
 /** C2S pathScroll { cls }: the story goal "Chọn con đường" gives one class scroll of the player's choice. */
 export function handlePathScroll(game: Game, s: Session, p: Player, m: Msg): void {
   if (!isClassId(m.cls)) return;
+  if (!pathScrollClass(m.cls)) {
+    game.toast(s, 'Cuộn lớp của nhiệm vụ chỉ chọn được một trong 4 lớp cơ bản', 'error');
+    return;
+  }
   if (!pathReady(p)) {
     game.toast(s, p.pathClaimed ? 'Bạn đã nhận Cuộn lớp rồi' : 'Hoàn thành nhiệm vụ tới "Chọn con đường" để nhận Cuộn lớp', 'error');
     return;
@@ -280,4 +295,66 @@ export function handleReforge(game: Game, s: Session, p: Player, m: Msg): void {
   const def = ITEMS[slot.item];
   game.toast(s, `Đã rèn lại ${def.icon} ${def.name} (${RARITIES[rar].name}): ${(slot.aff ?? []).map(affixLabel).join(', ')}`);
   log(`${p.name} reforged ${slot.item}`);
+}
+
+// ---------------------------------------------------------------- round B class passives (server-side parts)
+// Numbers in shared/power.ts CLASS_PASSIVES; static parts (damage per type, crit, def, heal, move) are in computePower.
+
+/** Gather power after the class: gatherer + gather on every node it can gather; deep dig (gather_boost) × (1 + power). 0 stays 0 (no tool). */
+export function classGatherPower(game: Game, p: Player, power: number): number {
+  if (!(power > 0)) return power;
+  let out = power + (p.cls === 'gatherer' ? CLASS_PASSIVES.gatherer.gather : 0);
+  const boost = statusPower(p.status, 'gather_boost', game.world.simTime);
+  if (boost > 0) out = Math.round(out * (1 + boost));
+  return out;
+}
+
+/** Gather XP after the class (gatherer × (1 + gatherXp)), rounded at random so +25% counts on 1-XP hits. */
+export function classGatherXp(p: Player, xp: number): number {
+  if (!(xp > 0) || p.cls !== 'gatherer') return xp;
+  const x = xp * (1 + CLASS_PASSIVES.gatherer.gatherXp);
+  const f = Math.floor(x);
+  return f + (Math.random() < x - f ? 1 : 0);
+}
+
+/** HP an item (food, bandage, medicine) heals after the class: healer × (1 + itemHeal). */
+export function classItemHeal(p: Player, heal: number): number {
+  return p.cls === 'healer' ? heal * (1 + CLASS_PASSIVES.healer.itemHeal) : heal;
+}
+
+/** Sick / infected duration × this for `p` (healer: illness × 0.5). */
+export function classIllnessMult(p: Player): number {
+  return p.cls === 'healer' ? CLASS_PASSIVES.healer.illness : 1;
+}
+
+/** Own house turret damage × this (engineer active class; online or offline owner). */
+export function classTurretMult(owner: Player | undefined): number {
+  return owner?.cls === 'engineer' ? 1 + CLASS_PASSIVES.engineer.turret : 1;
+}
+
+/** Extra armor per wood when repairing a house (engineer). */
+export function classRepairBonus(p: Player): number {
+  return p.cls === 'engineer' ? CLASS_PASSIVES.engineer.repair : 0;
+}
+
+/** Hunter: × damage on beasts (BEAST_KINDS). */
+export function classBeastMult(p: Player, kind: MonsterKind): number {
+  return p.cls === 'hunter' && BEAST_KINDS.includes(kind) ? 1 + CLASS_PASSIVES.hunter.beast : 1;
+}
+
+/** Gatherer: × melee damage while holding an axe or a pickaxe (an item that gathers trees or rocks). */
+export function classToolMeleeMult(p: Player, held: ItemId | null): number {
+  if (p.cls !== 'gatherer' || !held) return 1;
+  const g = ITEMS[held].gather;
+  return g && (g.tree || g.rock) ? 1 + CLASS_PASSIVES.gatherer.toolMelee : 1;
+}
+
+/** Night warden: the world clock says night (dungeons included). */
+export function wardenNight(game: Game, p: Player): boolean {
+  return p.cls === 'night_warden' && isNight(game.world.t, game.dayFraction);
+}
+
+/** Summoner: spirit-type statuses (spirit companion, beast call, auto turret, spirit wolf) power and duration × this. */
+export function classSpiritMult(p: Player): number {
+  return p.cls === 'summoner' ? CLASS_PASSIVES.summoner.spirit : 1;
 }

@@ -24,7 +24,7 @@ import {
   tierStep,
   vitalMax,
 } from '../../../shared/index';
-import type { SelfState, TalentId } from '../../../shared/index';
+import type { SelfState, TalentBranch, TalentId } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
 import { paintTier, tierBadge } from './tier';
@@ -59,6 +59,9 @@ export class TalentPanel extends Panel {
   private readonly resetBtn: HTMLButtonElement;
   private sig = '';
   private confirmTimer = 0;
+  /** Round B (2026-12-18): 9 branches, 42 talents: one tab per branch (count owned / total, dot when one is learnable). */
+  private readonly tabs = new Map<TalentBranch, { btn: HTMLButtonElement; count: HTMLElement; col: HTMLElement }>();
+  private tab: TalentBranch = 'combat';
 
   constructor(
     private readonly deps: TalentDeps,
@@ -66,9 +69,10 @@ export class TalentPanel extends Panel {
   ) {
     super('⭐ Thiên phú', 'panel-talents', onClose);
     this.resetBtn = el('button', { class: 'btn btn-small btn-ghost', text: '♻ Tẩy', onclick: () => this.onReset() });
-    const cols = el('div', { class: 'talent-cols' });
+    const tabBar = el('div', { class: 'talent-tabs' });
+    const cols = el('div', { class: 'talent-cols talent-cols-tabbed' });
     for (const br of TALENT_BRANCHES) {
-      const col = el('div', { class: 'talent-col' }, [el('div', { class: 'talent-branch', text: `${br.icon} ${br.name}` })]);
+      const col = el('div', { class: 'talent-col talent-grid' });
       for (const id of TALENT_ORDER) {
         const def = TALENTS[id];
         if (def.branch !== br.id || def.enabled === false) continue;
@@ -86,8 +90,17 @@ export class TalentPanel extends Panel {
         col.append(root);
         this.cards.push({ id, root, pips, rank, lock, base });
       }
+      const count = el('span', { class: 'talent-tab-count' });
+      const btn = el('button', { class: 'talent-tab', type: 'button', title: br.name, onclick: () => this.setTab(br.id) }, [
+        el('span', { class: 'talent-tab-icon', text: br.icon }),
+        el('span', { class: 'talent-tab-name', text: br.name }),
+        count,
+      ]);
+      tabBar.append(btn);
       cols.append(col);
+      this.tabs.set(br.id, { btn, count, col });
     }
+    this.setTab(this.tab);
     this.body.append(
       el('div', { class: 'talent-head' }, [
         this.points,
@@ -97,6 +110,7 @@ export class TalentPanel extends Panel {
         this.resetBtn,
       ]),
       this.wheelRow,
+      tabBar,
       cols,
       el('div', {
         class: 'muted talent-foot',
@@ -180,6 +194,15 @@ export class TalentPanel extends Panel {
       c.root.classList.toggle('innate', me.wheel?.talent === c.id);
     }
 
+    for (const br of TALENT_BRANCHES) {
+      const t = this.tabs.get(br.id);
+      if (!t) continue;
+      const ids = TALENT_ORDER.filter((id) => TALENTS[id].branch === br.id && TALENTS[id].enabled !== false);
+      t.count.textContent = `${ids.filter((id) => talents[id]).length}/${ids.length}`;
+      t.btn.classList.toggle('has-learnable', ids.some((id) => talentBlock(id, me.level, talents, essence) === null));
+      t.btn.classList.toggle('has-owned', ids.some((id) => talents[id]));
+    }
+
     const e = talentEffects(talents, me.level);
     const base = vitalMax(me.level);
     const rows: [string, string, boolean][] = [
@@ -198,9 +221,50 @@ export class TalentPanel extends Panel {
       ['🧰 Giáp hồi mỗi gỗ khi sửa', String(e.repairPerWood), e.repairPerWood !== REPAIR_ARMOR_PER_WOOD],
       ['🗼 Sát thương tháp nhà', pct(e.turretDamageMult - 1), e.turretDamageMult !== 1],
     ];
+    // Round B effects: listed only when a talent changes them (42 talents would make a very long list).
+    const extra: [string, string, boolean][] = [
+      ['🎯 Chí mạng', `+${Math.round(e.critBonus * 100)}%`, e.critBonus > 0],
+      ['🩸 Hồi máu mỗi lần hạ quái', `${Math.round(e.killHeal * 100)}% máu`, e.killHeal > 0],
+      ['👑 Sát thương lên boss', pct(e.bossDamageMult - 1), e.bossDamageMult !== 1],
+      ['🎣 Thời gian chờ câu cá', pct(e.fishTimeMult - 1), e.fishTimeMult !== 1],
+      ['🏖️ Sức đào cát, đất sét', `+${e.gatherBonus.sand}`, e.gatherBonus.sand > 0],
+      ['🍀 Cơ hội thu gấp đôi', `${Math.round(e.doubleGather * 100)}%`, e.doubleGather > 0],
+      ['🧰 Tầm thấy rương báu', `+${String(e.treasureRange).replace('.', ',')} ô`, e.treasureRange > 0],
+      ['🦴 Cơ hội quái rơi đồ', pct(e.dropChanceMult - 1), e.dropChanceMult !== 1],
+      ['🪙 Xu từ quái và rương', pct(e.coinMult - 1), e.coinMult !== 1],
+      ['📃 Cơ hội rơi cuộn kỹ năng', pct(e.scrollChanceMult - 1), e.scrollChanceMult !== 1],
+      ['💧 Tốc độ khát', pct(e.thirstMult - 1), e.thirstMult !== 1],
+      ['🥱 Tốc độ mệt', pct(e.fatigueMult - 1), e.fatigueMult !== 1],
+      ['🧊 Ấm hơn khi lạnh', `+${String(e.coldResist).replace('.', ',')} °C`, e.coldResist > 0],
+      ['🛡 Cơ hội mắc bệnh', pct(e.illnessMult - 1), e.illnessMult !== 1],
+      ['♻️ Chế tạo không mất nguyên liệu', `${Math.round(e.craftRefund * 100)}%`, e.craftRefund > 0],
+      ['⚒️ Giá nâng cấp đồ', pct(e.upgradeCostMult - 1), e.upgradeCostMult !== 1],
+      ['💎 Đồ chế tạo hiếm hơn', `+${e.craftRarity} bậc`, e.craftRarity > 0],
+      ['🍳 Thời gian nấu, lọc, phơi', pct(e.processTimeMult - 1), e.processTimeMult !== 1],
+      ['👟 Tốc độ chạy', pct(e.moveMult - 1), e.moveMult !== 1],
+      ['🗝️ Thời gian mở rương báu', pct(e.treasureOpenMult - 1), e.treasureOpenMult !== 1],
+      ['☂️ Độ ướt khi mưa', pct(e.wetMult - 1), e.wetMult !== 1],
+      ['📚 XP', pct(e.xpMult - 1), e.xpMult !== 1],
+      ['🌱 Tốc độ cây lớn', pct(e.cropGrowMult - 1), e.cropGrowMult !== 1],
+      ['🧺 Sản lượng thu hoạch', pct(e.harvestMult - 1), e.harvestMult !== 1],
+      ['🌰 Cơ hội trả lại hạt', `+${Math.round(e.seedReturn * 100)}%`, e.seedReturn > 0],
+      ['💦 Thời gian mỗi lần tưới', pct(e.waterDurMult - 1), e.waterDurMult !== 1],
+      ['🏷️ Giá mua ở cửa hàng', pct(e.shopBuyMult - 1), e.shopBuyMult !== 1],
+      ['💹 Giá bán cho cửa hàng', pct(e.shopSellMult - 1), e.shopSellMult !== 1],
+      ['🏪 Đơn mở thêm ở Chợ', `+${e.marketSlots}`, e.marketSlots > 0],
+    ];
+    for (const r of extra) if (r[2]) rows.push(r);
     this.stats.replaceChildren(
       ...rows.map(([label, value, changed]) => el('div', { class: changed ? 'stat changed' : 'stat' }, [el('span', { text: label }), el('b', { text: value })])),
     );
+  }
+
+  private setTab(id: TalentBranch): void {
+    this.tab = id;
+    for (const [b, t] of this.tabs) {
+      t.btn.classList.toggle('on', b === id);
+      t.col.hidden = b !== id;
+    }
   }
 
   private onCard(id: TalentId): void {

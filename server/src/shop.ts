@@ -17,11 +17,12 @@ import {
   hitDamage,
   isUpgradeable,
   itemLabel,
-  itemUpgradeCost,
+  itemUpgradeCostFor,
   removeCost,
   removeItem,
   shopBuyPrice,
-  shopSellPrice,
+  shopBuyPriceFor,
+  shopSellPriceFor,
   slotLevel,
   type ItemId,
   type NodeKind,
@@ -57,7 +58,8 @@ function parseTrade(game: Game, s: Session, p: Player, m: Msg): { item: ItemId; 
 export function handleShopBuy(game: Game, s: Session, p: Player, m: Msg): void {
   const t = parseTrade(game, s, p, m);
   if (!t) return;
-  const cost = shopBuyPrice(t.item)! * t.qty;
+  // Round B: bargainer talent (shopBuyPriceFor, same price as the client shows).
+  const cost = shopBuyPriceFor(t.item, p.eff)! * t.qty;
   const coins = countItem(p.inv, 'coin');
   if (coins < cost) {
     game.toast(s, `Không đủ xu: cần ${cost} 🪙, bạn có ${coins} 🪙`, 'error');
@@ -87,7 +89,8 @@ export function handleShopSell(game: Game, s: Session, p: Player, m: Msg): void 
     game.toast(s, `Không đủ ${ITEMS[t.item].icon} ${ITEMS[t.item].name} để bán (bạn có ${have})`, 'error');
     return;
   }
-  const gain = shopSellPrice(t.item)! * t.qty;
+  // Round B: merchant talent (shopSellPriceFor).
+  const gain = shopSellPriceFor(t.item, p.eff)! * t.qty;
   const next = cloneInventory(p.inv);
   removeItem(next, t.item, t.qty);
   if (addItem(next, 'coin', gain) > 0) {
@@ -128,7 +131,8 @@ export function upgradeItem(game: Game, s: Session, p: Player, slot: Slot): bool
     return false;
   }
   const to = from + 1;
-  const cost = itemUpgradeCost(to, slot.item);
+  // Round B: smith talent (itemUpgradeCostFor, same cost as the client shows).
+  const cost = itemUpgradeCostFor(to, slot.item, p.eff);
   if (!canAfford(p.inv, cost)) {
     game.toast(s, `Thiếu nguyên liệu: cần ${costLabel(cost)}`, 'error');
     return false;

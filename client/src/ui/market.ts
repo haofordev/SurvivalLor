@@ -1,5 +1,5 @@
 /** Market (Chợ): browse open listings, post an offer (barter: give X for Y), manage own listings. */
-import { ITEMS, MARKET_MAX_LISTINGS, MARKET_MAX_QTY, countItem, isPlainSlot } from '../../../shared/index';
+import { ITEMS, MARKET_MAX_QTY, countItem, isPlainSlot, marketOrderLimit } from '../../../shared/index';
 import type { C2S, Inventory, ItemId, MarketListing, Slot } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
@@ -18,6 +18,8 @@ export interface MarketDeps {
   username: string;
   getInv(): Inventory;
   send(msg: C2S): void;
+  /** Open order limit (marketOrderLimit with the Sạp hàng talent). Missing = the base limit. */
+  orderLimit?(): number;
 }
 
 type Tab = 'browse' | 'post' | 'mine';
@@ -255,10 +257,11 @@ export class MarketPanel extends Panel {
     this.giveHave.textContent = give ? `/ ${owned}` : '';
     const openCount = this.listings?.filter((l) => l.seller === this.deps.username && l.status === 'open').length ?? 0;
     const err = this.postError();
-    this.postBtn.disabled = !!err || openCount >= MARKET_MAX_LISTINGS;
-    this.postInfo.textContent = err ?? `Đơn đang mở: ${openCount}/${MARKET_MAX_LISTINGS}`;
-    this.postInfo.classList.toggle('warn', !!err || openCount >= MARKET_MAX_LISTINGS);
-    if (!err && openCount >= MARKET_MAX_LISTINGS) this.postInfo.textContent = `Bạn đã có tối đa ${MARKET_MAX_LISTINGS} đơn đang mở`;
+    const limit = this.deps.orderLimit?.() ?? marketOrderLimit({ marketSlots: 0 });
+    this.postBtn.disabled = !!err || openCount >= limit;
+    this.postInfo.textContent = err ?? `Đơn đang mở: ${openCount}/${limit}`;
+    this.postInfo.classList.toggle('warn', !!err || openCount >= limit);
+    if (!err && openCount >= limit) this.postInfo.textContent = `Bạn đã có tối đa ${limit} đơn đang mở`;
   }
 
   private postError(): string | null {

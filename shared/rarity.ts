@@ -70,6 +70,16 @@ export const CLASS_AFFIX_BIAS: Record<ClassId, Partial<Record<AffixId, number>>>
   ranger: { agi: 3, crit: 2, critDmg: 1, pen: 1 },
   guardian: { vit: 3, def: 2, end: 2 },
   druid: { int: 3, heal: 2, end: 1 },
+  hunter: { agi: 3, crit: 1, pen: 2 },
+  gatherer: { str: 2, end: 3, def: 1 },
+  engineer: { int: 2, str: 1, agi: 1, def: 1 },
+  healer: { int: 3, heal: 3 },
+  assassin: { agi: 3, crit: 2, critDmg: 2 },
+  elementalist: { int: 4, critDmg: 1 },
+  summoner: { int: 3, heal: 1, end: 1 },
+  forest_saint: { str: 2, int: 2, heal: 1 },
+  night_warden: { str: 3, agi: 1, def: 1 },
+  wanderer: { str: 1, agi: 1, vit: 1, int: 1, end: 1 },
 };
 
 /** Rarity weights of a crafted weapon / gear piece. */

@@ -1069,3 +1069,72 @@ Mỗi lớp một tuyệt kỹ bậc A, cấp mở 15. Thanh kỹ năng chỉ ch
 - Mở khóa / bỏ lớp, đặt cấp kỹ năng (0 = bỏ), đặt bậc thiên phú (cũng thành bậc gốc), cộng / trừ tinh hoa, cho quay lại vòng quay, xem tóm tắt tiến trình của một người.
 - Tặng cuộn kỹ năng (`sk_<tên kỹ năng>`) và mảnh (`skill_fragment`) bằng lệnh tặng vật phẩm như cũ.
 
+## 38. Đợt B: 10 lớp mới, 29 thiên phú mới (từ 2026-12-18)
+
+Số liệu ở `shared/classes.ts` (`CLASSES`, `CLASS_SCROLL_DROPS`, `HIDDEN_UNLOCKS`), `shared/power.ts` (`CLASS_PASSIVES`), `shared/skills.ts`, `shared/progression.ts` (`TALENTS`, `talentEffects`).
+
+### Lớp mới
+
+| Lớp | Bậc | Vai trò | Nội tại |
+|---|---|---|---|
+| 🐾 Thợ săn | E | săn thú, bẫy, cung | Cung +10%; +25% sát thương lên thú (sói, sói hóa ác, bọ độc, nai); thú rơi thêm 1 thịt sống, 1 da thú |
+| ⛏️ Thợ khai thác | E | khai thác, đánh bằng rìu cuốc | Sức thu thập +2 mọi nguồn; XP thu thập +25%; cầm rìu, cuốc đánh quái +15% |
+| 🔧 Kỹ sư | D | bom, bẫy, máy bắn, giữ nhà | Kỹ năng tầm xa +10%; tháp nhà +40%; sửa nhà mỗi gỗ +1 giáp |
+| ⚕️ Thầy lang | D | hồi máu, giải độc | Sức hồi máu ×1,4; đồ ăn, băng gạc, thuốc hồi thêm 50%; bệnh hết nhanh gấp đôi |
+| 🗡️ Sát thủ | C | chí mạng, đánh lén | Cận chiến +10%; chí mạng +15%, sát thương chí mạng +50%; đòn đầu vào quái đầy máu ×1,5 |
+| 🔥 Pháp sư nguyên tố | C | phép lửa, băng, sét | Phép +25%; hồi chiêu kỹ năng phép −10% |
+| 👻 Triệu hồi sư (ẩn) | B | linh hồn | Phép +10%; linh thú, chó săn, máy bắn, sói linh hồn mạnh và ở lâu ×1,5 |
+| 🌳 Kiếm thánh rừng (ẩn) | A | kiếm và phép | Cận chiến và phép +20%; hồi máu ×1,2; +10 thủ |
+| 🌙 Kẻ gác đêm (ẩn) | S | đánh đêm | Ban đêm +30% sát thương, nhận ít hơn 20%, màn sương không làm yếu (vẫn bị xác sống săn) |
+| 🌍 Người lữ hành vĩnh cửu (ẩn) | SSS | toàn năng | Mọi sát thương +15%; chạy nhanh +10%; XP +10% |
+
+- Chỉ số gốc lớp thường tổng 25, mỗi cấp +2; lớp ẩn mạnh hơn (B 27, A 28, S 29, SSS 32; mỗi cấp +2,25 tới +3).
+- Đồ khởi đầu: Thợ săn Cung gỗ + 30 mũi tên, Kỹ sư, Sát thủ, Kiếm thánh Kiếm đá, Thầy lang, Pháp sư, Triệu hồi sư Gậy gỗ, Kẻ gác đêm Giáo.
+
+### Có lớp mới bằng cách nào
+
+- Cuộn lớp (dùng như mục 37): rương sắt, rương cổ vật 3% (bậc E 70%, D 25%, C 5%); Chúa ổ 6% (E 40%, D 40%, C 20%); Chúa hầm ngục 6% + 1% mỗi tầng (D, C); Hộ vệ cổ đại 20% (C), cho mỗi người góp sức. Cửa hàng bán Cuộn Thợ săn và Cuộn Thợ khai thác giá 800 xu.
+- **Lớp ẩn** không có cuộn rơi ra. Bảng Nhân vật chỉ hiện "❔ ???" và một câu gợi ý. Đủ điều kiện thì lớp tự mở khóa (không đổi lớp đang dùng), học luôn 4 kỹ năng thường của lớp, cả server được báo "🔓 Bí mật được hé lộ". Tuyệt kỹ lớp ẩn chỉ có từ cuộn rơi (bậc S, SSS: Chúa hầm ngục, Hộ vệ cổ đại).
+
+| Lớp ẩn | Gợi ý | Điều kiện |
+|---|---|---|
+| Triệu hồi sư | Những linh hồn dưới lòng đất chỉ nghe lời người hiểu thiên nhiên đã xuống tới tầng sâu. | cấp 12, đã mở Druid, xuống tới tầng 5 hầm ngục |
+| Kiếm thánh rừng | Thanh kiếm ngủ trong rừng sâu chỉ thức dậy với chiến binh đã đốn ngàn cây. | cấp 15, đã mở Chiến binh, tự đốn 1000 cây |
+| Kẻ gác đêm | Kẻ đứng ngoài màn sương suốt đêm trăng máu và vẫn thấy bình minh. | cấp 18, sống tới bình minh sau một đêm trăng máu đã đứng trong màn sương ít nhất 90 giây |
+| Người lữ hành vĩnh cửu | Người đã đi khắp thế gian, mang trong mình bốn con đường. | cấp 25, đã mở 4 lớp, đi bộ 50.000 ô, đã tới cả 3 vùng (rừng, núi đá, đồng cỏ) |
+
+### Kỹ năng lớp mới
+
+Mỗi lớp 4 kỹ năng thường và 1 tuyệt kỹ (cấp mở 15), học bằng cuộn như mục 37. Số liệu ở `shared/skills.ts`.
+
+| Lớp | Kỹ năng |
+|---|---|
+| Thợ săn | 🪤 Bẫy thú (E, cấp 1); 🏹 Tên tẩm độc (E, cấp 3); 🐕 Gọi chó săn (D, cấp 6); 🎯 Loạt tên (D, cấp 9); 🐺 Kẻ săn mồi đỉnh cao (B, cấp 15, tuyệt kỹ) |
+| Thợ khai thác | 🪓 Bổ củi (E, cấp 1); ⛏️ Đào sâu (E, cấp 2); 🪨 Ném đá (D, cấp 5); 🦶 Dậm đất (D, cấp 8); 🏔️ Lở núi (B, cấp 15, tuyệt kỹ) |
+| Kỹ sư | 💣 Bom lửa (D, cấp 1); 🗼 Máy bắn tự động (D, cấp 3); ⚡ Bẫy điện (C, cấp 6); 🔩 Giáp gia cố (C, cấp 9); 💥 Pháo kích (A, cấp 15, tuyệt kỹ) |
+| Thầy lang | 💗 Chữa thương (D, cấp 1); ✨ Thanh tẩy (D, cấp 3); ☁️ Khí độc (C, cấp 6); 💞 Vòng sinh mệnh (C, cấp 9); 🌟 Thánh địa (A, cấp 15, tuyệt kỹ) |
+| Sát thủ | 🗡️ Đâm lén (C, cấp 1); 👤 Bước bóng (C, cấp 2); 🔪 Phi dao (B, cấp 5); 🧪 Tẩm độc (B, cấp 8); 💀 Vũ điệu tử thần (A, cấp 15, tuyệt kỹ) |
+| Pháp sư nguyên tố | 🔥 Cầu lửa (C, cấp 1); ❄️ Băng giá (C, cấp 3); ⚡ Sét đánh (B, cấp 6); 🔰 Lá chắn nguyên tố (B, cấp 9); ☄️ Mưa thiên thạch (A, cấp 15, tuyệt kỹ) |
+| Triệu hồi sư | 🐺 Sói linh hồn (B, cấp 1); 👻 Hồn tiễn (B, cấp 1); 🛡️ Khiên linh hồn (A, cấp 5); 💀 Gặt hồn (A, cấp 8); 👥 Đạo quân linh hồn (S, cấp 15, tuyệt kỹ) |
+| Kiếm thánh rừng | 🍃 Kiếm lá (A, cấp 1); 🌳 Rừng ôm ấp (A, cấp 1); 🌿 Lốc gai (A, cấp 5); 🌲 Rễ cổ thụ (S, cấp 8); ⚔️ Phán quyết đại ngàn (S, cấp 15, tuyệt kỹ) |
+| Kẻ gác đêm | 🌙 Trảm nguyệt (A, cấp 1); 🕯️ Canh đêm (A, cấp 1); 🌑 Săn trong bóng tối (S, cấp 5); 🏮 Đèn trấn yểm (S, cấp 8); 🌌 Đêm vĩnh hằng (SSS, cấp 15, tuyệt kỹ) |
+| Người lữ hành vĩnh cửu | 👣 Đòn lữ khách (S, cấp 1); 🌬️ Bộ pháp gió (S, cấp 1); 🌠 Mưa sao (S, cấp 5); ⏳ Vô thời hạn (SSS, cấp 8); 🌍 Tận cùng thế giới (SSS, cấp 15, tuyệt kỹ) |
+
+- Hiệu ứng mới: ⛏️ Đào sâu (sức thu thập ×1,5 / ×1,75 / ×2), 🗡️ Tẩm độc (mỗi đòn cận chiến làm quái trúng độc). Thanh tẩy và Thánh địa xóa độc, chảy máu, bỏng, đau bụng, nhiễm trùng.
+
+### Thiên phú mới
+
+Mỗi cấp bên dưới là hiệu ứng của 1 cấp: bậc F = 1 … SSS = 8 (mục 37). Có giới hạn để không quá đà (ví dụ chạy nhanh tối đa +16%, giá mua cửa hàng giảm tối đa 30%).
+
+| Nhóm | Thiên phú (học từ cấp): mỗi cấp |
+|---|---|
+| ⚔️ Chiến đấu | 🎯 Mắt tinh (3): +2% chí mạng; 🩸 Khát máu (6): hạ quái hồi 1% máu; 👑 Diệt boss (10): +5% sát thương lên boss |
+| 🪓 Thu thập | 🎣 Ngư phủ (1): câu cá nhanh hơn 8%; 🏖️ Thợ đào (1): +1 sức đào cát, đất sét; 🍀 Nhặt nhạnh (4): 3% thu gấp đôi |
+| 💰 Chiến lợi phẩm | 🧰 Thính báu (2): thấy rương báu xa hơn 0,5 ô; 🦴 Lục lọi (3): quái rơi đồ nhiều hơn 8%; 🪙 Nhặt xu (1): +10% xu; 📃 Duyên cuộn (8): cơ hội rơi cuộn kỹ năng ×1,1 |
+| ❤️ Sinh tồn | 🐪 Lạc đà (1): −10% khát; 🦉 Cú đêm (3): −10% mệt; 🧊 Chịu rét (3): lúc lạnh ấm hơn 1,5 °C; 🛡 Miễn dịch (5): −10% cơ hội mắc bệnh |
+| 🛠️ Chế tạo | ♻️ Tiết kiệm (3): 5% chế tạo không mất nguyên liệu; ⚒️ Thợ rèn (5): −8% giá nâng cấp đồ; 💎 Nghệ nhân (8): đồ chế tạo dễ ra độ hiếm cao; 🍳 Đầu bếp (1): công trình nấu, lọc, phơi nhanh hơn 8% |
+| 🧭 Thám hiểm | 👟 Lanh lẹ (4): +2% tốc độ chạy; 🗝️ Mở khóa nhanh (2): mở rương báu nhanh hơn 10%; ☂️ Chống ướt (2): −10% độ ướt; 📚 Ham học (6): +4% XP |
+| 🌾 Trồng trọt | 🌱 Tay xanh (1): cây lớn nhanh hơn 8%; 🧺 Bội thu (3): +10% sản lượng; 🌰 Giữ giống (2): +5% trả lại hạt; 💦 Tưới tiêu (4): mỗi lần tưới lâu hơn 15% |
+| ⚖️ Buôn bán | 🏷️ Trả giá (2): mua cửa hàng rẻ hơn 3%; 💹 Thương nhân (4): bán cho cửa hàng đắt hơn 4%; 🏪 Sạp hàng (3): +1 đơn ở Chợ |
+
+- Vòng quay thiên phú giờ chọn trong 42 thiên phú. 13 thiên phú cũ giữ nguyên (mục 16).

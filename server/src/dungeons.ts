@@ -62,6 +62,7 @@ import { applyStatus, monsterMoveMult } from './status';
 import { DungeonFloorMap, generateFloor, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import { giveBlueprintDrop } from './structures';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
+import { rollMonsterDrops, talentCoins } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { WALL_RADIUS_MAX, monsterRadius, separateMonsters, type Monster } from './monsters';
@@ -1024,8 +1025,9 @@ export class DungeonSystem {
       // Summoned minions (boss / necromancer skeletons): half XP, no drops, coins or crystals (as in the open world).
       const minion = !!m.minionOf;
       if (!minion) {
-        for (const drop of def.drops) if (drop.chance === undefined || Math.random() < drop.chance) got.push({ item: drop.item, qty: drop.qty });
-        if (bonus.coins > 0) got.push({ item: 'coin', qty: bonus.coins });
+        // Round B: scavenger / coin_finder talents (talentHooks rollMonsterDrops, talentCoins).
+        got.push(...rollMonsterDrops(player, def.drops));
+        if (bonus.coins > 0) got.push({ item: 'coin', qty: talentCoins(player, bonus.coins) });
         if (Math.random() < bonus.crystalChance) got.push({ item: 'crystal', qty: 1 });
       }
       const parts: string[] = [];
@@ -1061,8 +1063,9 @@ export class DungeonSystem {
       const p = game.players.get(key);
       if (!p) continue;
       names.push(p.display);
+      const coins = talentCoins(p, reward.coins); // coin_finder talent
       const lost =
-        addItem(p.inv, 'coin', reward.coins) + addItem(p.inv, 'crystal', reward.crystals) + (reward.shards ? addItem(p.inv, 'ancient_shard', reward.shards) : 0);
+        addItem(p.inv, 'coin', coins) + addItem(p.inv, 'crystal', reward.crystals) + (reward.shards ? addItem(p.inv, 'ancient_shard', reward.shards) : 0);
       giveXp(game, p, reward.xp);
       giveBlueprintDrop(game, p, 'dungeon'); // survival 2026-12-18
       giveScrollDrop(game, p, 'dungeon_boss', f.n); // tiered progression 2026-12-18
@@ -1080,7 +1083,7 @@ export class DungeonSystem {
       }
       const s = game.sessionOf(key);
       if (!s) continue;
-      const text = `+${reward.coins} 🪙 +${reward.crystals} 🔷${reward.shards ? ` +${reward.shards} 💎` : ''} +${reward.xp} XP`;
+      const text = `+${coins} 🪙 +${reward.crystals} 🔷${reward.shards ? ` +${reward.shards} 💎` : ''} +${reward.xp} XP`;
       if (zoneOf(p) === f.zone) game.send(s, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text });
       game.toast(s, `Phần thưởng Chúa hầm ngục tầng ${f.n}: ${text}`);
       if (gear) {

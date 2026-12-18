@@ -117,10 +117,8 @@ export type ItemId =
   | 'antidote'
   | 'reforge_stone'
   // Class scrolls (Cuộn lớp, 2026-12-18): using one sets the class (classes.ts).
-  | 'scroll_warrior'
-  | 'scroll_ranger'
-  | 'scroll_guardian'
-  | 'scroll_druid'
+  // Round B (2026-12-18): one per ClassId (scroll_warrior … scroll_wanderer).
+  | `scroll_${ClassId}`
   // Survival 2026-12-18 (survival.ts). Water.
   | 'empty_bottle'
   | 'water_dirty'
@@ -187,7 +185,45 @@ export type TalentId =
   | 'regeneration'
   | 'carpenter'
   | 'architect'
-  | 'engineer';
+  | 'engineer'
+  // Round B of the F → SSS progression (2026-12-18), progression.ts TALENTS (branch in brackets).
+  // [combat]
+  | 'crit_eye'
+  | 'bloodlust'
+  | 'boss_slayer'
+  // [gather]
+  | 'fisher'
+  | 'digger'
+  | 'lucky_gather'
+  // [loot]
+  | 'treasure_sense'
+  | 'scavenger'
+  | 'coin_finder'
+  | 'scroll_seeker'
+  // [survival]
+  | 'camel'
+  | 'night_owl'
+  | 'cold_blood'
+  | 'immune'
+  // [craft]
+  | 'thrifty'
+  | 'smith'
+  | 'artisan'
+  | 'cook'
+  // [explore]
+  | 'swift'
+  | 'quick_hands'
+  | 'waterproof'
+  | 'scholar'
+  // [farm]
+  | 'green_thumb'
+  | 'harvester'
+  | 'seed_saver'
+  | 'irrigator'
+  // [trade]
+  | 'bargainer'
+  | 'merchant'
+  | 'stall_keeper';
 
 /** OLD saves only (before 2026-12-18 tiers): learned rank per talent; missing = 0. */
 export type TalentRanks = Partial<Record<TalentId, number>>;
@@ -224,7 +260,26 @@ export interface Affix {
 }
 
 /** Playable class (lớp nhân vật, classes.ts). */
-export type ClassId = 'warrior' | 'ranger' | 'guardian' | 'druid';
+/**
+ * Round 1 (2026-12-18): warrior, ranger, guardian, druid (tier F). Round B of the F → SSS progression (2026-12-18):
+ * hunter, gatherer (E), engineer, healer (D), assassin, elementalist (C), and the hidden summoner (B), forest_saint (A),
+ * night_warden (S), wanderer (SSS).
+ */
+export type ClassId =
+  | 'warrior'
+  | 'ranger'
+  | 'guardian'
+  | 'druid'
+  | 'hunter'
+  | 'gatherer'
+  | 'engineer'
+  | 'healer'
+  | 'assassin'
+  | 'elementalist'
+  | 'summoner'
+  | 'forest_saint'
+  | 'night_warden'
+  | 'wanderer';
 
 /** The five attributes (chỉ số, classes.ts). */
 export type AttrId = 'str' | 'agi' | 'vit' | 'int' | 'end';
@@ -261,7 +316,11 @@ export type StatusId =
   | 'sick'
   | 'infected'
   | 'clean'
-  | 'well_fed';
+  | 'well_fed'
+  // Round B classes (2026-12-18): gatherer's Đào sâu (gather power × (1 + power)), assassin's Tẩm độc (melee hits
+  // poison the target: dot power × the hit), elementalist's Lá chắn nguyên tố / night warden's Canh đêm are guard / rage.
+  | 'gather_boost'
+  | 'venom_blade';
 
 /** Monster tier (data.ts MONSTER_TIERS): normal is the default (missing); bosses are bosses by kind. */
 export type MonsterTier = 'elite' | 'champion';

@@ -4,6 +4,18 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-18 · 10 lớp mới, 29 thiên phú mới
+
+### Lớp mới
+- 🐾 **Thợ săn**, ⛏️ **Thợ khai thác** (bậc E), 🔧 **Kỹ sư**, ⚕️ **Thầy lang** (bậc D), 🗡️ **Sát thủ**, 🔥 **Pháp sư nguyên tố** (bậc C). Mỗi lớp có nội tại riêng, 4 kỹ năng và một tuyệt kỹ.
+- Cuộn lớp mới rơi từ rương sắt, rương cổ vật, Chúa ổ, Chúa hầm ngục, Hộ vệ cổ đại. Cửa hàng bán Cuộn Thợ săn, Cuộn Thợ khai thác.
+
+### Lớp ẩn
+- Có **4 lớp ẩn** (bậc B, A, S, SSS). Bảng Nhân vật (O) chỉ hiện một câu gợi ý. Làm đúng điều kiện thì lớp tự mở khóa và cả server được báo.
+
+### Thiên phú mới
+- 29 thiên phú mới trong các nhóm mới: Chiến lợi phẩm, Chế tạo, Thám hiểm, Trồng trọt, Buôn bán, và thêm vào Chiến đấu, Thu thập, Sinh tồn. Vòng quay thiên phú chọn trong 42 thiên phú.
+
 ## 2026-12-18 · Bậc F → SSS: vòng quay thiên phú, cuộn kỹ năng, nhiều lớp
 
 ### Vòng quay thiên phú

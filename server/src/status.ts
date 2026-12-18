@@ -14,6 +14,7 @@
 import {
   BOSS_CC_MULT,
   BOSS_STUN_AS_SLOW,
+  CLASSES,
   SKILLS,
   SPIRIT_HIT_SEC,
   SPIRIT_RANGE,
@@ -23,12 +24,16 @@ import {
   ccDuration,
   healAmount,
   pruneStatus,
+  skillDamageType,
   statusDisabled,
   statusMoveMult,
   statusTakenMult,
   type StatusId,
   type StatusInst,
+  type ClassId,
+  type SkillDef,
 } from '../../shared/index';
+import { classIllnessMult } from './classes';
 import { damageMonster, damagePlayer, isBossKind, playerHit } from './combat';
 import type { Game } from './game';
 import { monsterRadius, type Monster } from './monsters';
@@ -57,6 +62,8 @@ export function applyStatus(game: Game, target: StatusTarget, id: StatusId, dur:
       sid = 'slow';
       pow = PLAYER_CC_AS_SLOW;
     }
+    // Round B healer passive: illnesses run out faster (CLASS_PASSIVES.healer.illness).
+    if (sid === 'sick' || sid === 'infected') d *= classIllnessMult(target.p);
   } else {
     if (target.m.hp <= 0) return false;
     if (isBossKind(target.m.kind)) {
@@ -166,8 +173,24 @@ export function tickPlayerStatus(game: Game, p: Player, now: number): void {
   pruneStatus(p.status, now);
 }
 
-/** The spirit companion's strike: magic damage × `mult` on the nearest monster within SPIRIT_RANGE (crosses fences). */
+/**
+ * The spirit-type skill of class `cls` (spirit companion, beast call, auto turret, spirit wolf; round B): its range and
+ * damage type drive the strikes. null = none (a spirit kept after a class switch strikes like the spirit companion).
+ */
+export function spiritSkillOf(cls: ClassId | null): SkillDef | null {
+  if (!cls) return null;
+  for (const id of CLASSES[cls].skills) if (SKILLS[id]?.selfStatus?.id === 'spirit') return SKILLS[id];
+  return null;
+}
+
+/**
+ * A spirit's strike: damage × `mult` on the nearest monster within the spirit skill's range (SPIRIT_RANGE by default),
+ * crossing fences. Magic spirits use MAGIC_BASE_DAMAGE without a magic weapon; ranged ones (hound, turret) the held weapon.
+ */
 function spiritStrike(game: Game, p: Player, mult: number): void {
+  const sk = spiritSkillOf(p.cls);
+  const range = sk && sk.range > 0 ? sk.range : SPIRIT_RANGE;
+  const type = sk ? skillDamageType(sk) : 'magic';
   const zone = zoneOf(p);
   const map = zone ? game.dungeons.monstersOf(zone) : game.monsters;
   if (!map) return;
@@ -176,13 +199,13 @@ function spiritStrike(game: Game, p: Player, mult: number): void {
   for (const m of map.values()) {
     if (m.hp <= 0 || m.hidden) continue;
     const d = Math.hypot(m.x - p.x, m.y - p.y) - monsterRadius(m.kind);
-    if (d <= SPIRIT_RANGE && d < bestD) {
+    if (d <= range && d < bestD) {
       best = m;
       bestD = d;
     }
   }
   if (!best) return;
-  const hit = playerHit(game, p, mult, undefined, { type: 'magic', target: best, magicBase: true });
+  const hit = playerHit(game, p, mult, undefined, { type, target: best, magicBase: type === 'magic' });
   game.sendNear(p.x, p.y, { t: 'fx', kind: 'spirit', x: round2(p.x), y: round2(p.y - 0.6), x2: round2(best.x), y2: round2(best.y), dur: 0.25 }, zone);
   damageMonster(game, best, hit.amount, { player: p, session: game.sessionOf(p.key) ?? null }, true, hit.crit);
   p.lastCombatSim = game.world.simTime;

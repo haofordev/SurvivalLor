@@ -11,7 +11,8 @@
  * - Upgrade (C2S skillUpgrade): level L → L + 1 (max SKILL_MAX_LEVEL 5) costs skillUpgradeCost(tier, L) fragments
  *   and coins, anywhere, atomic (nothing taken on failure).
  * - Scroll crafting (C2S scrollCraft): SCROLL_CRAFT_FRAGMENTS[tier] fragments make the scroll of a chosen skill that
- *   is enabled, not hidden, and ownable (common or an unlocked class). S / SSS cannot be crafted.
+ *   is enabled and ownable (common or an unlocked class; hidden class skills only for their owners, round B;
+ *   scrollCraftable). S / SSS cannot be crafted.
  * - Bound scrolls: tiers in BOUND_TIERS (S, SSS). Bound items cannot be traded, sold on the market or to the shop
  *   (ItemDef.bound). Every other scroll and the fragments are tradeable.
  * - Drops: SCROLL_DROPS per source (server rolls with rollScrollDrop). The scroll's skill leans to the receiver's
@@ -81,17 +82,26 @@ export const SCROLL_DROPS: Record<ScrollSource, ScrollDropRule> = {
   champion: { scroll: 0.15, tiers: { D: 30, C: 40, B: 30 }, fragChance: 0.7, fragments: [2, 4] },
   treasure: { scroll: 0.12, tiers: { E: 50, D: 40, C: 10 }, fragChance: 0.5, fragments: [1, 3] },
   nest_boss: { scroll: 0.3, tiers: { C: 50, B: 35, A: 15 }, fragChance: 1, fragments: [4, 8] },
-  dungeon_boss: { scroll: 0.25, tiers: { C: 40, B: 40, A: 20 }, fragChance: 1, fragments: [3, 6] },
-  world_boss: { scroll: 0.4, tiers: { A: 100 }, fragChance: 1, fragments: [10, 10] },
+  dungeon_boss: { scroll: 0.25, tiers: { C: 40, B: 38, A: 20, S: 2 }, fragChance: 1, fragments: [3, 6] },
+  world_boss: { scroll: 0.4, tiers: { A: 80, S: 17, SSS: 3 }, fragChance: 1, fragments: [10, 10] },
 };
 export const DUNGEON_FLOOR_SCROLL_BONUS = 0.02;
 
 /** Chance that a dropped scroll is picked among the receiver's own classes / common skills. */
 export const PREFER_OWN_CLASS = 0.6;
 
-/** Skills that can drop / be crafted at `tier`: enabled and not hidden. */
-export function droppableSkills(tier: Tier): SkillId[] {
-  return SKILL_IDS.filter((id) => SKILLS[id].tier === tier && SKILLS[id].enabled !== false && !SKILLS[id].hidden);
+/**
+ * Skills that can drop / be crafted at `tier` for a receiver with unlocked `classes`: enabled, and not hidden unless
+ * the receiver has unlocked the hidden skill's class (round B: hidden class skills drop only for their owners).
+ */
+export function droppableSkills(tier: Tier, classes: readonly ClassId[] = []): SkillId[] {
+  return SKILL_IDS.filter((id) => SKILLS[id].tier === tier && SKILLS[id].enabled !== false && (!SKILLS[id].hidden || skillOwnable(id, classes)));
+}
+
+/** Whether `id`'s scroll can be crafted by a receiver with unlocked `classes` (ownable, tier craftable). */
+export function scrollCraftable(id: SkillId, classes: readonly ClassId[]): boolean {
+  const d = SKILLS[id];
+  return !!d && d.enabled !== false && skillOwnable(id, classes) && SCROLL_CRAFT_FRAGMENTS[d.tier] !== undefined;
 }
 
 /**
@@ -100,7 +110,7 @@ export function droppableSkills(tier: Tier): SkillId[] {
  */
 export function pickScrollSkill(tier: Tier, classes: readonly ClassId[], rand: () => number = Math.random): SkillId | null {
   for (let i = tierIndex(tier); i >= 0; i--) {
-    const all = droppableSkills(TIER_IDS[i]);
+    const all = droppableSkills(TIER_IDS[i], classes);
     if (!all.length) continue;
     const own = all.filter((id) => skillOwnable(id, classes));
     const pool = own.length && rand() < PREFER_OWN_CLASS ? own : all;

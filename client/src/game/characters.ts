@@ -11,7 +11,7 @@
  * Drawing is in device px: the caller passes the projected foot point (ax, ay) and the renderer scale s (device px per
  * view unit) and leaves ctx at the identity transform. Steady state allocates nothing per frame.
  */
-import { CLASSES, GEAR_TIERS, ITEMS, MONSTERS, MONSTER_TIERS, RARITIES, SKILLS, randomLook, weaponStats } from '../../../shared/index';
+import { CLASSES, CLASS_IDS, GEAR_TIERS, ITEMS, MONSTERS, MONSTER_TIERS, RARITIES, SKILLS, randomLook, weaponStats } from '../../../shared/index';
 import type { ClassId, ItemId, Look, MonsterKind, SkillId, StatusId } from '../../../shared/index';
 import { hashString, rng } from '../util/color';
 import { KeyPacker, SpriteCache } from './art/cache';
@@ -97,8 +97,13 @@ export function monsterTop(kind: MonsterKind, tier?: string): number {
 
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
-const CLASS_INDEX: Record<string, number> = { warrior: 1, ranger: 2, guardian: 3, druid: 4 };
-const CLASS_OF_INDEX: (ClassId | null)[] = [null, 'warrior', 'ranger', 'guardian', 'druid'];
+/**
+ * Class → sprite-cache key index (0 = no class). Order is CLASS_IDS (round 1 classes keep 1–4); 14 classes need
+ * 4 bits in the key (CLASS_KEY_BITS), so a class index never wraps onto another class's cached sprites.
+ */
+const CLASS_OF_INDEX: (ClassId | null)[] = [null, ...CLASS_IDS];
+const CLASS_INDEX: Record<string, number> = Object.fromEntries(CLASS_IDS.map((c, i) => [c, i + 1]));
+const CLASS_KEY_BITS = 4;
 const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8 };
 /** Worn cloak item → HumanSpec.cloak index (survival 2026-12-18). */
 const CLOAK_INDEX: Partial<Record<ItemId, number>> = { warm_cloak: 1, raincoat: 2, winter_coat: 3 };
@@ -112,6 +117,8 @@ const TREE_RGB: Record<string, string> = {
   ranger: '200,255,110',
   guardian: '120,180,255',
   druid: '120,255,150',
+  // round B classes: their CLASSES color
+  ...Object.fromEntries(CLASS_IDS.filter((c) => !['warrior', 'ranger', 'guardian', 'druid'].includes(c)).map((c) => [c, hexRgb(CLASSES[c].color).join(',')])),
 };
 const COMMON_RGB: Partial<Record<SkillId, string>> = {
   second_wind: '140,230,255',
@@ -186,7 +193,7 @@ export class Figures {
   private humanSprite(spec: HumanSpec, dir: number, anim: HumanAnim, frame: number, force: boolean): PixelSprite | null {
     const key = this.keys
       .reset()
-      .add(CLASS_INDEX[spec.cls ?? ''] ?? 0, 3)
+      .add(CLASS_INDEX[spec.cls ?? ''] ?? 0, CLASS_KEY_BITS)
       .add(spec.body === 'f' ? 1 : 0, 1)
       .add(spec.skin, 3)
       .add(spec.hair, 3)
@@ -501,7 +508,7 @@ export function drawPreview(
   };
   const key = previewFigures.keys
     .reset()
-    .add(CLASS_INDEX[spec.cls ?? ''] ?? 0, 3)
+    .add(CLASS_INDEX[spec.cls ?? ''] ?? 0, CLASS_KEY_BITS)
     .add(spec.body === 'f' ? 1 : 0, 1)
     .add(spec.skin, 3)
     .add(spec.hair, 3)
@@ -893,6 +900,26 @@ function overStatus(ctx: CanvasRenderingContext2D, st: StatusId[], ax: number, a
   if (st.includes('guard') || st.includes('iron')) {
     const ic = ICON.shield();
     icon(ic, ax - halfW * 0.9, ay - bodyH * 0.55 + Math.sin(now * 0.005) * k, 0.55 + 0.25 * Math.sin(now * 0.006));
+  }
+  if (st.includes('gather_boost')) {
+    // Đào sâu (gatherer): a golden pickaxe bobbing over the head and dust motes rising
+    icon(ICON.pickGold(), ax - halfW * 0.8, headY - 4 * k + Math.sin(now * 0.01) * k, 0.9);
+    const sg = ICON.ember();
+    for (let i = 0; i < 3; i++) {
+      const e = (now * 0.001 + i / 3 + (seed % 3) / 3) % 1;
+      icon(sg, ax + Math.sin(i * 2.7 + seed) * halfW * 0.9, ay - bodyH * (0.05 + 0.5 * e), 1 - e);
+    }
+  }
+  if (st.includes('venom_blade')) {
+    // Tẩm độc (assassin): a green blade glyph by the weapon hand, venom dripping from it
+    const bx = ax + halfW * 1.05;
+    const by = ay - bodyH * 0.5;
+    icon(ICON.venomBlade(), bx, by + Math.sin(now * 0.008) * k, 0.95);
+    const dr = ICON.venomDrop();
+    for (let i = 0; i < 2; i++) {
+      const e = (now * 0.0015 + i / 2) % 1;
+      icon(dr, bx - 2 * k, by + 4 * k + e * bodyH * 0.45, 1 - e);
+    }
   }
   if (st.includes('spirit')) {
     // owl spirit orbiting

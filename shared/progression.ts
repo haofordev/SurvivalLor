@@ -122,12 +122,18 @@ export function rollWheel(rand: () => number = Math.random): { talent: TalentId;
   return { talent: pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))], tier };
 }
 
-export type TalentBranch = 'gather' | 'combat' | 'survival' | 'build';
+/** Round B (2026-12-18) adds loot, craft, explore, farm, trade. 'build' = house (Nhà cửa). */
+export type TalentBranch = 'combat' | 'gather' | 'loot' | 'survival' | 'craft' | 'explore' | 'farm' | 'trade' | 'build';
 
 export const TALENT_BRANCHES: { id: TalentBranch; name: string; icon: string }[] = [
-  { id: 'gather', name: 'Thu thập', icon: '🪓' },
   { id: 'combat', name: 'Chiến đấu', icon: '⚔️' },
+  { id: 'gather', name: 'Thu thập', icon: '🪓' },
+  { id: 'loot', name: 'Chiến lợi phẩm', icon: '💰' },
   { id: 'survival', name: 'Sinh tồn', icon: '❤️' },
+  { id: 'craft', name: 'Chế tạo', icon: '🛠️' },
+  { id: 'explore', name: 'Thám hiểm', icon: '🧭' },
+  { id: 'farm', name: 'Trồng trọt', icon: '🌾' },
+  { id: 'trade', name: 'Buôn bán', icon: '⚖️' },
   { id: 'build', name: 'Nhà cửa', icon: '🏠' },
 ];
 
@@ -159,6 +165,36 @@ export const TALENTS: Record<TalentId, TalentDef> = {
   carpenter: { id: 'carpenter', name: 'Thợ mộc', icon: '🔨', branch: 'build', maxRank: 3, minLevel: 1, desc: '-10% nguyên liệu nâng cấp và gia cố nhà' },
   architect: { id: 'architect', name: 'Thợ sửa', icon: '🧰', branch: 'build', maxRank: 2, minLevel: 3, desc: 'Sửa nhà: mỗi gỗ hồi thêm 0.5 giáp' },
   engineer: { id: 'engineer', name: 'Kỹ sư', icon: '🗼', branch: 'build', maxRank: 2, minLevel: 5, desc: 'Tháp của nhà +25% sát thương' },
+  // ---- round B (2026-12-18); maxRank unused since tiers. desc = effect of ONE rank (F = 1 rank … SSS = 8).
+  crit_eye: { id: 'crit_eye', name: 'Mắt tinh', icon: '🎯', branch: 'combat', maxRank: 3, minLevel: 3, desc: '+2% chí mạng' },
+  bloodlust: { id: 'bloodlust', name: 'Khát máu', icon: '🩸', branch: 'combat', maxRank: 3, minLevel: 6, desc: 'Hạ một con quái hồi 1% máu tối đa' },
+  boss_slayer: { id: 'boss_slayer', name: 'Diệt boss', icon: '👑', branch: 'combat', maxRank: 3, minLevel: 10, desc: '+5% sát thương lên boss' },
+  fisher: { id: 'fisher', name: 'Ngư phủ', icon: '🎣', branch: 'gather', maxRank: 3, minLevel: 1, desc: 'Câu cá nhanh hơn 8%' },
+  digger: { id: 'digger', name: 'Thợ đào', icon: '🏖️', branch: 'gather', maxRank: 3, minLevel: 1, desc: '+1 sức đào cát, đất sét' },
+  lucky_gather: { id: 'lucky_gather', name: 'Nhặt nhạnh', icon: '🍀', branch: 'gather', maxRank: 3, minLevel: 4, desc: '3% cơ hội thu gấp đôi mỗi đòn' },
+  treasure_sense: { id: 'treasure_sense', name: 'Thính báu', icon: '🧰', branch: 'loot', maxRank: 3, minLevel: 2, desc: 'Thấy rương báu xa hơn 0,5 ô' },
+  scavenger: { id: 'scavenger', name: 'Lục lọi', icon: '🦴', branch: 'loot', maxRank: 3, minLevel: 3, desc: 'Quái rơi đồ nhiều hơn 8%' },
+  coin_finder: { id: 'coin_finder', name: 'Nhặt xu', icon: '🪙', branch: 'loot', maxRank: 3, minLevel: 1, desc: '+10% xu từ quái và rương' },
+  scroll_seeker: { id: 'scroll_seeker', name: 'Duyên cuộn', icon: '📃', branch: 'loot', maxRank: 3, minLevel: 8, desc: 'Cơ hội rơi cuộn kỹ năng ×1,1' },
+  camel: { id: 'camel', name: 'Lạc đà', icon: '🐪', branch: 'survival', maxRank: 3, minLevel: 1, desc: '−10% tốc độ khát' },
+  night_owl: { id: 'night_owl', name: 'Cú đêm', icon: '🦉', branch: 'survival', maxRank: 3, minLevel: 3, desc: '−10% tốc độ mệt' },
+  cold_blood: { id: 'cold_blood', name: 'Chịu rét', icon: '🧊', branch: 'survival', maxRank: 3, minLevel: 3, desc: 'Lúc lạnh thấy ấm hơn 1,5 °C' },
+  immune: { id: 'immune', name: 'Miễn dịch', icon: '🛡', branch: 'survival', maxRank: 3, minLevel: 5, desc: '−10% cơ hội mắc bệnh' },
+  thrifty: { id: 'thrifty', name: 'Tiết kiệm', icon: '♻️', branch: 'craft', maxRank: 3, minLevel: 3, desc: '5% cơ hội chế tạo không mất nguyên liệu' },
+  smith: { id: 'smith', name: 'Thợ rèn', icon: '⚒️', branch: 'craft', maxRank: 3, minLevel: 5, desc: '−8% giá nâng cấp đồ' },
+  artisan: { id: 'artisan', name: 'Nghệ nhân', icon: '💎', branch: 'craft', maxRank: 3, minLevel: 8, desc: 'Đồ chế tạo dễ ra độ hiếm cao hơn' },
+  cook: { id: 'cook', name: 'Đầu bếp', icon: '🍳', branch: 'craft', maxRank: 3, minLevel: 1, desc: 'Công trình nấu, lọc, phơi nhanh hơn 8%' },
+  swift: { id: 'swift', name: 'Lanh lẹ', icon: '👟', branch: 'explore', maxRank: 3, minLevel: 4, desc: '+2% tốc độ chạy' },
+  quick_hands: { id: 'quick_hands', name: 'Mở khóa nhanh', icon: '🗝️', branch: 'explore', maxRank: 3, minLevel: 2, desc: 'Mở rương báu nhanh hơn 10%' },
+  waterproof: { id: 'waterproof', name: 'Chống ướt', icon: '☂️', branch: 'explore', maxRank: 3, minLevel: 2, desc: '−10% độ ướt khi mưa' },
+  scholar: { id: 'scholar', name: 'Ham học', icon: '📚', branch: 'explore', maxRank: 3, minLevel: 6, desc: '+4% XP' },
+  green_thumb: { id: 'green_thumb', name: 'Tay xanh', icon: '🌱', branch: 'farm', maxRank: 3, minLevel: 1, desc: 'Cây lớn nhanh hơn 8%' },
+  harvester: { id: 'harvester', name: 'Bội thu', icon: '🧺', branch: 'farm', maxRank: 3, minLevel: 3, desc: '+10% sản lượng thu hoạch' },
+  seed_saver: { id: 'seed_saver', name: 'Giữ giống', icon: '🌰', branch: 'farm', maxRank: 3, minLevel: 2, desc: '+5% cơ hội trả lại hạt giống' },
+  irrigator: { id: 'irrigator', name: 'Tưới tiêu', icon: '💦', branch: 'farm', maxRank: 3, minLevel: 4, desc: 'Mỗi lần tưới đủ lâu hơn 15%' },
+  bargainer: { id: 'bargainer', name: 'Trả giá', icon: '🏷️', branch: 'trade', maxRank: 3, minLevel: 2, desc: 'Mua ở cửa hàng rẻ hơn 3%' },
+  merchant: { id: 'merchant', name: 'Thương nhân', icon: '💹', branch: 'trade', maxRank: 3, minLevel: 4, desc: 'Bán cho cửa hàng đắt hơn 4%' },
+  stall_keeper: { id: 'stall_keeper', name: 'Sạp hàng', icon: '🏪', branch: 'trade', maxRank: 3, minLevel: 3, desc: '+1 đơn được mở ở Chợ' },
 };
 
 /** Display order (grouped by branch, then by minLevel). */
@@ -167,6 +203,14 @@ export const TALENT_ORDER: TalentId[] = [
   'strength', 'agility', 'toughness',
   'vitality', 'iron_stomach', 'endurance', 'regeneration',
   'carpenter', 'architect', 'engineer',
+  'crit_eye', 'bloodlust', 'boss_slayer',
+  'fisher', 'digger', 'lucky_gather',
+  'treasure_sense', 'scavenger', 'coin_finder', 'scroll_seeker',
+  'camel', 'night_owl', 'cold_blood', 'immune',
+  'thrifty', 'smith', 'artisan', 'cook',
+  'swift', 'quick_hands', 'waterproof', 'scholar',
+  'green_thumb', 'harvester', 'seed_saver', 'irrigator',
+  'bargainer', 'merchant', 'stall_keeper',
 ];
 
 export interface TalentEffects {
@@ -190,6 +234,74 @@ export interface TalentEffects {
   repairPerWood: number;
   /** House turret damage (engineer). */
   turretDamageMult: number;
+  // ---- round B (2026-12-18). Every field is applied by the server in the system named; the client shows them.
+  /** Added to crit chance (combat; COMBAT.maxCritChance still caps). crit_eye. */
+  critBonus: number;
+  /** Fraction of max hp healed on each monster kill (combat). bloodlust. */
+  killHeal: number;
+  /** Damage on bosses × (combat). boss_slayer. */
+  bossDamageMult: number;
+  /** Fishing wait × (survival fishing). fisher. */
+  fishTimeMult: number;
+  /** Chance a gather hit yields double (nodes). lucky_gather. (digger adds to gatherBonus sand / clay.) */
+  doubleGather: number;
+  /** Extra tiles to see hidden treasure chests (treasures). treasure_sense. */
+  treasureRange: number;
+  /** Monster item drop chances × (monster loot; capped at 1 per entry). scavenger. */
+  dropChanceMult: number;
+  /** Coins from monsters and treasure chests × (rounded randomly). coin_finder. */
+  coinMult: number;
+  /** SCROLL_DROPS scroll chance × (scrollDrops). scroll_seeker. */
+  scrollChanceMult: number;
+  /** Thirst drain × (survival). camel. */
+  thirstMult: number;
+  /** Fatigue drain × (survival). night_owl. */
+  fatigueMult: number;
+  /** °C added to the felt temperature while it is below 22 °C (survival). cold_blood. */
+  coldResist: number;
+  /** Illness chances (dirty water, raw food, spoiled food, infection) × (survival). immune. */
+  illnessMult: number;
+  /** Chance a craft takes no ingredients (craft). thrifty. */
+  craftRefund: number;
+  /** Item upgrade costs (not houses) × (shop.ts upgrade, gear upgrade). smith. */
+  upgradeCostMult: number;
+  /** Ranks shifting CRAFT_RARITY_WEIGHTS toward rarer results (craftRarityWeights). artisan. */
+  craftRarity: number;
+  /** Structure processing times × (cooking, filtering, drying, composting). cook. */
+  processTimeMult: number;
+  /** Move speed × (server movement check AND client prediction multiply it with PowerStats.moveMult). swift. */
+  moveMult: number;
+  /** Treasure chest opening time × (treasures). quick_hands. */
+  treasureOpenMult: number;
+  /** Wetness gain × (survival). waterproof. */
+  wetMult: number;
+  /** Every XP gain × (xp.ts). scholar. */
+  xpMult: number;
+  /** Crop growth speed × (farming). green_thumb. */
+  cropGrowMult: number;
+  /** Harvest quantity × (rounded randomly). harvester. */
+  harvestMult: number;
+  /** Added to the seed return chance. seed_saver. */
+  seedReturn: number;
+  /** How long one watering lasts × (farming). irrigator. */
+  waterDurMult: number;
+  /** Shop buy prices × (rounded up, at least 1). bargainer. */
+  shopBuyMult: number;
+  /** Shop buy-back (sell) prices × (rounded down). merchant. Floors / caps keep sell < buy. */
+  shopSellMult: number;
+  /** Extra open market orders. stall_keeper. */
+  marketSlots: number;
+}
+
+/** CRAFT_RARITY_WEIGHTS (rarity.ts) shifted by the artisan talent's ranks: each rank moves weight from Thường up. */
+export function craftRarityWeights(base: number[], ranks: number): number[] {
+  const r = Math.max(0, ranks);
+  const w = [...base];
+  w[0] = Math.max(10, w[0] - 4 * r);
+  w[1] = (w[1] ?? 0) + 2 * r;
+  w[2] = (w[2] ?? 0) + 1.5 * r;
+  w[3] = (w[3] ?? 0) + 0.5 * r;
+  return w;
 }
 
 /**
@@ -200,7 +312,7 @@ export function talentEffects(t: TalentTiers, level: number): TalentEffects {
   const r = (id: TalentId) => (TALENTS[id].enabled === false ? 0 : talentRank(t[id]));
   const base = vitalMax(level);
   return {
-    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: 0, sand: 0 },
+    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: r('digger'), sand: r('digger') },
     damageMult: 1 + 0.15 * r('strength'),
     cooldownMult: Math.max(0.55, 1 - 0.08 * r('agility')),
     damageTakenMult: Math.max(0.4, 1 - 0.1 * r('toughness')),
@@ -213,6 +325,34 @@ export function talentEffects(t: TalentTiers, level: number): TalentEffects {
     houseCostMult: Math.max(0.4, 1 - 0.1 * r('carpenter')),
     repairPerWood: REPAIR_ARMOR_PER_WOOD + 0.5 * r('architect'),
     turretDamageMult: 1 + 0.25 * r('engineer'),
+    critBonus: 0.02 * r('crit_eye'),
+    killHeal: 0.01 * r('bloodlust'),
+    bossDamageMult: 1 + 0.05 * r('boss_slayer'),
+    fishTimeMult: Math.max(0.4, 1 - 0.08 * r('fisher')),
+    doubleGather: Math.min(0.3, 0.03 * r('lucky_gather')),
+    treasureRange: 0.5 * r('treasure_sense'),
+    dropChanceMult: 1 + 0.08 * r('scavenger'),
+    coinMult: 1 + 0.1 * r('coin_finder'),
+    scrollChanceMult: 1 + 0.1 * r('scroll_seeker'),
+    thirstMult: Math.max(0.3, 1 - 0.1 * r('camel')),
+    fatigueMult: Math.max(0.3, 1 - 0.1 * r('night_owl')),
+    coldResist: 1.5 * r('cold_blood'),
+    illnessMult: Math.max(0.2, 1 - 0.1 * r('immune')),
+    craftRefund: Math.min(0.4, 0.05 * r('thrifty')),
+    upgradeCostMult: Math.max(0.4, 1 - 0.08 * r('smith')),
+    craftRarity: r('artisan'),
+    processTimeMult: Math.max(0.4, 1 - 0.08 * r('cook')),
+    moveMult: Math.min(1.16, 1 + 0.02 * r('swift')),
+    treasureOpenMult: Math.max(0.3, 1 - 0.1 * r('quick_hands')),
+    wetMult: Math.max(0.2, 1 - 0.1 * r('waterproof')),
+    xpMult: 1 + 0.04 * r('scholar'),
+    cropGrowMult: 1 + 0.08 * r('green_thumb'),
+    harvestMult: 1 + 0.1 * r('harvester'),
+    seedReturn: 0.05 * r('seed_saver'),
+    waterDurMult: 1 + 0.15 * r('irrigator'),
+    shopBuyMult: Math.max(0.7, 1 - 0.03 * r('bargainer')),
+    shopSellMult: Math.min(1.3, 1 + 0.04 * r('merchant')),
+    marketSlots: r('stall_keeper'),
   };
 }
 

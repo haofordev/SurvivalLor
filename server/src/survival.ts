@@ -88,6 +88,7 @@ import {
 } from '../../shared/index';
 import { pushContainer } from './chests';
 import { damagePlayer } from './combat';
+import { feelsWithColdResist, illnessChance } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { behaviorOf } from './monsterai';
@@ -283,7 +284,8 @@ export function waterNear(map: CollisionWorld, x: number, y: number, range: numb
 
 /** Makes the player sick (SICK_SEC) with chance `chance`. Returns true if it happened. */
 export function rollSick(game: Game, p: Player, chance: number): boolean {
-  if (!(chance > 0) || rng() >= chance) return false;
+  // Round B: immune talent (talentHooks illnessChance).
+  if (!(chance > 0) || rng() >= illnessChance(p, chance)) return false;
   applyStatus(game, { kind: 'player', p }, 'sick', SICK_SEC, 1, '');
   const s = game.sessionOf(p.key);
   if (s) game.toast(s, '🤢 Bạn bị đau bụng: uống Thuốc thảo dược để khỏi', 'error');
@@ -296,7 +298,7 @@ export function rollSick(game: Game, p: Player, chance: number): boolean {
  */
 export function maybeInfect(game: Game, p: Player): boolean {
   const now = game.world.simTime;
-  if (p.dead || hasStatus(p.status, 'clean', now) || rng() >= INFECT_CHANCE) return false;
+  if (p.dead || hasStatus(p.status, 'clean', now) || rng() >= illnessChance(p, INFECT_CHANCE)) return false;
   applyStatus(game, { kind: 'player', p }, 'infected', INFECT_SEC, 1, '');
   const s = game.sessionOf(p.key);
   if (s) game.toast(s, '🦠 Vết thương bị nhiễm trùng: không hồi máu được. Dùng Thuốc sát trùng', 'error');
@@ -441,7 +443,8 @@ export function handleFish(game: Game, s: Session, p: Player): void {
     return;
   }
   const now = game.world.simTime;
-  p.surv.fishing = { until: now + FISH_MIN_SEC + rng() * (FISH_MAX_SEC - FISH_MIN_SEC), since: now, x: p.x, y: p.y, sel: p.sel, item: held.item };
+  // Round B: fisher talent shortens the wait (eff.fishTimeMult).
+  p.surv.fishing = { until: now + (FISH_MIN_SEC + rng() * (FISH_MAX_SEC - FISH_MIN_SEC)) * p.eff.fishTimeMult, since: now, x: p.x, y: p.y, sel: p.sel, item: held.item };
   game.toast(s, '🎣 Đang câu... đứng yên chờ cá cắn câu');
 }
 
@@ -522,7 +525,7 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
 
   // Thirst.
   const hot = sv.temp > BODY_HOT;
-  const drain = (max / THIRST_EMPTY_SEC) * weather.thirst * (hot ? HOT_THIRST : 1) * (sick ? SICK_DRAIN : 1);
+  const drain = (max / THIRST_EMPTY_SEC) * weather.thirst * (hot ? HOT_THIRST : 1) * (sick ? SICK_DRAIN : 1) * p.eff.thirstMult; // camel talent
   sv.thirst = Math.max(0, sv.thirst - drain * dt);
   if (sv.thirst <= 0) {
     damagePlayer(game, p, p.eff.maxHp * THIRST_DAMAGE_FRAC * dt, { fx: false, by: 'thirst' });
@@ -531,7 +534,7 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
 
   // Rest.
   if (sleeping) sv.rest = Math.min(REST_MAX, sv.rest + (REST_MAX / (sleeping.kind === 'tent' ? SLEEP_FULL_SEC.TENT : SLEEP_FULL_SEC.BED)) * dt);
-  else sv.rest = Math.max(0, sv.rest - (REST_MAX / REST_EMPTY_SEC) * dt);
+  else sv.rest = Math.max(0, sv.rest - (REST_MAX / REST_EMPTY_SEC) * p.eff.fatigueMult * dt); // night_owl talent
 
   // Shelter, fence, fire; wetness; felt and body temperature.
   const cores = game.world.byType('core');
@@ -539,12 +542,13 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
   const fire = !inDungeon && nearFire(game, p.x, p.y);
   const sheltered = !inDungeon && (sleeping?.kind === 'tent' || nearHouse(game, p.x, p.y, HOUSE_ROOF_RANGE));
   const cloth = clothing(p);
-  if (!inDungeon && weather.wetPerSec > 0 && !sheltered) sv.wet = Math.min(WET_MAX, sv.wet + weather.wetPerSec * cloth.rain * dt);
+  if (!inDungeon && weather.wetPerSec > 0 && !sheltered) sv.wet = Math.min(WET_MAX, sv.wet + weather.wetPerSec * cloth.rain * p.eff.wetMult * dt); // waterproof talent
   else sv.wet = Math.max(0, sv.wet - (fire ? DRY_NEAR_FIRE_PER_SEC : inFence ? DRY_IN_FENCE_PER_SEC : DRY_PER_SEC) * dt);
   let target = BODY_NORMAL;
   if (inDungeon) sv.feels = 22;
   else {
-    sv.feels = feelsLike({ env: worldEnv(game), warmth: cloth.warmth, wet: sv.wet, inFence, nearFire: fire });
+    // cold_blood talent: warmer while it feels cold (talentHooks feelsWithColdResist).
+    sv.feels = feelsWithColdResist(feelsLike({ env: worldEnv(game), warmth: cloth.warmth, wet: sv.wet, inFence, nearFire: fire }), p.eff);
     target = bodyTarget(sv.feels);
   }
   const step = BODY_DRIFT * dt;

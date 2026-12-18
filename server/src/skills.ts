@@ -52,6 +52,7 @@ import {
   skillScrollItem,
   skillUpgradeCost,
   statusPower,
+  STATUSES,
   tileBlocked,
   weaponStats,
   type SelfState,
@@ -59,15 +60,17 @@ import {
   type SkillDef,
   type SkillId,
   type SkillRanks,
+  type StatusId,
 } from '../../shared/index';
-import { isBossKind, monstersOfPlayer, playerCritChance, playerHit, rollCrit, damageMonster } from './combat';
+import { isBossKind, monstersOfPlayer, onMeleeLanded, playerCritChance, playerHit, rollCrit, damageMonster } from './combat';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { classesOf } from './scrollDrops';
 import { monsterRadius, type Monster } from './monsters';
 import { heldItem, meleeHit, zoneOf, type Player } from './players';
 import { arrowFx, fireArrow } from './projectiles';
-import { applyStatus, healPlayer } from './status';
+import { classSpiritMult } from './classes';
+import { applyStatus, cleanseStatus, healPlayer } from './status';
 import { isInt, isNum, round2 } from './util';
 
 /** A cast this close to the end of a cooldown is accepted (network jitter, like HIT_TOLERANCE_MS). */
@@ -119,11 +122,17 @@ export function skillStamina(p: Player, d: SkillDef, rank: number): number {
   return base > 0 ? Math.max(1, Math.round(base * p.power.skillStaminaMult)) : 0;
 }
 
-/** Skill cooldown at level `rank` (× skillLevelCd above the table), after INT (druid spells only). */
+/**
+ * Skill cooldown at level `rank` (× skillLevelCd above the table), × PowerStats.magicCdMult (INT, elementalist) for
+ * magic skills (skillDamageType 'magic'; round B: before, druid-tree skills only).
+ */
 export function skillCooldown(p: Player, d: SkillDef, rank: number): number {
   const base = atRank(d.cooldown, rank) * skillLevelCd(d, rank);
-  return d.tree === 'druid' ? base * p.power.magicCdMult : base;
+  return skillDamageType(d) === 'magic' ? base * p.power.magicCdMult : base;
 }
+
+/** Statuses a cleansing skill (SkillDef.cleanse: purify, sanctuary) removes from every player it affects. */
+export const CLEANSE_IDS: StatusId[] = ['poison', 'bleed', 'burn', 'sick', 'infected'];
 
 // ---------------------------------------------------------------- Scrolls, upgrades and the bar
 
@@ -145,7 +154,7 @@ function withSkill(bar: (SkillId | null)[], id: SkillId, ranks: SkillRanks, cls:
  * A newly owned skill goes into the first empty slot of the active bar if the active class may use it; a skill of
  * another unlocked class goes into that class's saved bar (Player.classBars), shown when the player switches to it.
  */
-function autoBar(p: Player, id: SkillId): void {
+export function addToClassBar(p: Player, id: SkillId): void {
   if (skillAllowed(id, p.cls)) {
     p.skillBar = withSkill(p.skillBar, id, p.skills, p.cls);
     return;
@@ -207,7 +216,7 @@ export function useSkillScroll(game: Game, s: Session, p: Player, slotIndex: num
   }
   commitInv(p, next);
   p.skills = { ...p.skills, [id]: 1 };
-  autoBar(p, id);
+  addToClassBar(p, id);
   game.toast(s, `📃 Đã học ${d.icon} ${d.name} (${tierLabel(id)})`);
   log(`${p.name} learned skill ${id} from a scroll`);
   return 'learned';
@@ -383,11 +392,29 @@ function statusOnMonster(game: Game, p: Player, d: SkillDef, rank: number, m: Mo
   applyStatus(game, { kind: 'monster', m }, st.id, atRank(st.dur, rank), power, p.key);
 }
 
-/** The status a skill puts on its caster / allies. */
+/**
+ * The status a skill puts on its caster / allies. A heal-over-time (regen) power in the table is a fraction of the
+ * target's max hp per second (× the caster's healMult and skill level); round B: spirit statuses of a summoner last
+ * and hit × classSpiritMult. powerOverride replaces the table power (spirit: the damage multiplier).
+ */
 function statusOnPlayer(game: Game, p: Player, d: SkillDef, rank: number, target: Player, powerOverride?: number): void {
   const st = d.selfStatus;
   if (!st) return;
-  applyStatus(game, { kind: 'player', p: target }, st.id, atRank(st.dur, rank), powerOverride ?? atRank(st.power, rank), p.key);
+  let dur = atRank(st.dur, rank);
+  let power = powerOverride ?? atRank(st.power, rank);
+  if (powerOverride === undefined && STATUSES[st.id].kind === 'hot') power = power * skillLevelMult(d, rank) * target.eff.maxHp * p.power.healMult;
+  if (st.id === 'spirit') {
+    const k = classSpiritMult(p);
+    dur *= k;
+    power *= k;
+  }
+  applyStatus(game, { kind: 'player', p: target }, st.id, dur, power, p.key);
+}
+
+/** Cleansing skills: removes CLEANSE_IDS from `q` (fx text when something went). */
+function cleanseOn(game: Game, d: SkillDef, q: Player): void {
+  if (!d.cleanse) return;
+  if (cleanseStatus(q, CLEANSE_IDS) > 0) game.sendNear(q.x, q.y, { t: 'fx', kind: 'text', x: round2(q.x), y: round2(q.y - 0.8), text: `${d.icon} Đã thanh tẩy` }, zoneOf(q));
 }
 
 /** Players of the caster's own map (zone) within `r` of (x, y), the caster included. */
@@ -454,15 +481,17 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
         statusOnMonster(game, p, d, rank, mon, 0);
         return true;
       }
+      let skillMult = mult * (d.bossMult && isBossKind(mon.kind) ? d.bossMult : 1);
+      if (d.executeBelow && mon.hp < mon.maxHp * d.executeBelow) skillMult *= d.executeMult ?? 1;
       if (!melee) {
-        // Poison thorn: a flying bolt, damage and poison on arrival.
-        const hit = playerHit(game, p, mult, undefined, { type, target: mon, magicBase });
-        fireArrow(game, p, mon, hit.amount, hit.crit, THORN_SPEED, reach, true, 'bolt', (m) => statusOnMonster(game, p, d, rank, m, hit.amount));
+        // Poison thorn, lightning, soul bolt (a bolt), poison arrow, apex predator (an arrow): damage and status on arrival.
+        const bow = d.needs === 'bow';
+        const hit = playerHit(game, p, skillMult, undefined, { type, target: mon, magicBase });
+        const speed = bow ? (weapon.ranged?.speed ?? COMBAT.arrowSpeed) : THORN_SPEED;
+        fireArrow(game, p, mon, hit.amount, hit.crit, speed, reach, true, bow ? 'arrow' : 'bolt', (m) => statusOnMonster(game, p, d, rank, m, hit.amount));
         return true;
       }
       game.sendNear(p.x, p.y, { t: 'fx', kind: 'slash', x: round2(p.x), y: round2(p.y), a: round2(p.a), r: round2(reach) }, zone);
-      let skillMult = mult * (d.bossMult && isBossKind(mon.kind) ? d.bossMult : 1);
-      if (d.executeBelow && mon.hp < mon.maxHp * d.executeBelow) skillMult *= d.executeMult ?? 1;
       const hit = meleeHit(game, session, p, mon, skillMult, { type, ignoreArmor: d.id === 'shield_breaker' });
       statusOnMonster(game, p, d, rank, mon, hit.amount);
       return true;
@@ -481,26 +510,36 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
       game.sendNear(p.x, p.y, { t: 'fx', kind: 'burst', x: round2(p.x), y: round2(p.y), r: radius }, zone);
       for (const m of list) {
         if (fenced(game, p, m)) continue;
-        const hit = meleeHit(game, session, p, m, mult, { type, knockback: d.id === 'whirlwind' ? WHIRLWIND_KNOCKBACK : 0 });
+        const hit = meleeHit(game, session, p, m, mult, { type, magicBase, knockback: d.id === 'whirlwind' ? WHIRLWIND_KNOCKBACK : 0 });
         statusOnMonster(game, p, d, rank, m, hit.amount);
       }
+      // Soul harvest: a buff on the caster too (regen).
+      statusOnPlayer(game, p, d, rank, p);
       return true;
     }
     case 'direction': {
       p.a = aimA;
-      const speed = weapon.ranged?.speed ?? COMBAT.arrowSpeed;
-      const range = d.range + p.power.rangeBonus;
-      const list = [...monstersOfPlayer(game, p).values()].filter((m) => !m.hidden);
+      // Bow skills: the bow's arrow speed and the ranger's range bonus. Round B thrown skills without ammo (rock toss,
+      // throwing knives) fly over fences like arrows; a melee-weapon skill (leaf blade) never hits across an intact fence.
+      const bow = d.needs === 'bow';
+      const speed = bow ? (weapon.ranged?.speed ?? COMBAT.arrowSpeed) : COMBAT.arrowSpeed;
+      const range = d.range + (bow ? p.power.rangeBonus : 0);
+      const fxKind: 'arrow' | 'bolt' = bow || d.arrows ? 'arrow' : 'bolt';
+      const list = [...monstersOfPlayer(game, p).values()].filter((m) => !m.hidden && !(d.needs === 'melee' && fenced(game, p, m)));
+      const onLand = (m: Monster, amount: number): void => {
+        statusOnMonster(game, p, d, rank, m, amount);
+        if (type === 'melee') onMeleeLanded(game, p, m, amount);
+      };
       if (d.pierce) {
         // Piercing arrow: one arrow along the line, through up to `pierce` monsters, each next one × falloff^i.
         const max = atRank(d.pierce, rank);
         const hits = alongRay(list, p.x, p.y, ux, uy, range).slice(0, max);
         const end = hits.length >= max ? hits[hits.length - 1].t : range;
-        arrowFx(game, p, p.x + ux * end, p.y + uy * end, speed);
+        arrowFx(game, p, p.x + ux * end, p.y + uy * end, speed, fxKind);
         const falloff = d.pierceFalloff ?? 1;
         hits.forEach((h, i) => {
-          const hit = playerHit(game, p, mult * falloff ** i, undefined, { type, target: h.m });
-          fireArrow(game, p, h.m, hit.amount, hit.crit, speed, range, false, 'arrow', (m) => statusOnMonster(game, p, d, rank, m, hit.amount));
+          const hit = playerHit(game, p, mult * falloff ** i, undefined, { type, target: h.m, magicBase });
+          fireArrow(game, p, h.m, hit.amount, hit.crit, speed, range, false, fxKind, (m) => onLand(m, hit.amount));
         });
         return true;
       }
@@ -511,11 +550,11 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
         const a = aimA + (n > 1 ? spread * (i / (n - 1) - 0.5) : 0);
         const first = alongRay(list, p.x, p.y, Math.cos(a), Math.sin(a), range)[0];
         if (!first) {
-          arrowFx(game, p, p.x + Math.cos(a) * range, p.y + Math.sin(a) * range, speed);
+          arrowFx(game, p, p.x + Math.cos(a) * range, p.y + Math.sin(a) * range, speed, fxKind);
           continue;
         }
-        const hit = playerHit(game, p, mult, undefined, { type, target: first.m });
-        fireArrow(game, p, first.m, hit.amount, hit.crit, speed, range, true, 'arrow', (m) => statusOnMonster(game, p, d, rank, m, hit.amount));
+        const hit = playerHit(game, p, mult, undefined, { type, target: first.m, magicBase });
+        fireArrow(game, p, first.m, hit.amount, hit.crit, speed, range, true, fxKind, (m) => onLand(m, hit.amount));
       }
       return true;
     }
@@ -529,8 +568,9 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
         // Healing circle: every player in the circle (caster included) heals at once, then regen.
         game.sendNear(tx, ty, { t: 'fx', kind: 'heal_area', x: round2(tx), y: round2(ty), r: radius, dur: atRank(d.selfStatus?.dur, rank) }, zone);
         for (const q of playersAround(game, p, tx, ty, radius)) {
-          healPlayer(game, p, q, atRank(d.heal, rank) * lvMult * q.eff.maxHp);
-          if (d.selfStatus) statusOnPlayer(game, p, d, rank, q, atRank(d.selfStatus.power, rank) * lvMult * q.eff.maxHp * p.power.healMult);
+          cleanseOn(game, d, q);
+          if (d.heal) healPlayer(game, p, q, atRank(d.heal, rank) * lvMult * q.eff.maxHp);
+          statusOnPlayer(game, p, d, rank, q);
         }
         return true;
       }
@@ -574,28 +614,27 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
     case 'aura': {
       const radius = atRank(d.radius, rank);
       game.sendNear(p.x, p.y, { t: 'fx', kind: 'aura', x: round2(p.x), y: round2(p.y), r: radius }, zone);
-      for (const q of playersAround(game, p, p.x, p.y, radius)) statusOnPlayer(game, p, d, rank, q);
+      for (const q of playersAround(game, p, p.x, p.y, radius)) {
+        cleanseOn(game, d, q);
+        statusOnPlayer(game, p, d, rank, q);
+      }
       return true;
     }
     case 'self': {
-      if (d.restore) {
-        const gain = Math.min(p.eff.maxStamina - p.stamina, p.eff.maxStamina * atRank(d.restore, rank) * lvMult);
-        if (gain < 0.5) {
-          refuse(game, s, p, 'Thể lực đã đầy');
-          return false;
-        }
+      // Restore and / or heal (second wind, emergency heal; round B: timeless does both, forest embrace heals + regen).
+      // Refused only when nothing would change (full stamina / hp and no status to put on).
+      const gain = d.restore ? Math.min(p.eff.maxStamina - p.stamina, p.eff.maxStamina * atRank(d.restore, rank) * lvMult) : 0;
+      const canRestore = gain >= 0.5;
+      const canHeal = !!d.heal && p.eff.maxHp - p.hp >= 0.5;
+      if ((d.restore || d.heal) && !canRestore && !canHeal && !d.selfStatus) {
+        refuse(game, s, p, d.restore && d.heal ? 'Máu và thể lực đã đầy' : d.heal ? 'Máu đã đầy' : 'Thể lực đã đầy');
+        return false;
+      }
+      if (canRestore) {
         p.stamina += gain;
         game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `${d.icon} +${Math.round(gain)} thể lực` });
-        return true;
       }
-      if (d.heal) {
-        if (p.eff.maxHp - p.hp < 0.5) {
-          refuse(game, s, p, 'Máu đã đầy');
-          return false;
-        }
-        healPlayer(game, p, p, p.eff.maxHp * atRank(d.heal, rank) * lvMult);
-        return true;
-      }
+      if (canHeal) healPlayer(game, p, p, p.eff.maxHp * atRank(d.heal, rank) * lvMult);
       if (d.selfStatus) {
         // Spirit companion: the status power is the rank's damage multiplier (status.ts spiritStrike).
         const power = d.selfStatus.id === 'spirit' ? mult : undefined;
@@ -606,7 +645,7 @@ function cast(game: Game, s: Session, p: Player, d: SkillDef, rank: number, aimX
         }
         return true;
       }
-      return false;
+      return canRestore || canHeal;
     }
   }
 }

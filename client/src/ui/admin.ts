@@ -154,7 +154,7 @@ export class AdminPanel extends Panel {
    */
   private progressionTools(): HTMLElement {
     const name = el('input', { type: 'text', placeholder: 'Tên người chơi', maxLength: 32, autocomplete: 'off' });
-    const cls = el('select', {}, CLASS_IDS.map((id) => el('option', { value: id, text: `${CLASSES[id].icon} ${CLASSES[id].name} (${CLASSES[id].tier})` })));
+    const cls = el('select', {}, CLASS_IDS.map((id) => el('option', { value: id, text: `${CLASSES[id].icon} ${CLASSES[id].name} (${CLASSES[id].tier}${CLASSES[id].hidden ? ' · bí ẩn' : ''})` })));
     const activate = el('input', { type: 'checkbox', checked: true });
     const skill = el('select', {}, SKILL_IDS.map((id) => el('option', { value: id, text: `${SKILLS[id].icon} ${SKILLS[id].name} (${SKILLS[id].tier}${SKILLS[id].tree === 'common' ? '' : ` · ${CLASSES[SKILLS[id].tree as ClassId].name}`})` })));
     const skillLv = el('input', { type: 'number', min: 0, max: SKILL_MAX_LEVEL, value: 1, class: 'qty-input', title: `Cấp 1–${SKILL_MAX_LEVEL}, 0 = xóa` });
