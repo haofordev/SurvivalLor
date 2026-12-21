@@ -10,14 +10,12 @@ import { fileStamp, listBackups, readTextSync } from './store';
 import { World, type WorldSaveData } from './world';
 
 /**
- * v1: phase 1. v2: phase 2 (levels, talents, cores, towns, market, boss).
- * v3: house mode (home sites with biomes, houses, nests, story, innate talents, hidden treasures).
- * v4: atlas (384x384 world with regions, city, settlements, lairs). Terrain is rebuilt from the seed
- * on load; only tile changes (bridge repairs, opened doors) are saved as terrainMods.
+ * v5 (rework phase 2): crafting buildings with levels. Terrain is rebuilt from the seed on load; only tile changes
+ * (bridge repairs, opened doors) are saved as terrainMods.
  * Older files are NOT migrated: they are kept as backups and a fresh world is generated
  * (accounts live in accounts.json and are kept).
  */
-export const WORLD_FILE_VERSION = 4;
+export const WORLD_FILE_VERSION = 5;
 
 /** Saved state of the systems outside World (each system validates its own part). */
 export interface WorldExtras {

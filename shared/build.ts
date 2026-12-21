@@ -48,6 +48,7 @@
  * đánh xuyên rào"…). Big banners stay only for dusk, dawn, Blood Moon, boss, lair cleared and level up. Refused
  * actions still answer with a short error toast, which the client shows small and briefly (no stacking spam).
  */
+import { CRAFT_STATIONS } from './stations';
 import type { BuildingType, ItemId } from './types';
 import type { LocationKind } from './atlas';
 // BUILD_RANGE (5) and STATION_RANGE (3) live in constants.ts.
@@ -85,9 +86,9 @@ export function repairCostMult(repairmanRank: number): number {
  * The build menu (Crafting panel C, tab "🏗 Xây dựng"), in order. Survival structures with `place` keep their tab
  * "🏗 Công trình"; both are placed with the same ghost preview.
  */
-export const BUILD_MENU: BuildingType[] = ['wall_wood', 'door_wood', 'wall_stone', 'floor_wood', 'torch', 'workbench', 'chest', 'bed', 'campfire', 'spikes', 'tower',
-  // Blacksmithing (2026-12-21): need BuildingDef.smith.
-  'forge', 'advanced_forge', 'enchanted_forge', 'ancient_forge', 'legendary_forge',
+export const BUILD_MENU: BuildingType[] = ['wall_wood', 'door_wood', 'wall_stone', 'floor_wood', 'torch', 'chest', 'bed', 'campfire', 'spikes', 'tower',
+  // The nine crafting buildings (stations.ts, rework phase 2), always built at level 1.
+  ...CRAFT_STATIONS,
 ];
 
 export type AlertId =

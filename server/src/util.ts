@@ -1,5 +1,5 @@
 /** Small validation / math helpers. */
-import { ITEMS, addSlot as addSlotShared, copyEqState, freshMax, isUpgradeable, migrateItemId, perishable, sanitizeRarity, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
+import { ITEMS, addSlot as addSlotShared, copyEqState, freshMax, isUpgradeable, perishable, sanitizeRarity, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
 
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -42,11 +42,11 @@ export function isItemId(v: unknown): v is ItemId {
   return hasKey(ITEMS, v);
 }
 
-/** A valid slot { item, qty } with 1 ≤ qty (not capped). Old weapon / gear ids become their equipment item (LEGACY_EQUIPMENT). */
+/** A valid slot { item, qty } with 1 ≤ qty (not capped). */
 export function parseSlot(v: unknown): Slot | null {
   const s = v as { item?: unknown; qty?: unknown } | null;
   if (!s || typeof s !== 'object') return null;
-  const item = migrateItemId(s.item);
+  const item = s.item;
   if (!isItemId(item) || !isInt(s.qty) || s.qty < 1) return null;
   return { item, qty: s.qty };
 }

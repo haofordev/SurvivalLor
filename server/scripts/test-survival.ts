@@ -346,25 +346,25 @@ function testSeed(seed: number): void {
     mark = A.msgs.length;
     use(A, blueprintItem('herbal_medicine'));
     assert(countItem(A.p.inv, blueprintItem('herbal_medicine')) === 1 && toasts(A, mark).some((t) => t.includes('đã biết')), `known: ${toasts(A, mark)}`);
-    // Build mode: a real campfire within STATION_RANGE (the home no longer counts as every station); the water bottle comes back.
+    // Build mode: an own alchemy lab within STATION_RANGE; the water bottle comes back.
     const ft = [[-1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1], [-2, 0]].map(([dx, dy]) => ({ x: Math.floor(A.p.x) + dx, y: Math.floor(A.p.y) + dy })).find((t) => !world.buildingObjAt(t.x, t.y) && !world.nodeObjAt(t.x, t.y) && Math.hypot(t.x + 0.5 - A.p.x, t.y + 0.5 - A.p.y) <= 2.5);
-    assert(ft, 'no tile for a campfire');
-    const fire = world.addBuilding('campfire', ft.x, ft.y, A.p.name);
+    assert(ft, 'no tile for the lab');
+    const fire = world.addBuilding('alchemy_lab', ft.x, ft.y, A.p.name);
     game.handleMessage(A.s, { t: 'craft', recipe: 'herbal_medicine' });
     world.removeBuilding(fire);
     assert(countItem(A.p.inv, 'herbal_medicine') === 1 && countItem(A.p.inv, 'empty_bottle') === 1 && countItem(A.p.inv, 'water_filtered') === 1, `craft: med ${countItem(A.p.inv, 'herbal_medicine')}, bottles ${countItem(A.p.inv, 'empty_bottle')}`);
-    // Medical recipes need a placed medical station.
-    sv.learnBlueprint(A.p, 'medical_station');
+    // Medicine needs the lab at level 2.
+    sv.learnBlueprint(A.p, 'advanced_medicine');
     addItem(A.p.inv, 'antiseptic', 1);
     addItem(A.p.inv, 'herb', 4);
     addItem(A.p.inv, 'water_pure', 1);
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'craft', recipe: 'medicine' });
-    assert(countItem(A.p.inv, 'medicine') === 0 && toasts(A, mark).some((t) => t.includes('Trạm y tế')), `medical: ${toasts(A, mark)}`);
-    const st = world.addBuilding('medical_station', Math.floor(A.p.x) + 1, Math.floor(A.p.y), A.p.name);
+    assert(countItem(A.p.inv, 'medicine') === 0 && toasts(A, mark).some((t) => t.includes('Phòng giả kim cấp 2')), `medical: ${toasts(A, mark)}`);
+    const st = world.addBuilding('alchemy_lab', Math.floor(A.p.x) + 1, Math.floor(A.p.y), A.p.name, { lvl: 2 });
     game.handleMessage(A.s, { t: 'craft', recipe: 'medicine' });
     world.removeBuilding(st);
-    assert(countItem(A.p.inv, 'medicine') === 1, 'medicine near a medical station');
+    assert(countItem(A.p.inv, 'medicine') === 1, 'medicine at a level-2 lab');
   });
 
   check(`${tag} sleep: near the core, tent out of claims by day, refusals, wake on move / attack / monster / rested`, () => {

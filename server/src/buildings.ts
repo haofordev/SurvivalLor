@@ -14,8 +14,6 @@ import {
   NO_BUILD_NEAR_ENTRANCE,
   REPAIR_COST_FRACTION,
   REPAIR_RANGE,
-  STATION_RANGE,
-  STATION_RANK,
   XP_REWARDS,
   addItem,
   adjustedBuildCost,
@@ -30,7 +28,6 @@ import {
   type ClaimCore,
   type Cost,
   type ItemId,
-  type StationType,
 } from '../../shared/index';
 import { noteWallDown } from './alerts';
 import { buildSpotsOf } from './buildSpots';
@@ -39,6 +36,7 @@ import { classRepairBonus } from './classes';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { tileHasEntity, type Player } from './players';
+import { needsError } from './stations';
 import { hasKey, isInt } from './util';
 import type { Building } from './world';
 import { giveXp } from './xp';
@@ -71,43 +69,6 @@ export function builtCount(game: Game, key: string): number {
   return Math.max(0, game.world.buildingCount(key) - (game.world.coreOf(key) ? 1 : 0));
 }
 
-/** A real station of this kind within STATION_RANGE (any owner). Crafting needs one: there is no "home counts". */
-export function stationNear(game: Game, p: Player, station: StationType): boolean {
-  if (p.dungeon) return false;
-  return !!stationBuildingNear(game, p, station);
-}
-
-/** Building type `t` does the job of `station`: the same one, or a better smithing station (STATION_RANK, 2026-12-21). */
-function servesAs(t: StationType | undefined, station: StationType): boolean {
-  if (!t || t === station) return t === station;
-  return hasKey(STATION_RANK, t) && hasKey(STATION_RANK, station) && STATION_RANK[t] >= STATION_RANK[station];
-}
-
-/** The nearest building giving `station` within STATION_RANGE, optionally only own / town ones. */
-export function stationBuildingNear(game: Game, p: Player, station: StationType, ownOnly = false): Building | undefined {
-  const range = STATION_RANGE;
-  let best: Building | undefined;
-  let bestD = Infinity;
-  for (const b of game.world.buildingsNear(p.x, p.y, range + 1)) {
-    if (!servesAs(BUILDINGS[b.type].station, station)) continue;
-    if (ownOnly && !sharedWith(game, b, p.key)) continue;
-    const d = Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y);
-    if (d <= range && d < bestD) {
-      best = b;
-      bestD = d;
-    }
-  }
-  return best;
-}
-
-/** Item / gear upgrades: near an own / town workbench, or a smith NPC (atlas, npcs.ts). */
-export function canUpgradeHere(game: Game, p: Player): boolean {
-  if (p.dungeon) return false;
-  if (stationBuildingNear(game, p, 'workbench', true)) return true;
-  const npcs = (game as unknown as { npcs?: { nearSmith?(p: Player): boolean } }).npcs;
-  return !!npcs?.nearSmith?.(p);
-}
-
 /** Atlas no-build circles (locations, lair entrances, gates), when the world has an atlas. */
 function noBuildCircles(game: Game): { x: number; y: number; r: number }[] {
   const atlas = (game.world as unknown as { atlas?: { noBuild?: { x: number; y: number; r: number }[] } }).atlas;
@@ -123,12 +84,14 @@ function atlasEntities(game: Game): { x: number; y: number }[] {
 /**
  * Why `p` may not put a `type` building on tile (x, y), or null when allowed (shared by build and place).
  * Range, terrain, nothing on the tile (node, building, player, monster, chest, NPC, note), claims (own / town only),
- * atlas no-build circles, dungeon gates, the boss lair, BUILD_LIMIT. The admin skips claims and the limit.
+ * atlas no-build circles, dungeon gates, the boss lair, BUILD_LIMIT, BuildingDef.needs. The admin skips needs, claims and the limit.
  */
 export function placementError(game: Game, p: Player, type: BuildingType, x: number, y: number, isAdmin = false): string | null {
   const world = game.world;
   if (p.dead) return 'Bạn đã gục ngã';
   if (p.dungeon) return 'Không xây được trong hầm ngục';
+  const needs = isAdmin ? null : needsError(game, p, type);
+  if (needs) return needs;
   if (Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) > BUILD_RANGE) return 'Quá xa để xây';
   // Roads, bridges, fords, passes, settlements, NPCs, lair entrances, notes, chest spots, sealing a route (agent W, shared/buildRules.ts).
   const rule = buildRestriction(world, x, y, buildSpotsOf(game), !!BUILDINGS[type].blocksPlayer);
@@ -172,11 +135,6 @@ export function handleBuild(game: Game, s: Session, p: Player, m: Msg): Building
     return null;
   }
   const def = BUILDINGS[type];
-  // The forges (smithing.ts SMITH_STATIONS) need a blacksmith level; everyone in the town may use them then.
-  if (def.smith && p.smith.level < def.smith) {
-    game.toast(s, `Cần cấp thợ rèn ${def.smith} để xây ${def.name} (bạn đang cấp ${p.smith.level})`, 'error');
-    return null;
-  }
   const cost = adjustedBuildCost(def.cost, p.eff);
   if (!canAfford(p.inv, cost)) {
     game.toast(s, `Thiếu nguyên liệu: cần ${costText(cost)}`, 'error');

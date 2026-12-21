@@ -40,6 +40,7 @@ import {
 } from './smoke-lib';
 import { atlasMode } from './smoke-atlas';
 import { classesMode } from './smoke-classes';
+import { craftMode } from './smoke-craft';
 import { dungeonMode } from './smoke-dungeon';
 import { lairsMode } from './smoke-lairs';
 import { lifecycleMode } from './smoke-lifecycle';
@@ -316,6 +317,8 @@ async function main(): Promise<void> {
     if (want('dungeon')) await dungeonMode({ clients });
     // Active skills (smoke-skills.ts): learn, bar, cast, cooldown refusals, kept across a server restart.
     if (want('skills')) await skillsMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
+    // Crafting buildings (smoke-craft.ts): build, craft with a quantity, refused away, level up, kept over a restart.
+    if (want('craft')) await craftMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
     // Blacksmithing and equipment (2026-12-21)
     if (want('smith')) await smithMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
     // Classes (smoke-classes.ts): classless gathering, look, pathScroll refusal, class scrolls (starter items, same class refused), attributes, a skill per class, change.

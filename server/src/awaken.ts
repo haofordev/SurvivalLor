@@ -3,7 +3,7 @@
  *
  * - C2S awaken { cls }: a living Survivor of level ≥ AWAKEN_LEVEL picks a basic class. Everything happens in one
  *   synchronous step (class, mastery level 1, first skill, starter items). The rank is F until the player spins the wheels
- *   (spin.ts). A character from an old save that already spun keeps that result: its tier becomes the rank, no new spin.
+ *   (spin.ts).
  * - C2S evolve { to }: evolutionStatus decides (the client shows the same reasons); scroll and materials are taken from
  *   a copy of the bag first and committed together. Rank, mastery, talents, skills and attribute points are kept.
  */
@@ -46,11 +46,11 @@ export function evolutionViewOf(p: Player): EvolutionView {
   };
 }
 
-/** Makes Survivor `p` the basic class `cls` (no checks): mastery 1, first skill; rank F until the wheel is spun (an old result counts). */
+/** Makes Survivor `p` the basic class `cls` (no checks): mastery 1, first skill; rank F until the wheel is spun. */
 export function awaken(p: Player, cls: ClassId): { learned: SkillId | null } {
   const learned = enterClass(p, cls);
   p.wheelSeen = false;
-  p.rank = p.wheel?.tier ?? 'F';
+  p.rank = 'F';
   p.mastery = { level: 1, xp: 0 };
   refreshEffects(p);
   return { learned };

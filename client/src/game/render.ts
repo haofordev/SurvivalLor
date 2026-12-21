@@ -32,6 +32,8 @@ import {
   MONSTER_TIERS,
   STATUSES,
   ITEMS,
+  isCraftStation,
+  stationLevel,
   NODES,
   HOME_CLAIM_RADIUS,
   LAIR_THEMES,
@@ -164,7 +166,6 @@ const BUILDING_FOOT: Partial<Record<BuildingType, number>> = {
   chest: 0.88,
   campfire: 0.75,
   torch: 0.88,
-  workbench: 0.92,
   tower: 0.97,
   floor_wood: 1,
   bed: 1,
@@ -184,8 +185,9 @@ const CORE_LIGHT = 4;
 /** Alpha of tall things in front of the own player. */
 const SEE_THROUGH = 0.42;
 
-/** Colored light of the magic forges (the plain ones are warm like a fire). */
-const FORGE_LIGHT: Partial<Record<BuildingType, [number, number, number]>> = { enchanted_forge: [90, 160, 255], ancient_forge: [70, 230, 170], legendary_forge: [255, 130, 90] };
+/** Colored light of the magic crafting buildings and of the forge by its picture (missing = warm like a fire). */
+const STATION_LIGHT: Partial<Record<BuildingType, [number, number, number]>> = { enchant_table: [130, 130, 255], summon_altar: [180, 100, 255], jewel_bench: [130, 220, 255] };
+const FORGE_LIGHT: ([number, number, number] | undefined)[] = [undefined, undefined, [90, 160, 255], [70, 230, 170], [255, 130, 90]];
 
 export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
@@ -863,27 +865,32 @@ export class Renderer implements EyeSink {
         }
         break;
       case 'forge':
-        this.propPt(ax, ay, 0.24, -0.12, 0.2);
-        this.sparks(this.pt.x, this.pt.y, now, seed, k, 3);
-        this.propPt(ax, ay, -0.2, -0.16, 1.12);
-        this.smoke(this.pt.x, this.pt.y, now, seed, k, '70,66,66');
+        if (L.art <= 1) {
+          const steel = L.art === 1;
+          this.propPt(ax, ay, steel ? 0.28 : 0.24, steel ? -0.14 : -0.12, 0.2);
+          this.sparks(this.pt.x, this.pt.y, now, seed, k, steel ? 5 : 3);
+          this.propPt(ax, ay, steel ? -0.24 : -0.2, steel ? -0.26 : -0.16, steel ? 1.46 : 1.12);
+          this.smoke(this.pt.x, this.pt.y, now, seed, k, steel ? '58,58,66' : '70,66,66');
+        } else if (L.art === 2) this.motes(ax, ay, 0.38, 0.45, 0.8, now, seed, k, '150,225,255');
+        else if (L.art === 3) this.motes(ax, ay, 0.26, 0.5, 0.7, now, seed, k, '140,255,210');
+        else {
+          this.propPt(ax, ay, 0, 0, 0.55);
+          this.sparks(this.pt.x, this.pt.y, now, seed, k, 7);
+          this.motes(ax, ay, 0.34, 0.6, 0.8, now, seed, k, '255,150,190');
+        }
         break;
-      case 'advanced_forge':
-        this.propPt(ax, ay, 0.28, -0.14, 0.24);
-        this.sparks(this.pt.x, this.pt.y, now, seed, k, 5);
-        this.propPt(ax, ay, -0.24, -0.26, 1.46);
-        this.smoke(this.pt.x, this.pt.y, now, seed, k, '58,58,66');
+      case 'cook_station':
+        this.propPt(ax, ay, -0.08, -0.18, 0.78);
+        this.steam(this.pt.x, this.pt.y, now, seed, k);
         break;
-      case 'enchanted_forge':
-        this.motes(ax, ay, 0.38, 0.45, 0.8, now, seed, k, '150,225,255');
+      case 'alchemy_lab':
+        this.motes(ax, ay, 0.12, 0.6, 0.4, now, seed, k, '150,240,110');
         break;
-      case 'ancient_forge':
-        this.motes(ax, ay, 0.26, 0.5, 0.7, now, seed, k, '140,255,210');
+      case 'enchant_table':
+        this.motes(ax, ay, 0.3, 0.6, 0.6, now, seed, k, '160,170,255');
         break;
-      case 'legendary_forge':
-        this.propPt(ax, ay, 0, 0, 0.55);
-        this.sparks(this.pt.x, this.pt.y, now, seed, k, 7);
-        this.motes(ax, ay, 0.34, 0.6, 0.8, now, seed, k, '255,150,190');
+      case 'summon_altar':
+        this.motes(ax, ay, 0.36, 0.15, 0.9, now, seed, k, '200,140,255');
         break;
       case 'compost_bin':
         if (L.busy) {
@@ -1661,7 +1668,7 @@ export class Renderer implements EyeSink {
       if (!this.visible(cx, cy, radius)) continue;
       const seed = b.x * 1.7 + b.y * 3.1;
       const f = 1 + 0.04 * Math.sin(now * 0.011 + seed) + 0.02 * Math.sin(now * 0.027 + seed * 1.7);
-      const tint = FORGE_LIGHT[b.type];
+      const tint = b.type === 'forge' ? FORGE_LIGHT[propLook(b).art] : STATION_LIGHT[b.type];
       this.light(cx, cy, radius * f, !tint, tint);
     }
     if (sc.atlas) {
@@ -1926,6 +1933,7 @@ export class Renderer implements EyeSink {
         let name: string;
         if (h.b.type === 'core') name = h.b.owner === sc.username ? '🏠 Nhà của bạn' : `📦 Kho nhà ${sc.nameOf(h.b.owner)}`;
         else name = `${BUILDINGS[h.b.type].icon} ${BUILDINGS[h.b.type].name}`;
+        if (isCraftStation(h.b.type)) name += ` · Cấp ${stationLevel(h.b.type, h.b.lvl)}`;
         const text = h.inRange ? `${name} — E để mở` : `${name} — lại gần để mở`;
         const [x, y] = this.project(h.b.x + 0.5, h.b.y + 0.5, this.buildingTop(h.b));
         this.label(text, x, y - (h.b.type === 'core' ? 40 : 12), h.inRange ? '#ffe9a8' : '#ffb0b0', 11);

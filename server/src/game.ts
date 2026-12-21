@@ -32,6 +32,7 @@ import { BossSystem, clearLair } from './boss';
 import { builtCount, handleBuild, handleBuildRepair, handleDemolish } from './buildings';
 import { alertsFor } from './alerts';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
+import { handleStationUpgrade } from './stations';
 import { handleAttrAdd, handleAttrReset, handleLook, handleReforge } from './classes';
 import { handleAwaken, handleEvolve } from './awaken';
 import { handleProgressionAdmin } from './progression';
@@ -153,7 +154,7 @@ const DUNGEON_BLOCKED = new Set([
   'fish',
 ]);
 /** C2S messages that wake a sleeping player (survival.ts) and stop fishing. */
-const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'repairItem', 'npcForge']);
+const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'stationUpgrade', 'repairItem', 'npcForge']);
 const STOP_FISHING = new Set([...WAKING, 'select', 'swap', 'sleep']);
 
 export interface GameOptions {
@@ -709,6 +710,8 @@ export class Game {
       // Blacksmithing (smithing.ts, 2026-12-21)
       case 'smithCraft':
         return handleSmithCraft(this, s, p, m);
+      case 'stationUpgrade':
+        return handleStationUpgrade(this, s, p, m);
       case 'smithCancel':
         return handleSmithCancel(this, p);
       case 'repairItem':

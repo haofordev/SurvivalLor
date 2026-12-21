@@ -22,6 +22,10 @@ import {
   type BuildingState,
   type BuildingType,
   type CollisionWorld,
+  isCraftStation,
+  stationLevel,
+  stationMaxHp,
+  stationPaid,
   type Cost,
   type ItemId,
   type NodeKind,
@@ -50,13 +54,15 @@ export interface Building {
   x: number;
   y: number;
   hp: number;
-  /** Per building (talents may change it). Cores: 1 (never damaged). */
+  /** Crafting buildings: stationMaxHp(type, lvl). Cores: 1 (never damaged). */
   maxHp: number;
+  /** Crafting building level (shared/stations.ts); 1 for everything else. */
+  lvl: number;
   /** Owner display name. */
   owner: string;
   /** Owner account key (lower-case). */
   ownerKey: string;
-  /** Cost actually paid when placed (after talents); demolish refunds a share of this. */
+  /** Cost actually paid when placed (after talents) and for every level; demolish refunds a share of this. */
   paid: Cost;
   /** Cores (houses) only: resource biome of the home site. */
   biome?: BiomeId;
@@ -76,6 +82,7 @@ export interface BuildingSave {
   y: number;
   hp: number;
   maxHp: number;
+  lvl?: number;
   owner: string;
   paid: Cost;
   biome?: BiomeId;
@@ -88,11 +95,9 @@ export interface WorldSaveData {
   seed: number;
   w: number;
   h: number;
-  /** v3 and older: w*h digits. v4: not saved (terrain comes from the seed + terrainMods). */
-  terrain?: string;
-  /** v4: tiles changed at runtime, [tile index, terrain char] (terrainChar). */
+  /** Tiles changed at runtime, [tile index, terrain char] (terrainChar); the rest of the terrain comes from the seed. */
   terrainMods?: [number, string][];
-  /** v4: MAPGEN_VERSION the world was generated with. */
+  /** MAPGEN_VERSION the world was generated with. */
   genV?: number;
   spawn: { x: number; y: number };
   simTime: number;
@@ -101,15 +106,9 @@ export interface WorldSaveData {
   nextNodeId: number;
   nextBuildingId: number;
   nodes: { id: string; kind: NodeKind; x: number; y: number; hp: number }[];
-  /** v1 saves lack maxHp / paid (filled with defaults on load). */
   buildings: Partial<BuildingSave>[];
   /** Boss lair tile (v2+; recomputed from the seed when missing). */
   lair?: { x: number; y: number };
-  /**
-   * Survival 2026-12-18: 1 = the survival nodes (herb, mushroom, clay, sand) exist (generated, or backfilled once into an
-   * older world by nodes.ts). Missing = not yet.
-   */
-  survivalV?: number;
   /** Renewable nodes (NodeDef.regrowSec): the count per kind the world keeps (nodes.ts). */
   nodeTargets?: Partial<Record<NodeKind, number>>;
   /** Regrowth progress per kind (seconds accumulated toward the next node). */
@@ -120,6 +119,7 @@ export interface AddBuildingOptions {
   id?: string;
   hp?: number;
   maxHp?: number;
+  lvl?: number;
   paid?: Cost;
   biome?: BiomeId;
   slots?: (Slot | null)[];
@@ -152,8 +152,6 @@ export class World implements CollisionWorld {
   t = 0;
   readonly nodes = new Map<string, ResourceNode>();
   readonly buildings = new Map<string, Building>();
-  /** Survival nodes present (see WorldSaveData.survivalV). */
-  survivalV = 0;
   /** Renewable node targets and regrowth progress per kind (nodes.ts). */
   nodeTargets: Partial<Record<NodeKind, number>> = {};
   nodeRegrowAcc: Partial<Record<NodeKind, number>> = {};
@@ -188,13 +186,12 @@ export class World implements CollisionWorld {
     for (const n of map.nodes) if (!world.nodeGrid[n.y * map.w + n.x]) world.addNode(n.kind, n.x, n.y);
     if (map.lair && world.inBounds(map.lair.x, map.lair.y)) world.lair = { x: map.lair.x, y: map.lair.y };
     // A new map already has the survival nodes (mapgen); renewable kinds keep today's counts as their targets.
-    world.survivalV = 1;
     world.nodeTargets = world.countRenewable();
     return world;
   }
 
   /**
-   * Rebuilds a world from saved data (v4) and the map generated from its seed (`map` = generateMap(d.seed, d.w, d.h)).
+   * Rebuilds a world from saved data and the map generated from its seed (`map` = generateMap(d.seed, d.w, d.h)).
    * Throws on structurally invalid data; skips bad entries.
    */
   static fromSave(d: WorldSaveData, map: GeneratedMap): World {
@@ -219,7 +216,6 @@ export class World implements CollisionWorld {
     world.nextNodeId = isInt(d.nextNodeId) && d.nextNodeId > 0 ? d.nextNodeId : 1;
     world.nextBuildingId = isInt(d.nextBuildingId) && d.nextBuildingId > 0 ? d.nextBuildingId : 1;
     if (d.lair && isInt(d.lair.x) && isInt(d.lair.y) && world.inBounds(d.lair.x, d.lair.y)) world.lair = { x: d.lair.x, y: d.lair.y };
-    world.survivalV = isInt(d.survivalV) ? d.survivalV : 0;
     for (const [k, v] of Object.entries(d.nodeTargets ?? {})) if (hasKey(NODES, k) && NODES[k].regrowSec && isInt(v) && v >= 0) world.nodeTargets[k] = v;
     for (const [k, v] of Object.entries(d.nodeRegrowAcc ?? {})) if (hasKey(NODES, k) && isNum(v) && v >= 0) world.nodeRegrowAcc[k] = v;
 
@@ -238,6 +234,7 @@ export class World implements CollisionWorld {
         id: typeof b.id === 'string' ? b.id : undefined,
         hp: isNum(b.hp) ? b.hp : undefined,
         maxHp: isNum(b.maxHp) && b.maxHp > 0 ? b.maxHp : undefined,
+        lvl: isInt(b.lvl) ? b.lvl : undefined,
         paid: sanitizeCost(b.paid) ?? undefined,
         biome: hasKey(BIOMES, b.biome) ? b.biome : undefined,
         slots: b.slots,
@@ -263,12 +260,12 @@ export class World implements CollisionWorld {
       nextNodeId: this.nextNodeId,
       nextBuildingId: this.nextBuildingId,
       lair: this.lair,
-      survivalV: this.survivalV,
       nodeTargets: { ...this.nodeTargets },
       nodeRegrowAcc: { ...this.nodeRegrowAcc },
       nodes: [...this.nodes.values()].map((n) => ({ id: n.id, kind: n.kind, x: n.x, y: n.y, hp: n.hp })),
       buildings: [...this.buildings.values()].map((b) => {
         const out: BuildingSave = { id: b.id, type: b.type, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp, owner: b.owner, paid: b.paid };
+        if (b.lvl > 1) out.lvl = b.lvl;
         if (b.biome) out.biome = b.biome;
         if (b.slots) out.slots = b.slots;
         if (b.proc) out.proc = b.proc;
@@ -439,8 +436,9 @@ export class World implements CollisionWorld {
       if (n >= this.nextBuildingId) this.nextBuildingId = n + 1;
     }
     const isCore = type === 'core';
-    // A core is never damaged (hp = maxHp = BUILDINGS.core.maxHp); other buildings keep theirs.
-    const maxHp = isCore ? def.maxHp : opts.maxHp && opts.maxHp > 0 ? opts.maxHp : def.maxHp;
+    const lvl = isCraftStation(type) ? stationLevel(type, opts.lvl) : 1;
+    // A core is never damaged (hp = maxHp = BUILDINGS.core.maxHp), a crafting building's maximum follows its level; others keep theirs.
+    const maxHp = isCore ? def.maxHp : isCraftStation(type) ? stationMaxHp(type, lvl) : opts.maxHp && opts.maxHp > 0 ? opts.maxHp : def.maxHp;
     const ownerKey = owner.toLowerCase();
     const b: Building = {
       id: bid,
@@ -449,9 +447,10 @@ export class World implements CollisionWorld {
       y,
       hp: isCore ? maxHp : Math.max(1, Math.min(maxHp, opts.hp ?? maxHp)),
       maxHp,
+      lvl,
       owner,
       ownerKey,
-      paid: opts.paid ?? { ...def.cost },
+      paid: opts.paid ?? (isCraftStation(type) ? (stationPaid(type, lvl) as Cost) : { ...def.cost }),
     };
     if (isCore) {
       if (opts.biome) b.biome = opts.biome;
@@ -523,6 +522,7 @@ export function nodeState(n: ResourceNode): NodeState {
 /** Wire form of a building; `town` = owner's town id (cores only). */
 export function buildingState(b: Building, town: string | null = null): BuildingState {
   const st: BuildingState = { id: b.id, type: b.type, x: b.x, y: b.y, hp: Math.ceil(b.hp), maxHp: Math.round(b.maxHp), owner: b.owner };
+  if (b.lvl > 1) st.lvl = b.lvl;
   if (b.type === 'core') {
     st.town = town;
     if (b.biome) st.biome = b.biome;

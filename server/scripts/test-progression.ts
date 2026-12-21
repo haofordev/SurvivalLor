@@ -1,7 +1,6 @@
 /**
  * Tiered progression (2026-12-18, round A of "Class, Talent & Skill Progression F → SSS"), server core:
- * - old-save migration (talent ranks + innate → tiers / base / wheel, unspent points → essence, classes from cls,
- *   starter skills), and a save round trip of the new fields;
+ * - a save round trip of tiers, base tiers, wheel, essence and skills, junk dropped;
  * - the Talent Wheel: one spin, saved to world.json BEFORE the S2C wheel goes out, a second spin refused;
  * - talents with essence: learn at F, raise one tier, level and cap refusals, reset refunds to the base tiers (out of
  *   combat only); level-ups give ESSENCE_PER_LEVEL;
@@ -20,7 +19,6 @@ import {
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   ESSENCE_PER_LEVEL,
-  INNATE_BONUS,
   INV_SIZE,
   STARTER_SKILLS,
   TALENT_LEARN_ESSENCE,
@@ -152,38 +150,15 @@ await check('new character: no talents, no wheel, 0 essence, STARTER_SKILLS at l
   assert(self.wheel === null && self.essence === 0 && Array.isArray(self.line) && self.rank === null && self.awakenReady === false && self.mastery.level === 0 && !('innate' in self) && !('talentPoints' in self), 'SelfState fields');
 });
 
-await check('migration: old ranks + innate (+5) → tiers (rank r → TIER_IDS[r − 1]), all base; innate = wheel; unspent points → essence; classes from cls', () => {
-  const old = {
-    name: 'old',
-    level: 6, // 5 talent points, 3 spent → 2 × ESSENCE_PER_LEVEL
-    talents: { lumberjack: 2, vitality: 1 },
-    innate: 'vitality',
-    cls: 'warrior',
-    skills: { heavy_strike: 3, taunt: 1, nope: 1 },
-    skillBar: ['heavy_strike', 'taunt', null, null],
-    goal: 0,
-  };
-  const p = playerFromSave('old', old as never, world);
-  assert(p.talents.lumberjack === 'E' && p.talents.vitality === TIER_IDS[1 + INNATE_BONUS - 1], `tiers ${JSON.stringify(p.talents)}`);
-  assert(JSON.stringify(p.talentBase) === JSON.stringify(p.talents), `base ${JSON.stringify(p.talentBase)}`);
-  assert(p.wheel?.talent === 'vitality' && p.wheel.tier === p.talents.vitality && p.wheelSeen, `wheel ${JSON.stringify(p.wheel)}`);
-  assert(p.essence === 2 * ESSENCE_PER_LEVEL, `essence ${p.essence}`);
-  assert(p.cls === 'warrior' && p.line.join() === 'warrior' && p.rank === p.talents.vitality && p.mastery.level === 1, `line ${p.line} rank ${p.rank}`);
-  assert(p.skills.heavy_strike === 3 && !p.skills.taunt && p.skills.second_wind === 1, `skills ${JSON.stringify(p.skills)}`);
-  assert(p.skillBar.join() === 'heavy_strike,,,', `bar ${p.skillBar}`);
-  const e = talentEffects(p.talents, p.level);
-  assert(e.maxHp > talentEffects({}, p.level).maxHp, 'vitality tier has no effect');
-  // Rank 3 + 5 = 8 is SS (rank 9 = SSS since the awakening round); no innate = no wheel (spin later); overspent = no essence.
-  const q = playerFromSave('q', { name: 'q', level: 2, talents: { miner: 3 }, innate: 'miner', goal: 0 } as never, world);
-  assert(q.talents.miner === 'SS' && q.essence === 0 && q.wheel?.tier === 'SS', `capped ${JSON.stringify(q.talents)} ${q.essence}`);
-  const r = playerFromSave('r', { name: 'r', level: 4, goal: 0 } as never, world);
-  assert(r.wheel === null && r.essence === 3 * ESSENCE_PER_LEVEL && r.line.length === 0 && r.rank === null, `no innate ${JSON.stringify(r.wheel)} ${r.essence}`);
-  // Round trip with talentV 2: nothing migrates twice.
+await check('save round trip: tiers, base, wheel, essence, skills; junk talents and skills dropped', () => {
+  const p = playerFromSave('r', { name: 'r', level: 6, talents: { lumberjack: 'E', vitality: 'A', nope: 'A', miner: 3 }, talentBase: { vitality: 'A' }, wheel: { talent: 'vitality', tier: 'A' }, wheelSeen: true, essence: 9, cls: 'warrior', skills: { heavy_strike: 3, second_wind: 1, taunt: 1, nope: 1 }, skillBar: ['heavy_strike', 'taunt', null, null] } as never, world);
+  assert(p.talents.lumberjack === 'E' && p.talents.vitality === 'A' && Object.keys(p.talents).length === 2 && p.essence === 9, `tiers ${JSON.stringify(p.talents)} ${p.essence}`);
+  assert(p.skills.heavy_strike === 3 && !p.skills.taunt && p.skills.second_wind === 1 && p.skillBar.join() === 'heavy_strike,,,', `skills ${JSON.stringify(p.skills)}`);
+  assert(talentEffects(p.talents, p.level).maxHp > talentEffects({}, p.level).maxHp, 'vitality tier has no effect');
   const save = JSON.parse(JSON.stringify(playerToSave(p)));
-  assert(save.talentV === 2 && !('innate' in save) && save.essence === p.essence, `save ${JSON.stringify(save).slice(0, 120)}`);
-  const back = playerFromSave('old', save, world);
-  assert(JSON.stringify(back.talents) === JSON.stringify(p.talents) && JSON.stringify(back.wheel) === JSON.stringify(p.wheel) && back.essence === p.essence && back.wheelSeen, 'round trip');
-  return `vitality r${1 + INNATE_BONUS} → ${p.talents.vitality}, lumberjack r2 → E, essence ${p.essence}`;
+  assert(!('talentV' in save) && !('storyV' in save) && !('innate' in save), `save ${JSON.stringify(save).slice(0, 120)}`);
+  const back = playerFromSave('r', save, world);
+  assert(JSON.stringify([back.talents, back.talentBase, back.wheel, back.essence, back.skills]) === JSON.stringify([p.talents, p.talentBase, p.wheel, p.essence, p.skills]) && back.wheelSeen, 'round trip');
 });
 
 // ---------------------------------------------------------------- Wheel
@@ -210,7 +185,7 @@ await check('wheels: spun by the player after the awakening, once; saved to worl
 });
 
 await check('wheel: the spun tier never lowers an owned / base tier (maxTier)', () => {
-  const p = playerFromSave('w', { name: 'w', level: 1, goal: 0, talentV: 2, talents: { strength: 'S' }, talentBase: { strength: 'S' } } as never, world);
+  const p = playerFromSave('w', { name: 'w', level: 1, talents: { strength: 'S' }, talentBase: { strength: 'S' } } as never, world);
   applyWheel(p, { talent: 'strength', tier: 'F' });
   assert(p.talents.strength === 'S' && p.talentBase.strength === 'S', JSON.stringify(p.talents));
 });

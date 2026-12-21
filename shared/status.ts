@@ -58,6 +58,17 @@ export const STATUSES: Record<StatusId, StatusDef> = {
   // Round B classes 2026-12-18.
   gather_boost: { id: 'gather_boost', name: 'Đào sâu', icon: '⛏️', buff: true, kind: 'buff', color: '#d8b46a' },
   venom_blade: { id: 'venom_blade', name: 'Tẩm độc', icon: '🗡️', buff: true, kind: 'buff', color: '#8be04a' },
+  // Class rework (phase 3).
+  /** Hard control like stun; the first hit of 10%+ of max hp breaks it and does × 1.3. */
+  freeze: { id: 'freeze', name: 'Đóng băng', icon: '❄️', buff: false, kind: 'cc', color: '#9be4ff' },
+  /** Its damage × (1 − power). */
+  weaken: { id: 'weaken', name: 'Suy yếu', icon: '💔', buff: false, kind: 'debuff', color: '#c08ad8' },
+  /** Shadow damage over time; stacks by source like the other dots. */
+  curse: { id: 'curse', name: 'Nguyền rủa', icon: '🕸️', buff: false, kind: 'dot', color: '#8a4ad0' },
+  /** Monsters lose the player (bosses do not); ends on an attack or skill, whose hit does × (1 + power). */
+  stealth: { id: 'stealth', name: 'Ẩn thân', icon: '👤', buff: true, kind: 'buff', color: '#8890b0' },
+  /** Moves and attacks faster by power. */
+  haste: { id: 'haste', name: 'Gia tốc', icon: '⚡', buff: true, kind: 'buff', color: '#ffe680' },
 };
 
 export const STATUS_IDS = Object.keys(STATUSES) as StatusId[];
@@ -94,7 +105,7 @@ export interface StatusInst {
 export type CcMemory = Partial<Record<'hard' | 'slow', { n: number; at: number }>>;
 
 export function ccGroup(id: StatusId): 'hard' | 'slow' | null {
-  if (id === 'stun' || id === 'root') return 'hard';
+  if (id === 'stun' || id === 'root' || id === 'freeze') return 'hard';
   if (id === 'slow') return 'slow';
   return null;
 }
@@ -117,9 +128,14 @@ export function ccDuration(mem: CcMemory, id: StatusId, now: number): number {
   return mult;
 }
 
+/** Source prefix of a status given by a used item (`item:<id>`: potions, meals). */
+export const ITEM_STATUS_SRC = 'item:';
+
 /**
  * Adds or refreshes a status in `list` (in place). dot: one instance per (id, src), at most STATUS_DOT_STACKS sources
- * (the weakest is replaced). Others: one instance per id, the stronger power wins, duration is the later end.
+ * (the weakest is replaced). Others: one instance per id, the stronger power wins, duration is the later end;
+ * a buff from an item (ITEM_STATUS_SRC) stays apart, so a long weak potion never prolongs a short strong skill (readers use the
+ * strongest, statusPower).
  */
 export function addStatus(list: StatusInst[], s: StatusInst): void {
   const def = STATUSES[s.id];
@@ -138,7 +154,8 @@ export function addStatus(list: StatusInst[], s: StatusInst): void {
     list.push({ ...s });
     return;
   }
-  const cur = list.find((x) => x.id === s.id);
+  const slot = (x: StatusInst) => (x.src.startsWith(ITEM_STATUS_SRC) ? x.src : '');
+  const cur = list.find((x) => x.id === s.id && slot(x) === slot(s));
   if (cur) {
     cur.until = Math.max(cur.until, s.until);
     if (s.power >= cur.power) {

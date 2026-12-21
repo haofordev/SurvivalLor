@@ -12,8 +12,6 @@
  *   TALENT_UPGRADE_ESSENCE[current tier], up to TALENT_ESSENCE_CAP (A); S / SS / SSS only from the wheel or admin;
  * - free reset (out of combat): every talent goes back to its base tier (talentBase; missing = removed) and all
  *   essence spent comes back (talentRefund).
- * Old saves: learned ranks + innate (+5) become tiers (rank r → TIER_IDS[r − 1]); the innate talent counts as the
- * wheel spin; unspent talent points become essence (server players.ts).
  * The server applies effects authoritatively; the client uses the same helpers for UI
  * (cooldowns, build costs, stat display), so both always agree.
  */
@@ -23,7 +21,7 @@ import { buildCostMult, repairCostMult } from './build';
 import { weaponCooldown } from './data';
 import { leveledDamage, leveledGatherPower } from './shop';
 import { TIER_IDS, tierIndex, type Tier } from './tiers';
-import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks, TalentTiers } from './types';
+import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentTiers } from './types';
 
 /** Level cap (30 until 2026-12-21). Milestones and perks: milestones.ts. */
 export const MAX_LEVEL = 100;
@@ -69,13 +67,6 @@ export function hpMax(level: number): number {
 /** Max stamina at `level` before talents and attributes: STAMINA_BASE + STAMINA_PER_LEVEL × level (level 1: 45, 30: 190), 2 per level above 30 (100: 330). */
 export function staminaMax(level: number): number {
   return Math.round(STAMINA_BASE + STAMINA_PER_LEVEL * softLevel(level, 0.4));
-}
-
-/** Sum of an OLD save's learned talent ranks (migration only). */
-export function talentPointsSpent(t: TalentRanks): number {
-  let n = 0;
-  for (const v of Object.values(t)) n += v ?? 0;
-  return n;
 }
 
 /** Talent Essence gained on every level-up. */

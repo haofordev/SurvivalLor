@@ -322,7 +322,7 @@ export type BlueprintId =
   // Tier 3: settlement development
   | 'purifier'
   | 'well'
-  | 'medical_station'
+  | 'advanced_medicine'
   | 'winter_coat'
   // Electricity (agent S, fix round 2026-12-18; electric.ts): generator tier 2, solar panel and powered fridge tier 3.
   | 'generator'
@@ -358,7 +358,7 @@ export const BLUEPRINTS: Record<BlueprintId, BlueprintDef> = {
   boat: { id: 'boat', name: 'Thuyền gỗ', tier: 2, desc: 'Chế tạo thuyền: đi trên nước sâu, qua cầu gãy, ra đảo', price: 600 },
   purifier: { id: 'purifier', name: 'Máy lọc tiên tiến', tier: 3, desc: 'Công trình: nước chưa lọc thành nước tinh khiết' },
   well: { id: 'well', name: 'Giếng', tier: 3, desc: 'Công trình: tự có nước sạch' },
-  medical_station: { id: 'medical_station', name: 'Trạm y tế', tier: 3, desc: 'Công trình: chế tạo thuốc tốt, bộ sơ cứu' },
+  advanced_medicine: { id: 'advanced_medicine', name: 'Y học nâng cao', tier: 3, desc: 'Phòng giả kim: thuốc tốt, bộ sơ cứu' },
   winter_coat: { id: 'winter_coat', name: 'Áo lông mùa đông', tier: 3, desc: 'Chế tạo áo lông (rất ấm)' },
   generator: { id: 'generator', name: 'Máy phát điện', tier: 2, desc: 'Công trình: đốt gỗ, than, can xăng để phát điện' },
   solar_panel: { id: 'solar_panel', name: 'Tấm pin mặt trời', tier: 3, desc: 'Công trình: phát điện ban ngày, không cần chất đốt' },
@@ -408,7 +408,6 @@ export const STRUCTURE_TYPES: BuildingType[] = [
   'food_dryer',
   'farm_plot',
   'compost_bin',
-  'medical_station',
   'fridge',
   // Preservation and electricity (agent S, fix round 2026-12-18).
   'clay_jar',

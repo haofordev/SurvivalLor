@@ -15,7 +15,7 @@
  * every day and hit fences for `day` armor per hit (see house.ts, progression.ts). Days 1–2 punish
  * wandering far from home; monster nests (ổ quái) are landmarks. A story goal chain guides players.
  * Each home site has a resource biome (forest / rocky / meadow), so players trade what they lack.
- * New characters roll an innate talent (+INNATE_BONUS ranks). Hidden treasure chests (rương báu) are
+ * Hidden treasure chests (rương báu) are
  * only revealed to players within TREASURE_SEE_RANGE and take TREASURE_OPEN_SEC to open.
  * Nights are short: one or two raiders per defended house (Blood Moon: three waves) hit its fence up to
  * RAID_HITS_BEFORE_LEAVE times, then leave. Melee never crosses an intact fence, so players go outside
@@ -144,6 +144,8 @@ export interface BuildingState {
   town?: string | null;
   /** Core only: resource biome of the home site. */
   biome?: BiomeId;
+  /** Crafting building level (stations.ts); missing = 1. */
+  lvl?: number;
   /** Survival structure state (survival.ts ProcState); re-sent when it changes (at most once a second per structure). */
   proc?: ProcState;
 }
@@ -643,17 +645,20 @@ export type C2S =
   /** Stop the running job: every material comes back. */
   | { t: 'smithCancel' }
   /**
-   * Repair a bag slot or a worn piece to full. Without npc: at stationForTier(tier) or better (tools: workbench) with
+   * Repair a bag slot or a worn piece to full. Without npc: at the building that makes it (crafting.ts itemStation) with
    * repairMats and smith level repairSmithLevel(tier); gives smith XP. With npc (a smith NPC in range and open):
    * npcRepairCoins, no level, no XP.
    */
   | { t: 'repairItem'; where: 'bag' | 'worn'; slot?: number; part?: EqPart; npc?: string }
   /** A smith NPC makes recipe `recipe` (tier ≤ NPC_SMITH_MAX_TIER) at once for its materials + npcFee coins; no level or plan needed. */
   | { t: 'npcForge'; npc: string; recipe: string }
-  | { t: 'craft'; recipe: string }
+  /** Instant recipe (RECIPES) × qty (1..CRAFT_MAX_QTY, 1 for tools) at its building (crafting.ts instantBlock must be empty); all or nothing. */
+  | { t: 'craft'; recipe: string; qty?: number }
+  /** Raise the own (or town) crafting building `id`, within STATION_RANGE, one level: stationUpgradeCost, stationUpgradeLevel. */
+  | { t: 'stationUpgrade'; id: string }
   /**
    * Upgrade the tool / weapon in inventory slot `slot` one level (shop.ts): needs isUpgradeable, slotLevel < ITEM_MAX_LEVEL,
-   * the workbench (STATION_RANGE of one, or inside your own / a town member's house fence) and itemUpgradeCost(lvl + 1).
+   * the building that makes it (crafting.ts itemStation, own / town) or a smith NPC, and itemUpgradeCost(lvl + 1).
    * Success: slot.lvl + 1, +ITEM_UPGRADE_XP × new level XP, success toast. Otherwise an error toast.
    */
   | { t: 'itemUpgrade'; slot: number }
@@ -665,7 +670,7 @@ export type C2S =
   | { t: 'equip'; slot: number }
   /** Take off the piece worn in `part` into the first free inventory slot. Error toast when the bag is full. */
   | { t: 'unequip'; part: GearPart }
-  /** Upgrade the piece worn in `part` one level: same rules, cost and XP as itemUpgrade (workbench, itemUpgradeCost(lvl + 1, item)). */
+  /** Upgrade the piece worn in `part` one level: same rules, cost and XP as itemUpgrade (itemStation, itemUpgradeCost(lvl + 1, item)). */
   | { t: 'gearUpgrade'; part: GearPart }
   /** Disabled since v3 (the house replaces building): the server answers with an error toast. */
   | { t: 'build'; type: BuildingType; x: number; y: number }
@@ -755,7 +760,7 @@ export type C2S =
   | { t: 'skill'; slot: number; x: number; y: number; id?: string }
   /** Raise an owned skill one level paying skillUpgradeCost (fragments + coins), anywhere; atomic. */
   | { t: 'skillUpgrade'; id: SkillId }
-  /** Craft the scroll of skill `id` from SCROLL_CRAFT_FRAGMENTS[tier] fragments (ownable, not hidden; needs a bag slot). */
+  /** Craft the scroll of skill `id` from SCROLL_CRAFT_FRAGMENTS[tier] fragments at a summoning altar of SCROLL_ALTAR_LEVEL[tier] (ownable, not hidden; needs a bag slot). */
   | { t: 'scrollCraft'; id: SkillId }
   /** Set the whole skill bar (owned, allowed skills or null, no duplicates, ≤ ULTIMATES_PER_BAR ultimate). */
   | { t: 'skillBar'; bar: (SkillId | null)[] }

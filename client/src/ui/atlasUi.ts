@@ -51,10 +51,10 @@ export interface AtlasHost {
   /** Close every open panel. */
   closePanels(): void;
   /**
-   * Show one of Game's own panels (closing the others): 'shop' (trader), 'craft',
+   * Show one of Game's own panels (closing the others): 'shop' (trader),
    * 'map' (the big map, Minimap.panel). Must open, not toggle off, an open panel.
    */
-  openPanel(name: 'shop' | 'craft' | 'map'): void;
+  openPanel(name: 'shop' | 'map'): void;
   /** The smith NPC's window: repair, forge, upgrade (ui/smith.ts). */
   openSmith(npc: string, name: string): void;
 }

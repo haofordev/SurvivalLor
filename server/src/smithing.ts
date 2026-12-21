@@ -5,10 +5,10 @@
  * - The materials leave the bag when the job starts, all or nothing, and live in Player.smithJob.taken. They end in exactly ONE
  *   way: finishJob (gone, the result is given) or cancelJob (given back). Both first take the job off the player, so a double
  *   message, a disconnect in the same tick or a second tab can never pay twice. A second smithCraft while one runs is refused.
- * - Cancelled by smithCancel, walking more than SMITH_MOVE tiles, dying, entering a dungeon, the station being gone or not usable
+ * - Cancelled by smithCancel, walking more than SMITH_MOVE tiles, dying, entering a dungeon, the building being gone or not usable
  *   any more, disconnecting, entering again from another tab, the world closing.
  * - Saves: playerToSave writes the taken materials into `owed`, never the job, so a restart gives them back.
- * - Player.owed: what did not fit in the bag (a finished craft, a refund, the old worn weapon) waits there and is put into the
+ * - Player.owed: what did not fit in the bag (a finished craft, a refund) waits there and is put into the
  *   bag as soon as there is room (checked every second). Nothing is dropped.
  *
  * NPC smiths: npcForge makes recipes of tier ≤ NPC_SMITH_MAX_TIER at once for materials + npcFee; repairItem with `npc` costs
@@ -29,9 +29,6 @@ import {
   REFINE_MAX_QTY,
   SMITH_MAX,
   SMITH_MOVE,
-  SMITH_STATIONS,
-  STATION_RANGE,
-  STATION_RANK,
   applyRoll,
   canAfford,
   countItem,
@@ -60,7 +57,8 @@ import {
   smithNext,
   smithRecipe,
   smithRepairXp,
-  stationForTier,
+  itemStation,
+  stationNeedText,
   type Cost,
   type EqPart,
   type EqTier,
@@ -68,21 +66,17 @@ import {
   type PlanId,
   type SelfState,
   type Slot,
-  type SmithBlock,
   type SmithRecipe,
-  type SmithStation,
-  type SmithView,
 } from '../../shared/index';
-import { noteNoStation } from './alerts';
 import { sharedWith } from './buildings';
 import type { NpcSite } from './atlasTypes';
 import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
 import { cloneInventory, refreshPower, zoneOf, type Player } from './players';
+import { atItemStation, buildingServes, craftView, itemName, refuseBlocks, servingBuilding } from './stations';
 import { craftIsFree } from './talentHooks';
-import { addSlot, hasKey, isInt, isNum, round1, round2 } from './util';
-import type { Building } from './world';
+import { addSlot, isInt, isNum, round1, round2 } from './util';
 
 type Msg = Record<string, unknown>;
 
@@ -159,34 +153,6 @@ export function giveOrOwe(p: Player, slots: Slot[]): boolean {
   return !p.owed.length;
 }
 
-// ---------------------------------------------------------------- stations and requirements
-
-/** The best smithing station within STATION_RANGE that `p` may use (own or town). */
-export function bestStation(game: Game, p: Player): { b: Building; rank: number } | null {
-  if (p.dungeon) return null;
-  let best: { b: Building; rank: number } | null = null;
-  for (const b of game.world.buildingsNear(p.x, p.y, STATION_RANGE + 1)) {
-    if (!hasKey(STATION_RANK, b.type) || !sharedWith(game, b, p.key)) continue;
-    if (Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) > STATION_RANGE) continue;
-    const rank = STATION_RANK[b.type as SmithStation];
-    if (!best || rank > best.rank) best = { b, rank };
-  }
-  return best;
-}
-
-export function smithView(p: Player, stationRank: number): SmithView {
-  return { smith: p.smith.level, plans: p.plans, station: stationRank, count: (item) => countItem(p.inv, item as ItemId) };
-}
-
-const nameOf = (item: string): string => ITEMS[item as ItemId]?.name ?? item;
-
-function blocked(game: Game, s: Session, p: Player, list: SmithBlock[]): boolean {
-  if (!list.length) return false;
-  if (list.some((b) => b.kind === 'station')) noteNoStation(game, p);
-  game.toast(s, list.map((b) => b.text).join(' · '), 'error');
-  return true;
-}
-
 /** Takes `cost` from the bag and returns it as slots (perishables with their lowest freshness). Check canAfford first. */
 function takeCost(p: Player, cost: Cost): Slot[] {
   const taken = (Object.entries(cost) as [ItemId, number][]).map(([item, qty]): Slot => (perishable(item) ? { item, qty, fresh: minFresh(p.inv, item) } : { item, qty }));
@@ -212,14 +178,15 @@ export function handleSmithCraft(game: Game, s: Session, p: Player, m: Msg): voi
     game.toast(s, rf ? `Mỗi lần nấu từ 1 đến ${REFINE_MAX_QTY}` : 'Mỗi lần chỉ rèn một món', 'error');
     return;
   }
-  const st = bestStation(game, p);
-  const view = smithView(p, st?.rank ?? -1);
-  if (blocked(game, s, p, eq ? smithBlock(eq, view, nameOf) : refineBlock(rf!, qty, view, nameOf)) || !st) return;
+  const view = craftView(game, p);
+  if (refuseBlocks(game, s, p, eq ? smithBlock(eq, view, itemName) : refineBlock(rf!, qty, view, itemName))) return;
+  const st = servingBuilding(game, p, (eq ?? rf)!);
+  if (!st) return;
   const cost: Cost = {};
   for (const [item, n] of Object.entries((eq ?? rf!).cost)) cost[item as ItemId] = n * qty;
   if (!canAfford(p.inv, cost)) return;
   const sec = eq ? eq.sec : refineSec(rf!, qty);
-  p.smithJob = { recipe: m.recipe, qty, left: sec, sec, x: p.x, y: p.y, station: st.b.id, taken: takeCost(p, cost) };
+  p.smithJob = { recipe: m.recipe, qty, left: sec, sec, x: p.x, y: p.y, station: st.id, taken: takeCost(p, cost) };
 }
 
 /** Ends the job of `p` without a result: every material comes back once. `why` = toast (none when nobody is listening). */
@@ -282,7 +249,6 @@ function finishJob(game: Game, p: Player, j: SmithJob): void {
 function smithUnlockText(from: number, to: number): string {
   const out: string[] = [];
   for (const t of Object.values(EQ_TIERS)) if (t.smith > from && t.smith <= to) out.push(`rèn được đồ ${t.name}`);
-  for (const st of Object.values(SMITH_STATIONS)) if (st.smith > from && st.smith <= to && st.smith > 1) out.push(`xây được ${st.name}`);
   return out.length ? `Mở khóa: ${out.join(', ')}` : 'Tay nghề cao hơn: dễ ra đồ chất lượng tốt hơn';
 }
 
@@ -296,9 +262,10 @@ export function updateSmithing(game: Game, dt: number): void {
     const j = p.smithJob;
     if (j) {
       const b = game.world.buildings.get(j.station);
+      const at = smithRecipe(j.recipe) ?? refineRecipe(j.recipe);
       if (p.dead) cancelJob(game, p, 'Bạn đã gục ngã');
-      else if (p.dungeon || Math.hypot(p.x - j.x, p.y - j.y) > SMITH_MOVE) cancelJob(game, p, 'Đi khỏi lò');
-      else if (!b || !sharedWith(game, b, p.key)) cancelJob(game, p, 'Lò rèn không còn dùng được');
+      else if (p.dungeon || Math.hypot(p.x - j.x, p.y - j.y) > SMITH_MOVE) cancelJob(game, p, 'Đi khỏi công trình');
+      else if (!b || !sharedWith(game, b, p.key) || (at && !buildingServes(b, at))) cancelJob(game, p, 'Công trình không còn dùng được');
       else {
         j.left -= dt;
         if (j.left <= 0) finishJob(game, p, j);
@@ -351,16 +318,14 @@ export function handleRepairItem(game: Game, s: Session, p: Player, m: Msg): voi
     refreshPower(p);
     game.toast(s, `🔧 ${n.name} đã sửa ${d.icon} ${d.name} (−${coins} 🟡)`);
     game.story.onMend(p); // story goal 'mend'
-    game.story.onMend(p);
     log(`${p.name} had ${slot.item} repaired by ${n.id} for ${coins} coins`);
     return;
   }
   const e = eqOf(slot.item);
   const need = e ? repairSmithLevel(e.tier) : 1;
-  const station: SmithStation = e ? stationForTier(e.tier) : 'workbench';
   const why: string[] = [];
   if (p.smith.level < need) why.push(`Cần cấp thợ rèn ${need}`);
-  if ((bestStation(game, p)?.rank ?? -1) < STATION_RANK[station]) why.push(`Đứng gần ${SMITH_STATIONS[station].name}`);
+  if (!atItemStation(game, p, slot.item)) why.push(stationNeedText(itemStation(slot.item)));
   if (why.length) {
     game.toast(s, `${why.join(' · ')} để tự sửa (thợ rèn trong làng sửa được mọi món)`, 'error');
     return;
@@ -378,7 +343,6 @@ export function handleRepairItem(game: Game, s: Session, p: Player, m: Msg): voi
   game.toast(s, `🔧 Đã sửa ${d.icon} ${d.name} (−${costLabel(cost)}${xp > 0 ? `, +${xp} XP thợ rèn` : ''})`);
   if (levels > 0) game.banner(s, 'level', `⚒ Thợ rèn cấp ${p.smith.level}`, smithUnlockText(p.smith.level - levels, p.smith.level));
   game.story.onMend(p); // story goal 'mend'
-  game.story.onMend(p);
   log(`${p.name} repaired ${slot.item} (+${restored} durability, +${xp} smith XP)`);
 }
 

@@ -3,6 +3,7 @@ import type { SkillId } from './skills';
 import type { Tier } from './tiers';
 import type { EqItemId, EqPart, EqTier, Quality } from './equipment';
 import type { PlanItemId, SmithMaterialId } from './smithing';
+import type { CraftStation } from './stations';
 /**
  * Core shared types.
  *
@@ -71,10 +72,6 @@ export type MonsterKind =
   | 'lair_core'
   | 'lair_egg'
   | 'lair_totem';
-/** medical (2026-12-18): only a placed medical station counts (not 'inside the fence'). */
-/** The five forges (equipment rework 2026-12-21, smithing.ts SMITH_STATIONS): a better forge does everything a lower one does. */
-export type StationType = 'workbench' | 'campfire' | 'medical' | ForgeType;
-export type ForgeType = 'forge' | 'advanced_forge' | 'enchanted_forge' | 'ancient_forge' | 'legendary_forge';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
 export type BiomeId = 'forest' | 'rocky' | 'meadow';
@@ -91,7 +88,6 @@ export type BuildingType =
   | 'chest'
   | 'campfire'
   | 'torch'
-  | 'workbench'
   | 'bed'
   | 'spikes'
   | 'tower'
@@ -106,7 +102,6 @@ export type BuildingType =
   | 'food_dryer'
   | 'farm_plot'
   | 'compost_bin'
-  | 'medical_station'
   | 'fridge'
   // Preservation and electricity (agent S, fix round 2026-12-18; shared/electric.ts).
   | 'clay_jar'
@@ -114,8 +109,8 @@ export type BuildingType =
   | 'generator'
   | 'solar_panel'
   | 'battery'
-  // Blacksmithing stations (smithing.ts, 2026-12-21).
-  | ForgeType;
+  // The nine crafting buildings (stations.ts, rework phase 2).
+  | CraftStation;
 
 export type ItemId =
   | 'wood'
@@ -132,8 +127,7 @@ export type ItemId =
   | 'stone_pickaxe'
   | 'arrow'
   | 'water'
-  // Equipment rework 2026-12-21: every weapon and gear piece is eq_<base>_t<tier> (equipment.ts; the old ids are mapped
-  // by LEGACY_EQUIPMENT where saves are read), its materials and its plans (smithing.ts; plan items exist from PLAN_MIN_TIER).
+  // Equipment rework 2026-12-21: every weapon and gear piece is eq_<base>_t<tier> (equipment.ts), its materials and its plans (smithing.ts; plan items exist from PLAN_MIN_TIER).
   | EqItemId
   | SmithMaterialId
   | PlanItemId
@@ -183,6 +177,20 @@ export type ItemId =
   | 'antiseptic'
   | 'medicine'
   | 'medkit'
+  // Alchemy (rework phase 2): potions share POTION_CD_SEC.
+  | 'potion_health'
+  | 'potion_stamina'
+  | 'potion_rage'
+  | 'potion_guard'
+  | 'potion_focus'
+  | 'elixir_life'
+  // Cooking station meals and drinks.
+  | 'meat_skewer'
+  | 'berry_juice'
+  | 'herb_tea'
+  | 'hunter_stew'
+  | 'spicy_wrap'
+  | 'feast'
   // Tools, clothing (gear part 'cloak').
   | 'fishing_rod'
   | 'tent'
@@ -265,8 +273,6 @@ export type TalentId =
   | 'merchant'
   | 'stall_keeper';
 
-/** OLD saves only (before 2026-12-18 tiers): learned rank per talent; missing = 0. */
-export type TalentRanks = Partial<Record<TalentId, number>>;
 /** Owned talents and their tier (progression.ts); missing = not owned. */
 export type TalentTiers = Partial<Record<TalentId, Tier>>;
 
@@ -387,7 +393,13 @@ export type StatusId =
   // Round B classes (2026-12-18): gatherer's Đào sâu (gather power × (1 + power)), assassin's Tẩm độc (melee hits
   // poison the target: dot power × the hit), elementalist's Lá chắn nguyên tố / night warden's Canh đêm are guard / rage.
   | 'gather_boost'
-  | 'venom_blade';
+  | 'venom_blade'
+  // Class rework (phase 3): see status.ts.
+  | 'freeze'
+  | 'weaken'
+  | 'curse'
+  | 'stealth'
+  | 'haste';
 
 /** Monster tier (data.ts MONSTER_TIERS): normal is the default (missing); bosses are bosses by kind. */
 export type MonsterTier = 'elite' | 'champion';

@@ -60,6 +60,9 @@ import {
   type SelfState,
   type ClassId,
   type SkillDef,
+  scrollMadeAt,
+  stationNeedText,
+  stationServes,
   type SkillId,
   type SkillRanks,
   type StatusId,
@@ -74,6 +77,7 @@ import { meleeHit, usableHeld, zoneOf, type Player } from './players';
 import { arrowFx, fireArrow } from './projectiles';
 import { classSpiritMult, sinceCombat } from './classes';
 import { giveMastery } from './mastery';
+import { levelNear, refuseBlocks } from './stations';
 import { applyStatus, cleanseStatus, healPlayer } from './status';
 import { isInt, isNum, round2 } from './util';
 
@@ -268,6 +272,12 @@ export function handleScrollCraft(game: Game, s: Session, p: Player, m: Msg): vo
     game.toast(s, `Cuộn ${tierLabel(id)} không chế tạo được`, 'error');
     return;
   }
+  // Written at a summoning altar of the scroll's tier (crafting.ts scrollMadeAt).
+  const at = scrollMadeAt(id)!;
+  if (!stationServes(at, levelNear(game, p))) {
+    refuseBlocks(game, s, p, [{ kind: 'station', text: stationNeedText(at) }]);
+    return;
+  }
   const have = countItem(p.inv, 'skill_fragment');
   if (have < need) {
     game.toast(s, `Cần ${need} 🧩 Mảnh kỹ năng (bạn có ${have})`, 'error');
@@ -355,7 +365,7 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   const ammoNeed = atRank(d.ammo, rank);
   const ammo = weapon.ranged?.ammo;
   if (ammoNeed > 0 && (!ammo || countItem(p.inv, ammo) < ammoNeed)) {
-    refuse(game, s, p, `Cần ${ammoNeed} ${ammo ? ITEMS[ammo].name.toLowerCase() : 'mũi tên'}: chế tạo thêm (C)`);
+    refuse(game, s, p, `Cần ${ammoNeed} ${ammo ? ITEMS[ammo].name.toLowerCase() : 'mũi tên'}: làm thêm ở Bàn chế tạo hoặc Xưởng mộc`);
     return;
   }
   const ok = cast(game, s, p, d, rank, msg.x, msg.y, typeof msg.id === 'string' ? msg.id : undefined);

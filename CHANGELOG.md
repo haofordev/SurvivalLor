@@ -4,6 +4,21 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-21 · Chế tạo ở công trình
+
+Bản này chơi lại từ đầu trên thế giới mới. Tài khoản, mật khẩu, biệt danh giữ nguyên.
+
+### 9 công trình chế tạo
+- Không còn chế đồ trong bảng nhân vật. Dựng công trình rồi **bấm E** để làm đồ: **Bàn chế tạo, Xưởng mộc, Lò rèn, Xưởng may, Phòng giả kim, Bếp nấu, Bàn phù phép, Bàn kim hoàn, Tế đàn triệu hồi**.
+- Công trình **nâng cấp được**, tới cấp 10: Lò rèn cấp 3 làm được đồ sắt, cấp 10 làm được đồ Thần khí. Một Lò rèn thay cho năm loại lò cũ.
+- Bảng mới có ô tìm, lọc, chọn số lượng, và ghi rõ còn thiếu gì.
+- Nâng cấp, sửa đồ ở công trình làm ra món đó, hoặc nhờ thợ rèn NPC.
+- Chưa biết làm ở đâu? Bấm **C**, thẻ "🔍 Làm ở đâu?".
+
+### Đồ mới
+- **6 bình thuốc:** máu, thể lực, cuồng nộ, hộ thể, tập trung và Tiên dược sinh mệnh. Các bình dùng chung 20 giây hồi.
+- **6 món ở Bếp nấu:** xiên nướng, nước quả, trà thảo dược, món hầm thợ săn, bánh cuốn cay, đại tiệc.
+
 ## 2026-12-21 · Thức tỉnh lớp, cấp 100, nghề rèn, NPC sống
 
 ### Thức tỉnh và tiến hóa lớp

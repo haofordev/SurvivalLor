@@ -466,12 +466,14 @@ function testSeed(seed: number): void {
     reset(A.p, { thrifty: 'SS', artisan: 'SS' });
     standHome(A);
     give(A.p, [['fiber', 12]]);
+    const bench = world.addBuilding('workbench', Math.floor(A.p.x) + 1, Math.floor(A.p.y) + 1, A.p.name);
     hooks.setTalentRandom(() => 0);
     game.handleMessage(A.s, { t: 'craft', recipe: 'bandage' });
     assert(countItem(A.p.inv, 'bandage') === 1 && countItem(A.p.inv, 'fiber') === 12, `free craft: ${countItem(A.p.inv, 'fiber')} fiber, ${lastToast(A)}`);
     hooks.setTalentRandom(() => 0.99);
     game.handleMessage(A.s, { t: 'craft', recipe: 'bandage' });
     assert(countItem(A.p.inv, 'bandage') === 2 && countItem(A.p.inv, 'fiber') === 6, 'paid craft');
+    world.removeBuilding(bench);
     const w = craftRarityWeights(CRAFT_RARITY_WEIGHTS, A.p.eff.craftRarity);
     assert(A.p.eff.craftRarity === 8 && w[0] < CRAFT_RARITY_WEIGHTS[0] && w[2] > CRAFT_RARITY_WEIGHTS[2] && w[3] > CRAFT_RARITY_WEIGHTS[3], `weights ${w}`);
     return `weights ${w.join('/')}`;

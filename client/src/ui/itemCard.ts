@@ -18,7 +18,6 @@ import {
   QUALITIES,
   RARITIES,
   SKILLS,
-  SMITH_STATIONS,
   affixLabel,
   eqOf,
   eqSetBonus,
@@ -41,6 +40,7 @@ import type { AffixId, ClassId, EqBase, ItemId, Slot } from '../../../shared/ind
 import { itemIconUrl } from '../game/art/icons';
 import { eqItemIcon } from '../game/art/eqIcons';
 import { el } from '../util/dom';
+import { placeText, workPlace } from './where';
 import './smith.css';
 
 /** Puts an item's icon into an element: the pixel icon of equipment, smithing materials and plans, else its emoji. */
@@ -210,18 +210,18 @@ export function itemCard(slot: Slot, o: CardOpts = {}): HTMLElement {
     b.part && EQ_SET_PARTS.includes(b.part) ? el('div', { class: 'ic-note', text: `✨ Áo giáp, găng, giày cùng bậc ${e.tier}: +${eqSetBonus(e.tier).atk} công, +${eqSetBonus(e.tier).def} thủ` }) : null,
     o.recipe ? null : durabilityRow(slot),
     !o.recipe && !slotMaxDur(slot) ? el('div', { class: 'ic-note', text: '♾️ Trang sức không hao mòn' }) : null,
-    block === 'broken' ? el('div', { class: 'ic-warn', text: b.weapon ? 'Hỏng: đánh như tay không. Sửa ở lò rèn hoặc nhờ thợ rèn.' : 'Hỏng: không cho chỉ số nào. Sửa ở lò rèn hoặc nhờ thợ rèn.' }) : null,
+    block === 'broken' ? el('div', { class: 'ic-warn', text: b.weapon ? `Hỏng: đánh như tay không. Sửa ở ${workPlace(slot.item)} hoặc nhờ thợ rèn.` : `Hỏng: không cho chỉ số nào. Sửa ở ${workPlace(slot.item)} hoặc nhờ thợ rèn.` }) : null,
   ];
   if (!o.noCraft) kids.push(craftNote(e.base, e.tier));
   return el('div', { class: 'item-card' }, kids);
 }
 
-/** "Chế tạo": smith level, station, plan and materials of the piece's recipe. */
+/** "Chế tạo": building, smith level, plan and materials of the piece's recipe. */
 function craftNote(base: EqBase, tier: number): HTMLElement | null {
   const r = smithRecipe(`sm_${base}_t${tier}`);
   if (!r) return null;
   return el('div', { class: 'ic-craft' }, [
-    el('div', { text: `⚒ Chế tạo: thợ rèn ${r.smith} · ${SMITH_STATIONS[r.station].name}${r.plan ? ` · bản vẽ ${PLAN_FAMILIES[EQ_BASES[base].family].name}` : ''}` }),
+    el('div', { text: `⚒ Làm ở ${placeText(r)} · thợ rèn cấp ${r.smith}${r.plan ? ` · bản vẽ ${PLAN_FAMILIES[EQ_BASES[base].family].name}` : ''}` }),
     el('div', { class: 'ic-mats' }, (Object.entries(r.cost) as [ItemId, number][]).map(([it, n]) => el('span', {}, [inlineIcon(it), `${n} ${ITEMS[it].name}`]))),
   ]);
 }

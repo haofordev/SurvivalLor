@@ -32,6 +32,8 @@ export const HIT_RANGE = 1.6;
 export const BUILD_RANGE = 5;
 /** A crafting station must be within this distance (player center to station tile center). */
 export const STATION_RANGE = 3;
+/** Seconds between two potions (ItemDef.potion; one cooldown for all of them). */
+export const POTION_CD_SEC = 20;
 /** Max distance (player center to tile center) to open a chest or upgrade a core. */
 export const INTERACT_RANGE = 3;
 /** Players and monsters farther than this from the receiving player are left out of its snapshot. */
@@ -168,9 +170,6 @@ export const NIGHT_QUIET_MARGIN = 25;
 
 /** Each home site shapes the terrain and nodes within this radius to its biome (see BIOMES). */
 export const HOME_BIOME_RADIUS = 22;
-
-/** Innate talent (thiên phú bẩm sinh): every new character rolls one random talent with this many bonus ranks. */
-export const INNATE_BONUS = 5;
 
 /** Hidden treasure chests: a player only learns of one within this distance (server-side, truly hidden). */
 export const TREASURE_SEE_RANGE = 6;

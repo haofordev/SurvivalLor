@@ -48,6 +48,7 @@ button {
 }
 
 input[type='text'],
+input[type='search'],
 input[type='password'] {
   font: inherit;
   color: var(--text);
@@ -60,6 +61,7 @@ input[type='password'] {
 }
 
 input[type='text']:focus,
+input[type='search']:focus,
 input[type='password']:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(232, 169, 72, 0.18);
@@ -1211,76 +1213,7 @@ canvas.view.mode-demolish {
   font-weight: 700;
 }
 
-.craft-station {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.craft-station.ok {
-  color: var(--ok);
-}
-
-.craft-station.bad {
-  color: var(--bad);
-}
-
 /* build */
-
-.panel-build {
-  width: 520px;
-  max-width: 94vw;
-}
-
-.build-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.build-entry {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 10px 6px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid rgba(140, 110, 70, 0.35);
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-  transition: border-color 0.12s, background 0.12s;
-}
-
-.build-entry:hover {
-  border-color: var(--accent);
-  background: rgba(70, 54, 30, 0.5);
-}
-
-.build-entry.unaffordable {
-  opacity: 0.6;
-}
-
-.build-icon {
-  font-family: var(--emoji);
-  font-size: 28px;
-}
-
-.build-name {
-  font-weight: 700;
-  font-size: 13.5px;
-}
-
-.build-cost .cost {
-  justify-content: center;
-}
-
-.build-footer {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 
 /* admin */
 
@@ -1648,7 +1581,6 @@ select option {
   text-shadow: 0 1px 2px #000;
 }
 
-
 /* town invite cards */
 
 .invite-cards {
@@ -1915,35 +1847,6 @@ select option {
 }
 
 /* ------------------------------------------------------------ build menu (phase 2) */
-
-.panel-build {
-  width: 600px;
-}
-
-.build-grid {
-  grid-template-columns: repeat(4, 1fr);
-}
-
-.build-entry.locked {
-  opacity: 0.55;
-  filter: grayscale(0.7);
-  cursor: not-allowed;
-}
-
-.build-entry.locked:hover {
-  border-color: rgba(255, 123, 107, 0.6);
-  background: rgba(0, 0, 0, 0.28);
-}
-
-.build-lock {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #ffb27a;
-}
-
-.build-lock:empty {
-  display: none;
-}
 
 /* ------------------------------------------------------------ talents */
 
@@ -2579,9 +2482,6 @@ select option {
   .inv-grid {
     grid-template-columns: repeat(6, 46px);
   }
-  .build-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
 }
 
 @media (max-width: 900px) {
@@ -2739,7 +2639,6 @@ select option {
   box-shadow: 0 0 22px rgba(255, 40, 30, 0.55);
   animation: dangerpulse 0.8s ease-in-out infinite alternate;
 }
-
 
 /* story tracker (under the stat bars) */
 
@@ -3177,6 +3076,9 @@ select option {
   padding: 8px;
   border-radius: 12px;
   background: rgba(10, 10, 10, 0.75);
+}
+.game-stage.touch.tc-menu-open .game .side-menu > * {
+  min-height: 44px;
 }
 .game-stage.touch.tc-menu-open .game .side-menu .menu-label {
   display: inline;

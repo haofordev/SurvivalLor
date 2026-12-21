@@ -74,7 +74,8 @@ import {
   usableSlot,
   DUR_WARN,
   EQ_PARTS,
-  STATION_RANK,
+  isCraftStation,
+  stationLevel,
   BODY_NORMAL,
   CHAPTERS,
   EXHAUSTED_MOVE,
@@ -92,7 +93,6 @@ import {
   BRIDGE_REPAIR_RANGE,
   BOAT_ITEM,
   EXPLORE_CELL,
-  HOME_CLAIM_RADIUS,
   HOME_SLEEP_RANGE,
   NPC_TALK_RANGE,
   REGION_CELL,
@@ -120,7 +120,7 @@ import type {
   S2C,
   SelfState,
   SkillId,
-  StationType,
+  CraftStation,
   TalentEffects,
   TimeState,
   TownInfo,
@@ -156,15 +156,15 @@ import { PlacementGhost } from './placement';
 import { CharacterPanel } from '../ui/character';
 import { evolutionCtx, evolutionsReady } from '../ui/classPath';
 import { ClassPicker } from '../ui/classPicker';
-import { SmithNpcPanel, jobOut, repairBox } from '../ui/smith';
+import { SmithNpcPanel, jobOut } from '../ui/smith';
 import type { SmithDeps } from '../ui/smith';
-import { requestCraftTab } from '../ui/craft';
 import { CombatMeter } from '../ui/combatMeter';
 import type { GearWarning } from '../ui/hud';
 import { setBlueprintContext, setItemContext, setProgressContext } from '../ui/items';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
-import { CraftPanel } from '../ui/craft';
+import { BuildPanel } from '../ui/build';
+import { StationPanel } from '../ui/station';
 import { DungeonHud, GatePanel } from '../ui/dungeon';
 import { HelpPanel } from '../ui/help';
 import { HousePanel } from '../ui/house';
@@ -257,7 +257,8 @@ type PanelName =
   | 'smith'
   | 'inventory'
   | 'character'
-  | 'craft'
+  | 'build'
+  | 'station'
   | 'talents'
   | 'skills'
   | 'chest'
@@ -424,6 +425,7 @@ export class Game implements Scene {
   private readonly chat: ChatOverlay;
   private readonly panels: Record<PanelName, Panel>;
   private readonly smithPanel: SmithNpcPanel;
+  private readonly stationPanel: StationPanel;
   private readonly meter: CombatMeter;
   private readonly adminPanel: AdminPanel;
   private readonly chestPanel: ChestPanel;
@@ -606,7 +608,6 @@ export class Game implements Scene {
         getMe,
         setBar: (bar) => this.sendSkillBar(bar),
         upgrade: (id) => this.deps.send({ t: 'skillUpgrade', id }),
-        craft: (id) => this.deps.send({ t: 'scrollCraft', id }),
         use: (slot) => this.useSlot(slot),
       },
       close,
@@ -693,21 +694,19 @@ export class Game implements Scene {
           this.chestPanel.openFor(b.id, `${BUILDINGS[b.type].icon} ${BUILDINGS[b.type].name}`);
           this.deps.send({ t: 'chestOpen', id: b.id });
         },
-        openCraft: () => this.togglePanel('craft'),
         nameOf: (u) => this.nameOf(u),
       },
       close,
     );
     this.meter = new CombatMeter();
-    this.smithPanel = new SmithNpcPanel(
+    this.smithPanel = new SmithNpcPanel(this.smithDeps, close);
+    this.stationPanel = new StationPanel(
       {
-        me: getMe,
-        send,
-        openUpgrade: () => {
-          this.closePanels();
-          requestCraftTab('upgrade');
-          this.togglePanel('craft');
-        },
+        smith: this.smithDeps,
+        building: (id) => this.world.buildings.get(id),
+        usable: (b) => this.sharedBuilding(b),
+        dist: (b) => this.distToTile(b.x, b.y),
+        nameOf: (u) => this.nameOf(u),
       },
       close,
     );
@@ -733,32 +732,19 @@ export class Game implements Scene {
           getEquip: () => this.me.equip,
           equip: (slot) => this.deps.send({ t: 'equip', slot }),
           unequip: (part) => this.deps.send({ t: 'unequip', part }),
-          reforge: (slot) => this.deps.send({ t: 'reforge', slot }),
-          atHome: () => this.atHome(),
           getLevel: () => this.me.level,
-          repairBox: (where, slot) => repairBox({ where, slot }, this.smithDeps),
         },
         close,
       ),
       smith: this.smithPanel,
-      craft: new CraftPanel(
+      station: this.stationPanel,
+      build: new BuildPanel(
         {
-          smith: this.smithDeps,
           getInv,
-          getStored: () => this.me.stored,
-          stationNear: (s) => this.stationNear(s),
-          atHome: () => this.atHome(),
-          craft: (recipe) => this.deps.send({ t: 'craft', recipe }),
-          getEffects: () => this.effects,
-          upgrade: (slot) => this.deps.send({ t: 'itemUpgrade', slot }),
-          // Gear: worn pieces lock their recipe too (ownsItem) and can be upgraded while worn (gearUpgrade).
-          getEquip: () => this.me.equip,
-          gearUpgrade: (part) => this.deps.send({ t: 'gearUpgrade', part }),
-          reforge: (slot) => this.deps.send({ t: 'reforge', slot }),
-          getBlueprints: () => this.me.blueprints ?? [],
-          nearSmith: () => this.nearSmith(),
           built: () => this.me.built ?? 0,
-          startBuild: (type) => this.startPlace(type),
+          getEffects: () => this.effects,
+          getBlueprints: () => this.me.blueprints ?? [],
+          seenStation: (st) => this.seenStation(st),
           ownStructures: () => this.ownStructures(),
           startPlace: (type) => this.startPlace(type),
         },
@@ -786,7 +772,7 @@ export class Game implements Scene {
             return !!h && this.houseReach(h);
           },
           built: () => this.me.built ?? 0,
-          openBuild: () => this.togglePanel('craft'),
+          openBuild: () => this.togglePanel('build'),
           openStorage: () => this.openStorage(),
           sleep: () => this.sleep(),
           sleeping: () => !!this.me.sleeping,
@@ -962,6 +948,7 @@ export class Game implements Scene {
         this.hitAt.delete(m.id);
         this.chestPanel.serverClosed(m.id);
         this.structPanel.serverClosed(m.id);
+        this.stationPanel.serverClosed(m.id);
         break;
       case 'fx':
         if (m.kind === 'dmg' || m.kind === 'crit') {
@@ -1068,8 +1055,8 @@ export class Game implements Scene {
         this.bumpAtlas();
         break;
       case 'smithDone':
-        (this.panels.craft as CraftPanel).forge.onDone(m);
-        if (!this.panels.craft.isOpen && !this.smithPanel.isOpen) this.showSmithDone(m);
+        if (this.stationPanel.isOpen) this.stationPanel.onDone(m);
+        else if (!this.smithPanel.isOpen) this.showSmithDone(m);
         break;
       case 'trader': // economy round (agent E)
         (this.panels.shop as ShopPanel).setTrader(m);
@@ -1152,7 +1139,7 @@ export class Game implements Scene {
     this.mover.keys = this.myKeys();
   }
 
-  /** Within SMITH_RANGE of a smith NPC (upgrades allowed like at a workbench). */
+  /** Within SMITH_RANGE of a smith NPC (every item can be upgraded, repaired and reforged there). */
   private nearSmith(): boolean {
     for (const n of this.atlas.npcs.values()) {
       if (n.role === 'smith' && Math.hypot(n.x - this.px, n.y - this.py) <= SMITH_RANGE) return true;
@@ -1160,30 +1147,42 @@ export class Game implements Scene {
     return false;
   }
 
-  /** What the smithing views need (ui/smith.ts). */
+  /** What the crafting, upgrade and repair views need (ui/smith.ts, station.ts, upgrade.ts). */
   private readonly smithDeps: SmithDeps = {
     me: () => this.me,
-    stationRank: () => this.stationRank(),
+    level: (st) => this.stationNear(st),
+    nearSmith: () => this.nearSmith(),
+    effects: () => this.effects,
     qualityBonus: () => Math.min(0.2, 0.02 * this.talents.craftRarity), // server/src/smithing.ts ARTISAN_QUALITY
     send: (m) => this.deps.send(m),
     underground: () => !!this.dungeon,
   };
 
-  /** Best own / town smithing station within STATION_RANGE (STATION_RANK; −1 = none). Same rule as the server. */
-  private stationRank(): number {
-    if (this.dungeon) return -1;
+  /** Own building or a town member's (the server's sharedWith). */
+  private sharedBuilding(b: BuildingState): boolean {
+    return b.owner === this.status.username || !!this.town?.members.includes(b.owner);
+  }
+
+  /** Best level of an own / town crafting building of this kind within STATION_RANGE (0 = none). Same rule as the server. */
+  private stationNear(st: CraftStation): number {
+    if (this.dungeon) return 0;
     const r = Math.ceil(STATION_RANGE);
     const cx = Math.floor(this.px);
     const cy = Math.floor(this.py);
-    let best = -1;
+    let best = 0;
     for (let ty = cy - r; ty <= cy + r; ty++) {
       for (let tx = cx - r; tx <= cx + r; tx++) {
         const b = this.world.buildingOnTile(tx, ty);
-        const rank = b ? STATION_RANK[b.type as keyof typeof STATION_RANK] : undefined;
-        if (!b || rank === undefined || rank <= best || Math.hypot(b.x + 0.5 - this.px, b.y + 0.5 - this.py) > STATION_RANGE) continue;
-        if (b.owner === this.status.username || this.town?.members.includes(b.owner)) best = rank;
+        if (b?.type === st && this.distToTile(tx, ty) <= STATION_RANGE && this.sharedBuilding(b)) best = Math.max(best, stationLevel(st, b.lvl));
       }
     }
+    return best;
+  }
+
+  /** Best level among the own / town buildings of this kind the client knows of (0 = none seen; the server knows them all). */
+  private seenStation(st: CraftStation): number {
+    let best = 0;
+    for (const b of this.world.buildings.values()) if (b.type === st && this.sharedBuilding(b)) best = Math.max(best, stationLevel(st, b.lvl));
     return best;
   }
 
@@ -1850,7 +1849,7 @@ export class Game implements Scene {
     this.hud.setStatus(this.statusChips(now));
     this.hud.setHotbar(me.inv, me.sel);
     this.hud.setGearWarnings(me.dead ? [] : this.gearWarnings(), me.owed?.length ?? 0);
-    this.hud.setSmithJob(me.smithJob && !this.panels.craft.isOpen ? { item: jobOut(me.smithJob.recipe), left: me.smithJob.left, sec: me.smithJob.sec } : null);
+    this.hud.setSmithJob(me.smithJob && !this.stationPanel.isOpen ? { item: jobOut(me.smithJob.recipe), left: me.smithJob.left, sec: me.smithJob.sec } : null);
     document.body.classList.toggle('panel-open', this.anyPanelOpen());
     const wh = me.wheel && TALENTS[me.wheel.talent] ? me.wheel : null;
     this.hud.setInnate(wh ? `${talentLabel(wh.talent, wh.tier)} · mỗi bậc ${TALENTS[wh.talent].desc}` : null, wh ? TALENTS[wh.talent].icon : undefined);
@@ -1969,19 +1968,10 @@ export class Game implements Scene {
   /** Buildings that open with E: the own house, town members' houses (storage), accessible chests. */
   private canInteract(b: BuildingState): boolean {
     if (b.type === 'core') return this.houseAccess(b);
-    if (!BUILDINGS[b.type].container && !BUILDINGS[b.type].place && !(b.type in STATION_RANK)) return false;
+    if (isCraftStation(b.type)) return true; // a stranger's: its panel says so
+    if (!BUILDINGS[b.type].container && !BUILDINGS[b.type].place) return false;
     if (b.owner === this.status.username || this.status.isAdmin) return true;
     return !!this.town && this.town.members.includes(b.owner);
-  }
-
-  /** Inside the claim of the own core or a town member's (build mode: stations are real buildings now). */
-  private atHome(): boolean {
-    if (this.dungeon) return false;
-    for (const c of this.world.cores.values()) {
-      if (c.owner !== this.status.username && !(this.me.townId && c.town === this.me.townId)) continue;
-      if (Math.hypot(c.x + 0.5 - this.px, c.y + 0.5 - this.py) <= HOME_CLAIM_RADIUS) return true;
-    }
-    return false;
   }
 
   /**
@@ -2247,7 +2237,7 @@ export class Game implements Scene {
 
   /** Hint for a monster in reach that the held item cannot hit (rate-limited, nothing is sent). */
   private warnBlocked(why: HitBlock): void {
-    if (why === 'ammo') this.warn('🏹 Hết mũi tên: chế tạo thêm (C)');
+    if (why === 'ammo') this.warn('🏹 Hết mũi tên: làm thêm ở Bàn chế tạo hoặc Xưởng mộc');
   }
 
   // ---------------------------------------------------------------- hold to charge (greatsword, bow)
@@ -2732,7 +2722,7 @@ export class Game implements Scene {
   private interact(fromMouse = false): void {
     if (!this.canAct || this.tradeBusy()) return;
     if (this.placing) return;
-    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen || this.structPanel.isOpen) {
+    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen || this.structPanel.isOpen || this.stationPanel.isOpen) {
       this.closePanels();
       return;
     }
@@ -2954,10 +2944,8 @@ export class Game implements Scene {
       this.deps.send({ t: 'chestOpen', id: b.id });
       return;
     }
-    // Workbench and forges: the smithing tab.
-    if (b.type in STATION_RANK) {
-      requestCraftTab('smith');
-      this.togglePanel('craft');
+    if (isCraftStation(b.type)) {
+      this.stationPanel.openFor(b);
       return;
     }
     // Survival structures (water barrel included: its panel has "Mở thùng").
@@ -3204,7 +3192,7 @@ export class Game implements Scene {
 
   /**
    * Why `type` cannot go on tile (tx, ty) ('' = it can). The client checks what it can know (build.ts rules):
-   * blueprint, BUILD_RANGE, buildableTerrain and a free tile (node, building, player, monster, treasure, note, NPC),
+   * blueprint, needed building (only as a hint), BUILD_RANGE, buildableTerrain and a free tile (node, building, player, monster, treasure, note, NPC),
    * other players' claims (known cores + town), BUILD_LIMIT, cost after the carpenter talent. The server also checks
    * the no-build circles of locations and lair entrances.
    */
@@ -3289,25 +3277,6 @@ export class Game implements Scene {
     if (!keep) this.cancelPlace();
   }
 
-  private stationNear(station: StationType): boolean {
-    if (this.dungeon) return false;
-    const r = Math.ceil(STATION_RANGE);
-    const cx = Math.floor(this.px);
-    const cy = Math.floor(this.py);
-    for (let ty = cy - r; ty <= cy + r; ty++) {
-      for (let tx = cx - r; tx <= cx + r; tx++) {
-        const b = this.world.buildingOnTile(tx, ty);
-        const st = b ? BUILDINGS[b.type].station : undefined;
-        if (!st || this.distToTile(tx, ty) > STATION_RANGE) continue;
-        // A better forge does everything a lower station of the smithing line does.
-        const have = STATION_RANK[st as keyof typeof STATION_RANK] ?? -1;
-        const need = STATION_RANK[station as keyof typeof STATION_RANK] ?? 99;
-        if (st === station || have >= need) return true;
-      }
-    }
-    return false;
-  }
-
   // ================================================================ panels
 
   /** While a trade window is open, other panels stay shut (closing the window would cancel the trade). */
@@ -3324,7 +3293,7 @@ export class Game implements Scene {
     this.closePanels();
     if (wasOpen) return;
     if (name === 'admin' && !this.status.isAdmin) return;
-    if (name === 'chest' || name === 'gate' || name === 'structure') return; // opened through interact()
+    if (name === 'chest' || name === 'gate' || name === 'structure' || name === 'station') return; // opened through interact()
     if (name === 'trade') return; // opened by the server (S2C trade)
     if (name === 'house' && this.dungeon) {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
@@ -3462,7 +3431,7 @@ export class Game implements Scene {
         this.togglePanel('inventory');
         break;
       case 'KeyC':
-        this.togglePanel('craft');
+        this.togglePanel('build');
         break;
     }
   }

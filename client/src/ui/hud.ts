@@ -23,6 +23,7 @@ import {
   rangedOf,
 } from '../../../shared/index';
 import type { AlertId, ClassId, Inventory, ItemId, MonsterMod, MonsterTier, StatusId, SurvivalCond, Tier, WeatherKind } from '../../../shared/index';
+import { workPlace } from './where';
 import { el } from '../util/dom';
 import { setItemIcon } from './itemCard';
 import { itemTip, renderSlot, slotExtraSig } from './items';
@@ -40,7 +41,7 @@ export interface GearWarning {
   where: string;
 }
 
-export type MenuId = 'inventory' | 'character' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map' | 'quests' | 'journal' | 'changelog';
+export type MenuId = 'inventory' | 'character' | 'build' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map' | 'quests' | 'journal' | 'changelog';
 
 export interface HudHandlers {
   onSlotClick(slot: number): void;
@@ -70,7 +71,7 @@ interface SlotEl {
 const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
   { id: 'inventory', icon: '🎒', label: 'Túi đồ', key: 'I' },
   { id: 'character', icon: '🧙', label: 'Nhân vật', key: 'O' },
-  { id: 'craft', icon: '🛠️', label: 'Chế tạo', key: 'C' },
+  { id: 'build', icon: '🏗', label: 'Xây dựng', key: 'C' },
   { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T' },
   { id: 'skills', icon: '⚔️', label: 'Kỹ năng', key: 'J' },
   { id: 'house', icon: '🏠', label: 'Lõi nhà', key: 'E' },
@@ -747,13 +748,13 @@ export class Hud {
         const broken = w.left <= 0;
         const ico = el('span', { class: 'gw-ico' });
         setItemIcon(ico, w.item);
-        return chip(broken ? 'broken' : 'low', [ico, el('i', { text: broken ? '💔' : '🔧' })], `${ITEMS[w.item].name} · ${broken ? 'ĐÃ HỎNG' : `sắp hỏng (${w.left}/${w.max})`}`, `${w.where === 'đang cầm' ? 'Đang cầm' : 'Đang mặc'}. ${broken ? 'Không còn tác dụng. ' : ''}Sửa ở lò rèn (I hoặc C) hay nhờ thợ rèn ⚒️ trong làng.`);
+        return chip(broken ? 'broken' : 'low', [ico, el('i', { text: broken ? '💔' : '🔧' })], `${ITEMS[w.item].name} · ${broken ? 'ĐÃ HỎNG' : `sắp hỏng (${w.left}/${w.max})`}`, `${w.where === 'đang cầm' ? 'Đang cầm' : 'Đang mặc'}. ${broken ? 'Không còn tác dụng. ' : ''}Sửa ở ${workPlace(w.item)} hoặc nhờ thợ rèn ⚒️ trong làng.`);
       }),
       ...(owed ? [chip('owed', ['🎁', el('b', { text: String(owed) })], `${owed} món đang được giữ hộ`, 'Túi đồ đầy: dọn chỗ trống là nhận được ngay.')] : []),
     );
   }
 
-  /** The running smithing job while the forge tab is closed. */
+  /** The running smithing job while no building panel is open. */
   setSmithJob(j: { item: ItemId | null; left: number; sec: number } | null): void {
     const sig = j ? `${j.item}|${Math.ceil(j.left)}` : '';
     if (sig === this.smithSig) return;
@@ -766,7 +767,7 @@ export class Hud {
       setItemIcon(ico, j.item);
       this.smithJob.replaceChildren(ico, el('span'), el('div', { class: 'sm-hud-track' }, [el('div', { class: 'sm-job-fill' })]));
     }
-    this.smithJob.children[1].textContent = `Đang rèn · ${Math.ceil(j.left)} giây`;
+    this.smithJob.children[1].textContent = `Đang làm · ${Math.ceil(j.left)} giây`;
     (this.smithJob.querySelector('.sm-job-fill') as HTMLElement).style.width = `${Math.round((1 - j.left / Math.max(0.1, j.sec)) * 100)}%`;
   }
 

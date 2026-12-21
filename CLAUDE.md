@@ -179,6 +179,9 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số còn lại; tên bậc 8–10 (Anh hùng, Truyền kỳ, Thần khí, để không trùng tên độ hiếm); đồ hỏng không mất; NPC chỉ gục ngã, không chết hẳn; quái quanh nhà vẫn theo ngày, quái nơi xa theo khoảng cách; mốc tiến hóa dời thành 20 / 40 / 80; đồ rơi tối đa cấp mình + 10; NPC rèn tới bậc 4.
 - Thời gian được bảo vệ khi tạo nhân vật và quay thiên phú, người dùng yêu cầu ngày 2026-12-21 ("there's should be protected time when create characters and rolling talents"; `shared/protection.ts`, `server/src/protection.ts`, GAME_RULES §3). Do tôi (Claude) tự chọn, người dùng chưa duyệt: bảng chọn lớp thức tỉnh cũng được bảo vệ, các mốc 60 / 60 / 10 / 5 giây, 2 phút một lần, mất khi hành động. Test tạo nhân vật bằng `connect` phải đặt `lookSet = true`, `guard = null` thì mới bị đánh được.
 - Vòng quay làm lại, người dùng yêu cầu ngày 2026-12-21 ("the visual chart should be distributed the same as its percent figure and user should be the one to rolls themselves by interact with the spin … visual based instead of random rng"; `shared/wheel.ts`, `server/src/spin.ts`, `client/src/ui/wheel.ts`, GAME_RULES §26): ô rộng đúng bằng tỉ lệ, người chơi nhấn giữ rồi thả, kết quả là ô dưới kim khi dừng, không dùng `Math.random`. Do tôi (Claude) tự chọn, người dùng chưa duyệt: tách thành hai vòng (bậc, rồi thiên phú 42 ô bằng nhau), vẫn một lượt mỗi nhân vật, số liệu vật lý, server đo thời gian bằng đồng hồ của nó để không gian lận được, "Để sau" giữ lượt quay, bậc F trong lúc chưa quay.
+- Đại tu hệ thống, người dùng yêu cầu ngày 2026-12-21 (bản "Major Game System Rework", 19 mục, 9 giai đoạn; kế hoạch, thứ đã bỏ và tiến độ ở `docs/REWORK_PLAN.md`):
+  - Người dùng chọn: reset sạch nhưng giữ tài khoản; đủ khoảng 125 lớp với kỹ năng cộng dồn; NPC có quan hệ và hẹn hò; commit + push từng giai đoạn lên `ether` (không cần hỏi lại), không đưa lên server thật khi chưa hỏi.
+  - Giai đoạn 2, chế tạo ở công trình (`shared/stations.ts`, `shared/crafting.ts`). Do tôi (Claude) tự chọn, người dùng chưa duyệt: một Lò rèn có cấp thay 5 lò; cấp công trình = bậc đồ làm được; mọi giá nâng cấp; phím C chỉ còn xây dựng; nâng cấp, sửa, rèn lại đồ ở công trình làm ra nó; đồ bậc 1 làm được ở Bàn chế tạo; giữ cấp thợ rèn; 12 món thuốc và món ăn mới; hồi 20 giây chung cho các bình thuốc.
 
 ## Trạng thái
 
@@ -390,6 +393,16 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Cân bằng lấy từ mô phỏng (`npm run balance -w server`), chưa có người chơi thật. Nhân vật tối đa mọi thứ (bậc A, thông thạo 20, đồ +5, kỹ năng) hạ Chúa ổ cùng cấp trong 18–34 giây, nhanh hơn mốc 60–150 giây nhiều.
 - Hạn chế: chưa thử điện thoại thật; ở bề ngang 390 px HUD chật (đồng hồ che thanh chỉ số, ô nhiệm vụ che nhân vật); quái phá nhà ngày cao vẫn quá dễ với người cấp cao, và vẫn khó với người mới vào muộn.
 - Khi đưa lên server thật: save cũ tự chuyển (đồ cũ thành đồ mới, lớp giữ nếu còn trong dòng hợp lệ, cuộn lớp cũ mất); cần khởi động lại server và mọi người F5.
+
+**Đại tu hệ thống, giai đoạn 1–2 (chế tạo ở công trình, dọn code cũ): xong, đã kiểm tra ngày 2026-12-21; đã commit và push lên `ether`; CHƯA lên server thật.**
+- Mới: `shared/stations.ts`, `shared/crafting.ts`, `server/src/stations.ts`, `client/src/ui/station.ts`, `build.ts`, `upgrade.ts`, `where.ts`. Mọi kiểm tra "đứng gần công trình được dùng không" đi qua `levelNear` / `canWorkOn`.
+- Đã xóa code đọc save cũ. File thế giới bản 5: thế giới bản 4 được sao lưu vào `data/backups/` rồi tạo thế giới mới, giữ tài khoản.
+- Sửa kèm: thuốc và món ăn có hiệu ứng dùng nguồn riêng (`ITEM_STATUS_SRC`), trước đây một bình yếu kéo dài luôn hiệu ứng mạnh của kỹ năng.
+- Do tôi (Claude) tự chọn, người dùng chưa duyệt: phá công trình trả 50% số đã trả thật; nâng công trình không cho XP; sửa công trình tính theo giá dựng gốc; trong hầm và ổ không chế tạo được gì; XP chế hàng loạt tính tối đa 5 lần.
+- Typecheck sạch; 21 bộ test-* qua (mới: test-crafting 18, test-class-data); smoke đủ 12 phần (mới: `craft`), chạy theo 3 nhóm; một lượt hỏng bước "night 2" do thời điểm, chạy lại 2 lần đều qua. E2E Chrome headless phần chế tạo qua hết.
+- Chưa thử bằng trình duyệt: hủy lúc đang rèn, sửa đồ đã mòn, dùng công trình của thành viên thị trấn, nhờ NPC rèn thuê.
+
+**Đại tu hệ thống, giai đoạn 3 (lớp nhân vật): mới có DỮ LIỆU ở `shared/class/`, chưa nối vào game.** Bản đồ cây và luật cho phần xử lý ở `shared/class/TREE.md`; 132 lớp, 385 kỹ năng, 60 quân triệu hồi, 45 danh hiệu; `npm run test-class-data -w server`. Game vẫn chạy bằng `shared/classes.ts`, `skills.ts`, `awakening.ts` cũ cho tới khi nối xong.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

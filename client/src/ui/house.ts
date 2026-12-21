@@ -109,11 +109,11 @@ export class HousePanel extends Panel {
     const howto = el('div', { class: 'house-section core-howto' }, [
       el('div', { class: 'section-title', text: '🧱 Tự xây nhà' }),
       el('ul', { class: 'core-steps' }, [
-        el('li', { text: 'Bảng Chế tạo (C) → thẻ 🏗 Xây dựng: tường, cửa, sàn, đuốc, bàn chế tạo, rương, giường, bẫy gai, tháp.' }),
+        el('li', { text: 'Phím C mở bảng 🏗 Xây dựng: công trình chế tạo, tường, cửa, sàn, đuốc, rương, giường, bẫy gai, tháp.' }),
         el('li', { text: 'Tường và cửa chặn quái. Ban đêm quái đến phá công trình: số con bằng số ngày.' }),
         el('li', { text: 'R: sửa công trình hư nặng nhất gần bạn (tốn một phần nguyên liệu).' }),
         el('li', { text: `Trong ${HOME_CLAIM_RADIUS} ô quanh Lõi nhà chỉ bạn và người cùng thị trấn được xây.` }),
-        el('li', { text: 'Chế tạo cần đứng gần trạm thật: bàn chế tạo, lửa trại, trạm y tế.' }),
+        el('li', { text: 'Chế tạo ở công trình: đứng cạnh bàn chế tạo, lò rèn, xưởng… rồi bấm E.' }),
       ]),
       this.deps.openBuild ? el('div', { class: 'row' }, [el('button', { class: 'btn', text: '🏗 Mở thẻ Xây dựng', onclick: () => this.deps.openBuild?.() })]) : null,
     ]);

@@ -76,7 +76,7 @@ const { generateMap, mulberry32 } = await import('../src/mapgen');
 const { learnBlueprint } = await import('../src/survival');
 const { stepStructures, rollBlueprintDrop, giveBlueprintDrop, structuresOf } = await import('../src/structures');
 const { isPowered } = await import('../src/electric');
-const { backfillSurvivalNodes, regrowNodes } = await import('../src/nodes');
+const { regrowNodes } = await import('../src/nodes');
 const { isPassive } = await import('../src/monsters');
 
 let passed = 0;
@@ -194,6 +194,10 @@ function testSeed(seed: number): void {
   const clearStructures = () => {
     for (const b of [...world.buildings.values()]) if (STRUCTURE_TYPES.includes(b.type)) world.removeBuilding(b);
   };
+
+  // Bigger structures need a workbench 2 / carpenter's shop standing anywhere (BuildingDef.needs): out of the way of the tests.
+  world.addBuilding('workbench', ha.x + 7, ha.y + 7, A.p.name, { lvl: 2 });
+  world.addBuilding('carpenter_shop', ha.x - 7, ha.y + 7, A.p.name);
 
   standAt(A, ha);
   standAt(B, hb);
@@ -519,13 +523,13 @@ function testSeed(seed: number): void {
     const w2 = World.fromSave(save, gen);
     const b2 = w2.buildings.get(fire.id)!;
     assert(b2 && canon(b2.proc) === canon(fire.proc), `${JSON.stringify(b2?.proc)} vs ${JSON.stringify(fire.proc)}`);
-    assert(w2.survivalV === 1 && JSON.stringify(w2.nodeTargets) === JSON.stringify(world.nodeTargets), 'survival flags not saved');
-    // An older save without proc still loads with an empty state.
+    assert(JSON.stringify(w2.nodeTargets) === JSON.stringify(world.nodeTargets), 'node targets not saved');
+    // A damaged save without proc still loads with an empty state.
     delete save.buildings.find((b: { id: string }) => b.id === fire.id).proc;
-    assert(JSON.stringify(World.fromSave(save, gen).buildings.get(fire.id)!.proc) === '{}', 'old save proc');
+    assert(JSON.stringify(World.fromSave(save, gen).buildings.get(fire.id)!.proc) === '{}', 'no proc');
   });
 
-  check(`${tag} nodes: a new map has the survival nodes on their terrain; backfill once into an old world; regrowth away from players and fences`, () => {
+  check(`${tag} nodes: a new map has the survival nodes on their terrain; regrowth away from players and fences`, () => {
     const counts: Partial<Record<NodeKind, number>> = {};
     for (const n of gen.nodes) counts[n.kind] = (counts[n.kind] ?? 0) + 1;
     for (const k of Object.keys(SURVIVAL_NODE_DENSITY) as NodeKind[]) assert((counts[k] ?? 0) > 0, `no ${k} on the new map`);
@@ -533,15 +537,7 @@ function testSeed(seed: number): void {
       if (n.kind === 'sand') assert(gen.terrain[n.y * gen.w + n.x] === Terrain.Sand, `sand node on terrain ${gen.terrain[n.y * gen.w + n.x]}`);
       if (n.kind === 'mushroom') assert(gen.terrain[n.y * gen.w + n.x] === Terrain.Forest, 'mushroom off forest');
     }
-    assert(world.survivalV === 1 && (world.nodeTargets.herb ?? 0) > 0 && (world.nodeTargets.tree ?? 0) > 0, JSON.stringify(world.nodeTargets));
-    // Old world: drop the survival nodes and the flag, then backfill.
-    for (const n of [...world.nodes.values()]) if (n.kind in SURVIVAL_NODE_DENSITY) world.removeNode(n);
-    world.survivalV = 0;
-    world.nodeTargets = {};
-    const added = backfillSurvivalNodes(game);
-    assert(added > 0 && world.survivalV === 1, `backfill added ${added}`);
-    const again = backfillSurvivalNodes(game);
-    assert(again === 0, `second backfill added ${again}`);
+    assert((world.nodeTargets.herb ?? 0) > 0 && (world.nodeTargets.tree ?? 0) > 0, JSON.stringify(world.nodeTargets));
     for (const n of world.nodes.values()) {
       if (!(n.kind in SURVIVAL_NODE_DENSITY)) continue;
       for (const h of world.byType('core')) assert(houseDist(h, n.x + 0.5, n.y + 0.5) >= 1.5, `${n.kind} on or next to a core`);
@@ -555,7 +551,7 @@ function testSeed(seed: number): void {
     assert(regrowNodes(game, 1) === 0, 'regrew at once');
     const maxId = Math.max(...[...world.nodes.values()].map((n) => Number(n.id.slice(1))));
     let added2 = 0;
-    for (let i = 0; i < 80; i++) added2 += regrowNodes(game, (Math.max(NODES.herb.regrowSec!, NODES.tree.regrowSec!) * 4) / 80);
+    for (let i = 0; i < 160; i++) added2 += regrowNodes(game, (Math.max(NODES.herb.regrowSec!, NODES.tree.regrowSec!) * 4) / 80);
     const c = world.countRenewable();
     assert(c.herb === herbsBefore && c.tree === world.nodeTargets.tree, `after regrowth herb ${c.herb}/${herbsBefore}, tree ${c.tree}/${world.nodeTargets.tree} (+${added2})`);
     const fresh = [...world.nodes.values()].filter((n) => (n.kind === 'herb' || n.kind === 'tree') && Number(n.id.slice(1)) > maxId);
@@ -564,7 +560,7 @@ function testSeed(seed: number): void {
       for (const p of [A.p, B.p]) assert(Math.hypot(p.x - n.x - 0.5, p.y - n.y - 0.5) >= REGROW_PLAYER_MIN, `${n.kind} regrew near a player`);
       for (const h of world.byType('core')) assert(houseDist(h, n.x + 0.5, n.y + 0.5) >= 1.5, `${n.kind} regrew on or next to a core`);
     }
-    return `new map ${JSON.stringify(counts)}; backfill +${added}`;
+    return `new map ${JSON.stringify(counts)}; +${added2} regrown`;
   });
 
   check(`${tag} deer: passive (flees, never hurts), not recruited as a hunter, spawns untiered up to ${PASSIVE_ANIMALS_PER_PLAYER} per player`, () => {

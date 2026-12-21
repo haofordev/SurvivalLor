@@ -89,7 +89,6 @@ const num = (v: unknown, min: number, fallback: number) => (typeof v === 'number
 export function lifeFromSave(p: Player, raw: unknown): void {
   const r = (raw && typeof raw === 'object' ? raw : {}) as LifeSave;
   const l = lifeOf(p);
-  // Old saves (before 2026-12-18): born on day 1.
   l.bornDay = num(r.bornDay, 1, 1);
   l.kills = num(r.kills, 0, 0);
   l.reports = Array.isArray(r.reports) ? r.reports.filter((x) => x && typeof x === 'object' && isInt(x.day)).slice(-RAID_REPORTS_KEPT) : [];

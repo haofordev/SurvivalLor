@@ -636,11 +636,11 @@ function testSeed(seed: number): void {
     assert(!ai.raids.start(town), 'started twice');
     const bars = town.fixtures.filter((f) => f.kind === 'barricade');
     let firstHit = '';
-    sim(3);
-    // A fights: finishes half of them; the rest is the guards' work.
+    // A fights at once (the guards can kill a raider within 3 s): most of two of them; the rest is the guards' work.
     const mobs = [...r.mobs.values()];
     for (const m of mobs.slice(0, 2)) damageMonster(game, m, m.hp - 1, { player: A.p, session: A.s });
     damageMonster(game, mobs[2]!, 2, { player: B.p, session: B.s }); // one point: below the minimum
+    sim(3);
     // A reconnects on a second socket in the middle.
     const again: S2C[] = [];
     const s2 = game.connect(fakeSocket(again), account('alice'));

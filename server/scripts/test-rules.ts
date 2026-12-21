@@ -1278,17 +1278,16 @@ function testSeed(seed: number): void {
     A.p.y = spot.y;
     A.p.inv = emptyInventory(INV_SIZE);
     addItem(A.p.inv, 'wood', 10);
-    addItem(A.p.inv, 'iron_ore', 12);
-    addItem(A.p.inv, 'copper_ore', 4);
-    game.handleMessage(A.s, { t: 'craft', recipe: 'iron_axe' });
-    assert(countItem(A.p.inv, 'iron_axe') === 0, 'crafted without a workbench');
+    addItem(A.p.inv, 'fiber', 6);
+    game.handleMessage(A.s, { t: 'craft', recipe: 'bandage' });
+    assert(countItem(A.p.inv, 'bandage') === 0, 'crafted without a workbench');
     assert(alertsFor(game, A.p).includes('no_station'), `alerts ${alertsFor(game, A.p)}`);
     world.simTime += 4;
     assert(!alertsFor(game, A.p).includes('no_station'), 'no_station did not expire');
     const t = buildTile(A.p, 1, 2.5);
     world.addBuilding('workbench', t.x, t.y, A.p.name);
-    game.handleMessage(A.s, { t: 'craft', recipe: 'iron_axe' });
-    assert(countItem(A.p.inv, 'iron_axe') === 1, 'not crafted next to the workbench');
+    game.handleMessage(A.s, { t: 'craft', recipe: 'bandage' });
+    assert(countItem(A.p.inv, 'bandage') === 1, 'not crafted next to the workbench');
     const boss = addMonster(game, 'nest_lord', spot.x + 6, spot.y);
     assert(!alertsFor(game, A.p).includes('boss'), 'boss alert before it noticed anyone');
     boss.hp = boss.maxHp - 1;
@@ -1992,25 +1991,17 @@ function testSeed(seed: number): void {
     const old = playerFromSave('alice', save, world);
     assert(old.cls === null && old.look && old.alloc.vit === 0 && !old.skills.heavy_strike && old.skills.second_wind === 1, `old save ${old.cls} ${JSON.stringify(old.skills)}`);
     assert(!old.lookSet, 'an old save without a look has lookSet');
-    // Story migration (survival 2026-12-18: saves store the goal id, storyV 3): index-only saves map by the goal ids of
-    // their list (v1 without "path", v2 with it); lookSet from the look.
+    // The story goal is saved by id; an unknown id starts over.
     const saved = JSON.parse(JSON.stringify(playerToSave(A.p)));
-    assert(saved.storyV === 3 && saved.goalId === (STORY[A.p.goal]?.id ?? 'done'), `storyV ${saved.storyV} goalId ${saved.goalId}`);
-    delete saved.goalId;
-    delete saved.storyV;
-    delete saved.lookSet;
-    saved.goal = 5; // v1 list: 'repair' (the goal right after night1)
-    const migrated = playerFromSave('alice', saved, world);
-    assert(STORY[migrated.goal]?.id === 'repair' && migrated.lookSet, `migrated goal ${STORY[migrated.goal]?.id}, lookSet ${migrated.lookSet}`);
-    saved.goal = 4;
-    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'night1', 'a v1 night1 save');
-    saved.goal = 5;
-    saved.storyV = 2;
-    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'awaken', 'a v2 path save');
-    saved.goalId = 'fish';
-    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'fish', 'goalId wins');
+    assert(!('storyV' in saved) && saved.goalId === (STORY[A.p.goal]?.id ?? 'done'), `goalId ${saved.goalId}`);
+    for (const id of ['fish', 'awaken']) {
+      saved.goalId = id;
+      assert(STORY[playerFromSave('alice', saved, world).goal]?.id === id, id);
+    }
     saved.goalId = 'done';
     assert(playerFromSave('alice', saved, world).goal === STORY.length, 'finished story');
+    saved.goalId = 'nope';
+    assert(playerFromSave('alice', saved, world).goal === 0, 'unknown goal');
     const sOld = old.status;
     assert(Array.isArray(sOld) && !sOld.length && old.power.cls === null, 'old save runtime');
     setCls(A.p, 'warrior');

@@ -13,26 +13,25 @@ import {
   PLAYER_SPEED,
   RECIPES,
   STORY,
-  STATION_NAMES,
-  STATION_RANGE,
+  STATIONS,
+  CRAFT_MAX_QTY,
+  POTION_CD_SEC,
+  instantBlock,
+  itemStation,
   STAMINA_REGEN_DELAY_SEC,
   DRINK_COOLDOWN_SEC,
   EXHAUSTED_MOVE,
   BODY_NORMAL,
   LAKE_SICK_CHANCE,
   SICK_DRAIN,
-  BLUEPRINTS,
   hasStatus,
   SURVIVAL_MAX,
   mergeFresh,
   type StatusId,
   DRINK_RANGE,
-  BUILDINGS,
   TALENTS,
-  TALENT_ORDER,
   XP_REWARDS,
   addItem,
-  canAfford,
   circleBlocked,
   circleHitsTile,
   countItem,
@@ -46,11 +45,7 @@ import {
   slotLevel,
   staminaRegenPerSec,
   talentEffects,
-  talentPointsSpent,
-  ESSENCE_PER_LEVEL,
-  INNATE_BONUS,
   STARTER_SKILLS,
-  TIER_IDS,
   isTier,
   sanitizeLine,
   masteryBonus,
@@ -84,14 +79,13 @@ import {
   type PlayerState,
   type SelfState,
   type Slot,
-  type StationType,
   type TalentEffects,
   type TalentId,
-  type TalentRanks,
   type TalentTiers,
   type SpinStage,
   type Tier,
   type AlertId,
+  type Cost,
 } from '../../shared/index';
 import {
   CRAFT_RARITY_WEIGHTS,
@@ -118,12 +112,12 @@ import {
   type Look,
   type PowerStats,
   type StatusInst,
+  ITEM_STATUS_SRC,
 } from '../../shared/index';
-import { noteNoStation } from './alerts';
 import { wearWeapon } from './durability';
 import { deliverOwed, isPlanId, jobView, sanitizeSmith, usePlanItem, type SmithJob } from './smithing';
 import { afterAttack, afterHit, beginAttack, noteHeld } from './weaponTraits';
-import { stationNear } from './buildings';
+import { craftView, itemName, refuseBlocks } from './stations';
 import { damageMonster, damagePlayer, isBossKind, onMeleeLanded, playerHit, type PlayerHitOpts } from './combat';
 import { applyStatus, cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
 import { protectView, tickProtection, type Guard } from './protection';
@@ -146,7 +140,6 @@ import {
   updateSpoilage,
   useBlueprintItem,
   waterNear,
-  knowsBlueprint,
   type SurvSave,
   type SurvState,
 } from './survival';
@@ -197,7 +190,7 @@ export interface Player {
   xp: number;
   /** Owned talents and their tier (progression.ts, tiers 2026-12-18). Saved. */
   talents: TalentTiers;
-  /** Free base tier of each talent (wheel, migration, admin): talentReset goes back to these. Saved. */
+  /** Free base tier of each talent (wheel, admin): talentReset goes back to these. Saved. */
   talentBase: TalentTiers;
   /** Talent Essence (Tinh hoa thiên phú). Saved. */
   essence: number;
@@ -249,6 +242,8 @@ export interface Player {
   lastHitToastAt: number;
   /** performance.now() of the last `drink` (DRINK_COOLDOWN_SEC; runtime only, not saved). */
   lastDrinkAt: number;
+  /** simTime when the next potion may be drunk (POTION_CD_SEC). Saved. */
+  potionReadyAt: number;
   /** Worn gear (trang bị, shared/gear.ts). Saved. */
   equip: Equipment;
   /** gearStats(equip), cached: refresh with refreshGear after any change of equip. */
@@ -316,7 +311,7 @@ export interface Player {
   smith: { level: number; xp: number };
   plans: Set<PlanId>;
   smithJob?: SmithJob;
-  /** Items that are the player's but did not fit in the bag yet (finished crafts, refunds, the old worn weapon). */
+  /** Items that are the player's but did not fit in the bag yet (finished crafts, refunds). */
   owed: Slot[];
 }
 
@@ -364,42 +359,28 @@ export interface PlayerSave {
   dead: boolean;
   level: number;
   xp: number;
-  /** Tiers since talentV 2 (2026-12-18); learned ranks (TalentRanks) before. */
-  talents: TalentTiers | TalentRanks;
-  /** Old saves only (before talentV 2): the innate talent (+INNATE_BONUS ranks). */
-  innate?: TalentId | null;
-  /** 2 = tiered talents (talents are tiers; talentBase, essence, wheel saved). */
-  talentV?: number;
+  talents: TalentTiers;
   talentBase?: TalentTiers;
   essence?: number;
-  /** Missing in saves from before 2026-12-21: milestones already reached are paid on the next join. */
   ms?: number;
   wheel?: { talent: TalentId; tier: Tier } | null;
   wheelSeen?: boolean;
   wheelTier?: Tier | null;
-  /** Awakening round 2026-12-18 (missing = from cls / wheel: classFromSave). */
   line?: ClassId[];
   rank?: Tier | null;
   mastery?: { level: number; xp: number };
-  goal: number;
+  /** Id of the current story goal; STORY_DONE = finished. */
+  goalId?: string;
   goalKills: number;
-  /** Worn gear (missing in saves from before 2026-12-17). */
   equip?: Equipment;
-  /** Got the free starter tools (missing in saves from before 2026-12-17: they get them on their next entry). */
   kit?: boolean;
-  /** Learned active skills and the skill bar (missing in older saves = none). */
   skills?: SkillRanks;
   skillBar?: (SkillId | null)[];
-  /** RPG overhaul 2026-12-18: class (missing / null = not picked yet), look, allocated attribute points. */
   cls?: ClassId | null;
   look?: Look;
   alloc?: Attrs;
-  /** 2026-12-18: look chosen, story list version (2 = with the old "path" goal, now "awaken"). */
   lookSet?: boolean;
-  storyV?: number;
-  /** Survival 2026-12-18: id of the current story goal (storyV 3; 'done' = finished). Preferred over the index. */
-  goalId?: string;
-  /** Survival 2026-12-18 (missing in older saves = defaults). */
+  potionReadyAt?: number;
   surv?: SurvSave;
   /** Round B 2026-12-18 (feats.ts; missing = none). */
   feats?: Feats;
@@ -437,18 +418,15 @@ export function cleanAlloc(p: Pick<Player, 'level' | 'mastery'>, v: unknown): At
 let nextPlayerSeq = 1;
 
 /**
- * Valid worn gear from a save: each part holds one gear piece made for that part (qty 1, level clamped), old ids become
- * their equipment item. A valid item that is not worn there any more (the old "weapon" slot) goes to `spill`.
+ * Valid worn gear from a save: each part holds one gear piece made for that part (qty 1, level clamped); anything else is dropped.
  */
-export function sanitizeEquip(raw: unknown, spill?: Slot[]): Equipment {
+export function sanitizeEquip(raw: unknown): Equipment {
   const out: Equipment = {};
   if (!raw || typeof raw !== 'object') return out;
   for (const [part, v] of Object.entries(raw as Record<string, unknown>)) {
     if (!v || typeof v !== 'object') continue;
     const slot = sanitizeSlots([{ ...v, qty: 1 }], 1)[0];
-    if (!slot) continue;
-    if (ITEMS[slot.item].gear?.part === part) out[part as EqPart] = slot;
-    else spill?.push(slot);
+    if (slot && ITEMS[slot.item].gear?.part === part) out[part as EqPart] = slot;
   }
   return out;
 }
@@ -506,6 +484,7 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     lastStaminaToastAt: -1e9,
     lastHitToastAt: -1e9,
     lastDrinkAt: -1e9,
+    potionReadyAt: 0,
     equip: {},
     gear: { atk: 0, def: 0, hp: 0, set: null },
     skills,
@@ -542,33 +521,21 @@ export function loadSkills(p: Player, rawSkills: unknown, rawBar: unknown): void
 }
 
 /**
- * Class, line, rank and mastery from a save. Saves from before the awakening round have no line / rank / mastery: a
- * class keeps its place in the evolution tree (sanitizeLine: lineTo), the wheel's tier becomes the rank (F without a
- * wheel), mastery starts at level 1. The old list of several unlocked classes is ignored. No class = Survivor (the
- * awakening is pending from AWAKEN_LEVEL on). Needs p.wheel loaded.
+ * Class, line, rank and mastery from a save: a broken line becomes the canonical one (sanitizeLine). No class = Survivor
+ * (the awakening is pending from AWAKEN_LEVEL on).
  */
 function classFromSave(p: Player, raw: Partial<PlayerSave>): void {
   p.cls = isClassId(raw.cls) && CLASSES[raw.cls].enabled !== false ? raw.cls : null;
   p.line = sanitizeLine(raw.line, p.cls);
-  p.rank = p.cls ? (isTier(raw.rank) ? raw.rank : (p.wheel?.tier ?? 'F')) : null;
+  p.rank = p.cls ? (isTier(raw.rank) ? raw.rank : 'F') : null;
   const m = raw.mastery;
   const level = p.cls ? (m && isInt(m.level) ? Math.max(1, Math.min(MASTERY_MAX, m.level)) : 1) : 0;
   const next = masteryNext(level);
   p.mastery = { level, xp: next > 0 && m && isNum(m.xp) ? Math.max(0, Math.min(next - 0.01, m.xp)) : 0 };
 }
 
-/** OLD saves (before talentV 2): learned ranks per talent. */
-function sanitizeTalents(raw: unknown): TalentRanks {
-  const out: TalentRanks = {};
-  if (!raw || typeof raw !== 'object') return out;
-  for (const [id, rank] of Object.entries(raw as Record<string, unknown>)) {
-    if (hasKey(TALENTS, id) && isInt(rank) && rank > 0) out[id] = Math.min(rank, TALENTS[id].maxRank);
-  }
-  return out;
-}
-
 /**
- * Recomputes p.eff from talents, innate talent and level. A maximum that went up raises the current value by as
+ * Recomputes p.eff from talents and level. A maximum that went up raises the current value by as
  * much (learning Sinh lực, leveling up); one that went down clamps it.
  */
 export function refreshEffects(p: Player): void {
@@ -592,58 +559,12 @@ export function setTalents(p: Player, talents: TalentTiers): void {
   refreshEffects(p);
 }
 
-/**
- * Story goal ids of the older STORY lists, for saves that only stored the index: v1 (before the "path" goal) and v2
- * (before the survival goals of 2026-12-18). Since storyV 3 the save stores the goal id (goalId).
- */
-const STORY_V1 = ['wood', 'stone', 'house2', 'bow', 'night1', 'repair', 'reinforce', 'kill5', 'trade', 'house3', 'night2', 'treasure', 'blood', 'house5', 'boss'];
-const STORY_V2 = ['wood', 'stone', 'house2', 'bow', 'night1', 'path', 'repair', 'reinforce', 'kill5', 'trade', 'house3', 'night2', 'treasure', 'blood', 'house5', 'boss'];
 /** PlayerSave.goalId of a finished story. */
 const STORY_DONE = 'done';
-/** Goals renamed since an older save (old id → the goal that took its place). */
-const STORY_RENAMED: Record<string, string> = { path: 'awaken' };
 
-/**
- * Index of the current story goal from a save: goalId (storyV 3) first; else the index in the list of its storyV
- * (missing = v1, 2 = v2) mapped by id. Goals added later before that point are skipped (old players do not go back).
- */
+/** Index of the current story goal from a save (an unknown goal starts over). */
 export function storyGoalFromSave(raw: Partial<PlayerSave>): number {
-  if (raw.goalId === STORY_DONE) return STORY.length;
-  if (typeof raw.goalId === 'string') {
-    const id = STORY_RENAMED[raw.goalId] ?? raw.goalId;
-    const i = STORY.findIndex((g) => g.id === id);
-    if (i >= 0) return i;
-  }
-  if (!isInt(raw.goal) || raw.goal <= 0) return 0;
-  const list = raw.storyV === 2 ? STORY_V2 : STORY_V1;
-  if (raw.goal >= list.length) return STORY.length;
-  const id = list[raw.goal as number];
-  const i = STORY.findIndex((g) => g.id === (STORY_RENAMED[id] ?? id));
-  return i >= 0 ? i : 0;
-}
-
-/**
- * Old saves (no talentV 2): learned ranks + the innate talent (+INNATE_BONUS) become tiers (rank r → TIER_IDS[r − 1],
- * at most SSS), all free (base = same); the innate talent counts as the wheel spin; unspent talent points (one per
- * level after the first) become essence.
- */
-export function migrateTalents(raw: Partial<PlayerSave>, level: number): { talents: TalentTiers; base: TalentTiers; essence: number; wheel: Player['wheel'] } {
-  const ranks = sanitizeTalents(raw.talents);
-  const innate = hasKey(TALENTS, raw.innate) ? raw.innate : null;
-  const spent = talentPointsSpent(ranks);
-  const total: TalentRanks = { ...ranks };
-  if (innate) total[innate] = (total[innate] ?? 0) + INNATE_BONUS;
-  const talents: TalentTiers = {};
-  for (const id of TALENT_ORDER) {
-    const r = total[id] ?? 0;
-    if (r >= 1) talents[id] = TIER_IDS[Math.min(TIER_IDS.length - 1, r - 1)];
-  }
-  return {
-    talents,
-    base: { ...talents },
-    essence: Math.max(0, level - 1 - spent) * ESSENCE_PER_LEVEL,
-    wheel: innate ? { talent: innate, tier: talents[innate]! } : null,
-  };
+  return raw.goalId === STORY_DONE ? STORY.length : Math.max(0, STORY.findIndex((g) => g.id === raw.goalId));
 }
 
 function sanitizeWheel(v: unknown): Player['wheel'] {
@@ -652,7 +573,7 @@ function sanitizeWheel(v: unknown): Player['wheel'] {
   return hasKey(TALENTS, w.talent) && isTier(w.tier) ? { talent: w.talent, tier: w.tier } : null;
 }
 
-/** Loads a saved player (missing fields get defaults; old talent / class / skill models are migrated). */
+/** Loads a saved player (missing or invalid fields get defaults). */
 export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: World): Player {
   const name = typeof raw.name === 'string' && raw.name ? raw.name : key;
   const inBounds = isNum(raw.x) && isNum(raw.y) && raw.x > 0 && raw.y > 0 && raw.x < world.w && raw.y < world.h;
@@ -664,32 +585,21 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.ms = isInt(raw.ms) ? Math.max(0, Math.min(MAX_LEVEL, raw.ms)) : 0;
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
   p.look = raw.look && typeof raw.look === 'object' ? sanitizeLook(raw.look) : randomLook();
-  // Characters that already had a look (picked in the class picker of the first overhaul build) keep it.
-  p.lookSet = raw.lookSet === true || (raw.lookSet === undefined && !!raw.look);
+  p.lookSet = raw.lookSet === true;
   p.inv = sanitizeSlots(raw.inv, INV_SIZE);
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
-  // Waiting items: saved ones, the materials of a job that was running (playerToSave), the old worn "weapon" piece.
+  // Waiting items: saved ones and the materials of a job that was running (playerToSave).
   p.owed = sanitizeSlotList(raw.owed);
-  p.equip = sanitizeEquip(raw.equip, p.owed);
+  p.equip = sanitizeEquip(raw.equip);
   deliverOwed(p);
   p.smith = sanitizeSmith(raw.smith);
   p.plans = new Set((Array.isArray(raw.plans) ? raw.plans : []).filter(isPlanId));
-  const tiered = raw.talentV === 2;
-  if (tiered) {
-    p.talentBase = sanitizeTalentTiers(raw.talentBase);
-    p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
-    p.wheel = sanitizeWheel(raw.wheel);
-    p.wheelSeen = raw.wheelSeen === true;
-    p.wheelTier = isTier(raw.wheelTier) && !p.wheel ? raw.wheelTier : null;
-    p.talents = sanitizeTalentTiers(raw.talents);
-  } else {
-    const mig = migrateTalents(raw, p.level);
-    p.talentBase = mig.base;
-    p.essence = mig.essence;
-    p.wheel = mig.wheel;
-    p.wheelSeen = true;
-    p.talents = mig.talents;
-  }
+  p.talentBase = sanitizeTalentTiers(raw.talentBase);
+  p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
+  p.wheel = sanitizeWheel(raw.wheel);
+  p.wheelSeen = raw.wheelSeen === true;
+  p.wheelTier = isTier(raw.wheelTier) && !p.wheel ? raw.wheelTier : null;
+  p.talents = sanitizeTalentTiers(raw.talents);
   classFromSave(p, raw);
   p.alloc = cleanAlloc(p, raw.alloc);
   refreshEffects(p);
@@ -700,8 +610,7 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.hunger = clampStat(raw.hunger, p.eff.maxHunger, p.eff.maxHunger);
   p.stamina = clampStat(raw.stamina, p.eff.maxStamina, p.eff.maxStamina);
   loadSkills(p, raw.skills, raw.skillBar);
-  // Old saves (before the tiered progression) learn the starter skills too, like a new character.
-  if (!tiered) for (const id of STARTER_SKILLS) if (!p.skills[id]) p.skills[id] = 1;
+  p.potionReadyAt = isNum(raw.potionReadyAt) ? Math.min(raw.potionReadyAt, world.simTime + POTION_CD_SEC) : 0;
   p.surv = survFromSave(raw.surv, p.level);
   p.feats = sanitizeFeats(raw.feats);
   p.featBiomes = sanitizeBiomeMask(raw.featBiomes);
@@ -728,7 +637,6 @@ export function playerToSave(p: Player): PlayerSave {
     xp: p.xp,
     ms: p.ms,
     talents: p.talents,
-    talentV: 2,
     talentBase: p.talentBase,
     essence: p.essence,
     wheel: p.wheel,
@@ -737,7 +645,6 @@ export function playerToSave(p: Player): PlayerSave {
     line: p.line,
     rank: p.rank,
     mastery: { level: p.mastery.level, xp: round2(p.mastery.xp) },
-    goal: p.goal,
     goalKills: p.goalKills,
     equip: p.equip,
     kit: p.kit,
@@ -747,7 +654,7 @@ export function playerToSave(p: Player): PlayerSave {
     look: p.look,
     alloc: p.alloc,
     lookSet: p.lookSet,
-    storyV: 3,
+    potionReadyAt: round2(p.potionReadyAt),
     goalId: STORY[p.goal]?.id ?? STORY_DONE,
     surv: survToSave(p.surv),
     feats: p.feats,
@@ -1152,7 +1059,7 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       // Staff (ranged.magic, no ammo): a magic bolt.
       const ammo = ranged.ammo;
       if (ammo && countItem(p.inv, ammo) <= 0) {
-        hitToast(game, s, p, now, `Hết ${ITEMS[ammo].name.toLowerCase()}: chế tạo thêm (C)`);
+        hitToast(game, s, p, now, `Hết ${ITEMS[ammo].name.toLowerCase()}: làm thêm ở Bàn chế tạo hoặc Xưởng mộc`);
         return;
       }
       if (!spendStamina(game, s, p, now, weapon.stamina)) return;
@@ -1202,25 +1109,28 @@ export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster,
   return hit;
 }
 
-export function nearStation(world: World, p: Player, station: StationType): boolean {
-  for (const b of world.buildingsNear(p.x, p.y, STATION_RANGE + 1)) {
-    if (BUILDINGS[b.type].station === station && Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= STATION_RANGE) return true;
-  }
-  return false;
-}
-
 export function cloneInventory(inv: Inventory): Inventory {
   return inv.map((s) => (s ? { ...s } : null));
 }
 
+/** Bulk crafting: at most this many crafts of one order give XP. */
+const CRAFT_XP_MAX_QTY = 5;
+
+/** C2S craft { recipe, qty? }: an instant recipe at its building (stations.ts), all or nothing. */
 export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   const recipe = RECIPES.find((r) => r.id === m.recipe);
   if (!recipe || p.dead) return;
+  const def = ITEMS[recipe.out];
+  const qty = m.qty === undefined ? 1 : m.qty;
+  const max = def.maxStack === 1 ? 1 : CRAFT_MAX_QTY;
+  if (!isInt(qty) || qty < 1 || qty > max) {
+    game.toast(s, max === 1 ? `Mỗi lần chỉ làm một ${def.name}` : `Mỗi lần làm từ 1 đến ${max}`, 'error');
+    return;
+  }
   // One of each tool / weapon: while you own one (bag or own house storage), upgrade it instead (shared/trade.ts).
   if (craftOnce(recipe.out)) {
-    const def = ITEMS[recipe.out];
     if (ownsItem(p.inv, null, recipe.out, p.equip)) {
-      game.toast(s, `Bạn đã có ${def.icon} ${def.name}: không chế tạo thêm được, hãy nâng cấp nó (C → ⚒ Nâng cấp)`, 'error');
+      game.toast(s, `Bạn đã có ${def.icon} ${def.name}: không chế tạo thêm được, hãy nâng cấp nó ở ${STATIONS[itemStation(recipe.out).station].name}`, 'error');
       return;
     }
     if (game.storedTools(p.key).includes(recipe.out)) {
@@ -1228,49 +1138,34 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
       return;
     }
   }
-  // Survival 2026-12-18: some recipes need a learned blueprint.
-  if (recipe.blueprint && !knowsBlueprint(p, recipe.blueprint)) {
-    game.toast(s, `Cần bản thiết kế ${BLUEPRINTS[recipe.blueprint].name} 📘`, 'error');
-    return;
-  }
-  // No station in a dungeon (stations are open-world buildings).
-  if (recipe.station && p.dungeon) {
-    game.toast(s, `Không có ${STATION_NAMES[recipe.station]} trong hầm ngục`, 'error');
-    return;
-  }
-  // Build mode 2026-12-18: a real station within STATION_RANGE (no more "inside the fence counts as every station").
-  if (recipe.station && !stationNear(game, p, recipe.station)) {
-    noteNoStation(game, p);
-    game.toast(s, `Cần đứng gần ${STATION_NAMES[recipe.station]}`, 'error');
-    return;
-  }
-  if (!canAfford(p.inv, recipe.cost)) {
-    game.toast(s, 'Thiếu nguyên liệu', 'error');
-    return;
-  }
+  // Level, blueprint, building (own / town, level, in range) and materials: the shared check the panel shows too.
+  if (refuseBlocks(game, s, p, instantBlock(recipe, qty, craftView(game, p), itemName))) return;
   // Simulate on a copy: paying the cost may free the slot the output needs.
   const next = cloneInventory(p.inv);
-  // Round B talents (talentHooks): thrifty = chance the craft takes no ingredients (and gives nothing back);
+  // Round B talents (talentHooks): thrifty = chance each craft takes no ingredients (and gives nothing back);
   // artisan shifts the rarity weights (craftRarityWeights).
-  const free = craftIsFree(p);
-  if (!free) removeCost(next, recipe.cost);
-  // Weapons and gear get a rarity and affixes (CRAFT_RARITY_WEIGHTS, leaning to the crafter's class).
+  let free = 0;
+  for (let i = 0; i < qty; i++) if (craftIsFree(p)) free++;
+  const paid = qty - free;
+  const times = (cost: Cost, n: number): Cost => Object.fromEntries(Object.entries(cost).map(([item, c]) => [item, c! * n]));
+  if (paid > 0) removeCost(next, times(recipe.cost, paid));
+  // Weapons and gear get a rarity and affixes (CRAFT_RARITY_WEIGHTS, leaning to the crafter's class); always one per order (maxStack 1).
+  const made = recipe.qty * qty;
   const rolled = hasRarity(recipe.out) ? applyRoll({ item: recipe.out, qty: 1 }, craftRarityWeights(CRAFT_RARITY_WEIGHTS, p.eff.craftRarity), p.cls) : null;
-  let left = rolled ? addSlot(next, rolled) + (recipe.qty > 1 ? addItem(next, recipe.out, recipe.qty - 1) : 0) : addItem(next, recipe.out, recipe.qty);
+  let left = rolled ? addSlot(next, rolled) : addItem(next, recipe.out, made);
   // What the recipe gives back (the bottle of a water ingredient) must fit too.
-  if (!free) for (const [item, qty] of Object.entries(recipe.returns ?? {}) as [ItemId, number][]) left += addItem(next, item, qty);
+  if (paid > 0) for (const [item, n] of Object.entries(recipe.returns ?? {}) as [ItemId, number][]) left += addItem(next, item, n * paid);
   if (left > 0) {
     game.toast(s, 'Túi đồ đã đầy', 'error');
     return;
   }
   p.inv.splice(0, p.inv.length, ...next);
   refreshPower(p); // the held slot may now hold the new item
-  const name = ITEMS[recipe.out].name;
   const rar = rolled ? slotRarity(rolled) : 0;
-  const tag = rar > 0 ? ` (${RARITIES[rar].name})` : '';
-  game.toast(s, (recipe.qty > 1 ? `Đã chế tạo: ${name} ×${recipe.qty}` : `Đã chế tạo: ${name}${tag}`) + (free ? ' · ♻️ không mất nguyên liệu' : ''));
-  game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${XP_REWARDS.craft} XP` });
-  giveXp(game, p, XP_REWARDS.craft);
+  game.toast(s, `Đã chế tạo: ${def.name}${made > 1 ? ` ×${made}` : ''}${rar > 0 ? ` (${RARITIES[rar].name})` : ''}${free ? ` · ♻️ không mất nguyên liệu${qty > 1 ? ` (${free} lần)` : ''}` : ''}`);
+  const xp = XP_REWARDS.craft * Math.min(qty, CRAFT_XP_MAX_QTY);
+  game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${xp} XP` });
+  giveXp(game, p, xp);
   game.story.onCraft(p, recipe.out);
 }
 
@@ -1320,6 +1215,11 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
     return;
   }
   const now = game.world.simTime;
+  // Potions share one cooldown (simTime, kept on the player: leaving and coming back does not reset it).
+  if (def.potion && now < p.potionReadyAt) {
+    game.toast(s, `Vừa uống bình thuốc: chờ ${Math.ceil(p.potionReadyAt - now)} giây nữa`, 'error');
+    return;
+  }
   const sv = p.surv;
   // Fix round 2026-12-18 (agent S): food, heal, stamina and thirst are PERCENTAGES of the max.
   const maxThirst = SURVIVAL_MAX;
@@ -1350,7 +1250,12 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   if (slot.qty <= 0) p.inv[m.slot] = null;
   // A drunk bottle gives the empty bottle back (a full bag: the bottle is lost, the drink still counts).
   if (def.returns) addItem(p.inv, def.returns, 1);
-  if (def.buff) applyStatus(game, { kind: 'player', p }, def.buff.status, def.buff.sec, 1, '');
+  if (def.potion) p.potionReadyAt = now + POTION_CD_SEC;
+  // Its own source (ITEM_STATUS_SRC), so it runs beside a stronger one from a skill instead of prolonging or replacing it.
+  if (def.buff) {
+    const power = def.buff.power ?? 1;
+    applyStatus(game, { kind: 'player', p }, def.buff.status, def.buff.sec, def.buff.status === 'regen' ? power * p.eff.maxHp : power, `${ITEM_STATUS_SRC}${item}`);
+  }
   if (heal >= 1) game.sendNear(p.x, p.y, { t: 'fx', kind: 'heal', x: round2(p.x), y: round2(p.y), amount: Math.round(heal) }, zoneOf(p));
   if (stamina >= 1) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `⚡ +${Math.round(stamina)} thể lực` });
   if (thirst >= 1) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.4), text: `💧 +${Math.round(thirst)}` });

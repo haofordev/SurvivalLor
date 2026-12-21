@@ -168,9 +168,11 @@ export interface PropLook {
   /** Input item kind for the dryer / campfire spit: 0 meat, 1 fish, 2 other. */
   inKind: number;
   outKind: number;
+  /** Forge: picture 0..4 by building level (forgeStage). */
+  art: number;
 }
 
-const LOOK: PropLook = { lit: false, inN: 0, outN: 0, busy: false, crop: 0, stage: 0, wet: false, fert: false, inKind: 0, outKind: 0 };
+const LOOK: PropLook = { lit: false, inN: 0, outN: 0, busy: false, crop: 0, stage: 0, wet: false, fert: false, inKind: 0, outKind: 0, art: 0 };
 
 function bucket(qty: number, cap: number): number {
   if (qty <= 0) return 0;
@@ -212,7 +214,13 @@ export function propLook(b: BuildingState): PropLook {
     L.lit = b.type === 'generator' && L.busy;
     if (def.power.store) L.outN = bucket(p?.chg ?? 0, def.power.store);
   }
+  L.art = b.type === 'forge' ? forgeStage(b.lvl ?? 1) : 0;
   return L;
+}
+
+/** Which picture a forge of this level has: level 1–3, 4–5, 6, 7–8, 9–10. */
+function forgeStage(lvl: number): number {
+  return lvl >= 9 ? 4 : lvl >= 7 ? 3 : lvl >= 6 ? 2 : lvl >= 4 ? 1 : 0;
 }
 
 /** Packs a look into bits (with the type index); 0 bits unused by a type stay 0 so looks share sprites. */
@@ -229,7 +237,6 @@ const PROP_TYPES: BuildingType[] = [
   'food_dryer',
   'farm_plot',
   'compost_bin',
-  'medical_station',
   'fridge',
   // Agent S, fix round 2026-12-18: preservation and electricity.
   'clay_jar',
@@ -237,13 +244,16 @@ const PROP_TYPES: BuildingType[] = [
   'generator',
   'solar_panel',
   'battery',
-  // Blacksmithing 2026-12-21: the bench and the five forges (smithing.ts SMITH_STATIONS).
+  // The crafting buildings (stations.ts).
   'workbench',
   'forge',
-  'advanced_forge',
-  'enchanted_forge',
-  'ancient_forge',
-  'legendary_forge',
+  'carpenter_shop',
+  'tailor_shop',
+  'alchemy_lab',
+  'cook_station',
+  'enchant_table',
+  'jewel_bench',
+  'summon_altar',
 ];
 const PROP_INDEX = new Map<BuildingType, number>(PROP_TYPES.map((t, i) => [t, i]));
 
@@ -285,6 +295,9 @@ function propKey(type: BuildingType, L: PropLook): number {
     case 'generator':
       keys.add(L.busy ? 1 : 0, 1);
       break;
+    case 'forge':
+      keys.add(L.art, 3);
+      break;
     case 'battery':
       keys.add(L.outN, 2);
       break;
@@ -318,9 +331,22 @@ export function structureSprite(type: BuildingType, L: PropLook, last: PixelSpri
 }
 
 /** Plain sprite for a type (placement ghost, previews): the empty / idle look. */
-export function structureIdle(type: BuildingType): PixelSprite | null {
-  const L: PropLook = { lit: type === 'campfire', inN: 0, outN: 0, busy: false, crop: 0, stage: 0, wet: false, fert: false, inKind: 0, outKind: 0 };
+export function structureIdle(type: BuildingType, lvl = 1): PixelSprite | null {
+  const L: PropLook = { lit: type === 'campfire', inN: 0, outN: 0, busy: false, crop: 0, stage: 0, wet: false, fert: false, inKind: 0, outKind: 0, art: type === 'forge' ? forgeStage(lvl) : 0 };
   return structureSprite(type, L, null);
+}
+
+const iconUrls = new Map<string, string | null>();
+/** Picture of a crafting building at a level, for panels (null = no canvas export). */
+export function stationIconUrl(type: BuildingType, lvl: number): string | null {
+  const key = type === 'forge' ? `forge${forgeStage(lvl)}` : type;
+  let u = iconUrls.get(key);
+  if (u === undefined) {
+    const c = structureIdle(type, lvl)?.c;
+    u = c instanceof HTMLCanvasElement ? c.toDataURL() : null;
+    iconUrls.set(key, u);
+  }
+  return u;
 }
 
 // ---------------------------------------------------------------- builders
@@ -661,7 +687,236 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     stick(R, [0.45, 0.24, 0.58], [0.54, 0.24, 0.58], 0.016, P.metalDark);
   },
 
-  forge(R) {
+  forge(R, L) {
+    FORGES[L.art](R);
+  },
+
+  carpenter_shop(R) {
+    // tool rack at the back with a bow and a saw, a log on two trestles being cut, a stack of planks and chips
+    for (const r of [-0.42, 0.36]) box(R, -0.45, -0.38, r - 0.04, r + 0.04, 0, 1.02, P.woodDark);
+    box(R, -0.43, -0.39, -0.46, 0.4, 0.42, 0.96, P.plank, (s) => (Math.abs((((s.u - 0.42) * 5.6) % 1) - 0.5) > 0.43 ? P.wood : undefined));
+    box(R, -0.47, -0.34, -0.5, 0.44, 1.0, 1.06, P.wood);
+    // bow on the rack
+    let a: V3 = [-0.36, -0.36, 0.52];
+    for (let i = 1; i <= 6; i++) {
+      const t = i / 6;
+      const b: V3 = [-0.36, -0.36 + Math.sin(t * Math.PI) * 0.17, 0.52 + t * 0.4];
+      stick(R, a, b, 0.022, P.woodDark, i > 1);
+      a = b;
+    }
+    stick(R, [-0.36, -0.36, 0.52], [-0.36, -0.36, 0.92], 0.008, P.pillow);
+    // hand saw on the rack
+    R.newPart();
+    R.quad([-0.375, 0.02, 0.84], [-0.375, 0.3, 0.76], [-0.375, 0.3, 0.7], [-0.375, 0.02, 0.62], P.metal);
+    box(R, -0.38, -0.35, -0.07, 0.03, 0.62, 0.84, P.redBlanket);
+    // trestles and the log
+    for (const r of [-0.22, 0.26]) {
+      stick(R, [-0.1, r, 0], [0.22, r, 0.42], 0.03, P.woodDark);
+      stick(R, [0.22, r, 0], [-0.1, r, 0.42], 0.03, P.wood);
+    }
+    R.capsule(0.06, -0.38, 0.4, 0.06, 0.4, 0.4, 0.1, 0.1, P.log, (s) => (s.r > 0.36 ? (Math.hypot(s.f - 0.06, s.u - 0.4) < 0.045 ? P.plank : P.plankLight) : hn(s.f * 20, s.r * 9, s.u * 20) > 0.8 ? P.bark : undefined));
+    // frame saw in the cut
+    box(R, -0.12, 0.26, 0.03, 0.045, 0.42, 0.56, P.metal, (s) => (s.u > 0.52 ? P.metalDark : undefined));
+    stick(R, [0.28, 0.04, 0.42], [0.28, 0.04, 0.66], 0.028, P.redBlanket);
+    // planks and chips
+    for (let i = 0; i < 3; i++) box(R, 0.28, 0.44, -0.44, 0.1, 0.005 + i * 0.055, 0.05 + i * 0.055, i % 2 ? P.plankLight : P.plank);
+    for (let i = 0; i < 6; i++) R.dot(0.3 + Math.sin(i * 2.1) * 0.12, 0.3 + Math.cos(i * 1.7) * 0.1, 0.02, P.plankLight, 1, 1);
+  },
+
+  tailor_shop(R) {
+    // a dress form with a rose coat, a cutting table with cloth bolts, scissors and thread
+    box(R, -0.44, 0.02, -0.44, 0.42, 0.36, 0.43, P.plank, (s) => (s.u < 0.38 ? P.woodDark : undefined));
+    for (const [f, r] of [[-0.4, -0.4], [-0.02, -0.4], [-0.4, 0.38], [-0.02, 0.38]]) box(R, f - 0.03, f + 0.03, r - 0.03, r + 0.03, 0, 0.36, P.woodDark);
+    // bolts of cloth lying at the back, one unrolled over the front edge
+    const bolts: [number, number, Mat][] = [[-0.34, 0.5, C_ROSE], [-0.2, 0.5, C_TEAL], [-0.27, 0.62, C_CREAM]];
+    for (const [f, u, m] of bolts) R.capsule(f, -0.3, u, f, 0.2, u, 0.072, 0.072, m, (s) => (s.r > 0.18 && Math.hypot(s.f - f, s.u - u) < 0.03 ? P.plankLight : undefined));
+    R.newPart();
+    box(R, -0.12, 0.035, 0.0, 0.3, 0.2, 0.445, C_TEAL, (s) => (s.u < 0.24 ? C_CREAM : undefined));
+    // scissors
+    stick(R, [-0.06, 0.08, 0.465], [-0.02, 0.22, 0.465], 0.014, P.metal);
+    stick(R, [-0.02, 0.08, 0.465], [-0.06, 0.22, 0.465], 0.014, P.metal, true);
+    R.sphere(-0.07, 0.05, 0.465, 0.025, P.red);
+    R.sphere(-0.01, 0.05, 0.465, 0.025, P.red);
+    // thread spools
+    for (const [r, m] of [[-0.36, P.red], [-0.27, S_GOLD]] as [number, Mat][]) cyl(R, -0.05, r, 0.43, 0.53, 0.035, m, P.plankLight, (s) => (s.u < 0.445 || s.u > 0.515 ? P.plankLight : undefined), 10);
+    // dress form
+    cyl(R, 0.3, 0.0, 0, 0.04, 0.14, P.woodDark, P.wood, undefined, 12);
+    stick(R, [0.3, 0, 0.04], [0.3, 0, 0.4], 0.024, P.metalDark);
+    cyl(R, 0.3, 0, 0.3, 0.6, 0.2, C_ROSE, null, (s) => (s.u < 0.35 ? S_GOLD : s.f > 0.3 && Math.abs(s.r - (s.f - 0.3)) < 0.02 ? C_CREAM : undefined), 14, 0.105);
+    cyl(R, 0.3, 0, 0.6, 0.64, 0.115, S_LEATHER, null, undefined, 14);
+    cyl(R, 0.3, 0, 0.64, 0.84, 0.105, C_ROSE, C_ROSE, (s) => (s.f > 0.3 && Math.abs(s.r - (s.f - 0.3)) < 0.018 ? C_CREAM : undefined), 14, 0.15);
+    R.sphere(0.3, 0, 0.82, 0.145, C_ROSE, (s) => (s.u < 0.82 ? null : undefined));
+    cyl(R, 0.3, 0, 0.92, 1.02, 0.045, P.pillow, P.woodDark, undefined, 10);
+    R.sphere(0.3, 0, 1.04, 0.04, P.wood);
+  },
+
+  alchemy_lab(R) {
+    // a bench with a copper still over a small burner, bubbling flasks in three colors and a shelf of bottles
+    box(R, -0.44, 0.3, -0.44, 0.44, 0.34, 0.42, P.wood, (s) => (s.nu > 0.5 && Math.abs((((s.r + 0.44) * 4) % 1) - 0.5) > 0.44 ? P.woodDark : undefined));
+    for (const [f, r] of [[-0.4, -0.4], [0.26, -0.4], [-0.4, 0.4], [0.26, 0.4]]) box(R, f - 0.04, f + 0.04, r - 0.04, r + 0.04, 0, 0.34, P.woodDark);
+    // shelf with bottles
+    for (const r of [-0.4, 0.4]) box(R, -0.44, -0.38, r - 0.03, r + 0.03, 0.42, 1.02, P.woodDark);
+    box(R, -0.46, -0.3, -0.44, 0.44, 0.78, 0.82, P.plank);
+    box(R, -0.46, -0.34, -0.44, 0.44, 1.02, 1.07, P.wood);
+    const tints = [C_GREEN, C_VIOLET, P.waterPure, P.red, S_GOLD];
+    for (let i = 0; i < 5; i++) {
+      const r = -0.32 + i * 0.16;
+      cyl(R, -0.38, r, 0.82, 0.92, 0.045, tints[i], tints[i], undefined, 8);
+      cyl(R, -0.38, r, 0.92, 0.97, 0.018, P.glass, P.plankLight, undefined, 6);
+    }
+    // copper still, burner and spout
+    cyl(R, -0.1, -0.22, 0.42, 0.5, 0.09, P.metalDark, P.ember, undefined, 10);
+    R.glowAt(-0.02, -0.16, 0.48, 6, P.ember);
+    R.sphere(-0.1, -0.22, 0.62, 0.15, P.copper);
+    cyl(R, -0.1, -0.22, 0.72, 0.84, 0.06, P.copper, P.copper, undefined, 10, 0.045);
+    stick(R, [-0.1, -0.22, 0.85], [0.02, 0.02, 0.8], 0.024, P.copper);
+    stick(R, [0.02, 0.02, 0.8], [0.06, 0.1, 0.62], 0.02, P.copper, true);
+    // round flask under the spout, a tall one, a small one
+    R.sphere(0.08, 0.13, 0.53, 0.11, P.glass, (s) => (s.u < 0.56 ? C_GREEN : undefined));
+    cyl(R, 0.08, 0.13, 0.62, 0.7, 0.032, P.glass, null, undefined, 8);
+    R.glowAt(0.12, 0.17, 0.52, 7, C_GREEN);
+    cyl(R, 0.06, 0.34, 0.42, 0.6, 0.085, C_VIOLET, null, undefined, 12, 0.025);
+    cyl(R, 0.06, 0.34, 0.6, 0.68, 0.025, P.glass, P.plankLight, undefined, 8);
+    // herbs on the table, a sack on the ground
+    R.capsule(0.16, -0.3, 0.44, 0.22, -0.12, 0.44, 0.035, 0.02, P.leaf, (s) => (hn(s.f * 40, s.r * 40, 2) > 0.6 ? P.leafLight : undefined));
+    R.capsule(0.4, 0.1, 0.08, 0.4, 0.1, 0.16, 0.11, 0.06, P.clothDark);
+    R.sphere(0.4, 0.1, 0.23, 0.06, P.herbFlower);
+  },
+
+  cook_station(R) {
+    // a clay-brick range: fire below, a big pot of stew and a pan with an egg on top, a chopping board with a carrot
+    box(R, -0.46, 0.24, -0.46, 0.46, 0, 0.42, C_BRICK, (s) => {
+      const m = mouth(s, -0.14, 0.14, F_HOT, F_FIRE);
+      return m === undefined ? masonry(s, 10, P.clothDark, C_BRICKD) : m;
+    });
+    R.glowAt(0.25, -0.14, 0.18, 9, F_FIRE);
+    box(R, -0.48, 0.28, -0.48, 0.48, 0.42, 0.48, P.stoneLight);
+    // back wall with hanging ladle and spatula
+    box(R, -0.46, -0.38, -0.46, 0.46, 0.48, 0.86, C_BRICK, (s) => masonry(s, 10, P.clothDark, C_BRICKD));
+    box(R, -0.48, -0.36, -0.48, 0.48, 0.86, 0.91, P.wood);
+    stick(R, [-0.35, 0.3, 0.6], [-0.35, 0.3, 0.8], 0.014, P.metal);
+    R.sphere(-0.35, 0.3, 0.59, 0.045, P.metal);
+    stick(R, [-0.35, 0.16, 0.66], [-0.35, 0.16, 0.8], 0.014, P.plankLight);
+    box(R, -0.36, -0.34, 0.12, 0.2, 0.56, 0.66, P.metalDark);
+    // stew pot
+    cyl(R, -0.08, -0.18, 0.48, 0.74, 0.18, P.metalDark, null, (s) => (s.u > 0.7 ? P.metal : undefined), 16, 0.21);
+    disc(R, -0.08, -0.18, 0.71, 0.19, C_STEW);
+    R.sphere(-0.14, -0.22, 0.71, 0.04, P.carrot);
+    R.sphere(-0.03, -0.12, 0.71, 0.04, P.leafLight);
+    R.sphere(-0.02, -0.25, 0.71, 0.035, P.pillow);
+    stick(R, [-0.1, -0.1, 0.72], [-0.2, 0.04, 0.96], 0.018, P.plankLight);
+    // pan with a fried egg
+    cyl(R, -0.02, 0.24, 0.48, 0.54, 0.13, P.charcoal, P.metalDark, undefined, 14, 0.145);
+    disc(R, -0.02, 0.24, 0.545, 0.085, P.white);
+    R.sphere(-0.02, 0.24, 0.55, 0.035, S_GOLD);
+    stick(R, [0.1, 0.3, 0.53], [0.3, 0.42, 0.55], 0.022, P.woodDark);
+    // chopping block
+    cyl(R, 0.38, 0.12, 0, 0.26, 0.11, P.log, P.plankLight, undefined, 12);
+    R.capsule(0.34, 0.06, 0.29, 0.42, 0.17, 0.29, 0.035, 0.014, P.carrot);
+    stick(R, [0.33, 0.06, 0.29], [0.3, 0.01, 0.31], 0.018, P.leafLight, true);
+  },
+
+  enchant_table(R) {
+    // a dark table under a violet cloth, an open glowing book, a crystal ball on a gold foot and candles
+    for (const [f, r] of [[-0.34, -0.34], [0.34, -0.34], [-0.34, 0.34], [0.34, 0.34]]) box(R, f - 0.05, f + 0.05, r - 0.05, r + 0.05, 0, 0.42, S_NIGHT);
+    box(R, -0.42, 0.42, -0.42, 0.42, 0.42, 0.5, S_NIGHTL);
+    box(R, -0.44, 0.44, -0.44, 0.44, 0.24, 0.515, C_VIOLETD, (s) => {
+      if (s.nu > 0.5) return Math.abs(Math.abs(s.f) - 0.36) < 0.02 || Math.abs(Math.abs(s.r) - 0.36) < 0.02 ? S_GOLD : undefined;
+      const h = s.nf > 0.5 ? s.r : s.f;
+      const drop = 0.3 + 0.07 * Math.abs((((h + 0.44) * 4.5) % 1) - 0.5) * 2;
+      return s.u < drop ? null : s.u < drop + 0.03 ? S_GOLD : undefined;
+    });
+    // open book: two pages rising from the spine
+    R.newPart();
+    box(R, 0.02, 0.36, -0.1, 0.34, 0.515, 0.535, S_LEATHER);
+    R.quad([0.04, 0.12, 0.545], [0.34, 0.12, 0.545], [0.34, -0.08, 0.6], [0.04, -0.08, 0.6], P.pillow, (s) => (Math.abs((((s.f - 0.04) * 13) % 1) - 0.5) < 0.17 && s.r > -0.05 && s.r < 0.09 ? S_RUNE : undefined));
+    R.quad([0.04, 0.12, 0.545], [0.34, 0.12, 0.545], [0.34, 0.32, 0.6], [0.04, 0.32, 0.6], P.pillow, (s) => (Math.abs((((s.f - 0.04) * 13) % 1) - 0.5) < 0.17 && s.r > 0.15 && s.r < 0.29 ? S_CRYSTAL : undefined));
+    R.glowAt(0.19, 0.12, 0.6, 9, S_RUNE);
+    // crystal ball
+    cyl(R, -0.2, -0.14, 0.515, 0.62, 0.12, S_GOLD, S_GOLD, undefined, 12, 0.07);
+    R.sphere(-0.2, -0.14, 0.78, 0.18, S_CRYSTAL, (s) => (Math.sin(s.f * 24 + s.u * 18) > 0.6 ? S_RUNE : undefined));
+    R.glowAt(-0.2, -0.14, 0.8, 16, S_CRYSTAL);
+    // candles
+    for (const [f, r, h] of [[-0.32, 0.26, 0.2], [-0.22, 0.34, 0.13], [0.3, -0.32, 0.16]]) {
+      cyl(R, f, r, 0.515, 0.515 + h, 0.035, P.pillow, P.pillow, undefined, 8);
+      R.capsule(f, r, 0.54 + h, f, r, 0.6 + h, 0.022, 0.006, F_FIRE);
+      R.glowAt(f, r, 0.57 + h, 5, F_FIRE);
+    }
+  },
+
+  jewel_bench(R) {
+    // a neat drawer bench: a big cut gem on a gold stand, a lens on a brass arm, a velvet tray of rings and stones
+    box(R, -0.4, 0.4, -0.4, 0.4, 0, 0.46, P.wood, (s) => {
+      const h = s.nf > 0.5 ? s.r : s.f;
+      if (s.nu > 0.5) return undefined;
+      const v = (s.u * 6.4) % 1;
+      if (v < 0.12 || Math.abs(h) < 0.02 || s.u < 0.05) return P.woodDark;
+      return Math.abs(v - 0.55) < 0.14 && Math.abs(Math.abs(h) - 0.2) < 0.035 ? S_GOLD : undefined;
+    });
+    box(R, -0.45, 0.45, -0.45, 0.45, 0.46, 0.53, P.plankLight, (s) => (s.nu < 0.5 ? P.plank : undefined));
+    // velvet tray
+    box(R, 0.04, 0.4, -0.38, 0.12, 0.53, 0.57, P.redBlanket, (s) => (s.nu > 0.5 && (s.f > 0.37 || s.f < 0.07 || s.r > 0.09 || s.r < -0.35) ? S_GOLD : undefined));
+    const stones: [number, number, Mat][] = [[0.13, -0.27, S_JADE], [0.13, -0.12, P.cyan], [0.13, 0.02, S_STAR], [0.29, -0.27, C_VIOLET]];
+    for (const [f, r, m] of stones) gemUp(R, f, r, 0.575, 0.05, 0.08, m);
+    for (const r of [-0.12, 0.02]) {
+      R.disc([0.29, r, 0.63], [0.7, -0.7, 0], [0, 0, 1], 0.055, S_GOLD, (s) => (Math.hypot(s.r - r, s.u - 0.63) < 0.03 ? null : undefined));
+      R.sphere(0.29, r, 0.69, 0.024, P.waterPure);
+    }
+    // the show piece
+    cyl(R, -0.2, -0.16, 0.53, 0.62, 0.13, S_GOLD, S_GOLD, undefined, 12, 0.06);
+    gemUp(R, -0.2, -0.16, 0.82, 0.17, 0.12, C_GEM);
+    gemUp(R, -0.2, -0.16, 0.82, 0.17, -0.2, C_GEMD);
+    R.glowAt(-0.2, -0.16, 0.86, 12, C_GEM);
+    // lens on an arm
+    cyl(R, -0.28, 0.3, 0.53, 0.57, 0.08, S_GOLD, S_GOLD, undefined, 10);
+    stick(R, [-0.28, 0.3, 0.57], [-0.24, 0.3, 0.92], 0.02, S_GOLD);
+    stick(R, [-0.24, 0.3, 0.92], [0.06, 0.26, 0.98], 0.018, S_GOLD, true);
+    R.disc([0.12, 0.26, 0.9], [0.7, -0.7, 0], [0, 0, 1], 0.12, S_GOLD);
+    R.disc([0.13, 0.27, 0.9], [0.7, -0.7, 0], [0, 0, 1], 0.092, P.glass, (s) => (s.u - 0.9 + (s.r - 0.27) > 0.05 ? P.white : undefined));
+  },
+
+  summon_altar(R) {
+    // a round dais with a violet summoning circle, two horned pillars at the back, a skull, and a spirit rising
+    cyl(R, 0, 0, 0, 0.1, 0.49, P.stoneDark, P.stoneDark, (s) => (hn(Math.atan2(s.r, s.f) * 5, 1, 2) > 0.7 && s.u < 0.05 ? P.stone : undefined), 18);
+    disc(R, 0, 0, 0.103, 0.47, P.stone);
+    disc(R, 0, 0, 0.106, 0.4, C_SPIRIT);
+    disc(R, 0, 0, 0.109, 0.36, S_OBS);
+    disc(R, 0, 0, 0.112, 0.2, C_SPIRIT);
+    disc(R, 0, 0, 0.115, 0.165, S_OBS);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.2;
+      stick(R, [Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0.115], [Math.cos(a) * 0.37, Math.sin(a) * 0.37, 0.115], 0.012, C_SPIRIT);
+    }
+    R.glowAt(0.3, 0.1, 0.12, 9, C_SPIRIT);
+    // horned pillars
+    for (const [f, r] of [[-0.36, 0.14], [0.14, -0.36]]) {
+      box(R, f - 0.09, f + 0.09, r - 0.09, r + 0.09, 0.1, 0.72, P.stoneDark, (s) => (Math.abs(s.u - 0.42) < 0.1 && Math.abs(s.nf > 0.5 ? s.r - r : s.f - f) < 0.022 && s.nu < 0.5 ? C_SPIRIT : masonry(s, 7, S_OBS, P.stone)));
+      box(R, f - 0.11, f + 0.11, r - 0.11, r + 0.11, 0.72, 0.78, S_OBS);
+      for (const k of [-1, 1]) {
+        R.capsule(f + k * 0.07, r - k * 0.07, 0.8, f + k * 0.17, r - k * 0.17, 0.94, 0.04, 0.03, P.pillow);
+        R.capsule(f + k * 0.17, r - k * 0.17, 0.94, f + k * 0.13, r - k * 0.13, 1.14, 0.03, 0.008, P.pillow, undefined, true);
+      }
+    }
+    // skull and candles
+    R.sphere(0.32, 0.22, 0.2, 0.09, P.pillow);
+    box(R, 0.33, 0.4, 0.18, 0.27, 0.1, 0.17, P.pillow);
+    for (const [f, r] of [[0.41, 0.2], [0.38, 0.27]]) R.sphere(f - 0.01, r, 0.2, 0.024, P.charcoal);
+    for (const [f, r, h] of [[0.02, 0.42, 0.16], [0.42, -0.06, 0.11]]) {
+      cyl(R, f, r, 0.1, 0.1 + h, 0.035, P.pillow, P.pillow, undefined, 8);
+      R.capsule(f, r, 0.12 + h, f, r, 0.18 + h, 0.022, 0.006, F_FIRE);
+      R.glowAt(f, r, 0.15 + h, 5, F_FIRE);
+    }
+    // the spirit
+    R.capsule(0, 0, 0.18, -0.03, 0.02, 0.52, 0.03, 0.12, C_SPIRIT);
+    R.sphere(-0.03, 0.02, 0.6, 0.13, C_SPIRITL);
+    for (const [f, r] of [[0.09, 0.02], [0.02, 0.1]]) R.sphere(f, r, 0.62, 0.028, S_OBS);
+    R.glowAt(-0.02, 0.02, 0.55, 17, C_SPIRIT);
+  },
+};
+
+/** The forge by building level (PropLook.art): fieldstone hearth, steel furnace, rune ring, gold shrine, dragon pool. */
+const FORGES: ((R: Raster) => void)[] = [
+  (R) => {
     // fieldstone hearth with an arched fire mouth, one stubby chimney, an anvil on a log
     box(R, -0.46, 0.2, -0.46, 0.22, 0, 0.56, P.stone, (s) => {
       const m = mouth(s, -0.12, 0.17, F_FIRE, P.ember);
@@ -674,9 +929,8 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     anvil(R, 0.3, 0.38, P.metal, P.metalDark);
   },
 
-  advanced_forge(R, L) {
+  (R) => {
     // a riveted steel blast furnace: bellows on the side, copper pipe, twin smokestacks, a pressure gauge
-    void L;
     const plate = (s: Sample): Mat | undefined => {
       const h = s.nf > 0.5 ? s.r : s.f;
       if (s.u < 0.06 || Math.abs(s.u - 0.68) < 0.025) return P.metalDark;
@@ -705,7 +959,7 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     anvil(R, 0.32, 0.38, S_STEEL, P.metalDark);
   },
 
-  enchanted_forge(R) {
+  (R) => {
     // midnight stone ring around a floating blue flame, four rune pylons, a crystal cluster
     cyl(R, 0, 0, 0, 0.1, 0.47, S_NIGHT, S_NIGHTL, (s) => (Math.abs(s.u - 0.05) < 0.018 ? S_RUNE : undefined), 16);
     R.glowAt(0.4, 0.2, 0.05, 8, S_RUNE);
@@ -728,7 +982,7 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     R.glowAt(0, 0, 0.6, 16, S_FLAME);
   },
 
-  ancient_forge(R) {
+  (R) => {
     // a sandstone shrine: stepped base, two gold-banded columns under a lintel, a jade fire bowl between them
     box(R, -0.48, 0.48, -0.48, 0.48, 0, 0.09, S_SAND, (s) => (s.nu < 0.5 && Math.abs((((s.f + s.r) * 5) % 1) - 0.5) > 0.44 ? S_SANDD : undefined));
     box(R, -0.4, 0.38, -0.4, 0.38, 0.09, 0.18, S_SANDL, (s) => (s.nu < 0.5 && s.u < 0.12 ? S_SANDD : undefined));
@@ -754,7 +1008,7 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     R.glowAt(0.1, 0, 0.6, 14, S_JADE);
   },
 
-  legendary_forge(R) {
+  (R) => {
     // obsidian and gold: a molten pool on a stepped dais with lava cracks, dragon-horn arches and a floating star
     const lava = (s: Sample): Mat | undefined => {
       const h = s.nf > 0.5 ? s.r : s.f;
@@ -787,40 +1041,9 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     gemUp(R, 0, 0, 0.92, 0.1, -0.16, S_STAR);
     R.glowAt(0, 0, 0.98, 13, S_STAR);
   },
+];
 
-  medical_station(R) {
-    // a white cabinet with red crosses, a first-aid box on top and herbs drying on a hook
-    box(R, -0.34, 0.34, -0.3, 0.3, 0, 0.66, P.white, (s) => {
-      if (s.u < 0.04) return P.stoneDark;
-      // cross on the +f and +r faces
-      if (s.nf > 0.5) {
-        const a = Math.abs(s.r);
-        const b = Math.abs(s.u - 0.36);
-        if ((a < 0.05 && b < 0.15) || (a < 0.15 && b < 0.05)) return P.red;
-      }
-      if (s.nr > 0.5) {
-        const a = Math.abs(s.f);
-        const b = Math.abs(s.u - 0.36);
-        if ((a < 0.05 && b < 0.15) || (a < 0.15 && b < 0.05)) return P.red;
-      }
-      return undefined;
-    });
-    box(R, -0.36, 0.36, -0.32, 0.32, 0.66, 0.7, mat('#c8d0d8'));
-    box(R, -0.12, 0.16, -0.18, 0.12, 0.7, 0.84, P.red, (s) => {
-      if (s.nu > 0.5) {
-        const a = Math.abs(s.f - 0.02);
-        const b = Math.abs(s.r + 0.03);
-        if ((a < 0.025 && b < 0.08) || (a < 0.08 && b < 0.025)) return P.white;
-      }
-      return undefined;
-    });
-    // herb bundle hanging on the side
-    stick(R, [-0.2, 0.3, 0.6], [-0.2, 0.38, 0.6], 0.01, P.metalDark);
-    R.capsule(-0.2, 0.38, 0.56, -0.2, 0.4, 0.4, 0.035, 0.06, P.leaf, (s) => (hn(s.f * 50, s.u * 50, 1) > 0.7 ? P.leafLight : undefined));
-  },
-};
-
-// ---------------------------------------------------------------- forges (materials and parts)
+// ---------------------------------------------------------------- crafting buildings (materials and parts)
 
 const F_HOT = mat('#fff2b0', { emissive: true });
 const S_STEEL = mat('#7a8696', { shiny: true });
@@ -840,6 +1063,19 @@ const S_JADE = mat('#3ce0a8', { emissive: true });
 const S_JADEW = mat('#dcfff0', { emissive: true });
 const S_OBS = mat('#33283c', { shiny: true });
 const S_STAR = mat('#ff6a9a', { emissive: true });
+const C_ROSE = mat('#c8587e');
+const C_TEAL = mat('#3f8f96');
+const C_CREAM = mat('#f0e2c0');
+const C_GREEN = mat('#7ce04a', { emissive: true });
+const C_VIOLET = mat('#a45ae0', { shiny: true });
+const C_VIOLETD = mat('#5c3596');
+const C_BRICK = mat('#c0683e');
+const C_BRICKD = mat('#a04e2c');
+const C_STEW = mat('#b8602a', { shiny: true });
+const C_GEM = mat('#7af0ff', { emissive: true });
+const C_GEMD = mat('#3aa8d8', { shiny: true });
+const C_SPIRIT = mat('#b46aff', { emissive: true });
+const C_SPIRITL = mat('#e6ccff', { emissive: true });
 
 /** Stone courses: joints in `gap`, some stones in `alt`. */
 function masonry(s: Sample, rows: number, gap: Mat, alt: Mat): Mat | undefined {

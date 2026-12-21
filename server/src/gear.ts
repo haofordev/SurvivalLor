@@ -1,6 +1,6 @@
 /**
  * Gear (trang bị, shared/gear.ts): wearing, taking off and upgrading worn pieces. Usable anywhere, dungeons
- * included, except upgrading (near an own / town workbench or a smith NPC: buildings.ts canUpgradeHere; not in dungeons).
+ * included, except upgrading (at the building that makes it or a smith NPC: stations.ts canWorkOn; not in dungeons).
  * Effects (công on hits, thủ on damage taken) are applied once each in the shared pipeline (shared/combat.ts), through
  * playerHit and damagePlayer in combat.ts.
  */
@@ -35,18 +35,7 @@ export function handleEquip(game: Game, s: Session, p: Player, m: Msg): void {
   if (it.rar) worn.rar = it.rar;
   if (it.aff?.length) worn.aff = it.aff.map((a) => ({ ...a }));
   copyEqState(worn, it); // quality and durability (2026-12-21)
-  if (it.qty > 1) {
-    // Gear never stacks (maxStack 1); a stack from an old save only gives one piece away.
-    const free = p.inv.findIndex((x) => !x);
-    if (prev && free < 0) {
-      game.toast(s, 'Túi đồ đã đầy', 'error');
-      return;
-    }
-    it.qty -= 1;
-    if (prev) p.inv[free] = prev;
-  } else {
-    p.inv[m.slot] = prev ?? null;
-  }
+  p.inv[m.slot] = prev ?? null; // gear never stacks (maxStack 1)
   p.equip[g.part] = worn;
   refreshGear(p);
   game.toast(s, `Đã trang bị ${ITEMS[worn.item].icon} ${itemLabel(worn.item, lvl)} (${GEAR_PART_INFO[g.part].name})`);

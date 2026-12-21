@@ -9,6 +9,7 @@ import type { EqTier, Equipment, GearPart, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot, slotExtraSig } from './items';
 import { bindTip, type TipContent } from './tooltip';
+import { workPlace } from './where';
 import './gear.css';
 
 export interface EquipViewDeps {
@@ -40,7 +41,7 @@ export function equipSig(equip: Equipment | undefined): string {
 export function wornOff(part: GearPart, s: Slot | undefined, level: number, held: Slot | null | undefined): string | null {
   if (!s) return null;
   const b = slotBlock(s, level);
-  if (b === 'broken') return '💔 Hỏng: không cho chỉ số. Sửa ở lò rèn hoặc nhờ thợ rèn';
+  if (b === 'broken') return `💔 Hỏng: không cho chỉ số. Sửa ở ${workPlace(s.item)} hoặc nhờ thợ rèn`;
   if (b === 'level') return `🔒 Cần cấp ${itemLevelReq(s.item)}`;
   return part === 'offhand' && isTwoHanded(usableSlot(held, level)) ? '✋ Đang cầm vũ khí hai tay: khiên không có tác dụng' : null;
 }

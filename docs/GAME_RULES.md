@@ -3,7 +3,7 @@
 Toàn bộ luật chơi hiện hành, để người và Claude hiểu game mà không cần đọc code. Mọi con số do Claude chọn, người dùng chưa duyệt từng số.
 
 - Nguồn sự thật luôn là code:
-  - `shared/*.ts` (đặc biệt `constants.ts`, `data.ts`, `progression.ts`, `build.ts`, `buildRules.ts`, `claims.ts`, `survival.ts`, `freshness.ts`, `electric.ts`, `traders.ts`, `shop.ts`, `atlas.ts`, `events.ts`, `movement.ts`, `lifecycle.ts`, `combat.ts`, `power.ts`, `classes.ts`, `skills.ts`, `status.ts`, `rarity.ts`, `gear.ts`, `dungeon.ts`, `tiers.ts`, `scrolls.ts`, `trade.ts`, `equipment.ts`, `smithing.ts`, `awakening.ts`, `milestones.ts`, `worldLevel.ts`, `npcAi.ts`, `wheel.ts`, `protection.ts`);
+  - `shared/*.ts` (đặc biệt `constants.ts`, `data.ts`, `progression.ts`, `build.ts`, `buildRules.ts`, `claims.ts`, `survival.ts`, `freshness.ts`, `electric.ts`, `traders.ts`, `shop.ts`, `atlas.ts`, `events.ts`, `movement.ts`, `lifecycle.ts`, `combat.ts`, `power.ts`, `classes.ts`, `skills.ts`, `status.ts`, `rarity.ts`, `gear.ts`, `dungeon.ts`, `tiers.ts`, `scrolls.ts`, `trade.ts`, `equipment.ts`, `smithing.ts`, `stations.ts`, `crafting.ts`, `awakening.ts`, `milestones.ts`, `worldLevel.ts`, `npcAi.ts`, `wheel.ts`, `protection.ts`);
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc. File này chỉ ghi luật đang chạy; lịch sử thay đổi ở `CHANGELOG.md` và `CLAUDE.md`.
 
@@ -134,14 +134,34 @@ Không PvP.
 - Sức thu thập: Rìu đá 3, Cuốc đá 3 (mạch quặng 1), Rìu sắt 5, Cuốc sắt 5 (mạch quặng 2); hái bằng gì cũng 1. Nâng cấp dụng cụ +1 mỗi cấp. Thiên phú cộng thêm.
 - Rìu đá và Cuốc đá được phát miễn phí một lần (món đã có thì không phát).
 - **Tài nguyên mọc lại:** server giữ số nguồn quanh mức ban đầu, thiếu thì mọc thêm ở chỗ ngẫu nhiên hợp địa hình, cách người chơi ít nhất 12 ô, ngoài đất riêng. Mỗi cái thiếu: bụi 15 phút, thảo dược, nấm, cát 20 phút, cây, sét 30 phút, đá 60 phút.
-- Nguồn khác: vải (3 sợi), than (đốt gỗ ở lửa trại), da thú và xương (sói, nai), dây đồng (lửa trại: 1 quặng đồng + 1 than → 2 dây), sắt vụn ⚙️, linh kiện điện tử 📟, can xăng ⛽ (rương thành phố, công nghiệp, cảnh sát; ổ nhà máy).
+- Nguồn khác: vải (3 sợi), than (đốt gỗ ở lửa trại), da thú và xương (sói, nai), dây đồng (Lò rèn: 1 quặng đồng + 1 than → 2 dây), sắt vụn ⚙️, linh kiện điện tử 📟, can xăng ⛽ (rương thành phố, công nghiệp, cảnh sát; ổ nhà máy).
 
 ## 5. Vật phẩm và chế tạo
 
 - Mọi vật phẩm cộng dồn tối đa **9999 mỗi ô**. Dụng cụ, vũ khí, trang bị không cộng dồn.
 - **Bỏ đồ:** trong túi (I) chọn ô, nhập số lượng, bấm 🗑 Bỏ hai lần. Đồ mất hẳn.
-- Chế tạo xong ngay, +4 XP. Công thức có ghi trạm thì phải đứng trong 3 ô của trạm thật (bàn chế tạo, lửa trại, trạm y tế).
+- **Mọi món đều làm ở công trình** (bảng dưới): đứng trong 3 ô, bấm E. Không chế được gì từ túi hay bảng nhân vật. Đồ thường xong ngay (tới 50 lần một lượt), +4 XP; vũ khí, đồ mặc và thỏi kim loại mất vài giây (mục 29).
 - **Dụng cụ chỉ chế được khi chưa có** (trong túi hoặc kho Lõi nhà). Vũ khí và trang bị (mục 29) rèn bao nhiêu cũng được, để trao đổi. Đồ tiêu hao chế bao nhiêu cũng được.
+
+### Công trình chế tạo
+
+| Công trình | Giá dựng | Cấp tối đa | Làm gì |
+|---|---|---|---|
+| 🛠️ Bàn chế tạo | 15 gỗ, 5 đá | 3 | dụng cụ đá, vải, băng gạc, bình rỗng, mọi đồ bậc 1; cấp 2: lều và dựng công trình điện; cấp 3: linh kiện điện tử |
+| 🪑 Xưởng mộc | 30 gỗ, 10 đá, 5 sợi | 10 | cung, nỏ, mũi tên, cần câu; thuyền (cấp 3); dựng Tháp canh, thùng nước |
+| ⚒️ Lò rèn | 40 đá, 10 đất sét, 20 gỗ, 10 than | 10 | nấu quặng, vũ khí cận chiến, áo giáp, khiên; rìu và cuốc sắt (cấp 3) |
+| ✂️ Xưởng may | 20 gỗ, 5 đá, 5 vải | 10 | da thuộc, áo khoác, găng tay, giày |
+| ⚗️ Phòng giả kim | 15 gỗ, 15 đá, 10 đất sét, 5 thảo dược | 5 | thuốc (mục 15), bình thuốc |
+| 🍳 Bếp nấu | 20 đá, 8 đất sét, 15 gỗ | 5 | món ăn, đồ uống có hiệu ứng |
+| 🔮 Bàn phù phép | 30 đá, 10 gỗ, 3 bột xương, 50 xu | 10 | vũ khí phép, đá rèn, đổi dòng phụ mọi món |
+| 💎 Bàn kim hoàn | 20 gỗ, 20 đá, 3 thỏi đồng, 50 xu | 10 | nhẫn, dây chuyền |
+| 🕯️ Tế đàn triệu hồi | 40 đá, 8 xương, 10 than, 50 xu | 5 | cuộn kỹ năng từ mảnh: cấp 1 bậc F, E; cấp 2 D; 3 C; 4 B; 5 A |
+
+- Công trình 10 cấp làm được đồ có bậc bằng cấp của nó.
+- **Nâng công trình** ngay trong bảng của nó: tốn đá, kim loại của bậc đó, xu và nguyên liệu riêng của nghề; bảng ghi đủ. Cần cấp nhân vật 4, 9, 18, 28, 38, 52, 66, 80, 95 cho cấp 2–10 (loại 5 cấp: 8, 18, 32, 50; Bàn chế tạo: 6, 15). Mỗi cấp +25% máu công trình.
+- Phá thì trả lại một nửa, kể cả phần đã nâng.
+- Dùng được công trình của mình và của thành viên cùng thị trấn.
+- Bảng công trình có ô tìm, lọc theo loại, theo bậc, "Chỉ món làm được", và ghi rõ mọi lý do bị khóa. Muốn biết món nào làm ở đâu: phím C, thẻ "🔍 Làm ở đâu?".
 
 ### Dụng cụ
 
@@ -150,19 +170,32 @@ Vũ khí nằm ở mục 29.
 | Món | Sát thương / hồi đòn | Khác | Công thức |
 |---|---|---|---|
 | Tay không | 5 / 0,5 giây | chí mạng 5% | |
-| 🪓 Rìu đá | 8 / 0,6 | chặt cây 3 | 6 gỗ, 4 đá |
-| ⛏️ Cuốc đá | 7 / 0,6 | đập đá 3 | 6 gỗ, 6 đá |
-| 🪓 Rìu sắt | 11 / 0,55 | chặt cây 5 | 10 gỗ, 12 quặng sắt, 4 quặng đồng, bàn chế tạo |
-| ⛏️ Cuốc sắt | 10 / 0,55 | đập đá 5, quặng 2 | 10 gỗ, 14 quặng sắt, 4 quặng đồng, bàn chế tạo |
-| 🎣 Cần câu | 3 / 0,8 | câu cá | 6 gỗ, 8 sợi, bản thiết kế |
-| ⛺ Lều | | ngủ ngoài trời | 10 gỗ, 8 vải, 2 da thú, bản thiết kế |
-| 🛶 Thuyền gỗ | | đi trên nước sâu | 60 gỗ, 20 sợi, 10 quặng sắt, 6 sắt vụn, bàn chế tạo, bản thiết kế |
+| 🪓 Rìu đá | 8 / 0,6 | chặt cây 3 | 6 gỗ, 4 đá; Bàn chế tạo |
+| ⛏️ Cuốc đá | 7 / 0,6 | đập đá 3 | 6 gỗ, 6 đá; Bàn chế tạo |
+| 🪓 Rìu sắt | 11 / 0,55 | chặt cây 5 | 10 gỗ, 6 thỏi sắt, 2 thỏi đồng; Lò rèn cấp 3, nhân vật cấp 8 |
+| ⛏️ Cuốc sắt | 10 / 0,55 | đập đá 5, quặng 2 | 10 gỗ, 7 thỏi sắt, 2 thỏi đồng; Lò rèn cấp 3, nhân vật cấp 8 |
+| 🎣 Cần câu | 3 / 0,8 | câu cá | 6 gỗ, 8 sợi; Xưởng mộc hoặc Bàn chế tạo, bản thiết kế |
+| ⛺ Lều | | ngủ ngoài trời | 10 gỗ, 8 vải, 2 da thú; Bàn chế tạo cấp 2, bản thiết kế |
+| 🛶 Thuyền gỗ | | đi trên nước sâu | 60 gỗ, 20 sợi, 5 thỏi sắt, 6 sắt vụn; Xưởng mộc cấp 3, nhân vật cấp 8, bản thiết kế |
 
-Đồ tiêu hao: Mũi tên ×10 (3 gỗ, 2 đá, 2 sợi), Băng gạc (6 sợi), Vải (3 sợi), Bình rỗng (2 đất sét, lửa trại), 🧴 Thuốc giải (1 túi độc, 3 quả mọng), 💠 Đá rèn (1 lõi người đá, 1 tinh chất bóng tối, 2 bột xương, 20 xu, bàn chế tạo).
+Đồ khác: Mũi tên ×10 (3 gỗ, 2 đá, 2 sợi; Xưởng mộc hoặc Bàn chế tạo), Mũi tên ×40 (6 gỗ, 1 thỏi đồng, 4 sợi; Xưởng mộc cấp 2), Băng gạc (6 sợi), Vải (3 sợi), Bình rỗng (2 đất sét), Linh kiện điện tử (4 dây đồng, 3 sắt vụn, 4 cát; Bàn chế tạo cấp 3, nhân vật cấp 15), 💠 Đá rèn (1 lõi người đá, 1 tinh chất bóng tối, 2 bột xương, 20 xu; Bàn phù phép).
+
+### Bình thuốc
+
+Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại bình rỗng khi uống. Mọi bình thuốc dùng chung **20 giây hồi**.
+
+| Bình | Nguyên liệu | Phòng giả kim / nhân vật cấp | Tác dụng |
+|---|---|---|---|
+| 🍷 Bình máu | 5 thảo dược, 4 quả mọng | 2 / 8 | +45% máu |
+| 🍹 Bình thể lực | 2 thảo dược, 4 nấm | 2 / 8 | +70% thể lực |
+| 🍾 Bình cuồng nộ | 3 thảo dược, 1 túi độc, 2 bột xương | 3 / 18 | +12% sát thương, 2 phút |
+| 🍼 Bình hộ thể | 3 thảo dược, 1 lõi người đá, 3 đất sét | 3 / 18 | nhận ít hơn 12%, 2 phút |
+| 🍸 Bình tập trung | 4 thảo dược, 1 tinh chất bóng tối, 1 pha lê ma lực | 4 / 32 | +12% chí mạng, 2 phút |
+| ⚱️ Tiên dược sinh mệnh | 10 thảo dược, 2 pha lê ma lực, 1 lõi người đá, 1 di vật (nước tinh khiết) | 5 / 50 | +60% máu, hết mọi bệnh, hồi 2% máu/giây trong 20 giây |
 
 ### Nâng cấp đồ
 
-- Dụng cụ, vũ khí, trang bị nâng từ **+1 tới +5** ở bảng Chế tạo (C), thẻ "⬆️ Nâng cấp". Cần đứng gần bàn chế tạo hoặc lò rèn, hoặc gần thợ rèn NPC đang làm việc.
+- Dụng cụ, vũ khí, trang bị nâng từ **+1 tới +5** **ở công trình làm ra món đó** (dụng cụ: Bàn chế tạo; áo khoác: Xưởng may; vũ khí, đồ mặc: công trình của loại đó, đủ cấp bậc), thẻ "⬆️ Nâng cấp & sửa đồ", hoặc nhờ thợ rèn NPC đang làm việc.
 - Mỗi cấp: +20% sát thương gốc (trang bị: +20% công và thủ gốc); dụng cụ +1 sức thu thập.
 - Giá lên cấp L: dụng cụ, áo khoác và đồ bậc 1 tốn 10·L gỗ, 10·L đá, 10·L xu, từ +4 thêm L − 3 di vật. Đồ bậc t từ 2: 10·L đá, 10·L·t xu, ⌈L/2⌉ nguyên liệu chính của bậc, từ +4 thêm (L − 3)·⌈t/3⌉ di vật. Thiên phú Thợ rèn giảm giá.
 - Cấp nâng đi theo món đồ (đổi ô, cất kho, giao dịch đều giữ). Chợ không nhận đồ đã nâng cấp.
@@ -276,7 +309,7 @@ Vũ khí nằm ở mục 29.
 
 ### Xây dựng
 
-- Bảng Chế tạo (C), thẻ "🏗 Xây dựng". Đặt trong 5 ô quanh mình, một ô một công trình. Tối đa **400 công trình** mỗi người. Thiên phú Thợ mộc giảm nguyên liệu.
+- Bảng Xây dựng (C). Đặt trong 5 ô quanh mình, một ô một công trình. Tối đa **400 công trình** mỗi người. Thiên phú Thợ mộc giảm nguyên liệu.
 - **Không xây được:**
   - trên đường, vỉa hè, cầu, cầu gãy, nước nông, nước, núi, trong tòa nhà đổ nát;
   - trong 2 ô quanh đầu cầu và chỗ lội qua sông;
@@ -294,11 +327,11 @@ Vũ khí nằm ở mục 29.
 | 🚪 Cửa gỗ | 8 gỗ | 150 | người đi qua, quái không |
 | 🏯 Tường đá | 8 đá, 2 gỗ | 500 | |
 | 🕯️ Đuốc | 2 gỗ, 1 sợi | 40 | sáng 4 ô |
-| 🛠️ Bàn chế tạo | 15 gỗ, 5 đá | 120 | trạm chế tạo, nâng cấp đồ |
+| Công trình chế tạo | mục 5 | 120–300 | nâng cấp được |
 | 📦 Rương | 20 gỗ | 200 | 12 ô |
 | 🛏️ Giường | 12 gỗ, 10 sợi | 100 | hồi sinh, ngủ |
 | 📌 Bẫy gai | 10 gỗ, 4 đá | 120 | 15 sát thương quái giẫm lên |
-| 🗼 Tháp canh | 40 gỗ, 30 đá, 6 quặng sắt | 400 | bắn quái trong 7 ô, 10 sát thương mỗi giây (Kỹ sư +25%) |
+| 🗼 Tháp canh | 40 gỗ, 30 đá, 6 quặng sắt | 400 | cần đứng gần Xưởng mộc khi dựng; bắn quái trong 7 ô, 10 sát thương mỗi giây (Kỹ sư +25%) |
 
 - Công trình sinh tồn, kho, điện ở mục 14, 16, 17.
 
@@ -344,7 +377,7 @@ Vũ khí nằm ở mục 29.
 | Món | Dùng để |
 |---|---|
 | 🟡 Xu | mua của thương nhân, nâng cấp, chế trang bị, nâng kỹ năng, thầy thuốc, trinh sát |
-| 💎 Di vật | nâng cấp +4/+5, thỏi cổ đại và đồ từ bậc 7, lò cổ đại, tiến hóa lớp, Máy lọc tiên tiến |
+| 💎 Di vật | nâng cấp +4/+5, thỏi cổ đại và đồ từ bậc 7, nâng công trình chế tạo cấp cao, Tiên dược sinh mệnh, tiến hóa lớp, Máy lọc tiên tiến |
 | 🧩 Mảnh kỹ năng | nâng cấp kỹ năng, chế cuộn kỹ năng |
 | 💠 Đá rèn | đổi dòng phụ của đồ |
 
@@ -381,12 +414,31 @@ Số là phần trăm mức tối đa.
 | Khoai nướng | 22 | máu 8, No đủ chất 3 phút | 180 |
 | Súp rau | 35 | máu 15, khát 15, No đủ chất 5 phút | 135 |
 | Canh cá | 35 | máu 18, khát 12, No đủ chất 6 phút | 135 |
+| Xiên nướng | 32 | máu 12, thể lực 30 | 180 |
+| Nước quả | 4 | khát 35, thể lực 30 | 180 |
+| Trà thảo dược | | khát 35, thể lực 20, máu 8, hết đau bụng | không hỏng |
+| Món hầm thợ săn | 48 | máu 22, thể lực 45, khát 10, No đủ chất 10 phút | 180 |
+| Bánh cuốn cay | 35 | máu 10, thể lực 40, khát −5, +6% sát thương 5 phút | 180 |
+| Đại tiệc | 100 | máu 50, thể lực 100, khát 30, No đủ chất 20 phút | 270 |
 | Thịt khô | 20 | máu 5, khát −5 | không hỏng |
 | Cá hun khói | 18 | máu 5 | không hỏng |
 | 🤮 Đồ ôi | 3 | đau bụng 80% | không hỏng |
 
 - **😋 No đủ chất:** hồi máu ×1,5, hồi thể lực ×1,25.
-- Nấu ăn mất thời gian trong công trình: lửa trại (thịt, cá 8 giây, khoai 10 giây), giàn phơi (thịt khô, cá hun khói 60 giây).
+- **Bếp nấu** (xong ngay):
+
+| Món | Nguyên liệu | Bếp / nhân vật cấp |
+|---|---|---|
+| Xiên nướng | 1 thịt nướng, 1 nấm, 2 quả mọng | 1 |
+| Nước quả | 6 quả mọng, 1 nước lọc | 1 |
+| Súp rau | 2 cà rốt, 1 nấm, 1 nước sạch; bản thiết kế | 2 |
+| Canh cá | 1 cá nướng, 1 cà rốt, 1 khoai, 1 nước sạch; bản thiết kế | 2 |
+| Trà thảo dược | 2 thảo dược, 1 nước sạch | 2 |
+| Món hầm thợ săn | 2 thịt nướng, 1 khoai, 1 cà rốt, 1 nấm, 1 nước sạch | 3 / 15 |
+| Bánh cuốn cay | 2 thịt nướng, 2 cà rốt, 1 túi độc | 4 / 28 |
+| Đại tiệc | 3 thịt nướng, 2 cá nướng, 2 khoai, 2 cà rốt, 2 nấm, 2 nước sạch | 5 / 45 |
+
+- Món nướng, phơi mất thời gian trong công trình: lửa trại (thịt, cá 8 giây, khoai 10 giây), giàn phơi (thịt khô, cá hun khói 60 giây).
 
 ### Độ tươi
 
@@ -409,7 +461,7 @@ Số là phần trăm mức tối đa.
 
 ## 14. Công trình sinh tồn và kho
 
-Đặt như mọi công trình (mục 9). Bấm E để dùng. Thành viên thị trấn dùng được, chỉ chủ thu lại được (trả đủ nguyên liệu và đồ bên trong). Công trình vẫn chạy khi chủ vắng mặt (khi thế giới chạy).
+Đặt như mọi công trình (mục 9). Bấm E để dùng. Thành viên thị trấn dùng được, chỉ chủ thu lại được (trả đủ nguyên liệu và đồ bên trong). Công trình vẫn chạy khi chủ vắng mặt (khi thế giới chạy). Thùng hứng mưa, Thùng chứa nước phải dựng gần Xưởng mộc; Tủ lạnh, máy phát, pin, ắc quy gần Bàn chế tạo cấp 2.
 
 | Công trình | Nguyên liệu | Làm gì |
 |---|---|---|
@@ -424,7 +476,6 @@ Số là phần trăm mức tối đa.
 | 🎋 Giàn phơi | 15 gỗ, 10 sợi | thịt khô, cá hun khói, 60 giây, không cần chất đốt |
 | 🟫 Luống đất | 4 gỗ, 4 sợi | trồng cây |
 | 🗑️ Thùng ủ phân | 12 gỗ | đồ ôi, xương (30 giây), bột xương (20) → phân bón |
-| 🏥 Trạm y tế | 30 gỗ, 10 vải, 20 đá, 10 thảo dược | trạm chế thuốc |
 | 🏺 Hũ sành | 6 đất sét, 2 gỗ | kho 8 ô, đồ hỏng ×0,6 |
 | 🧳 Thùng đá cách nhiệt | 12 gỗ, 8 sợi, 4 vải, 4 đất sét | kho 12 ô, đồ hỏng ×0,3 |
 | ❄️ Tủ lạnh | 12 sắt vụn, 6 dây đồng, 3 linh kiện điện tử, 6 đá | kho 16 ô, cần điện 2 ⚡/giây; đồ hỏng ×0,05 (mất điện ×0,3) |
@@ -451,7 +502,7 @@ Số là phần trăm mức tối đa.
   - Trên 38,5 °C 🌡️ Nóng: khát ×1,6. Trên 39,5 °C ☀️ Say nắng: hồi thể lực ×0,5, mất máu tới 50%.
   - Thời tiết không tự giết ai.
 - **🌧️ Ướt** (0–100): tăng khi mưa ngoài trời (trừ khi ở trong nhà, sát Lõi nhà có mái, hoặc ngủ trong lều). Khô 0,5/giây, 1,5 trong nhà, 4 gần lửa trại.
-- **Áo khoác** (ô trang bị thứ 5): 🧥 Áo ấm +8 °C (3 da thú, 4 vải), 🥼 Áo mưa +3 °C và chỉ ướt 15% (6 vải, 2 da thú, 2 than, bàn chế tạo), 🧣 Áo lông mùa đông +16 °C (8 da thú, 6 vải, 2 da sói hóa ác, bàn chế tạo).
+- **Áo khoác** (ô trang bị thứ 5): 🧥 Áo ấm +8 °C (3 da thú, 4 vải), 🥼 Áo mưa +3 °C và chỉ ướt 15% (6 vải, 2 da thú, 2 than), 🧣 Áo lông mùa đông +16 °C (8 da thú, 6 vải, 2 da sói hóa ác; Xưởng may cấp 3). Áo ấm, Áo mưa làm ở Xưởng may (Áo ấm cả ở Bàn chế tạo); cần bản thiết kế.
 
 ### Mệt mỏi và ngủ
 
@@ -469,13 +520,13 @@ Số là phần trăm mức tối đa.
 | Thuốc | Nguyên liệu | Cần | Tác dụng (máu theo % tối đa) |
 |---|---|---|---|
 | 🩹 Băng gạc | 6 sợi | | +25%, cầm máu |
-| 🍵 Thuốc thảo dược | 3 thảo dược, 1 nước lọc | bản thiết kế, lửa trại | +15%, hết đau bụng và độc |
-| 🧪 Thuốc sát trùng | 2 thảo dược, 1 than, 1 nước sạch | bản thiết kế, lửa trại | +5%, hết nhiễm trùng và chảy máu, 5 phút không nhiễm trùng |
-| 💊 Thuốc | 4 thảo dược, 1 thuốc sát trùng, 1 nước tinh khiết | trạm y tế | +30%, hết mọi bệnh |
-| 🧰 Bộ sơ cứu | 2 băng gạc, 1 thuốc, 1 thuốc sát trùng, 2 vải | trạm y tế | +60%, hết mọi bệnh, sát trùng |
+| 🍵 Thuốc thảo dược | 3 thảo dược, 1 nước lọc | bản thiết kế | +15%, hết đau bụng và độc |
+| 🧪 Thuốc sát trùng | 2 thảo dược, 1 than, 1 nước sạch | bản thiết kế | +5%, hết nhiễm trùng và chảy máu, 5 phút không nhiễm trùng |
+| 💊 Thuốc | 4 thảo dược, 1 thuốc sát trùng, 1 nước tinh khiết | Phòng giả kim cấp 2, bản thiết kế | +30%, hết mọi bệnh |
+| 🧰 Bộ sơ cứu | 2 băng gạc, 1 thuốc, 1 thuốc sát trùng, 2 vải | Phòng giả kim cấp 3, bản thiết kế | +60%, hết mọi bệnh, sát trùng |
 | 🧴 Thuốc giải | 1 túi độc, 3 quả mọng | | +10%, hết độc, chảy máu, bỏng |
 
-- Công thức có nước trả lại bình rỗng.
+- Băng gạc làm ở Bàn chế tạo, còn lại ở Phòng giả kim. Công thức có nước trả lại bình rỗng.
 
 ## 16. Điện
 
@@ -499,7 +550,7 @@ Số là phần trăm mức tối đa.
 |---|---|
 | 1 | Bộ lọc nước (có sẵn), Cần câu 120, Luống đất 150, Lều 150, Thuốc thảo dược 120, Áo ấm 150 |
 | 2 | Bộ lọc than 450, Thùng hứng mưa 400, Thùng chứa nước 300, Nồi đun nước 400, Giàn phơi 400, Thùng ủ phân 300, Thuốc sát trùng 400, Áo mưa 350, Món ăn bổ dưỡng 400, Thuyền gỗ 600, Máy phát điện |
-| 3 | Máy lọc tiên tiến, Giếng, Trạm y tế, Áo lông mùa đông, Tấm pin mặt trời, Tủ lạnh (không bán) |
+| 3 | Máy lọc tiên tiến, Giếng, Y học nâng cao (Thuốc, Bộ sơ cứu), Áo lông mùa đông, Tấm pin mặt trời, Tủ lạnh (không bán) |
 
 ## 18. Bản đồ và khám phá
 
@@ -547,7 +598,7 @@ Số là phần trăm mức tối đa.
 - Quái nhận ra người trong 10 ô (cả qua tường) rồi đi vòng theo hành lang. Chúa hầm ngục chỉ đuổi trong 20 bước quanh chỗ của nó.
 - Hạ Chúa hầm ngục thì cầu thang mở cho mọi người trong hầm. Hạ Chúa tầng 10 là chinh phục, cả server được báo.
 - **Ra:** nút "🚪 Rời hầm ngục" (bấm 2 lần) hoặc E 2 lần ở lối ra; về ô cổng. Thoát game cũng về ô cổng.
-- Trong hầm: không thu thập, không uống nước hồ, không xây; chỉ chế món không cần trạm. Chợ, giao dịch, chat vẫn dùng được. Người trong hầm không tính là ở ngoài trời (không kéo quái phá nhà).
+- Trong hầm: không thu thập, không uống nước hồ, không xây; không chế tạo. Chợ, giao dịch, chat vẫn dùng được. Người trong hầm không tính là ở ngoài trời (không kéo quái phá nhà).
 - Hầm ngục không lưu: khởi động lại server là làm lại tầng.
 
 | Thưởng | |
@@ -584,13 +635,13 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 |---|---|---|
 | 1 | Nhặt củi | 10 XP |
 | 2 | Đập đá | 15 XP |
-| 3 | Lửa trại | 15 XP |
-| 4 | Than củi | 15 XP |
-| 5 | Bộ lọc nước | 30 XP |
-| 6 | Nước sạch | 30 XP, bản thiết kế Luống đất, 3 hạt cà rốt |
-| 7 | Dựng tường (8 tường gỗ) | 30 XP, 10 xu |
-| 8 | Cửa gỗ | 20 XP |
-| 9 | Bàn chế tạo | 20 XP |
+| 3 | Bàn chế tạo | 20 XP |
+| 4 | Lửa trại | 15 XP |
+| 5 | Than củi | 15 XP |
+| 6 | Bộ lọc nước | 30 XP |
+| 7 | Nước sạch | 30 XP, bản thiết kế Luống đất, 3 hạt cà rốt |
+| 8 | Dựng tường (8 tường gỗ) | 30 XP, 10 xu |
+| 9 | Cửa gỗ | 20 XP |
 | 10 | Cung tên (có một vũ khí bắn xa hoặc phép) | 20 XP |
 | 11 | Đêm đầu tiên | 40 XP, 10 xu, bản thiết kế Cần câu |
 | 12 | Thức tỉnh (cấp 5, chọn lớp) | 20 XP |
@@ -730,7 +781,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 - Server kiểm tra: đã học, đủ cấp, trên thanh, hồi chiêu riêng và hồi chung 1 giây, thể lực, mũi tên, vũ khí đúng loại, tầm. Mỗi lần dùng tính như một đòn (hồi đòn, chậm người). Sát thương kỹ năng đi qua công thức chung.
 - **📃 Cuộn kỹ năng:** dùng để học ở cấp 1 (cần lớp trong dòng của mình hoặc kỹ năng chung, đủ cấp mở; không đủ thì giữ cuộn). Cuộn của kỹ năng đã học đổi thành **🧩 Mảnh**: F 2, E 3, D 5, C 8, B 12, A 20, S 35, SS 45, SSS 60.
 - **Nâng kỹ năng** tới cấp tối đa theo bậc lớp (5–8, từ cấp nhân vật 80 thêm 1, không quá 8), ở bảng J: từ cấp L tốn mảnh (F 3, E 4, D 6, C 8, B 10, A 14, S 20, SS 25, SSS 30) × L và 20 × L × số thứ tự bậc (F = 1 … SSS = 9) xu. Từ cấp 4: sát thương, hồi máu +12% mỗi cấp, hồi chiêu −8% mỗi cấp.
-- **Chế cuộn:** đổi mảnh lấy cuộn tự chọn (kỹ năng chung hoặc dòng lớp của mình): F 10, E 15, D 25, C 40, B 60, A 100. Bậc S, SS, SSS không chế được.
+- **Chế cuộn** ở Tế đàn triệu hồi: đổi mảnh lấy cuộn tự chọn (kỹ năng chung hoặc dòng lớp của mình): F 10, E 15, D 25, C 40, B 60, A 100. Bậc S, SS, SSS không chế được.
 - Nhân vật mới biết sẵn **Lấy hơi**.
 
 | Nguồn | Cuộn | Bậc cuộn | Mảnh |
@@ -832,28 +883,25 @@ Kỹ năng cuối của mỗi lớp là **tuyệt kỹ**.
 
 - Cấp thợ rèn 1–100, tách khỏi cấp nhân vật. Từ cấp L cần 30 + 9·L + 0,35·L² XP. XP chỉ có từ rèn, nấu nguyên liệu và sửa đồ; làm món quá thấp so với tay nghề thì được ít dần.
 - Không ai bắt buộc phải làm thợ: đồ rơi từ quái, ổ, hầm; mua bán với người khác; thợ rèn NPC rèn thuê đồ bậc 1–4 (nguyên liệu + 15 × bậc² xu).
-- **Rèn** ở bảng C, thẻ "⚒ Rèn": cần cấp thợ rèn, đứng gần đúng lò (lò tốt hơn làm được mọi việc của lò thấp hơn), nguyên liệu, và từ bậc 3 cần **bản vẽ** của nhóm đồ và bậc đó. Bảng ghi đủ mọi thứ còn thiếu.
-- Nguyên liệu bị lấy lúc bắt đầu, rèn mất 5–20 giây. Đi xa quá 1 ô, chết, rời game hay mất lò thì dừng và trả lại đủ. Bị đánh không làm dừng. Túi đầy thì món đồ được giữ hộ (🎁 trên HUD).
+- **Rèn** ở công trình của loại đồ đó (mục 5), cấp công trình ít nhất bằng bậc đồ; đồ bậc 1 làm được cả ở Bàn chế tạo. Cần cấp thợ rèn, nguyên liệu, và từ bậc 3 cần **bản vẽ** của nhóm đồ và bậc đó. Bảng ghi đủ mọi thứ còn thiếu.
+- Nguyên liệu bị lấy lúc bắt đầu, rèn mất 5–20 giây. Đi xa quá 1 ô, chết, rời game hay mất công trình thì dừng và trả lại đủ. Bị đánh không làm dừng. Túi đầy thì món đồ được giữ hộ (🎁 trên HUD).
 
-| Lò | Bậc | Cấp thợ | Nguyên liệu dựng |
-|---|---|---|---|
-| 🛠️ Bàn chế tạo | 1 | 1 | 15 gỗ, 5 đá |
-| ⚒️ Lò rèn | 2–3 | 5 | 40 đá, 10 đất sét, 20 gỗ, 10 than |
-| 🏭 Lò rèn cao cấp | 4–5 | 30 | 80 đá, 20 thỏi sắt, 20 đất sét, 10 thỏi đồng, 200 xu |
-| 🔮 Lò phù phép | 6 | 45 | 100 đá, 25 thỏi thép, 10 pha lê ma lực, 600 xu |
-| 🏛️ Lò cổ đại | 7–8 | 60 | 150 đá, 20 thỏi phù phép, 10 di vật, 1.500 xu |
-| 👑 Lò huyền thoại | 9–10 | 85 | 200 đá, 20 thỏi cổ đại, 6 lõi linh hồn, 20 di vật, 5.000 xu |
-
-- Lò của thành viên cùng thị trấn dùng chung được.
+| Công trình | Loại đồ |
+|---|---|
+| ⚒️ Lò rèn | kiếm, đại kiếm, rìu chiến, giáo, búa chiến, dao găm, khiên, áo giáp |
+| 🪑 Xưởng mộc | cung, nỏ |
+| ✂️ Xưởng may | găng tay, giày |
+| 🔮 Bàn phù phép | trượng phép, đũa phép, thánh trượng, ma thư |
+| 💎 Bàn kim hoàn | nhẫn, dây chuyền |
 
 | Nguyên liệu | Cách có |
 |---|---|
-| 👝 Da thuộc | 2 da thú, bàn chế tạo |
-| 🟧 Thỏi đồng / ⬜ Thỏi sắt | 2 quặng + 1 than, lò rèn |
-| 🔗 Thỏi thép | 2 thỏi sắt + 2 than, lò rèn |
-| 🔩 Tấm thép dày | 2 thỏi thép + 1 lõi người đá, lò cao cấp |
-| 🟦 Thỏi phù phép | 2 thỏi thép + 1 pha lê ma lực, lò phù phép |
-| 🟨 Thỏi cổ đại | 2 thỏi phù phép + 1 di vật, lò cổ đại |
+| 👝 Da thuộc | 2 da thú, Xưởng may hoặc Bàn chế tạo |
+| 🟧 Thỏi đồng / ⬜ Thỏi sắt | 2 quặng + 1 than, Lò rèn cấp 1 / 2 |
+| 🔗 Thỏi thép | 2 thỏi sắt + 2 than, Lò rèn cấp 3 |
+| 🔩 Tấm thép dày | 2 thỏi thép + 1 lõi người đá, Lò rèn cấp 4 |
+| 🟦 Thỏi phù phép | 2 thỏi thép + 1 pha lê ma lực, Lò rèn cấp 5 |
+| 🟨 Thỏi cổ đại | 2 thỏi phù phép + 1 di vật, Lò rèn cấp 6 |
 | 🔷 Pha lê ma lực | tinh anh, pháp sư, hầm từ tầng 3, ổ nguy hiểm từ 2 (cấp 8+) |
 | 🟣 Lõi linh hồn | Chúa hầm ngục nguy hiểm từ 3, ổ nguy hiểm 4–5 (cấp 45+) |
 | 🌠 Kim loại sao | Chúa hầm ngục nguy hiểm từ 4, boss du hành, Hộ vệ (cấp 60+) |
@@ -883,7 +931,7 @@ Kỹ năng cuối của mỗi lớp là **tuyệt kỹ**.
 
 - Vũ khí, dụng cụ −1 mỗi đòn trúng; đồ mặc −1 mỗi lần bị đánh trúng (nhẫn, dây chuyền không mòn). Dưới 20% thì cảnh báo.
 - Về 0 là **hỏng**, không mất: vũ khí đánh như tay không, đồ mặc không có tác dụng tới khi sửa.
-- Tự sửa ở lò của bậc đó (cấp thợ rèn thấp hơn yêu cầu rèn 10 cấp là được): tới 30% nguyên liệu chính, theo phần đã mòn. Dụng cụ sửa bằng gỗ, đá ở bàn chế tạo.
+- Tự sửa ở công trình làm ra món đó (cấp thợ rèn thấp hơn yêu cầu rèn 10 cấp là được): tới 30% nguyên liệu chính, theo phần đã mòn. Dụng cụ sửa bằng gỗ, đá ở Bàn chế tạo.
 - Thợ rèn NPC sửa mọi món bằng xu: 6 × bậc² × phần đã mòn. Sửa giữ nguyên độ hiếm, chất lượng, nâng cấp, dòng phụ.
 
 ### Độ hiếm
@@ -899,7 +947,7 @@ Kỹ năng cuối của mỗi lớp là **tuyệt kỹ**.
 
 - Chỉ vũ khí (không tính rìu, cuốc) và trang bị có độ hiếm. Rèn: 70% Thường, 24% Tốt, 6% Hiếm; boss, tinh anh, ổ quái ra đồ hiếm hơn.
 - Dòng phụ: +STR/AGI/VIT/INT/END, +% chí mạng, +% sát thương chí mạng, xuyên giáp, +% hồi máu, +Công, +Thủ; dòng hợp lớp dễ ra hơn.
-- 💠 Đá rèn: "💠 Rèn lại" đổi ngẫu nhiên các dòng phụ (giữ món, độ hiếm, cấp nâng).
+- 💠 Đá rèn: "💠 Rèn lại" đổi ngẫu nhiên các dòng phụ (giữ món, độ hiếm, cấp nâng). Làm ở công trình làm ra món đó, Bàn phù phép bất kỳ, hoặc thợ rèn NPC.
 
 ## 30. Phím điều khiển
 
@@ -913,7 +961,7 @@ Kỹ năng cuối của mỗi lớp là **tuyệt kỹ**.
 | E / chuột phải | Tương tác: Lõi nhà, công trình, rương, NPC, cầu gãy, ghi chép, cửa ổ, cổng hầm, cầu thang |
 | R | Sửa công trình gần |
 | I / Tab | Túi đồ |
-| C | Chế tạo, Xây dựng, Nâng cấp |
+| C | Xây dựng, bản thiết kế, tra chỗ làm đồ (chế tạo: E ở công trình) |
 | Q / Z / X / V | Kỹ năng ô 1–4 |
 | J | Kỹ năng |
 | T | Thiên phú |
@@ -991,3 +1039,4 @@ Kỹ năng cuối của mỗi lớp là **tuyệt kỹ**.
 - Vòng quay lúc tạo nhân vật: dời sang lúc thức tỉnh.
 - Ba bộ trang bị (Thợ săn, Tinh thạch, Cổ vương), Kiếm hộ vệ, ô trang bị "Vũ khí": thay bằng hệ 10 bậc.
 - Cấp tối đa 30; hầm ngục mạnh theo ngày và ×3.
+- Chế tạo từ bảng C, chế không cần trạm, năm loại lò rèn riêng, Trạm y tế, chế cuộn ở bảng J: thay bằng 9 công trình chế tạo có cấp.

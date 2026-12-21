@@ -1,10 +1,10 @@
 /**
  * Active skills (kỹ năng, shared/skills.ts). Since the tiered progression (2026-12-18, shared/scrolls.ts) skills are
  * owned at a LEVEL 1..rankSkillMaxLevel(class rank), learned from Skill Scrolls (sk_* items, C2S use) and upgraded with Skill
- * Fragments + coins (C2S skillUpgrade); fragments also craft scrolls (C2S scrollCraft). Skills of every class in
+ * Fragments + coins (C2S skillUpgrade); scrolls are written at the summoning altar (ui/station.ts). Skills of every class in
  * the class line are kept and usable, with the common ones (≤ ultimatesPerBar(level) ultimates on the bar).
  * - SkillPanel (J): groups current class / common / earlier classes of the line, tier badge, level x/cap, upgrade cost,
- *   "Học ngay" for a scroll in the bag, the scroll-crafting list and the classes one can still evolve into; bar editing (C2S skillBar)
+ *   "Học ngay" for a scroll in the bag, the classes one can still evolve into; bar editing (C2S skillBar)
  *   with the Q / Z / X / V buttons on a card or by dragging a card onto a bar slot (in the panel or on the HUD).
  * - SkillBar (HUD, above the hotbar): the SKILL_BAR_SIZE slots with icon, key, cooldown sweep and seconds,
  *   stamina / arrow cost, a dimmed "unavailable" state with the reason in the tooltip. Game computes the per-slot
@@ -14,8 +14,8 @@ import {
   CLASSES,
   CLASS_IDS,
   ITEMS,
-  SCROLL_CRAFT_FRAGMENTS,
   SKILLS,
+  STATIONS,
   STATUSES,
   SKILL_BAR_SIZE,
   SKILL_GCD_SEC,
@@ -332,7 +332,6 @@ export interface SkillPanelDeps {
   getMe(): SelfState;
   setBar(bar: (SkillId | null)[]): void;
   upgrade(id: SkillId): void;
-  craft(id: SkillId): void;
   /** Uses the inventory slot (a sk_* scroll: learn). */
   use(slot: number): void;
 }
@@ -368,8 +367,6 @@ export class SkillPanel extends Panel {
   private readonly barSlots: HTMLElement[] = [];
   private readonly groups = el('div', { class: 'talent-cols skill-cols' });
   private readonly others = el('details', { class: 'skill-others' });
-  private readonly craftList = el('div', { class: 'sk-craft-list' });
-  private readonly craftBox = el('details', { class: 'skill-others sk-craft' });
   private sig = '';
   /** Highest skill level of the own class rank. */
   private cap = 5;
@@ -394,17 +391,11 @@ export class SkillPanel extends Panel {
     bar.append(el('span', { class: 'muted skill-edit-hint', text: `Bấm ${SKILL_KEY_LABELS.join(' / ')} trên thẻ, hoặc kéo thẻ vào ô · tối đa 1 tuyệt kỹ (từ cấp ${TWO_ULT_LEVEL}: 2)` }));
 
     for (const id of SKILL_IDS) this.makeCard(SKILLS[id]);
-    this.craftBox.append(
-      el('summary', { text: '🧩 Chế Cuộn kỹ năng từ Mảnh kỹ năng' }),
-      el('div', { class: 'muted sk-craft-hint', text: 'Chọn kỹ năng trong con đường lớp của bạn hoặc kỹ năng chung. Cuộn bậc S, SS, SSS không chế được. Cuộn trùng kỹ năng đã học sẽ đổi lại thành mảnh khi dùng.' }),
-      this.craftList,
-    );
-
     this.body.append(
       el('div', { class: 'talent-head' }, [this.frags, this.coins, this.levelInfo]),
       bar,
       this.groups,
-      this.craftBox,
+      el('div', { class: 'hint', text: `🕯️ Viết Cuộn kỹ năng từ mảnh ở ${STATIONS.summon_altar.name} (xây bằng phím C, bấm E để dùng).` }),
       this.others,
       el('div', {
         class: 'muted skill-foot',
@@ -535,30 +526,6 @@ export class SkillPanel extends Panel {
               return chip;
             }),
         ]);
-      }),
-    );
-
-    // Scroll crafting.
-    const craftable = SKILL_IDS.filter((id) => {
-      const d = SKILLS[id];
-      return d.enabled !== false && !d.hidden && skillOwnable(id, classes) && SCROLL_CRAFT_FRAGMENTS[d.tier] !== undefined;
-    }).sort((a, b) => tierIndex(SKILLS[a].tier) - tierIndex(SKILLS[b].tier) || byLevel(a, b));
-    this.craftList.replaceChildren(
-      ...craftable.map((id) => {
-        const d = SKILLS[id];
-        const need = SCROLL_CRAFT_FRAGMENTS[d.tier]!;
-        const has = (owned[id] ?? 0) > 0;
-        const row = el('div', { class: 'sk-craft-row' }, [
-          el('span', { class: 'sk-craft-icon', text: d.icon }),
-          el('span', { class: 'sk-craft-name', text: d.name }),
-          tierBadge(d.tier),
-          has ? el('span', { class: 'muted sk-craft-own', text: `đã học (cấp ${owned[id]})` }) : null,
-          el('span', { class: 'spacer' }),
-          el('span', { class: `chip ${frags >= need ? 'ok' : 'bad'}`, text: `${ITEMS.skill_fragment.icon} ${frags}/${need}` }),
-          el('button', { class: 'btn btn-small', text: '📃 Chế', disabled: frags < need, onclick: () => this.deps.craft(id) }),
-        ]);
-        bindTip(row, () => skillTip(id, owned[id] ?? 0, [], cap));
-        return row;
       }),
     );
   }

@@ -243,17 +243,17 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
   });
 
   // Survival 2026-12-18: chapter 1 goals (campfire, charcoal, water filter, filtered water) come before the walls.
-  await step('story chapter 1: place campfire, 2 charcoal, place water filter, 2 filtered water (blueprint + seeds reward)', async () => {
+  await step('story chapter 1: build a workbench, place campfire, 2 charcoal, place water filter, 2 filtered water (blueprint + seeds reward)', async () => {
     const h = houseFor(mayor);
     const offsets: [number, number][] = [[2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 1], [-2, -1], [1, 2], [-1, -2]];
     const used = new Set<string>();
-    async function place(type: 'campfire' | 'water_filter'): Promise<string> {
+    async function place(type: 'workbench' | 'campfire' | 'water_filter'): Promise<string> {
       for (const [dx, dy] of offsets) {
         const x = h.x + dx, y = h.y + dy, k = `${x},${y}`;
         if (used.has(k)) continue;
         if (Math.floor(mayor.pos.x) === x && Math.floor(mayor.pos.y) === y) continue;
         const mark = mayor.mark();
-        mayor.send({ t: 'place', type, x, y });
+        mayor.send(type === 'workbench' ? { t: 'build', type, x, y } : { t: 'place', type, x, y });
         const t = await mayor.waitFor('toast', () => true, { since: mark });
         used.add(k);
         if (t.level !== 'error') return `${type} @${dx},${dy}`;
@@ -261,6 +261,10 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       throw new Error(`no free tile for ${type}`);
     }
     const goalIdx = (id: string) => STORY.findIndex((g) => g.id === id);
+    await topUp(mayor, 'mayor', BUILDINGS.workbench.cost);
+    await sleep(150);
+    const w = await place('workbench');
+    await mayor.waitMe((me) => me.goal === goalIdx('campfire'));
     await topUp(mayor, 'mayor', BUILDINGS.campfire.cost);
     await sleep(150);
     const a = await place('campfire');
@@ -275,7 +279,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     await give(mayor, 'mayor', 'water_filtered', 2);
     const me = await mayor.waitMe((me) => me.goal === goalIdx('walls'), { since: mark });
     assert(me.blueprints.includes('farm_plot'), 'farm_plot blueprint not learned / given');
-    return `${a}, ${b}, now goal ${me.goal}`;
+    return `${w}, ${a}, ${b}, now goal ${me.goal}`;
   });
 
   // ---------------------------------------------------------------- Build mode: walls, door, storage, sleep
@@ -327,7 +331,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       mayor.send({ t: 'build', type: 'door_wood', x: t.x, y: t.y });
       await mayor.waitFor('building', (m) => m.b.x === t.x && m.b.y === t.y, { since: mark });
     }
-    const me = await mayor.waitMe((m) => m.goal >= goalIdx('workbench'));
+    const me = await mayor.waitMe((m) => m.goal >= goalIdx('bow'));
     assert(me.built >= walls + 1, `SelfState.built ${me.built}`);
     // Demolish one extra wall (outside the ring) for half its cost back.
     const extra = tiles.map((x) => ({ x: x.x, y: x.y - 1 })).find((x) => x.y === h.y - 3 && canPlaceOnTile(cw, x.x, x.y));
@@ -783,20 +787,20 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Old world file
 
-  await step('an old v2 world.json is backed up and replaced by a fresh world (accounts kept)', async () => {
+  await step('a world.json of the previous version is backed up and replaced by a fresh world (accounts kept)', async () => {
     const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-smoke-v2-'));
     ctx.extraDirs.push(oldDir);
     for (const f of ['accounts.json', 'config.json']) fs.copyFileSync(path.join(dataDir, f), path.join(oldDir, f));
     const v3 = JSON.parse(fs.readFileSync(path.join(dataDir, 'world.json'), 'utf8')) as Record<string, unknown>;
-    const old = { ...v3, version: 2, w: 128, h: 128, terrain: '0'.repeat(128 * 128), nodes: [], buildings: [], regrow: [] };
+    const old = { ...v3, version: saveVersion - 1, w: 128, h: 128, terrain: '0'.repeat(128 * 128), nodes: [], buildings: [], regrow: [] };
     const oldText = JSON.stringify(old);
     fs.writeFileSync(path.join(oldDir, 'world.json'), oldText);
 
     for (const c of clients) c.close();
     await stopServer();
     await startServer(oldDir);
-    await waitForLog(/old save format v2/);
-    await waitForLog(/World saved \(new world \(replaced v2\)/);
+    await waitForLog(new RegExp(`old save format v${saveVersion - 1}`));
+    await waitForLog(new RegExp(`World saved \\(new world \\(replaced v${saveVersion - 1}\\)`));
     const backups = fs.readdirSync(path.join(oldDir, 'backups')).filter((f) => f.startsWith(`pre-v${saveVersion}-`));
     assert(backups.length === 1, `no pre-v${saveVersion} backup of the old world`);
     assert(fs.readFileSync(path.join(oldDir, 'backups', backups[0]), 'utf8') === oldText, 'backup differs from the old file');

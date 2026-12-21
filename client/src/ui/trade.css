@@ -14,19 +14,6 @@
 
 /* ------------------------------------------------------------ craft lock */
 
-.craft-lock {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.craft-lock.ok {
-  color: #ffd27a;
-}
-
-.craft-lock.stored {
-  color: var(--muted);
-}
-
 /* ------------------------------------------------------------ player list */
 
 .panel-players {

@@ -15,6 +15,8 @@ import {
   AFFIXES,
   GEAR_PART_INFO,
   ITEMS,
+  POTION_CD_SEC,
+  STATIONS,
   ITEM_MAX_LEVEL,
   RARITIES,
   affixLabel,
@@ -59,6 +61,7 @@ import { durColor, inlineIcon, itemCard, pieceDamage, setItemIcon } from './item
 import { needRows, type EvolutionCtx } from './classPath';
 import { paintTier } from './tier';
 import type { TipContent, TipLine } from './tooltip';
+import { madeBy, placeText, workPlace } from './where';
 import './shop.css';
 import './gear.css';
 import './rpg.css';
@@ -119,7 +122,8 @@ function survivalLines(d: (typeof ITEMS)[keyof typeof ITEMS]): TipLine[] {
   const out: TipLine[] = [];
   if (d.thirst) out.push(d.thirst > 0 ? `💧 +${d.thirst}% nước` : { text: `💧 −${-d.thirst}% nước (mặn, khát hơn)`, cls: 'bad' });
   if (d.illness) out.push({ text: `🤢 ${Math.round(d.illness * 100)}% bị đau bụng${d.illness >= 0.5 ? ': đừng ăn!' : ''}`, cls: 'bad' });
-  if (d.buff && STATUSES[d.buff.status]) out.push({ text: `${STATUSES[d.buff.status].icon} ${STATUSES[d.buff.status].name} ${Math.round(d.buff.sec / 60)} phút`, cls: 'good' });
+  if (d.buff && STATUSES[d.buff.status]) out.push({ text: `${STATUSES[d.buff.status].icon} ${STATUSES[d.buff.status].name}${d.buff.power ? ` ${Math.round(d.buff.power * 100)}%` : ''} trong ${d.buff.sec < 60 ? `${d.buff.sec} giây` : `${Math.round(d.buff.sec / 6) / 10} phút`.replace('.', ',')}`, cls: 'good' });
+  if (d.potion) out.push({ text: `⏱️ Uống bình thuốc cách nhau ${POTION_CD_SEC} giây`, cls: 'muted' });
   if (d.cures?.length) out.push({ text: `💊 Chữa: ${d.cures.map((c) => STATUSES[c]?.name ?? c).join(', ')}`, cls: 'good' });
   if (d.returns) out.push(`↩ Dùng xong còn lại ${ITEMS[d.returns].icon} ${ITEMS[d.returns].name}`);
   if (d.spoilMin) {
@@ -385,7 +389,7 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   const maxDur = slotMaxDur(slot);
   if (maxDur) {
     const left = slotDur(slot);
-    lines.push({ text: left <= 0 ? `💔 HỎNG (0/${maxDur}): như tay không. Sửa ở bàn chế tạo hoặc nhờ thợ rèn` : `🔧 Độ bền ${left}/${maxDur}`, cls: left / maxDur < DUR_WARN ? 'bad' : undefined });
+    lines.push({ text: left <= 0 ? `💔 HỎNG (0/${maxDur}): như tay không. Sửa ở ${workPlace(slot.item)} hoặc nhờ thợ rèn` : `🔧 Độ bền ${left}/${maxDur}`, cls: left / maxDur < DUR_WARN ? 'bad' : undefined });
   }
   // Economy round (agent E): what each currency-like item is for (shared/traders.ts CURRENCY_USES).
   const uses = CURRENCY_USES[slot.item];
@@ -411,9 +415,11 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (d.gear) lines.push(...gearTipLines(slot));
   for (const a of slot.aff ?? []) lines.push({ text: `◆ ${affixLabel(a)}`, cls: 'affix', color: RARITIES[rar].color });
   if (isUpgradeable(slot.item)) {
-    lines.push(lvl >= ITEM_MAX_LEVEL ? `⚒ Nâng cấp: +${lvl} (tối đa)` : `⚒ Nâng cấp: +${lvl}/${ITEM_MAX_LEVEL} · bảng Chế tạo (C), gần bàn chế tạo hoặc thợ rèn`);
+    lines.push(lvl >= ITEM_MAX_LEVEL ? `⚒ Nâng cấp: +${lvl} (tối đa)` : `⚒ Nâng cấp: +${lvl}/${ITEM_MAX_LEVEL} · ở ${workPlace(slot.item)} hoặc thợ rèn`);
   }
-  if (rar > 0) lines.push({ text: '💠 Rèn lại chỉ số phụ bằng Đá rèn (Túi đồ hoặc thẻ ⚒ Nâng cấp, gần bàn chế tạo)', cls: 'muted' });
+  if (rar > 0) lines.push({ text: `💠 Đổi dòng phụ bằng Đá rèn ở ${STATIONS.enchant_table.name}`, cls: 'muted' });
+  const made = madeBy(slot.item);
+  if (made && !opts.noCompare) lines.push({ text: `🛠️ Làm ở ${placeText(made)}`, cls: 'muted' });
   if (!opts.noCompare) lines.push(...compareLines(slot));
   if (d.food || d.heal || d.stamina || d.thirst) lines.push(d.thirst && d.thirst > 0 && !d.food ? 'F / chuột phải: uống' : 'F / chuột phải: dùng');
   if (slot.item === 'empty_bottle') lines.push('Cầm bình đứng sát hồ bấm F để múc nước (nước chưa lọc)');

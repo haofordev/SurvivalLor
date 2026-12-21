@@ -6,7 +6,7 @@
  * - wearArmor: −1 on every worn defensive piece that counts (shield, armor, hands, feet) per monster hit taken.
  * - Reaching 0 breaks the item: its stats stop at once (refreshPower) and the player gets one toast. Nothing is destroyed.
  */
-import { ITEMS, hasQuality, setSlotDur, slotBroken, slotDur, slotMaxDur, wornActive, type EqPart, type Slot } from '../../shared/index';
+import { ITEMS, STATIONS, itemStation, setSlotDur, slotBroken, slotDur, slotMaxDur, wornActive, type EqPart, type Slot } from '../../shared/index';
 import type { Game } from './game';
 import { refreshPower, type Player } from './players';
 
@@ -23,7 +23,8 @@ function broke(game: Game, p: Player, slot: Slot): void {
   refreshPower(p);
   const s = game.sessionOf(p.key);
   const d = ITEMS[slot.item];
-  if (s) game.toast(s, `${d.icon} ${d.name} đã hỏng: sửa ở ${hasQuality(slot.item) ? 'lò rèn' : 'bàn chế tạo'} hoặc nhờ thợ rèn`, 'error');
+  const at = itemStation(slot.item);
+  if (s) game.toast(s, `${d.icon} ${d.name} đã hỏng: sửa ở ${STATIONS[at.station].name}${at.lv > 1 ? ` cấp ${at.lv}` : ''} hoặc nhờ thợ rèn`, 'error');
 }
 
 /** Wears the weapon / tool `slot` of `p` (missing: the held one). */

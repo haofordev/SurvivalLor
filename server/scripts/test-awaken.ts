@@ -439,7 +439,7 @@ await check('awaken: class, mastery 1, first skill, starter items, rank F; the p
   return `${w.talent} ${w.tier}`;
 });
 
-await check('awaken: two requests at once awaken / spin once; an old save that already spun keeps its wheel: its tier is the rank', async () => {
+await check('awaken: two requests at once awaken / spin once', async () => {
   B.p.level = 5;
   const m = B.msgs.length;
   await Promise.all([handleAwaken(game, B.s, B.p, { cls: 'mage' }), handleAwaken(game, B.s, B.p, { cls: 'healer' })]);
@@ -448,13 +448,6 @@ await check('awaken: two requests at once awaken / spin once; an old save that a
   await handleSpin(game, B.s, B.p, 'hold', 500);
   await Promise.all([handleSpin(game, B.s, B.p, 'release', 900), handleSpin(game, B.s, B.p, 'release', 901)]);
   assert(B.msgs.slice(m).filter((x) => x.t === 'wheel').length === 1 && B.p.wheel === null && B.p.wheelTier, 'released twice');
-  const old = playerFromSave('bob', { name: 'bob', level: 7, goal: 0, talentV: 2, wheel: { talent: 'miner', tier: 'A' }, wheelSeen: true, talents: { miner: 'A' }, talentBase: { miner: 'A' } } as never, world);
-  assert(old.cls === null && old.rank === null, 'old save classless');
-  B.s.player = old;
-  game.players.set('bob', old);
-  B.p = old;
-  await handleAwaken(game, B.s, old, { cls: 'summoner' });
-  assert(String(old.cls) === 'summoner' && String(old.rank) === 'A' && old.wheel?.talent === 'miner' && old.talents.miner === 'A', `rank ${old.rank}`);
 });
 
 // Evolutions
@@ -623,14 +616,14 @@ await check('skill level cap follows the rank: F–C 5, B–A 6, S–SS 7, SSS 8
 
 // Saves, admin
 
-await check('old saves: cls kept in a valid line (classes list ignored), rank = wheel tier (else F), mastery 1; level ≥ 5 without a class → awakening pending; garbage safe', () => {
-  const load = (o: object) => playerFromSave('old', { name: 'old', goal: 0, talentV: 2, ...o } as never, world);
+await check('saves: class, line, rank and mastery sanitized; level ≥ 5 without a class → awakening pending; garbage safe', () => {
+  const load = (o: object) => playerFromSave('old', { name: 'old', ...o } as never, world);
   for (const c of CLASS_IDS) {
-    const q = load({ level: 20, cls: c, classes: ['druid', c, 'ranger'], wheel: { talent: 'strength', tier: 'S' }, talents: { strength: 'S' }, talentBase: { strength: 'S' }, skills: { second_wind: 1, [CLASSES[c].skills[0]]: 3 } });
-    assert(q.cls === c && q.line.join() === lineTo(c).join() && q.rank === 'S' && q.mastery.level === 1 && q.skills[CLASSES[c].skills[0]] === 3, `${c}: ${q.cls} ${q.line} ${q.rank}`);
+    const q = load({ level: 20, cls: c, rank: 'S', line: ['nope'], wheel: { talent: 'strength', tier: 'S' }, talents: { strength: 'S' }, talentBase: { strength: 'S' }, skills: { second_wind: 1, [CLASSES[c].skills[0]]: 3 } });
+    assert(q.cls === c && q.line.join() === lineTo(c).join() && q.rank === 'S' && q.skills[CLASSES[c].skills[0]] === 3, `${c}: ${q.cls} ${q.line} ${q.rank}`);
   }
-  assert(load({ level: 9, cls: 'warrior' }).rank === 'F', 'no wheel → F');
-  const pend = load({ level: 9, classes: ['warrior'], cls: null, inv: [{ item: 'scroll_warrior', qty: 1 }, { item: 'wood', qty: 3 }] });
+  assert(load({ level: 9, cls: 'warrior' }).rank === 'F', 'no rank → F');
+  const pend = load({ level: 9, cls: null, inv: [{ item: 'nope', qty: 1 }, { item: 'wood', qty: 3 }] });
   assert(pend.cls === null && pend.rank === null && pend.line.length === 0 && game.selfStateFor(pend).awakenReady && countItem(pend.inv, 'wood') === 3, 'pending');
   assert(!game.selfStateFor(load({ level: 4 })).awakenReady, 'level 4');
   const g = load({ level: 9, cls: 'nobody', rank: 'Q', line: 5, mastery: 'x' });

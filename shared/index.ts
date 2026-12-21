@@ -10,6 +10,8 @@ export * from './trade';
 export * from './gear';
 export * from './equipment'; // equipment rework 2026-12-21: tiers, bases, quality, durability
 export * from './eqslot'; // quality / durability / level rules of a slot
+export * from './stations'; // the nine crafting buildings and their levels (rework phase 2)
+export * from './crafting'; // what each building makes, shared requirement checks
 export * from './smithing'; // blacksmithing: materials, stations, recipes, plans, repair
 export * from './dungeon';
 export * from './claims';

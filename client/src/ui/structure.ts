@@ -6,7 +6,7 @@
  * sends C2S struct ops: put (a bag slot that fits: an input or a fuel), take, plant / water / fertilize / harvest,
  * sleep (bed), pickup (asks twice). The server decides everything; the buttons only mirror it.
  */
-import { BUILDINGS, CAMPFIRE_RANGE, CAMPFIRE_WARMTH, FERTILIZER_SPEED, ITEMS, PLOT_WATER_SEC, POWER_RANGE, SLEEP_FULL_SEC, STATION_NAMES, countItem, cropOf } from '../../../shared/index';
+import { BUILDINGS, CAMPFIRE_RANGE, CAMPFIRE_WARMTH, FERTILIZER_SPEED, ITEMS, PLOT_WATER_SEC, POWER_RANGE, SLEEP_FULL_SEC, countItem, cropOf } from '../../../shared/index';
 import type { BuildingDef, BuildingState, Inventory, ItemId, ProcState, StructOp } from '../../../shared/index';
 import { el } from '../util/dom';
 import { costText, invCountsSig } from './items';
@@ -58,7 +58,6 @@ export function structureLines(def: BuildingDef): string[] {
   if (def.power) out.push(`Công trình điện cách nhau tối đa ${POWER_RANGE} ô thì nối thành một mạng (của bạn và thị trấn)`);
   if (def.fire) out.push(`🔥 Khi đang cháy: sưởi ấm +${CAMPFIRE_WARMTH}°C và hong khô trong vòng ${CAMPFIRE_RANGE} ô`);
   if (def.sleep) out.push(`💤 Ngủ ở đây: hồi đầy tỉnh táo trong ${SLEEP_FULL_SEC.BED} giây`);
-  if (def.station) out.push(`Trạm: ${STATION_NAMES[def.station]} (đứng gần để chế tạo)`);
   if (def.blocksPlayer) out.push('Chắn lối đi');
   return out;
 }
@@ -71,8 +70,6 @@ export interface StructureDeps {
   send(id: string, op: StructOp, slot?: number, qty?: number, as?: 'in' | 'fuel'): void;
   /** Water barrel: open its storage in the chest UI. */
   openStorage(b: BuildingState): void;
-  /** Medical station: open the crafting panel. */
-  openCraft(): void;
   nameOf(username: string): string;
 }
 
@@ -162,14 +159,6 @@ export class StructurePanel extends Panel {
         el('div', { class: 'struct-section' }, [
           el('button', { class: 'btn btn-primary', text: '💤 Ngủ', onclick: () => this.send('sleep') }),
           el('span', { class: 'hint', text: ` Hồi đầy tỉnh táo trong ${SLEEP_FULL_SEC.BED} giây. Cả server cùng ngủ thì đêm trôi nhanh.` }),
-        ]),
-      );
-    }
-    if (def.station === 'medical') {
-      out.push(
-        el('div', { class: 'struct-section' }, [
-          el('div', { class: 'muted', text: 'Đứng gần trạm y tế để chế tạo thuốc, bộ sơ cứu.' }),
-          el('button', { class: 'btn', text: '🛠️ Mở bảng Chế tạo (C)', onclick: () => this.deps.openCraft() }),
         ]),
       );
     }

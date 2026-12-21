@@ -8,13 +8,10 @@
  *   but the city), never within REGROW_PLAYER_MIN of a player, inside a home claim (HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP
  *   around every core), in a no-build circle (locations, lair entrances), in or right next to an atlas building, near
  *   the boss lair, on a road / bridge / floor (terrain), a building, a node, a hidden chest or a creature.
- * - Older worlds (World.survivalV 0) get the survival nodes once (backfillSurvivalNodes). Fresh atlas worlds are
- *   generated with them already.
  */
-import { HOME_CLAIM_RADIUS, NODES, REGROW_PLAYER_MIN, SURVIVAL_NODE_DENSITY, Terrain, type NodeKind } from '../../shared/index';
+import { HOME_CLAIM_RADIUS, NODES, REGROW_PLAYER_MIN, type NodeKind } from '../../shared/index';
 import type { Game } from './game';
-import { log } from './log';
-import { SURVIVAL_KINDS, SURVIVAL_NODE_SITE_GAP, nodeTerrainFits, regionNodeDensity } from './mapgen';
+import { SURVIVAL_KINDS, nodeTerrainFits, regionNodeDensity } from './mapgen';
 import { tileHasEntity } from './players';
 import { nodeState, type World } from './world';
 
@@ -51,9 +48,8 @@ function forbiddenMask(world: World): Uint8Array {
   return m;
 }
 
-/** Every tick while the world is open (game.ts): backfill once, then regrowth once a second. */
+/** Every tick while the world is open (game.ts): regrowth once a second. */
 export function updateNodeRegrowth(game: Game, dt: number): void {
-  if (game.world.survivalV < 1) backfillSurvivalNodes(game);
   const acc = (accs.get(game) ?? 0) + dt;
   if (acc < REGROW_TICK) {
     accs.set(game, acc);
@@ -70,8 +66,8 @@ function regionGrows(world: World, kind: NodeKind, x: number, y: number): boolea
   return regionNodeDensity(region, kind) > 0;
 }
 
-/** A free tile where a node of `kind` may (re)appear now. `forBackfill` uses the generation gap around cores. */
-export function nodeSpotOk(game: Game, kind: NodeKind, x: number, y: number, forBackfill = false): boolean {
+/** A free tile where a node of `kind` may (re)appear now. */
+export function nodeSpotOk(game: Game, kind: NodeKind, x: number, y: number): boolean {
   const world = game.world;
   if (x < 1 || y < 1 || x >= world.w - 1 || y >= world.h - 1) return false;
   if (!world.nodeTerrainOk(x, y) || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
@@ -79,50 +75,15 @@ export function nodeSpotOk(game: Game, kind: NodeKind, x: number, y: number, for
   if (!nodeTerrainFits(world, kind, x, y) || !regionGrows(world, kind, x, y)) return false;
   const cx = x + 0.5;
   const cy = y + 0.5;
-  const gap = forBackfill ? Math.max(SURVIVAL_NODE_SITE_GAP, HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP) : HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP;
+  const gap = HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP;
   for (const b of world.byType('core')) {
     if (Math.hypot(cx - (b.x + 0.5), cy - (b.y + 0.5)) < gap) return false;
   }
   if (Math.hypot(x - world.lair.x, y - world.lair.y) <= BOSS_LAIR_CLEAR) return false;
   if (game.treasures.occupies(x, y)) return false;
-  if (!forBackfill) {
-    for (const p of game.worldPlayers()) if (Math.hypot(p.x - cx, p.y - cy) < REGROW_PLAYER_MIN) return false;
-  }
+  for (const p of game.worldPlayers()) if (Math.hypot(p.x - cx, p.y - cy) < REGROW_PLAYER_MIN) return false;
   if (NODES[kind].blocks && tileHasEntity(game, x, y, true, true)) return false;
   return true;
-}
-
-/** Older world: adds the survival nodes at SURVIVAL_NODE_DENSITY once and records the renewable targets. */
-export function backfillSurvivalNodes(game: Game): number {
-  const world = game.world;
-  let land = 0;
-  for (let i = 0; i < world.terrain.length; i++) if (world.terrain[i] !== Terrain.Water) land++;
-  const have = world.countRenewable();
-  let added = 0;
-  for (const kind of SURVIVAL_KINDS) {
-    const want = Math.round(((SURVIVAL_NODE_DENSITY[kind] ?? 0) * land) / 100) - (have[kind] ?? 0);
-    if (want <= 0) continue;
-    const fit: number[] = [];
-    for (let y = 1; y < world.h - 1; y++) for (let x = 1; x < world.w - 1; x++) if (nodeSpotOk(game, kind, x, y, true)) fit.push(y * world.w + x);
-    for (let n = 0; n < want && fit.length; ) {
-      const k = Math.floor(Math.random() * fit.length);
-      const i = fit[k];
-      fit[k] = fit[fit.length - 1];
-      fit.pop();
-      const x = i % world.w;
-      const y = Math.floor(i / world.w);
-      if (world.nodeObjAt(x, y)) continue;
-      const node = world.addNode(kind, x, y);
-      game.broadcastWorld({ t: 'node', node: nodeState(node) });
-      n++;
-      added++;
-    }
-  }
-  world.nodeTargets = world.countRenewable();
-  world.nodeRegrowAcc = {};
-  world.survivalV = 1;
-  log(`Survival nodes backfilled: +${added} (targets ${JSON.stringify(world.nodeTargets)})`);
-  return added;
 }
 
 /** `sec` seconds of regrowth for every renewable kind below its target. Returns the nodes added. */

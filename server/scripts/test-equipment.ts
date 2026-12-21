@@ -19,7 +19,6 @@ import {
   EQ_TIER_IDS,
   INV_SIZE,
   ITEMS,
-  LEGACY_EQUIPMENT,
   NPC_SMITH_MAX_TIER,
   PLAN_MIN_TIER,
   QUALITIES,
@@ -28,8 +27,6 @@ import {
   REFINE_RECIPES,
   SMITH_MAX,
   SMITH_RECIPES,
-  SMITH_STATIONS,
-  STATION_RANK,
   addItem,
   applyTrade,
   canAfford,
@@ -99,7 +96,6 @@ const { playerFromSave, playerToSave, refreshEffects, refreshPower } = await imp
 const { ALL_PLANS, NPC_SMITH_LEVEL, sanitizeSmith, updateSmithing } = await import('../src/smithing');
 const { damagePlayer, monsterHitsPlayer, setCritRandom } = await import('../src/combat');
 const { chargeOf, noteHeld, setTraitRandom, sunderOf, traitState } = await import('../src/weaponTraits');
-const { placementError } = await import('../src/buildings');
 const { sanitizeSlots } = await import('../src/util');
 
 let passed = 0;
@@ -123,7 +119,7 @@ const json = (v: unknown) => JSON.stringify(v);
 
 // ---------------------------------------------------------------- tables
 
-check('data: 18 bases × 10 tiers exist as items, stats grow with every tier, all migration targets and materials exist', () => {
+check('data: 18 bases × 10 tiers exist as items, stats grow with every tier, all materials exist', () => {
   for (const b of EQ_BASE_IDS) {
     for (const t of EQ_TIER_IDS) {
       const id = eqId(b, t);
@@ -138,7 +134,6 @@ check('data: 18 bases × 10 tiers exist as items, stats grow with every tier, al
       }
     }
   }
-  for (const [old, id] of Object.entries(LEGACY_EQUIPMENT)) assert(ITEMS[id] && !(old in ITEMS), `${old} → ${id}`);
   for (const r of [...SMITH_RECIPES, ...REFINE_RECIPES]) for (const it of Object.keys(r.cost)) assert(ITEMS[it as ItemId], `${r.id}: ${it}`);
   assert(!RECIPES.some((r) => eqOf(r.out)), 'equipment in RECIPES');
   return `${SMITH_RECIPES.length} recipes`;
@@ -146,11 +141,11 @@ check('data: 18 bases × 10 tiers exist as items, stats grow with every tier, al
 
 check('recipes: every requirement has its own reason; none missing = no reasons; the plan only from tier 3', () => {
   for (const r of SMITH_RECIPES) {
-    const none = smithBlock(r, { smith: 0, plans: new Set(), station: -1, count: () => 0 }, (i) => i);
+    const none = smithBlock(r, { smith: 0, plans: new Set(), level: () => 0, count: () => 0 }, (i) => i);
     assert(none.filter((b) => b.kind === 'material').length === Object.keys(r.cost).length, `${r.id}: materials`);
     assert(none.some((b) => b.kind === 'smith') && none.some((b) => b.kind === 'station') && none.some((b) => b.kind === 'plan') === r.tier >= PLAN_MIN_TIER, `${r.id}: ${json(none)}`);
     assert(none.every((b) => b.text.length > 0), r.id);
-    assert(!smithBlock(r, { smith: r.smith, plans: new Set(r.plan ? [r.plan] : []), station: STATION_RANK[r.station], count: () => 1e6 }, (i) => i).length, `${r.id} still blocked`);
+    assert(!smithBlock(r, { smith: r.smith, plans: new Set(r.plan ? [r.plan] : []), level: (st) => (st === r.station ? r.lv : 0), count: () => 1e6 }, (i) => i).length, `${r.id} still blocked`);
   }
 });
 
@@ -189,14 +184,14 @@ check('quality odds: always sum to 1, shift up with the smith level and the arti
   return `q4 at the recipe's level ${(qualityOdds(10, 10)[4] * 100).toFixed(1)} %, far above ${(qualityOdds(100, 10)[4] * 100).toFixed(1)} %`;
 });
 
-check('slots: sanitize keeps q / dur on equipment only, clamps them, drops defaults; old ids migrate with rarity, affixes and level', () => {
+check('slots: sanitize keeps q / dur on equipment only, clamps them, drops defaults; an unknown item id becomes an empty slot', () => {
   const s = sanitizeSlots([
     { item: 'eq_sword_t3', qty: 1, q: 3, dur: 50 },
     { item: 'eq_sword_t1', qty: 1, q: 1, dur: 9999 },
     { item: 'eq_sword_t1', qty: 1, q: 9, dur: -5 },
     { item: 'wood', qty: 5, q: 4, dur: 1 },
     { item: 'stone_axe', qty: 1, q: 4, dur: 12 },
-    { item: 'royal_armor', qty: 1, lvl: 5, rar: 4, aff: [{ id: 'vit', v: 7 }, { id: 'def', v: 9 }, { id: 'str', v: 6 }] },
+    { item: 'eq_armor_t5', qty: 1, lvl: 5, rar: 4, aff: [{ id: 'vit', v: 7 }, { id: 'def', v: 9 }, { id: 'str', v: 6 }] },
     { item: 'guardian_sword', qty: 1, lvl: 2 },
     { item: 'eq_ring_t1', qty: 1, q: 2, dur: 3 },
   ], 8);
@@ -206,7 +201,7 @@ check('slots: sanitize keeps q / dur on equipment only, clamps them, drops defau
   assert(json(s[3]) === json({ item: 'wood', qty: 5 }), json(s[3]));
   assert(s[4]!.q === undefined && s[4]!.dur === 12, json(s[4]));
   assert(s[5]!.item === 'eq_armor_t5' && s[5]!.lvl === 5 && s[5]!.rar === 4 && s[5]!.aff?.length === 3, json(s[5]));
-  assert(s[6]!.item === 'eq_greatsword_t4' && s[6]!.lvl === 2, json(s[6]));
+  assert(s[6] === null, json(s[6]));
   assert(s[7]!.dur === undefined && slotMaxDur(s[7]) === 0 && !slotBroken(s[7]), json(s[7]));
 });
 
@@ -272,10 +267,10 @@ const stand = (c: Client) => {
 };
 let station: Building | null = null;
 /** Puts one station of `type` next to the spot (removing the last one). */
-const setStation = (type: Building['type'] | null, owner = A.p.name): Building | null => {
+const setStation = (type: Building['type'] | null, owner = A.p.name, lvl = 1): Building | null => {
   if (station) world.removeBuilding(station);
   station = null;
-  if (type) station = world.addBuilding(type, Math.floor(at.x) + 1, Math.floor(at.y) + 1, owner);
+  if (type) station = world.addBuilding(type, Math.floor(at.x) + 1, Math.floor(at.y) + 1, owner, { lvl });
   return station;
 };
 const reset = (level = 100, smith = 100) => {
@@ -346,16 +341,16 @@ check('smithCraft refusals: every reason in the toast, nothing taken (level, pla
   let mark = A.msgs.length;
   send(A, { t: 'smithCraft', recipe: 'sm_sword_t5' });
   const t = toasts(A, mark).join();
-  assert(/thợ rèn 40/.test(t) && /bản vẽ/.test(t) && /Lò rèn cao cấp/.test(t) && /Thiếu/.test(t) && !A.p.smithJob, t);
+  assert(/thợ rèn 40/.test(t) && /bản vẽ/.test(t) && /Lò rèn cấp 5/.test(t) && /Thiếu/.test(t) && !A.p.smithJob, t);
   reset(100, 100);
-  for (const [type, owner] of [[null, ''], ['workbench', A.p.name], ['advanced_forge', B.p.name]] as [Building['type'] | null, string][]) {
-    setStation(type, owner);
+  for (const [type, owner, lvl] of [[null, '', 1], ['workbench', A.p.name, 3], ['forge', A.p.name, 4], ['tailor_shop', A.p.name, 10], ['forge', B.p.name, 10]] as [Building['type'] | null, string, number][]) {
+    setStation(type, owner, lvl);
     give(A.p, costOf('sm_sword_t5'));
     const before = stock(A.p);
     send(A, { t: 'smithCraft', recipe: 'sm_sword_t5' });
-    assert(!A.p.smithJob && stock(A.p) === before, `${type} of ${owner || 'nobody'} worked`);
+    assert(!A.p.smithJob && stock(A.p) === before, `${type} ${lvl} of ${owner || 'nobody'} worked`);
   }
-  setStation('legendary_forge');
+  setStation('forge', A.p.name, 10);
   for (const m of [{ recipe: 'sm_sword_t5', qty: 2 }, { recipe: 'rf_iron', qty: 0 }, { recipe: 'rf_iron', qty: 31 }, { recipe: 'rf_iron', qty: 1.5 }, { recipe: 'nope' }, { recipe: 7 }, { recipe: '__proto__' }]) {
     send(A, { t: 'smithCraft', ...m });
     assert(!A.p.smithJob, `accepted ${json(m)}`);
@@ -457,7 +452,7 @@ check('bag full at the end: the piece waits (saved too) and arrives when there i
 
 check('refining: qty × output, materials and time (capped), XP; 30 at most', () => {
   reset(100, 30);
-  setStation('forge');
+  setStation('forge', A.p.name, 2);
   const r = REFINE_RECIPES.find((x) => x.id === 'rf_iron')!;
   give(A.p, r.cost as Cost, 30);
   send(A, { t: 'smithCraft', recipe: 'rf_iron', qty: 30 });
@@ -623,7 +618,7 @@ check('durability: a monster hit wears every worn defensive piece, not jewels or
 
 check('repair: own station, smith level and materials; keeps everything else; XP only for restored points; full = refused and free', () => {
   reset(100, 1);
-  setStation('forge');
+  setStation('forge', A.p.name, 3);
   const piece: Slot = { item: 'eq_sword_t3', qty: 1, lvl: 3, rar: 1, aff: [{ id: 'str', v: 2 }], q: 2, dur: 0 };
   A.p.inv[0] = structuredClone(piece);
   const need = repairMats('eq_sword_t3', 1) as Cost;
@@ -895,34 +890,6 @@ check('holy staff heals the most injured one near (capped); grimoire: every 4th 
   assert(Math.abs(extra - 2 * d[0]) <= 3, `spirit ${extra}, hit ${d[0]}`);
 });
 
-// ---------------------------------------------------------------- old saves
-
-check('migration: an old save keeps every piece with level, rarity and affixes; the old worn weapon lands in the bag or waits; crafts and equips after', () => {
-  const inv = [
-    { item: 'stone_sword', qty: 1, lvl: 3, rar: 2, aff: [{ id: 'str', v: 4 }, { id: 'crit', v: 3 }] },
-    { item: 'bow', qty: 1 },
-    { item: 'wood', qty: 40 },
-  ];
-  const old = {
-    name: 'alice', x: A.p.x, y: A.p.y, level: 22, inv,
-    equip: { weapon: { item: 'crystal_hammer', qty: 1, lvl: 4 }, armor: { item: 'royal_armor', qty: 1, rar: 3, lvl: 1 }, hands: { item: 'hunter_gloves', qty: 1 }, feet: { item: 'crystal_boots', qty: 1 }, cloak: { item: 'warm_cloak', qty: 1 } },
-  };
-  const p = playerFromSave('alice', JSON.parse(json(old)) as never, world);
-  assert(p.inv[0]?.item === 'eq_sword_t1' && p.inv[0].lvl === 3 && p.inv[0].rar === 2 && p.inv[0].aff?.length === 2 && p.inv[1]?.item === 'eq_bow_t1', json(p.inv.slice(0, 3)));
-  assert(p.equip.armor?.item === 'eq_armor_t5' && p.equip.hands?.item === 'eq_hands_t2' && p.equip.feet?.item === 'eq_feet_t4' && p.equip.cloak?.item === 'warm_cloak', json(p.equip));
-  const hammer = p.inv.find((s) => s?.item === 'eq_hammer_t4');
-  assert(hammer?.lvl === 4 && !p.owed.length, 'the worn weapon is gone');
-  assert(p.smith.level === 1 && p.plans.size === 0, 'smith');
-  // A full bag: it waits.
-  const full = playerFromSave('alice', JSON.parse(json({ ...old, inv: Array.from({ length: INV_SIZE }, () => ({ item: 'stone_axe', qty: 1 })) })) as never, world);
-  assert(full.owed.length === 1 && full.owed[0].item === 'eq_hammer_t4' && full.owed[0].lvl === 4, json(full.owed));
-  // Twice through the save: the same things.
-  const twice = playerFromSave('alice', JSON.parse(json(playerToSave(p))), world);
-  assert(json(twice.inv) === json(p.inv) && json(twice.equip) === json(p.equip), 'second load differs');
-  const again = playerFromSave('alice', JSON.parse(json(playerToSave(full))), world);
-  assert(json(again.owed) === json(full.owed), 'owed differs');
-});
-
 check('sanitize: broken saved smith, plans, job and owed fields never throw or create items', () => {
   const save = JSON.parse(json(playerToSave(A.p)));
   for (const bad of [null, 7, 'x', [], {}, [null, 3, { item: 'nope', qty: 1 }, { item: 'eq_sword_t1', qty: -4 }]]) {
@@ -933,34 +900,19 @@ check('sanitize: broken saved smith, plans, job and owed fields never throw or c
   assert(t.q === 4 && t.dur === undefined && slotMaxDur(t) === eqMaxDur('sword', 1, 4), json(t));
 });
 
-check('stations: the forges need their smith level to build; everything they serve below works too', () => {
-  for (const [st, def] of Object.entries(SMITH_STATIONS)) {
-    if (st === 'workbench') continue;
-    assert(def.smith > 1 && def.tiers.every((t) => EQ_TIERS[t].smith >= def.smith - 10), st);
+check('tier 1 at the workbench too; higher tiers only at their own building at level = tier', () => {
+  for (const [recipe, type, lvl, ok] of [
+    ['sm_sword_t1', 'workbench', 1, true], ['sm_bow_t1', 'workbench', 1, true], ['sm_sword_t2', 'workbench', 3, false],
+    ['sm_bow_t3', 'forge', 10, false], ['sm_bow_t3', 'carpenter_shop', 2, false], ['sm_bow_t3', 'carpenter_shop', 3, true],
+    ['sm_hands_t4', 'tailor_shop', 5, true], ['sm_ring_t1', 'jewel_bench', 1, true], ['sm_staff_t6', 'enchant_table', 6, true], ['sm_staff_t6', 'enchant_table', 5, false],
+  ] as [string, Building['type'], number, boolean][]) {
+    reset(100, 100);
+    setStation(type, A.p.name, lvl);
+    give(A.p, costOf(recipe));
+    const before = stock(A.p);
+    send(A, { t: 'smithCraft', recipe });
+    assert(!!A.p.smithJob === ok && stock(A.p) === before, `${recipe} at ${type} ${lvl}: ${json(A.p.smithJob)}`);
   }
-  reset(100, 1);
-  setStation(null);
-  A.p.inv = emptyInventory(INV_SIZE);
-  give(A.p, SMITH_STATIONS.advanced_forge.cost as Cost);
-  const before = stock(A.p);
-  const mark = A.msgs.length;
-  let tile = { x: 0, y: 0 };
-  for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (!placementError(game, A.p, 'advanced_forge', Math.floor(at.x) + x, Math.floor(at.y) + y) && Math.hypot(x, y) < 2.5) tile = { x: Math.floor(at.x) + x, y: Math.floor(at.y) + y };
-  send(A, { t: 'build', type: 'advanced_forge', ...tile });
-  assert(stock(A.p) === before && toasts(A, mark).some((t) => /cấp thợ rèn 30/.test(t)), `built: ${toasts(A, mark)}`);
-  A.p.smith = { level: 30, xp: 0 };
-  send(A, { t: 'build', type: 'advanced_forge', ...tile });
-  const b = world.buildingObjAt(tile.x, tile.y);
-  assert(b?.type === 'advanced_forge' && stock(A.p) === '{}', `not built: ${toasts(A, mark)}`);
-  station = b;
-  // A workbench recipe next to the advanced forge.
-  A.p.inv = emptyInventory(INV_SIZE);
-  addItem(A.p.inv, 'wood', 10);
-  addItem(A.p.inv, 'iron_ore', 12);
-  addItem(A.p.inv, 'copper_ore', 4);
-  send(A, { t: 'craft', recipe: 'iron_axe' });
-  assert(countItem(A.p.inv, 'iron_axe') === 1, 'an advanced forge is no workbench');
-  // Rarity still from the crafting table only.
   assert(CRAFT_RARITY_WEIGHTS.length === 6 && QUALITY_IDS.length === 5, 'tables');
 });
 

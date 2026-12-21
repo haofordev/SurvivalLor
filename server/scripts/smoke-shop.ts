@@ -273,7 +273,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   await step('upgrade: refused without a workbench near; the shopper builds one by the core; refused without materials there', async () => {
     await walkInside();
     await topUp(itemUpgradeCost(1));
-    const outside = await expectError(shopper, () => shopper.send({ t: 'itemUpgrade', slot: toolSlot() }), /bàn chế tạo/);
+    const outside = await expectError(shopper, () => shopper.send({ t: 'itemUpgrade', slot: toolSlot() }), /Bàn chế tạo/);
     // Build a workbench on a free tile next to the shopper.
     const cost = adjustedBuildCost(BUILDINGS.workbench.cost, eff(shopper.me!));
     await topUp(cost);

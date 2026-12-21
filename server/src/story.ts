@@ -141,8 +141,8 @@ export class StorySystem {
         return (lairs?.eligibleCount?.(p.key) ?? 0) >= 1;
       }
       case 'craft':
-        // Owning one counts at any check: tools are crafted only while you own none (craftOnce), so a player
-        // whose bow sits in the house storage could otherwise never finish the goal.
+        // Owning one counts at any check: a player whose bow sits in the house storage could
+        // otherwise only finish the goal with another one.
         if ((ev?.kind === 'craft' && ev.item === c.item) || ownsItem(p.inv, this.game.storedTools(p.key), c.item)) return true;
         // An equipment weapon stands for its kind: any ranged or magic weapon counts for a bow, any tier.
         return isRanged(c.item) && this.owned(p).some(isRanged);
@@ -160,7 +160,7 @@ export class StorySystem {
     for (let guard = 0; guard <= STORY.length; guard++) {
       const g = STORY[p.goal];
       if (!g) return;
-      // The journal page of the goal in progress (shown once, when it starts or on the next check of an old save).
+      // The journal page of the goal in progress (shown once, when it starts).
       if (g.journal) unlockJournal(this.game, p, g.id, g.journal, `📖 Nhật ký: ${g.title}`);
       if (!this.met(p, g, ev)) return;
       this.complete(p, g);

@@ -243,7 +243,12 @@ export function tauntTarget(m: Monster, now: number): string | undefined {
 /** The SelfState.status list of a player. */
 export function selfStatusList(p: Player, now: number): { id: StatusId; sec: number; power: number }[] | undefined {
   const out: { id: StatusId; sec: number; power: number }[] = [];
-  for (const s of p.status) if (s.until > now) out.push({ id: s.id, sec: Math.ceil((s.until - now) * 10) / 10, power: round2(s.power) });
+  for (const s of p.status) {
+    if (s.until <= now) continue;
+    // One line per buff: the strongest one works (a potion and a skill may both be running).
+    if (STATUSES[s.id].kind === 'buff' && p.status.some((x) => x !== s && x.id === s.id && x.until > now && (x.power > s.power || (x.power === s.power && x.until > s.until)))) continue;
+    out.push({ id: s.id, sec: Math.ceil((s.until - now) * 10) / 10, power: round2(s.power) });
+  }
   return out.length ? out : undefined;
 }
 

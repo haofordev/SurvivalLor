@@ -487,47 +487,6 @@ const BUILDING_DRAW: Partial<Record<Exclude<BuildingType, 'core'>, () => Sprite>
       line(g, 0.42, -0.1, 0.58, -0.1);
       line(g, 0.42, -0.04, 0.58, -0.04);
     }),
-  workbench: () =>
-    makeSprite(0, -0.25, 1, 1.25, (g) => {
-      shadow(g, 0.5, 0.9, 0.46, 0.1);
-      g.fillStyle = '#5d3f24';
-      g.fillRect(0.12, 0.4, 0.09, 0.52);
-      g.fillRect(0.79, 0.4, 0.09, 0.52);
-      g.fillStyle = '#b08850';
-      rrect(g, 0.04, -0.15, 0.92, 0.6, 0.04);
-      g.fill();
-      g.fillStyle = '#8a6638';
-      g.fillRect(0.04, 0.42, 0.92, 0.12);
-      g.strokeStyle = 'rgba(60,40,20,0.5)';
-      g.lineWidth = 0.02;
-      line(g, 0.04, 0.05, 0.96, 0.05);
-      line(g, 0.04, 0.25, 0.96, 0.25);
-      // saw
-      g.fillStyle = '#c8c8d0';
-      g.beginPath();
-      g.moveTo(0.14, -0.02);
-      g.lineTo(0.5, -0.06);
-      g.lineTo(0.5, 0.06);
-      g.lineTo(0.14, 0.06);
-      g.closePath();
-      g.fill();
-      g.fillStyle = '#7a4a28';
-      g.fillRect(0.5, -0.07, 0.1, 0.14);
-      // hammer
-      g.strokeStyle = '#7a4a28';
-      g.lineWidth = 0.05;
-      line(g, 0.62, 0.32, 0.84, 0.12);
-      g.fillStyle = '#707078';
-      g.save();
-      g.translate(0.84, 0.12);
-      g.rotate(-0.75);
-      g.fillRect(-0.09, -0.04, 0.18, 0.08);
-      g.restore();
-      g.strokeStyle = 'rgba(0,0,0,0.4)';
-      g.lineWidth = 0.03;
-      rrect(g, 0.04, -0.15, 0.92, 0.69, 0.04);
-      g.stroke();
-    }),
   bed: () =>
     makeSprite(0, 0, 1, 1, (g) => {
       shadow(g, 0.5, 0.92, 0.44, 0.08);

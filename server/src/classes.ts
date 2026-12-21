@@ -5,7 +5,7 @@
  *
  * - look: free; the first one sets lookSet (first-login look picker).
  * - attrAdd: spends free points (power.attrPoints). attrReset: out of combat, anywhere, free.
- * - reforge: an inventory weapon / gear piece of rarity ≥ 1, one reforge_stone, workbench rule (like itemUpgrade);
+ * - reforge: an inventory weapon / gear piece of rarity ≥ 1, one reforge_stone, where it is made, at an enchanting table or a smith NPC;
  *   new affixes rolled for the same rarity, leaning to the player's class.
  */
 import {
@@ -47,7 +47,7 @@ import {
 } from '../../shared/index';
 import { protect } from './protection';
 import type { Game, Session } from './game';
-import { canUpgradeHere } from './buildings';
+import { canWorkOn } from './stations';
 import { log } from './log';
 import { refreshPower, type Player } from './players';
 import { itemList } from './starter';
@@ -179,10 +179,7 @@ export function handleReforge(game: Game, s: Session, p: Player, m: Msg): void {
     game.toast(s, 'Chỉ rèn lại được vũ khí, trang bị từ độ hiếm Tốt trở lên', 'error');
     return;
   }
-  if (!canUpgradeHere(game, p)) {
-    game.toast(s, 'Cần đứng gần bàn chế tạo của mình hoặc thợ rèn để rèn lại', 'error');
-    return;
-  }
+  if (!canWorkOn(game, s, p, slot.item, true)) return;
   if (countItem(p.inv, 'reforge_stone') < 1) {
     game.toast(s, `Cần 1 ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name}`, 'error');
     return;

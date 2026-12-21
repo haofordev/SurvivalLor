@@ -165,10 +165,6 @@
   color: #8fb8ff;
 }
 
-.craft-returns {
-  font-size: 11px;
-}
-
 .craft-row.locked .craft-icon {
   filter: grayscale(0.8);
   opacity: 0.7;

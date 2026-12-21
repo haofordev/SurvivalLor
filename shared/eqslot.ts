@@ -9,13 +9,8 @@
  *   a broken or too-high weapon is bare hands: no damage, trait, rarity, upgrade, affix, skill use or gathering.
  */
 import { ITEMS } from './data';
-import { DEFAULT_QUALITY, EQ_BASES, EQ_TIERS, LEGACY_EQUIPMENT, QUALITIES, TOOL_DUR, eqMaxDur, eqOf, type Quality } from './equipment';
+import { DEFAULT_QUALITY, EQ_BASES, EQ_TIERS, QUALITIES, TOOL_DUR, eqMaxDur, eqOf, type Quality } from './equipment';
 import type { ItemId, Slot } from './types';
-
-/** An old weapon / gear id → its equipment item; any other id unchanged. Every raw saved item id goes through this. */
-export function migrateItemId(raw: unknown): unknown {
-  return typeof raw === 'string' && Object.prototype.hasOwnProperty.call(LEGACY_EQUIPMENT, raw) ? LEGACY_EQUIPMENT[raw] : raw;
-}
 
 /** Only equipment (tiers) has a quality. */
 export function hasQuality(item: ItemId): boolean {

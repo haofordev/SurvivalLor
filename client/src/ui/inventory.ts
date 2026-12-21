@@ -3,7 +3,7 @@
  * (trang bị, shared/gear.ts): right-click a gear piece in the bag to wear it, or pick it and click its slot;
  * click or right-click a worn slot to take the piece off.
  */
-import { GEAR_PART_INFO, HOTBAR_SIZE, INV_SIZE, ITEMS, countItem, freshOf, gearPart, perishable, slotRarity } from '../../../shared/index';
+import { GEAR_PART_INFO, HOTBAR_SIZE, INV_SIZE, ITEMS, freshOf, gearPart, perishable, isUpgradeable } from '../../../shared/index';
 import type { Equipment, GearPart, Inventory } from '../../../shared/index';
 import { el } from '../util/dom';
 import { EquipView, equipSig } from './gear';
@@ -11,6 +11,7 @@ import { itemTip, renderSlot, slotExtraSig, slotNameEl } from './items';
 import { Panel } from './panel';
 import { toast } from './toast';
 import { bindTip } from './tooltip';
+import { workPlace } from './where';
 
 export interface InventoryDeps {
   getInv(): Inventory;
@@ -26,12 +27,6 @@ export interface InventoryDeps {
   equip(slot: number): void;
   /** Take off the piece worn in `part` (C2S unequip). */
   unequip(part: GearPart): void;
-  /** Re-roll the affixes of the item in slot `slot` with a reforge stone (C2S reforge). */
-  reforge(slot: number): void;
-  /** Repair (C2S repairItem): the panel shows cost and what is missing (ui/smith.ts repairBox). */
-  repairBox(where: 'bag', slot: number): HTMLElement | null;
-  /** Inside the own / a town member's claim (the reforge button shows there; the server checks the workbench). */
-  atHome(): boolean;
 }
 
 interface Cell {
@@ -110,8 +105,7 @@ export class InventoryPanel extends Panel {
     const inv = this.deps.getInv();
     const sel = this.deps.getSel();
     const equip = this.deps.getEquip();
-    const home = this.deps.atHome();
-    let sig = `${this.deps.getLevel()}|${sel}|${this.picked}|${equipSig(equip)}|${home}|`;
+    let sig = `${this.deps.getLevel()}|${sel}|${this.picked}|${equipSig(equip)}|`;
     for (let i = 0; i < INV_SIZE; i++) {
       const s = inv[i];
       sig += s ? `${s.item}:${s.qty}:${slotExtraSig(s)},` : '-,';
@@ -125,11 +119,11 @@ export class InventoryPanel extends Panel {
     });
     const picked = this.picked >= 0 ? inv[this.picked] : null;
     this.gear.render(equip, picked && gearPart(picked.item) ? picked : null);
-    this.renderActions(inv, picked ?? null, home);
+    this.renderActions(picked ?? null);
   }
 
-  /** Under the bag: what can be done with the picked item: throw it away (🗑️), and reforge for items with rarity ≥ 1. */
-  private renderActions(inv: Inventory, picked: Inventory[number], home: boolean): void {
+  /** Under the bag: what can be done with the picked item: throw it away (🗑️), and where it is worked on. */
+  private renderActions(picked: Inventory[number]): void {
     if (!picked) {
       this.actions.classList.add('hidden');
       return;
@@ -137,25 +131,7 @@ export class InventoryPanel extends Panel {
     const slot = this.picked;
     this.actions.classList.remove('hidden');
     this.actions.replaceChildren(slotNameEl(picked, 'inv-act-name'), ...this.discardControls(slot, picked.qty));
-    const fix = this.deps.repairBox('bag', slot);
-    if (fix) this.actions.append(fix);
-    if (slotRarity(picked) < 1) return;
-    const stones = countItem(inv, 'reforge_stone');
-    const why = stones <= 0 ? `Cần ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name} (chế tạo từ nguyên liệu quái)` : !home ? 'Đứng gần bàn chế tạo để rèn lại' : '';
-    this.actions.append(
-      el('span', { class: 'muted', text: why || `Có ${stones} ${ITEMS.reforge_stone.icon}` }),
-      el('button', {
-        class: 'btn btn-small btn-reforge',
-        text: `${ITEMS.reforge_stone.icon} Rèn lại chỉ số phụ`,
-        disabled: !!why,
-        title: why || 'Đổi ngẫu nhiên các chỉ số phụ (giữ món, độ hiếm, cấp nâng cấp). Tốn 1 Đá rèn.',
-        onclick: () => {
-          this.deps.reforge(slot);
-          this.picked = -1;
-          this.refresh(true);
-        },
-      }),
-    );
+    if (isUpgradeable(picked.item)) this.actions.append(el('span', { class: 'muted', text: `Nâng cấp, sửa: ${workPlace(picked.item)}` }));
   }
 
   /** 🗑️ Bỏ: a quantity box (stacks) and a button that needs a second press within 4 s. */

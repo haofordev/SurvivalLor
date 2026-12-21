@@ -457,7 +457,7 @@ function testGame(seed: number): void {
     return `${sa.monsters.length} monsters in A's snap`;
   });
 
-  check(`${tag} inside: house actions, drinking, stations and gathering are refused; crafting without a station works`, () => {
+  check(`${tag} inside: house actions, drinking, gathering and every craft are refused`, () => {
     let mark = A.msgs.length;
     for (const t of ['drink', 'treasureOpen', 'gearUpgrade', 'fish', 'smithCraft', 'repairItem', 'npcForge']) game.handleMessage(A.s, { t, part: 'armor', id: 'x' });
     const refused = toasts(A, mark).filter((t) => t === 'Không làm được trong hầm ngục').length;
@@ -467,12 +467,11 @@ function testGame(seed: number): void {
     addItem(A.p.inv, 'stone', 50);
     addItem(A.p.inv, 'fiber', 50);
     mark = A.msgs.length;
-    addItem(A.p.inv, 'iron_ore', 50);
-    addItem(A.p.inv, 'copper_ore', 50);
-    game.handleMessage(A.s, { t: 'craft', recipe: 'iron_axe' });
-    assert(toasts(A, mark).some((t) => /^Không có .+ trong hầm ngục$/.test(t)) && !countItem(A.p.inv, 'iron_axe'), `iron axe: ${toasts(A, mark)}`);
+    // A building at the same coordinates of the open world does not count down here.
+    const benchHere = world.addBuilding('workbench', Math.floor(A.p.x), Math.floor(A.p.y), A.p.name);
     game.handleMessage(A.s, { t: 'craft', recipe: 'arrow' });
-    assert(countItem(A.p.inv, 'arrow') >= 10, `arrows ${countItem(A.p.inv, 'arrow')}`);
+    if (benchHere) world.removeBuilding(benchHere);
+    assert(toasts(A, mark).some((t) => /Đứng gần Xưởng mộc/.test(t)) && !countItem(A.p.inv, 'arrow'), `arrows: ${toasts(A, mark)}`);
     const node = [...world.nodes.values()][0];
     const hp = node.hp;
     A.p.lastHitAt = -1e9;
@@ -1025,7 +1024,7 @@ function testGame(seed: number): void {
     const raw = JSON.parse(JSON.stringify(playerToSave(p)));
     const back = playerFromSave(p.key, raw, world);
     assert(json(back.equip) === json(p.equip) && back.gear.def === p.gear.def, `reload ${json(back.equip)}`);
-    raw.equip = { armor: { item: 'eq_feet_t2', qty: 1 }, weapon: { item: 'nope', qty: 1 }, feet: { item: 'royal_boots', qty: 3, lvl: 99 } };
+    raw.equip = { armor: { item: 'eq_feet_t2', qty: 1 }, weapon: { item: 'nope', qty: 1 }, feet: { item: 'eq_feet_t5', qty: 3, lvl: 99 } };
     const bad = playerFromSave(p.key, raw, world);
     assert(!bad.equip.armor && !('weapon' in bad.equip) && bad.equip.feet?.item === 'eq_feet_t5' && bad.equip.feet?.qty === 1 && (bad.equip.feet.lvl ?? 0) <= 5, `sanitized ${json(bad.equip)}`);
     return `steel armor +1: def ${p.gear.def}`;

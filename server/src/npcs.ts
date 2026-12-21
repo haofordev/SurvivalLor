@@ -151,7 +151,7 @@ export class NpcSystem {
     this.ai = new NpcAiSystem(game);
   }
 
-  private sites(): NpcSite[] {
+  sites(): NpcSite[] {
     return atlasOf(this.game)?.npcs ?? [];
   }
 
@@ -177,7 +177,18 @@ export class NpcSystem {
   /** Within SMITH_RANGE of a smith NPC at work (awake, forge standing) in the open world: item / gear upgrades allowed. */
   nearSmith(p: Player): boolean {
     if (p.dungeon) return false;
-    return this.sites().some((n) => n.role === 'smith' && !this.hidden(n) && this.dist(p, n) <= SMITH_RANGE && !this.ai.block(n.id, true));
+    return this.smithsNear(p).some((n) => !this.ai.block(n.id, true));
+  }
+
+  /** Why the smith standing next to `p` does not work now; null = none near, or one is working. */
+  smithClosed(p: Player): string | null {
+    if (this.nearSmith(p)) return null;
+    const n = this.smithsNear(p)[0];
+    return n ? this.ai.block(n.id, true) : null;
+  }
+
+  private smithsNear(p: Player): NpcSite[] {
+    return this.sites().filter((n) => n.role === 'smith' && !this.hidden(n) && this.dist(p, n) <= SMITH_RANGE);
   }
 
   /** In talking range of NPC `n` (open world). */

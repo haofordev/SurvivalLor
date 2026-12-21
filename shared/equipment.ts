@@ -222,26 +222,3 @@ export const TOOL_DUR = 240;
 export function eqMaxDur(base: EqBase, tier: EqTier, quality: Quality = DEFAULT_QUALITY): number {
   return Math.round(EQ_TIERS[tier].dur * EQ_BASES[base].dur * QUALITIES[quality].dur);
 }
-
-// ---------------------------------------------------------------- old items
-
-/** Pre-rework weapons and gear → their equipment item (saves, chests, market listings, quests, drops, starters). */
-export const LEGACY_EQUIPMENT: Record<string, EqItemId> = {
-  spear: 'eq_spear_t1',
-  stone_sword: 'eq_sword_t1',
-  bow: 'eq_bow_t1',
-  wood_staff: 'eq_staff_t1',
-  guardian_sword: 'eq_greatsword_t4',
-  hunter_knife: 'eq_dagger_t2',
-  hunter_vest: 'eq_armor_t2',
-  hunter_gloves: 'eq_hands_t2',
-  hunter_boots: 'eq_feet_t2',
-  crystal_hammer: 'eq_hammer_t4',
-  crystal_armor: 'eq_armor_t4',
-  crystal_gloves: 'eq_hands_t4',
-  crystal_boots: 'eq_feet_t4',
-  royal_scepter: 'eq_staff_t5',
-  royal_armor: 'eq_armor_t5',
-  royal_gloves: 'eq_hands_t5',
-  royal_boots: 'eq_feet_t5',
-};

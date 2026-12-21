@@ -1,6 +1,6 @@
 /**
  * NPC shop (shopBuy / shopSell: at trader NPCs since the economy round, server traders.ts) and
- * tool / weapon / gear upgrades (itemUpgrade: Slot.lvl +1 at the workbench; worn gear: gear.ts). Rules and numbers: shared/shop.ts.
+ * tool / weapon / gear upgrades (itemUpgrade: Slot.lvl +1 where the item is made; worn gear: gear.ts). Rules and numbers: shared/shop.ts.
  */
 import {
   INV_SIZE,
@@ -23,7 +23,7 @@ import {
 import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
-import { canUpgradeHere } from './buildings';
+import { canWorkOn } from './stations';
 import type { Player } from './players';
 import { isInt } from './util';
 import { giveXpWithFx } from './xp';
@@ -49,7 +49,7 @@ export function handleItemUpgrade(game: Game, s: Session, p: Player, m: Msg): vo
 
 /**
  * Upgrades a tool / weapon / gear piece one level in place (an inventory slot, or a worn piece: gear.ts), paying
- * itemUpgradeCost(next, item) at the workbench. Toasts the result. Returns true on success (the caller refreshes
+ * itemUpgradeCost(next, item) at the building that makes it or a smith NPC (stations.ts canWorkOn). Toasts the result. Returns true on success (the caller refreshes
  * cached gear stats for a worn piece).
  */
 export function upgradeItem(game: Game, s: Session, p: Player, slot: Slot): boolean {
@@ -63,11 +63,7 @@ export function upgradeItem(game: Game, s: Session, p: Player, slot: Slot): bool
     game.toast(s, `Đã nâng cấp tối đa (+${ITEM_MAX_LEVEL})`, 'error');
     return false;
   }
-  // Build mode 2026-12-18 (H): near an own / town workbench, or a smith NPC (buildings.ts canUpgradeHere).
-  if (!canUpgradeHere(game, p)) {
-    game.toast(s, 'Cần đứng gần bàn chế tạo của mình hoặc thợ rèn để nâng cấp', 'error');
-    return false;
-  }
+  if (!canWorkOn(game, s, p, slot.item)) return false;
   const to = from + 1;
   // Round B: smith talent (itemUpgradeCostFor, same cost as the client shows).
   const cost = itemUpgradeCostFor(to, slot.item, p.eff);

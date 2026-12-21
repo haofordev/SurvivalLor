@@ -1,9 +1,8 @@
 /**
- * Blacksmithing UI (2026-12-21, shared/smithing.ts):
- * - ForgeView: the "⚒ Rèn" tab of the crafting panel. Smith level bar, the running job with cancel, the last result as a
- *   card, family + tier choice (or refining), the recipe list where every kind of missing requirement has its own look, and
- *   the detail pane: stats, materials have / need, quality odds, duration and every reason from smithBlock.
- * - repairBox: cost, reasons and button to repair one piece (bag or worn) at the own forge.
+ * Blacksmithing parts shared by the building panel (ui/station.ts), the item work list (ui/upgrade.ts) and the smith NPC:
+ * - craftViewOf: what the shared requirement checks read; stateOf / reasonList: missing requirements, each kind with its own look;
+ * - matRows, oddsBar, JobBar, resultCard;
+ * - repairBox: cost, reasons and button to repair one piece (bag or worn) at the building that makes it;
  * - SmithNpcPanel: the blacksmith NPC's window: repair for coins, forge tiers 1..NPC_SMITH_MAX_TIER, upgrades.
  * The server decides everything; this file only mirrors its rules with the shared functions.
  */
@@ -18,27 +17,20 @@ import {
   ITEMS,
   NPC_SMITH_MAX_TIER,
   PLAN_FAMILIES,
-  PLAN_MIN_TIER,
   PLAN_SOURCES,
   QUALITIES,
   QUALITY_IDS,
-  REFINE_MAX_QTY,
-  REFINE_RECIPES,
   SMITH_MATERIALS,
   SMITH_MAX,
-  SMITH_STATIONS,
-  SMITH_STATION_IDS,
   STATION_RANGE,
-  STATION_RANK,
   countItem,
   eqOf,
+  itemStation,
+  stationNeedText,
+  stationServes,
   npcRepairCoins,
-  planId,
   qualityOdds,
-  refineBlock,
   refineRecipe,
-  refineSec,
-  refineXp,
   repairMats,
   repairSmithLevel,
   slotDur,
@@ -46,25 +38,27 @@ import {
   slotQuality,
   slotWear,
   smithBlock,
-  smithCraftXp,
   smithRecipe,
-  stationForTier,
 } from '../../../shared/index';
-import type { C2S, EqFamily, EqPart, EqTier, ItemId, S2C, SelfState, Slot, SmithBlock, SmithRecipe, SmithStation, SmithView } from '../../../shared/index';
+import type { C2S, CraftStation, CraftView, EqFamily, EqPart, EqTier, ItemId, S2C, SelfState, Slot, SmithBlock, SmithRecipe, SmithView, TalentEffects } from '../../../shared/index';
 import { el } from '../util/dom';
 import { durColor, inlineIcon, itemCard, setItemIcon } from './itemCard';
 import { itemTip, renderSlot, slotExtraSig, slotNameEl } from './items';
 import { Panel } from './panel';
+import { UpgradeList } from './upgrade';
 import { bindTip } from './tooltip';
 import './smith.css';
 
 export type SmithDone = Extract<S2C, { t: 'smithDone' }>;
-type Mode = EqFamily | 'refine';
 
 export interface SmithDeps {
   me(): SelfState;
-  /** Best smithing station (own or town) in reach as STATION_RANK, −1 = none. */
-  stationRank(): number;
+  /** Best level of that building (own or town) within STATION_RANGE, 0 = none. */
+  level(station: CraftStation): number;
+  /** At a smith NPC: every item can be upgraded and reforged there. */
+  nearSmith(): boolean;
+  /** Own talent effects (upgrade costs, stat previews). */
+  effects(): TalentEffects;
   /** Extra quality odds from talents (qualityOdds bonus). */
   qualityBonus(): number;
   send(msg: C2S): void;
@@ -72,32 +66,32 @@ export interface SmithDeps {
   underground(): boolean;
 }
 
-const nameOf = (id: string): string => ITEMS[id as ItemId]?.name ?? id;
+export const nameOf = (id: string): string => ITEMS[id as ItemId]?.name ?? id;
 const dec1 = (n: number): string => String(Math.max(0, Math.round(n * 10) / 10)).replace('.', ',');
 const pct = (n: number): string => (n < 0.1 ? dec1(n * 100) : String(Math.round(n * 100)));
 
-function viewOf(d: SmithDeps): SmithView {
+export function craftViewOf(d: SmithDeps): CraftView {
   const me = d.me();
-  return { smith: me.smith?.level ?? 1, plans: new Set<string>(me.plans ?? []), station: d.stationRank(), count: (i) => countItem(me.inv, i as ItemId) };
+  return {
+    char: me.level,
+    smith: me.smith?.level ?? 1,
+    plans: new Set<string>(me.plans ?? []),
+    blueprints: new Set<string>(me.blueprints ?? []),
+    level: (st) => d.level(st),
+    count: (i) => countItem(me.inv, i as ItemId),
+  };
 }
 
-type State = 'ok' | 'material' | 'station' | 'plan' | 'smith';
+export type CraftState = 'ok' | SmithBlock['kind'];
 /** The hardest missing requirement decides the look of a recipe. */
-function stateOf(b: SmithBlock[]): State {
-  for (const k of ['smith', 'plan', 'station', 'material'] as const) if (b.some((x) => x.kind === k)) return k;
+export function stateOf(b: SmithBlock[]): CraftState {
+  for (const k of ['level', 'smith', 'plan', 'station', 'material'] as const) if (b.some((x) => x.kind === k)) return k;
   return 'ok';
 }
-const STATE_ICON: Record<State, string> = { ok: '✔', material: '🎒', station: '📍', plan: '📐', smith: '🔒' };
-function stateText(st: State, r: { smith: number; station: SmithStation }, b: SmithBlock[]): string {
-  if (st === 'ok') return 'Rèn được ngay';
-  if (st === 'material') return `Thiếu ${b.filter((x) => x.kind === 'material').length} nguyên liệu`;
-  if (st === 'station') return `Cần ${SMITH_STATIONS[r.station].name}`;
-  if (st === 'plan') return 'Chưa biết bản vẽ';
-  return `Cần thợ rèn cấp ${r.smith}`;
-}
+export const STATE_ICON: Record<CraftState, string> = { ok: '✔', material: '🎒', station: '📍', plan: '📐', smith: '🔒', level: '🔒' };
 
 /** Material rows: icon, name, have / need with a small fill. */
-function matRows(cost: Record<string, number>, count: (i: string) => number, extraCoin = 0): HTMLElement {
+export function matRows(cost: Record<string, number>, count: (i: string) => number, extraCoin = 0): HTMLElement {
   const all: Record<string, number> = { ...cost };
   if (extraCoin) all.coin = (all.coin ?? 0) + extraCoin;
   return el('div', { class: 'sm-mats' }, Object.entries(all).map(([id, need]) => {
@@ -114,14 +108,15 @@ function matRows(cost: Record<string, number>, count: (i: string) => number, ext
 }
 
 /** Every missing requirement, each kind with its own icon and what to do about it. */
-function reasonList(b: SmithBlock[], tier?: EqTier): HTMLElement | null {
+export function reasonList(b: SmithBlock[], tier?: EqTier, stationHint = `Trong ${STATION_RANGE} ô, của bạn hoặc của thị trấn. Xây ở bảng 🏗 Xây dựng (C)`): HTMLElement | null {
   if (!b.length) return null;
   return el('div', { class: 'sm-reasons' }, b.map((x) => {
     let extra = '';
     const from = x.item ? SMITH_MATERIALS[x.item as keyof typeof SMITH_MATERIALS]?.from : undefined;
     if (x.kind === 'plan' && tier) extra = `Tìm ở: ${PLAN_SOURCES[tier] ?? '—'}`;
     else if (x.kind === 'smith') extra = `Bạn đang cấp ${x.have}. Rèn, nấu và sửa đồ để lên cấp`;
-    else if (x.kind === 'station') extra = `Trong ${STATION_RANGE} ô, của bạn hoặc của thị trấn. Xây ở thẻ 🏗 Xây dựng`;
+    else if (x.kind === 'station') extra = stationHint;
+    else if (x.kind === 'level') extra = `Bạn đang cấp ${x.have}`;
     else if (from) extra = `Từ: ${from}`;
     return el('div', { class: `sm-reason s-${x.kind}` }, [
       el('span', { class: 'sm-reason-ico', text: STATE_ICON[x.kind] }),
@@ -131,7 +126,7 @@ function reasonList(b: SmithBlock[], tier?: EqTier): HTMLElement | null {
 }
 
 /** Quality odds as one split bar with a labelled legend. */
-function oddsBar(level: number, need: number, bonus: number): HTMLElement {
+export function oddsBar(level: number, need: number, bonus: number): HTMLElement {
   const odds = qualityOdds(level, need, bonus);
   return el('div', { class: 'sm-odds' }, [
     el('div', { class: 'sm-odds-bar' }, QUALITY_IDS.map((q) => el('i', { style: `flex:${Math.max(0.0001, odds[q])} 0 0;background:${QUALITIES[q].color}`, title: `${QUALITIES[q].name} ${pct(odds[q])}%` }))),
@@ -144,14 +139,14 @@ function oddsBar(level: number, need: number, bonus: number): HTMLElement {
 /** What the player needs to repair `s` alone; null when it is whole or never wears. */
 function repairInfo(s: Slot, d: SmithDeps): { mats: Record<string, number>; blocks: SmithBlock[] } | null {
   if (!slotMaxDur(s) || slotWear(s) <= 0) return null;
-  const v = viewOf(d);
+  const v = craftViewOf(d);
   const e = eqOf(s.item);
-  const station: SmithStation = e ? stationForTier(e.tier) : 'workbench';
+  const at = itemStation(s.item);
   const level = e ? repairSmithLevel(e.tier) : 1;
   const mats = repairMats(s.item, slotWear(s));
   const blocks: SmithBlock[] = [];
   if (v.smith < level) blocks.push({ kind: 'smith', text: `Cần cấp thợ rèn ${level} để tự sửa`, have: v.smith, need: level });
-  if (v.station < STATION_RANK[station]) blocks.push({ kind: 'station', text: `Đứng gần ${SMITH_STATIONS[station].name}` });
+  if (!stationServes(at, v.level)) blocks.push({ kind: 'station', text: stationNeedText(at) });
   for (const [item, need] of Object.entries(mats)) {
     const have = v.count(item);
     if (have < need) blocks.push({ kind: 'material', text: `Thiếu ${need - have} ${nameOf(item)}`, item, have, need });
@@ -193,7 +188,7 @@ export function jobOut(recipe: string): ItemId | null {
 }
 
 /** SelfState.smithJob: what is being made, time left, and cancel. */
-class JobBar {
+export class JobBar {
   readonly root = el('div', { class: 'sm-job hidden' });
   private readonly icon = el('div', { class: 'sm-job-ico' });
   private readonly name = el('b');
@@ -207,9 +202,9 @@ class JobBar {
       el('div', { class: 'sm-job-main' }, [
         el('div', { class: 'sm-job-top' }, [this.name, this.left]),
         el('div', { class: 'sm-job-track' }, [this.fill]),
-        el('small', { class: 'muted', text: 'Đứng yên cạnh lò. Đi xa là dừng và trả lại nguyên liệu.' }),
+        el('small', { class: 'muted', text: 'Đứng yên cạnh công trình. Đi xa là dừng và trả lại nguyên liệu.' }),
       ]),
-      el('button', { class: 'btn btn-small btn-danger sm-cancel', text: '✕ Hủy', title: 'Dừng rèn và nhận lại toàn bộ nguyên liệu', onclick: () => send({ t: 'smithCancel' }) }),
+      el('button', { class: 'btn btn-small btn-danger sm-cancel', text: '✕ Hủy', title: 'Dừng lại và nhận lại toàn bộ nguyên liệu', onclick: () => send({ t: 'smithCancel' }) }),
     );
   }
 
@@ -224,16 +219,32 @@ class JobBar {
     if (sig !== this.sig) {
       this.sig = sig;
       setItemIcon(this.icon, out);
-      this.name.textContent = `Đang rèn ${out ? ITEMS[out].name : ''}${job.qty > 1 ? ` ×${job.qty}` : ''}`;
+      this.name.textContent = `Đang làm ${out ? ITEMS[out].name : ''}${job.qty > 1 ? ` ×${job.qty}` : ''}`;
     }
     this.left.textContent = `còn ${dec1(job.left)} giây`;
     this.fill.style.width = `${Math.max(0, Math.min(100, (1 - job.left / Math.max(0.1, job.sec)) * 100))}%`;
   }
 }
 
-// ---------------------------------------------------------------- pickers shared by the tab and the NPC window
+/** S2C smithDone as a card (equipment) or one line (ingots). */
+export function resultCard(m: SmithDone, me: SelfState, close: () => void): HTMLElement {
+  const e = eqOf(m.slot.item);
+  const q = e ? slotQuality(m.slot) : 1;
+  const title = !e ? '✔ Nấu xong' : q === 4 ? '🌟 KIỆT TÁC!' : q === 3 ? '✨ Tay nghề xuất sắc!' : '✔ Làm xong';
+  const xp = m.xp ? `+${m.xp} XP thợ rèn${m.levels ? ' · LÊN CẤP THỢ RÈN!' : ''}` : '';
+  return el('div', { class: `sm-result q${q}`, style: `--q:${e ? QUALITIES[q].color : '#7ddc6a'}` }, [
+    el('div', { class: 'sm-result-head' }, [
+      el('b', { text: title }),
+      el('span', { class: 'sm-xp', text: xp }),
+      el('button', { class: 'panel-close', text: '✕', title: 'Đóng kết quả', onclick: close }),
+    ]),
+    e ? itemCard(m.slot, { noCraft: true, level: me.level, cls: me.cls }) : el('div', { class: 'sm-result-mat' }, [inlineIcon(m.slot.item), `${ITEMS[m.slot.item].name} ×${m.slot.qty}`]),
+  ]);
+}
 
-function famChip(id: Mode, icon: string, name: string, active: boolean, pick: () => void): HTMLElement {
+// ---------------------------------------------------------------- pickers of the NPC window
+
+function famChip(id: EqFamily, icon: string, name: string, active: boolean, pick: () => void): HTMLElement {
   return el('button', { class: `sm-fam${active ? ' active' : ''}`, 'data-fam': id, title: name, onclick: pick }, [el('span', { text: icon }), el('small', { text: name })]);
 }
 
@@ -250,7 +261,7 @@ function tierChip(t: EqTier, active: boolean, s: TierState, pick: () => void): H
   ]);
 }
 
-function entry(id: string, item: ItemId, st: State, text: string, active: boolean, pick: () => void): HTMLElement {
+function entry(id: string, item: ItemId, st: CraftState, text: string, active: boolean, pick: () => void): HTMLElement {
   const ico = el('div', { class: 'sm-ico' });
   setItemIcon(ico, item);
   return el('button', { class: `sm-entry s-${st}${active ? ' active' : ''}`, 'data-recipe': id, 'data-state': st, onclick: pick }, [
@@ -262,187 +273,12 @@ function entry(id: string, item: ItemId, st: State, text: string, active: boolea
 const recipesOf = (f: EqFamily, t: EqTier): SmithRecipe[] =>
   EQ_BASE_IDS.filter((b) => EQ_BASES[b].family === f).map((b) => smithRecipe(`sm_${b}_t${t}`)).filter((r): r is SmithRecipe => !!r);
 
-// ---------------------------------------------------------------- the "⚒ Rèn" tab
-
-export class ForgeView {
-  readonly root = el('div', { class: 'craft-view sm-view' });
-  private readonly head = el('div', { class: 'sm-head' });
-  private readonly job: JobBar;
-  private readonly result = el('div', { class: 'sm-result hidden' });
-  private readonly famRow = el('div', { class: 'sm-fams' });
-  private readonly tierRow = el('div', { class: 'sm-tiers' });
-  private readonly list = el('div', { class: 'sm-list' });
-  private readonly detail = el('div', { class: 'sm-detail' });
-  private mode: Mode = 'blade';
-  private tier: EqTier = 1;
-  private pick = '';
-  private qty = 1;
-  private sig = '';
-
-  constructor(private readonly d: SmithDeps) {
-    this.job = new JobBar((m) => d.send(m));
-    this.root.append(this.head, this.job.root, this.result, this.famRow, this.tierRow, el('div', { class: 'sm-split' }, [this.list, this.detail]));
-  }
-
-  /** S2C smithDone: the result card. */
-  onDone(m: SmithDone): void {
-    const e = eqOf(m.slot.item);
-    const q = e ? slotQuality(m.slot) : 1;
-    const title = !e ? '✔ Nấu xong' : q === 4 ? '🌟 KIỆT TÁC!' : q === 3 ? '✨ Tay nghề xuất sắc!' : '✔ Rèn xong';
-    const xp = m.xp ? `+${m.xp} XP thợ rèn${m.levels ? ' · LÊN CẤP THỢ RÈN!' : ''}` : '';
-    const me = this.d.me();
-    this.result.className = `sm-result q${q}`;
-    this.result.style.setProperty('--q', e ? QUALITIES[q].color : '#7ddc6a');
-    this.result.replaceChildren(
-      el('div', { class: 'sm-result-head' }, [
-        el('b', { text: title }),
-        el('span', { class: 'sm-xp', text: xp }),
-        el('button', { class: 'panel-close', text: '✕', title: 'Đóng kết quả', onclick: () => this.result.classList.add('hidden') }),
-      ]),
-      e ? itemCard(m.slot, { noCraft: true, level: me.level, cls: me.cls }) : el('div', { class: 'sm-result-mat' }, [inlineIcon(m.slot.item), `${ITEMS[m.slot.item].name} ×${m.slot.qty}`]),
-    );
-    // The card sits above the pickers: bring it into view.
-    if (this.root.offsetParent) this.result.scrollIntoView({ block: 'nearest' });
-  }
-
-  refresh(force = false): void {
-    const me = this.d.me();
-    this.job.render(me.smithJob);
-    const v = viewOf(this.d);
-    const sm = me.smith ?? { level: 1, xp: 0, next: 0 };
-    const inv = me.inv.map((s) => (s ? `${s.item}${s.qty}` : '')).join(',');
-    const sig = `${this.mode}|${this.tier}|${this.pick}|${this.qty}|${sm.level}|${sm.xp}|${v.station}|${(me.plans ?? []).length}|${me.smithJob ? 1 : 0}|${me.level}|${me.cls}|${this.d.underground()}|${this.d.qualityBonus()}|${inv}`;
-    if (!force && sig === this.sig) return;
-    this.sig = sig;
-    this.renderHead(sm, v);
-    this.renderPickers(v);
-    if (this.mode === 'refine') this.renderRefine(v, !!me.smithJob);
-    else this.renderSmith(this.mode, v, !!me.smithJob);
-  }
-
-  private renderHead(sm: SelfState['smith'], v: SmithView): void {
-    const max = sm.level >= SMITH_MAX;
-    let where: string;
-    if (this.d.underground()) where = '✘ Trong hầm không rèn được';
-    else if (v.station < 0) where = '✘ Không ở cạnh bàn chế tạo hay lò rèn nào';
-    else {
-      const st = SMITH_STATIONS[SMITH_STATION_IDS.find((s) => STATION_RANK[s] === v.station) ?? 'workbench'];
-      where = `✔ Đang ở: ${st.name} (rèn tới bậc ${Math.max(...st.tiers)})`;
-    }
-    this.head.replaceChildren(
-      el('div', { class: 'sm-lvl', title: 'Cấp thợ rèn, tách riêng cấp nhân vật' }, [el('small', { text: 'THỢ RÈN' }), el('b', { text: String(sm.level) })]),
-      el('div', { class: 'sm-xpbox' }, [
-        el('div', { class: 'sm-xp-track' }, [
-          el('div', { class: 'sm-xp-fill', style: `width:${max ? 100 : Math.min(100, (sm.xp / Math.max(1, sm.next)) * 100)}%` }),
-          el('span', { text: max ? 'Tối đa' : `${Math.floor(sm.xp)} / ${sm.next} XP` }),
-        ]),
-        el('div', { class: `sm-station ${where.startsWith('✔') ? 'ok' : 'bad'}`, text: where }),
-      ]),
-    );
-  }
-
-  private setMode(m: Mode): void {
-    this.mode = m;
-    this.pick = '';
-    this.qty = 1;
-    this.refresh(true);
-  }
-
-  private choose(id: string): void {
-    this.pick = id;
-    this.refresh(true);
-    if (window.innerWidth <= 720) this.detail.scrollIntoView({ block: 'nearest' });
-  }
-
-  private renderPickers(v: SmithView): void {
-    this.famRow.replaceChildren(
-      ...EQ_FAMILIES.map((f) => famChip(f, PLAN_FAMILIES[f].icon, PLAN_FAMILIES[f].name, this.mode === f, () => this.setMode(f))),
-      famChip('refine', '🔥', 'Nấu luyện', this.mode === 'refine', () => this.setMode('refine')),
-    );
-    this.tierRow.classList.toggle('hidden', this.mode === 'refine');
-    if (this.mode === 'refine') return;
-    const f = this.mode;
-    this.tierRow.replaceChildren(...EQ_TIER_IDS.map((t) => {
-      const d = EQ_TIERS[t];
-      const low = v.smith < d.smith;
-      const noPlan = t >= PLAN_MIN_TIER && !v.plans.has(planId(f, t));
-      return tierChip(t, this.tier === t, {
-        mark: low ? `🔒${d.smith}` : noPlan ? '📐' : '✔',
-        cls: low ? 'low' : noPlan ? 'noplan' : '',
-        title: `Bậc ${t} · ${d.name} · thợ rèn cấp ${d.smith} · nhân vật cấp ${d.level} mới dùng được${noPlan ? ' · chưa biết bản vẽ' : ''}`,
-      }, () => {
-        this.tier = t;
-        this.pick = '';
-        this.refresh(true);
-      });
-    }));
-  }
-
-  /** Facts and the button; `b` empty and not busy = can start. */
-  private goRow(facts: string[], r: { smith: number; station: SmithStation }, b: SmithBlock[], busy: boolean, label: string, go: () => void): HTMLElement {
-    const st = stateOf(b);
-    const why = this.d.underground() ? '⛔ Trong hầm không rèn được' : b.length ? `${STATE_ICON[st]} ${stateText(st, r, b)}` : busy ? '⏳ Đang rèn món khác' : '';
-    return el('div', { class: 'sm-go' }, [
-      el('div', { class: 'sm-facts' }, facts.map((t) => el('span', { text: t }))),
-      el('button', { class: `btn btn-primary sm-craft${why ? ` s-${st}` : ''}`, disabled: !!why, title: b.map((x) => x.text).join(' · '), text: why || label, onclick: go }),
-    ]);
-  }
-
-  private renderSmith(f: EqFamily, v: SmithView, busy: boolean): void {
-    const recipes = recipesOf(f, this.tier);
-    if (!recipes.some((r) => r.id === this.pick)) this.pick = recipes[0]?.id ?? '';
-    this.list.replaceChildren(...recipes.map((r) => {
-      const b = smithBlock(r, v, nameOf);
-      const st = stateOf(b);
-      return entry(r.id, r.out, st, stateText(st, r, b), r.id === this.pick, () => this.choose(r.id));
-    }));
-    const r = smithRecipe(this.pick);
-    if (!r) return;
-    const b = smithBlock(r, v, nameOf);
-    const me = this.d.me();
-    const why = reasonList(b, r.tier);
-    this.detail.replaceChildren(
-      itemCard({ item: r.out, qty: 1 }, { noCraft: true, recipe: true, level: me.level, cls: me.cls }),
-      this.goRow([`⏳ ${r.sec} giây`, `📈 +${smithCraftXp(r.tier, v.smith)} XP thợ rèn`], r, b, busy, '⚒ Rèn', () => this.d.send({ t: 'smithCraft', recipe: r.id })),
-      ...(why ? [why] : []),
-      el('div', { class: 'sm-h', text: `Nguyên liệu · ${SMITH_STATIONS[r.station].name}` }),
-      matRows(r.cost, v.count),
-      el('div', { class: 'sm-h', text: v.smith < r.smith ? `Chất lượng khi đủ cấp ${r.smith}` : `Chất lượng có thể ra (thợ rèn ${v.smith})` }),
-      oddsBar(Math.max(v.smith, r.smith), r.smith, this.d.qualityBonus()),
-    );
-  }
-
-  private renderRefine(v: SmithView, busy: boolean): void {
-    if (!REFINE_RECIPES.some((r) => r.id === this.pick)) this.pick = REFINE_RECIPES[0].id;
-    this.list.replaceChildren(...REFINE_RECIPES.map((r) => {
-      const b = refineBlock(r, 1, v, nameOf);
-      const st = stateOf(b);
-      return entry(r.id, r.out, st, st === 'ok' ? 'Nấu được ngay' : stateText(st, r, b), r.id === this.pick, () => this.choose(r.id));
-    }));
-    const r = refineRecipe(this.pick)!;
-    const most = Math.max(1, Math.min(REFINE_MAX_QTY, ...Object.entries(r.cost).map(([i, n]) => Math.floor(v.count(i) / n))));
-    this.qty = Math.max(1, Math.min(REFINE_MAX_QTY, this.qty));
-    const b = refineBlock(r, this.qty, v, nameOf);
-    const ico = el('div', { class: 'ic-icon' });
-    setItemIcon(ico, r.out);
-    const step = (text: string, n: number) => el('button', { class: 'btn btn-small', text, onclick: () => { this.qty = n; this.refresh(true); } });
-    const why = reasonList(b);
-    this.detail.replaceChildren(
-      el('div', { class: 'ic-head' }, [ico, el('div', {}, [el('div', { class: 'ic-name', text: ITEMS[r.out].name }), el('div', { class: 'ic-kind', text: `Trong túi: ${v.count(r.out)} · thợ rèn cấp ${r.smith}` })])]),
-      el('div', { class: 'sm-qty' }, [el('span', { text: 'Số lượng' }), step('−', this.qty - 1), el('b', { text: `×${this.qty * r.qty}` }), step('+', this.qty + 1), step('+5', this.qty + 5), step(`Tối đa ${most * r.qty}`, most)]),
-      this.goRow([`⏳ ${refineSec(r, this.qty)} giây`, `📈 +${refineXp(r, this.qty, v.smith)} XP thợ rèn`], r, b, busy, '🔥 Nấu', () => this.d.send({ t: 'smithCraft', recipe: r.id, qty: this.qty })),
-      ...(why ? [why] : []),
-      el('div', { class: 'sm-h', text: `Nguyên liệu · ${SMITH_STATIONS[r.station].name}` }),
-      matRows(Object.fromEntries(Object.entries(r.cost).map(([i, n]) => [i, n * this.qty])), v.count),
-    );
-  }
-}
-
 // ---------------------------------------------------------------- smith NPC
 
 export class SmithNpcPanel extends Panel {
   private npc = '';
-  private tab: 'repair' | 'forge' = 'repair';
+  private tab: 'repair' | 'forge' | 'upgrade' = 'repair';
+  private readonly upgrades: UpgradeList;
   private family: EqFamily = 'blade';
   private tier: EqTier = 1;
   private pick = '';
@@ -452,12 +288,13 @@ export class SmithNpcPanel extends Panel {
   private readonly view = el('div', { class: 'craft-view' });
 
   constructor(
-    private readonly d: Pick<SmithDeps, 'me' | 'send'> & { openUpgrade(): void },
+    private readonly d: SmithDeps,
     onClose: () => void,
   ) {
     super('⚒️ Thợ rèn', 'panel-smithnpc', onClose);
     this.title = this.root.querySelector('.panel-title');
-    this.body.append(this.tabs, this.view);
+    this.upgrades = new UpgradeList(d);
+    this.body.append(this.tabs, this.view, this.upgrades.root);
   }
 
   get npcId(): string | null {
@@ -472,21 +309,24 @@ export class SmithNpcPanel extends Panel {
 
   override refresh(force = false): void {
     if (!this.isOpen) return;
+    if (this.tab === 'upgrade') this.upgrades.refresh(force);
     const me = this.d.me();
     const inv = me.inv.map((s) => (s ? `${s.item}${s.qty}${slotExtraSig(s)}` : '')).join(',');
     const worn = EQ_PARTS.map((p) => (me.equip?.[p] ? me.equip[p]!.item + slotExtraSig(me.equip[p]!) : '')).join(',');
     const sig = `${this.tab}|${this.family}|${this.tier}|${this.pick}|${inv}|${worn}|${me.level}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
-    const tab = (id: 'repair' | 'forge', text: string) => el('button', { class: `mk-tab${this.tab === id ? ' active' : ''}`, 'data-tab': id, text, onclick: () => { this.tab = id; this.refresh(true); } });
+    const tab = (id: 'repair' | 'forge' | 'upgrade', text: string) => el('button', { class: `mk-tab${this.tab === id ? ' active' : ''}`, 'data-tab': id, text, onclick: () => { this.tab = id; this.refresh(true); } });
     this.tabs.replaceChildren(
       tab('repair', '🔧 Sửa đồ'),
       tab('forge', '⚒ Rèn thuê'),
-      el('button', { class: 'mk-tab', text: '⬆️ Nâng cấp', onclick: () => this.d.openUpgrade() }),
+      tab('upgrade', '⬆️ Nâng cấp'),
       el('span', { class: 'sm-coins' }, [inlineIcon('coin'), String(countItem(me.inv, 'coin'))]),
     );
+    this.view.classList.toggle('hidden', this.tab === 'upgrade');
+    this.upgrades.root.classList.toggle('hidden', this.tab !== 'upgrade');
     if (this.tab === 'repair') this.renderRepair(me);
-    else this.renderForge(me);
+    else if (this.tab === 'forge') this.renderForge(me);
   }
 
   private renderRepair(me: SelfState): void {
@@ -523,7 +363,7 @@ export class SmithNpcPanel extends Panel {
         class: 'btn btn-block btn-repairall', disabled: coins < total, title: coins < total ? `Thiếu ${total - coins} xu` : '',
         onclick: () => { for (const r of rows) this.d.send(r.msg); },
       }, [`🔧 Sửa hết ${rows.length} món · `, inlineIcon('coin'), String(total)]),
-      el('div', { class: 'hint', text: 'Thợ rèn sửa được mọi bậc, trả bằng xu. Tự sửa ở lò rèn thì tốn nguyên liệu nhưng được XP thợ rèn.' }),
+      el('div', { class: 'hint', text: 'Thợ rèn sửa được mọi bậc, trả bằng xu. Tự sửa ở công trình làm ra món đó thì tốn nguyên liệu nhưng được XP thợ rèn.' }),
     );
   }
 
@@ -531,7 +371,7 @@ export class SmithNpcPanel extends Panel {
     // The NPC needs no smith level, plan or station from you: only materials and the fee.
     const count = (i: string) => countItem(me.inv, i as ItemId);
     const blocks = (r: SmithRecipe): SmithBlock[] => {
-      const v: SmithView = { smith: SMITH_MAX, plans: new Set(r.plan ? [r.plan] : []), station: 99, count };
+      const v: SmithView = { smith: SMITH_MAX, plans: new Set(r.plan ? [r.plan] : []), level: () => 99, count };
       const out = smithBlock(r, v, nameOf).filter((b) => b.item !== 'coin');
       const need = r.npcFee + (r.cost.coin ?? 0);
       const have = count('coin');
@@ -563,7 +403,7 @@ export class SmithNpcPanel extends Panel {
           reasonList(b, r.tier),
         ]),
       ]),
-      el('div', { class: 'hint', text: `Thợ rèn trong làng chỉ làm tới bậc ${NPC_SMITH_MAX_TIER}. Bậc cao hơn phải tự rèn ở lò của bạn.` }),
+      el('div', { class: 'hint', text: `Thợ rèn trong làng chỉ làm tới bậc ${NPC_SMITH_MAX_TIER}. Bậc cao hơn phải tự làm ở công trình của bạn.` }),
     );
   }
 }

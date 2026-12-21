@@ -275,8 +275,9 @@ function testSeed(seed: number): void {
     return `${frags} 🧩 + ${coins} 🟡 for 1→${CAP}`;
   });
 
-  check(`${tag} craft: locked class / too few fragments / full bag refused untouched; enough fragments make the scroll`, () => {
+  check(`${tag} craft: locked class / too few fragments / full bag refused untouched; enough fragments make the scroll at the altar of its level (A: 5)`, () => {
     fresh(1, [], null);
+    let altar = world.addBuilding('summon_altar', Math.floor(p.x) + 1, Math.floor(p.y), A.p.name, { lvl: 5 });
     const need = SCROLL_CRAFT_FRAGMENTS[SKILLS.earthshatter.tier]!;
     give(p, [['skill_fragment', need]]);
     let before = snap(p);
@@ -293,12 +294,20 @@ function testSeed(seed: number): void {
     handleScrollCraft(game, A.s, p, { id: 'earthshatter' });
     assert(snap(p) === before, 'crafted into a full bag');
     give(p, [['skill_fragment', need]]);
+    world.removeBuilding(altar);
+    altar = world.addBuilding('summon_altar', Math.floor(p.x) + 1, Math.floor(p.y), A.p.name, { lvl: 4 });
+    before = snap(p);
+    handleScrollCraft(game, A.s, p, { id: 'earthshatter' });
+    assert(snap(p) === before && /Tế đàn triệu hồi cấp 5/.test(lastToast(A)), `altar 4: ${lastToast(A)}`);
+    world.removeBuilding(altar);
+    altar = world.addBuilding('summon_altar', Math.floor(p.x) + 1, Math.floor(p.y), A.p.name, { lvl: 5 });
     fillBag(p); // the fragments' own slot frees up
     handleScrollCraft(game, A.s, p, { id: 'earthshatter' });
     assert(countItem(p.inv, skillScrollItem('earthshatter')) === 1 && countItem(p.inv, 'skill_fragment') === 0, lastToast(A));
     give(p, [['skill_fragment', 100]]);
     handleScrollCraft(game, A.s, p, { id: 'second_wind' });
     assert(countItem(p.inv, skillScrollItem('second_wind')) === 1 && countItem(p.inv, 'skill_fragment') === 100 - SCROLL_CRAFT_FRAGMENTS.F!, 'common scroll craft');
+    world.removeBuilding(altar);
   });
 
   check(`${tag} drops: giveScrollDrop puts scroll + fragments in the bag; full bag loses them with a red toast; boss essence`, () => {
