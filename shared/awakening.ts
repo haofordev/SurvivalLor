@@ -1,261 +1,181 @@
 /**
- * Survivor → Class Awakening → class rank F..SSS → evolutions (awakening round, 2026-12-18; user's request
- * "Update Class System: Survivor Awakening + F–SSS Class Ranking").
+ * Growing up: Survivor (levels 1–4) → Class Awakening at level 5 (C2S awaken, one of BASIC_CLASSES, then the two player-spun wheels
+ * wheel.ts give the CLASS RANK F..SSS and a talent) → at 15 / 30 / 50 / 75 / 100 one step further along the class tree (C2S evolve):
+ * a new class or an ASCENSION of the line (shared/class/index.ts nextChoices). One path per character, never back or sideways.
  *
- * CHANGES FOR U (client agent): any change of this contract is listed here first.
- * - ItemDef.classScroll is now ItemDef.evoScroll (the class it unlocks); computePower inputs `line`, `rank`, `mastery`
- *   (level) must be passed from SelfState (missing = Survivor values); SelfState.mastery.level is 0 before the awakening.
+ * Five separate things, never mixed in the UI: class path (SelfState.line, asc), stage (pathStage), rank (SelfState.rank; evolving
+ * keeps it), character level, class mastery (SelfState.mastery, kept).
  *
- * Journey: Survivor (levels 1–4, SelfState.cls null) → level AWAKEN_LEVEL → Class Awakening (C2S awaken { cls }, one
- * of BASIC_CLASSES) → the ONE Talent Wheel spin (progression.ts rollWheel, odds tiers.ts WHEEL_ODDS) → its tier is
- * the CLASS RANK (SelfState.rank) and its talent is learned at that tier as before → evolution scrolls → advanced
- * classes (stage 2, 3) → the legendary class (stage 4).
+ * What a step needs (evolveNeeds): character level, mastery, coins and relics, a scroll of the stage (evo_2 / 3 / 4), the CLASS TRIAL
+ * (TrialDef: counted by the server since the last step, SelfState.trial) and for rare classes lifetime feats. Rank shortcuts: B+ no
+ * materials except coins at stages 2–3; S+ half of every trial; SSS no materials except coins at any stage.
  *
- * Separate properties (never mix them in the UI):
- * - class (SelfState.cls, the current class) and the class LINE (SelfState.line: basic first … current last);
- * - class STAGE (CLASS_STAGE, 1 basic … 4 legendary; ClassDef.tier is the stage's rarity color, label "Giai đoạn");
- * - class RANK (SelfState.rank, F..SSS from the wheel; tiers.ts TIERS colors). Evolving never rerolls or resets it;
- *   only the admin (setRank / resetWheel) changes it;
- * - character level (SelfState.level) and class MASTERY (SelfState.mastery, 1..MASTERY_MAX, kept across evolutions).
- *
- * Rank effects (RANK_EFFECTS; potential, not a raw damage multiplier):
- * - attribute bonus: rankAttrBonus(cls, rank) = tierIndex(rank) points on the current class's two main attributes
- *   (2/3 rounded up on the first, the rest on the second; F 0 … SSS 8);
- * - class passive strength: the passive's bonus fractions × rankPassiveMult (F 1 … SSS 1.32, +4% per rank);
- * - skill potential: rankSkillMaxLevel (F–C 5, B–A 6, S–SS 7, SSS 8; Survivor 5);
- * - mastery growth: mastery XP × rankMasteryMult (F 1 … SSS 1.4, +5% per rank);
- * - rank traits (rankTrait): S one small trait of the class line, SS a second one, SSS a third that opens the
- *   legendary shortcut (no feats needed for the legendary evolution).
- * - B and up: evolution shortcuts (EvolutionDef.rankShortcut): stage 2 without materials, stage 3 at level 22.
- *
- * Evolutions (EVOLUTIONS, C2S evolve { to }): every requirement is data (previous class, character level, mastery,
- * optional minimum rank, scroll, materials, feats); the server checks evolutionStatus, then consumes scroll +
- * materials atomically, out of combat CLASS_CHANGE_COMBAT_SEC. The new class's first skill is learned free; starter
- * items given (each unless owned). Every rank can reach every class: no requirement needs a rank, rank only opens
- * shortcuts.
- *
- * Mastery: XP from monster kills (MonsterDef xp × MASTERY_XP.kill), boss / lair contributions (MASTERY_XP.boss),
- * skill casts in a fight (MASTERY_XP.skill), all × rankMasteryMult. Next level: masteryNext(level) = 50 + 30 × level. Bonus:
- * masteryBonus(level).attrPoints = ⌊level / 2⌋ extra attribute points.
+ * Rank effects (RANK_EFFECTS; potential, not a raw damage multiplier): points on the class's two main attributes (rankAttrBonus), class
+ * passives × rankPassiveMult, highest skill level, mastery XP, a trait at S and SS (RANK_TRAITS, by line).
+ * Mastery: 1..MASTERY_MAX, +1 attribute point per 2 levels.
  */
 import { milestoneSkillLevel } from './milestones';
-import { ATTR_IDS, CLASSES, CLASS_IDS, emptyAttrs, type Feats, type FeatId } from './classes';
-import { TIER_IDS, rollTier, tierIndex, type Tier, type TierWeights } from './tiers';
-import type { Attrs, ClassId, EvoScrollClass, ItemId } from './types';
+import { ATTR_IDS, FEAT_NAMES, emptyAttrs, type Feats } from './classes';
+import {
+  ASCENSION, CLASSES, NEXT_CLASSES, STAGE_LEVEL, STAGE_NEEDS, classNeeds, currentClass, nextChoices, pathLine, pathStage,
+  type ClassId, type ClassPath, type ClassStage, type EvoScrollId, type EvolveChoice, type EvolveNeeds, type FeatId, type LineId, type TrialKind,
+} from './class';
+import { TIER_IDS, tierIndex, type Tier } from './tiers';
+import type { Attrs, ItemId } from './types';
 
-export const AWAKEN_LEVEL = 5;
+export const AWAKEN_LEVEL = STAGE_LEVEL[1];
 
-/** Basic classes offered at the awakening (stage 1). */
-export const BASIC_CLASSES: ClassId[] = ['warrior', 'ranger', 'mage', 'healer', 'summoner'];
+export const EVO_SCROLL_STAGES = [2, 3, 4] as const;
+export type EvoScrollStage = (typeof EVO_SCROLL_STAGES)[number];
+export function evoScrollItem(stage: EvoScrollStage): EvoScrollId {
+  return `evo_${stage}`;
+}
 
-export type ClassStage = 1 | 2 | 3 | 4;
+// ---------------------------------------------------------------- requirements
 
-export const CLASS_STAGE: Record<ClassId, ClassStage> = {
-  warrior: 1, ranger: 1, mage: 1, healer: 1, summoner: 1,
-  guardian: 2, berserker: 2, gatherer: 2, hunter: 2, assassin: 2, elementalist: 2, engineer: 2, druid: 2, necromancer: 2,
-  forest_saint: 3, night_warden: 3,
-  wanderer: 4,
+/** What a trial counts, in words (n = the amount). */
+export const TRIAL_TEXT: Record<TrialKind, { icon: string; text: (n: number) => string }> = {
+  kill: { icon: '⚔️', text: (n) => `Hạ ${n} quái` },
+  elite: { icon: '🎖️', text: (n) => `Hạ ${n} tinh anh hoặc vô địch` },
+  boss: { icon: '👑', text: (n) => `Góp sức hạ ${n} boss` },
+  lair: { icon: '🕳️', text: (n) => `Góp sức dọn ${n} ổ quái` },
+  crit: { icon: '💥', text: (n) => `Đánh chí mạng ${n} lần` },
+  block: { icon: '🛡️', text: (n) => `Đỡ đòn ${n} lần` },
+  healed: { icon: '💚', text: (n) => `Hồi ${n} máu cho mình, đồng đội hoặc dân làng` },
+  minionKill: { icon: '👻', text: (n) => `Vật triệu hồi hạ ${n} quái` },
+  statusKill: { icon: '☠️', text: (n) => `Hạ ${n} quái đang dính hiệu ứng xấu` },
+  farKill: { icon: '🏹', text: (n) => `Hạ ${n} quái từ xa (5 ô trở lên)` },
+  skillKill: { icon: '✨', text: (n) => `Hạ ${n} quái bằng kỹ năng` },
+  nightKill: { icon: '🌙', text: (n) => `Hạ ${n} quái ban đêm` },
+  floor: { icon: '🚪', text: (n) => `Tới tầng ${n} hầm ngục` },
 };
-
-/** UI labels of the stages ("Giai đoạn N: …"). */
-export const STAGE_NAMES: Record<ClassStage, string> = { 1: 'Cơ bản', 2: 'Tiến hóa', 3: 'Cao cấp', 4: 'Huyền thoại' };
-
-// ---------------------------------------------------------------- evolution scrolls
-
-/** Evolution scroll item of each class that needs one (Cuộn tiến hóa). */
-export const EVO_SCROLLS: Record<EvoScrollClass, ItemId> = {
-  guardian: 'evo_guardian',
-  berserker: 'evo_berserker',
-  gatherer: 'evo_gatherer',
-  hunter: 'evo_hunter',
-  assassin: 'evo_assassin',
-  elementalist: 'evo_elementalist',
-  engineer: 'evo_engineer',
-  druid: 'evo_druid',
-  necromancer: 'evo_necromancer',
-  forest_saint: 'evo_forest_saint',
-};
-export const EVO_SCROLL_CLASSES = Object.keys(EVO_SCROLLS) as EvoScrollClass[];
-
-/** The class an evolution scroll item unlocks, or null. */
-export function evoScrollClass(item: string): ClassId | null {
-  for (const c of EVO_SCROLL_CLASSES) if (EVO_SCROLLS[c] === item) return c;
-  return null;
-}
-
-// ---------------------------------------------------------------- evolutions
-
-export type ShortcutSkip = 'materials' | 'feat' | 'level';
-
-export interface EvolutionDef {
-  to: ClassId;
-  /** Current class must be one of these. */
-  from: ClassId[];
-  /** Character level. */
-  level: number;
-  /** Class mastery level. */
-  mastery: number;
-  /** Minimum class rank (none of the defaults uses it: every rank can evolve). */
-  minRank?: Tier;
-  /** Evolution scroll item, consumed. */
-  scroll?: ItemId;
-  /** Items consumed (coin included). */
-  materials?: Partial<Record<ItemId, number>>;
-  /** Feats needed (special quest), feats.ts counters. */
-  feat?: Partial<Feats>;
-  /** Rank shortcut: from minRank, skip these requirements (level: needs `level` instead of the normal one). */
-  rankShortcut?: { minRank: Tier; skip: ShortcutSkip[]; level?: number };
-  /** Short Vietnamese description of the path (UI). */
-  desc: string;
-}
-
-const STAGE2_SHORTCUT = { minRank: 'B' as Tier, skip: ['materials'] as ShortcutSkip[] };
-const STAGE3_SHORTCUT = { minRank: 'B' as Tier, skip: ['level'] as ShortcutSkip[], level: 36 };
-
-export const EVOLUTIONS: EvolutionDef[] = [
-  // stage 2: level 20 (15 before the level cap 100 round, 2026-12-21; evolved characters keep their class), mastery 5, scroll + materials; ranks B+ skip the materials
-  { to: 'guardian', from: ['warrior'], level: 20, mastery: 5, scroll: EVO_SCROLLS.guardian, materials: { iron_ore: 10, relic: 1, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Chiến binh khoác giáp nặng, đứng chắn cho đồng đội.' },
-  { to: 'berserker', from: ['warrior'], level: 20, mastery: 5, scroll: EVO_SCROLLS.berserker, materials: { wolf_pelt: 3, relic: 1, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Chiến binh bỏ khiên, lao vào giữa bầy quái.' },
-  { to: 'gatherer', from: ['warrior'], level: 20, mastery: 5, scroll: EVO_SCROLLS.gatherer, materials: { iron_ore: 10, copper_ore: 5, coin: 200 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Chiến binh cầm rìu cuốc: khai thác giỏi, đánh bằng dụng cụ.' },
-  { to: 'hunter', from: ['ranger'], level: 20, mastery: 5, scroll: EVO_SCROLLS.hunter, materials: { hide: 6, relic: 1, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Xạ thủ của rừng: bẫy, chó săn, săn thú.' },
-  { to: 'assassin', from: ['ranger'], level: 20, mastery: 5, scroll: EVO_SCROLLS.assassin, materials: { venom_sac: 3, relic: 1, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Xạ thủ đổi cung lấy dao: chí mạng, đánh lén.' },
-  { to: 'elementalist', from: ['mage'], level: 20, mastery: 5, scroll: EVO_SCROLLS.elementalist, materials: { charcoal: 10, relic: 1, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Pháp sư làm chủ lửa, băng, sét.' },
-  { to: 'engineer', from: ['mage'], level: 20, mastery: 5, scroll: EVO_SCROLLS.engineer, materials: { copper_wire: 4, electronic_parts: 2, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Pháp sư của máy móc: bom, bẫy điện, máy bắn.' },
-  { to: 'druid', from: ['healer'], level: 20, mastery: 5, scroll: EVO_SCROLLS.druid, materials: { herb: 10, relic: 1, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Thầy thuốc nghe tiếng rừng: phép tự nhiên, trói và hồi máu.' },
-  { to: 'necromancer', from: ['summoner'], level: 20, mastery: 5, scroll: EVO_SCROLLS.necromancer, materials: { bone_dust: 4, relic: 1, coin: 300 }, rankShortcut: STAGE2_SHORTCUT, desc: 'Triệu hồi sư gọi người chết: xác sống, xương, hút máu.' },
-  // stage 3: level 40, mastery 12; ranks B+ at level 36
-  {
-    to: 'forest_saint', from: ['guardian', 'berserker'], level: 40, mastery: 12, scroll: EVO_SCROLLS.forest_saint,
-    materials: { relic: 3, wolf_pelt: 4, coin: 1500 }, rankShortcut: STAGE3_SHORTCUT,
-    desc: 'Bậc thầy kiếm được rừng già chọn.',
-  },
-  {
-    to: 'night_warden', from: ['guardian', 'berserker', 'gatherer', 'hunter', 'assassin', 'elementalist', 'engineer', 'druid', 'necromancer'],
-    level: 40, mastery: 12, materials: { shadow_essence: 3, coin: 1000 }, feat: { fogBloodMoon: 1 }, rankShortcut: STAGE3_SHORTCUT,
-    desc: 'Nhiệm vụ đặc biệt: đứng ngoài nhà ít nhất 90 giây trong một đêm trăng máu và sống tới bình minh.',
-  },
-  // legendary: level 80, mastery 18; either rank SSS or the old feats (walked 50 000 tiles, 3 home regions)
-  {
-    to: 'wanderer', from: ['forest_saint', 'night_warden'], level: 80, mastery: 18, materials: { relic: 10, coin: 5000 },
-    feat: { walked: 50000, biomes: 3 }, rankShortcut: { minRank: 'SSS', skip: ['feat'] },
-    desc: 'Người đã đi khắp thế gian (đi bộ 50.000 ô, tới cả 3 vùng). Bậc SSS không cần thành tích này.',
-  },
-];
-
-/** Evolutions whose `from` includes `cls`. */
-export function evolutionsFrom(cls: ClassId | null): EvolutionDef[] {
-  return cls ? EVOLUTIONS.filter((e) => e.from.includes(cls)) : [];
-}
-
-export function evolutionTo(to: ClassId): EvolutionDef | undefined {
-  return EVOLUTIONS.find((e) => e.to === to);
-}
-
-/** A canonical line ending at `cls` (basic first; the first `from` at every step). For admin grants and old saves. */
-export function lineTo(cls: ClassId): ClassId[] {
-  const out: ClassId[] = [cls];
-  for (let guard = 0; guard < 6; guard++) {
-    const e = evolutionTo(out[0]);
-    if (!e || !e.from.length) break;
-    out.unshift(e.from[0]);
-  }
-  return out;
-}
-
-/** Cleans a saved class line ending at `cls`: a valid chain basic → … → cls, else lineTo(cls). null cls → []. */
-export function sanitizeLine(v: unknown, cls: ClassId | null): ClassId[] {
-  if (!cls) return [];
-  if (Array.isArray(v) && v.length && v[v.length - 1] === cls && BASIC_CLASSES.includes(v[0])) {
-    let ok = true;
-    for (let i = 1; i < v.length; i++) {
-      const e = evolutionTo(v[i]);
-      if (!e || !e.from.includes(v[i - 1])) ok = false;
-    }
-    if (ok) return v.slice() as ClassId[];
-  }
-  return lineTo(cls);
-}
-
-export const FEAT_NAMES: Record<FeatId, string> = {
-  deepestFloor: 'Tầng hầm ngục sâu nhất',
-  trees: 'Cây đã đốn',
-  fogBloodMoon: 'Đêm trăng máu đứng ngoài nhà',
-  walked: 'Ô đã đi bộ',
-  biomes: 'Vùng đã tới (rừng, núi đá, đồng cỏ)',
-};
-
-/** What evolutionStatus needs to know about a character (server: the player; client: SelfState). */
-export interface EvolutionView {
-  cls: ClassId | null;
-  line: readonly ClassId[];
-  level: number;
-  rank: Tier | null;
-  /** Mastery LEVEL. */
-  mastery: number;
-  feats: Feats;
-  /** Owns at least n of item (bag; coin is an item). */
-  has(item: ItemId, n: number): boolean;
-}
-
-export interface EvolutionStatus {
-  to: ClassId;
-  ok: boolean;
-  /** Vietnamese reasons, one per missing requirement. */
-  missing: string[];
-  /** The rank shortcut applies (rank ≥ rankShortcut.minRank). */
-  shortcut: boolean;
-  /** Character level actually required (after the shortcut). */
-  level: number;
-  /** Requirements that still apply after the shortcut (materials / feat may be skipped). */
-  materials: Partial<Record<ItemId, number>>;
-  feat: Partial<Feats>;
-}
+export const TRIAL_KINDS = Object.keys(TRIAL_TEXT) as TrialKind[];
+/** farKill: at least this many tiles away. */
+export const FAR_KILL_TILES = 5;
+/** Progress of the class trial since the last evolution; every kind is counted, so any choice can be compared. */
+export type TrialCounts = Partial<Record<TrialKind, number>>;
 
 function rankAtLeast(rank: Tier | null, min: Tier): boolean {
   return !!rank && tierIndex(rank) >= tierIndex(min);
 }
 
-/** Requirements of `e` for a character of rank `rank`, after its shortcut. */
-export function evolutionNeeds(e: EvolutionDef, rank: Tier | null): { shortcut: boolean; level: number; materials: Partial<Record<ItemId, number>>; feat: Partial<Feats> } {
-  const sc = e.rankShortcut && rankAtLeast(rank, e.rankShortcut.minRank) ? e.rankShortcut : null;
-  return {
-    shortcut: !!sc,
-    level: sc?.skip.includes('level') ? (sc.level ?? e.level) : e.level,
-    materials: sc?.skip.includes('materials') ? {} : { ...(e.materials ?? {}) },
-    feat: sc?.skip.includes('feat') ? {} : { ...(e.feat ?? {}) },
+/** Requirements of a step for a character of rank `rank`, shortcuts applied. */
+export function evolveNeeds(choice: EvolveChoice, rank: Tier | null): EvolveNeeds {
+  const stage: ClassStage = choice.kind === 'class' ? CLASSES[choice.id].stage : ASCENSION[choice.id].stage;
+  // Ascensions of stage 4 also ask for the evo_4 scroll: every path pays the same.
+  const need = choice.kind === 'class' ? classNeeds(choice.id) : STAGE_NEEDS[stage];
+  const out: EvolveNeeds = { ...need, materials: { ...need.materials } };
+  if (rankAtLeast(rank, 'SSS') || (rankAtLeast(rank, 'B') && stage <= 3)) out.materials = { coin: need.materials?.coin ?? 0 };
+  if (out.trial && rankAtLeast(rank, 'S') && out.trial.kind !== 'floor') out.trial = { ...out.trial, n: Math.ceil(out.trial.n / 2) };
+  return out;
+}
+
+/** What evolveStatus needs to know about a character (server: the player; client: SelfState). */
+export interface EvolutionView {
+  line: ClassPath;
+  asc: readonly string[];
+  level: number;
+  rank: Tier | null;
+  /** Mastery LEVEL. */
+  mastery: number;
+  feats: Feats;
+  trial: TrialCounts;
+  /** How many of an item the bag holds (coin is an item). */
+  count(item: ItemId): number;
+}
+
+/** One requirement line of the UI. */
+export interface NeedLine {
+  kind: 'level' | 'mastery' | 'scroll' | 'item' | 'trial' | 'feat';
+  icon: string;
+  text: string;
+  have: number;
+  want: number;
+  ok: boolean;
+}
+export interface EvolutionStatus {
+  choice: EvolveChoice;
+  ok: boolean;
+  needs: NeedLine[];
+  /** What the step takes from the bag (scroll and materials). */
+  cost: Partial<Record<ItemId, number>>;
+  /** A hidden class whose lifetime feats are not half done yet: the UI shows "???" and the hint only. */
+  secret: boolean;
+}
+
+/** Item names and icons for the lines; set by data.ts (no import cycle). */
+let itemLabel: (item: ItemId) => { name: string; icon: string } = (item) => ({ name: item, icon: '📦' });
+export function setEvolutionItemNames(f: typeof itemLabel): void {
+  itemLabel = f;
+}
+
+/** Requirement lines of one step (also for a class further up the tree the player only looks at). */
+export function evolutionStatusOf(choice: EvolveChoice, v: EvolutionView): EvolutionStatus {
+  const n = evolveNeeds(choice, v.rank);
+  const needs: NeedLine[] = [];
+  const add = (kind: NeedLine['kind'], icon: string, text: string, have: number, want: number): void => {
+    needs.push({ kind, icon, text, have: Math.floor(have), want, ok: have >= want });
   };
+  add('level', '⭐', `Cấp nhân vật ${n.level}`, v.level, n.level);
+  if (n.mastery > 0) add('mastery', '📈', `Thông thạo lớp ${n.mastery}`, v.mastery, n.mastery);
+  if (n.trial) add('trial', TRIAL_TEXT[n.trial.kind].icon, TRIAL_TEXT[n.trial.kind].text(n.trial.n), v.trial[n.trial.kind] ?? 0, n.trial.n);
+  for (const [id, want] of Object.entries(n.feat ?? {}) as [FeatId, number][]) add('feat', '🏅', FEAT_NAMES[id], v.feats[id] ?? 0, want);
+  const cost: Partial<Record<ItemId, number>> = {};
+  if (n.scroll) {
+    cost[n.scroll] = 1;
+    add('scroll', itemLabel(n.scroll).icon, itemLabel(n.scroll).name, v.count(n.scroll), 1);
+  }
+  for (const [item, want] of Object.entries(n.materials ?? {}) as [ItemId, number][]) {
+    if (!(want > 0)) continue;
+    cost[item] = (cost[item] ?? 0) + want;
+    add('item', itemLabel(item).icon, itemLabel(item).name, v.count(item), want);
+  }
+  const feats = needs.filter((x) => x.kind === 'feat');
+  const secret = choice.kind === 'class' && !!CLASSES[choice.id].hidden && !feats.some((x) => x.have >= x.want / 2);
+  return { choice, ok: needs.every((x) => x.ok), needs, cost, secret };
 }
 
-/** Status of every evolution available from the current class (empty for a Survivor or the end of the line). */
-export function evolutionStatus(view: EvolutionView): EvolutionStatus[] {
-  if (!view.cls) return [];
-  return evolutionsFrom(view.cls)
-    .filter((e) => CLASSES[e.to].enabled !== false && !view.line.includes(e.to))
-    .map((e) => {
-      const need = evolutionNeeds(e, view.rank);
-      const missing: string[] = [];
-      if (view.level < need.level) missing.push(`Cần cấp nhân vật ${need.level} (đang ${view.level})`);
-      if (view.mastery < e.mastery) missing.push(`Cần thông thạo lớp ${e.mastery} (đang ${view.mastery})`);
-      if (e.minRank && !rankAtLeast(view.rank, e.minRank)) missing.push(`Cần bậc lớp ${e.minRank} trở lên`);
-      if (e.scroll && !view.has(e.scroll, 1)) missing.push(`Cần Cuộn tiến hóa: ${CLASSES[e.to].name}`);
-      for (const [item, n] of Object.entries(need.materials) as [ItemId, number][]) {
-        if (n > 0 && !view.has(item, n)) missing.push(`Cần ${n} ${itemLabel(item)}`);
-      }
-      for (const [id, n] of Object.entries(need.feat) as [FeatId, number][]) {
-        const cur = view.feats[id] ?? 0;
-        if (cur < n) missing.push(`${FEAT_NAMES[id]}: ${cur}/${n}`);
-      }
-      return { to: e.to, ok: missing.length === 0, missing, shortcut: need.shortcut, level: need.level, materials: need.materials, feat: need.feat };
-    });
+/** Status of every step offered now (empty for a Survivor, who awakens instead, and at the end). */
+export function evolutionStatus(v: EvolutionView): EvolutionStatus[] {
+  return v.line.length ? nextChoices(v.line, v.asc).map((c) => evolutionStatusOf(c, v)) : [];
 }
 
-/** Item names for the reasons; set by data.ts (no import cycle). */
-let itemNameOf: (item: ItemId) => string = (item) => item;
-export function setEvolutionItemNames(f: (item: ItemId) => string): void {
-  itemNameOf = f;
+// ---------------------------------------------------------------- paths
+
+/** A path ending at `cls` (the first parent at every step), for admin grants. */
+export function pathTo(cls: ClassId): ClassId[] {
+  const out: ClassId[] = [cls];
+  while (CLASSES[out[0]]?.from.length) out.unshift(CLASSES[out[0]].from[0]);
+  return out;
 }
-function itemLabel(item: ItemId): string {
-  return itemNameOf(item);
+
+/** Cleans a saved path: its longest valid part from the start. */
+export function sanitizePath(v: unknown): ClassId[] {
+  const out: ClassId[] = [];
+  for (const id of Array.isArray(v) ? v : []) {
+    const c = typeof id === 'string' ? CLASSES[id] : undefined;
+    if (!c || (out.length ? !c.from.includes(out[out.length - 1]) : c.stage !== 1)) break;
+    out.push(id);
+  }
+  return out;
+}
+/** Cleans saved ascensions: of the path's line, one per stage in order, right after the path's own stage. */
+export function sanitizeAscensions(v: unknown, path: ClassPath): string[] {
+  const out: string[] = [];
+  for (const id of Array.isArray(v) ? v : []) {
+    if (typeof id === 'string' && nextChoices(path, out).some((c) => c.kind === 'ascension' && c.id === id)) out.push(id);
+  }
+  return out;
+}
+/** Class name with the latest ascension title: "Kiếm vương Kiếm khách". */
+export function classTitle(path: ClassPath, asc: readonly string[]): string {
+  const cur = currentClass(path);
+  const a = ASCENSION[asc[asc.length - 1]];
+  return cur ? (a ? `${a.title} ${cur.name}` : cur.name) : '';
+}
+/** Whether anything further is reachable at all (a next step exists, whatever it needs). */
+export function hasNextStep(path: ClassPath, asc: readonly string[]): boolean {
+  return pathStage(path, asc) < 6 || NEXT_CLASSES[path[path.length - 1]]?.length > 0;
 }
 
 // ---------------------------------------------------------------- rank effects
@@ -283,10 +203,10 @@ export const RANK_EFFECTS: Record<Tier, RankEffect> = {
   SSS: { attr: 8, passive: 1.32, skillMax: 8, mastery: 1.4 },
 };
 
-/** The two main attributes of a class (highest growth, then base; ATTR_IDS order on ties). */
+/** The two main attributes of a class (highest growth, then attrs; ATTR_IDS order on ties). */
 export function classMainAttrs(cls: ClassId): [keyof Attrs, keyof Attrs] {
   const d = CLASSES[cls];
-  const sorted = [...ATTR_IDS].sort((a, b) => d.growth[b] - d.growth[a] || d.base[b] - d.base[a] || ATTR_IDS.indexOf(a) - ATTR_IDS.indexOf(b));
+  const sorted = [...ATTR_IDS].sort((a, b) => d.growth[b] - d.growth[a] || (d.attrs[b] ?? 0) - (d.attrs[a] ?? 0) || ATTR_IDS.indexOf(a) - ATTR_IDS.indexOf(b));
   return [sorted[0], sorted[1]];
 }
 
@@ -349,17 +269,17 @@ export interface RankTrait {
 
 const LEGEND_TRAIT: RankTrait = {
   id: 'legend', minRank: 'SSS', name: 'Định mệnh huyền thoại', icon: '🌠', mods: {},
-  desc: 'Tiến hóa thành Người lữ hành vĩnh cửu không cần thành tích đi bộ và vùng đất.',
+  desc: 'Mọi lần tiến hóa chỉ cần xu, không cần di vật và nguyên liệu.',
 };
 
-/** Traits per class line (key: the BASIC class of the line). */
-export const RANK_TRAITS: Record<string, RankTrait[]> = {
+/** Traits per class line. */
+export const RANK_TRAITS: Record<LineId, RankTrait[]> = {
   warrior: [
     { id: 'steel_will', minRank: 'S', name: 'Ý chí thép', icon: '🛡️', desc: '+8 thủ.', mods: { def: 8 } },
     { id: 'battle_blood', minRank: 'SS', name: 'Huyết chiến', icon: '🩸', desc: '+5% chí mạng, +15% sát thương chí mạng.', mods: { crit: 0.05, critDmg: 0.15 } },
     LEGEND_TRAIT,
   ],
-  ranger: [
+  archer: [
     { id: 'hawk_eye', minRank: 'S', name: 'Mắt diều hâu', icon: '🦅', desc: 'Bắn cung xa thêm 1 ô.', mods: { range: 1 } },
     { id: 'wind_step', minRank: 'SS', name: 'Bước gió', icon: '💨', desc: 'Chạy nhanh +4%, +5% chí mạng.', mods: { move: 0.04, crit: 0.05 } },
     LEGEND_TRAIT,
@@ -381,14 +301,14 @@ export const RANK_TRAITS: Record<string, RankTrait[]> = {
   ],
 };
 
-/** Traits a character with class line `line` and rank `rank` has (by the line's basic class). */
-export function rankTrait(line: readonly ClassId[], rank: Tier | null): RankTrait[] {
-  if (!rank || !line.length) return [];
-  return (RANK_TRAITS[line[0]] ?? []).filter((t) => rankAtLeast(rank, t.minRank));
+/** Traits of a character with this path and rank (by the line of its first class). */
+export function rankTrait(path: ClassPath, rank: Tier | null): RankTrait[] {
+  const line = pathLine(path);
+  return !rank || !line ? [] : RANK_TRAITS[line].filter((t) => rankAtLeast(rank, t.minRank));
 }
 
 /** Sum of the trait modifiers (crit, critDmg, def, range, move added; heal added; magicCd, taken, skillStamina multiplied). */
-export function traitMods(line: readonly ClassId[], rank: Tier | null): Required<TraitMods> {
+export function traitMods(line: ClassPath, rank: Tier | null): Required<TraitMods> {
   const out: Required<TraitMods> = { crit: 0, critDmg: 0, def: 0, heal: 0, magicCd: 1, range: 0, move: 0, taken: 1, skillStamina: 1 };
   for (const t of rankTrait(line, rank)) {
     const m = t.mods;
@@ -444,46 +364,31 @@ export function masteryAdd(m: { level: number; xp: number }, amount: number): nu
   return gained;
 }
 
-// ---------------------------------------------------------------- evolution scroll drops (replace the class scroll drops)
+// ---------------------------------------------------------------- evolution scroll drops
 
 /**
- * Evolution scroll drops: the tier picks a class among EVO_SCROLL_CLASSES by its ClassDef.tier (stage 2 = D,
- * stage 3 = A). Iron / relic chests ('treasure', tiers capped by the chest), lair claims ('nest_boss', chance from
- * atlas.ts lairReward evoScrollChance), dungeon boss contributors (+EVO_SCROLL_FLOOR_BONUS × floor), the world boss.
+ * Where evolution scrolls come from (also: town traders sell evo_2, the summoning altar writes all of them, crafting.ts): chance of one,
+ * and which stage by weight. Lair claims use atlas.ts lairReward evoScrollChance with nest_boss's stages. The stage the receiver needs
+ * next is taken EVO_PREFER_OWN of the time when the source has it.
  */
-export const EVO_SCROLL_DROPS: Record<'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss', { chance: number; tiers: TierWeights }> = {
-  treasure: { chance: 0.03, tiers: { D: 100 } },
-  nest_boss: { chance: 0.06, tiers: { D: 85, A: 15 } },
-  dungeon_boss: { chance: 0.06, tiers: { D: 70, A: 30 } },
-  world_boss: { chance: 0.2, tiers: { D: 40, A: 60 } },
+export type EvoSource = 'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss';
+export const EVO_SCROLL_DROPS: Record<EvoSource, { chance: number; stages: Partial<Record<EvoScrollStage, number>> }> = {
+  treasure: { chance: 0.03, stages: { 2: 100 } },
+  nest_boss: { chance: 0.06, stages: { 2: 70, 3: 30 } },
+  dungeon_boss: { chance: 0.06, stages: { 2: 45, 3: 40, 4: 15 } },
+  world_boss: { chance: 0.2, stages: { 3: 40, 4: 60 } },
 };
 export const EVO_SCROLL_FLOOR_BONUS = 0.01;
-/** Chance that a dropped evolution scroll is one the receiver's current class can use (if any). */
 export const EVO_PREFER_OWN = 0.6;
+/** Base price of evo_2 at town traders. */
+export const EVO_SCROLL_PRICE = 800;
 
-/** Evolution scroll shop (base coins each; trader stock). */
-export const EVO_SCROLL_SHOP: Partial<Record<EvoScrollClass, number>> = { hunter: 800, gatherer: 800 };
-
-/**
- * An evolution scroll class of `tier` (the next lower tier that has one), leaning EVO_PREFER_OWN of the time to
- * evolutions from `cls`; null if none.
- */
-export function pickEvoScrollClass(tier: Tier, cls: ClassId | null, rand: () => number = Math.random): ClassId | null {
-  for (let i = tierIndex(tier); i >= 0; i--) {
-    const pool = EVO_SCROLL_CLASSES.filter((c) => CLASSES[c].tier === TIER_IDS[i] && CLASSES[c].enabled !== false);
-    if (!pool.length) continue;
-    const own = pool.filter((c) => evolutionTo(c)?.from.includes(cls as ClassId));
-    const list = own.length && rand() < EVO_PREFER_OWN ? own : pool;
-    return list[Math.min(list.length - 1, Math.floor(rand() * list.length))];
-  }
-  return null;
+/** The evolution scroll of a source (no chance check). `stage` = the receiver's pathStage. */
+export function rollEvoScroll(source: EvoSource, stage: number, rand: () => number = Math.random): EvoScrollId {
+  const w = EVO_SCROLL_DROPS[source].stages;
+  const next = (stage + 1) as EvoScrollStage;
+  if (w[next] && rand() < EVO_PREFER_OWN) return evoScrollItem(next);
+  let x = rand() * EVO_SCROLL_STAGES.reduce<number>((n, s) => n + (w[s] ?? 0), 0);
+  for (const s of EVO_SCROLL_STAGES) if ((x -= w[s] ?? 0) < 0) return evoScrollItem(s);
+  return evoScrollItem(2);
 }
-
-/** Rolls `rule` (no chance check): the scroll item or null. */
-export function rollEvoScroll(tiers: TierWeights, cls: ClassId | null, rand: () => number = Math.random): ItemId | null {
-  const c = pickEvoScrollClass(rollTier(tiers, rand), cls, rand);
-  return c ? EVO_SCROLLS[c as EvoScrollClass] : null;
-}
-
-/** All class ids (re-export convenience for the UI tree). */
-export const EVOLUTION_TREE_ORDER: ClassId[] = CLASS_IDS;

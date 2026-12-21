@@ -87,7 +87,6 @@ import {
   CC_DR_STEPS,
   CC_DR_WINDOW_SEC,
   CLASS_CHANGE_COMBAT_SEC,
-  CLASS_PASSIVES,
   CRAFT_RARITY_WEIGHTS,
   MAGIC_BASE_DAMAGE,
   RARITIES,
@@ -103,7 +102,9 @@ import {
   hpMax,
   staminaMax,
   SURVIVAL_MAX,
-  warriorCrowdBonus,
+  whenMult,
+  pathTo,
+  CLASSES,
   withPower,
   xpToNext,
   type Inventory,
@@ -202,6 +203,14 @@ interface WantOpts {
 /** Sets the class of a test player and refreshes its power (keeps its skills; tests set those themselves). */
 function setCls(p: Player, cls: Player['cls']): void {
   p.cls = cls;
+  p.line = cls ? pathTo(cls) : [];
+  refreshPowerT(p);
+}
+
+/** Fills the class resource (skills that spend it). */
+function fullPoints(p: Player): void {
+  p.resOf = p.power.resource?.name ?? '';
+  p.res = p.power.resource?.max ?? 0;
   refreshPowerT(p);
 }
 
@@ -212,9 +221,9 @@ function wantHit(p: Player, base: number, skillMult = 1, o: WantOpts = {}): numb
     rarity: o.rarity ?? 0,
     upgrade: o.upgrade ?? 0,
     strengthMult: p.eff.damageMult,
-    classMult: typeMult(p.power, o.type ?? 'melee') * (1 + warriorCrowdBonus(p.cls, o.near ?? 1)),
+    classMult: typeMult(p.power, o.type ?? 'melee') * whenMult(p.power.when, { ownHpFrac: 1, night: false, stillSec: 0, minions: 0, near: () => o.near ?? 1 }),
     gearAtk: p.power.atk,
-    skillMult,
+    skillMult: skillMult === 1 ? 1 : skillMult * p.power.skillDmgMult,
     statusMult: o.statusMult ?? 1,
     armor: o.armor ?? 0,
     pen: p.power.pen,
@@ -725,7 +734,7 @@ function testSeed(seed: number): void {
     A.p.equip = {};
     A.p.gear = { atk: 0, def: 0, hp: 0, set: null };
     A.p.cls = 'warrior';
-    A.p.line = ['warrior', 'ranger', 'guardian', 'druid']; // test only: skills of all four usable
+    A.p.line = ['warrior', 'archer']; // test only: skills of both usable
     A.p.rank = null;
     A.p.mastery = { level: 1, xp: 0 };
     A.p.alloc = { str: 0, agi: 0, vit: 0, int: 0, end: 0 };
@@ -1606,7 +1615,7 @@ function testSeed(seed: number): void {
     A.p.level = 30;
     refreshEffects(A.p);
     A.p.stamina = A.p.eff.maxStamina;
-    setCls(A.p, 'ranger'); // bow skills are the ranger's (RPG overhaul)
+    setCls(A.p, 'archer'); // bow skills are the archer's
     A.p.skills = { piercing_arrow: 1, heavy_strike: 1 };
     A.p.skillBar = ['piercing_arrow', 'heavy_strike', null];
     refused('no arrows', () => skillCast(A, 0, w.x, w.y), 'mũi tên');
@@ -1661,7 +1670,7 @@ function testSeed(seed: number): void {
     game.monsters.clear();
 
     // Piercing arrow: three brutes on a line; damage on arrival, × falloff^i. Bow skills are the ranger's.
-    setCls(A.p, 'ranger');
+    setCls(A.p, 'archer');
     ready();
     hold(A.p, 'eq_bow_t1', [['arrow', 20]]);
     const line = [2, 4, 6].map((d) => monAt('brute', spot.x + d, spot.y));
@@ -1695,6 +1704,8 @@ function testSeed(seed: number): void {
 
     // Explosive arrow: flies to the aim point, then hits everything within the radius there.
     ready();
+    setCls(A.p, 'siege_hunter');
+    fullPoints(A.p);
     A.p.skillBar = ['explosive_arrow', 'emergency_heal', 'battle_focus'];
     const e1 = monAt('brute', spot.x + 5, spot.y + 0.5);
     const e2 = monAt('brute', spot.x + 5.6, spot.y - 0.6);
@@ -1731,13 +1742,14 @@ function testSeed(seed: number): void {
     hit(game, A, t.id);
     assert(t.maxHp - t.hp === want(SWORD), `no focus: −${t.maxHp - t.hp}`);
     skillCast(A, 2, A.p.x, A.p.y);
-    assert(game.selfStateFor(A.p).focus === SKILLS.battle_focus.selfStatus!.dur[0], `focus ${game.selfStateFor(A.p).focus}`);
+    const focus = (): number | undefined => game.selfStateFor(A.p).status?.find((x) => x.id === 'focus')?.sec;
+    assert(focus() === SKILLS.battle_focus.selfStatus!.dur[0], `focus ${focus()}`);
     mark = A.msgs.length;
     const hpT = t.hp;
     hit(game, A, t.id);
     assert(hpT - t.hp === want(SWORD, 1, { crit: true }) && fxSince(A, mark, 'crit').length === 1, `focus crit −${hpT - t.hp}, want ${want(SWORD, 1, { crit: true })}`);
     world.simTime += SKILLS.battle_focus.selfStatus!.dur[0] + 0.1;
-    assert(game.selfStateFor(A.p).focus === undefined, 'focus did not end');
+    assert(focus() === undefined, 'focus did not end');
     A.p.status.push({ id: 'focus', until: world.simTime + 5, power: 0.2, src: A.p.key });
     damagePlayer(game, A.p, 1e9, { by: 'test' });
     assert(A.p.dead && !A.p.status.some((x) => x.id === 'focus'), 'focus kept after death');
@@ -1749,6 +1761,8 @@ function testSeed(seed: number): void {
 
   check(`${tag} skills: shield breaker ×${SKILLS.shield_breaker.bossMult} on bosses; save → load keeps skills and the bar (old saves: none; corrupt: refunded)`, () => {
     combatSetup({ shield_breaker: 2, heavy_strike: 1 }, ['shield_breaker', null, 'heavy_strike']);
+    setCls(A.p, 'spearman');
+    fullPoints(A.p);
     const spot = openStrip(3);
     A.p.x = spot.x;
     A.p.y = spot.y;
@@ -1775,20 +1789,22 @@ function testSeed(seed: number): void {
   });
 
   // ---- RPG overhaul 2026-12-18: classes, attributes, power, statuses, rarity (server/src/status.ts, classes.ts)
-  check(`${tag} rpg: computePower per class (warrior melee, ranger bow + crit + range, guardian def + taken, druid magic + heal + stamina)`, () => {
-    const at = (cls: Player['cls'], level = 10) => computePower({ cls, level, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
+  check(`${tag} rpg: computePower adds the passives of the whole path (warrior melee, archer bow + crit + range, guardian def, healer heal, mage magic + stamina)`, () => {
+    const at = (cls: Player['cls'], level = 10) => computePower({ line: cls ? pathTo(cls) : [], level, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
     const w = at('warrior');
-    const r = at('ranger');
+    const r = at('archer');
     const g = at('guardian');
-    const d = at('druid');
+    const d = at('mage');
+    const h = at('healer');
     const n = at(null);
-    assert(w.meleeMult > r.meleeMult && w.meleeMult > g.meleeMult && w.meleeMult > d.meleeMult, `melee ${w.meleeMult} ${r.meleeMult} ${g.meleeMult} ${d.meleeMult}`);
-    assert(r.rangedMult > w.rangedMult && r.critBonus >= CLASS_PASSIVES.ranger.crit && r.rangeBonus === CLASS_PASSIVES.ranger.range, `ranger ${r.rangedMult} ${r.critBonus}`);
-    assert(g.def > w.def && g.def >= CLASS_PASSIVES.guardian.defFlat && g.takenMult === CLASS_PASSIVES.guardian.taken && g.maxHpMult > w.maxHpMult, `guardian def ${g.def}`);
-    assert(d.magicMult > w.magicMult && d.healMult >= CLASS_PASSIVES.druid.heal && d.skillStaminaMult === CLASS_PASSIVES.druid.skillStamina && d.magicCdMult < 1, `druid ${d.magicMult} ${d.healMult}`);
+    assert(w.meleeMult > r.meleeMult && w.meleeMult > h.meleeMult && w.meleeMult > d.meleeMult, `melee ${w.meleeMult} ${r.meleeMult} ${h.meleeMult} ${d.meleeMult}`);
+    assert(r.rangedMult > w.rangedMult && r.critBonus > w.critBonus && r.rangeBonus === CLASSES.archer.passive.mods!.range, `archer ${r.rangedMult} ${r.critBonus}`);
+    assert(g.def > w.def + 8 && g.block === CLASSES.guardian.passive.mods!.block && g.maxHpMult > w.maxHpMult, `guardian def ${g.def}`);
+    assert(d.magicMult > w.magicMult && Math.abs(d.skillStaminaMult - 1 + CLASSES.mage.passive.mods!.skillStamina!) < 1e-6 && d.magicCdMult < 1, `mage ${d.magicMult} ${d.skillStaminaMult}`);
+    assert(h.healMult > d.healMult && h.healMult >= 1 + CLASSES.healer.passive.mods!.heal!, `healer ${h.healMult}`);
     assert(n.attrPoints === attrPointsForLevel(10) && w.attrPoints === 18, `points ${n.attrPoints} ${w.attrPoints}`);
     // Allocated points count, and a held weapon's affixes too.
-    const str = computePower({ cls: 'warrior', level: 10, alloc: { str: 10 }, equip: {}, held: { item: 'eq_sword_t1', qty: 1, rar: 2, aff: [{ id: 'str', v: 5 }, { id: 'pen', v: 7 }] }, gearAtk: 0, gearDef: 0 });
+    const str = computePower({ line: ['warrior'], level: 10, alloc: { str: 10 }, equip: {}, held: { item: 'eq_sword_t1', qty: 1, rar: 2, aff: [{ id: 'str', v: 5 }, { id: 'pen', v: 7 }] }, gearAtk: 0, gearDef: 0 });
     assert(str.attrs.str === w.attrs.str + 15 && str.pen === 7 && str.attrPoints === 8, `alloc + affix: str ${str.attrs.str}, pen ${str.pen}, points ${str.attrPoints}`);
     return `melee W ${fmt(w.meleeMult, 2)}, ranged R ${fmt(r.rangedMult, 2)}, def G ${fmt(g.def)}, magic D ${fmt(d.magicMult, 2)}`;
   });
@@ -2070,7 +2086,7 @@ function testSeed(seed: number): void {
     return `rolled ${JSON.stringify(sl.aff)}`;
   });
 
-  check(`${tag} rpg: class skills (warrior bleed, druid nature burst magic, guardian taunt, ranger evasive roll) and class-locked skills`, () => {
+  check(`${tag} rpg: class skills (warrior bleed, nature mage burst, guardian taunt, archer evasive roll) and class-locked skills`, () => {
     combatSetup({ heavy_strike: 1 }, ['heavy_strike', null, null, null]);
     const spot = openStrip(6);
     A.p.x = spot.x;
@@ -2089,9 +2105,11 @@ function testSeed(seed: number): void {
     const bleed = z.status?.find((x) => x.id === 'bleed');
     assert(1e4 - z.hp === hs && bleed && Math.abs(bleed.power - SKILLS.heavy_strike.status!.power[0] * hs) < 1e-6, `heavy strike −${1e4 - z.hp} (want ${hs}), bleed ${JSON.stringify(bleed)}`);
     game.monsters.clear();
-    // Druid: nature burst at a point (magic, MAGIC_BASE_DAMAGE without a staff).
+    // Nature mage: nature burst at a point (magic, MAGIC_BASE_DAMAGE without a staff), all points spent.
+    const points = 1 + SKILLS.nature_burst.spend!.perPoint! * CLASSES.nature_mage.resource!.max;
     ready();
-    setCls(A.p, 'druid');
+    setCls(A.p, 'nature_mage');
+    fullPoints(A.p);
     A.p.skills = { nature_burst: 1, heavy_strike: 1 };
     A.p.skillBar = ['nature_burst', 'heavy_strike', null, null];
     const b1 = monAt('brute', spot.x + 4, spot.y);
@@ -2099,14 +2117,14 @@ function testSeed(seed: number): void {
     for (const m of [b1, b2]) m.hp = m.maxHp = 1e4;
     let mark = A.msgs.length;
     skillCast(A, 0, spot.x + 4.3, spot.y);
-    const nb = want(MAGIC_BASE_DAMAGE, SKILLS.nature_burst.mult[0], { type: 'magic' });
+    const nb = want(MAGIC_BASE_DAMAGE, SKILLS.nature_burst.mult[0] * points, { type: 'magic' });
     assert(1e4 - b1.hp === nb && 1e4 - b2.hp === nb && fxSince(A, mark, 'burst').length === 1, `nature burst −${1e4 - b1.hp}/−${1e4 - b2.hp}, want ${nb}`);
     assert(Math.abs(A.p.skillReady.nature_burst! - world.simTime - SKILLS.nature_burst.cooldown[0] * A.p.power.magicCdMult) < 1e-6, 'INT cooldown');
     ready();
     mark = A.msgs.length;
     A.p.lastSkillToastAt = -1e9;
     skillCast(A, 1, b1.x, b1.y, b1.id);
-    assert(b1.hp === 1e4 - nb, 'a druid used a warrior skill');
+    assert(b1.hp === 1e4 - nb, 'a mage used a warrior skill');
     game.monsters.clear();
     // Guardian: taunt.
     ready();
@@ -2118,9 +2136,9 @@ function testSeed(seed: number): void {
     assert(tauntTarget(t1, world.simTime) === A.p.key && A.p.status.some((x) => x.id === 'guard'), `taunt ${t1.tauntKey}`);
     game.monsters.clear();
     A.p.status = [];
-    // Ranger: evasive roll moves toward the aim and makes monster hits miss.
+    // Archer: evasive roll moves toward the aim and makes monster hits miss.
     ready();
-    setCls(A.p, 'ranger');
+    setCls(A.p, 'archer');
     A.p.skills = { evasive_roll: 1 };
     A.p.skillBar = ['evasive_roll', null, null, null];
     const x0 = A.p.x;

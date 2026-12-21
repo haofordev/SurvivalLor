@@ -626,7 +626,7 @@ canvas.view {
 }
 
 /* Small views (laptops: 1366×768 or 125% scaling give a square of about 650–730 px). */
-@container view (max-width: 760px) {
+@container view (max-width: 780px) {
   .game .side-menu {
     display: grid;
     grid-template-columns: repeat(2, auto);
@@ -3087,9 +3087,24 @@ select option {
   .game .bars {
     width: 150px;
   }
+  .game .bars {
+    gap: 3px;
+  }
   .game .story-card {
     max-width: 200px;
+    pointer-events: auto;
+    cursor: pointer;
   }
+  .game .story-card:not(.open) {
+    width: 150px;
+    padding: 5px 8px 6px;
+  }
+  .game .story-card:not(.open) .story-hint,
+  .game .story-card:not(.open) .story-reward,
+  .game .story-card:not(.open) .story-chapter {
+    display: none;
+  }
+  .game .story-head,
   .game .story-hint {
     font-size: 11px;
   }
@@ -3106,6 +3121,29 @@ select option {
   }
   .game .chat-overlay {
     width: 70cqw;
+    bottom: 172px; /* above the skill bar and the class resource */
+  }
+}
+
+/* Phones held sideways: short screen, the folded quest card and slim bars keep the left side clear of the joystick. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .game-stage.touch .game .bars {
+    gap: 2px;
+    width: 180px;
+  }
+  .game-stage.touch .game .story-card {
+    width: 180px;
+    pointer-events: auto;
+  }
+  .game-stage.touch .game .story-card:not(.open) .story-hint,
+  .game-stage.touch .game .story-card:not(.open) .story-reward,
+  .game-stage.touch .game .story-card:not(.open) .story-chapter {
+    display: none;
+  }
+  .game-stage.touch .game .chat-overlay {
+    left: 210px;
+    width: 34cqw;
+    bottom: 150px;
   }
 }
 

@@ -1,23 +1,12 @@
 /**
- * Round B talents (2026-12-18): small helpers that apply the TalentEffects fields of shared/progression.ts at their
- * call sites, so every system reads the same rule and test-talents.ts can check each one. p.eff is the player's
- * TalentEffects (players.ts refreshEffects). The randomness goes through `talentRandom` (tests replace it).
- *
- * Combat-side helpers (combat.ts belongs to the classes agent; call them there):
- * - talentCritBonus(p): ADD to the crit bonus wherever a player's crit chance is computed
- *   (combat.ts playerCritChance and playerHit: `p.power.critBonus + focusBonus(game, p) + talentCritBonus(p)`).
- *   COMBAT.maxCritChance still caps inside critChance().
- * - talentBossMult(p, m): MULTIPLY a player's damage on a monster (combat.ts damageMonster, first line after the
- *   `map.get(m.id) !== m` guard: `if (attacker && 'player' in attacker) amount *= talentBossMult(attacker.player, m);`).
- *   1 on non-bosses.
- * - onTalentKill(game, p): when a player kills a monster (combat.ts damageMonster, right after `map.delete(m.id)`:
- *   `if (attacker && 'player' in attacker) onTalentKill(game, attacker.player);`): bloodlust heal.
- * - talentDropChance(p, chance) / talentCoins(p, qty): monster loot (combat.ts damageMonster drop loop, see
- *   rollMonsterDrops, and tierKillBonus coins / gearChance).
+ * Small helpers that apply the TalentEffects fields of shared/progression.ts at their call sites (and the few PassiveMods that act at the same
+ * moment: kills, XP), so every system reads the same rule and test-talents.ts can check each one. p.eff is the player's TalentEffects
+ * (players.ts refreshEffects). The randomness goes through `talentRandom` (tests replace it).
  */
-import { rankPassiveMult, CLASS_PASSIVES, MONSTERS, type ItemId, type MonsterKind, type TalentEffects } from '../../shared/index';
+import { MONSTERS, type ItemId, type MonsterKind, type TalentEffects } from '../../shared/index';
 import type { Game } from './game';
 import type { Player } from './players';
+import { addHp } from './status';
 
 /** One entry of MonsterDef.drops. */
 type DropDef = { item: ItemId; qty: number; chance?: number };
@@ -57,14 +46,12 @@ export function talentBossMult(p: Player, m: { kind: MonsterKind }): number {
   return isBoss(m.kind) ? p.eff.bossDamageMult : 1;
 }
 
-/** bloodlust: heal killHeal × max hp on a monster kill (alive players only). Returns the hp healed. */
+/** On a monster kill: heals (bloodlust talent + killHeal passive) × max hp and takes killCd seconds off the running skill cooldowns. Returns the hp healed. */
 export function onTalentKill(game: Game, p: Player): number {
-  if (p.dead || !(p.eff.killHeal > 0)) return 0;
-  const heal = Math.min(p.eff.maxHp - p.hp, p.eff.maxHp * p.eff.killHeal);
-  if (heal <= 0) return 0;
-  p.hp += heal;
-  void game;
-  return heal;
+  if (p.dead) return 0;
+  const cut = p.power.mods.killCd ?? 0;
+  if (cut > 0) for (const id of Object.keys(p.skillReady)) p.skillReady[id]! -= cut;
+  return addHp(game, p, p, p.eff.maxHp * (p.eff.killHeal + (p.power.mods.killHeal ?? 0)));
 }
 
 // ---------------------------------------------------------------- loot
@@ -109,12 +96,9 @@ export function craftIsFree(p: Player): boolean {
 
 // ---------------------------------------------------------------- XP
 
-/**
- * Every XP gain × this: scholar talent (eff.xpMult) × the wanderer class passive (CLASS_PASSIVES.wanderer.xp,
- * while wanderer is the active class). xp.ts giveXp applies it, so callers pass the base amount.
- */
-export function xpGainMult(p: Pick<Player, 'eff' | 'cls' | 'rank'>): number {
-  return p.eff.xpMult * (p.cls === 'wanderer' ? 1 + CLASS_PASSIVES.wanderer.xp * rankPassiveMult(p.rank) : 1);
+/** Every XP gain × this: scholar talent and the xp passive. xp.ts giveXp applies it, so callers pass the base amount. */
+export function xpGainMult(p: Pick<Player, 'eff' | 'power'>): number {
+  return p.eff.xpMult * (1 + (p.power.mods.xp ?? 0));
 }
 
 // ---------------------------------------------------------------- survival

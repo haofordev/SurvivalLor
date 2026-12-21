@@ -1,5 +1,5 @@
 /** Remote entities (other players, monsters) rendered ~100 ms in the past from buffered snapshots. */
-import type { MonsterState, PlayerState, SkillId } from '../../../shared/index';
+import type { MinionState, MonsterState, PlayerState, SkillId } from '../../../shared/index';
 import type { NpcFigure } from './npcs';
 
 export const INTERP_DELAY_MS = 100;
@@ -110,4 +110,31 @@ export function newMonster(m: MonsterState, now: number): MonsterView {
   const interp = new Interp();
   interp.push(now, m.x, m.y, m.a);
   return { id: m.id, x: m.x, y: m.y, a: m.a, state: m, flashAt: -1e9, interp, speed: 0, windAt: -1e9 };
+}
+
+export interface MinionView extends Pose {
+  id: string;
+  state: MinionState;
+  interp: Interp;
+  /** Smoothed ground speed in tiles / s (Game sets it every frame). */
+  speed: number;
+  /** performance.now() of its first snapshot, last attack (MinionState.atk) and last hp loss. */
+  bornAt: number;
+  atkAt: number;
+  flashAt: number;
+}
+
+/** Applies a snapshot's minions: new ones appear, missing ones go (their puff is an fx message). */
+export function syncMinions(views: Map<string, MinionView>, list: readonly MinionState[] | undefined, now: number): void {
+  const seen = new Set<string>();
+  for (const m of list ?? []) {
+    seen.add(m.id);
+    let v = views.get(m.id);
+    if (!v) views.set(m.id, (v = { id: m.id, x: m.x, y: m.y, a: m.a, state: m, interp: new Interp(), speed: 0, bornAt: now, atkAt: -1e9, flashAt: -1e9 }));
+    if (m.atk !== v.state.atk) v.atkAt = now;
+    if (m.hp < v.state.hp) v.flashAt = now;
+    v.state = m;
+    v.interp.push(now, m.x, m.y, m.a);
+  }
+  for (const id of views.keys()) if (!seen.has(id)) views.delete(id);
 }

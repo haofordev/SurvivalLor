@@ -282,7 +282,7 @@ export class TalentWheel {
         return row;
       });
     return [
-      el('div', { class: 'cc-section wheel-h', text: 'Độ rộng mỗi ô đúng bằng tỉ lệ' }),
+      el('div', { class: 'wheel-h', text: 'Độ rộng mỗi ô đúng bằng tỉ lệ' }),
       el('div', { class: 'wheel-odds' }, rows),
       el('div', {
         class: 'muted wheel-note',
@@ -294,7 +294,7 @@ export class TalentWheel {
   private talentSide(tier: Tier | null): HTMLElement[] {
     return [
       ...(tier ? [el('div', { class: 'wheel-rank-now' }, [rankEmblem(tier), el('span', { text: `Bậc lớp ${tier}: thiên phú quay được cũng ở bậc ${tier}` })])] : []),
-      el('div', { class: 'cc-section wheel-h', text: `${TALENT_SLICES.length} thiên phú, các ô rộng bằng nhau` }),
+      el('div', { class: 'wheel-h', text: `${TALENT_SLICES.length} thiên phú, các ô rộng bằng nhau` }),
       el(
         'div',
         { class: 'wheel-odds' },

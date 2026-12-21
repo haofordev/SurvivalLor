@@ -29,10 +29,10 @@ export interface Milestone {
 export const MILESTONES: Milestone[] = [
   { level: 1, title: 'Người sống sót', icon: '🧍', color: '#c8c8c8', reward: {}, perk: 'Bắt đầu hành trình' },
   { level: 5, title: 'Người thức tỉnh', icon: '✨', color: '#8fd0a0', reward: { coins: 20 }, perk: 'Thức tỉnh lớp và quay vòng quay' },
-  { level: 20, title: 'Kẻ dày dạn', icon: '🎖️', color: '#4fa3ff', reward: { essence: 5, coins: 150, relics: 1 }, perk: 'Tiến hóa lớp giai đoạn 2, đồ Thép' },
-  { level: 40, title: 'Cao thủ', icon: '🏅', color: '#6f8cff', reward: { essence: 10, coins: 500, relics: 3 }, attrPoints: 2, perk: 'Tiến hóa lớp giai đoạn 3, đồ Phù phép, +2 điểm chỉ số' },
+  { level: 20, title: 'Kẻ dày dạn', icon: '🎖️', color: '#4fa3ff', reward: { essence: 5, coins: 150, relics: 1 }, perk: 'Đồ Thép' },
+  { level: 40, title: 'Cao thủ', icon: '🏅', color: '#6f8cff', reward: { essence: 10, coins: 500, relics: 3 }, attrPoints: 2, perk: 'Đồ Phù phép, +2 điểm chỉ số' },
   { level: 60, title: 'Tinh anh', icon: '🏆', color: '#b45cff', reward: { essence: 20, coins: 1500, relics: 6 }, attrPoints: 3, ultimates: 2, perk: 'Thanh kỹ năng chứa được 2 tuyệt kỹ, +3 điểm chỉ số' },
-  { level: 80, title: 'Huyền thoại', icon: '👑', color: '#ff9a2e', reward: { essence: 30, coins: 4000, relics: 10 }, attrPoints: 5, skillLevel: 1, perk: 'Cấp kỹ năng tối đa +1 (không quá 8), lớp huyền thoại, +5 điểm chỉ số' },
+  { level: 80, title: 'Huyền thoại', icon: '👑', color: '#ff9a2e', reward: { essence: 30, coins: 4000, relics: 10 }, attrPoints: 5, skillLevel: 1, perk: 'Cấp kỹ năng tối đa +1 (không quá 8), +5 điểm chỉ số' },
   { level: 100, title: 'Bất diệt', icon: '🌟', color: '#ff4d6d', reward: { essence: 50, coins: 10000, relics: 20 }, attrPoints: 10, aura: true, perk: 'Hào quang quanh nhân vật, đồ Thần khí, +10 điểm chỉ số' },
 ];
 

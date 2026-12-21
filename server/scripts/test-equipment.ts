@@ -156,7 +156,7 @@ check('stats: tier × rarity × quality × upgrade once each; broken, too-high o
   const none = json({ atk: 0, def: 0, hp: 0, set: null });
   assert(json(gearStats({ armor }, { level: 19 })) === none, 'level 19');
   assert(json(gearStats({ armor: { ...armor, dur: 0 } }, { level: 20 })) === none, 'broken armor');
-  const power = (s: Slot, level: number) => computePower({ cls: null, level, alloc: {}, equip: { armor: s }, held: null, gearAtk: 0, gearDef: 0 }).attrs.str;
+  const power = (s: Slot, level: number) => computePower({ line: [], level, alloc: {}, equip: { armor: s }, held: null, gearAtk: 0, gearDef: 0 }).attrs.str;
   assert(power(armor, 20) - power({ ...armor, dur: 0 }, 20) === 5 && power(armor, 19) === power({ ...armor, dur: 0 }, 19), 'affixes of a broken / too-high piece');
   const shield = { offhand: { item: 'eq_shield_t1' as ItemId, qty: 1 } };
   assert(gearStats(shield, { level: 1, held: { item: 'eq_sword_t1', qty: 1 } }).def === 6 && gearStats(shield, { level: 1, held: { item: 'eq_bow_t1', qty: 1 } }).def === 0, 'shield');

@@ -63,6 +63,7 @@ import {
   type SettlementAlert,
 } from '../../shared/index';
 import { damageMonster, isBossKind, type Attacker } from './combat';
+import { featAdd } from './feats';
 import type { Game, Session } from './game';
 import { attackRate } from './monsterai';
 import { isPassive, monsterRadius, type Monster } from './monsters';
@@ -1276,6 +1277,7 @@ export class NpcAiSystem {
     removeCost(p.inv, def.repair);
     const full = def.repairHp * npcPower(this.day);
     const got = this.mend(f, full);
+    featAdd(p, 'repairs', 1);
     this.raids.addPoints(f.loc, p.key, (RAID_POINTS.perRepair * got) / full);
     this.game.sendNear(f.x + 0.5, f.y + 0.5, { t: 'fx', kind: 'text', x: f.x + 0.5, y: f.y, text: `🔨 +${Math.round(got)}` });
   }

@@ -19,7 +19,6 @@ import {
   lairLevel,
   rewardMult,
   MASTERY_XP,
-  EVO_SCROLL_DROPS,
   DUNGEON_FLOORS,
   INTERACT_RANGE,
   ITEMS,
@@ -34,7 +33,7 @@ import {
   hasRarity,
   lairDungeonRank,
   lairReward,
-  evoScrollClass,
+  pathStage,
   rollEvoScroll,
   pickScrollSkill,
   rollTier,
@@ -60,6 +59,7 @@ import { talentCoins } from './talentHooks';
 import { isInt, putSlot, round2 } from './util';
 import { giveXp } from './xp';
 import { giveMastery } from './mastery';
+import { trialAdd } from './trial';
 import { levelEquipment, levelExtras } from './worldLevel';
 
 interface LairRec {
@@ -104,7 +104,7 @@ export function lairGear(danger: number): 'dungeon_boss' | 'boss' | 'final_boss'
 
 /**
  * Rolls one claim: lairReward(danger) (coins with the coin_finder talent, XP, essence, relics, a skill scroll
- * (scrollTiers, chance × scroll_seeker), an evolution scroll (EVO_SCROLL_DROPS.nest_boss tiers), a blueprint
+ * (scrollTiers, chance × scroll_seeker), an evolution scroll (rollEvoScroll 'nest_boss'), a blueprint
  * (blueprintTiers), an equipment piece (lairGear), a smithing plan and rare materials (worldLevel.ts); coins and XP × rewardMult) + LAIR_THEMES.extra, and the story lair's lab_keycard unless `hasKeycard`.
  */
 export function rollLairClaim(site: LairSite, p: Player, hasKeycard: boolean, rand: () => number = Math.random): LairClaimRoll {
@@ -124,8 +124,7 @@ export function rollLairClaim(site: LairSite, p: Player, hasKeycard: boolean, ra
     if (skill) add(skillScrollItem(skill), 1);
   }
   if (rand() < r.evoScrollChance) {
-    const evo = rollEvoScroll(EVO_SCROLL_DROPS.nest_boss.tiers, p.cls, rand);
-    if (evo) add(evo, 1);
+    add(rollEvoScroll('nest_boss', pathStage(p.line, p.asc), rand), 1);
   }
   if (rand() < r.blueprintChance) {
     const ids = blueprintsOfTiers(r.blueprintTiers);
@@ -404,7 +403,9 @@ export class LairSystem {
     for (const k of eligible) {
       r.eligible.add(k);
       const q = game.players.get(k);
-      if (q) giveMastery(game, q, MASTERY_XP.boss); // class mastery: lair contribution (awakening.ts)
+      if (!q) continue;
+      giveMastery(game, q, MASTERY_XP.boss); // class mastery and trial: lair contribution (awakening.ts)
+      trialAdd(game, q, 'lair');
     }
     const theme = LAIR_THEMES[site.theme];
     for (const key of inside) {
@@ -520,7 +521,7 @@ export class LairSystem {
     for (const sl of roll.slots) {
       const skill = skillOfScroll(sl.item);
       if (skill && tierIndex(SKILLS[skill].tier) >= tierIndex(ANNOUNCE_TIER)) game.systemChat(`📃 ${p.display} nhận được ${ITEMS[sl.item].name} (${TIERS[SKILLS[skill].tier].name})!`);
-      if (evoScrollClass(sl.item)) game.systemChat(`📜 ${p.display} nhận được ${ITEMS[sl.item].name}!`);
+      if (ITEMS[sl.item].evoScroll) game.systemChat(`📜 ${p.display} nhận được ${ITEMS[sl.item].name}!`);
     }
     log(`${p.name} claimed lair ${site.id}: ${roll.slots.map((sl) => `${sl.qty} ${sl.item}`).join(', ')}, ${roll.xp} XP, ${roll.essence} essence`);
     const v = this.view(site.id, p);

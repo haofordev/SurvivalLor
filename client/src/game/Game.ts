@@ -34,7 +34,11 @@ import {
   NODES,
   MONSTER_TIERS,
   STATUSES,
-  CLASSES as CLASS_DEFS,
+  MIN_COOLDOWN_MULT,
+  barSkill,
+  classTitle,
+  statusCooldownMult,
+  statusPower,
   atRank,
   canGather,
   computePower,
@@ -54,7 +58,6 @@ import {
   talentLabel,
   talentBlock,
   TALENT_ORDER,
-  skillLevelCd,
   skillUpgradeCost,
   skillOfScroll,
   skillLearnBlock,
@@ -106,6 +109,8 @@ import {
   terrainSpeed,
 } from '../../../shared/index';
 import type {
+  ClassStage,
+  OwnSkill,
   BuildingType,
   AdminCommand,
   BuildingState,
@@ -154,7 +159,8 @@ import { JournalPanel } from '../ui/journal';
 import { StructurePanel } from '../ui/structure';
 import { PlacementGhost } from './placement';
 import { CharacterPanel } from '../ui/character';
-import { evolutionCtx, evolutionsReady } from '../ui/classPath';
+import { ClassTreePanel, evolutionCtx, evolutionsReady, trialProgress } from '../ui/classPath';
+import { skillCooldown, spendNeed, statusEffect } from '../ui/classText';
 import { ClassPicker } from '../ui/classPicker';
 import { SmithNpcPanel, jobOut } from '../ui/smith';
 import type { SmithDeps } from '../ui/smith';
@@ -184,7 +190,7 @@ import { TownPanel, type PendingInvite } from '../ui/town';
 import { TradePanel } from '../ui/trade';
 import { el, isTyping } from '../util/dom';
 import { readPref, writePref } from '../util/session';
-import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
+import { INTERP_DELAY_MS, newMonster, newRemotePlayer, syncMinions, type MinionView, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
 import { LiveNpcs, helpItem, repairCost } from './npcs';
 import { FxLayer, type FxHint } from './fx';
 import { Input } from './input';
@@ -257,6 +263,7 @@ type PanelName =
   | 'smith'
   | 'inventory'
   | 'character'
+  | 'tree'
   | 'build'
   | 'station'
   | 'talents'
@@ -332,6 +339,7 @@ export class Game implements Scene {
   readonly players = new Map<string, RemotePlayer>();
   readonly monsters = new Map<string, MonsterView>();
   dying: { m: MonsterView; at: number }[] = [];
+  readonly minions = new Map<string, MinionView>();
   readonly hitAt = new Map<string, number>();
   time: TimeState;
   readonly dayFraction: number;
@@ -433,6 +441,7 @@ export class Game implements Scene {
   private readonly playersPanel: PlayersPanel;
   private readonly tradePanel: TradePanel;
   private readonly gatePanel: GatePanel;
+  private readonly classTree: ClassTreePanel;
   private readonly skillPanel: SkillPanel;
   private readonly skillBar: SkillBar;
   private readonly minimap: Minimap;
@@ -501,7 +510,6 @@ export class Game implements Scene {
   /** Optimistic cooldown ends (performance.now() ms) right after a cast, until the server confirms. */
   private readonly optimisticCd = new Map<SkillId, number>();
   private optimisticUntil = 0;
-  private focusAt = 0;
   private lastSkillSendAt = -1e9;
   // ---- survival 2026-12-18
   private readonly structPanel: StructurePanel;
@@ -568,7 +576,6 @@ export class Game implements Scene {
     this.camY = w.y;
     this.tiles = this.tilesTarget = readTilesPref();
     this.skillCdAt = t0;
-    this.focusAt = t0;
 
     // DOM
     this.canvas = el('canvas', { class: 'view' });
@@ -579,7 +586,7 @@ export class Game implements Scene {
       onRespawn: () => this.deps.send({ t: 'respawn' }),
       onMenu: (id: MenuId) => (id === 'map' ? this.toggleMap() : id === 'quests' ? this.toggleQuests() : this.togglePanel(id)),
       onWake: () => this.wake(),
-      onAwaken: () => (this.me.spin ? this.openWheel() : this.openAwaken()),
+      onAwaken: () => (this.me.spin ? this.openWheel() : this.me.awakenReady ? this.openAwaken() : this.openTree()),
     });
     this.chat = new ChatOverlay(deps.chat, (text, channel: ChatChannel) => this.deps.send({ t: 'chat', text, channel }));
     const close = () => this.closePanels();
@@ -606,6 +613,8 @@ export class Game implements Scene {
     this.skillPanel = new SkillPanel(
       {
         getMe,
+        getPower: () => this.powerStats,
+        openTree: () => this.openTree(),
         setBar: (bar) => this.sendSkillBar(bar),
         upgrade: (id) => this.deps.send({ t: 'skillUpgrade', id }),
         use: (slot) => this.useSlot(slot),
@@ -623,7 +632,7 @@ export class Game implements Scene {
         this.sendSkillBar(placeOnBar(this.me.skillBar, slot, id, this.me.level));
       },
       openPanel: () => this.togglePanel('skills'),
-    });
+    }, () => ({ power: this.powerStats, maxHp: this.me.maxHp }));
     this.hud.setSkillBar(this.skillBar.root);
     this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
     this.hud.addOverlay(this.minimap.root);
@@ -710,6 +719,10 @@ export class Game implements Scene {
       },
       close,
     );
+    this.classTree = new ClassTreePanel(
+      { getMe, send, openAwaken: () => this.openAwaken(), sinceCombat: () => (performance.now() - this.lastCombatAt) / 1000 },
+      close,
+    );
     this.panels = {
       character: new CharacterPanel(
         {
@@ -717,10 +730,12 @@ export class Game implements Scene {
           getPower: () => this.powerStats,
           send,
           openAwaken: () => this.openAwaken(),
+          openTree: () => this.openTree(),
           sinceCombat: () => (performance.now() - this.lastCombatAt) / 1000,
         },
         close,
       ),
+      tree: this.classTree,
       inventory: new InventoryPanel(
         {
           getInv,
@@ -1303,7 +1318,6 @@ export class Game implements Scene {
     }
     this.hud.setAlerts(this.me.alerts);
     this.skillCdAt = now;
-    this.focusAt = now;
     const tSig = `${this.me.level}|${JSON.stringify(this.me.talents ?? {})}`;
     if (tSig !== this.talentSig) {
       this.talentSig = tSig;
@@ -1372,6 +1386,8 @@ export class Game implements Scene {
       rp.interp.push(now, p.x, p.y, p.a);
     }
     for (const id of this.players.keys()) if (!seen.has(id)) this.players.delete(id);
+
+    syncMinions(this.minions, s.minions, now);
 
     // Monsters.
     seen.clear();
@@ -1448,27 +1464,30 @@ export class Game implements Scene {
 
   // ================================================================ class, power, statuses
 
-  /** PowerStats of the own player (same inputs as the server: class, level, allocated points, worn gear, held slot). */
+  /** PowerStats of the own player (same inputs as the server). */
   private computeMyPower(): PowerStats {
     const g = gearStats(this.me.equip, { level: this.me.level, held: this.me.inv[this.me.sel] });
     return computePower({
-      cls: this.me.cls ?? null,
       level: this.me.level,
       alloc: this.me.alloc ?? {},
       line: this.me.line ?? [],
+      asc: this.me.asc ?? [],
+      res: this.me.res ?? 0,
+      extra: this.me.auras,
       rank: this.me.rank ?? null,
       mastery: this.me.mastery?.level ?? 0,
       equip: this.me.equip,
       held: this.me.inv[this.me.sel],
       gearAtk: g.atk,
       gearDef: g.def,
+      gearHp: g.hp,
     });
   }
 
   /** Recomputes power (and the folded talent effects) when its inputs changed. */
   private refreshPower(): void {
     const me = this.me;
-    const sig = `${me.cls}|${(me.line ?? []).join()}|${me.rank}|${me.mastery?.level}|${me.level}|${JSON.stringify(me.alloc ?? {})}|${JSON.stringify(me.equip ?? {})}|${JSON.stringify(me.inv[me.sel] ?? null)}`;
+    const sig = `${(me.line ?? []).join()}|${(me.asc ?? []).join()}|${Math.floor(me.res ?? 0)}|${JSON.stringify(me.auras ?? 0)}|${me.rank}|${me.mastery?.level}|${me.level}|${JSON.stringify(me.alloc ?? {})}|${JSON.stringify(me.equip ?? {})}|${JSON.stringify(me.inv[me.sel] ?? null)}`;
     if (sig === this.powerSig) return;
     this.powerSig = sig;
     this.powerStats = this.computeMyPower();
@@ -1485,7 +1504,14 @@ export class Game implements Scene {
     this.myStatus = (this.me.status ?? []).map((x) => ({ id: x.id, until: t + x.sec, power: x.power, src: '' }));
   }
 
-  /** Movement multiplier of the own statuses right now (slow, root, stun, iron wall). */
+  /** Seconds between normal hits right now (players.ts attack cooldown: rage and haste included). */
+  private hitSec(held = this.held): number {
+    const t = performance.now() / 1000;
+    const mult = Math.max(MIN_COOLDOWN_MULT, this.effects.cooldownMult * (1 - 0.5 * statusPower(this.myStatus, 'rage', t)) * statusCooldownMult(this.myStatus, t));
+    return (hitCooldown(held, this.effects) / this.effects.cooldownMult) * mult;
+  }
+
+  /** Movement multiplier of the own statuses right now (slow, root, stun, freeze, iron wall, haste). */
   private statusMove(now: number): number {
     return statusMoveMult(this.myStatus, now / 1000);
   }
@@ -1684,6 +1710,7 @@ export class Game implements Scene {
     const rt = now - INTERP_DELAY_MS;
     for (const p of this.players.values()) p.interp.sample(rt, p);
     for (const m of this.monsters.values()) m.interp.sample(rt, m);
+    for (const m of this.minions.values()) m.interp.sample(rt, m);
     this.live.frame(rt, now, dt, this.atlas.npcs);
     this.updateCare();
 
@@ -1770,6 +1797,7 @@ export class Game implements Scene {
     step(this.self);
     for (const p of this.players.values()) step(p);
     for (const m of this.monsters.values()) step(m);
+    for (const m of this.minions.values()) step(m);
   }
 
   private selfState(): PlayerState {
@@ -1821,7 +1849,7 @@ export class Game implements Scene {
 
   private updateHud(now: number): void {
     const me = this.me;
-    this.hud.setBars(me.hp, me.maxHp, me.hunger, me.maxHunger, me.stamina, me.maxStamina);
+    this.hud.setBars(me.hp, me.maxHp, me.hunger, me.maxHunger, me.stamina, me.maxStamina, me.shield?.hp ?? 0);
     // Survival readout; fields default for an older server.
     const tm = this.time;
     this.hud.setSurvival({
@@ -1843,8 +1871,14 @@ export class Game implements Scene {
     this.hud.setTalentPoints(this.talentsReady());
     this.hud.setSkillPoints(this.skillsReady());
     this.hud.setAttrPoints(me.cls ? this.powerStats.attrPoints : 0);
-    this.hud.setClass(me.cls ?? null, me.rank ?? null, evolutionsReady(evolutionCtx(me)) > 0);
-    this.hud.setAwaken(me.dead || this.picker.isOpen || this.wheel.isOpen ? null : me.awakenReady ? 'awaken' : me.spin ? 'spin' : null);
+    const evo = evolutionCtx(me);
+    const canEvolve = !!me.cls && evolutionsReady(evo) > 0;
+    this.hud.setClass(me.cls ?? null, me.rank ?? null, canEvolve, classTitle(me.line ?? [], me.asc ?? []));
+    this.hud.setTrial(me.dead ? null : trialProgress(evo));
+    const res = this.powerStats.resource;
+    const emp = me.empower ? SKILLS[me.empower.id] : null;
+    this.hud.setClassHud({ res: res ? { def: res, value: me.res ?? 0 } : null, empower: emp ? { icon: emp.icon, name: emp.name, sec: me.empower!.sec } : null, minions: me.minions ?? null });
+    this.hud.setAwaken(me.dead || this.picker.isOpen || this.wheel.isOpen ? null : me.awakenReady ? 'awaken' : me.spin ? 'spin' : canEvolve ? 'evolve' : null);
     this.skillBar.update(this.skillViews(now));
     this.hud.setStatus(this.statusChips(now));
     this.hud.setHotbar(me.inv, me.sel);
@@ -2255,7 +2289,7 @@ export class Game implements Scene {
 
   /** performance.now() from which the weapon may hit again. */
   private readyAt(): number {
-    return Math.max(this.hitReadyAt, this.lastHitAt + hitCooldown(this.held, this.effects) * 1000 + 30);
+    return Math.max(this.hitReadyAt, this.lastHitAt + this.hitSec() * 1000 + 30);
   }
 
   /**
@@ -2325,7 +2359,7 @@ export class Game implements Scene {
     let view: Parameters<CombatMeter['set']>[0] = null;
     if (this.chargeAt !== null && now - this.chargeAt > 90) view = { kind: 'charge', f: c };
     else if (t?.kind === 'reload') {
-      const cd = hitCooldown(this.held, this.effects) * 1000 + 30;
+      const cd = this.hitSec() * 1000 + 30;
       const f = (now - this.lastHitAt) / cd;
       if (f < 1) view = { kind: 'reload', f };
       else if (now - this.lastHitAt < cd + 350) view = { kind: 'reload', f: 1 };
@@ -2407,7 +2441,7 @@ export class Game implements Scene {
     const now = performance.now();
     const held = this.held;
     if (now < this.hitReadyAt) return;
-    if (now - this.lastHitAt < hitCooldown(held, this.effects) * 1000 + 30) return;
+    if (now - this.lastHitAt < this.hitSec(held) * 1000 + 30) return;
     const ws = this.weapon;
     const cost = monster ? ws.stamina : HIT_STAMINA_COST;
     if (this.me.stamina < cost) {
@@ -2458,10 +2492,8 @@ export class Game implements Scene {
   private skillReason(id: SkillId, rank: number): string | null {
     if (this.me.dead) return 'Bạn đã gục ngã';
     if (rank <= 0) return 'Chưa học kỹ năng này (J)';
-    const d = SKILLS[id];
-    if (!skillAllowed(id, this.me.line ?? this.me.cls ?? null)) {
-      return d.tree === 'common' ? 'Không dùng được' : `Chỉ lớp ${CLASSES_INFO(d.tree).name} dùng được`;
-    }
+    const d = this.ownSkill(id);
+    if (!skillAllowed(id, this.me.line ?? [])) return d.tree === 'common' ? 'Không dùng được' : `Chỉ lớp ${CLASSES[d.tree].name} dùng được`;
     const ws = this.weapon;
     if (d.needs === 'bow' && (!ws.ranged || ws.ranged.magic)) return 'Cần cầm cung hoặc nỏ 🏹';
     if (d.needs === 'staff' && !ws.ranged?.magic) return 'Cần cầm vũ khí phép 🔮';
@@ -2471,21 +2503,40 @@ export class Game implements Scene {
       const have = countItem(this.me.inv, ws.ranged?.ammo ?? 'arrow');
       if (have < ammo) return `Thiếu mũi tên ${ITEMS.arrow.icon} (cần ${ammo}, có ${have})`;
     }
+    if (this.lacksPoints(d)) {
+      const r = this.powerStats.resource;
+      return r ? `Cần ${spendNeed(d)} ${r.icon} ${r.name} (đang có ${Math.floor(this.me.res ?? 0)})` : 'Cần cơ chế của lớp chuyên môn';
+    }
+    // 5% of the max hp always stays (server HP_COST_KEEP).
+    const hp = atRank(d.hpCost, rank);
+    if (hp > 0 && this.me.hp < (hp + 0.05) * this.me.maxHp) return 'Không đủ máu để dùng kỹ năng này';
+    if (d.target === 'minions' && !this.me.minions?.used) return 'Chưa có vật triệu hồi nào';
     const st = this.skillStamina(id, rank);
     if (st > 0 && this.me.stamina < st) return `Không đủ thể lực (cần ${st} ⚡)`;
-    if (d.target === 'dash' && this.statusMove(performance.now()) === 0) return 'Đang bị trói, không lướt được';
+    if (d.target === 'dash' && this.statusMove(performance.now()) === 0) return 'Đang không đi được nên không lướt được';
     return null;
   }
 
-  /** Stamina of a cast (druid passive: × skillStaminaMult). */
-  private skillStamina(id: SkillId, rank: number): number {
-    return Math.round(atRank(SKILLS[id].stamina, rank) * this.powerStats.skillStaminaMult * 10) / 10;
+  /** The own version of a skill (class upgrades, the ascension's bonus for the first ultimate). */
+  private ownSkill(id: SkillId): OwnSkill {
+    return barSkill(id, this.me.skillBar ?? [], this.me.line ?? [], this.me.asc ?? []);
   }
 
-  /** Cooldown of a cast for the optimistic sweep (magic skills × magicCdMult; the server confirms). */
-  private skillCooldown(id: SkillId, rank: number): number {
-    const d = SKILLS[id];
-    return atRank(d.cooldown, rank) * skillLevelCd(d, rank) * (skillDamageType(d) === 'magic' ? this.powerStats.magicCdMult : 1);
+  /** Not enough of the class resource. */
+  private lacksPoints(d: OwnSkill): boolean {
+    return Math.floor(this.me.res ?? 0) < spendNeed(d);
+  }
+
+  /** Stamina of a cast. */
+  private skillStamina(id: SkillId, rank: number): number {
+    return Math.round(atRank(this.ownSkill(id).stamina, rank) * this.powerStats.skillStaminaMult * 10) / 10;
+  }
+
+  /** Cooldown of a cast for the optimistic sweep (the server confirms). */
+  private castCooldown(id: SkillId, rank: number): number {
+    const d = this.ownSkill(id);
+    const r = this.weapon.ranged;
+    return skillCooldown(d, rank, this.powerStats, skillDamageType(d, r ? (r.magic ? 'magic' : 'ranged') : 'melee'));
   }
 
   /** HUD view of every skill bar slot. */
@@ -2494,18 +2545,21 @@ export class Game implements Scene {
     for (let i = 0; i < SKILL_BAR_SIZE; i++) {
       const id = this.me.skillBar?.[i] ?? null;
       if (!id || !SKILLS[id]) {
-        out.push({ id: null, rank: 0, cd: 0, cdMax: 1, reason: null, cost: '' });
+        out.push({ id: null, def: null, poor: false, rank: 0, cd: 0, cdMax: 1, reason: null, cost: '' });
         continue;
       }
       const rank = this.me.skills?.[id] ?? 0;
       const cd = this.skillCdLeft(id, now);
+      const def = this.ownSkill(id);
       out.push({
         id,
+        def,
+        poor: this.lacksPoints(def),
         rank,
         cd,
-        cdMax: Math.max(cd, this.cdMax.get(id) ?? atRank(SKILLS[id].cooldown, Math.max(1, rank))),
+        cdMax: Math.max(cd, this.cdMax.get(id) ?? this.castCooldown(id, Math.max(1, rank))),
         reason: this.skillReason(id, rank),
-        cost: skillCostText(SKILLS[id], Math.max(1, rank), this.powerStats.skillStaminaMult),
+        cost: skillCostText(def, Math.max(1, rank), this.powerStats.skillStaminaMult, this.powerStats.resource),
       });
     }
     return out;
@@ -2516,7 +2570,7 @@ export class Game implements Scene {
    * within the skill's range (0 = the held weapon's reach) + radius.
    */
   private skillTarget(id: SkillId): { id: string; x: number; y: number } | null {
-    const d = SKILLS[id];
+    const d = this.ownSkill(id);
     const ws = this.weapon;
     const range = d.range > 0 ? d.range : ws.ranged ? this.rangedRange(ws) : ws.range;
     // Ranged picks (hunter's mark, poison thorn…): the monster nearest the cursor; melee: the nearest to the player.
@@ -2558,7 +2612,7 @@ export class Game implements Scene {
       this.warn('Ô kỹ năng trống: mở bảng Kỹ năng (J) để học và gắn kỹ năng');
       return;
     }
-    const d = SKILLS[id];
+    const d = this.ownSkill(id);
     const rank = this.me.skills?.[id] ?? 0;
     const reason = this.skillReason(id, rank);
     if (reason) {
@@ -2596,7 +2650,9 @@ export class Game implements Scene {
     this.me.stamina -= this.skillStamina(id, rank);
     const ammo = atRank(d.ammo, rank);
     if (ammo > 0) removeItem(this.me.inv, this.weapon.ranged?.ammo ?? 'arrow', ammo);
-    const own = this.skillCooldown(id, rank);
+    if (d.spend && this.me.res !== undefined) this.me.res = d.spend.points === 'all' ? 0 : this.me.res - d.spend.points;
+    this.me.hp -= atRank(d.hpCost, rank) * this.me.maxHp;
+    const own = this.castCooldown(id, rank);
     this.optimisticCd.clear();
     this.optimisticCd.set(id, now + own * 1000);
     this.cdMax.set(id, own);
@@ -2608,10 +2664,10 @@ export class Game implements Scene {
     this.optimisticUntil = now + SKILL_OPTIMISTIC_MS;
     this.self.castAt = now;
     this.self.castSkill = id;
-    if (d.target !== 'self') {
+    if (d.target !== 'self' && d.target !== 'minions') {
       this.faceOverride = { a: Math.atan2(ay - this.py, ax - this.px), until: now + Math.max(220, d.castMs) };
       this.slowUntil = now + ATTACK_SLOW_SEC * 1000;
-      this.hitReadyAt = now + hitCooldown(this.held, this.effects) * 1000;
+      this.hitReadyAt = now + this.hitSec() * 1000;
     }
     if (target) {
       this.targetId = target;
@@ -2675,11 +2731,6 @@ export class Game implements Scene {
           tip: statusTip(s.id, s.power, left),
         });
       }
-    }
-    // Battle Focus from an older server (SelfState.focus) when it is not in the status list.
-    const focus = Math.max(0, (this.me.focus ?? 0) - (now - this.focusAt) / 1000);
-    if (focus > 0.05 && !this.me.dead && !seen.has('focus')) {
-      out.push({ key: 'focus', icon: SKILLS.battle_focus.icon, text: `Tập trung ${Math.ceil(focus)}s`, cls: 'good', tip: `Tỉ lệ chí mạng tăng trong ${Math.ceil(focus)} giây nữa` });
     }
     if (now < this.slowUntil && !this.me.dead) {
       out.push({ key: 'slow', icon: '🐢', text: 'Chậm', cls: 'info', tip: `Vừa đánh: chạy còn ${Math.round(ATTACK_SLOW_MULT * 100)}% tốc độ trong ${ATTACK_SLOW_SEC} giây` });
@@ -3037,9 +3088,8 @@ export class Game implements Scene {
     if (!s) return;
     const d = ITEMS[s.item];
     if (d.evoScroll) {
-      // Evolution scrolls are used up by evolving: open the class path on that class.
-      this.closePanels();
-      (this.panels.character as CharacterPanel).showEvolution(d.evoScroll);
+      // Evolution scrolls are used up by evolving: open the class tree on that stage.
+      this.openTree(d.evoScroll);
       return;
     }
     if (!usable(s.item)) {
@@ -3286,6 +3336,14 @@ export class Game implements Scene {
     return true;
   }
 
+  /** The class tree, on the next step (of `stage`, for an evolution scroll) or the own place. */
+  private openTree(stage?: ClassStage): void {
+    if (this.tradeBusy()) return;
+    this.cancelPlace();
+    this.closePanels();
+    this.classTree.open(stage);
+  }
+
   private togglePanel(name: PanelName): void {
     if (name !== 'trade' && this.tradeBusy()) return;
     this.cancelPlace();
@@ -3507,40 +3565,28 @@ function t0Now(): number {
   return performance.now();
 }
 
-function CLASSES_INFO(cls: ClassId): { name: string; icon: string } {
-  return CLASS_DEFS[cls];
-}
+/** Statuses on a player whose power is health a second, not a share. */
+const HP_STATUS: Partial<Record<StatusInst['id'], string>> = { poison: 'mất', bleed: 'mất', burn: 'mất', curse: 'mất', regen: 'hồi' };
+/** Statuses without a power. */
+const PLAIN_STATUS: Partial<Record<StatusInst['id'], string>> = {
+  root: 'không di chuyển được',
+  stun: 'không hành động được',
+  evade: 'mọi đòn quái đều trượt',
+  sick: 'thể lực hồi chậm, đói và khát nhanh, mất máu dần · uống thuốc thảo dược',
+  infected: 'không hồi máu, mất máu dần · dùng thuốc sát trùng',
+  clean: 'không bị nhiễm trùng',
+  well_fed: 'hồi máu và thể lực nhanh hơn',
+};
 
 /** Tooltip text of an own status: what it does at `power`, seconds left. */
 function statusTip(id: StatusInst['id'], power: number, left: number): string {
-  const p = Math.round(power * 100);
-  const what: Partial<Record<StatusInst['id'], string>> = {
-    poison: `mất ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    bleed: `mất ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    burn: `mất ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    slow: `chạy chậm ${p}%`,
-    root: 'không di chuyển được',
-    stun: 'không hành động được',
-    regen: `hồi ${power.toFixed(1).replace('.', ',')} máu mỗi giây`,
-    guard: `nhận ít hơn ${p}% sát thương`,
-    iron: `nhận ít hơn ${p}% sát thương, đi chậm`,
-    rage: `+${p}% sát thương, đánh nhanh hơn, nhận thêm 10% sát thương`,
-    counter: 'phản lại đòn quái đánh trúng',
-    spirit: 'bạn đồng hành (linh thú, chó săn, máy bắn, sói linh hồn) tấn công quái gần nhất',
-    evade: 'mọi đòn quái đều trượt',
-    focus: `+${p}% chí mạng`,
-    sick: 'thể lực hồi chậm, đói và khát nhanh, mất máu dần · uống thuốc thảo dược',
-    infected: 'không hồi máu, mất máu dần · dùng thuốc sát trùng',
-    clean: 'không bị nhiễm trùng',
-    well_fed: 'hồi máu và thể lực nhanh hơn',
-    gather_boost: `sức thu thập +${p}%`,
-    venom_blade: 'đòn cận chiến làm quái trúng độc',
-  };
-  return `${what[id] ?? STATUSES[id].name} · còn ${Math.ceil(left)} giây${id === 'poison' || id === 'bleed' || id === 'burn' ? ' · 🧴 Thuốc giải chữa được' : ''}`;
+  const hp = HP_STATUS[id];
+  const what = hp ? `${hp} ${power.toFixed(1).replace('.', ',')} máu mỗi giây` : (PLAIN_STATUS[id] ?? statusEffect(id, power));
+  return `${what || STATUSES[id].name} · còn ${Math.ceil(left)} giây${hp === 'mất' && id !== 'curse' ? ' · 🧴 Thuốc giải chữa được' : ''}`;
 }
 
 /**
- * Items `use` accepts: food, drinks, medicine (cures), anything restoring stamina, antidote, evolution scrolls (open the class path), and
+ * Items `use` accepts: food, drinks, medicine (cures), anything restoring stamina, antidote, evolution scrolls (open the class tree), and
  * (survival 2026-12-18) blueprint items (learn) and the tent (sleep here).
  */
 function usable(item: ItemId): boolean {

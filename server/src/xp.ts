@@ -23,7 +23,7 @@ import { randomRound, xpGainMult } from './talentHooks';
 import { hasKey, round2 } from './util';
 
 /**
- * XP actually gained from a base `amount`: × xpGainMult (scholar talent, wanderer class; round B 2026-12-18),
+ * XP actually gained from a base `amount`: × xpGainMult (scholar talent, xp passive),
  * rounded at random so a +4% still counts on 1-XP gathers. Without a multiplier: Math.round as before.
  */
 export function scaledXp(p: Player, amount: number): number {

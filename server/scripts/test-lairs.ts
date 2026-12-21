@@ -14,8 +14,6 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
   BLUEPRINTS,
-  CLASSES,
-  EVO_SCROLLS,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   DUNGEON_FLOORS,
@@ -44,7 +42,6 @@ import {
   skillOfScroll,
   slotRarity,
   tierIndex,
-  type ClassId,
   type ItemId,
   type LairObjective,
   type LairTheme,
@@ -628,12 +625,10 @@ async function testGame(seed: number): Promise<void> {
   });
 
   // ---- Random chests
-  check(`${tag} chest loot: ${9 * 3000} rolls, nothing banned, scrolls ≤ ${RANDOM_CHEST_MAX_TIER}, class scrolls ≤ ${RANDOM_CHEST_MAX_TIER}, blueprints tier 1, gear rarity ≤ ${RANDOM_CHEST_MAX_RARITY}`, () => {
+  check(`${tag} chest loot: ${9 * 3000} rolls, nothing banned, scrolls ≤ ${RANDOM_CHEST_MAX_TIER}, evolution scrolls only evo_2, blueprints tier 1, gear rarity ≤ ${RANDOM_CHEST_MAX_RARITY}`, () => {
     const banned = new Set<ItemId>(RANDOM_CHEST_BANNED);
-    const scrollCls = new Map<ItemId, ClassId>();
-    for (const [c, it] of Object.entries(EVO_SCROLLS) as [ClassId, ItemId][]) scrollCls.set(it, c);
     let scrolls = 0;
-    let classScrolls = 0;
+    let evo = 0;
     let bps = 0;
     let gear = 0;
     for (const t of Object.keys(TREASURES) as TreasureTier[]) {
@@ -648,10 +643,9 @@ async function testGame(seed: number): Promise<void> {
             scrolls++;
             assert(tierIndex(SKILLS[sk].tier) <= tierIndex(RANDOM_CHEST_MAX_TIER), `${t}: scroll ${sk} tier ${SKILLS[sk].tier}`);
           }
-          const cls = scrollCls.get(s.item);
-          if (cls) {
-            classScrolls++;
-            assert(tierIndex(CLASSES[cls].tier) <= tierIndex(RANDOM_CHEST_MAX_TIER), `${t}: class scroll ${cls} tier ${CLASSES[cls].tier}`);
+          if (s.item.startsWith('evo_')) {
+            evo++;
+            assert(s.item === 'evo_2', `${t}: ${s.item}`);
           }
           const bp = blueprintOfItem(s.item);
           if (bp) {
@@ -666,8 +660,8 @@ async function testGame(seed: number): Promise<void> {
         }
       }
     }
-    assert(scrolls > 0 && bps > 0, `scrolls ${scrolls}, blueprints ${bps}`);
-    return `${scrolls} skill scrolls, ${classScrolls} class scrolls, ${bps} blueprints, ${gear} rolled gear`;
+    assert(scrolls > 0 && evo > 0 && bps > 0, `scrolls ${scrolls}, evolution scrolls ${evo}, blueprints ${bps}`);
+    return `${scrolls} skill scrolls, ${evo} evolution scrolls, ${bps} blueprints, ${gear} rolled gear`;
   });
 
   check(`${tag} chests: count capped by the pool, never within ${NO_BUILD_NEAR_ENTRANCE} of a lair entrance; an opened chest respawns after ${TREASURE_RESPAWN_SEC} s at ANOTHER free spot`, () => {

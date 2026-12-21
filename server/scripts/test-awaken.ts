@@ -1,6 +1,7 @@
 /**
- * Class Awakening, class rank F..SSS and evolutions (awakening round 2026-12-18; shared/awakening.ts,
- * server/src/awaken.ts, mastery.ts, progression.ts, players.ts classFromSave). No network, no ports: the real server
+ * Class Awakening, the two wheels, class rank F..SSS, the rules of one evolution step, mastery, saves and admin commands
+ * (shared/awakening.ts, server/src/awaken.ts, spin.ts, mastery.ts, progression.ts, players.ts classFromSave). Every path of the
+ * tree: test-evolution.ts. No network, no ports: the real server
  * modules run headless inside a Game with fake sockets (like test-progression.ts).
  *
  *   npx tsx scripts/test-awaken.ts           (from server/; or: npm run test-awaken -w server)
@@ -16,12 +17,8 @@ import {
   BASIC_CLASSES,
   CLASSES,
   CLASS_IDS,
-  CLASS_STAGE,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
-  EVOLUTIONS,
-  EVO_SCROLLS,
-  EVO_SCROLL_CLASSES,
   FEAT_IDS,
   INV_SIZE,
   ITEMS,
@@ -31,9 +28,11 @@ import {
   RANK_EFFECTS,
   SKILLS,
   SKILL_IDS,
+  STAGE_LEVEL,
   STORY,
   TIERS,
   TIER_IDS,
+  TRIAL_KINDS,
   WHEEL_ODDS,
   addItem,
   attrPointsForLevel,
@@ -43,9 +42,10 @@ import {
   emptyAttrs,
   emptyInventory,
   evolutionStatus,
-  evolutionTo,
-  evolutionsFrom,
-  lineTo,
+  evolutionStatusOf,
+  evolveNeeds,
+  nextChoices,
+  pathTo,
   masteryAdd,
   masteryBonus,
   masteryNext,
@@ -61,12 +61,13 @@ import {
   restAngle,
   sliceAt,
   spinSpeed,
-  sanitizeLine,
+  sanitizePath,
   skillAllowed,
   skillUpgradeCost,
   xpToNext,
   type ClassId,
   type EvolutionView,
+  type EvolveChoice,
   type ItemId,
   type S2C,
   type SkillId,
@@ -100,6 +101,7 @@ const { generateMap } = await import('../src/mapgen');
 const { playerFromSave, playerToSave, refreshEffects, refreshPower, updateVitals } = await import('../src/players');
 const { handleAwaken } = await import('../src/awaken');
 const { handleSpin } = await import('../src/spin');
+const { announceReady, trialAdd } = await import('../src/trial');
 const { giveMastery } = await import('../src/mastery');
 const { damageMonster, damagePlayer } = await import('../src/combat');
 const { applyStatus } = await import('../src/status');
@@ -151,66 +153,36 @@ await check('tiers: F E D C B A S SS SSS; wheel slices are exactly as wide as th
   return TIER_IDS.map((t) => `${t} ${((got[t] / N) * 100).toFixed(2)}`).join(' ');
 });
 
-/** A view that meets every requirement at rank `rank` (without shortcuts). */
-function fullView(cls: ClassId, line: ClassId[], rank: Tier, over: Partial<EvolutionView> = {}): EvolutionView {
-  return { cls, line, level: 999, rank, mastery: MASTERY_MAX, feats: Object.fromEntries(FEAT_IDS.map((f) => [f, 1e6])), has: () => true, ...over };
+const step = (id: ClassId): EvolveChoice => ({ kind: 'class', id });
+/** A view that meets every requirement at rank `rank`. */
+function fullView(line: ClassId[], rank: Tier, over: Partial<EvolutionView> = {}): EvolutionView {
+  const lots = Object.fromEntries(TRIAL_KINDS.map((k) => [k, 1e6]));
+  return { line, asc: [], level: 999, rank, mastery: MASTERY_MAX, feats: Object.fromEntries(FEAT_IDS.map((f) => [f, 1e6])), trial: lots, count: () => 1e6, ...over };
 }
 
-await check('evolution tree: valid data, stages go up; from the basic classes every advanced class is reachable at EVERY rank', () => {
-  assert(BASIC_CLASSES.join() === 'warrior,ranger,mage,healer,summoner', BASIC_CLASSES.join());
-  for (const c of CLASS_IDS) assert(BASIC_CLASSES.includes(c) === (CLASS_STAGE[c] === 1) && !!evolutionTo(c) === CLASS_STAGE[c] > 1, `${c}: stage ${CLASS_STAGE[c]}`);
-  for (const e of EVOLUTIONS) {
-    assert(e.from.length > 0 && e.from.every((f) => CLASS_STAGE[f] < CLASS_STAGE[e.to]), `${e.to}: stages`);
-    assert(!e.minRank, `${e.to} needs rank ${e.minRank}`);
-    assert(e.level > AWAKEN_LEVEL && e.mastery >= 1 && e.mastery <= MASTERY_MAX, `${e.to}: level ${e.level} mastery ${e.mastery}`);
-    if (e.scroll) assert(ITEMS[e.scroll]?.evoScroll === e.to, `${e.to}: scroll ${e.scroll}`);
-    for (const it of Object.keys(e.materials ?? {})) assert(ITEMS[it as ItemId], `${e.to}: item ${it}`);
-  }
-  for (const c of EVO_SCROLL_CLASSES) assert(evolutionTo(c)?.scroll === EVO_SCROLLS[c], `${c}: scroll not used`);
-  for (const c of CLASS_IDS) if (CLASS_STAGE[c] < 4) assert(evolutionsFrom(c).length > 0, `${c}: dead end`);
-  assert(evolutionsFrom('warrior').map((e) => e.to).join() === 'guardian,berserker,gatherer' && evolutionsFrom(null).length === 0, 'warrior branches');
-  for (const rank of TIER_IDS) {
-    const seen = new Set<ClassId>(BASIC_CLASSES);
-    const todo: ClassId[][] = BASIC_CLASSES.map((c) => [c]);
-    while (todo.length) {
-      const line = todo.pop()!;
-      for (const st of evolutionStatus(fullView(line[line.length - 1], line, rank))) {
-        assert(st.ok && !line.includes(st.to), `${rank} ${line} → ${st.to}: ${st.missing}`);
-        seen.add(st.to);
-        todo.push([...line, st.to]);
-      }
-    }
-    assert(seen.size === CLASS_IDS.length, `${rank}: only ${[...seen]}`);
-  }
+await check('evolutionStatusOf: one line per missing requirement, no raw item ids; shortcuts B+ (materials), S+ (half trial), SSS', () => {
+  const st = (v: EvolutionView, to: ClassId) => evolutionStatusOf(step(to), v);
+  const none = st(fullView(['warrior'], 'F', { level: 1, mastery: 1, trial: {}, count: () => 0 }), 'swordsman');
+  assert(!none.ok && none.needs.length === 5 && none.needs.every((n) => !n.ok), `needs ${JSON.stringify(none.needs)}`);
+  assert(none.needs.every((n) => !/iron_ore|relic|coin|evo_/.test(n.text)), 'raw item ids');
+  assert(none.cost.evo_2 === 1 && none.cost.coin === 150, JSON.stringify(none.cost));
+  const steps = (rank: Tier, to: ClassId) => evolveNeeds(step(to), rank);
+  assert(steps('C', 'blade_master').materials?.relic === 1 && !steps('B', 'blade_master').materials?.relic && steps('B', 'blade_master').materials?.coin, 'B: materials');
+  assert(steps('A', 'death_sovereign').materials?.relic && !steps('SSS', 'death_sovereign').materials?.relic, 'SSS: stage 4 materials');
+  assert(steps('A', 'swordsman').trial?.n === 40 && steps('S', 'swordsman').trial?.n === 20, 'S: half trial');
+  assert(st(fullView(['mage'], 'F', { feats: {} }), 'engineer').needs.some((n) => n.kind === 'feat' && !n.ok), 'feat line');
+  const hidden = (n: number) => st(fullView(['warrior', 'swordsman'], 'F', { feats: { fogBloodMoon: n } }), 'night_warden');
+  assert(hidden(0).secret && !hidden(1).secret && hidden(1).ok, 'hidden class');
 });
 
-await check('evolutionStatus: one reason per missing requirement; shortcuts B+ (materials / level 36) and SSS (feats)', () => {
-  const st = (v: EvolutionView, to: ClassId) => evolutionStatus(v).find((x) => x.to === to)!;
-  const none = st(fullView('warrior', ['warrior'], 'F', { level: 1, mastery: 1, has: () => false }), 'guardian');
-  assert(!none.ok && none.missing.length === 6 && !none.shortcut, `missing ${none.missing}`);
-  assert(none.missing.every((m) => !/iron_ore|relic|coin/.test(m)), `raw item ids: ${none.missing}`);
-  const b = st(fullView('warrior', ['warrior'], 'B', { has: (i) => i === EVO_SCROLLS.guardian }), 'guardian');
-  assert(b.ok && b.shortcut && Object.keys(b.materials).length === 0, `B: ${b.missing}`);
-  assert(!st(fullView('warrior', ['warrior'], 'C', { has: (i) => i === EVO_SCROLLS.guardian }), 'guardian').ok, 'C skipped the materials');
-  assert(!st(fullView('warrior', ['warrior'], 'SSS', { has: (i) => i !== EVO_SCROLLS.guardian }), 'guardian').ok, 'SSS skipped the scroll');
-  const g: ClassId[] = ['warrior', 'guardian'];
-  assert(st(fullView('guardian', g, 'B', { level: 36 }), 'forest_saint').ok && !st(fullView('guardian', g, 'B', { level: 35 }), 'forest_saint').ok, 'B level 36');
-  assert(!st(fullView('guardian', g, 'C', { level: 39 }), 'forest_saint').ok && st(fullView('guardian', g, 'C', { level: 40 }), 'forest_saint').ok, 'C level 40');
-  const w: ClassId[] = ['warrior', 'guardian', 'forest_saint'];
-  assert(!st(fullView('forest_saint', w, 'SS', { feats: {} }), 'wanderer').ok && st(fullView('forest_saint', w, 'SSS', { feats: {} }), 'wanderer').ok, 'SSS feats');
-  assert(evolutionStatus(fullView('wanderer', lineTo('wanderer'), 'SSS')).length === 0 && evolutionStatus({ ...fullView('warrior', [], 'F'), cls: null }).length === 0, 'end / Survivor');
-});
-
-await check('lineTo / sanitizeLine: canonical valid lines; broken saved lines repaired', () => {
+await check('pathTo / sanitizePath: every class has a valid path; broken saved paths keep their valid start', () => {
   for (const c of CLASS_IDS) {
-    const l = lineTo(c);
-    assert(BASIC_CLASSES.includes(l[0]) && l[l.length - 1] === c && l.length === CLASS_STAGE[c] && sanitizeLine(l, c).join() === l.join(), `${c}: ${l}`);
+    const l = pathTo(c);
+    assert(BASIC_CLASSES.includes(l[0]) && l[l.length - 1] === c && l.length === CLASSES[c].stage && sanitizePath(l).join() === l.join(), `${c}: ${l}`);
   }
-  assert(sanitizeLine(['ranger', 'assassin', 'night_warden'], 'night_warden').join() === 'ranger,assassin,night_warden', 'other valid line');
-  for (const bad of [undefined, 'x', [], ['warrior'], ['guardian'], ['mage', 'guardian'], ['nobody', 'guardian'], [null, 'guardian']]) {
-    assert(sanitizeLine(bad, 'guardian').join() === 'warrior,guardian', `bad ${JSON.stringify(bad)} → ${sanitizeLine(bad, 'guardian')}`);
-  }
-  assert(sanitizeLine(['warrior'], null).length === 0, 'null class');
+  assert(sanitizePath(['archer', 'assassin', 'night_ranger']).join() === 'archer,assassin,night_ranger', 'other valid line');
+  for (const bad of [undefined, 'x', [], ['guardian'], ['nobody', 'guardian'], [null, 'guardian']]) assert(sanitizePath(bad).length === 0, `bad ${JSON.stringify(bad)}`);
+  assert(sanitizePath(['mage', 'guardian']).join() === 'mage', 'wrong branch');
 });
 
 await check('rank effects: never go down with the rank; attributes only on the main ones; damage grows moderately; traits at S / SS / SSS', () => {
@@ -221,7 +193,7 @@ await check('rank effects: never go down with the rank; attributes only on the m
   }
   let worst = 0;
   for (const c of CLASS_IDS) {
-    const base = { cls: c, line: lineTo(c), level: 30, alloc: emptyAttrs(), equip: {}, held: null, gearAtk: 0, gearDef: 0, mastery: 1 };
+    const base = { line: pathTo(c), level: 30, alloc: emptyAttrs(), equip: {}, held: null, gearAtk: 0, gearDef: 0, mastery: 1 };
     const f = computePower({ ...base, rank: 'F' });
     let prev = f.rating;
     for (const r of TIER_IDS) {
@@ -232,7 +204,7 @@ await check('rank effects: never go down with the rank; attributes only on the m
       assert(pw.rating >= prev, `${c} ${r}: rating ${pw.rating} < ${prev}`);
       prev = pw.rating;
       for (const k of ['meleeMult', 'rangedMult', 'magicMult'] as const) worst = Math.max(worst, pw[k] / f[k]);
-      assert(rankTrait(lineTo(c), r).length === (r === 'S' ? 1 : r === 'SS' ? 2 : r === 'SSS' ? 3 : 0), `${c} ${r} traits`);
+      assert(rankTrait(pathTo(c), r).length === (r === 'S' ? 1 : r === 'SS' ? 2 : r === 'SSS' ? 3 : 0), `${c} ${r} traits`);
     }
   }
   assert(worst < 1.25, `SSS multiplies a damage type by ${worst}`);
@@ -252,9 +224,9 @@ await check('mastery curve: masteryNext 50 + 30 L, max 20, bonus points ⌊L / 2
   return `${total} XP to ${MASTERY_MAX}`;
 });
 
-await check('skills: every tier has an enabled skill; every class has its own', () => {
-  for (const t of TIER_IDS) assert(SKILL_IDS.some((id) => SKILLS[id].tier === t && SKILLS[id].enabled !== false), `no ${t} skill`);
-  for (const c of CLASS_IDS) assert(CLASSES[c].skills.length > 0 && CLASSES[c].skills.every((id: SkillId) => SKILLS[id].tree === c), c);
+await check('skills: every tier up to SS has an enabled skill; every class has its own', () => {
+  for (const t of TIER_IDS.filter((x) => x !== 'SSS')) assert(SKILL_IDS.some((id) => SKILLS[id].tier === t && SKILLS[id].enabled !== false), `no ${t} skill`);
+  for (const c of CLASS_IDS) assert(CLASSES[c].skills.length > 0 && CLASSES[c].skills.every((id: SkillId) => SKILLS[id].tree === c) && CLASSES[c].starts.every((id) => CLASSES[c].skills.includes(id)), c);
 });
 
 // ---------------------------------------------------------------- server
@@ -394,13 +366,13 @@ await check('awaken: refused at levels 1–4, for an advanced class and for nons
   }
 });
 
-await check('awaken: class, mastery 1, first skill, starter items, rank F; the player spins rank then talent; in world.json before S2C wheel; once only', async () => {
+await check('awaken: class, mastery 1, the four basic skills on the bar, starter items, rank F; the player spins rank then talent; in world.json before S2C wheel; once only', async () => {
   const goal = STORY.findIndex((g) => g.id === 'awaken');
   assert(goal > 0 && STORY[goal].check.kind === 'awaken', 'no awaken story goal');
   p.goal = goal;
   p.inv = emptyInventory(INV_SIZE);
   const m = A.msgs.length;
-  await handleAwaken(game, A.s, p, { cls: 'ranger' });
+  await handleAwaken(game, A.s, p, { cls: 'archer' });
   assert(!A.msgs.slice(m).some((x) => x.t === 'wheel') && String(p.rank) === 'F' && p.wheel === null, 'the server spun by itself');
   assert(JSON.stringify(game.selfStateFor(p).spin) === '{"stage":"rank","tier":null}', 'no pending spin');
   // Released without holding, or without opening: nothing.
@@ -425,13 +397,13 @@ await check('awaken: class, mastery 1, first skill, starter items, rank F; the p
   await handleSpin(game, A.s, p, 'release', 3);
   assert(!A.msgs.slice(m3).some((x) => x.t === 'wheel'), 'spun a third time');
   const sv = disk.saved;
-  assert(sv && sv.wheel?.tier === w.tier && sv.rank === w.tier && sv.cls === 'ranger' && sv.line?.join() === 'ranger', `on disk ${JSON.stringify(sv)?.slice(0, 200)}`);
-  assert(cls() === 'ranger' && p.line.join() === 'ranger' && p.rank === w.tier && p.talents[w.talent] === w.tier && p.talentBase[w.talent] === w.tier && !p.wheelSeen, 'state');
-  assert(p.mastery.level === 1 && p.skills.piercing_arrow === 1 && p.skillBar.includes('piercing_arrow'), `mastery ${p.mastery.level} skills ${JSON.stringify(p.skills)}`);
-  assert(countItem(p.inv, 'eq_bow_t1') === 1 && countItem(p.inv, 'arrow') === CLASSES.ranger.starterArrows, 'starter');
+  assert(sv && sv.wheel?.tier === w.tier && sv.rank === w.tier && sv.line?.join() === 'archer', `on disk ${JSON.stringify(sv)?.slice(0, 200)}`);
+  assert(cls() === 'archer' && p.line.join() === 'archer' && p.rank === w.tier && p.talents[w.talent] === w.tier && p.talentBase[w.talent] === w.tier && !p.wheelSeen, 'state');
+  assert(p.mastery.level === 1 && CLASSES.archer.starts.length === 4 && p.skillBar.join() === CLASSES.archer.starts.join() && CLASSES.archer.starts.every((id) => p.skills[id] === 1), `mastery ${p.mastery.level} skills ${JSON.stringify(p.skills)}`);
+  assert(countItem(p.inv, 'eq_bow_t1') === 1 && countItem(p.inv, 'arrow') === CLASSES.archer.starterArrows, 'starter');
   assert(p.goal === goal + 1, `goal ${p.goal}`);
   const self = game.selfStateFor(p);
-  assert(self.rank === w.tier && self.line.join() === 'ranger' && self.mastery.next === 80 && !self.awakenReady, 'SelfState');
+  assert(self.rank === w.tier && self.line.join() === 'archer' && self.mastery.next === 80 && !self.awakenReady, 'SelfState');
   const before = JSON.stringify([p.wheel, p.rank, p.cls]);
   const m2 = A.msgs.length;
   await handleAwaken(game, A.s, p, { cls: 'warrior' });
@@ -453,15 +425,17 @@ await check('awaken: two requests at once awaken / spin once', async () => {
 // Evolutions
 
 function setup(c: ClassId, rank: Tier, level: number, mastery: number): void {
-  const line = lineTo(c);
+  const line = pathTo(c);
   p.dead = false;
+  p.asc = [];
+  p.trial = {};
   p.line = line;
   p.cls = c;
   p.rank = rank;
   p.level = level;
   p.mastery = { level: mastery, xp: 3 };
-  p.skills = { second_wind: 1, [CLASSES[line[0]].skills[0]]: 2 };
-  p.skillBar = ['second_wind', CLASSES[line[0]].skills[0], null, null];
+  p.skills = { second_wind: 1, [CLASSES[line[0]].starts[0]]: 2 };
+  p.skillBar = ['second_wind', CLASSES[line[0]].starts[0], null, null];
   p.alloc = emptyAttrs();
   p.feats = {};
   p.inv = emptyInventory(INV_SIZE);
@@ -469,8 +443,9 @@ function setup(c: ClassId, rank: Tier, level: number, mastery: number): void {
   refreshEffects(p);
 }
 function giveNeeds(to: ClassId): void {
-  const e = evolutionTo(to)!;
+  const e = evolveNeeds(step(to), p.rank);
   if (e.scroll) addItem(p.inv, e.scroll, 1);
+  if (e.trial) p.trial[e.trial.kind] = e.trial.n;
   for (const [it, n] of Object.entries(e.materials ?? {}) as [ItemId, number][]) addItem(p.inv, it, n);
 }
 const evolve = (to: string): string[] => {
@@ -479,8 +454,8 @@ const evolve = (to: string): string[] => {
   return toasts(A, m);
 };
 
-await check('evolve: each missing requirement refuses and takes nothing (level, mastery, scroll, every material, combat); wrong branch, Survivor, dead refused', () => {
-  const e = evolutionTo('guardian')!;
+await check('evolve: each missing requirement refuses and takes nothing (level, mastery, trial, scroll, every material, combat); wrong branch, Survivor, dead refused', () => {
+  const e = evolveNeeds(step('guardian'), 'F');
   const refuse = (label: string, re: RegExp, to: ClassId = 'guardian') => {
     const before = JSON.stringify([p.inv, p.cls, p.line, p.skills]);
     const t = evolve(to);
@@ -488,25 +463,29 @@ await check('evolve: each missing requirement refuses and takes nothing (level, 
   };
   setup('warrior', 'F', e.level - 1, e.mastery);
   giveNeeds('guardian');
-  refuse('level', new RegExp(`cấp nhân vật ${e.level}`));
+  refuse('level', new RegExp(`Cấp nhân vật ${e.level}`));
   setup('warrior', 'F', e.level, e.mastery - 1);
   giveNeeds('guardian');
-  refuse('mastery', /thông thạo/);
+  refuse('mastery', /Thông thạo/);
+  setup('warrior', 'F', e.level, e.mastery);
+  giveNeeds('guardian');
+  p.trial = { block: e.trial!.n - 1 };
+  refuse('trial', /Đỡ đòn/);
   for (const [it, n] of [[e.scroll!, 1], ...Object.entries(e.materials!)] as [ItemId, number][]) {
     setup('warrior', 'F', e.level, e.mastery);
     giveNeeds('guardian');
     const i = p.inv.findIndex((x) => x?.item === it);
     if (n === 1) p.inv[i] = null;
     else p.inv[i]!.qty = n - 1;
-    refuse(it, it === e.scroll ? /Cuộn tiến hóa/ : new RegExp(ITEMS[it].name));
+    refuse(it, new RegExp(ITEMS[it].name.replace(/[()]/g, '\\$&')));
   }
   setup('warrior', 'F', e.level, e.mastery);
   giveNeeds('guardian');
   p.lastCombatSim = world.simTime - 1;
   refuse('combat', /giao chiến/);
   p.lastCombatSim = -1e9;
-  refuse('wrong branch', /không tiến hóa/, 'hunter');
-  refuse('skip a stage', /không tiến hóa/, 'forest_saint');
+  refuse('wrong branch', /không đi tiếp/, 'fire_mage');
+  refuse('skip a stage', /không đi tiếp/, 'fortress_knight');
   p.dead = true;
   evolve('guardian');
   assert(cls() === 'warrior', 'evolved while dead');
@@ -516,60 +495,67 @@ await check('evolve: each missing requirement refuses and takes nothing (level, 
   refuse('Survivor', /Thức tỉnh/);
 });
 
-await check('evolve: pays exactly; rank, mastery, talents, points and skills kept; first skill learned; skills of the line usable; starter; save round trip', () => {
-  setup('warrior', 'D', 20, 5);
-  giveNeeds('guardian');
+await check('evolve: pays exactly; rank, mastery, talents, points and skills kept; class skill learned; earlier skills usable; starter; trial restarts; save round trip', () => {
+  setup('warrior', 'D', STAGE_LEVEL[2], 5);
+  giveNeeds('spearman');
   addItem(p.inv, 'coin', 7);
   p.alloc = { ...emptyAttrs(), str: 4 };
   p.talents = { strength: 'C' };
   refreshPower(p);
-  const t = evolve('guardian');
-  assert(cls() === 'guardian' && p.line.join() === 'warrior,guardian', `${p.cls} ${t}`);
-  assert(p.rank === 'D' && p.mastery.level === 5 && p.mastery.xp === 3 && p.alloc.str === 4 && p.talents.strength === 'C', 'kept');
-  assert(countItem(p.inv, 'coin') === 7 && countItem(p.inv, 'relic') === 0 && countItem(p.inv, 'iron_ore') === 0 && countItem(p.inv, EVO_SCROLLS.guardian) === 0, 'cost not exact');
-  assert(p.skills.heavy_strike === 2 && p.skills.shield_bash === 1 && p.skillBar.join() === 'second_wind,heavy_strike,shield_bash,', `skills ${JSON.stringify(p.skills)} ${p.skillBar}`);
-  assert(skillAllowed('heavy_strike', p.line) && skillAllowed('shield_bash', p.line) && !skillAllowed('piercing_arrow', p.line), 'skillAllowed');
-  assert(countItem(p.inv, 'eq_spear_t1') === 1 && p.power.cls === 'guardian', 'starter / power');
+  const m = A.msgs.length;
+  const t = evolve('spearman');
+  assert(cls() === 'spearman' && p.line.join() === 'warrior,spearman', `${p.cls} ${t}`);
+  assert(p.rank === 'D' && p.mastery.level === 5 && p.mastery.xp === 3 && p.alloc.str === 4 && p.talents.strength === 'C' && Object.keys(p.trial).length === 0, 'kept');
+  assert(countItem(p.inv, 'coin') === 7 && countItem(p.inv, 'evo_2') === 0, 'cost not exact');
+  assert(p.skills.heavy_strike === 2 && p.skills.spear_thrust === 1 && p.skillBar.join() === 'second_wind,heavy_strike,spear_thrust,', `skills ${JSON.stringify(p.skills)} ${p.skillBar}`);
+  assert(skillAllowed('heavy_strike', p.line) && skillAllowed('spear_thrust', p.line) && !skillAllowed('piercing_arrow', p.line), 'skillAllowed');
+  assert(countItem(p.inv, 'eq_spear_t1') === 1 && p.power.cls === 'spearman', 'starter / power');
+  const banner = A.msgs.slice(m).filter((x) => x.t === 'banner');
+  assert(JSON.stringify([banner, A.s.bannerQ]).includes(CLASSES.spearman.lore), `banner ${JSON.stringify(banner)}`);
+  p.trial = { crit: 12, floor: 3 };
   const back = playerFromSave('alice', JSON.parse(JSON.stringify(playerToSave(p))), world);
   assert(
-    back.cls === 'guardian' && back.line.join() === 'warrior,guardian' && back.rank === 'D' && back.mastery.level === 5 && back.mastery.xp === 3 && back.skills.heavy_strike === 2 && back.skillBar.join() === p.skillBar.join() && back.alloc.str === 4,
+    back.cls === 'spearman' && back.line.join() === 'warrior,spearman' && back.rank === 'D' && back.mastery.level === 5 && back.mastery.xp === 3 && back.skills.heavy_strike === 2 && back.skillBar.join() === p.skillBar.join() && back.alloc.str === 4 && back.trial.crit === 12 && back.trial.floor === 3,
     'round trip',
   );
 });
 
-await check('evolve: rank B skips the materials, not the scroll; full journey at rank F mage → elementalist → night warden → wanderer; SSS needs no feats', () => {
-  setup('warrior', 'B', 20, 5);
-  giveNeeds('berserker');
-  const relics = countItem(p.inv, 'relic');
-  evolve('berserker');
-  assert(cls() === 'berserker' && relics > 0 && countItem(p.inv, 'relic') === relics && countItem(p.inv, EVO_SCROLLS.berserker) === 0, `${p.cls} relic ${countItem(p.inv, 'relic')}`);
-  setup('mage', 'F', 80, 20);
-  giveNeeds('elementalist');
-  evolve('elementalist');
+await check('evolve: rare and hidden classes need their feats; a hidden one only says so', () => {
+  setup('mage', 'F', 100, 20);
+  giveNeeds('engineer');
+  assert(evolve('engineer').some((t) => /Chưa đủ/.test(t)) && cls() === 'mage', 'engineer without repairs');
+  p.feats.repairs = 100;
+  evolve('engineer');
+  assert(cls() === 'engineer', `${p.cls}`);
   giveNeeds('night_warden');
-  assert(evolve('night_warden').some((t) => /trăng máu/.test(t)) && cls() === 'elementalist', `night warden without the feat ${p.cls}`);
+  const t = evolve('night_warden').join();
+  assert(/lớp ẩn/.test(t) && !/trăng máu/.test(t) && cls() === 'engineer', `night warden: ${t}`);
   p.feats.fogBloodMoon = 1;
   evolve('night_warden');
-  assert(cls() === 'night_warden', `cls ${p.cls}`);
-  giveNeeds('wanderer');
-  evolve('wanderer');
-  assert(cls() === 'night_warden', 'wanderer without feats');
-  p.feats.walked = 50000;
-  p.feats.biomes = 3;
-  evolve('wanderer');
-  assert(p.line.join() === 'mage,elementalist,night_warden,wanderer' && p.rank === 'F', `line ${p.line}`);
-  setup('forest_saint', 'SSS', 80, 18);
-  giveNeeds('wanderer');
-  evolve('wanderer');
-  assert(cls() === 'wanderer', 'SSS shortcut');
+  assert(cls() === 'night_warden', `${p.cls}`);
 });
 
 await check('evolve: a full bag never blocks it', () => {
-  setup('ranger', 'F', 20, 5);
-  giveNeeds('hunter');
+  setup('warrior', 'F', STAGE_LEVEL[2], 5);
+  giveNeeds('guardian');
   for (let i = 0; i < INV_SIZE; i++) if (!p.inv[i]) p.inv[i] = { item: 'stone_axe', qty: 1 };
-  evolve('hunter');
-  assert(cls() === 'hunter' && countItem(p.inv, 'eq_bow_t1') === 1, `${p.cls}`);
+  evolve('guardian');
+  assert(cls() === 'guardian' && countItem(p.inv, 'eq_shield_t1') === 1, `${p.cls}`);
+});
+
+await check('toasts: a finished trial and a ready step are announced once each', () => {
+  setup('warrior', 'F', STAGE_LEVEL[2], 5);
+  giveNeeds('swordsman');
+  p.trial = { crit: 39 };
+  const m = A.msgs.length;
+  announceReady(game, p);
+  assert(!toasts(A, m).length, 'announced too early');
+  trialAdd(game, p, 'crit');
+  trialAdd(game, p, 'crit');
+  announceReady(game, p);
+  announceReady(game, p);
+  const t = toasts(A, m);
+  assert(t.filter((x) => /Xong thử thách/.test(x)).length === 1 && t.filter((x) => /Đã đủ điều kiện/.test(x) && x.includes(CLASSES.swordsman.name)).length === 1, JSON.stringify(t));
 });
 
 // Mastery hooks, skill cap
@@ -619,18 +605,18 @@ await check('skill level cap follows the rank: F–C 5, B–A 6, S–SS 7, SSS 8
 await check('saves: class, line, rank and mastery sanitized; level ≥ 5 without a class → awakening pending; garbage safe', () => {
   const load = (o: object) => playerFromSave('old', { name: 'old', ...o } as never, world);
   for (const c of CLASS_IDS) {
-    const q = load({ level: 20, cls: c, rank: 'S', line: ['nope'], wheel: { talent: 'strength', tier: 'S' }, talents: { strength: 'S' }, talentBase: { strength: 'S' }, skills: { second_wind: 1, [CLASSES[c].skills[0]]: 3 } });
-    assert(q.cls === c && q.line.join() === lineTo(c).join() && q.rank === 'S' && q.skills[CLASSES[c].skills[0]] === 3, `${c}: ${q.cls} ${q.line} ${q.rank}`);
+    const q = load({ level: 100, line: pathTo(c), rank: 'S', skills: { second_wind: 1, [CLASSES[c].skills[0]]: 3 } });
+    assert(q.cls === c && q.line.join() === pathTo(c).join() && q.rank === 'S' && q.skills[CLASSES[c].skills[0]] === 3, `${c}: ${q.cls} ${q.line} ${q.rank}`);
   }
-  assert(load({ level: 9, cls: 'warrior' }).rank === 'F', 'no rank → F');
-  const pend = load({ level: 9, cls: null, inv: [{ item: 'nope', qty: 1 }, { item: 'wood', qty: 3 }] });
+  assert(load({ level: 9, line: ['warrior'] }).rank === 'F', 'no rank → F');
+  const pend = load({ level: 9, line: [], inv: [{ item: 'nope', qty: 1 }, { item: 'wood', qty: 3 }] });
   assert(pend.cls === null && pend.rank === null && pend.line.length === 0 && game.selfStateFor(pend).awakenReady && countItem(pend.inv, 'wood') === 3, 'pending');
   assert(!game.selfStateFor(load({ level: 4 })).awakenReady, 'level 4');
-  const g = load({ level: 9, cls: 'nobody', rank: 'Q', line: 5, mastery: 'x' });
+  const g = load({ level: 9, rank: 'Q', line: 5, mastery: 'x' });
   assert(g.cls === null && g.rank === null && g.mastery.level === 0, 'garbage class');
-  const h = load({ level: 9, cls: 'mage', rank: 'Q', line: ['warrior', 'mage'], mastery: { level: 999, xp: -5 } });
+  const h = load({ level: 9, rank: 'Q', line: ['mage', 'warrior'], mastery: { level: 999, xp: -5 } });
   assert(h.rank === 'F' && h.line.join() === 'mage' && h.mastery.level === MASTERY_MAX && h.mastery.xp === 0, `garbage ${JSON.stringify([h.rank, h.line, h.mastery])}`);
-  const i = load({ level: 9, cls: 'mage', rank: 'SS', line: ['mage'], mastery: { level: 2, xp: 1e9 } });
+  const i = load({ level: 9, rank: 'SS', line: ['mage'], mastery: { level: 2, xp: 1e9 } });
   assert(i.rank === 'SS' && i.mastery.level === 2 && i.mastery.xp < masteryNext(2), 'xp clamped');
 });
 
@@ -642,7 +628,7 @@ await check('admin: setRank / grantClass / resetWheel; non-admin refused; after 
   game.handleMessage(ADM.s, { t: 'admin', cmd: 'setRank', name: 'alice', rank: 'SSS' });
   assert(String(p.rank) === 'SSS', 'setRank');
   game.handleMessage(ADM.s, { t: 'admin', cmd: 'grantClass', name: 'alice', cls: 'wanderer' });
-  assert(cls() === 'wanderer' && p.line.join() === lineTo('wanderer').join() && String(p.rank) === 'SSS', `line ${p.line}`);
+  assert(cls() === 'wanderer' && p.line.join() === pathTo('wanderer').join() && String(p.rank) === 'SSS', `line ${p.line}`);
   game.handleMessage(ADM.s, { t: 'admin', cmd: 'resetWheel', name: 'alice' });
   assert(cls() === 'null' && p.line.length === 0 && String(p.rank) === 'null' && p.wheel === null && Number(p.mastery.level) === 0 && Object.keys(p.skills).join() === 'second_wind', 'resetWheel');
   assert(game.selfStateFor(p).awakenReady, 'not ready again');

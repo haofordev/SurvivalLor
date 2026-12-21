@@ -1,5 +1,5 @@
 /** In-game admin panel. */
-import { EQ_FAMILIES, EQ_TIERS, PLAN_FAMILIES, PLAN_TIERS, SMITH_MAX, planId, CLASSES, CLASS_IDS, ITEMS, SKILLS, SKILL_IDS, SKILL_MAX_LEVEL, STACK_MAX, STAGE_NAMES, CLASS_STAGE, TALENTS, TALENT_ORDER, TIERS, TIER_IDS } from '../../../shared/index';
+import { EQ_FAMILIES, EQ_TIERS, PLAN_FAMILIES, PLAN_TIERS, SMITH_MAX, planId, CLASSES, CLASS_IDS, ITEMS, SKILLS, SKILL_IDS, SKILL_MAX_LEVEL, STACK_MAX, STAGE_NAMES, ASCENSIONS, BASIC_CLASSES, TALENTS, TALENT_ORDER, TIERS, TIER_IDS } from '../../../shared/index';
 import type { PlanId, AdminCommand, ClassId, ItemId, LairState, S2C, SkillId, TalentId, Tier } from '../../../shared/index';
 import { el } from '../util/dom';
 import { accountTools } from './accounts';
@@ -222,7 +222,29 @@ export class AdminPanel extends Panel {
    */
   private progressionTools(): HTMLElement {
     const name = el('input', { type: 'text', placeholder: 'Tên người chơi', maxLength: 32, autocomplete: 'off' });
-    const cls = el('select', {}, CLASS_IDS.map((id) => el('option', { value: id, text: `${CLASSES[id].icon} ${CLASSES[id].name} (giai đoạn ${CLASS_STAGE[id]} · ${STAGE_NAMES[CLASS_STAGE[id]]})` })));
+    // Classes by line and stage; the box filters by name.
+    const cls = el('select');
+    const fillClasses = (q: string): void => {
+      const want = q.trim().toLowerCase();
+      cls.replaceChildren(
+        ...BASIC_CLASSES.flatMap((b) =>
+          ([1, 2, 3, 4] as const).map((st) => {
+            const list = CLASS_IDS.map((id) => CLASSES[id]).filter((c) => c.line === CLASSES[b].line && c.stage === st && `${c.name} ${c.en} ${c.id}`.toLowerCase().includes(want));
+            const g = el('optgroup', {}, list.map((c) => el('option', { value: c.id, text: `${c.icon} ${c.name}` })));
+            g.label = `${CLASSES[b].name} · ${STAGE_NAMES[st]}`;
+            return list.length ? g : null;
+          }),
+        ).filter((g) => g !== null),
+      );
+    };
+    fillClasses('');
+    const clsFind = el('input', { type: 'text', placeholder: 'Tìm lớp', autocomplete: 'off' });
+    clsFind.addEventListener('input', () => fillClasses(clsFind.value));
+    const asc = el('select', {}, BASIC_CLASSES.map((b) => {
+      const g = el('optgroup', {}, ASCENSIONS.filter((a) => a.line === CLASSES[b].line).map((a) => el('option', { value: a.id, text: `${a.icon} ${a.title} (${STAGE_NAMES[a.stage]})` })));
+      g.label = CLASSES[b].name;
+      return g;
+    }));
     const rank = el('select', {}, TIER_IDS.map((t) => el('option', { value: t, text: `Bậc lớp ${t}` })));
     const mastery = el('input', { type: 'number', min: 1, value: 1000, class: 'qty-input', title: 'XP thông thạo' });
     const skill = el('select', {}, SKILL_IDS.map((id) => el('option', { value: id, text: `${SKILLS[id].icon} ${SKILLS[id].name} (${SKILLS[id].tier}${SKILLS[id].tree === 'common' ? '' : ` · ${CLASSES[SKILLS[id].tree as ClassId].name}`})` })));
@@ -246,13 +268,13 @@ export class AdminPanel extends Panel {
       const cmd = f(n);
       if (cmd) this.send(cmd);
     };
-    for (const input of [name, skillLv, essence, mastery, smithLv] as HTMLElement[]) {
+    for (const input of [name, clsFind, skillLv, essence, mastery, smithLv] as HTMLElement[]) {
       input.addEventListener('keydown', (e) => {
         e.stopPropagation();
         if (e.key === 'Escape') input.blur();
       });
     }
-    for (const sel of [cls, rank, skill, talent, tier, plan]) sel.addEventListener('change', () => sel.blur());
+    for (const sel of [cls, asc, rank, skill, talent, tier, plan]) sel.addEventListener('change', () => sel.blur());
     const btn = (text: string, onclick: () => void, extra = '') => el('button', { class: `btn btn-small ${extra}`, text, onclick });
     return el('div', { class: 'admin-prog' }, [
       el('div', { class: 'section-title', text: 'Lớp, kỹ năng, thiên phú, thợ rèn (người đang online)' }),
@@ -262,8 +284,14 @@ export class AdminPanel extends Panel {
         btn('✨ Cho thức tỉnh lại', run((n) => ({ cmd: 'resetWheel', name: n }))),
       ]),
       el('div', { class: 'row' }, [
+        clsFind,
         cls,
-        btn('🧬 Đặt lớp', run((n) => ({ cmd: 'grantClass', name: n, cls: cls.value as ClassId })), 'btn-primary'),
+        btn('🧬 Đặt lớp', run((n) => (cls.value ? { cmd: 'grantClass', name: n, cls: cls.value } : null)), 'btn-primary'),
+      ]),
+      el('div', { class: 'row' }, [
+        asc,
+        btn('🌟 Trao danh hiệu', run((n) => ({ cmd: 'grantAscension', name: n, asc: asc.value }))),
+        btn('✅ Hoàn thành thử thách lớp', run((n) => ({ cmd: 'fillTrial', name: n }))),
       ]),
       el('div', { class: 'row' }, [
         rank,
@@ -319,7 +347,7 @@ export class AdminPanel extends Panel {
         plan,
         btn('📐 Dạy bản vẽ', run((n) => ({ cmd: 'givePlan', name: n, plan: plan.value as PlanId | 'all' }))),
       ]),
-      el('div', { class: 'hint', text: 'Đặt lớp bỏ qua mọi điều kiện (chưa có bậc thì thành bậc F). Thức tỉnh lại: về Người sống sót, mất lớp, bậc, thông thạo. Cuộn tiến hóa 📜, Cuộn kỹ năng 📃 và Mảnh kỹ năng 🧩 tặng ở mục "Tặng vật phẩm". Đặt cấp kỹ năng bỏ qua yêu cầu lớp và cấp; bậc thiên phú đặt cũng là bậc gốc.' }),
+      el('div', { class: 'hint', text: 'Đặt lớp bỏ qua mọi điều kiện (chưa có bậc thì thành bậc F). Danh hiệu phải là bước kế tiếp của người đó. Thức tỉnh lại: về Người sống sót, mất lớp, bậc, thông thạo. Cuộn tiến hóa 📜, Cuộn kỹ năng 📃 và Mảnh kỹ năng 🧩 tặng ở mục "Tặng vật phẩm". Đặt cấp kỹ năng bỏ qua yêu cầu lớp và cấp; bậc thiên phú đặt cũng là bậc gốc.' }),
       this.inspectOut,
     ]);
   }

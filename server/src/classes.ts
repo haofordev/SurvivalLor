@@ -1,7 +1,7 @@
 /**
  * Classes, looks, attributes and reforging on the server (RPG overhaul 2026-12-18; rules in shared/classes.ts,
  * shared/awakening.ts, shared/power.ts, shared/rarity.ts): C2S look, attrAdd, attrReset, reforge, the class line helpers
- * (setLine / enterClass; C2S awaken / evolve are in awaken.ts) and the server-side parts of the class passives.
+ * (setLine; C2S awaken / evolve are in awaken.ts) and the class passives that act outside combat.
  *
  * - look: free; the first one sets lookSet (first-login look picker).
  * - attrAdd: spends free points (power.attrPoints). attrReset: out of combat, anywhere, free.
@@ -12,34 +12,31 @@ import {
   ATTR_ADD_MAX,
   ATTR_IDS,
   ATTR_INFO,
-  BEAST_KINDS,
   CLASSES,
-  CLASS_PASSIVES,
   CLASS_CHANGE_COMBAT_SEC,
+  EQ_BASES,
   AWAKEN_LEVEL,
   NO_CLASS_NAME,
   INV_SIZE,
   ITEMS,
   RARITIES,
+  SKILLS,
   addItem,
   affixLabel,
   countItem,
   emptyAttrs,
+  eqId,
+  eqOf,
   hasRarity,
-  isClassId,
   ownsItem,
   removeItem,
-  passiveScale,
-  rankPassiveMult,
   rollAffixes,
   sanitizeLook,
   sanitizeSkillBar,
   sanitizeSkillRanks,
   slotRarity,
-  isNight,
   statusPower,
   type AttrId,
-  type MonsterKind,
   type ClassId,
   type ItemId,
   type SkillId,
@@ -50,6 +47,7 @@ import type { Game, Session } from './game';
 import { canWorkOn } from './stations';
 import { log } from './log';
 import { refreshPower, type Player } from './players';
+import { randomRound } from './talentHooks';
 import { itemList } from './starter';
 import { isInt } from './util';
 
@@ -60,13 +58,43 @@ export function sinceCombat(game: Game, p: Player): number {
   return game.world.simTime - p.lastCombatSim;
 }
 
-/** Gives the class's starter items each unless already owned (bag, house storage, worn); arrows only on `first`. */
-export function giveClassStarter(game: Game, p: Player, cls: ClassId, first: boolean): { given: ItemId[]; full: boolean } {
+/** What the skills' `needs` calls the weapon. */
+const weaponSkill = (item: ItemId): string | undefined => {
+  const eq = eqOf(item);
+  return eq ? EQ_BASES[eq.base].weapon?.skill : undefined;
+};
+
+/** Arrows with a bow or crossbow that the class list itself does not mention. */
+const EXTRA_ARROWS = 40;
+
+/**
+ * What reaching `cls` gives: its starter items, and when its skills need a kind of weapon (melee, bow, magic) that is in no
+ * starter list of `line`, the first weapon of that kind the class uses, tier 1.
+ */
+export function classStarter(line: readonly ClassId[], cls: ClassId): { items: ItemId[]; arrows: number } {
   const def = CLASSES[cls];
+  const items = [...(def.starter ?? [])];
+  let arrows = def.starterArrows ?? 0;
+  const had = new Set([...line.flatMap((c) => CLASSES[c].starter ?? []), ...items].map(weaponSkill));
+  for (const id of def.skills) {
+    const needs = SKILLS[id].needs;
+    if (!needs || had.has(needs)) continue;
+    const base = def.weapons.find((w) => EQ_BASES[w].weapon?.skill === needs);
+    if (!base) continue;
+    items.push(eqId(base, 1));
+    had.add(needs);
+    if (needs === 'bow') arrows ||= EXTRA_ARROWS;
+  }
+  return { items, arrows };
+}
+
+/** Gives what reaching the class brings (`classStarter`), each item unless already owned (bag, house storage, worn). */
+export function giveClassStarter(game: Game, p: Player, cls: ClassId): { given: ItemId[]; full: boolean } {
+  const { items, arrows } = classStarter(p.line.filter((c) => c !== cls), cls);
   const stored = game.storedTools(p.key);
   const given: ItemId[] = [];
   let full = false;
-  for (const item of def.starter) {
+  for (const item of items) {
     if (ownsItem(p.inv, stored, item, p.equip)) continue;
     if (addItem(p.inv, item, 1) > 0) {
       full = true;
@@ -74,9 +102,9 @@ export function giveClassStarter(game: Game, p: Player, cls: ClassId, first: boo
     }
     given.push(item);
   }
-  if (first && def.starterArrows) {
-    const left = addItem(p.inv, 'arrow', def.starterArrows);
-    if (left < def.starterArrows) given.push('arrow');
+  if (arrows) {
+    const left = addItem(p.inv, 'arrow', arrows);
+    if (left < arrows) given.push('arrow');
     if (left > 0) full = true;
   }
   return { given, full };
@@ -93,27 +121,17 @@ export function autoBar(p: Player, id: SkillId): void {
   if (clean[i] === id) p.skillBar = clean;
 }
 
-/** Sets the class line (its last entry = the current class; [] = Survivor). Skills of classes no longer in it go. No refresh. */
+/** Sets the class line (its last entry = the current class; [] = Survivor). Skills of classes no longer in it go,
+ *  and the shield, empowered hit and resource points of the old class. No refresh. */
 export function setLine(p: Player, line: readonly ClassId[]): void {
   p.line = [...line];
   p.cls = p.line.length ? p.line[p.line.length - 1] : null;
   p.skills = sanitizeSkillRanks(p.skills, p.line);
   p.skillBar = sanitizeSkillBar(p.skillBar, p.skills, p.line, p.level);
-}
-
-/** Adds `cls` at the end of the line (awakening / evolution; no checks) and learns its first skill at level 1. Returns that skill if new. */
-export function enterClass(p: Player, cls: ClassId): SkillId | null {
-  setLine(p, [...p.line, cls]);
-  return learnFirstSkill(p, cls);
-}
-
-/** Learns CLASSES[cls].skills[0] at level 1 unless owned. */
-export function learnFirstSkill(p: Player, cls: ClassId): SkillId | null {
-  const first = CLASSES[cls].skills[0];
-  if (!first || (p.skills[first] ?? 0) > 0) return null;
-  p.skills = { ...p.skills, [first]: 1 };
-  autoBar(p, first);
-  return first;
+  p.shield = null;
+  p.empower = null;
+  p.res = 0;
+  p.resOf = '';
 }
 
 /** Seconds `p` still has to stay out of combat (CLASS_CHANGE_COMBAT_SEC); 0 = free. */
@@ -193,65 +211,36 @@ export function handleReforge(game: Game, s: Session, p: Player, m: Msg): void {
   log(`${p.name} reforged ${slot.item}`);
 }
 
-// ---------------------------------------------------------------- round B class passives (server-side parts)
-// Every bonus fraction × the class rank (rankPassiveMult / passiveScale, awakening.ts).
-// Numbers in shared/power.ts CLASS_PASSIVES; static parts (damage per type, crit, def, heal, move) are in computePower.
+// ---------------------------------------------------------------- passives outside combat (PowerStats.mods)
 
-/** Gather power after the class: gatherer + gather on every node it can gather; deep dig (gather_boost) × (1 + power). 0 stays 0 (no tool). */
+/** Gather power after the passives (+ gather points) and the gather_boost status (× (1 + power)). 0 stays 0 (no tool). */
 export function classGatherPower(game: Game, p: Player, power: number): number {
   if (!(power > 0)) return power;
-  let out = power + (p.cls === 'gatherer' ? Math.round(CLASS_PASSIVES.gatherer.gather * rankPassiveMult(p.rank)) : 0);
-  const boost = statusPower(p.status, 'gather_boost', game.world.simTime);
-  if (boost > 0) out = Math.round(out * (1 + boost));
-  return out;
+  const base = power + (p.power.mods.gather ?? 0);
+  return Math.max(1, Math.round(base * (1 + statusPower(p.status, 'gather_boost', game.world.simTime))));
 }
 
-/** Gather XP after the class (gatherer × (1 + gatherXp)), rounded at random so +25% counts on 1-XP hits. */
+/** Gather XP after the passives, rounded at random so +25% counts on 1-XP hits. */
 export function classGatherXp(p: Player, xp: number): number {
-  if (!(xp > 0) || p.cls !== 'gatherer') return xp;
-  const x = xp * (1 + CLASS_PASSIVES.gatherer.gatherXp * rankPassiveMult(p.rank));
-  const f = Math.floor(x);
-  return f + (Math.random() < x - f ? 1 : 0);
+  return randomRound(xp * (1 + (p.power.mods.gatherXp ?? 0)));
 }
 
-/** HP an item (food, bandage, medicine) heals after the class: healer × (1 + itemHeal). */
+/** HP an item (food, bandage, medicine) heals after the passives. */
 export function classItemHeal(p: Player, heal: number): number {
-  return p.cls === 'healer' ? heal * (1 + CLASS_PASSIVES.healer.itemHeal * rankPassiveMult(p.rank)) : heal;
+  return heal * (1 + (p.power.mods.itemHeal ?? 0));
 }
 
-/** Sick / infected duration × this for `p` (healer: illness × 0.5). */
+/** Sick / infected duration × this for `p`. */
 export function classIllnessMult(p: Player): number {
-  return p.cls === 'healer' ? passiveScale(CLASS_PASSIVES.healer.illness, p.rank) : 1;
+  return Math.max(0.2, 1 - (p.power.mods.illness ?? 0));
 }
 
-/** Own house turret damage × this (engineer active class; online or offline owner). */
+/** Own tower damage × this (online or offline owner). */
 export function classTurretMult(owner: Player | undefined): number {
-  return owner?.cls === 'engineer' ? 1 + CLASS_PASSIVES.engineer.turret * rankPassiveMult(owner.rank) : 1;
+  return 1 + (owner?.power.mods.turret ?? 0);
 }
 
-/** Extra armor per wood when repairing a house (engineer). */
-export function classRepairBonus(p: Player): number {
-  return p.cls === 'engineer' ? CLASS_PASSIVES.engineer.repair * rankPassiveMult(p.rank) : 0;
-}
-
-/** Hunter: × damage on beasts (BEAST_KINDS). */
-export function classBeastMult(p: Player, kind: MonsterKind): number {
-  return p.cls === 'hunter' && BEAST_KINDS.includes(kind) ? 1 + CLASS_PASSIVES.hunter.beast * rankPassiveMult(p.rank) : 1;
-}
-
-/** Gatherer: × melee damage while holding an axe or a pickaxe (an item that gathers trees or rocks). */
-export function classToolMeleeMult(p: Player, held: ItemId | null): number {
-  if (p.cls !== 'gatherer' || !held) return 1;
-  const g = ITEMS[held].gather;
-  return g && (g.tree || g.rock) ? 1 + CLASS_PASSIVES.gatherer.toolMelee * rankPassiveMult(p.rank) : 1;
-}
-
-/** Night warden: the world clock says night (dungeons included). */
-export function wardenNight(game: Game, p: Player): boolean {
-  return p.cls === 'night_warden' && isNight(game.world.t, game.dayFraction);
-}
-
-/** Summoner: spirit-type statuses (spirit companion, beast call, auto turret, spirit wolf) power and duration × this. */
-export function classSpiritMult(p: Player): number {
-  return p.cls === 'summoner' ? passiveScale(CLASS_PASSIVES.summoner.spirit, p.rank) : 1;
+/** Building repair cost × this. */
+export function classRepairMult(p: Player): number {
+  return Math.max(0.2, 1 - (p.power.mods.repair ?? 0));
 }

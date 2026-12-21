@@ -79,10 +79,10 @@ Không PvP.
 |---|---|---|---|
 | 1 | Người sống sót | | |
 | 5 | Người thức tỉnh | 20 xu | thức tỉnh lớp, vòng quay |
-| 20 | Kẻ dày dạn | 5 tinh hoa, 150 xu, 1 di vật | tiến hóa giai đoạn 2 |
-| 40 | Cao thủ | 10 tinh hoa, 500 xu, 3 di vật | tiến hóa giai đoạn 3, +2 điểm chỉ số |
+| 20 | Kẻ dày dạn | 5 tinh hoa, 150 xu, 1 di vật | |
+| 40 | Cao thủ | 10 tinh hoa, 500 xu, 3 di vật | +2 điểm chỉ số |
 | 60 | Tinh anh | 20 tinh hoa, 1.500 xu, 6 di vật | 2 tuyệt kỹ trên thanh, +3 điểm |
-| 80 | Huyền thoại | 30 tinh hoa, 4.000 xu, 10 di vật | lớp huyền thoại, cấp kỹ năng tối đa +1 (không quá 8), +5 điểm |
+| 80 | Huyền thoại | 30 tinh hoa, 4.000 xu, 10 di vật | cấp kỹ năng tối đa +1 (không quá 8), +5 điểm |
 | 100 | Bất diệt | 50 tinh hoa, 10.000 xu, 20 di vật | hào quang, đồ Thần khí, +10 điểm |
 
 - Túi đầy thì thưởng mốc chờ tới khi có chỗ. Danh hiệu hiện trên đầu nhân vật từ cấp 20.
@@ -346,7 +346,7 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 ### Thương nhân (NPC)
 
 - Cửa hàng (phím **B**) chỉ mở được khi đứng gần thương nhân (khoảng 2,5 ô) ở làng, trại, thị trấn.
-- Mỗi thương nhân có **kho riêng**: hàng chung + hàng theo vùng của nơi đó (thị trấn có thêm hàng thành phố, gồm bản thiết kế và Cuộn Thợ săn, Cuộn Thợ khai thác giá 800 xu).
+- Mỗi thương nhân có **kho riêng**: hàng chung + hàng theo vùng của nơi đó (thị trấn có thêm hàng thành phố, gồm bản thiết kế và Cuộn tiến hóa II giá 800 xu).
 - Hàng chung: nước sạch, bình rỗng, quả mọng, thịt nướng, băng gạc, mũi tên.
 - **Giá mua** mỗi cái = giá gốc × (1 + (1 − còn/tối đa)): đầy kho là giá gốc, hết kho gấp đôi. **Giá bán** mỗi cái = giá gốc × 0,5 × (1 − 0,5 × còn/tối đa): kho trống được nửa giá gốc, kho đầy một phần tư. Tính từng cái khi kho thay đổi.
 - Thương nhân chỉ mua hàng mình buôn, tối đa gấp 2 mức kho. Kho hồi dần về mức tối đa theo phút thế giới (khoảng 15 phút từ trống tới đầy).
@@ -669,48 +669,72 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 
 ## 24. Lớp nhân vật
 
+Mọi lớp, kỹ năng, vật triệu hồi, danh hiệu là dữ liệu ở `shared/class/*.ts` (132 lớp, 385 kỹ năng, 60 loại quân, 45 danh hiệu). Bảng đầy đủ: `docs/CLASSES.md`.
+
 ### Hành trình
 
-Người sống sót (cấp 1–4, chưa có lớp) → **thức tỉnh** ở cấp 5 → lớp cơ bản → tiến hóa (cấp 20) → cao cấp (cấp 40) → huyền thoại (cấp 80). Mỗi nhân vật đi **một dòng lớp duy nhất**, không đổi qua lại.
+| Giai đoạn | Cấp | Chọn gì |
+|---|---|---|
+| Người sống sót | 1–4 | chưa có lớp: chỉ số 5 đều, chỉ kỹ năng chung |
+| 1 Cơ bản | 5 | **thức tỉnh**: Chiến binh, Xạ thủ, Pháp sư, Thầy thuốc hoặc Triệu hồi sư |
+| 2 Chuyên môn | 15 | lớp mới có **cơ chế riêng** và 5 kỹ năng (31 nhánh, thêm 3 nhánh hiếm) |
+| 3 Cao cấp | 30 | lớp mới: 1–2 kỹ năng đặc trưng, một nội tại, kỹ năng cũ mạnh hơn |
+| 4 Bậc thầy | 50 | triệu hồi sư: lớp mới; dòng khác: chọn 1 trong 3 **danh hiệu** |
+| 5 Tinh anh | 75 | chọn 1 trong 3 danh hiệu |
+| 6 Tối thượng | 100 | chọn 1 trong 3 danh hiệu, tuyệt kỹ đầu tiên trên thanh mạnh hơn hoặc hồi nhanh hơn |
 
-- **Người sống sót:** chỉ số 5 đều, chỉ kỹ năng chung, không nội tại.
-- **Thức tỉnh:** từ cấp 5, bấm nút trên HUD hoặc ở bảng O, không làm được khi vừa đánh nhau. Chọn 1 trong 5 lớp cơ bản, rồi tự tay quay **hai vòng**: **bậc lớp** (F → SSS), rồi một thiên phú ở bậc đó (mục 26). Chưa quay thì là bậc F. Được vũ khí khởi đầu và học miễn phí kỹ năng đầu của lớp.
-- Lớp, giai đoạn, bậc lớp, cấp nhân vật và độ thông thạo là năm thứ riêng. Tiến hóa không quay lại và không đổi bậc.
+- Mỗi nhân vật đi **một đường**, không quay lại, không đổi sang nhánh khác. Chỉ chọn được bước nối tiếp lớp đang có; cả cây xem trước được ở bảng O.
+- **Cộng dồn:** nội tại và kỹ năng của mọi lớp đã đi qua đều còn. Danh hiệu hiện trước tên lớp.
+- **Thức tỉnh:** từ cấp 5, bấm nút trên HUD hoặc ở bảng O, không làm được khi vừa đánh nhau. Chọn lớp rồi tự tay quay **hai vòng**: bậc lớp (F → SSS), rồi một thiên phú ở bậc đó (mục 26). Được vũ khí khởi đầu và học miễn phí kỹ năng đầu của lớp.
+- Mỗi lần lên lớp mới học miễn phí kỹ năng đầu của lớp đó.
 
-### Các lớp
+### Cơ chế của lớp
 
-| Giai đoạn | Lớp | Tiến hóa từ | Nội tại |
-|---|---|---|---|
-| 1 | ⚔️ Chiến binh | | cận chiến +15%; mỗi quái quanh 3 ô sau con đầu +5% (tối đa +20%) |
-| 1 | 🏹 Xạ thủ | | cung +15%, chí mạng +10%, bắn xa +1,5 ô; +15% lên mục tiêu bị đánh dấu |
-| 1 | 🔮 Pháp sư | | phép +12%; kỹ năng tốn ít hơn 10% thể lực |
-| 1 | ⚕️ Thầy thuốc | | hồi máu ×1,4; đồ ăn, thuốc hồi thêm 50% máu; bệnh hết nhanh gấp đôi |
-| 1 | 👻 Triệu hồi sư | | phép +10%; vật triệu hồi mạnh và ở lâu ×1,5 |
-| 2 | 🛡️ Hiệp sĩ | Chiến binh | thủ ×1,25 và +10; nhận ít hơn 10% |
-| 2 | 🪓 Cuồng chiến binh | Chiến binh | cận chiến +18%; sát thương chí mạng +25% |
-| 2 | ⛏️ Thợ khai thác | Chiến binh | sức thu thập +2; XP thu thập +25%; đánh bằng rìu cuốc +15% |
-| 2 | 🐾 Thợ săn | Xạ thủ | cung +10%; +25% lên thú; thú rơi thêm thịt, da |
-| 2 | 🗡️ Sát thủ | Xạ thủ | cận chiến +10%; chí mạng +15%, sát thương chí mạng +50%; đòn đầu vào quái đầy máu ×1,5 |
-| 2 | 🔥 Pháp sư nguyên tố | Pháp sư | phép +25%; hồi chiêu phép −10% |
-| 2 | 🔧 Kỹ sư | Pháp sư | kỹ năng tầm xa +10%; tháp +40%; sửa công trình rẻ một nửa |
-| 2 | 🌿 Druid | Thầy thuốc | hồi máu ×1,25; phép +15%; kỹ năng tốn ít hơn 20% thể lực |
-| 2 | 💀 Tử linh sư | Triệu hồi sư | phép +15%; hồi máu ×1,1 |
-| 3 | 🌳 Kiếm sư | Hiệp sĩ, Cuồng chiến binh | cận chiến và phép +20%; hồi máu ×1,2; +10 thủ |
-| 3 | 🌙 Kẻ gác đêm | mọi lớp giai đoạn 2 | ban đêm +30% sát thương, nhận ít hơn 20% |
-| 4 | 🌍 Người lữ hành vĩnh cửu | Kiếm sư, Kẻ gác đêm | mọi sát thương +15%; chạy nhanh +10%; XP +10% |
+- Từ cấp 15, HUD có một thanh tài nguyên riêng (Kiếm ý, Cuồng nộ, Nhiệt, Hàn khí, Băng đạn, Hài cốt…). Nó đầy lên nhờ việc lớp đó làm tốt, cho lợi ích theo từng điểm, và có kỹ năng tiêu nó để mạnh hơn. Lớp sau giữ cơ chế này và làm nó mạnh hơn.
+- Vũ khí nào cũng cầm được; kỹ năng có thể đòi đúng loại (cận chiến, cung nỏ, phép). Lên lớp mà kỹ năng cần loại vũ khí chưa có thì được phát một món bậc 1.
+- **Cân bằng:** mỗi lớp có một hệ số cộng vào sát thương kỹ năng và vật triệu hồi (`shared/class/tune.ts`, −40% đến +80%), hiện ở cây lớp và bảng O. Đo bằng `npm run class-balance -w server`; `FIT=1` để tính lại.
+- **Đỡ đòn:** một số lớp có tỉ lệ đỡ khi có khiên hoặc vũ khí hai tay cận chiến, tối đa 50%.
+
+### Vật triệu hồi
+
+- Triệu hồi sư có linh thú ngay từ cấp 5. Quân tự theo chủ và tự đánh quái. Chiêu **Ra lệnh** đổi giữa tấn công (tự tìm quái) và phòng thủ (ở sát chủ); **Thu hồi** gọi về và hồi máu cho quân.
+- Mỗi loại quân chiếm chỗ (0,5 đến nhiều chỗ), số chỗ có hạn. Máu và sát thương theo sức mạnh của chủ. Quái đánh được quân.
+- Quân mất khi chủ chết, thoát game hoặc hết giờ; đi theo chủ qua cổng.
 
 ### Tiến hóa
 
-- Ở bảng O, cần 10 giây không đánh nhau. Giữ bậc, thông thạo, thiên phú, kỹ năng, điểm chỉ số. Cuộn và nguyên liệu chỉ mất khi tiến hóa.
+- Ở bảng O, cần 10 giây không đánh nhau. Giữ bậc, thông thạo, thiên phú, kỹ năng, điểm chỉ số. Đồ chỉ mất khi tiến hóa.
 
-| Tới | Cấp | Thông thạo | Cần thêm | Đường tắt theo bậc |
+| Tới giai đoạn | Cấp | Thông thạo | Đồ | Thử thách |
 |---|---|---|---|---|
-| Giai đoạn 2 | 20 | 5 | Cuộn tiến hóa của lớp, 200–300 xu và vài nguyên liệu | bậc B trở lên không cần nguyên liệu |
-| Kiếm sư | 40 | 12 | Cuộn tiến hóa, 3 di vật, 4 da sói hóa ác, 1.500 xu | bậc B trở lên: cấp 36 |
-| Kẻ gác đêm | 40 | 12 | 3 tinh chất bóng tối, 1.000 xu; đứng ngoài đất riêng ít nhất 90 giây trong đêm trăng máu và sống tới bình minh | bậc B trở lên: cấp 36 |
-| Người lữ hành vĩnh cửu | 80 | 18 | 10 di vật, 5.000 xu; đi bộ 50.000 ô, tới cả rừng, núi đá, đồng cỏ | bậc SSS không cần thành tích |
+| 2 | 15 | 3 | Cuộn tiến hóa II, 150 xu, vài nguyên liệu của lớp | tùy lớp |
+| 3 | 30 | 7 | Cuộn tiến hóa III, 800 xu, 1 di vật, nguyên liệu của lớp | tùy lớp |
+| 4 | 50 | 12 | Cuộn tiến hóa IV, 2.500 xu, 3 di vật | hạ 30 tinh anh (lớp có thể khác) |
+| 5 | 75 | 16 | 6.000 xu, 8 di vật | góp sức hạ 10 boss |
+| 6 | 100 | 20 | 15.000 xu, 15 di vật | góp sức hạ 20 boss |
 
-- **Cuộn tiến hóa** rơi từ: rương 3%, boss du hành 6%, Chúa hầm ngục 6% + 1% mỗi tầng, Hộ vệ cổ đại 20%, thưởng ổ quái. Cuộn Thợ săn, Thợ khai thác bán ở thương nhân thị trấn (800 xu).
+- Thử thách đếm từ lần tiến hóa trước.
+- **Đường tắt theo bậc:** B trở lên: giai đoạn 2–3 chỉ cần xu và cuộn. S trở lên: thử thách còn một nửa. SSS: mọi giai đoạn chỉ cần xu và cuộn.
+- **Cuộn tiến hóa** dùng cho mọi lớp cùng giai đoạn. Nguồn: rương 3% (II), boss du hành 6% (II, III), Chúa hầm ngục 6% + 1% mỗi tầng (II–IV), Hộ vệ cổ đại 20% (III, IV), thưởng ổ quái; cuộn II bán ở thương nhân thị trấn (800 xu).
+- Tự làm ở Tế đàn triệu hồi:
+
+| Cuộn | Tế đàn / nhân vật cấp | Nguyên liệu |
+|---|---|---|
+| II | 1 / 12 | 12 mảnh kỹ năng, 200 xu, 3 bột xương |
+| III | 3 / 26 | 40 mảnh, 800 xu, 3 tinh chất bóng tối, 1 di vật |
+| IV | 5 / 46 | 90 mảnh, 2.500 xu, 4 lõi người đá, 3 di vật |
+
+### Nhánh hiếm
+
+| Lớp | Từ | Điều kiện riêng |
+|---|---|---|
+| 🗡️ Sát thủ (15) | Chiến binh, Xạ thủ | hạ 60 quái ban đêm |
+| ⛏️ Thợ khai thác (15) | Chiến binh, Xạ thủ | đốn 200 cây, đập 200 đá |
+| 🔧 Kỹ sư (15) | Pháp sư, Xạ thủ | sửa 100 công trình |
+| 🌙 Kẻ gác đêm (30, ẩn) | mọi lớp giai đoạn 2 | đứng ngoài đất riêng ít nhất 90 giây trong đêm trăng máu và sống tới bình minh |
+| 🌍 Người lữ hành vĩnh cửu (50, ẩn) | mọi lớp giai đoạn 3 | hạ 30 tinh anh, đi bộ 50.000 ô |
+
+- Lớp ẩn hiện là "???" kèm gợi ý tới khi làm được một nửa thành tích.
 
 ### Bậc lớp
 
@@ -723,7 +747,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 | Cấp kỹ năng tối đa | 5 | 5 | 5 | 5 | 6 | 6 | 7 | 7 | 8 |
 | XP thông thạo × | 1 | 1,05 | 1,1 | 1,15 | 1,2 | 1,25 | 1,3 | 1,35 | 1,4 |
 
-- Bậc S có một nét riêng nhỏ của dòng lớp, SS thêm nét thứ hai, SSS mở đường tắt lên lớp huyền thoại.
+- Bậc S có một nét riêng nhỏ của dòng lớp, SS thêm nét thứ hai.
 
 ### Thông thạo lớp
 
@@ -792,47 +816,29 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 | Rương | 5% | F 30%, E 45%, D 25% | 25%: 1–2 |
 | Chúa ổ | 30% | C 50%, B 35%, A 15% | 4–8 |
 | Chúa hầm ngục | 25% + 2%/tầng | C 40%, B 38%, A 20%, S 2% | 3–6 |
-| Hộ vệ cổ đại | 40% | A 80%, S 15%, SS 3%, SSS 2% | 10 |
+| Hộ vệ cổ đại | 40% | A 80%, S 15%, SS 5% | 10 |
 
 - 60% cuộn rơi là kỹ năng chung hoặc của dòng lớp mình. Cuộn bậc B trở lên được báo lên chat. Cuộn S, SS, SSS gắn với nhân vật (không giao dịch, không bán).
 
-Kỹ năng cuối của mỗi lớp là **tuyệt kỹ**.
-
-| Lớp | Kỹ năng (bậc) |
-|---|---|
-| Chung | 🌬️ Lấy hơi F; 👁️ Tập trung E; 💚 Cấp cứu D |
-| Chiến binh | 💥 Trọng kích F; 🌀 Lốc xoáy E; 😡 Cuồng chiến D; 🔨 Phá giáp C; 🪓 Kết liễu C; 🌋 Địa chấn A |
-| Xạ thủ | ➶ Tên xuyên F; 💨 Lộn tránh E; 🎯 Mưa tên D; 🎯 Dấu thợ săn D; 🧨 Tên nổ C; 🌧️ Bão tên A |
-| Pháp sư | ✴️ Tia ma pháp F; 💫 Bùng nổ ma lực E; 🔵 Cầu ma pháp D; 🔰 Lá chắn ma pháp C; 🌌 Bão ma pháp A |
-| Thầy thuốc | 💗 Chữa thương F; ✨ Thanh tẩy E; ☁️ Khí độc D; 💞 Vòng sinh mệnh C; 🌟 Thánh địa A |
-| Triệu hồi sư | 👻 Hồn tiễn F; 🐺 Sói linh hồn E; 🛡️ Khiên linh hồn D; 💀 Gặt hồn C; 👥 Đạo quân linh hồn A |
-| Hiệp sĩ | 🛡️ Húc khiên F; 😤 Khiêu khích E; ✨ Hào quang hộ thể D; 🧱 Tường sắt C; 🔁 Phản đòn C; 🏰 Thành lũy A |
-| Cuồng chiến binh | 🌪️ Chém liều E; 🩸 Cuồng huyết E; 💥 Nện đất D; 📣 Tiếng gầm D; 😈 Cuồng sát A |
-| Thợ khai thác | 🪓 Bổ củi E; ⛏️ Đào sâu E; 🥌 Ném đá D; 🦶 Dậm đất D; 🏔️ Lở núi B |
-| Thợ săn | 🕸️ Bẫy thú E; 🏹 Tên tẩm độc E; 🐕 Gọi chó săn D; 🎯 Loạt tên D; 🐺 Kẻ săn mồi đỉnh cao B |
-| Sát thủ | 🗡️ Đâm lén C; 👤 Bước bóng C; 🔪 Phi dao B; 🧪 Tẩm độc B; 💀 Vũ điệu tử thần A |
-| Pháp sư nguyên tố | 🔥 Cầu lửa C; ❄️ Băng giá C; ⚡ Sét đánh B; 🔰 Lá chắn nguyên tố B; ☄️ Mưa thiên thạch A |
-| Kỹ sư | 💣 Bom lửa D; 🗼 Máy bắn tự động D; ⚡ Bẫy điện C; 🔩 Giáp gia cố C; 💥 Pháo kích A |
-| Druid | 🌸 Bùng nổ tự nhiên F; 🌵 Gai độc E; 🌱 Rễ trói D; 💞 Vòng hồi phục C; 🦉 Linh thú C; 🌪️ Thịnh nộ thiên nhiên A |
-| Tử linh sư | 🦴 Giáo xương E; 🧟 Gọi xác E; 🖤 Hút sinh lực D; ☠️ Nổ xác C; ⚰️ Đạo quân tử thi A |
-| Kiếm sư | 🍃 Kiếm lá A; 🌳 Rừng ôm ấp A; 🌿 Lốc gai A; 🌲 Rễ cổ thụ S; ⚔️ Phán quyết đại ngàn S |
-| Kẻ gác đêm | 🌙 Trảm nguyệt A; 🕯️ Canh đêm A; 🌑 Săn trong bóng tối S; 🏮 Đèn trấn yểm S; 🌌 Đêm vĩnh hằng SS |
-| Người lữ hành vĩnh cửu | 👣 Đòn lữ khách S; 🌬️ Bộ pháp gió S; 🌠 Mưa sao S; ⏳ Vô thời hạn SSS; 🌍 Tận cùng thế giới SSS |
-
-- Tuyệt kỹ học từ cấp 25 (lớp cơ bản), 40 (giai đoạn 2), 60 (giai đoạn 3 và 4). Kỹ năng giai đoạn 2 học từ cấp 20–35, giai đoạn 3 từ 36–54. Số liệu ở `shared/skills.ts`; bảng J hiện đủ.
+- Kỹ năng của từng lớp: `docs/CLASSES.md`; bảng J trong game hiện đủ số liệu. Kỹ năng chung: 🌬️ Lấy hơi F, 👁️ Tập trung E, 💚 Cấp cứu D.
+- Có kỹ năng tiêu tài nguyên của lớp để mạnh hơn, đặt vùng (đất cháy, bẫy, totem), nảy qua nhiều quái, kéo quái lại, cường hóa đòn đánh kế tiếp (trong 6 giây) hoặc ra lệnh cho vật triệu hồi.
 
 ## 28. Hiệu ứng trạng thái
 
 | Hiệu ứng | Tác dụng |
 |---|---|
-| ☠️ Trúng độc, 🩸 Chảy máu, 🔥 Bỏng | mất máu mỗi giây, mỗi loại tối đa 3 nguồn; trên người chơi không làm tụt dưới 1 máu |
+| ☠️ Trúng độc, 🩸 Chảy máu, 🔥 Bỏng, 🕸️ Nguyền rủa | mất máu mỗi giây, mỗi loại tối đa 3 nguồn; trên người chơi không làm tụt dưới 1 máu |
 | 💫 Choáng | quái không đi, không đánh (boss: chậm 40%) |
 | 🌱 Bị trói | quái không đi, vẫn đánh trong tầm |
 | 🐌 Chậm | đi chậm, không dưới 35% tốc độ |
+| ❄️ Đóng băng | quái không đi, không đánh, nhận thêm 30%; đòn từ 10% máu tối đa làm vỡ băng |
+| 💔 Suy yếu | đánh yếu đi |
+| 👤 Ẩn thân | quái mất dấu (trừ boss); hết khi ra đòn, đòn đó mạnh hơn |
+| ⚡ Gia tốc | đi nhanh, đánh nhanh hơn |
 | 🎯 Bị đánh dấu, 😤 Bị khiêu khích | quái nhận thêm sát thương / chỉ đánh người khiêu khích |
 | 💚 Hồi máu, 🛡️ Che chở, 🧱 Tường sắt, 😡 Cuồng nộ, 🔁 Phản đòn, 🦉 Linh thú, 💨 Né tránh, 👁️ Tập trung | có lợi, theo kỹ năng |
 
-- **Giảm dần khống chế:** cùng nhóm (choáng + trói một nhóm, chậm riêng) lần 2 trong 12 giây còn 50%, lần 3 còn 25%, rồi miễn nhiễm tới hết 12 giây.
+- **Giảm dần khống chế:** cùng nhóm (choáng + trói + đóng băng một nhóm, chậm riêng) lần 2 trong 12 giây còn 50%, lần 3 còn 25%, rồi miễn nhiễm tới hết 12 giây.
 - Người chơi không bao giờ bị choáng hay trói bởi quái (thành chậm 50%).
 
 ## 29. Trang bị, rèn đồ, độ bền

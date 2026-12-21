@@ -183,18 +183,38 @@ export function statusPower(list: StatusInst[] | undefined, id: StatusId, now: n
   return p;
 }
 
-/** Move speed multiplier from slow / root / stun / iron (0 = cannot move). */
+/** Bad statuses a cleanse removes (monster debuffs like marked never sit on players). */
+export const CLEANSE_IDS: StatusId[] = ['poison', 'bleed', 'burn', 'curse', 'weaken', 'slow', 'sick', 'infected'];
+/** Bad statuses on a monster (class trial statusKill, 'any bad status'). */
+export function hasDebuff(list: StatusInst[] | undefined, now: number): boolean {
+  return !!list && list.some((s) => s.until > now && !STATUSES[s.id].buff);
+}
+/** Freeze: a hit of at least this fraction of max hp breaks it, and every hit on a frozen target does × FREEZE_TAKEN. */
+export const FREEZE_BREAK_FRAC = 0.1;
+export const FREEZE_TAKEN = 1.3;
+
+/** Move speed multiplier from slow / root / stun / freeze / iron / haste (0 = cannot move). */
 export function statusMoveMult(list: StatusInst[] | undefined, now: number): number {
   if (!list || !list.length) return 1;
-  if (hasStatus(list, 'stun', now) || hasStatus(list, 'root', now)) return 0;
+  if (hasStatus(list, 'stun', now) || hasStatus(list, 'root', now) || hasStatus(list, 'freeze', now)) return 0;
   let m = 1 - statusPower(list, 'slow', now);
   if (hasStatus(list, 'iron', now)) m *= 0.5;
-  return Math.max(MIN_SLOW_MOVE, Math.min(1, m));
+  return Math.max(MIN_SLOW_MOVE, Math.min(1, m)) * (1 + statusPower(list, 'haste', now));
 }
 
-/** Cannot attack (stun). */
+/** Cannot attack (stun, freeze). */
 export function statusDisabled(list: StatusInst[] | undefined, now: number): boolean {
-  return hasStatus(list, 'stun', now);
+  return hasStatus(list, 'stun', now) || hasStatus(list, 'freeze', now);
+}
+
+/** Damage dealt multiplier from weaken (on monsters and players). */
+export function statusDealtMult(list: StatusInst[] | undefined, now: number): number {
+  return Math.max(0.3, 1 - statusPower(list, 'weaken', now));
+}
+
+/** Attack cooldown multiplier from haste. */
+export function statusCooldownMult(list: StatusInst[] | undefined, now: number): number {
+  return 1 / (1 + statusPower(list, 'haste', now));
 }
 
 /** Damage taken multiplier from guard / iron / rage, floored at STATUS_MIN_TAKEN. */
@@ -205,9 +225,9 @@ export function statusTakenMult(list: StatusInst[] | undefined, now: number): nu
   return Math.max(STATUS_MIN_TAKEN, m);
 }
 
-/** Damage multiplier of a target's debuffs on hits it takes (marked). */
+/** Damage multiplier of a target's debuffs on hits it takes (marked, freeze). */
 export function statusVulnMult(list: StatusInst[] | undefined, now: number): number {
-  return 1 + statusPower(list, 'marked', now);
+  return (1 + statusPower(list, 'marked', now)) * (hasStatus(list, 'freeze', now) ? FREEZE_TAKEN : 1);
 }
 
 /** Ids of active statuses (PlayerState.st / MonsterState.st), distinct; undefined when none. */

@@ -1,11 +1,11 @@
 /**
- * Feats: per-character counters used by evolution requirements (shared/classes.ts FeatId, awakening.ts
- * EvolutionDef.feat). Round B of "Class, Talent & Skill Progression F → SSS", 2026-12-18; since the awakening round
- * nothing unlocks by itself any more (C2S evolve checks them).
+ * Feats: per-character counters used by evolution requirements (FeatId, EvolveNeeds.feat in shared/class;
+ * checked by C2S evolve).
  *
  * Feats are counted per character (Player.feats, saved, sent only to the owner as SelfState.feats):
  * - deepestFloor: deepest dungeon floor stood on (feat tick);
- * - trees: trees felled by this player's last hit (players.ts gather → featAdd);
+ * - trees / ores: trees felled, stone and ore nodes broken by this player's last hit (players.ts gather → featAdd);
+ * - repairs: buildings (buildings.ts) and settlement fixtures (npcAi.ts) repaired; elites: elites and champions killed (trial.ts);
  * - fogBloodMoon: Blood Moon nights survived to dawn (alive at dawn, no death that night) after ≥ FOG_BLOOD_MOON_SEC
  *   outside every claim that night (build mode 2026-12-18: no fog any more; feat tick, runtime seconds, so leaving
  *   the game during the night loses them; never counted on a dungeon floor);
@@ -26,6 +26,7 @@ import {
 import type { Game } from './game';
 import { biomeAt } from './monsterai';
 import type { Player } from './players';
+import { announceReady, trialAdd } from './trial';
 
 /** Seconds between home-region checks of one player (biomes feat). */
 export const FEAT_CHECK_SEC = 1;
@@ -106,7 +107,10 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
   const w = game.world;
   const now = w.simTime;
   const inWorld = !p.dungeon;
-  if (p.dungeon) featMax(p, 'deepestFloor', p.dungeon.floor);
+  if (p.dungeon) {
+    featMax(p, 'deepestFloor', p.dungeon.floor);
+    trialAdd(game, p, 'floor', p.dungeon.floor);
+  }
   if (!p.dead && inWorld && r.world) {
     const d = Math.hypot(p.x - r.lastX, p.y - r.lastY);
     if (d > 0 && d <= WALK_JUMP_MAX) {
@@ -141,6 +145,7 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
 
   if (now < r.nextCheck) return;
   r.nextCheck = now + FEAT_CHECK_SEC;
+  announceReady(game, p);
   if (inWorld && !p.dead) {
     const b = biomeAt(game, p.x, p.y, BIOME_RADIUS);
     if (b !== 'wild') featBiome(p, b);

@@ -3,14 +3,14 @@
  * (see ClassPicker): the first-login look, and the choice of a basic class at level 5.
  * Game shows / hides it and moves the chat into it so players can still talk while choosing.
  *
- * LookEditor is shared with the character panel (O, "Đổi ngoại hình"), classDetails with the class path (classPath.ts).
+ * LookEditor is shared with the character panel (O, "Đổi ngoại hình"); what a class is comes from classDetail.ts.
  */
-import { ATTR_IDS, ATTR_INFO, AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, ITEMS, NO_CLASS_NAME, LOOK_HAIRS, LOOK_HAIR_COLORS, LOOK_SKINS, SKILLS, classMainAttrs, evolutionsFrom, randomLook } from '../../../shared/index';
+import { AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, LOOK_HAIRS, LOOK_HAIR_COLORS, LOOK_SKINS, NEXT_CLASSES, NO_CLASS_NAME, STAGE_LEVEL, randomLook } from '../../../shared/index';
 import type { ClassId, Look } from '../../../shared/index';
 import { el } from '../util/dom';
+import { classDetail, previewWeapon } from './classDetail';
 import { animatePreview } from './preview';
 import './rpg.css';
-import { bindTip } from './tooltip';
 
 // ---------------------------------------------------------------- look editor
 
@@ -99,51 +99,6 @@ export class LookEditor {
   }
 }
 
-// ---------------------------------------------------------------- class card (shared with the character panel)
-
-/** A compact description of a class: passive, skills with unlock levels, starter items, base attributes. */
-export function classDetails(cls: ClassId): HTMLElement {
-  const c = CLASSES[cls];
-  const skills = el(
-    'div',
-    { class: 'cc-skills' },
-    c.skills.map((id) => {
-      const s = SKILLS[id];
-      const chip = el('span', { class: 'cc-skill' }, [el('span', { class: 'cc-skill-icon', text: s.icon }), el('span', { text: s.name }), el('small', { text: s.kind === 'ultimate' ? `★ cấp ${s.unlockLevel}` : `cấp ${s.unlockLevel}` })]);
-      bindTip(chip, () => ({ title: `${s.icon} ${s.name}`, sub: `Mở ở cấp ${s.unlockLevel}`, lines: [s.desc] }));
-      return chip;
-    }),
-  );
-  const maxAttr = Math.max(...ATTR_IDS.map((a) => c.base[a]));
-  const attrs = el(
-    'div',
-    { class: 'cc-attrs' },
-    ATTR_IDS.map((a) => {
-      const fill = el('div', { class: 'cc-attr-fill' });
-      fill.style.width = `${(c.base[a] / Math.max(1, maxAttr)) * 100}%`;
-      fill.style.background = c.color;
-      const row = el('div', { class: 'cc-attr' }, [
-        el('span', { class: 'cc-attr-name', text: `${ATTR_INFO[a].icon} ${ATTR_INFO[a].short}` }),
-        el('div', { class: 'cc-attr-track' }, [fill]),
-        el('span', { class: 'cc-attr-v', text: String(c.base[a]) }),
-      ]);
-      bindTip(row, () => ({ title: `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name}`, lines: [ATTR_INFO[a].desc, `Khởi đầu ${c.base[a]}, mỗi cấp +${c.growth[a]}`] }));
-      return row;
-    }),
-  );
-  const starter = c.starter.map((id) => `${ITEMS[id].icon} ${ITEMS[id].name}`).join(', ') + (c.starterArrows ? `, ${c.starterArrows} ${ITEMS.arrow.icon}` : '');
-  const main = classMainAttrs(cls);
-  return el('div', { class: 'cc-details' }, [
-    el('div', { class: 'cc-main' }, [el('b', { text: 'Chỉ số chính: ' }), main.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name}`).join(', ')]),
-    el('div', { class: 'cc-passive' }, [el('b', { text: '✦ Nội tại: ' }), c.passive]),
-    el('div', { class: 'cc-section', text: 'Kỹ năng riêng' }),
-    skills,
-    el('div', { class: 'cc-section', text: 'Chỉ số khởi đầu' }),
-    attrs,
-    starter ? el('div', { class: 'cc-starter' }, [el('b', { text: '🎁 Nhận kèm: ' }), starter]) : null,
-  ]);
-}
-
 // ---------------------------------------------------------------- picker
 
 export type PickerMode = 'look' | 'awaken';
@@ -161,8 +116,8 @@ export interface ClassPickerDeps {
  * Two modes over the game:
  * - 'look': first login (SelfState.lookSet false): preview + look editor, "Bắt đầu" → C2S look. The character starts
  *   without a class ("Người sống sót").
- * - 'awaken': the Class Awakening (SelfState.awakenReady): five basic class cards, a two-step "Thức tỉnh" → C2S
- *   awaken, then Game shows the wheel; "Để sau" closes it (the panel O and the HUD hint reopen it).
+ * - 'awaken': the Class Awakening (SelfState.awakenReady): five basic classes, everything about the picked one and the
+ *   branches after it, a two-step "Thức tỉnh" → C2S awaken, then Game shows the wheel; "Để sau" closes it (the panel O and the HUD hint reopen it).
  */
 export class ClassPicker {
   readonly root: HTMLElement;
@@ -172,6 +127,9 @@ export class ClassPicker {
   private cls: ClassId | null = null;
   private look: Look;
   private readonly cards = new Map<ClassId, HTMLElement>();
+  private readonly about = el('div', { class: 'cp-about' });
+  /** The class `about` shows. */
+  private shown: ClassId | null = null;
   private readonly canvas = el('canvas', { class: 'cp-canvas' });
   private readonly badge = el('div', { class: 'cp-badge' });
   private readonly role = el('div', { class: 'cp-role' });
@@ -192,34 +150,17 @@ export class ClassPicker {
   ) {
     this.look = { ...initialLook };
     this.editor = new LookEditor(this.look, (l) => (this.look = l));
-    const grid = el('div', { class: 'cp-cards' });
-    for (const id of BASIC_CLASSES.filter((c) => CLASSES[c].enabled !== false)) {
+    const tabs = el('div', { class: 'cp-cards' });
+    for (const id of BASIC_CLASSES) {
       const c = CLASSES[id];
-      const card = el('div', { class: 'cp-card', role: 'button', tabindex: '0' }, [
-        el('div', { class: 'cp-card-head' }, [
-          el('span', { class: 'cp-card-icon', text: c.icon }),
-          el('div', {}, [el('div', { class: 'cp-card-name', text: c.name }), el('div', { class: 'cp-card-role', text: c.role })]),
-        ]),
-        el('div', { class: 'cp-card-desc', text: c.desc }),
-        classDetails(id),
-        el('div', { class: 'cp-card-next' }, [
-          el('b', { text: 'Tiến hóa thành: ' }),
-          evolutionsFrom(id)
-            .map((e) => `${CLASSES[e.to].icon} ${CLASSES[e.to].name}`)
-            .join(', '),
-        ]),
+      const card = el('button', { class: 'cp-card', type: 'button', onclick: () => this.select(id) }, [
+        el('span', { class: 'cp-card-icon', text: c.icon }),
+        el('span', {}, [el('b', { class: 'cp-card-name', text: c.name }), el('small', { class: 'cp-card-role', text: c.role })]),
       ]);
       card.dataset.cls = id;
       card.style.setProperty('--cls', c.color);
-      card.addEventListener('click', () => this.select(id));
-      card.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          this.select(id);
-        }
-      });
       this.cards.set(id, card);
-      grid.append(card);
+      tabs.append(card);
     }
     this.startBtn = el('button', { class: 'btn btn-primary btn-big cp-start', text: 'Bắt đầu', onclick: () => this.start() });
     this.laterBtn = el('button', { class: 'btn btn-ghost btn-small cp-later', text: 'Để sau (mở lại ở bảng Nhân vật, O)', onclick: () => this.deps.closed() });
@@ -233,7 +174,7 @@ export class ClassPicker {
       this.laterBtn,
     ]);
     this.root = el('div', { class: 'class-picker hidden' }, [
-      el('div', { class: 'cp-frame' }, [el('div', { class: 'cp-head' }, [this.title, this.sub]), el('div', { class: 'cp-body' }, [grid, side])]),
+      el('div', { class: 'cp-frame' }, [el('div', { class: 'cp-head' }, [this.title, this.sub]), el('div', { class: 'cp-body' }, [el('div', { class: 'cp-main' }, [tabs, this.about]), side])]),
       this.chatSlot,
     ]);
     // Clicks must not reach the game canvas behind.
@@ -252,7 +193,7 @@ export class ClassPicker {
     if (this.isOpen && this.mode === mode) return;
     this.mode = mode;
     this.look = { ...look };
-    this.cls = mode === 'awaken' ? null : cls;
+    this.cls = mode === 'awaken' ? BASIC_CLASSES[0] : cls;
     this.confirming = false;
     this.sentAt = -1e9;
     this.editor.setValue(this.look);
@@ -265,11 +206,11 @@ export class ClassPicker {
     } else {
       this.title.textContent = '✨ Thức tỉnh';
       this.sub.textContent = 'Chọn lớp cơ bản của bạn. Sau đó vòng quay sẽ cho biết bậc lớp (F → SSS) và một thiên phú.';
-      this.keepNote.textContent = 'Mỗi nhân vật chỉ thức tỉnh một lần, không đổi lớp cơ bản được. Từ cấp 15 lớp có thể tiến hóa; bậc nào cũng tiến hóa được.';
+      this.keepNote.textContent = `Mỗi nhân vật chỉ thức tỉnh một lần, không đổi lớp cơ bản được. Từ cấp ${STAGE_LEVEL[2]} lớp có thể tiến hóa; bậc nào cũng tiến hóa được.`;
     }
     this.root.classList.remove('hidden');
     this.stopAnim?.();
-    this.stopAnim = animatePreview(this.canvas, () => ({ cls: this.cls, look: this.look, held: this.cls ? CLASSES[this.cls].starter[0] : null, dir: 1 }));
+    this.stopAnim = animatePreview(this.canvas, () => ({ cls: this.cls, look: this.look, held: this.cls ? previewWeapon(CLASSES[this.cls]) : null, dir: 1 }));
     this.paint();
   }
 
@@ -299,12 +240,37 @@ export class ClassPicker {
       this.startBtn.textContent = waiting ? 'Đang vào…' : 'Bắt đầu';
       return;
     }
-    this.badge.textContent = c ? `${c.icon} ${c.name}` : 'Chưa chọn';
-    this.badge.style.setProperty('--cls', c?.color ?? '#777');
-    this.role.textContent = c ? c.role : 'Bấm vào một thẻ lớp để xem trước.';
-    this.startBtn.disabled = !c || waiting;
-    this.startBtn.textContent = waiting ? 'Đang thức tỉnh…' : !c ? 'Chọn một lớp' : this.confirming ? `⚠ Bấm lần nữa: thành ${c.name}` : `✨ Thức tỉnh thành ${c.name}`;
+    if (!c) return;
+    this.renderAbout(c.id);
+    this.badge.textContent = `${c.icon} ${c.name}`;
+    this.badge.style.setProperty('--cls', c.color);
+    this.role.textContent = c.role;
+    this.startBtn.disabled = waiting;
+    this.startBtn.textContent = waiting ? 'Đang thức tỉnh…' : this.confirming ? `⚠ Bấm lần nữa: thành ${c.name}` : `✨ Thức tỉnh thành ${c.name}`;
     this.startBtn.classList.toggle('confirm', this.confirming && !waiting);
+  }
+
+  /** Everything about the class, then the specializations it opens. */
+  private renderAbout(id: ClassId): void {
+    if (this.shown === id) return;
+    this.shown = id;
+    const branches = NEXT_CLASSES[id].map((n) => CLASSES[n]).filter((n) => !n.hidden && n.enabled !== false);
+    this.about.replaceChildren(
+      classDetail(id, { path: [id], rank: null, look: this.look }),
+      el('div', { class: 'cp-next' }, [
+        el('h4', { text: `Từ cấp ${STAGE_LEVEL[2]}, ${CLASSES[id].name} đi tiếp một trong ${branches.length} hướng` }),
+        el(
+          'div',
+          { class: 'cp-next-list' },
+          branches.map((n) => {
+            const row = el('div', { class: 'cp-next-row' }, [el('span', { class: 'cd-ico', text: n.icon }), el('div', {}, [el('b', { text: n.name }), el('small', { text: n.role }), el('p', { text: n.desc })])]);
+            row.style.setProperty('--cls', n.color);
+            return row;
+          }),
+        ),
+      ]),
+    );
+    this.about.scrollTop = 0;
   }
 
   private start(): void {

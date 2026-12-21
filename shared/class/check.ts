@@ -78,7 +78,7 @@ export function checkClassData(parts: ClassData[], ascensions: AscensionDef[] = 
     if (s.target === 'dash' && !s.dash) bad.push(`${at} needs dash`);
     if (s.target === 'minions' && !s.minion) bad.push(`${at} needs minion`);
     if (s.needs === 'bow' && s.mult && !s.ammo) bad.push(`${at} bow skill without ammo`);
-    if (s.kind === 'passive' ? !s.passive : !(s.mult || s.heal || s.restore || s.status || s.selfStatus || s.shield || s.summon || s.minion || s.dash || s.empower || s.gain || s.cleanse)) bad.push(`${at} does nothing`);
+    if (!(s.mult || s.heal || s.restore || s.status || s.selfStatus || s.shield || s.summon || s.minion || s.dash || s.empower || s.gain || s.cleanse)) bad.push(`${at} does nothing`);
     if (s.spend || s.gain) {
       const c = classes.get(s.tree);
       if (c && !c.resource && ![...ancestors(c.id)].some((a) => classes.get(a)?.resource)) bad.push(`${at} uses a resource its line does not have`);

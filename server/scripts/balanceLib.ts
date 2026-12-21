@@ -8,25 +8,29 @@
  * The "strong" build adds rank A, mastery 20, Strength talent C, rarity 3 +5 gear, and skills for + 40% damage.
  */
 import {
-  COMBAT, EQ_BASES, EQ_SET_PARTS, EQ_TIERS, EQ_TIER_IDS, ITEMS, MONSTERS, MONSTER_TIERS, armorMult, attrPointsForLevel, computePower, critChance, eqId,
+  COMBAT, EQ_BASES, EQ_SET_PARTS, EQ_TIERS, EQ_TIER_IDS, ITEMS, MONSTERS, MONSTER_TIERS, STAGE_LEVEL, armorMult, attrPointsForLevel, computePower, critChance, eqId,
   gearStats, hpMax, masteryBonus, monsterHitOnPlayer, playerHitDamage, qualityMult, talentEffects, typeMult, weaponDamageType, weaponStats, withPower,
   type Attrs, type ClassId, type EqBase, type EqTier, type Equipment, type Rarity, type Slot, type TalentTiers,
 } from '../../shared/index';
 
-export type Archetype = 'warrior' | 'ranger' | 'mage';
-export const ARCHETYPES: Archetype[] = ['warrior', 'ranger', 'mage'];
+export type Archetype = 'warrior' | 'archer' | 'mage' | 'healer' | 'summoner';
+export const ARCHETYPES: Archetype[] = ['warrior', 'archer', 'mage', 'healer', 'summoner'];
 
-const LINES: Record<Archetype, { line: ClassId[]; weapon: EqBase; main: keyof Attrs; shield: boolean; armorSec: number }> = {
-  warrior: { line: ['warrior', 'berserker', 'forest_saint', 'wanderer'], weapon: 'sword', main: 'str', shield: true, armorSec: 1 },
-  ranger: { line: ['ranger', 'hunter', 'night_warden', 'wanderer'], weapon: 'bow', main: 'agi', shield: false, armorSec: 1 },
-  mage: { line: ['mage', 'elementalist', 'night_warden', 'wanderer'], weapon: 'staff', main: 'int', shield: false, armorSec: 1 },
+const LINES: Record<Archetype, { line: ClassId[]; weapon: EqBase; main: keyof Attrs; shield: boolean }> = {
+  warrior: { line: ['warrior', 'berserker', 'war_destroyer', 'wanderer'], weapon: 'sword', main: 'str', shield: true },
+  archer: { line: ['archer', 'marksman', 'sharpshooter', 'wanderer'], weapon: 'bow', main: 'agi', shield: false },
+  mage: { line: ['mage', 'fire_mage', 'pyromancer', 'wanderer'], weapon: 'staff', main: 'int', shield: false },
+  healer: { line: ['healer', 'cleric', 'divine_cleric', 'wanderer'], weapon: 'staff', main: 'int', shield: false },
+  summoner: { line: ['summoner', 'elemental_summoner', 'flame_summoner', 'inferno_caller'], weapon: 'staff', main: 'int', shield: false },
 };
 
 /** Share of the fight a player spends hitting: normal monsters, and elites / bosses (more dodging). */
 export const UPTIME: Record<Archetype, { normal: number; long: number }> = {
   warrior: { normal: 0.8, long: 0.6 },
-  ranger: { normal: 0.95, long: 0.75 },
+  archer: { normal: 0.95, long: 0.75 },
   mage: { normal: 0.95, long: 0.75 },
+  healer: { normal: 0.95, long: 0.75 },
+  summoner: { normal: 0.95, long: 0.75 },
 };
 
 export function eqTierFor(level: number): EqTier {
@@ -49,8 +53,9 @@ export interface RefPlayer {
 
 export function refPlayer(arch: Archetype, level: number, strong = false): RefPlayer {
   const L = LINES[arch];
-  // Reference: basic class from 5, first evolution from 20 (numbers of later stages differ little). Strong: the full line.
-  const stage = level < 5 ? 0 : level < 20 ? 1 : strong && level >= 80 ? 4 : strong && level >= 40 ? 3 : 2;
+  // Reference: stops at the first evolution (the passives of later stages differ little). Strong: the full line.
+  const reached = ([1, 2, 3, 4] as const).filter((x) => level >= STAGE_LEVEL[x]).length;
+  const stage = strong ? reached : Math.min(2, reached);
   const line = L.line.slice(0, stage);
   const cls = line[line.length - 1] ?? null;
   const tier = eqTierFor(level);
@@ -70,7 +75,7 @@ export function refPlayer(arch: Archetype, level: number, strong = false): RefPl
   const main = Math.ceil((pts * 2) / 3);
   const g = gearStats(equip, { level, held });
   const p = computePower({
-    cls, level, line, rank: strong && cls ? 'A' : null, mastery, alloc: { [L.main]: main, vit: pts - main }, equip, held,
+    level, line, rank: strong && cls ? 'A' : null, mastery, alloc: { [L.main]: main, vit: pts - main }, equip, held,
     gearAtk: g.atk, gearDef: g.def, gearHp: g.hp,
   });
   const base = talentEffects(strong ? { strength: 'C' as const } : ({} as TalentTiers), level);
@@ -78,7 +83,7 @@ export function refPlayer(arch: Archetype, level: number, strong = false): RefPl
   const w = weaponStats(held.item);
   // Average trait value on one target: sword combo ×1.4 every third hit; quick bow shots ×0.8
   // (holding 0.8 s for ×1.7 gives the same damage per second), a little more for piercing; staff elements: burn, about +10%.
-  const trait = level < 3 && !strong ? 1 : arch === 'warrior' ? 1 + 0.4 / 3 : arch === 'ranger' ? 0.85 : 1.1;
+  const trait = level < 3 && !strong ? 1 : arch === 'warrior' ? 1 + 0.4 / 3 : arch === 'archer' ? 0.85 : 1.1;
   const hit = playerHitDamage({
     base: w.damage * 100, rarity: rar, quality: qualityMult(held), upgrade: lvl, strengthMult: base.damageMult, classMult: typeMult(p, weaponDamageType(w)),
     gearAtk: p.atk, skillMult: strong ? 1.4 : 1, traitMult: trait, crit: false,

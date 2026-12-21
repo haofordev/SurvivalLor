@@ -26,10 +26,12 @@ import {
   atRank,
   countItem,
   emptyInventory,
+  pathTo,
   PREFER_OWN_CLASS,
   droppableSkills,
   pickScrollSkill,
   rankSkillMaxLevel,
+  reachable,
   rollScrollDrop,
   skillLevelCd,
   skillLevelMult,
@@ -67,7 +69,7 @@ const { Accounts } = await import('../src/auth');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
 const { useSkillScroll, handleSkillUpgrade, handleScrollCraft, skillCooldown } = await import('../src/skills');
 const { giveScrollDrop, giveEssence, classesOf } = await import('../src/scrollDrops');
-const { findFreeSpot } = await import('../src/players');
+const { findFreeSpot, refreshEffects } = await import('../src/players');
 
 let passed = 0;
 let failed = 0;
@@ -128,6 +130,7 @@ const snap = (p: Player) => JSON.stringify({ inv: p.inv, skills: p.skills, bar: 
 function setClasses(p: Player, classes: ClassId[], cls: ClassId | null): void {
   p.line = [...classes];
   p.cls = cls;
+  refreshEffects(p);
 }
 
 function testSeed(seed: number): void {
@@ -199,12 +202,13 @@ function testSeed(seed: number): void {
     assert(snap(p) === before, 'state changed');
     assert(/Chiến binh/.test(lastToast(A)), lastToast(A));
     setClasses(p, ['warrior'], 'warrior');
+    p.level = 5;
     assert(use(skillScrollItem('heavy_strike')) === 'learned', lastToast(A));
     assert(p.skillBar.includes('heavy_strike'), `bar ${JSON.stringify(p.skillBar)}`);
   });
 
   check(`${tag} scroll: a class locked duplicate is never converted`, () => {
-    fresh(1, ['warrior'], 'warrior');
+    fresh(5, ['warrior'], 'warrior');
     p.skills = { piercing_arrow: 1 }; // stale ownership (e.g. a revoked class): still not convertible
     give(p, [[skillScrollItem('piercing_arrow'), 1]]);
     const before = snap(p);
@@ -213,7 +217,7 @@ function testSeed(seed: number): void {
   });
 
   check(`${tag} scroll: a skill of an earlier class of the line is learned and goes on the bar`, () => {
-    fresh(1, ['warrior', 'guardian'], 'guardian');
+    fresh(15, ['warrior', 'guardian'], 'guardian');
     give(p, [[skillScrollItem('heavy_strike'), 1]]);
     assert(use(skillScrollItem('heavy_strike')) === 'learned', lastToast(A));
     assert(p.skillBar.includes('heavy_strike'), `bar ${JSON.stringify(p.skillBar)}`);
@@ -234,12 +238,15 @@ function testSeed(seed: number): void {
   });
 
   check(`${tag} bar: at most one ultimate; a second learned ultimate does not go on the bar`, () => {
-    fresh(SKILLS.earthshatter.unlockLevel, ['warrior'], 'warrior');
-    give(p, [[skillScrollItem('earthshatter'), 1]]);
-    assert(use(skillScrollItem('earthshatter')) === 'learned', lastToast(A));
-    assert(p.skillBar.includes('earthshatter'), 'ultimate not on the bar');
-    game.handleMessage(A.s, { t: 'skillBar', bar: ['earthshatter', 'earthshatter', null, null] });
-    assert(p.skillBar.filter((x) => x === 'earthshatter').length === 1, `bar ${JSON.stringify(p.skillBar)}`);
+    const path = pathTo('inferno_caller');
+    fresh(SKILLS.su_hellfire_sea.unlockLevel, path, 'inferno_caller');
+    const [a, b] = ['su_grand_resonance', 'su_hellfire_sea'];
+    give(p, [[skillScrollItem(a), 1], [skillScrollItem(b), 1]]);
+    assert(use(skillScrollItem(a)) === 'learned', lastToast(A));
+    assert(p.skillBar.includes(a), 'ultimate not on the bar');
+    assert(use(skillScrollItem(b)) === 'learned' && !p.skillBar.includes(b), `second ultimate: ${lastToast(A)} ${p.skillBar}`);
+    game.handleMessage(A.s, { t: 'skillBar', bar: [a, a, null, null] });
+    assert(p.skillBar.filter((x) => x === a).length === 1, `bar ${JSON.stringify(p.skillBar)}`);
   });
 
   check(`${tag} upgrade: refused without fragments / coins (nothing taken); pays exactly; max level ${CAP}`, () => {
@@ -283,7 +290,7 @@ function testSeed(seed: number): void {
     let before = snap(p);
     handleScrollCraft(game, A.s, p, { id: 'earthshatter' });
     assert(snap(p) === before, 'crafted a locked class scroll');
-    setClasses(p, ['warrior'], 'warrior');
+    setClasses(p, pathTo('war_destroyer'), 'war_destroyer');
     give(p, [['skill_fragment', need - 1]]);
     before = snap(p);
     handleScrollCraft(game, A.s, p, { id: 'earthshatter' });
@@ -362,7 +369,7 @@ function testSeed(seed: number): void {
     return `heal ${h3.toFixed(1)} → ${h5.toFixed(1)}`;
   });
 
-  check(`${tag} ultimates: earthshatter (stun), arrow storm (6 arrows, slow), bastion (guard), wrath of nature (root) work`, () => {
+  check(`${tag} ultimates: earth quake (stun), arcane storm (slow), wrath of nature (root), bastion (guard) work`, () => {
     // An open spot far from the houses (no fence between the player and the dummy).
     let spot: { x: number; y: number } | null = null;
     for (let i = 0; i < 400 && !spot; i++) {
@@ -375,16 +382,16 @@ function testSeed(seed: number): void {
     }
     assert(spot, 'no open spot');
     const notes: string[] = [];
-    const cases: [SkillId, ClassId, ItemId | null, string, (m: { status?: { id: string }[] }) => boolean][] = [
-      ['earthshatter', 'warrior', 'eq_sword_t1', 'stun', (m) => !!m.status?.some((x) => x.id === 'stun')],
-      ['arrow_storm', 'ranger', 'eq_bow_t1', 'slow', (m) => !!m.status?.some((x) => x.id === 'slow')],
-      ['wrath_of_nature', 'druid', null, 'root', (m) => !!m.status?.some((x) => x.id === 'root')],
+    const cases: [SkillId, ClassId, ItemId, string, (m: { status?: { id: string }[] }) => boolean][] = [
+      ['earth_quake', 'earth_mage', 'eq_staff_t1', 'stun', (m) => !!m.status?.some((x) => x.id === 'stun')],
+      ['arcane_storm', 'arcane_mage', 'eq_staff_t1', 'slow', (m) => !!m.status?.some((x) => x.id === 'slow')],
+      ['wrath_of_nature', 'nature_mage', 'eq_staff_t1', 'root', (m) => !!m.status?.some((x) => x.id === 'root')],
     ];
     for (const [id, cls, held, label, hasStatus] of cases) {
-      fresh(15, [cls], cls);
+      fresh(30, pathTo(cls), cls);
       p.x = spot.x;
       p.y = spot.y;
-      give(p, held ? [[held, 1], ['arrow', 10]] : []);
+      give(p, [[held, 1]]);
       p.sel = 0;
       p.skills = { [id]: 1 };
       p.skillBar = [id, null, null, null];
@@ -393,6 +400,7 @@ function testSeed(seed: number): void {
       p.lastHitAt = 0;
       p.status = [];
       p.stamina = p.eff.maxStamina = 100;
+      p.res = p.power.resource?.max ?? 0;
       for (const m of [...game.monsters.values()]) game.monsters.delete(m.id);
       const m = game.mobs.create('zombie', spot.x + 1.5, spot.y, 1, 1);
       m.noBurn = true;
@@ -406,10 +414,9 @@ function testSeed(seed: number): void {
       assert(m.hp < m.maxHp, `${id}: no damage (${lastToast(A)})`);
       assert(hasStatus(m), `${id}: no ${label} on the monster`);
       assert((p.skillReady[id] ?? 0) > 0, `${id}: no cooldown`);
-      if (id === 'arrow_storm') assert(countItem(p.inv, 'arrow') === 4, `arrow storm used ${10 - countItem(p.inv, 'arrow')} arrows`);
       notes.push(`${id} −${Math.round(m.maxHp - m.hp)}`);
     }
-    fresh(15, ['guardian'], 'guardian');
+    fresh(30, pathTo('guardian'), 'guardian');
     p.skills = { bastion: 1 };
     p.skillBar = ['bastion', null, null, null];
     p.skillReady = {};
@@ -495,7 +502,7 @@ function rollTests(): void {
     const rand = mulberry32(777);
     for (const [src, rule] of Object.entries(SCROLL_DROPS)) {
       for (let i = 0; i < 3000; i++) {
-        const r = rollScrollDrop(rule, ['ranger'], rand, src === 'dungeon_boss' ? 0.2 : 0);
+        const r = rollScrollDrop(rule, pathTo('ranger'), rand, src === 'dungeon_boss' ? 0.2 : 0);
         if (!r.scroll) continue;
         const id = skillOfScroll(r.scroll)!;
         const d = SKILLS[id];
@@ -509,13 +516,19 @@ function rollTests(): void {
   check('roll: pickScrollSkill leans to the own class (≈ 60 % + share), falls back to a lower tier with skills', () => {
     const rand = mulberry32(99);
     let own = 0;
+    const path = pathTo('war_destroyer');
     const N = 20000;
-    for (let i = 0; i < N; i++) if (pickScrollSkill('A', ['warrior'], rand) === 'earthshatter') own++;
+    for (let i = 0; i < N; i++) if (pickScrollSkill('A', path, rand) === 'earthshatter') own++;
     const rate = own / N;
-    const want = PREFER_OWN_CLASS + (1 - PREFER_OWN_CLASS) / droppableSkills('A', ['warrior']).length;
+    const want = PREFER_OWN_CLASS + (1 - PREFER_OWN_CLASS) / droppableSkills('A', path).length;
     assert(Math.abs(rate - want) < 0.015, `own-class rate ${rate}, want ${want}`);
     const s = pickScrollSkill('SSS', [], rand);
-    assert(s && SKILLS[s].tier === 'A', `SSS fallback ${s}`);
+    assert(s && SKILLS[s].tier === 'SS', `SSS fallback ${s}`);
+    // Nothing of that tier on the path yet: classes still ahead of it.
+    const ahead = reachable(['warrior']);
+    let near = 0;
+    for (let i = 0; i < N; i++) if (ahead.has(SKILLS[pickScrollSkill('B', ['warrior'], rand)!].tree)) near++;
+    assert(near / N > PREFER_OWN_CLASS, `ahead ${near / N}`);
     return `own class ${(rate * 100).toFixed(1)} %`;
   });
 }

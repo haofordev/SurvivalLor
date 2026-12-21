@@ -6,21 +6,24 @@
  * (art/cache.ts), and drawn scaled up without smoothing at pixel-snapped positions. Around the sprite this file adds
  * the per-frame things: cast glow, auras (boss, enrage, phase 3, elite / champion), weapon rarity glow, hurt flash,
  * status visuals (poison, bleed, burn, stun, root, slow, marked, taunted, guard / iron, rage, counter, evade, focus,
- * regen, spirit), hidden ambushers, minions.
+ * regen, spirit, freeze, weaken, curse, stealth, haste), absorb shield bubble, class aura motes, ascension ring,
+ * hidden ambushers, summoned minions.
  *
  * Drawing is in device px: the caller passes the projected foot point (ax, ay) and the renderer scale s (device px per
  * view unit) and leaves ctx at the identity transform. Steady state allocates nothing per frame.
  */
-import { CLASSES, CLASS_IDS, MONSTERS, MONSTER_TIERS, NPC_ROLES, RARITIES, milestoneAt, SKILLS, randomLook, weaponStats } from '../../../shared/index';
-import type { ClassId, ItemId, Look, MonsterKind, NpcRole, SkillId, StatusId } from '../../../shared/index';
-import { eqOf } from '../../../shared/equipment';
-import { hashString, rng } from '../util/color';
+import { ASCENSION, CLASSES, CLASS_IDS, MINIONS, MONSTERS, MONSTER_TIERS, NPC_ROLES, RARITIES, milestoneAt, randomLook, weaponStats } from '../../../shared/index';
+import type { ClassId, ItemId, Look, MinionKind, MonsterKind, NpcRole, StatusId } from '../../../shared/index';
+import { eqId, eqOf } from '../../../shared/equipment';
+import { hashString, nameHue, rng } from '../util/color';
 import { KeyPacker, SpriteCache } from './art/cache';
 import { ICON } from './art/icons';
 import { HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, weaponTier, type HumanAnim, type HumanSpec } from './art/human';
 import { MONSTER_FRAMES, buildMonster, monsterScale, type MonsterAnim } from './art/monsters';
+import { MINION_FRAMES, buildMinion, minionHalfW, minionTop, type MinionAnim } from './art/minions';
 import { PPU, hexRgb, packRgb, tintOf, type PixelSprite } from './art/raster';
-import type { MonsterView, PlayerView } from './entities';
+import { SKINS, skinOfSkill, type Skin } from './art/skins';
+import type { MinionView, MonsterView, PlayerView } from './entities';
 import { ISO_H, ISO_LIFT, ISO_W, dir8, screenDirToWorld } from './iso';
 
 /** View units per sprite pixel (a model unit of height is ISO_LIFT view units, PPU·cos30° sprite px). */
@@ -104,16 +107,12 @@ export function monsterTop(kind: MonsterKind, tier?: string): number {
 
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
-/**
- * Class → sprite-cache key index (0 = no class). Order is CLASS_IDS (round 1 classes keep 1–4); 17 classes need
- * 5 bits in the key (CLASS_KEY_BITS), so a class index never wraps onto another class's cached sprites.
- */
-const CLASS_OF_INDEX: (ClassId | null)[] = [null, ...CLASS_IDS];
-const CLASS_INDEX: Record<string, number> = Object.fromEntries(CLASS_IDS.map((c, i) => [c, i + 1]));
-const CLASS_KEY_BITS = 5;
 const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9 };
-/** NPC profession → sprite-cache key index (0 = a player). */
-const NPC_INDEX = new Map((Object.keys(NPC_ROLES) as NpcRole[]).map((r, i) => [r, i + 1]));
+/** Outfit → sprite-cache key index: 0 = survivor, classes, then NPC professions (8 bits hold 255). */
+const OUTFIT_INDEX = new Map<string, number>([...CLASS_IDS, ...(Object.keys(NPC_ROLES) as NpcRole[]).map((r) => `npc_${r}`)].map((c, i) => [c, i + 1]));
+const MINION_INDEX = new Map((Object.keys(MINIONS) as MinionKind[]).map((k, i) => [k, i]));
+const MINION_ANIM_INDEX: Record<MinionAnim, number> = { idle: 0, move: 1, attack: 2 };
+const MINION_ATTACK_MS = 360;
 /** Animation length of NPC work swings (hammering, hoeing). */
 const NPC_WORK_MS = 620;
 /** Worn cloak item → HumanSpec.cloak index (survival 2026-12-18). */
@@ -122,23 +121,6 @@ const CLOAK_INDEX: Partial<Record<ItemId, number>> = { warm_cloak: 1, raincoat: 
 const BOBBER_DIST = 1.7;
 const MONSTER_ANIM_INDEX: Record<MonsterAnim, number> = { idle: 0, move: 1, wind: 2, hurt: 3, death: 4 };
 const WEAPON_INDEX = new Map(WEAPON_KINDS.map((w, i) => [w, i]));
-
-const TREE_RGB: Record<string, string> = {
-  warrior: '255,150,60',
-  ranger: '200,255,110',
-  guardian: '120,180,255',
-  druid: '120,255,150',
-  // round B classes: their CLASSES color
-  ...Object.fromEntries(CLASS_IDS.filter((c) => !['warrior', 'ranger', 'guardian', 'druid'].includes(c)).map((c) => [c, hexRgb(CLASSES[c].color).join(',')])),
-};
-const COMMON_RGB: Partial<Record<SkillId, string>> = {
-  second_wind: '140,230,255',
-  emergency_heal: '120,255,150',
-  battle_focus: '255,235,120',
-};
-function skillRgb(id: SkillId): string {
-  return COMMON_RGB[id] ?? TREE_RGB[SKILLS[id]?.tree ?? ''] ?? '255,255,255';
-}
 
 const ELITE_INK = packRgb(...hexRgb(MONSTER_TIERS.elite.color));
 const CHAMPION_INK = packRgb(...hexRgb(MONSTER_TIERS.champion.color));
@@ -170,11 +152,35 @@ interface Anim {
 
 const statusHas = (st: StatusId[] | undefined, id: StatusId): boolean => !!st && st.includes(id);
 
+/** Packs everything a human sprite depends on (49 bits). */
+function humanKey(k: KeyPacker, spec: HumanSpec, dir: number, anim: HumanAnim, frame: number): number {
+  return k
+    .reset()
+    .add(OUTFIT_INDEX.get(spec.npc ? `npc_${spec.npc}` : (spec.cls ?? '')) ?? 0, 8)
+    .add(spec.asc ? spec.asc - 3 : 0, 2)
+    .add(spec.body === 'f' ? 1 : 0, 1)
+    .add(spec.skin, 3)
+    .add(spec.hair, 3)
+    .add(spec.hairColor, 3)
+    .add(spec.tier, 4)
+    .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 5)
+    .add(spec.wt ?? 1, 4)
+    .add(spec.shield ?? 0, 4)
+    .add(dir, 3)
+    .add(HUMAN_ANIM_INDEX[anim], 4)
+    .add(frame, 3)
+    .add(spec.cloak ?? 0, 2).key;
+}
+
+/** Stage of the latest ascension (0 = none). */
+const ascStage = (id: string | null | undefined): number => (id ? (ASCENSION[id]?.stage ?? 0) : 0);
+
 // ---------------------------------------------------------------- figures
 
 export class Figures {
   private readonly humans = new SpriteCache();
   private readonly monsters = new SpriteCache();
+  private readonly minions = new SpriteCache();
   private readonly keys = new KeyPacker();
   private readonly anims = new WeakMap<object, Anim>();
   private eyeSink: EyeSink | null = null;
@@ -187,6 +193,7 @@ export class Figures {
     this.frameId++;
     this.humans.tick(this.frameId);
     this.monsters.tick(this.frameId);
+    this.minions.tick(this.frameId);
   }
 
   private anim(o: object): Anim {
@@ -207,22 +214,7 @@ export class Figures {
   }
 
   private humanSprite(spec: HumanSpec, dir: number, anim: HumanAnim, frame: number, force: boolean): PixelSprite | null {
-    const key = this.keys
-      .reset()
-      .add(CLASS_INDEX[spec.cls ?? ''] ?? 0, CLASS_KEY_BITS)
-      .add(spec.body === 'f' ? 1 : 0, 1)
-      .add(spec.skin, 3)
-      .add(spec.hair, 3)
-      .add(spec.hairColor, 3)
-      .add(spec.tier, 4)
-      .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 5)
-      .add(spec.wt ?? 1, 4)
-      .add(spec.shield ?? 0, 4)
-      .add(dir, 3)
-      .add(HUMAN_ANIM_INDEX[anim], 4)
-      .add(frame, 3)
-      .add(spec.cloak ?? 0, 2)
-      .add(spec.npc ? (NPC_INDEX.get(spec.npc) ?? 0) : 0, 4).key;
+    const key = humanKey(this.keys, spec, dir, anim, frame);
     const hit = this.humans.lookup(key);
     if (hit) return hit;
     if (!this.humans.allowBuild(force)) return null;
@@ -249,18 +241,15 @@ export class Figures {
     return sp;
   }
 
-  /**
-   * A player at device px foot (ax, ay), renderer scale s (device px per view unit); ctx at the identity transform.
-   * (ax, ay, s omitted = legacy call with ctx already at setTransform(s, 0, 0, s, foot): not supported any more, the
-   * renderer always passes them.)
-   */
-  drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerView, now: number, ax = 0, ay = 0, s = 64, bob?: { ok: boolean; x: number; y: number }): void {
+  /** A player at device px foot (ax, ay), renderer scale s (device px per view unit); ctx at the identity transform. own: the player of this client (stealth stays readable). */
+  drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerView, now: number, ax: number, ay: number, s: number, bob?: { ok: boolean; x: number; y: number }, own = false): void {
     const st = p.state;
     const a = this.anim(p);
     const dead = !!st.dead;
     const spec = this.spec;
     const look = lookOf(st.name, st.look);
     spec.cls = st.cls ?? null;
+    spec.asc = ascStage(st.asc);
     spec.body = look.body;
     spec.skin = look.skin;
     spec.hair = look.hair;
@@ -335,10 +324,12 @@ export class Figures {
     // --- under the figure
     ctx.setTransform(s, 0, 0, s, ax, ay);
     if (!dead && !p.npc && milestoneAt(st.level ?? 1).aura) levelAura(ctx, now);
+    if (!dead && spec.asc && spec.cls) ascensionRing(ctx, classSkin(spec.cls), spec.asc, now);
     if (!dead && st.guard) guardRing(ctx, now);
     if (!dead && sts) underStatus(ctx, sts, now, 0.3);
     const casting = !dead && p.castSkill && ce >= 0 && ce < CAST_MS ? ce / CAST_MS : -1;
-    if (casting >= 0 && p.castSkill) castGlow(ctx, skillRgb(p.castSkill), casting, now);
+    const castRgb = casting >= 0 && p.castSkill ? skinOfSkill(p.castSkill).mid : null;
+    if (castRgb) castGlow(ctx, castRgb, casting, now);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     // --- the sprite
@@ -347,14 +338,22 @@ export class Figures {
     const w = Math.round(sp.w * d);
     const h = Math.round(sp.h * d);
     ctx.imageSmoothingEnabled = false;
-    const alpha0 = ctx.globalAlpha;
-    if (dead && !p.npc) ctx.globalAlpha = alpha0 * (0.85 - 0.3 * deathE);
+    const base = ctx.globalAlpha;
+    const hidden = !dead && statusHas(sts, 'stealth');
+    const alpha0 = hidden ? base * (own ? 0.55 : 0.28) : base;
+    ctx.globalAlpha = dead && !p.npc ? base * (0.85 - 0.3 * deathE) : alpha0;
     if (!dead && statusHas(sts, 'evade')) {
       // afterimages
       ctx.globalAlpha = alpha0 * 0.25;
       ctx.drawImage(tintOf(sp, '#cfe8ff'), x - Math.round(4 * d), y, w, h);
       ctx.globalAlpha = alpha0 * 0.15;
       ctx.drawImage(tintOf(sp, '#cfe8ff'), x - Math.round(8 * d), y, w, h);
+      ctx.globalAlpha = alpha0;
+    } else if (!dead && !hidden && speed > 0.6 && statusHas(sts, 'haste')) {
+      // yellow after-image behind the runner
+      const [bx, by] = trail(p.a, s);
+      ctx.globalAlpha = alpha0 * 0.3;
+      ctx.drawImage(tintOf(sp, '#ffe680'), x - Math.round(bx * 0.16), y - Math.round(by * 0.16), w, h);
       ctx.globalAlpha = alpha0;
     }
     ctx.drawImage(sp.c, x, y, w, h);
@@ -363,15 +362,17 @@ export class Figures {
       ctx.drawImage(tintOf(sp, '#ff3a2a'), x, y, w, h);
     }
     if (!dead && sts) tintStatus(ctx, sp, sts, x, y, w, h, alpha0, now);
-    ctx.globalAlpha = alpha0;
+    ctx.globalAlpha = base;
 
-    // --- glows: weapon rarity, staff orb, cast sparks
-    if (!dead) {
+    // --- glows: class aura, weapon rarity, staff orb, cast sparks (nothing gives a hidden player away to others)
+    if (!dead && (own || !hidden)) {
+      if (spec.cls && !sleeping) classMotes(ctx, spec.cls, spec.asc, ax, ay, s, d, now, hashString(p.id));
       const wr = st.wr ?? 0;
       if (wr > 0 && sp.pts?.tip && sp.pts.grip) rarityGlow(ctx, x, y, d, sp.pts.grip, sp.pts.tip, RARITY_RGB[wr] ?? '255,255,255', wr, now);
       this.glows(ctx, sp, x, y, d, anim === 'cast' || anim === 'attack' ? 1.5 : 1);
-      if (casting >= 0 && p.castSkill && sp.pts) castSparks(ctx, sp, x, y, d, skillRgb(p.castSkill), casting, now);
+      if (castRgb && sp.pts) castSparks(ctx, sp, x, y, d, castRgb, casting, now);
       if (sts) overStatus(ctx, sts, ax, ay, s, d, PLAYER_TOP, now, hashString(p.id));
+      if (st.sh) shieldBubble(ctx, ax, ay, s, PLAYER_TOP, st.sh, now);
       if (sleeping) sleepBubbles(ctx, ax, ay, s, d, now, a.ph);
       if (fishing && anim === 'idle' && sp.pts?.tip) fishLine(ctx, x + sp.pts.tip[0] * d, y + sp.pts.tip[1] * d, ax, ay, s, d, p.a, now, a.ph, bob);
     }
@@ -517,6 +518,64 @@ export class Figures {
     if (st.st) overStatus(ctx, st.st, ax, ay, s, d, MONSTER_TOP[kind] * ts, now, hashString(m.id));
     ctx.imageSmoothingEnabled = true;
   }
+
+  /** A summoned minion at device px foot (ax, ay), scale s; ctx at the identity transform. own: summoned by this client's player. */
+  drawMinion(ctx: CanvasRenderingContext2D, m: MinionView, now: number, ax: number, ay: number, s: number, own: boolean): void {
+    const kind = m.state.kind;
+    const spec = MINIONS[kind];
+    if (!spec) return;
+    const a = this.anim(m);
+    const ph = this.stride(a, m.speed, now, 3.2 / Math.max(0.7, spec.art.scale));
+    const since = now - m.atkAt;
+    let anim: MinionAnim = 'idle';
+    let frame = Math.floor(now / (spec.flying ? 130 : 320) + a.ph) % MINION_FRAMES.idle;
+    if (since >= 0 && since < MINION_ATTACK_MS) {
+      anim = 'attack';
+      frame = Math.min(MINION_FRAMES.attack - 1, Math.floor((since / MINION_ATTACK_MS) * MINION_FRAMES.attack));
+    } else if (m.speed > 0.25) {
+      anim = 'move';
+      frame = (spec.flying ? Math.floor(now / 80 + a.ph) : Math.floor((ph / (Math.PI * 2)) * MINION_FRAMES.move)) % MINION_FRAMES.move;
+    }
+    const dir = dir8(m.a);
+    const key = this.keys.reset().add(MINION_INDEX.get(kind) ?? 0, 7).add(dir, 3).add(MINION_ANIM_INDEX[anim], 2).add(frame, 3).key;
+    let sp = this.minions.lookup(key);
+    if (!sp && this.minions.allowBuild(false)) {
+      sp = buildMinion(kind, dir, anim, frame);
+      this.minions.store(key, sp);
+    }
+    sp ??= a.last ?? undefined;
+    if (!sp) return;
+    a.last = sp;
+    const d = s * VIEW_PER_PX;
+    const half = minionHalfW(kind);
+    const sts = m.state.st;
+
+    ctx.setTransform(s, 0, 0, s, ax, ay);
+    ownerRing(ctx, nameHue(m.state.owner), Math.max(0.24, half), own);
+    if (sts) underStatus(ctx, sts, now, half);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    const x = Math.round(ax - sp.ox * d);
+    const y = Math.round(ay - sp.oy * d);
+    const w = Math.round(sp.w * d);
+    const h = Math.round(sp.h * d);
+    ctx.imageSmoothingEnabled = false;
+    const alpha0 = ctx.globalAlpha;
+    // Summoned out of light: a short fade in.
+    const born = Math.min(1, (now - m.bornAt) / 260);
+    ctx.globalAlpha = alpha0 * born * (spec.art.shape === 'spirit' ? 0.88 : 1);
+    ctx.drawImage(sp.c, x, y, w, h);
+    const fe = now - m.flashAt;
+    if (born < 1 || (fe >= 0 && fe < 150)) {
+      ctx.globalAlpha = alpha0 * (born < 1 ? 1 - born : 0.6 * (1 - fe / 150));
+      ctx.drawImage(tintOf(sp, born < 1 ? '#ffffff' : '#ff3a2a'), x, y, w, h);
+    }
+    if (sts) tintStatus(ctx, sp, sts, x, y, w, h, alpha0, now);
+    ctx.globalAlpha = alpha0;
+    this.glows(ctx, sp, x, y, d, anim === 'attack' ? 1.4 : 1);
+    if (sts) overStatus(ctx, sts, ax, ay, s, d, minionTop(kind), now, hashString(m.id));
+    ctx.imageSmoothingEnabled = true;
+  }
 }
 
 // ---------------------------------------------------------------- preview (class picker, character panel)
@@ -526,15 +585,16 @@ const previewFigures = { cache: new SpriteCache(), keys: new KeyPacker() };
 /**
  * Draws one character centered on `canvas` (transparent background) at a large integer pixel scale, with a soft
  * shadow. Call every animation frame with t = performance.now() (or any ms clock) to animate.
- * held: undefined = the class's starter weapon, null = empty hands.
+ * held: undefined = a plain weapon the class uses, null = empty hands.
  */
 export function drawPreview(
   canvas: HTMLCanvasElement,
-  opts: { cls: ClassId | null; look: Look; armor?: ItemId | null; held?: ItemId | null; shield?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
+  opts: { cls: ClassId | null; asc?: string | null; look: Look; armor?: ItemId | null; held?: ItemId | null; shield?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
 ): void {
   const g = canvas.getContext('2d');
   if (!g) return;
-  const held = opts.held === undefined ? (opts.cls ? (CLASSES[opts.cls].starter[0] ?? null) : null) : opts.held;
+  const def = opts.cls ? CLASSES[opts.cls] : null;
+  const held = opts.held === undefined ? (def ? (def.starter?.[0] ?? eqId(def.weapons[0], 1)) : null) : opts.held;
   const anim: HumanAnim = opts.anim ?? 'idle';
   const n = HUMAN_FRAMES[anim];
   const msPerFrame = anim === 'idle' ? 420 : anim === 'walk' ? 110 : anim === 'attack' ? 90 : 140;
@@ -542,6 +602,7 @@ export function drawPreview(
   const dir = (((opts.dir ?? 1) % 8) + 8) % 8;
   const spec: HumanSpec = {
     cls: opts.cls,
+    asc: ascStage(opts.asc),
     body: opts.look.body,
     skin: opts.look.skin,
     hair: opts.look.hair,
@@ -552,21 +613,7 @@ export function drawPreview(
     shield: eqTier(opts.shield),
     cloak: opts.cloak ? (CLOAK_INDEX[opts.cloak] ?? 0) : 0,
   };
-  const key = previewFigures.keys
-    .reset()
-    .add(CLASS_INDEX[spec.cls ?? ''] ?? 0, CLASS_KEY_BITS)
-    .add(spec.body === 'f' ? 1 : 0, 1)
-    .add(spec.skin, 3)
-    .add(spec.hair, 3)
-    .add(spec.hairColor, 3)
-    .add(spec.tier, 4)
-    .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 5)
-    .add(spec.wt ?? 1, 4)
-    .add(spec.shield ?? 0, 4)
-    .add(dir, 3)
-    .add(HUMAN_ANIM_INDEX[anim], 4)
-    .add(frame, 3)
-    .add(spec.cloak ?? 0, 2).key;
+  const key = humanKey(previewFigures.keys, spec, dir, anim, frame);
   let sp = previewFigures.cache.lookup(key);
   if (!sp) {
     sp = buildHuman(spec, dir, anim, frame);
@@ -587,7 +634,7 @@ export function drawPreview(
   g.imageSmoothingEnabled = false;
   g.drawImage(sp.c, fx - sp.ox * k, fy - sp.oy * k, sp.w * k, sp.h * k);
   if (anim === 'cast' && opts.cls) {
-    const rgb = TREE_RGB[opts.cls];
+    const rgb = classSkin(opts.cls).mid;
     g.globalCompositeOperation = 'lighter';
     const e = (opts.t % 1000) / 1000;
     g.strokeStyle = `rgba(${rgb},${(0.7 * Math.sin(e * Math.PI)).toFixed(3)})`;
@@ -611,6 +658,101 @@ export function drawPreview(
 }
 
 // ---------------------------------------------------------------- effects around figures
+
+const classSkins = new Map<ClassId, Skin>();
+/** Effect family of a class: its aura, else what its first own skill looks like. */
+function classSkin(cls: ClassId): Skin {
+  let k = classSkins.get(cls);
+  if (!k) {
+    const c = CLASSES[cls];
+    k = c?.art.aura ? SKINS[c.art.aura] : skinOfSkill(c?.skills[0] ?? '');
+    classSkins.set(cls, k);
+  }
+  return k;
+}
+
+/** Screen direction of world angle a, in device px per tile (after-images). */
+function trail(a: number, s: number): [number, number] {
+  const c = Math.cos(a);
+  const n = Math.sin(a);
+  return [((c - n) * ISO_W * s) / 2, ((c + n) * ISO_H * s) / 2];
+}
+
+/** A few particles of the class aura drifting around the body: 2, more with an ascension (device px). */
+function classMotes(ctx: CanvasRenderingContext2D, cls: ClassId, asc: number, ax: number, ay: number, s: number, d: number, now: number, seed: number): void {
+  if (!CLASSES[cls]?.art.aura) return;
+  const k = classSkin(cls);
+  const ic = k.bit();
+  const px = Math.max(1, Math.round(d * 0.75));
+  const n = asc ? asc - 1 : 2;
+  for (let i = 0; i < n; i++) {
+    const e = (now * 0.00035 + i / n + (seed % 89) / 89) % 1;
+    const a = i * 2.4 + seed + (k.move === 'swirl' ? e * 5 : 0);
+    const h = k.move === 'fall' ? 1 - e : k.move === 'fly' || k.move === 'strike' ? 0.3 + 0.35 * ((i * 0.618) % 1) : e;
+    const mx = ax + Math.cos(a) * 0.4 * s;
+    const my = ay - (0.08 + h * 0.95) * ISO_LIFT * s + Math.sin(a) * 0.1 * s;
+    ctx.globalAlpha = 0.7 * Math.sin(e * Math.PI);
+    ctx.drawImage(ic, Math.round(mx - (ic.width * px) / 2), Math.round(my - (ic.height * px) / 2), ic.width * px, ic.height * px);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Ascended classes stand on a thin turning ring in their aura colour: one arc pair per stage above 3 (view units). */
+function ascensionRing(ctx: CanvasRenderingContext2D, k: Skin, stage: number, now: number): void {
+  const n = stage - 3;
+  ctx.save();
+  ctx.scale(1, ISO_H / ISO_W);
+  ctx.fillStyle = `rgba(${k.mid},${0.08 + 0.04 * n})`;
+  ctx.beginPath();
+  ctx.arc(0, 0, 0.44, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${k.mid},0.7)`;
+  ctx.lineWidth = 0.03;
+  for (let i = 0; i < n; i++) {
+    const a = now * 0.0008 * (i % 2 ? -1 : 1);
+    const r = 0.44 + i * 0.08;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, a, a + 2);
+    ctx.moveTo(Math.cos(a + Math.PI) * r, Math.sin(a + Math.PI) * r);
+    ctx.arc(0, 0, r, a + Math.PI, a + Math.PI + 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Friendly ring under a minion, in the owner's colour (view units). */
+function ownerRing(ctx: CanvasRenderingContext2D, hue: number, r: number, own: boolean): void {
+  ctx.save();
+  ctx.scale(1, ISO_H / ISO_W);
+  ctx.fillStyle = `hsla(${hue},75%,60%,${own ? 0.26 : 0.13})`;
+  ctx.strokeStyle = `hsla(${hue},85%,${own ? 72 : 60}%,${own ? 0.95 : 0.5})`;
+  ctx.lineWidth = own ? 0.045 : 0.03;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.05, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Absorb shield: a thin blue bubble around the body, denser the more is left (device px; flat shapes, no gradient). */
+function shieldBubble(ctx: CanvasRenderingContext2D, ax: number, ay: number, s: number, top: number, left: number, now: number): void {
+  const k = Math.min(1, left * 2.5);
+  const h = (top * ISO_LIFT * s) / 2 + 0.08 * s;
+  const w = 0.42 * s;
+  const cy = ay - (top * ISO_LIFT * s) / 2;
+  const p = 0.85 + 0.15 * Math.sin(now * 0.005);
+  ctx.fillStyle = `rgba(110,190,255,${(0.08 + 0.12 * k).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(170,225,255,${((0.4 + 0.5 * k) * p).toFixed(3)})`;
+  ctx.lineWidth = Math.max(1, (0.02 + 0.02 * k) * s);
+  ctx.beginPath();
+  ctx.ellipse(ax, cy, w, h, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath();
+  ctx.ellipse(ax, cy, w * 0.8, h * 0.82, 0, Math.PI * 1.08, Math.PI * 1.36);
+  ctx.stroke();
+}
 
 /** Cast ring under the caster (view units around the foot). */
 function castGlow(ctx: CanvasRenderingContext2D, rgb: string, e: number, now: number): void {
@@ -862,12 +1004,15 @@ function underStatus(ctx: CanvasRenderingContext2D, st: StatusId[], now: number,
   }
 }
 
-/** Colour tints over the sprite: poison green, slow blue, burn orange, iron grey, stun yellow. */
+/** Colour tints over the sprite: freeze ice, poison green, slow blue, burn orange, iron grey, curse violet, stun yellow. */
 function tintStatus(ctx: CanvasRenderingContext2D, sp: PixelSprite, st: StatusId[], x: number, y: number, w: number, h: number, alpha: number, now: number): void {
   const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
   let col: string | null = null;
   let a = 0;
-  if (st.includes('poison')) {
+  if (st.includes('freeze')) {
+    col = '#9be4ff';
+    a = 0.6;
+  } else if (st.includes('poison')) {
     col = '#6adf2a';
     a = 0.22 + 0.12 * pulse;
   } else if (st.includes('burn')) {
@@ -879,6 +1024,9 @@ function tintStatus(ctx: CanvasRenderingContext2D, sp: PixelSprite, st: StatusId
   } else if (st.includes('iron')) {
     col = '#c8d0dc';
     a = 0.3;
+  } else if (st.includes('curse')) {
+    col = '#5a1e9a';
+    a = 0.3 + 0.12 * pulse;
   } else if (st.includes('stun')) {
     col = '#fff6a0';
     a = 0.15 * pulse;
@@ -911,6 +1059,39 @@ function overStatus(ctx: CanvasRenderingContext2D, st: StatusId[], ax: number, a
     for (let i = 0; i < 3; i++) {
       const e = (now * 0.0009 + i / 3 + (seed % 7) / 7) % 1;
       icon(ic, ax + Math.sin(i * 2.1 + seed) * halfW * 0.8, ay - bodyH * (0.3 + 0.8 * e), 1 - e);
+    }
+  }
+  if (st.includes('freeze')) {
+    // ice growing from the feet
+    const ic = SKINS.ice.bit();
+    for (let i = 0; i < 5; i++) {
+      const sc = k * (i % 2 ? 1.1 : 1.6);
+      ctx.drawImage(ic, Math.round(ax + (i - 2) * halfW * 0.6 - (ic.width * sc) / 2), Math.round(ay + (i % 2 ? 2 : -1) * k - ic.height * sc * 0.85), Math.round(ic.width * sc), Math.round(ic.height * sc));
+    }
+  }
+  if (st.includes('weaken')) {
+    const ic = ICON.arrowDown();
+    for (let i = 0; i < 2; i++) {
+      const e = (now * 0.001 + i / 2) % 1;
+      ctx.globalAlpha = Math.sin(e * Math.PI);
+      ctx.drawImage(ic, Math.round(ax + (i ? 1 : -1) * halfW * 1.1 - ic.width * k), Math.round(ay - bodyH * (0.85 - 0.5 * e)), ic.width * k * 2, ic.height * k * 2);
+    }
+  }
+  if (st.includes('curse')) {
+    icon(ICON.skull(), ax - halfW * 0.7, headY - 6 * k + Math.sin(now * 0.004) * 1.5 * k, 0.9);
+    const ic = SKINS.shadow.bit();
+    for (let i = 0; i < 2; i++) {
+      const e = (now * 0.0007 + i / 2) % 1;
+      icon(ic, ax + Math.sin(i * 3 + e * 4) * halfW, ay - bodyH * (0.1 + 0.8 * e), 0.8 * (1 - e));
+    }
+  }
+  if (st.includes('haste')) {
+    // short speed lines at the heels
+    ctx.fillStyle = '#ffe680';
+    for (let i = 0; i < 3; i++) {
+      const e = (now * 0.003 + i / 3) % 1;
+      ctx.globalAlpha = 0.9 * (1 - e);
+      ctx.fillRect(Math.round(ax - halfW * (0.4 + 1.1 * e)), Math.round(ay - bodyH * (0.08 + 0.16 * i)), 5 * k, k);
     }
   }
   if (st.includes('bleed')) {
@@ -1041,9 +1222,6 @@ function fishLine(ctx: CanvasRenderingContext2D, tx: number, ty: number, ax: num
   ctx.fillStyle = '#f4f0e8';
   ctx.fillRect(Math.round(bx - k), Math.round(by), 2 * k, k);
 }
-
-// keep the old helpers referenced (rarity colours by index)
-void CLASS_OF_INDEX;
 
 /** Protected time (shared/protection.ts): a pale blue ring that breathes (ctx: tiles, foot at the origin). */
 function guardRing(ctx: CanvasRenderingContext2D, now: number): void {

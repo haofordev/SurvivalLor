@@ -21,6 +21,7 @@ export * from './combat';
 export * from './skills';
 export * from './tiers';
 export * from './scrolls';
+export * from './class'; // the class tree: classes, skills, minions, ascensions (rework phase 3)
 export * from './classes';
 export * from './awakening';
 export * from './rarity';

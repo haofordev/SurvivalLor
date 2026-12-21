@@ -54,7 +54,7 @@ const SCROLL = mat('#efe2bc');
 
 const BASE: Omit<Outfit, 'shirt' | 'sleeve' | 'pants' | 'shin' | 'torso'> = {
   forearm: null, glove: null, boots: LEATHER_DARK, belt: LEATHER_DARK, buckle: GOLD, pauldron: null, pauldronR: 0, cape: null, capeTrim: null,
-  capeLen: 0, hood: null, helmet: false, robe: null, skirt: null, circlet: false, quiver: false, shield: false, sleeveWide: 0,
+  capeLen: 0, hood: null, robe: null, skirt: null, quiver: false, sleeveWide: 0,
 };
 
 const cache = new Map<NpcRole, Outfit>();

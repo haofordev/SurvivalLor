@@ -2,18 +2,23 @@
  * Tiered progression on the server (2026-12-18, "Class, Talent & Skill Progression F → SSS"; rules in
  * shared/progression.ts, tiers.ts, classes.ts, awakening.ts, skills.ts, scrolls.ts):
  * - applyWheel: the result of the awakening wheels (spun by the player: spin.ts) goes into the talents;
- * - the admin progression tools (AdminCommand grantClass / setRank / addMastery / grantSkill / grantTalent /
+ * - the admin progression tools (AdminCommand grantClass / grantAscension / fillTrial / setRank / addMastery / grantSkill / grantTalent /
  *   addEssence / resetWheel / inspect) on an online player by username or nickname.
  */
 import {
+  ASCENSION,
   CLASSES,
-  CLASS_STAGE,
   FEAT_IDS,
   SMITH_MAX,
   FEAT_NAMES,
   NO_CLASS_NAME,
-  evolutionTo,
-  lineTo,
+  STAGE_NAMES,
+  TRIAL_KINDS,
+  classTitle,
+  evolutionStatus,
+  nextChoices,
+  pathStage,
+  pathTo,
   masteryAdd,
   masteryNext,
   SKILLS,
@@ -32,11 +37,14 @@ import {
   type TalentId,
   type Tier,
 } from '../../shared/index';
-import { autoBar, learnFirstSkill, setLine } from './classes';
+import { reachClass, takeStep } from './awaken';
+import { autoBar, setLine } from './classes';
+import { choiceLabel, evolutionViewOf } from './evolution';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { cleanAlloc, refreshEffects, refreshPower, type Player } from './players';
 import { ALL_PLANS, isPlanId, learnPlan } from './smithing';
+import { fillTrial } from './trial';
 import { hasKey, isInt } from './util';
 
 /** The two spins' result (spin.ts): the talent's owned and base tier become at least the tier. */
@@ -64,24 +72,28 @@ export function findOnline(game: Game, name: string): Session | undefined {
 }
 
 /**
- * Admin grantClass: extends the line when `cls` evolves from the current class, else replaces it with the canonical line
- * to `cls`. Learns the first skill of every class added. Without a rank / mastery yet: rank F, mastery level 1.
+ * Admin grantClass: extends the path when `cls` evolves from the current class, else replaces it with pathTo(cls) (ascensions go).
+ * Learns the starting skills of every class added; the trial restarts. Without a rank / mastery yet: rank F, mastery level 1.
  */
 export function grantClass(p: Player, cls: ClassId): void {
   if (p.cls !== cls) {
-    const from = evolutionTo(cls)?.from ?? [];
-    const line = p.cls && from.includes(p.cls) ? [...p.line, cls] : lineTo(cls);
-    const added = line.filter((c) => !p.line.includes(c));
-    setLine(p, line);
-    for (const c of added) learnFirstSkill(p, c);
+    if (nextChoices(p.line, p.asc).some((c) => c.id === cls)) takeStep(p, { kind: 'class', id: cls });
+    else {
+      p.asc = [];
+      p.trial = {};
+      setLine(p, []);
+      for (const c of pathTo(cls)) reachClass(p, c);
+    }
   }
   p.rank ??= 'F';
   if (p.mastery.level < 1) p.mastery = { level: 1, xp: 0 };
 }
 
-/** Admin resetWheel: back to a Survivor (class, line, rank, mastery and class skills gone, wheel unspun); talents stay. */
+/** Admin resetWheel: back to a Survivor (path, ascensions, trial, rank, mastery and class skills gone, wheel unspun); talents stay. */
 export function resetAwakening(p: Player): void {
   setLine(p, []);
+  p.asc = [];
+  p.trial = {};
   p.rank = null;
   p.mastery = { level: 0, xp: 0 };
   p.alloc = cleanAlloc(p, p.alloc);
@@ -109,7 +121,12 @@ export function setSkillLevel(p: Player, id: SkillId, level: number): void {
 export function inspectText(p: Player): string {
   const lines: string[] = [];
   lines.push(`${p.display} (${p.name}) · cấp ${p.level}`);
-  lines.push(`Lớp: ${p.cls ? `${p.line.map((c) => CLASSES[c].name).join(' → ')} (giai đoạn ${CLASS_STAGE[p.cls]})` : NO_CLASS_NAME} · bậc lớp: ${p.rank ?? 'chưa có'} · thông thạo: ${p.mastery.level} (${Math.floor(p.mastery.xp)}/${masteryNext(p.mastery.level)})`);
+  const stage = pathStage(p.line, p.asc);
+  lines.push(`Lớp: ${stage ? `${classTitle(p.line, p.asc)} · ${[...p.line.map((c) => CLASSES[c].name), ...p.asc.map((a) => ASCENSION[a].title)].join(' → ')} (${STAGE_NAMES[stage]})` : NO_CLASS_NAME} · bậc lớp: ${p.rank ?? 'chưa có'} · thông thạo: ${p.mastery.level} (${Math.floor(p.mastery.xp)}/${masteryNext(p.mastery.level)})`);
+  lines.push(`Thử thách: ${TRIAL_KINDS.filter((k) => p.trial[k]).map((k) => `${k} ${Math.floor(p.trial[k]!)}`).join(' · ') || 'chưa có'}`);
+  for (const st of evolutionStatus(evolutionViewOf(p))) lines.push(`Bước tiếp ${choiceLabel(st.choice)}: ${st.ok ? 'đủ điều kiện' : `thiếu ${st.needs.filter((n) => !n.ok).map((n) => `${n.text} ${n.have}/${n.want}`).join(', ')}`}`);
+  const r = p.power.resource;
+  if (r) lines.push(`Cơ chế: ${r.icon} ${r.name} (tối đa ${r.max})`);
   lines.push(`Thành tích: ${FEAT_IDS.map((f) => `${FEAT_NAMES[f]} ${p.feats[f] ?? 0}`).join(' · ')}`);
   const sk = (Object.keys(p.skills) as SkillId[]).map((id) => `${SKILLS[id].icon}${SKILLS[id].name} ${SKILLS[id].tier} Lv${p.skills[id]}`);
   lines.push(`Kỹ năng: ${sk.join(', ') || 'không'}`);
@@ -122,7 +139,7 @@ export function inspectText(p: Player): string {
   return lines.join('\n');
 }
 
-const PROGRESSION_CMDS = new Set(['grantClass', 'setRank', 'addMastery', 'grantSkill', 'grantTalent', 'addEssence', 'resetWheel', 'inspect', 'setSmith', 'givePlan']);
+const PROGRESSION_CMDS = new Set(['grantClass', 'grantAscension', 'fillTrial', 'setRank', 'addMastery', 'grantSkill', 'grantTalent', 'addEssence', 'resetWheel', 'inspect', 'setSmith', 'givePlan']);
 
 /** Handles a progression AdminCommand; returns false if `m.cmd` is not one of them. */
 export function handleProgressionAdmin(game: Game, s: Session, m: Record<string, unknown>): boolean {
@@ -144,9 +161,24 @@ export function handleProgressionAdmin(game: Game, s: Session, m: Record<string,
   switch (m.cmd) {
     case 'grantClass': {
       if (!isClassId(m.cls)) return bad(game, s, 'Lớp không hợp lệ');
+      if (p.cls && !nextChoices(p.line, p.asc).some((c) => c.id === m.cls)) game.minions.clear(p);
       grantClass(p, m.cls);
       done(`Đã đặt lớp ${CLASSES[m.cls].name} cho ${who} (bậc lớp ${p.rank})`, `grantClass ${m.cls}`);
       game.story.check(p);
+      return true;
+    }
+    case 'grantAscension': {
+      const choice = nextChoices(p.line, p.asc).find((c) => c.kind === 'ascension' && c.id === m.asc);
+      if (!choice) return bad(game, s, `${who} chưa chọn được danh hiệu này`);
+      takeStep(p, choice);
+      done(`${who} giờ là ${classTitle(p.line, p.asc)}`, `grantAscension ${choice.id}`);
+      game.story.check(p);
+      return true;
+    }
+    case 'fillTrial': {
+      if (!p.cls) return bad(game, s, `${who} chưa thức tỉnh`);
+      fillTrial(p);
+      done(`${who} đã xong mọi thử thách lớp`, 'fillTrial');
       return true;
     }
     case 'setRank': {
@@ -197,6 +229,7 @@ export function handleProgressionAdmin(game: Game, s: Session, m: Record<string,
     }
     case 'resetWheel': {
       resetAwakening(p);
+      game.minions.clear(p);
       done(`${who} trở lại làm ${NO_CLASS_NAME}: được Thức tỉnh và quay lại vòng quay`, 'resetWheel');
       return true;
     }

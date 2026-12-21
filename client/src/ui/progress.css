@@ -73,31 +73,11 @@
   opacity: 0.62;
 }
 
-.sk-ult-tag {
-  font-size: 11px;
-  font-weight: 800;
-  color: #ffb36a;
-}
-
-.sk-action {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.sk-action:empty {
-  display: none;
-}
-
 .sk-up-btn {
   font-size: 11.5px;
 }
 
 .skill-edit-slot[data-tier].filled {
-  border-color: var(--tier-color);
-}
-
-.skill-other-chip[data-tier] {
   border-color: var(--tier-color);
 }
 
@@ -135,6 +115,7 @@
 }
 
 .wheel-left {
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -238,6 +219,8 @@
 
 .wheel-h {
   margin: 0;
+  font-size: 12px;
+  color: #c9b78f;
 }
 
 .wheel-odds {

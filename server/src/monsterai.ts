@@ -33,10 +33,10 @@ import { MONSTER_ECOLOGY } from '../../shared/index';
 import { isBossKind, monsterHitsPlayer } from './combat';
 import { eliteDashBusy, tryEliteDash } from './eliteDash';
 import type { Game } from './game';
+import { PHASE_2, PHASE_3 } from './bossPhases';
 import { monsterRadius, type Monster } from './monsters';
 import { zoneOf, type Player } from './players';
-import { untouchable } from './protection';
-import { applyStatus, monsterDisabled, monsterMoveMult, tickMonsterStatus } from './status';
+import { applyStatus, canBeTargeted, monsterDisabled, monsterMoveMult, tickMonsterStatus } from './status';
 import { round2 } from './util';
 
 // ---------------------------------------------------------------- Numbers (chosen 2026-12-18)
@@ -65,9 +65,6 @@ export const PACK_SEC = 8;
 /** Bats weave sideways this far (tiles) while chasing, WEAVE_HZ times a second. */
 const WEAVE_AMP = 0.8;
 const WEAVE_HZ = 1.3;
-/** Boss phases: phase 2 below PHASE_2 of max hp, phase 3 below PHASE_3. */
-export const PHASE_2 = 0.66;
-export const PHASE_3 = 0.33;
 /** Bosses count players within this range for their hp scaling. */
 export const BOSS_SCALE_RANGE = 20;
 export const BOSS_SCALE_PER_PLAYER = 0.5;
@@ -215,7 +212,7 @@ export function tauntedBy(game: Game, m: Monster, now: number): Player | undefin
   const key = m.tauntKey && (m.tauntUntil ?? 0) > now ? m.tauntKey : undefined;
   if (!key) return undefined;
   const p = game.players.get(key);
-  if (!p || untouchable(p) || zoneOf(p) !== m.zone || !game.sessionOf(p.key)?.inWorld) return undefined;
+  if (!p || !canBeTargeted(p, m, now) || zoneOf(p) !== m.zone || !game.sessionOf(p.key)?.inWorld) return undefined;
   return p;
 }
 
@@ -310,7 +307,7 @@ export function openWorldHost(game: Game): Host {
     los: () => true,
     separated: () => false,
     canHit: (m, p) =>
-      !untouchable(p) &&
+      canBeTargeted(p, m, game.world.simTime) &&
       !p.dungeon &&
       !!game.sessionOf(p.key)?.inWorld &&
       (!!m.raidCoreId || !mobs.isSheltered(p)),
@@ -354,6 +351,7 @@ function landSlam(host: Host, m: Monster, players: Iterable<Player>): void {
   const hit = MONSTERS[m.kind].damage * m.dmgMult * s.mult;
   if (s.status === 'poison') game.sendNear(s.x, s.y, { t: 'fx', kind: 'poison', x: round2(s.x), y: round2(s.y), r: s.r, dur: 1.5 }, host.zone);
   else game.sendNear(s.x, s.y, { t: 'fx', kind: 'burst', x: round2(s.x), y: round2(s.y), r: s.r }, host.zone);
+  game.minions.areaHit(m, s.x, s.y, s.r, hit);
   for (const p of players) {
     if (p.dead || zoneOf(p) !== host.zone || Math.hypot(p.x - s.x, p.y - s.y) > s.r + PLAYER_RADIUS * 0.5) continue;
     if (!host.canHit(m, p)) continue;

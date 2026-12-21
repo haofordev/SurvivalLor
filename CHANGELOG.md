@@ -4,6 +4,19 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-21 · Cây lớp mới: 132 lớp
+
+### Đường tiến hóa
+- Chọn lớp ở **cấp 5**, rồi rẽ nhánh ở **cấp 15 và 30**; ở **cấp 50, 75, 100** chọn tiếp danh hiệu (triệu hồi sư có lớp mới ở cấp 50). Mỗi lần đều có nhiều lựa chọn.
+- Từ cấp 15, mỗi nhánh có **cơ chế riêng**: Kiếm ý, Cuồng nộ, Nhiệt, Băng đạn, Hài cốt… Thanh trên màn hình cho biết đang có bao nhiêu.
+- Lên lớp mới **không mất kỹ năng và nội tại cũ**. 385 kỹ năng: bẫy, vùng cháy, sét nảy, kéo quái, đóng băng, ẩn thân…
+- **Triệu hồi sư có linh thú ngay từ cấp 5.** Về sau gọi được sói, golem, đội xương, tinh linh, rồng, quỷ.
+- Vài nhánh hiếm cần làm được việc riêng mới mở.
+
+### Xem trước cả cây
+- Bấm **O** để xem cây lớp: chọn lớp nào cũng đọc được vai trò, điểm mạnh yếu, kỹ năng và còn thiếu gì để lên. Đường đã chọn không đổi lại được, game sẽ hỏi trước.
+- **Cuộn tiến hóa II, III, IV** dùng chung cho mọi lớp; tự làm được ở Tế đàn triệu hồi.
+
 ## 2026-12-21 · Chế tạo ở công trình
 
 Bản này chơi lại từ đầu trên thế giới mới. Tài khoản, mật khẩu, biệt danh giữ nguyên.

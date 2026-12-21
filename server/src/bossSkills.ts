@@ -114,6 +114,7 @@ function say(game: Game, m: Monster, text: string): void {
 }
 
 function hitPlayersIn(game: Game, m: Monster, players: Player[], x: number, y: number, r: number, dmg: number, by: string): void {
+  game.minions.areaHit(m, x, y, r, dmg);
   // Boss skills: the boss hit cap (COMBAT.bossHitCapFraction, monsterHitsPlayer knows bosses).
   for (const p of players) if (!p.dead && !p.dungeon && Math.hypot(p.x - x, p.y - y) <= r) monsterHitsPlayer(game, m, p, dmg, by);
 }

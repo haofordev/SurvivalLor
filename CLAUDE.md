@@ -182,6 +182,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Đại tu hệ thống, người dùng yêu cầu ngày 2026-12-21 (bản "Major Game System Rework", 19 mục, 9 giai đoạn; kế hoạch, thứ đã bỏ và tiến độ ở `docs/REWORK_PLAN.md`):
   - Người dùng chọn: reset sạch nhưng giữ tài khoản; đủ khoảng 125 lớp với kỹ năng cộng dồn; NPC có quan hệ và hẹn hò; commit + push từng giai đoạn lên `ether` (không cần hỏi lại), không đưa lên server thật khi chưa hỏi.
   - Giai đoạn 2, chế tạo ở công trình (`shared/stations.ts`, `shared/crafting.ts`). Do tôi (Claude) tự chọn, người dùng chưa duyệt: một Lò rèn có cấp thay 5 lò; cấp công trình = bậc đồ làm được; mọi giá nâng cấp; phím C chỉ còn xây dựng; nâng cấp, sửa, rèn lại đồ ở công trình làm ra nó; đồ bậc 1 làm được ở Bàn chế tạo; giữ cấp thợ rèn; 12 món thuốc và món ăn mới; hồi 20 giây chung cho các bình thuốc.
+  - Giai đoạn 3, lớp nhân vật (`shared/class/`): mỗi nhánh cấp 15 có cơ chế riêng, từ cấp 30 giữ và thêm 1–2 kỹ năng; chi tiết các lựa chọn chưa duyệt ở mục Trạng thái.
 
 ## Trạng thái
 
@@ -402,7 +403,12 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Typecheck sạch; 21 bộ test-* qua (mới: test-crafting 18, test-class-data); smoke đủ 12 phần (mới: `craft`), chạy theo 3 nhóm; một lượt hỏng bước "night 2" do thời điểm, chạy lại 2 lần đều qua. E2E Chrome headless phần chế tạo qua hết.
 - Chưa thử bằng trình duyệt: hủy lúc đang rèn, sửa đồ đã mòn, dùng công trình của thành viên thị trấn, nhờ NPC rèn thuê.
 
-**Đại tu hệ thống, giai đoạn 3 (lớp nhân vật): mới có DỮ LIỆU ở `shared/class/`, chưa nối vào game.** Bản đồ cây và luật cho phần xử lý ở `shared/class/TREE.md`; 132 lớp, 385 kỹ năng, 60 quân triệu hồi, 45 danh hiệu; `npm run test-class-data -w server`. Game vẫn chạy bằng `shared/classes.ts`, `skills.ts`, `awakening.ts` cũ cho tới khi nối xong.
+**Đại tu hệ thống, giai đoạn 3 (132 lớp): xong, đã kiểm tra ngày 2026-12-21; đã commit và push lên `ether`; CHƯA lên server thật.**
+- Dữ liệu ở `shared/class/` (luật cho phần xử lý ở `shared/class/TREE.md`; danh sách đầy đủ ở `docs/CLASSES.md`, tạo bằng `npm run class-doc -w server`). Server: `cast.ts` (dùng kỹ năng, chỉ đọc dữ liệu), `resource.ts`, `minions.ts`, `trial.ts`, `awaken.ts`. Client: `ui/classPath.ts` (cây lớp), `classDetail.ts`, `classText.ts`, `game/art/classOutfit.ts`, `minions.ts`, `skins.ts`. Không viết code theo id lớp hay kỹ năng: thêm trường dữ liệu.
+- Cân bằng: `npm run class-balance -w server` (thêm `-- 40` để đổi cấp, `ALL=1` xem hết, `FIT=1` ghi lại `shared/class/tune.ts`). Sau khi chỉnh còn 5 lớp lệch quá 35% ở cấp 90: Kiếm thánh, Chủ thú, Chúa tể muôn thú, Hộ thần nguyên thủy đánh cao; Chúa tể xác sống đánh đơn thấp.
+- Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số lớp, kỹ năng, quân, danh hiệu, điều kiện tiến hóa, giá cuộn II–IV, hệ số cân bằng; giữ mốc danh hiệu cấp 20 / 40 / 60 / 80 / 100 tách khỏi mốc tiến hóa; chưa lớp nào cấm vũ khí; chưa có kỹ năng bậc SSS.
+- Kiểm tra: typecheck sạch, 24 bộ test-* qua, smoke 12 phần qua (3 nhóm song song), Chrome headless: thức tỉnh, quay hai vòng, gọi linh thú, tiến hóa, cây lớp, HUD điện thoại giả lập. Chưa thử: điện thoại thật, nhiều người đánh cùng.
+- Lưu ý: nếu server chạy từ thư mục này (nhất là `tsx watch`) mà `client/dist` cũ thì trang web và server lệch phiên bản; người dùng từng gặp vòng quay tự quay rồi kẹt vì vậy. Sửa bằng build lại client và F5.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
@@ -444,6 +450,8 @@ npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
 npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
 npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng an toàn ngày 1–2, cung (không cần server, <1 giây)
 npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần server, ~1 giây; thêm seed: npx tsx scripts/test-dungeon.ts 1 2 3)
+npm run class-doc -w server     # ghi lại docs/CLASSES.md từ shared/class
+npm run class-balance -w server # bảng sát thương từng lớp
 npm run check-emoji -w server   # báo emoji Windows 10 không vẽ được (Emoji 13+, hiện thành ô vuông); chỉ dùng emoji ≤ 12.0
 ```
 

@@ -10,7 +10,7 @@ type Pal = Record<string, string>;
 
 const cache = new Map<string, HTMLCanvasElement>();
 
-function pix(name: string, rows: string[], pal: Pal): HTMLCanvasElement {
+export function pix(name: string, rows: string[], pal: Pal): HTMLCanvasElement {
   let c = cache.get(name);
   if (c) return c;
   const h = rows.length;
@@ -55,6 +55,7 @@ export const ICON = {
       k: '#1c3a3a', w: '#e8fff8', e: '#1a1020', b: '#8fe0d0', y: '#ffd23f', B: '#c8fff0',
     }),
   skull: () => pix('skull', ['.kkk.', 'kwwwk', 'kekek', 'kwwwk', '.kwk.'], { k: '#1a1020', w: '#e8e0d0', e: '#7a2aff' }),
+  arrowDown: () => pix('arrowDown', ['.kkk.', '.kpk.', 'kkpkk', 'kpPpk', '.kpk.', '..k..'], { k: '#24103a', p: '#c08ad8', P: '#f0d0ff' }),
   ember: () => pix('ember', ['oy', 'yo'], { o: '#ff8a2a', y: '#ffe08a' }),
   /** Round B class statuses: Đào sâu (gather_boost) golden pickaxe, Tẩm độc (venom_blade) dagger and green drops. */
   pickGold: () =>

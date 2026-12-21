@@ -292,6 +292,11 @@
   gap: 8px;
 }
 
+.ic-fit {
+  color: #9fd98a;
+  font-weight: 600;
+}
+
 .ic-aff.lost {
   color: #b5736a;
   font-weight: 400;

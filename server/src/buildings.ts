@@ -32,7 +32,8 @@ import {
 import { noteWallDown } from './alerts';
 import { buildSpotsOf } from './buildSpots';
 import { closeChestViewers } from './chests';
-import { classRepairBonus } from './classes';
+import { classRepairMult } from './classes';
+import { featAdd } from './feats';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { tileHasEntity, type Player } from './players';
@@ -213,10 +214,9 @@ function repairable(game: Game, p: Player): Building[] {
   return list.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
 }
 
-/** Repair cost of `hp` points of `b` for `p` (talent architect; the engineer class repairs at 1 / (1 + bonus)). */
+/** Repair cost of `hp` points of `b` for `p` (talent architect, repair passive). */
 export function repairCostFor(p: Player, b: Building, hp: number): Cost {
-  const bonus = classRepairBonus(p);
-  const eff = bonus > 0 ? { ...p.eff, repairCostMult: p.eff.repairCostMult / (1 + bonus) } : p.eff;
+  const eff = { ...p.eff, repairCostMult: p.eff.repairCostMult * classRepairMult(p) };
   return repairCost(BUILDINGS[b.type].cost, hp, b.maxHp, eff, REPAIR_COST_FRACTION);
 }
 
@@ -265,6 +265,7 @@ export function handleBuildRepair(game: Game, s: Session, p: Player, m: Msg): vo
   const cost = repairCostFor(p, b, lo);
   removeCost(p.inv, cost);
   b.hp = Math.min(b.maxHp, b.hp + lo);
+  featAdd(p, 'repairs', 1);
   game.broadcastBuilding(b);
   game.sendNear(b.x + 0.5, b.y + 0.5, { t: 'fx', kind: 'heal', x: b.x + 0.5, y: b.y + 0.5, amount: lo });
   const xp = Math.floor(lo / REPAIR_HP_PER_XP);

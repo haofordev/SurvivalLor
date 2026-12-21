@@ -46,6 +46,7 @@ import { HouseSystem } from './houses';
 import { log, logError } from './log';
 import type { GeneratedMap } from './mapgen';
 import { Market } from './market';
+import { MinionSystem } from './minions';
 import { MonsterSystem, monsterState, type Monster } from './monsters';
 import { LairSystem } from './lairs';
 import { ProjectileSystem } from './projectiles';
@@ -182,6 +183,8 @@ export class Game {
   readonly cfg: GameConfig;
   readonly accounts: Accounts;
   readonly mobs: MonsterSystem;
+  /** Units summoned by players (minions.ts). */
+  readonly minions: MinionSystem;
   readonly towns: TownSystem;
   readonly market: Market;
   readonly blood: BloodMoon;
@@ -226,6 +229,7 @@ export class Game {
     this.resetHook = opts.resetWorld;
     this.accounts = opts.accounts;
     this.mobs = new MonsterSystem(this);
+    this.minions = new MinionSystem(this);
     this.towns = new TownSystem(this);
     this.market = new Market(this);
     this.blood = new BloodMoon(this);
@@ -428,6 +432,8 @@ export class Game {
     const stored = this.storedTools(p.key);
     if (stored.length) st.stored = stored;
     Object.assign(st, skillSelfState(p, this.world.simTime));
+    const units = this.minions.view(p);
+    if (units) st.minions = units;
     st.quests = this.quests.summary(p); // atlas (agent N)
     return st;
   }
@@ -1175,6 +1181,7 @@ export class Game {
     this.beats.update(dt);
     this.blood.update();
     this.boss.update();
+    this.minions.update(dt);
     this.mobs.update(dt);
     this.events.update(dt); // agent W: world events
     this.dungeons.update(dt);
@@ -1244,7 +1251,8 @@ export class Game {
       const treasures = e.zone === undefined ? this.treasures.visibleTo(e.p) : [];
       const notes = e.zone === undefined ? this.notes.visibleTo(e.p) : []; // atlas (agent N)
       const npcs = e.zone === undefined ? this.npcs.ai.liveFor(e.p) : [];
-      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}), ...(notes.length ? { notes } : {}), ...(npcs.length ? { npcs } : {}) });
+      const minions = this.minions.snapshot(e.zone, e.p.x, e.p.y, VIEW_RANGE);
+      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}), ...(notes.length ? { notes } : {}), ...(npcs.length ? { npcs } : {}), ...(minions.length ? { minions } : {}) });
     }
   }
 

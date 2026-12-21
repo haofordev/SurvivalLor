@@ -36,9 +36,10 @@ import {
   cropOf,
   DUPLICATE_FRAGMENTS,
   SKILLS,
-  CLASS_STAGE,
   STAGE_NAMES,
-  evolutionTo,
+  STAGE_LEVEL,
+  evolutionStatus,
+  pathStage,
   TIERS,
   skillLearnBlock,
   skillOfScroll,
@@ -55,10 +56,9 @@ import {
   slotMaxDur,
   slotQuality,
 } from '../../../shared/index';
-import type { AffixId, ClassId, Cost, EqFamily, EqTier, Equipment, Inventory, ItemId, NodeKind, Slot, SkillRanks } from '../../../shared/index';
+import type { AffixId, ClassId, ClassStage, Cost, EqFamily, EqTier, Equipment, EvolutionView, Inventory, ItemId, NodeKind, Slot, SkillRanks } from '../../../shared/index';
 import { el } from '../util/dom';
 import { durColor, inlineIcon, itemCard, pieceDamage, setItemIcon } from './itemCard';
-import { needRows, type EvolutionCtx } from './classPath';
 import { paintTier } from './tier';
 import type { TipContent, TipLine } from './tooltip';
 import { madeBy, placeText, workPlace } from './where';
@@ -160,7 +160,7 @@ export interface ProgressContext {
   /** Highest skill level of the own class rank (awakening.ts rankSkillMaxLevel). */
   skillMax: number;
   /** For the evolution scroll requirements. */
-  evo: EvolutionCtx;
+  evo: EvolutionView;
 }
 
 /** The own level, class line and owned skills, for the skill scroll tooltips ("Đã học", "Cần lớp"…). */
@@ -170,23 +170,21 @@ export function setProgressContext(get: (() => ProgressContext) | null): void {
   progress = get ?? (() => null);
 }
 
-/** Tooltip lines of an evolution scroll: the class it leads to and every requirement (met / missing). */
-function evoLines(cls: ClassId): TipLine[] {
-  const c = CLASSES[cls];
-  const stage = CLASS_STAGE[cls];
-  const e = evolutionTo(cls);
-  const out: TipLine[] = [
-    { text: `${c.icon} Tiến hóa thành ${c.name} · giai đoạn ${stage} (${STAGE_NAMES[stage]})`, color: c.color },
-    `${c.role}. ${c.desc}`,
-    `✦ ${c.passive}`,
-  ];
-  const p = progress();
-  if (e && p) {
-    out.push({ text: 'Điều kiện', cls: 'head' });
-    if (p.evo.line.includes(cls)) out.push({ text: '✔ Bạn đã qua lớp này', cls: 'good' });
-    else for (const r of needRows(e, p.evo)) out.push({ text: `${r.ok ? '✔' : '✘'} ${r.icon} ${r.text}`, cls: r.ok ? 'good' : 'bad' });
-  } else if (e) out.push(`Cần: ${e.from.map((x) => CLASSES[x].name).join(' / ')}, cấp ${e.level}, thông thạo ${e.mastery}`);
-  out.push({ text: 'F / chuột phải: mở Con đường lớp (cuộn chỉ mất khi tiến hóa)', cls: 'muted' });
+/** Tooltip lines of an evolution scroll: what it opens for this character and what is still missing. */
+function evoLines(stage: ClassStage): TipLine[] {
+  const out: TipLine[] = [`Cần cho mọi lần tiến hóa lên giai đoạn ${stage} (${STAGE_NAMES[stage]}, từ cấp ${STAGE_LEVEL[stage]})`];
+  const evo = progress()?.evo;
+  if (evo) {
+    const next = evolutionStatus(evo).filter((e) => !e.secret && e.choice.kind === 'class' && CLASSES[e.choice.id].stage === stage);
+    if (next.length) out.push({ text: 'Bạn có thể thành', cls: 'head' });
+    for (const e of next) {
+      const c = CLASSES[e.choice.id];
+      const miss = e.needs.filter((n) => !n.ok);
+      out.push({ text: `${c.icon} ${c.name}: ${e.ok ? '✔ đủ điều kiện' : `còn thiếu ${miss.map((n) => n.text.toLowerCase()).join(', ')}`}`, cls: e.ok ? 'good' : 'muted' });
+    }
+    if (!next.length) out.push({ text: pathStage(evo.line, evo.asc) >= stage ? 'Bạn đã qua giai đoạn này' : 'Lớp hiện tại chưa tới bước này', cls: 'muted' });
+  }
+  out.push({ text: 'F / chuột phải: mở Cây lớp (cuộn chỉ mất khi tiến hóa)', cls: 'muted' });
   return out;
 }
 

@@ -61,9 +61,9 @@ export const ASCENSIONS: AscensionDef[] = [
 
   // ================================================================ summoner (stage 4 is a class of its own)
   // stage 4 only for a summoner whose class has no master class (night warden)
-  asc('summoner', 4, 'manyvoices', 'Vạn Linh', 'Nhiều giọng cùng đáp', '👥', { int: 3, agi: 1 }, 'Quân triệu hồi gây thêm {minionDmg%} sát thương.', { mods: { minionDmg: 0.1 } }),
-  asc('summoner', 4, 'sharedflesh', 'Đồng Mệnh', 'Một vết thương chia đôi', '🩹', { vit: 3, end: 1 }, 'Máu tối đa +{maxHp%}, quân triệu hồi máu +{minionHp%} và gánh {minionShare%} đòn đánh vào mình.', { mods: { maxHp: 0.05, minionHp: 0.12, minionShare: 0.08 } }),
-  asc('summoner', 4, 'quickcall', 'Tốc Hồn', 'Gọi một tiếng là tới', '⏱️', { int: 2, agi: 2 }, 'Hồi chiêu nhanh hơn {skillCd%}, quân có hạn giờ ở lâu hơn {minionSec%}.', { mods: { skillCd: 0.08, minionSec: 0.15 } }),
+  asc('summoner', 4, 'manyvoices', 'Vạn Linh', 'Nhiều giọng cùng đáp', '👥', { int: 3, agi: 1 }, 'Vật triệu hồi gây thêm {minionDmg%} sát thương.', { mods: { minionDmg: 0.1 } }),
+  asc('summoner', 4, 'sharedflesh', 'Đồng Mệnh', 'Một vết thương chia đôi', '🩹', { vit: 3, end: 1 }, 'Máu tối đa +{maxHp%}, vật triệu hồi máu +{minionHp%} và gánh {minionShare%} đòn đánh vào mình.', { mods: { maxHp: 0.05, minionHp: 0.12, minionShare: 0.08 } }),
+  asc('summoner', 4, 'quickcall', 'Tốc Hồn', 'Gọi một tiếng là tới', '⏱️', { int: 2, agi: 2 }, 'Hồi chiêu nhanh hơn {skillCd%}, vật triệu hồi có hạn giờ ở lâu hơn {minionSec%}.', { mods: { skillCd: 0.08, minionSec: 0.15 } }),
   asc('summoner', 5, 'warlord', 'Thống Soái', 'Tiếng tù và xung trận', '📯', { int: 5, agi: 1 }, 'Vật triệu hồi +{minionDmg%} sát thương. Sát thương phép của mình +{magic%}.', { mods: { minionDmg: 0.12, magic: 0.04 } }),
   asc('summoner', 5, 'symbiote', 'Cộng Sinh', 'Chung một dòng máu', '💞', { vit: 4, end: 2 }, 'Vật triệu hồi +{minionHp%} máu và gánh thêm {minionShare%} sát thương thay mình. Máu tối đa +{maxHp%}.', { mods: { minionHp: 0.2, minionShare: 0.12, maxHp: 0.06 } }),
   asc('summoner', 5, 'legionary', 'Thiên Quân', 'Quân đông át tướng mạnh', '🚩', { int: 4, vit: 2 }, 'Thêm {minionMax} chỗ triệu hồi, nhưng mỗi vật triệu hồi yếu đi {minionDmg%}. Mỗi con còn sống: mình đánh đau hơn {damage.0.bonus%}.', { mods: { minionMax: 1, minionDmg: -0.26 }, damage: [{ when: 'perMinion', bonus: 0.01 }] }),

@@ -58,6 +58,106 @@
   color: #d8e6ff;
 }
 
+/* Class resource, empowered hit, minions. */
+.class-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+}
+
+.res-bar {
+  --res: #e8c060;
+  pointer-events: auto;
+  position: relative;
+  width: 206px;
+  height: 19px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(8, 8, 12, 0.78);
+  border: 1px solid color-mix(in srgb, var(--res) 65%, transparent);
+}
+
+.res-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(color-mix(in srgb, var(--res) 80%, #fff), color-mix(in srgb, var(--res) 75%, #000));
+  transition: width 0.15s ease-out;
+}
+
+.res-text {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 17px;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+}
+
+.res-bar.full {
+  border-color: #fff;
+  box-shadow: 0 0 12px var(--res), 0 0 3px #fff;
+}
+
+.cls-chip {
+  pointer-events: auto;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 17px;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(8, 8, 12, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.cls-chip.emp {
+  color: #ffe9a6;
+  border-color: #ffd05a;
+  box-shadow: 0 0 9px rgba(255, 200, 60, 0.5);
+}
+
+.bar-shield {
+  position: absolute;
+  inset: auto auto 0 0;
+  height: 6px;
+  background: linear-gradient(#e6f6ff, #7fc2ee);
+  transition: width 0.15s ease-out;
+}
+
+.trial-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 8px;
+  width: 260px;
+  box-sizing: border-box;
+  margin-top: 3px;
+  padding: 4px 9px 5px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: #e4dcf6;
+  background: rgba(18, 14, 26, 0.72);
+}
+
+.trial-track {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.trial-track i {
+  display: block;
+  height: 100%;
+  background: #a98ae8;
+}
+
 @keyframes chipin {
   from {
     opacity: 0;
@@ -305,18 +405,125 @@
 /* ------------------------------------------------------------ skill panel (J) */
 
 .panel-skills {
-  width: 900px;
+  width: 1000px;
   max-width: 96vw;
-  max-height: calc(100vh - 120px);
+  max-height: calc(100vh - 100px);
 }
 
-.talent-cols.skill-cols {
-  grid-template-columns: repeat(2, 1fr);
+.sk-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.skill-tree-hint {
+.sk-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sk-search {
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 260px;
+  min-height: 32px;
+}
+
+.sk-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sk-chip {
+  --cls: #cbbd94;
+  min-height: 32px;
+  padding: 3px 11px;
+  border-radius: 16px;
+  font: inherit;
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--cls) 45%, #fff);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid color-mix(in srgb, var(--cls) 40%, transparent);
+  cursor: pointer;
+}
+
+.sk-chip:hover {
+  border-color: var(--cls);
+}
+
+.sk-chip.on {
+  color: #fff;
+  background: color-mix(in srgb, var(--cls) 42%, #17120c);
+  border-color: var(--cls);
+}
+
+.sk-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sk-group-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 9px;
+  padding-bottom: 3px;
+  font-size: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--cls) 35%, transparent);
+}
+
+.sk-group-h b {
+  font-size: 14.5px;
+  color: color-mix(in srgb, var(--cls) 60%, #fff);
+}
+
+.sk-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.sk-none {
+  padding: 24px 0;
+  text-align: center;
+}
+
+.sk-unit {
+  padding: 5px 8px;
+  border-radius: 6px;
   font-size: 11.5px;
-  margin-top: -3px;
+  color: #cfe3da;
+  background: rgba(90, 170, 140, 0.1);
+}
+
+.sk-upgraded {
+  font-size: 11.5px;
+  color: #9be07f;
+}
+
+.sk-foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.sk-foot-row .talent-lock {
+  margin-right: auto;
+}
+
+.sk-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 8px;
+  font-size: 12px;
 }
 
 .skill-card {
@@ -423,8 +630,46 @@
   font-size: 12px;
 }
 
-@media (max-width: 820px) {
-  .talent-cols.skill-cols {
-    grid-template-columns: 1fr;
+.skill-edit-name {
+  max-width: 110px;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Not enough of the class resource: the cost says so, the icon stays readable. */
+.skill-slot.poor .skill-cost {
+  color: #ff9c8a;
+}
+
+.skill-slot.ult {
+  border-color: rgba(232, 192, 96, 0.8);
+}
+
+@media (max-width: 720px) {
+  .skill-edit-slot {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+  }
+  .skill-edit-name {
+    display: none;
+  }
+  .sk-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sk-search {
+    max-width: none;
+    min-height: 40px;
+  }
+  .sk-chip,
+  .skill-assign-btn,
+  .sk-up-btn {
+    min-height: 38px;
+  }
+  .skill-assign-btn {
+    min-width: 42px;
   }
 }

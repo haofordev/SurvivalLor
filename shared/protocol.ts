@@ -43,7 +43,7 @@
  * (fx kind 'crit'), weapon stats (reach, knockback, stamina, crit), bow arrows that fly (fx 'arrow', damage lands
  * when the arrow arrives), monster attack wind-up (MonsterState.wind) and enrage (MonsterState.enraged), capped
  * monster scaling, and active skills (C2S skill / skillLearn / skillReset / skillBar; SelfState.skills, skillPoints,
- * skillBar, skillCd, focus; PlayerState.cast / castN; fx 'slash', 'burst', 'summon', 'rock'). Positions in the
+ * skillBar, skillCd; PlayerState.cast / castN; fx 'slash', 'burst', 'summon', 'rock'). Positions in the
  * protocol stay world tiles: the isometric view is client-only.
  * RPG overhaul 2026-12-18 (classes.ts, power.ts, status.ts, rarity.ts; same protocol version, ship together):
  * classes and looks (C2S pathScroll / look, class scrolls via use; SelfState.cls / look / alloc; PlayerState.cls / look),
@@ -65,6 +65,8 @@
  */
 import type { ProtectView } from './protection';
 import type { Feats } from './classes';
+import type { MinionKind, PassiveMods, SkillFx, SkillId } from './class/types';
+import type { TrialCounts } from './awakening';
 import type {
   Attrs,
   BiomeId,
@@ -85,7 +87,7 @@ import type {
   TalentTiers,
   TreasureTier,
 } from './types';
-import type { SkillId, SkillRanks } from './skills';
+import type { SkillRanks } from './skills';
 import type { Tier } from './tiers';
 import type { SpinStage } from './wheel';
 import type { BlueprintId, ProcState, StructOp, SurvivalCond, WeatherKind } from './survival';
@@ -192,6 +194,26 @@ export interface MonsterState {
   minion?: boolean;
 }
 
+/**
+ * A unit summoned by a player (class rework; MINIONS[kind] in shared/class). Lives in the owner's map; snapshot like monsters. Not a
+ * MonsterState: monsters may attack it, players cannot.
+ */
+export interface MinionState {
+  id: string; // "s…"
+  kind: MinionKind;
+  /** PlayerState.id of the owner. */
+  owner: string;
+  x: number;
+  y: number;
+  a: number;
+  /** 0..1 of its max hp. */
+  hp: number;
+  /** Counts its attacks (animation). */
+  atk: number;
+  /** Active statuses (empowered, …). */
+  st?: StatusId[];
+}
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -215,8 +237,11 @@ export interface PlayerState {
   /** Last skill this player cast (animation), with castN incremented on every cast; missing = none yet. */
   cast?: SkillId;
   castN?: number;
-  /** Class (missing = not picked yet) and look, so clients draw the right character. */
+  /** Current class (missing = Survivor) and look, so clients draw the right character; asc = latest ascension id (title, extra glow). */
   cls?: ClassId;
+  asc?: string;
+  /** Absorb shield left, fraction of max hp (missing = none). */
+  sh?: number;
   look?: Look;
   /** Active statuses (status.ts). */
   st?: StatusId[];
@@ -266,8 +291,6 @@ export interface SelfState {
   skillBar?: (SkillId | null)[];
   /** Seconds of cooldown left per skill (only skills still cooling down), counting the global cooldown. */
   skillCd?: Partial<Record<SkillId, number>>;
-  /** Seconds left of Battle Focus (crit bonus); missing = not active. */
-  focus?: number;
   /** Own house building id. Every player in a v3 world has one (null only for a moment before it is placed). */
   coreId: string | null;
   /** Build mode 2026-12-18 (build.ts): HUD alerts (icons, soft red screen edge for danger ones) instead of warning toasts. */
@@ -286,13 +309,24 @@ export interface SelfState {
   stored?: ItemId[];
   /** Worn gear (trang bị, gear.ts): one slot per part; missing (or a missing part) = nothing worn there. */
   equip?: Equipment;
-  /**
-   * Current class (classes.ts): the last evolution. null = Survivor ("Người sống sót"): balanced attributes and the
-   * common skills, until the Class Awakening at AWAKEN_LEVEL (C2S awaken).
-   */
+  /** Current class = last of `line`; null = Survivor (balanced attributes, common skills) until the awakening (C2S awaken). */
   cls: ClassId | null;
-  /** The class line: the basic class first … `cls` last ([] for a Survivor). Skills of every class in it are usable. */
+  /** The class path (shared/class): basic class first … `cls` last. Skills and passives of every class in it are active. */
   line: ClassId[];
+  /** Ascensions taken (stages 4–6), in order. */
+  asc: string[];
+  /** Class trial counters since the last awakening / evolution (awakening.ts). */
+  trial: TrialCounts;
+  /** Class resource points held (one decimal); definition and max: computePower(...).resource. Missing = the class has none. */
+  res?: number;
+  /** Absorb shield: hp it still takes, seconds left. */
+  shield?: { hp: number; sec: number };
+  /** Next normal hit is empowered (skill id, seconds left). */
+  empower?: { id: SkillId; sec: number };
+  /** Own minions: slots used / allowed and whether they defend only (skill `minion: 'command'`). Missing = none and no summon skill. */
+  minions?: { used: number; max: number; defend?: boolean };
+  /** Passive bonuses from minion auras near (computePower `extra`); missing = none. */
+  auras?: PassiveMods[];
   /** Class rank F..SSS rolled by the wheel at the awakening (awakening.ts RANK_EFFECTS); null before it. Not level, not stage. */
   rank: Tier | null;
   /** Class mastery (1..MASTERY_MAX, kept across evolutions; level 0 before the awakening); next = masteryNext(level), 0 at the max. */
@@ -518,9 +552,16 @@ export interface TownInfo {
  * at x,y radius r for dur. aura: a protective ring at x,y radius r. heal_area: a healing circle at x,y radius r for dur.
  * status: a status icon popping at x,y (text = StatusId). phase: a boss phase change at x,y (amount = new phase).
  */
+/*
+ * Class rework 2026-12-21 kinds (all with `skin`): zone: a lasting ground area at x,y radius r for dur. trap: a trap armed at x,y
+ * radius r for at most dur. chain: a jump of a chained hit from x,y to x2,y2. pull: monsters dragged to x,y from radius r. shield: an
+ * absorb shield on a player at x,y. gain: the class resource is full at x,y (amount = points). block: a blocked hit at x,y.
+ * minion_die: a minion disappears at x,y (r = blast radius if it exploded).
+ */
 export type FxKind =
   | 'dmg' | 'crit' | 'heal' | 'text' | 'telegraph' | 'shot' | 'arrow' | 'rock' | 'slash' | 'burst' | 'summon'
-  | 'bolt' | 'bone' | 'spirit' | 'dash' | 'roots' | 'poison' | 'aura' | 'heal_area' | 'status' | 'phase';
+  | 'bolt' | 'bone' | 'spirit' | 'dash' | 'roots' | 'poison' | 'aura' | 'heal_area' | 'status' | 'phase'
+  | 'zone' | 'trap' | 'chain' | 'pull' | 'shield' | 'gain' | 'block' | 'minion_die';
 export type BannerKind = 'info' | 'level' | 'blood' | 'boss' | 'victory';
 
 // ---------------------------------------------------------------- REST
@@ -582,8 +623,12 @@ export type AdminCommand =
   /** Testing aid: open a dungeon gate (rank 0) on the admin's tile in the open world, as if a nest had been destroyed there. */
   | { cmd: 'dungeonGate' }
   // Progression admin tools (2026-12-18), on an ONLINE player by username or nickname, like give / setLevel.
-  /** Set the class (no requirements): the line becomes lineTo(cls), or is extended when cls evolves from the current class. No rank yet → F, mastery level 1. */
+  /** Set the class (no requirements): the path becomes pathTo(cls), or is extended when cls evolves from the current class. No rank yet → F, mastery level 1. */
   | { cmd: 'grantClass'; name: string; cls: ClassId }
+  /** Take an ascension offered next, without requirements. */
+  | { cmd: 'grantAscension'; name: string; asc: string }
+  /** Fill every counter of the class trial (testing aid). */
+  | { cmd: 'fillTrial'; name: string }
   /** Set the class rank (awakened characters only). */
   | { cmd: 'setRank'; name: string; rank: Tier }
   /** Add class mastery XP (not multiplied by the rank; awakened characters only). */
@@ -773,10 +818,10 @@ export type C2S =
   /** The Class Awakening choice opened / was closed without choosing: protected time while it is open (protection.ts). */
   | { t: 'awakenOpen'; open: boolean }
   /**
-   * Evolve the current class into `to` (awakening.ts EVOLUTIONS): evolutionStatus must be ok; alive, out of combat
-   * CLASS_CHANGE_COMBAT_SEC. Takes the scroll and materials; rank and mastery are kept.
+   * Take one step further along the class tree: `to` = a class or an ascension id offered by nextChoices. evolutionStatusOf must be ok;
+   * alive, out of combat CLASS_CHANGE_COMBAT_SEC. Takes the cost; rank, mastery, skills and points stay; the trial starts again.
    */
-  | { t: 'evolve'; to: ClassId }
+  | { t: 'evolve'; to: string }
   /** Change the look (free, anywhere). The first one also sets SelfState.lookSet (first-login look picker). */
   | { t: 'look'; look: Look }
   /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */
@@ -941,7 +986,7 @@ export type S2C =
    * ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE.
    * treasures: hidden chests within TREASURE_SEE_RANGE of this player (missing = none).
    */
-  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; treasures?: TreasureState[]; notes?: NoteState[]; npcs?: NpcLive[] } // npcs: living NPCs in view (npcAi.ts)
+  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; minions?: MinionState[]; treasures?: TreasureState[]; notes?: NoteState[]; npcs?: NpcLive[] } // npcs: living NPCs in view (npcAi.ts)
   // --- living NPCs and settlement defense (2026-12-21, npcAi.ts)
   /** Settlement fixtures of a known location: full list at welcome / discovery, then the changed ones. */
   | { t: 'fixtures'; list: FixtureState[] }
@@ -961,7 +1006,7 @@ export type S2C =
    * telegraph: warning circle of radius r at x,y for dur seconds (boss slam), then the hit lands.
    * shot: projectile from x,y to x2,y2 (house turret or a player's bow).
    */
-  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number }
+  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number; /** Colours / shape family of a skill (class data SkillFx), on any kind. */ skin?: SkillFx }
   /** Server moved the player (rejected move, respawn, admin): client must snap its local position here. */
   | { t: 'correct'; x: number; y: number }
   | { t: 'toast'; text: string; level?: 'info' | 'error' }

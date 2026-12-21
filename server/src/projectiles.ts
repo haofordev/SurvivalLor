@@ -4,7 +4,7 @@
  * hit can never land twice. Homing arrows follow their monster: they hit it wherever it is, unless it died, was
  * removed, or ran far out of range meanwhile. House turret shots stay instant (towers.ts).
  */
-import { damageMonster } from './combat';
+import type { SkillFx } from '../../shared/index';
 import type { Game } from './game';
 import type { Monster } from './monsters';
 import { zoneOf, type Player } from './players';
@@ -56,39 +56,30 @@ export function monsterMapOf(game: Game, m: Monster): Map<string, Monster> | und
 }
 
 /** fx 'arrow' (or 'bolt': staff, poison thorn) from (x, y) to (x2, y2) to the players near the shooter; returns the flight time. */
-export function arrowFx(game: Game, p: Player, x2: number, y2: number, speed: number, kind: 'arrow' | 'bolt' = 'arrow'): number {
+export function arrowFx(game: Game, p: Player, x2: number, y2: number, speed: number, kind: 'arrow' | 'bolt' = 'arrow', skin?: SkillFx): number {
   const dur = Math.hypot(x2 - p.x, y2 - p.y) / speed;
-  game.sendNear(p.x, p.y, { t: 'fx', kind, x: round2(p.x), y: round2(p.y), x2: round2(x2), y2: round2(y2), dur: round2(dur) }, zoneOf(p));
+  game.sendNear(p.x, p.y, { t: 'fx', kind, x: round2(p.x), y: round2(p.y), x2: round2(x2), y2: round2(y2), dur: round2(dur), ...(skin ? { skin } : {}) }, zoneOf(p));
   return dur;
 }
 
-/**
- * Shoots a homing arrow from `p` at `target`: fx 'arrow' now, `amount` damage (crit fx if `crit`) on arrival.
- * `fx` false = the caller already sent the arrow fx (one fx for a piercing shot).
- */
-export function fireArrow(
-  game: Game,
-  p: Player,
-  target: Monster,
-  amount: number,
-  crit: boolean,
-  speed: number,
-  range: number,
-  fx = true,
-  kind: 'arrow' | 'bolt' = 'arrow',
-  onLand?: (m: Monster) => void,
-  /** Like onLand, but also when the hit killed the monster (weapon traits, durability). */
-  onHit?: () => void,
-): void {
+export interface Shot {
+  speed: number;
+  range: number;
+  /** false = the caller already sent the arrow fx (one fx for a piercing shot). */
+  fx?: boolean;
+  kind?: 'arrow' | 'bolt';
+  skin?: SkillFx;
+}
+
+/** Shoots a homing arrow from `p` at `target`: the fx now, `land` on arrival if the target still lives within reach. */
+export function fireArrow(game: Game, p: Player, target: Monster, shot: Shot, land: () => void): void {
   const ox = p.x;
   const oy = p.y;
-  const dur = fx ? arrowFx(game, p, target.x, target.y, speed, kind) : Math.hypot(target.x - ox, target.y - oy) / speed;
+  const dur = shot.fx === false ? Math.hypot(target.x - ox, target.y - oy) / shot.speed : arrowFx(game, p, target.x, target.y, shot.speed, shot.kind, shot.skin);
   game.projectiles.add(dur, () => {
     const map = monsterMapOf(game, target);
     if (!map || map.get(target.id) !== target || target.hp <= 0) return; // died or gone meanwhile
-    if (Math.hypot(target.x - ox, target.y - oy) > range + ARROW_LEAVE_SLACK) return; // ran out of range
-    damageMonster(game, target, amount, { player: p, session: game.sessionOf(p.key) ?? null }, true, crit);
-    onHit?.();
-    if (onLand && target.hp > 0 && map.get(target.id) === target) onLand(target);
+    if (Math.hypot(target.x - ox, target.y - oy) > shot.range + ARROW_LEAVE_SLACK) return; // ran out of range
+    land();
   });
 }

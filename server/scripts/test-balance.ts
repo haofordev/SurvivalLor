@@ -10,10 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
-  AWAKEN_LEVEL, CLASSES, CLASS_IDS, CLASS_STAGE, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS, EQ_TIERS, EQ_TIER_IDS, EVOLUTIONS, GUARDIAN_LEVEL,
-  LAIR_LEVELS, LOOT_ABOVE, MATERIAL_MIN_LEVEL, MAX_LEVEL, MILESTONES, PLAN_CHANCE, PLAN_MIN_TIER, SKILLS, SKILL_IDS, STORY, WILD_LEVEL_MAX, XP_ABOVE, XP_REWARDS,
-  attrPointsForLevel, classAttrs, countItem, dropEqTier, dungeonLevel, emptyInventory, eqTierAt, homeLevel, hpMax, killXpMult, levelScale, lootLevel, milestoneAt,
-  milestoneTitle, monsterScale, placeLevel, planTiers, rankSkillMaxLevel, rewardMult, rollMaterials, rollPlan, staminaMax, ultimatesPerBar, worldMonster, xpToNext,
+  AWAKEN_LEVEL, CLASSES, CLASS_IDS, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS, EQ_TIERS, EQ_TIER_IDS, GUARDIAN_LEVEL,
+  LAIR_LEVELS, LOOT_ABOVE, MATERIAL_MIN_LEVEL, MAX_LEVEL, MILESTONES, PLAN_CHANCE, PLAN_MIN_TIER, SKILLS, SKILL_IDS, STAGE_LEVEL, STORY, WILD_LEVEL_MAX, XP_ABOVE, XP_REWARDS,
+  attrPointsForLevel, classAttrs, classNeeds, countItem, dropEqTier, dungeonLevel, emptyInventory, eqTierAt, homeLevel, hpMax, killXpMult, levelScale, lootLevel, milestoneAt,
+  milestoneTitle, monsterScale, pathTo, placeLevel, planTiers, rankSkillMaxLevel, rewardMult, rollMaterials, rollPlan, staminaMax, ultimatesPerBar, worldMonster, xpToNext,
   type PlanSource, type S2C, type SmithMaterialId,
 } from '../../shared/index';
 import { ARCHETYPES, hitsToDie, refPlayer, ttk, UPTIME } from './balanceLib';
@@ -137,7 +137,7 @@ await check('levels 1–30 are identical to before the round (XP, hp, stamina, p
   }
   for (const c of CLASS_IDS) {
     // Rounded values: compare 20 levels of full growth with 70 of half growth.
-    const a = classAttrs(c, 30), b = classAttrs(c, 10), h = classAttrs(c, 100);
+    const path = pathTo(c), a = classAttrs(path, 30), b = classAttrs(path, 10), h = classAttrs(path, 100);
     for (const k of ['str', 'agi', 'vit', 'int', 'end'] as const) {
       assert(Math.abs((h[k] - a[k]) - ((a[k] - b[k]) / 20) * 35) <= 3, `${c} ${k}: ${b[k]} / ${a[k]} / ${h[k]}`);
     }
@@ -155,16 +155,17 @@ await check('XP: grows every level, 250k–400k in total, 15–60 h of equal-lev
   for (let l = 1; l <= 10; l++) assert(killXpMult(l, 1) === 1, `level ${l}: base XP as before`);
   return `${totalXp(MAX_LEVEL)} XP, ${totalHours(1, MAX_LEVEL).toFixed(1)} h`;
 });
-await check('evolutions at 20 / 40 / 80; stage-1 ultimates 25, evolved skills 20–60; early skills stay ≤ 15', () => {
-  for (const e of EVOLUTIONS) assert(e.level === [20, 40, 80][CLASS_STAGE[e.to] - 2], `${e.to} ${e.level}`);
-  for (const id of SKILL_IDS) {
-    const s = SKILLS[id];
-    if (s.tree === 'common') continue;
-    const stage = CLASS_STAGE[s.tree];
-    if (stage === 1) assert(s.kind === 'ultimate' ? s.unlockLevel === 25 : s.unlockLevel <= 15, `${id} ${s.unlockLevel}`);
-    else if (stage > 1) inside(s.unlockLevel, 20, 60, id);
+await check(`evolutions at ${Object.values(STAGE_LEVEL).join(' / ')}; a skill is never learned before its class can be reached`, () => {
+  for (const c of CLASS_IDS) {
+    const st = CLASSES[c].stage;
+    assert(classNeeds(c).level === STAGE_LEVEL[st], `${c}: level ${classNeeds(c).level}`);
+    for (const id of CLASSES[c].skills) {
+      const s = SKILLS[id];
+      if (st === 1) assert(s.unlockLevel <= 25, `${id} ${s.unlockLevel}`);
+      else inside(s.unlockLevel, STAGE_LEVEL[st], 100, id);
+    }
   }
-  assert(CLASSES.warrior, 'classes');
+  for (const id of SKILL_IDS) assert(SKILLS[id].tree === 'common' || CLASSES[SKILLS[id].tree].skills.includes(id), `${id} belongs to no class list`);
 });
 await check('milestones: titles in order, 2 ultimates from 60, +1 max skill level from 80 (never above 8)', () => {
   assert(MILESTONES.map((m) => m.level).join() === '1,5,20,40,60,80,100', 'levels');

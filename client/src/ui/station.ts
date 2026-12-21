@@ -14,6 +14,7 @@ import {
   ITEMS,
   RECIPES,
   SKILLS,
+  skillOf,
   SMITH_MAX,
   STATIONS,
   STATION_ENTRIES,
@@ -348,7 +349,10 @@ export class StationPanel extends Panel {
   }
 
   private tipOf(e: CraftEntry): TipContent | null {
-    if (e.kind === 'scroll') return skillTip(e.id as SkillId, this.smith.me().skills?.[e.id as SkillId] ?? 0);
+    if (e.kind === 'scroll') {
+      const me = this.smith.me();
+      return skillTip(skillOf(e.id as SkillId, me.line ?? []), me.skills?.[e.id as SkillId] ?? 0);
+    }
     return itemTip({ item: e.out, qty: 1 }, undefined, { noCompare: true });
   }
 

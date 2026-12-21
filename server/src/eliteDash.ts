@@ -73,6 +73,7 @@ export function eliteDashBusy(host: Host, m: Monster, players: Iterable<Player>,
   dashes.delete(m);
   const hit = MONSTERS[m.kind].damage * m.dmgMult * ELITE_DASH.mult;
   host.game.sendNear(m.x, m.y, { t: 'fx', kind: 'burst', x: round2(m.x), y: round2(m.y), r: ELITE_DASH.radius }, host.zone);
+  host.game.minions.areaHit(m, m.x, m.y, ELITE_DASH.radius, hit);
   for (const p of players) {
     if (p.dead || Math.hypot(p.x - m.x, p.y - m.y) > ELITE_DASH.radius + PLAYER_RADIUS * 0.5 || !host.canHit(m, p)) continue;
     monsterHitsPlayer(host.game, m, p, hit, `${m.kind} dash`);

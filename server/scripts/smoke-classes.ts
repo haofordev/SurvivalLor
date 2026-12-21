@@ -4,24 +4,24 @@
  * - a new character is a Survivor (SelfState.cls null) and still gathers / hits; the first C2S look sets
  *   SelfState.lookSet; C2S awaken is refused below level 5;
  * - level 5 (admin setLevel): SelfState.awakenReady; an advanced class is refused, a basic one is taken; the one wheel
- *   (S2C wheel) gives the class rank and a talent; first skill on the bar, starter items; a second awakening refused;
+ *   (S2C wheel) gives the class rank and a talent; the four basic skills on the bar, starter items; a second awakening refused;
  * - attrAdd spends attribute points (SelfState.alloc), more than the free points is refused;
- * - one skill per class: warrior Heavy Strike on a day-2 hunter (bleed on MonsterState.st), healer Purify, ranger
+ * - one skill per class: warrior Heavy Strike on a day-2 hunter (bleed on MonsterState.st), healer Purify, archer
  *   Evasive Roll (server `correct`, moved);
- * - the warrior evolves into a guardian: refused with the reasons, then with scroll + materials + mastery (admin) it
- *   works: line warrior → guardian, rank and mastery kept, scroll used up, old and new skills usable.
+ * - the warrior evolves into a guardian: refused with the reasons, then with scroll + materials + mastery + trial (admin) it
+ *   works: line warrior → guardian, rank and mastery kept, scroll used up, old and new skills usable;
+ * - a summoner calls the wolf it knows from the awakening on: SelfState.minions, snapshot minions, command, recall.
  * Skills beyond the free first one come from admin grantSkill (scroll learning is covered by S2's tests).
- * The pathScroll success path, numbers (power, damage pipeline, statuses, CC, rarity, save migration) are covered
+ * Numbers (power, damage pipeline, statuses, CC, rarity, save migration) are covered
  * headless in test-rules.ts.
  */
 import {
   CLASSES,
-  EVO_SCROLLS,
   HIT_RANGE,
   MONSTERS,
   SKILLS,
   countItem,
-  evolutionTo,
+  evolveNeeds,
   houseDist,
   SAFE_RADIUS,
   type BuildingState,
@@ -111,7 +111,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     admin.send({ t: 'admin', cmd: 'setDay', day: 2 });
     await admin.waitFor('snap', (s) => s.time.day === 2 && s.time.t < wel.dayFraction * 0.5, { since: mark });
 
-    const classes: ClassId[] = ['warrior', 'healer', 'ranger'];
+    const classes: ClassId[] = ['warrior', 'healer', 'archer', 'summoner'];
     for (const cls of classes) {
       const name = `cls_${cls}`.slice(0, 16);
       const c = track(await Client.open(await createAccount(admin, name, PASS), name));
@@ -151,7 +151,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     return `lookSet ${looked.lookSet}; ${plan.node.kind} → +${loot() - before}; "${path}"`;
   });
 
-  await step('classes: level 5 → Class Awakening: advanced class refused, basic class, wheel tier = class rank, first skill, starter items; once only', async () => {
+  await step('classes: level 5 → Class Awakening: advanced class refused, basic class, wheel tier = class rank, the basic skills, starter items; once only', async () => {
     const notes: string[] = [];
     for (const [cls, { c, name }] of players) {
       let mark = c.mark();
@@ -177,12 +177,12 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       const rank = await spinOnce('rank');
       const wheel = await spinOnce('talent');
       assert(wheel.talent && wheel.tier === rank.tier, `${name}: ${JSON.stringify([rank, wheel])}`);
-      const first = CLASSES[cls].skills[0];
+      const starts = CLASSES[cls].starts;
       const me = await c.waitMe((m) => m.cls === cls && !!m.wheel, { since: mark });
       assert(me.rank === wheel.tier && me.wheel?.tier === wheel.tier && me.wheel.talent === wheel.talent && !me.wheelSeen, `${name}: rank ${me.rank} wheel ${JSON.stringify(wheel)}`);
       assert(me.talents[wheel.talent!] === wheel.tier && me.line.join() === cls && me.mastery.level === 1 && !me.awakenReady, `${name}: line ${me.line} mastery ${me.mastery.level}`);
-      assert(me.skills?.[first] === 1 && me.skillBar?.includes(first) && me.skills?.second_wind === 1, `${name}: skills ${JSON.stringify(me.skills)}`);
-      for (const item of CLASSES[cls].starter) assert(countItem(me.inv, item) >= 1, `${name}: no starter ${item}`);
+      assert(starts.length === 4 && starts.every((id) => me.skills?.[id] === 1 && me.skillBar?.includes(id)) && me.skills?.second_wind === 1, `${name}: skills ${JSON.stringify(me.skills)}`);
+      for (const item of CLASSES[cls].starter ?? []) assert(countItem(me.inv, item) >= 1, `${name}: no starter ${item}`);
       if (CLASSES[cls].starterArrows) assert(countItem(me.inv, 'arrow') >= CLASSES[cls].starterArrows!, `${name}: arrows`);
       await c.waitFor('snap', (s) => s.players.some((p) => p.id === me.id && p.cls === cls), { since: mark });
       mark = c.mark();
@@ -190,9 +190,9 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       await c.waitMe((m) => m.wheelSeen, { since: mark });
       notes.push(`${cls} rank ${me.rank} (${wheel.talent})`);
     }
-    const r = players.get('ranger')!;
+    const r = players.get('archer')!;
     const again = await expectToast(r.c, () => r.c.send({ t: 'awaken', cls: 'mage' }), /thức tỉnh rồi/);
-    assert(r.c.me!.cls === 'ranger', 'awakened twice');
+    assert(r.c.me!.cls === 'archer', 'awakened twice');
     return `${notes.join('; ')}; "${again}"`;
   });
 
@@ -216,7 +216,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- One class skill per class
 
-  await step('classes: healer Purify (cooldown), ranger Evasive Roll (server correct)', async () => {
+  await step('classes: healer Purify (cooldown), archer Evasive Roll (server correct)', async () => {
     const notes: string[] = [];
     {
       const { c, name } = players.get('healer')!;
@@ -227,7 +227,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       notes.push(`healer purify cd ${me.skillCd?.purify} s`);
     }
     {
-      const { c, name, home } = players.get('ranger')!;
+      const { c, name, home } = players.get('archer')!;
       await prepareSkill(c, name, 'evasive_roll', 'eq_bow_t1');
       // Roll towards the house centre (open ground) from 2 tiles away.
       await walkNear(c, home.x + 0.5 + 2.2, home.y + 0.5, 0.6);
@@ -237,7 +237,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       const cor = await c.waitFor('correct', () => true, { since: mark });
       const moved = Math.hypot(cor.x - from.x, cor.y - from.y);
       assert(moved > 0.5 && moved <= SKILLS.evasive_roll.dash![0] + 0.05, `rolled ${moved.toFixed(2)} tiles`);
-      notes.push(`ranger rolled ${moved.toFixed(2)} tiles`);
+      notes.push(`archer rolled ${moved.toFixed(2)} tiles`);
     }
     return notes.join('; ');
   });
@@ -296,28 +296,49 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     const { c, name } = players.get('warrior')!;
     const rank = c.me!.rank;
     const why = await expectToast(c, () => c.send({ t: 'evolve', to: 'guardian' }), /Chưa đủ điều kiện/);
-    assert(/cấp nhân vật 20/.test(why) && /thông thạo/.test(why) && /Cuộn tiến hóa/.test(why), why);
-    await expectToast(c, () => c.send({ t: 'evolve', to: 'druid' }), /không tiến hóa/);
+    assert(/Cấp nhân vật 15/.test(why) && /Thông thạo/.test(why) && /Đỡ đòn/.test(why), why);
+    await expectToast(c, () => c.send({ t: 'evolve', to: 'druid' }), /không đi tiếp/);
     let mark = c.mark();
     admin.send({ t: 'admin', cmd: 'setLevel', name, level: 20 });
+    admin.send({ t: 'admin', cmd: 'fillTrial', name });
     admin.send({ t: 'admin', cmd: 'addMastery', name, xp: 80 + 110 + 140 + 170 });
     await c.waitMe((m) => m.level === 20 && m.mastery.level >= 5, { since: mark });
-    const e = evolutionTo('guardian')!;
-    await give(c, name, EVO_SCROLLS.guardian, 1);
+    const e = evolveNeeds({ kind: 'class', id: 'guardian' }, rank);
+    await give(c, name, e.scroll!, 1);
     for (const [item, n] of Object.entries(e.materials ?? {}) as [ItemId, number][]) await give(c, name, item, n);
-    const ore = countItem(c.me!.inv, 'iron_ore');
+    const coins = countItem(c.me!.inv, 'coin');
     const mastery = c.me!.mastery.level;
     await evolve(c, name, 'guardian');
     const me = await c.waitMe((m) => m.cls === 'guardian' && (m.skills?.shield_bash ?? 0) === 1);
     assert(me.line.join() === 'warrior,guardian' && me.rank === rank && me.mastery.level === mastery, `line ${me.line} rank ${me.rank} mastery ${me.mastery.level}`);
-    assert(countItem(me.inv, EVO_SCROLLS.guardian) === 0 && me.skills?.heavy_strike === 1 && countItem(me.inv, 'eq_spear_t1') >= 1, `scroll / skills ${JSON.stringify(me.skills)}`);
-    const paid = ore - countItem(me.inv, 'iron_ore');
-    assert(paid === 0 || paid === e.materials!.iron_ore, `iron paid ${paid}`); // 0 with the rank B+ shortcut
-    await prepareSkill(c, name, 'taunt', 'eq_spear_t1');
+    assert(countItem(me.inv, e.scroll!) === 0 && me.skills?.heavy_strike === 1 && countItem(me.inv, 'eq_shield_t1') >= 1, `scroll / skills ${JSON.stringify(me.skills)}`);
+    const paid = coins - countItem(me.inv, 'coin');
+    assert(paid === e.materials!.coin, `paid ${paid} coins`);
+    await prepareSkill(c, name, 'taunt', 'eq_sword_t1');
     mark = c.mark();
     c.send({ t: 'skill', slot: 0, x: c.pos.x, y: c.pos.y });
     await c.waitMe((m) => !!m.status?.some((s) => s.id === 'guard'), { since: mark });
-    return `"${why.slice(0, 80)}…" → ${me.line.join(' > ')}, rank ${me.rank}, iron −${paid}`;
+    return `"${why.slice(0, 80)}…" → ${me.line.join(' > ')}, rank ${me.rank}, ${paid} coins`;
+  });
+
+  await step('classes: the summoner calls its wolf (SelfState.minions, snapshot minions), Command switches to defence, Recall answers', async () => {
+    const { c, name } = players.get('summoner')!;
+    await prepareSkill(c, name, 'spirit_wolf', 'eq_staff_t1');
+    let mark = c.mark();
+    c.send({ t: 'skill', slot: 0, x: c.pos.x + 1, y: c.pos.y });
+    const me = await c.waitMe((m) => (m.minions?.used ?? 0) > 0, { since: mark });
+    const snap = await c.waitFor('snap', (s) => !!s.minions?.some((u) => u.owner === me.id && u.kind === 'sum_familiar' && u.hp === 1), { since: mark });
+    await sleep(1100); // the pause between any two skills
+    await prepareSkill(c, name, 'su_command', 'eq_staff_t1');
+    mark = c.mark();
+    c.send({ t: 'skill', slot: 0, x: c.pos.x, y: c.pos.y });
+    await c.waitMe((m) => m.minions?.defend === true, { since: mark });
+    await sleep(1100); // the pause between any two skills
+    await prepareSkill(c, name, 'su_recall', 'eq_staff_t1');
+    mark = c.mark();
+    c.send({ t: 'skill', slot: 0, x: c.pos.x, y: c.pos.y });
+    await c.waitMe((m) => (m.skillCd?.su_recall ?? 0) > 0 && (m.minions?.used ?? 0) > 0, { since: mark });
+    return `${snap.minions!.length} unit(s), slots ${me.minions!.used}/${me.minions!.max}`;
   });
 
   // Leave the world on the day the earlier modes left it.

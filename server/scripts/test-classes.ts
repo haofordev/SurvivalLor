@@ -1,6 +1,6 @@
 /**
- * Round B classes (2026-12-18, "Class, Talent & Skill Progression F → SSS"): the server-side class passives, the new
- * skill mechanics, feat counters and evolution scroll drops (awakening / evolutions: test-awaken.ts). No network, no ports: the real server modules run
+ * Class passives in the world (gathering, repair, towers, items, conditional damage), feat counters and evolution scroll drops.
+ * Skills: test-class-skills.ts; awakening and evolutions: test-awaken.ts. No network, no ports: the real server modules run
  * headless inside a Game with fake sockets (like test-scrolls.ts).
  *
  *   npx tsx scripts/test-classes.ts          (from server/; or: npm run test-classes -w server)
@@ -12,10 +12,8 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
   CLASSES,
-  CLASS_IDS,
-  CLASS_PASSIVES,
-  EVO_SCROLLS,
-  EVO_SCROLL_CLASSES,
+  SKILLS,
+  SKILL_IDS,
   EVO_SCROLL_DROPS,
   EVO_SCROLL_FLOOR_BONUS,
   DEFAULT_DAY_SECONDS,
@@ -28,18 +26,14 @@ import {
   INV_SIZE,
   ITEMS,
   SICK_SEC,
-  SKILLS,
   SKILL_BAR_SIZE,
-  TIER_IDS,
   addItem,
-  atRank,
   countItem,
   emptyAttrs,
   emptyInventory,
   isNight,
-  evoScrollClass,
-  lineTo,
-  pickEvoScrollClass,
+  pathTo,
+  type DamageWhen,
   type ClassId,
   type ItemId,
   type S2C,
@@ -71,11 +65,10 @@ const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
 const { findFreeSpot, playerFromSave, playerToSave, refreshPower } = await import('../src/players');
-const { damageMonster, damagePlayer, playerHit, setCritRandom } = await import('../src/combat');
+const { playerHit, setCritRandom } = await import('../src/combat');
 const { repairCostFor } = await import('../src/buildings');
 const { classGatherPower, classGatherXp, classTurretMult } = await import('../src/classes');
-const { skillCooldown } = await import('../src/skills');
-const { applyStatus, tickPlayerStatus } = await import('../src/status');
+const { applyStatus } = await import('../src/status');
 const { giveScrollDrop } = await import('../src/scrollDrops');
 const { featBiome, tickFeats } = await import('../src/feats');
 const { biomeAt } = await import('../src/monsterai');
@@ -163,12 +156,11 @@ for (let i = 0; i < 2000 && !spot; i++) {
 if (!spot) throw new Error('no open spot');
 const SPOT = spot;
 
-const lineTo2 = (cls: ClassId | null): ClassId[] => (cls ? lineTo(cls) : []);
-/** Fresh state for `who` as class `cls` (its canonical line), level `level`, holding `held` (+ extra items). */
+/** Fresh state for `who` as class `cls` (its shortest path), level `level`, holding `held` (+ extra items). */
 function become(who: Player, cls: ClassId | null, level = 15, held: ItemId | null = null, extra: [ItemId, number][] = []): void {
   who.dead = false;
   who.level = level;
-  who.line = lineTo2(cls);
+  who.line = cls ? pathTo(cls) : [];
   who.rank = null;
   who.mastery = { level: cls ? 1 : 0, xp: 0 };
   who.cls = cls;
@@ -201,80 +193,59 @@ function dummy(kind: Monster['kind'], dx: number, dy = 0, hp = 100000): Monster 
   game.monsters.set(m.id, m);
   return m;
 }
-function run(sec: number): void {
-  for (let t = 0; t < sec; t += 0.05) {
-    world.simTime += 0.05;
-    game.projectiles.update();
-    tickPlayerStatus(game, p, world.simTime);
-  }
-}
-function cast(id: SkillId, x: number, y: number): void {
-  p.skills = { ...p.skills, [id]: 1 };
-  p.skillBar = [id, null, null, null];
-  p.skillReady = {};
-  p.gcdUntil = -1e9;
-  p.lastHitAt = 0;
-  p.stamina = p.eff.maxStamina;
-  game.handleMessage(A.s, { t: 'skill', slot: 0, x, y });
-}
-/** playerHit of `p` on `m` × 100 (rounding noise small), with the class passives of `cls` but the same power. */
-function hitAs(cls: ClassId | null, m: Monster | undefined, type?: 'melee' | 'ranged' | 'magic'): number {
-  const keep = p.cls;
-  p.cls = cls;
-  const h = playerHit(game, p, 100, false, { target: m, type });
-  p.cls = keep;
-  return h.amount;
+/** playerHit of `p` on `m` × 100 (rounding noise small). */
+function hit100(m: Monster | undefined, type?: 'melee' | 'ranged' | 'magic'): number {
+  return playerHit(game, p, 100, false, { target: m, type }).amount;
 }
 
 setCritRandom(() => 1); // never crit
 setNight(false);
 world.day = 4; // no day 1–2 rules (safe zone hunters)
 
-// ---------------------------------------------------------------- data
-
-check('data: 17 classes; every class skill exists, last is the ultimate; evolution scroll items, stage 3 ones bound or not by data', () => {
-  assert(CLASS_IDS.length === 17, `classes ${CLASS_IDS.length}`);
-  for (const c of CLASS_IDS) {
-    const d = CLASSES[c];
-    assert(d.skills.length >= 5 && d.skills.every((id) => SKILLS[id] && SKILLS[id].tree === c), `${c} skills`);
-    assert(SKILLS[d.skills[d.skills.length - 1]].kind === 'ultimate', `${c} last skill not ultimate`);
-  }
-  for (const c of EVO_SCROLL_CLASSES) assert(ITEMS[EVO_SCROLLS[c]]?.evoScroll === c && evoScrollClass(EVO_SCROLLS[c]) === c, `${c} scroll item`);
-});
-
 // ---------------------------------------------------------------- passives
 
-check('hunter: +25% on beasts (wolf) only; beasts killed drop +1 raw meat +1 hide', () => {
-  become(p, 'hunter', 15, 'eq_bow_t1', [['arrow', 50]]);
-  clearMonsters();
-  const wolf = dummy('wolf', 1.5);
-  const zombie = dummy('zombie', -1.5);
-  const rw = hitAs('hunter', wolf) / hitAs(null, wolf);
-  const rz = hitAs('hunter', zombie) / hitAs(null, zombie);
-  assert(near(rw, 1 + CLASS_PASSIVES.hunter.beast) && near(rz, 1), `wolf ×${rw.toFixed(3)} zombie ×${rz.toFixed(3)}`);
-  const meat0 = countItem(p.inv, 'raw_meat');
-  const hide0 = countItem(p.inv, 'hide');
-  wolf.hp = 1;
-  damageMonster(game, wolf, 10, { player: p, session: A.s });
-  const meat = countItem(p.inv, 'raw_meat') - meat0;
-  const hide = countItem(p.inv, 'hide') - hide0;
-  assert(meat === 2 + CLASS_PASSIVES.hunter.extraMeat && hide >= CLASS_PASSIVES.hunter.extraHide, `meat +${meat} hide +${hide}`);
-  return `wolf ×${rw.toFixed(2)}, kill: +${meat} meat +${hide} hide`;
+check('conditional damage: every condition a passive may have, on and off, in a real hit', () => {
+  become(p, null, 15, 'eq_spear_t1');
+  const on: Record<DamageWhen['when'], [DamageWhen, (m: Monster) => void, (m: Monster) => void]> = {
+    targetStatus: [{ when: 'targetStatus', status: 'slow', bonus: 0.5 }, (m) => void applyStatus(game, { kind: 'monster', m }, 'slow', 30, 0.1, p.key), (m) => void (m.status = [])],
+    targetFull: [{ when: 'targetFull', bonus: 0.5 }, (m) => void (m.hp = m.maxHp), (m) => void (m.hp = m.maxHp * 0.9)],
+    targetLow: [{ when: 'targetLow', below: 0.3, bonus: 0.5 }, (m) => void (m.hp = m.maxHp * 0.2), (m) => void (m.hp = m.maxHp * 0.4)],
+    boss: [{ when: 'boss', bonus: 0.5 }, (m) => void (m.kind = 'nest_lord'), (m) => void (m.kind = 'zombie')],
+    beast: [{ when: 'beast', bonus: 0.5 }, (m) => void (m.kind = 'wolf'), (m) => void (m.kind = 'zombie')],
+    undead: [{ when: 'undead', bonus: 0.5 }, (m) => void (m.kind = 'zombie'), (m) => void (m.kind = 'wolf')],
+    ownMissingHp: [{ when: 'ownMissingHp', bonus: 1 }, () => void (p.hp = p.eff.maxHp / 2), () => void (p.hp = p.eff.maxHp)],
+    ownFull: [{ when: 'ownFull', bonus: 0.5 }, () => void (p.hp = p.eff.maxHp), () => void (p.hp = p.eff.maxHp / 2)],
+    crowd: [{ when: 'crowd', per: 0.25, max: 0.5, radius: 3 }, () => [0, 1, 2].forEach((i) => dummy('zombie', -1, i * 0.5)), (m) => { clearMonsters(); game.monsters.set(m.id, m); }],
+    alone: [{ when: 'alone', bonus: 0.5 }, (m) => { clearMonsters(); game.monsters.set(m.id, m); }, () => void dummy('zombie', -1)],
+    night: [{ when: 'night', bonus: 0.5 }, () => setNight(true), () => setNight(false)],
+    far: [{ when: 'far', tiles: 3, bonus: 0.5 }, (m) => void (m.x = p.x + 4), (m) => void (m.x = p.x + 1)],
+    still: [{ when: 'still', sec: 1, bonus: 0.5 }, () => void (p.movedSim = world.simTime - 2), () => void (p.movedSim = world.simTime)],
+    behind: [{ when: 'behind', bonus: 0.5 }, (m) => void (m.a = 0), (m) => void (m.a = Math.PI)],
+    perMinion: [{ when: 'perMinion', bonus: 0.5 }, () => void game.minions.summon(p, SKILLS[SKILL_IDS.find((x) => SKILLS[x].summon?.count[0] === 1)!], 1, p.x, p.y), () => game.minions.clear(p)],
+  };
+  for (const [k, [w, yes, no]] of Object.entries(on)) {
+    become(p, null, 15, 'eq_spear_t1');
+    clearMonsters();
+    const m = dummy('zombie', 1.2);
+    p.power.when = [w];
+    no(m);
+    const off = hit100(m);
+    yes(m);
+    const got = hit100(m) / off;
+    no(m);
+    assert(near(got, 1.5), `${k} ×${got.toFixed(3)}`);
+  }
+  setNight(false);
+  game.minions.clear(p);
+  return `${Object.keys(on).length} conditions`;
 });
 
-check('gatherer: gather power +2 with a tool (0 without), deep dig ×(1 + power); melee +15% with an axe; gather XP ×1.25 on average', () => {
+check('gatherer: gather power +2 with a tool (0 without), gather_boost ×(1 + power); gather XP ×1.25 on average', () => {
   become(p, 'gatherer', 15, 'stone_axe');
   assert(classGatherPower(game, p, 3) === 5 && classGatherPower(game, p, 0) === 0, `power ${classGatherPower(game, p, 3)}`);
   applyStatus(game, { kind: 'player', p }, 'gather_boost', 20, 1, p.key);
   assert(classGatherPower(game, p, 3) === 10, `boost ${classGatherPower(game, p, 3)}`);
   p.status = [];
-  clearMonsters();
-  const z = dummy('zombie', 1.2);
-  const r = hitAs('gatherer', z, 'melee') / hitAs(null, z, 'melee');
-  assert(near(r, 1 + CLASS_PASSIVES.gatherer.toolMelee), `axe ×${r.toFixed(3)}`);
-  become(p, 'gatherer', 15, 'eq_sword_t1');
-  const r2 = hitAs('gatherer', z, 'melee') / hitAs(null, z, 'melee');
-  assert(near(r2, 1), `sword ×${r2.toFixed(3)}`);
   let sum = 0;
   for (let i = 0; i < 4000; i++) sum += classGatherXp(p, 1);
   assert(Math.abs(sum / 4000 - 1.25) < 0.04, `xp avg ${sum / 4000}`);
@@ -290,10 +261,10 @@ check('gatherer: gather power +2 with a tool (0 without), deep dig ×(1 + power)
   game.handleMessage(A.s, { t: 'hit', id: tree.id });
   const got = countItem(p.inv, 'wood') - before;
   assert(got === 5 || got === 10, `wood +${got} (${lastToast(A)})`); // 10 = lucky_gather double (talent), never here
-  return `tree +${got} wood, axe ×${r.toFixed(2)}`;
+  return `tree +${got} wood`;
 });
 
-check('engineer: turret ×1.4 (owner class), wall repair at 1 / (1 + repair bonus) of the cost', () => {
+check('engineer: turret ×1.4 (owner class), wall repair at (1 − repair) of the cost', () => {
   become(p, 'engineer', 15, 'eq_sword_t1');
   assert(near(classTurretMult(p), 1.4) && classTurretMult(q) === 1, 'turret mult');
   const b = game.houses.houseOf(p.key);
@@ -315,7 +286,7 @@ check('engineer: turret ×1.4 (owner class), wall repair at 1 / (1 + repair bonu
   const missing = Math.ceil(wall.maxHp - wall.hp);
   const cost = repairCostFor(p, wall, missing);
   const plain = repairCost(BUILDINGS.wall_wood.cost, missing, wall.maxHp, p.eff, REPAIR_COST_FRACTION);
-  const want = repairCost(BUILDINGS.wall_wood.cost, missing, wall.maxHp, { ...p.eff, repairCostMult: p.eff.repairCostMult / (1 + CLASS_PASSIVES.engineer.repair) }, REPAIR_COST_FRACTION);
+  const want = repairCost(BUILDINGS.wall_wood.cost, missing, wall.maxHp, { ...p.eff, repairCostMult: p.eff.repairCostMult * (1 - CLASSES.engineer.passive.mods!.repair!) }, REPAIR_COST_FRACTION);
   assert(JSON.stringify(cost) === JSON.stringify(want) && (cost.wood ?? 0) < (plain.wood ?? 0), `engineer ${JSON.stringify(cost)}, plain ${JSON.stringify(plain)}`);
   p.inv = emptyInventory(INV_SIZE);
   addItem(p.inv, 'wood', cost.wood ?? 0);
@@ -326,163 +297,18 @@ check('engineer: turret ×1.4 (owner class), wall repair at 1 / (1 + repair bonu
   return `${missing} HP for ${cost.wood} wood (plain ${plain.wood})`;
 });
 
-check('healer: items heal +50%; sick / infected last half as long', () => {
+check('healer: items heal more; sick / infected last shorter', () => {
   become(p, 'healer', 15, 'bandage');
   p.hp = 1;
   game.handleMessage(A.s, { t: 'use', slot: 0 });
-  assert(near(p.hp - 1, Math.min(p.eff.maxHp - 1, (ITEMS.bandage.heal! / 100) * p.eff.maxHp * 1.5), 0.001), `healed ${p.hp - 1}`); // fix round: heal is % of max hp
+  assert(near(p.hp - 1, Math.min(p.eff.maxHp - 1, (ITEMS.bandage.heal! / 100) * p.eff.maxHp * (1 + CLASSES.healer.passive.mods!.itemHeal!)), 0.001), `healed ${p.hp - 1}`); // fix round: heal is % of max hp
   applyStatus(game, { kind: 'player', p }, 'sick', SICK_SEC, 1, '');
   const s = p.status.find((x) => x.id === 'sick');
-  assert(s && near(s.until - world.simTime, SICK_SEC * CLASS_PASSIVES.healer.illness, 0.001), `sick ${s && s.until - world.simTime}`);
+  assert(s && near(s.until - world.simTime, SICK_SEC * (1 - CLASSES.healer.passive.mods!.illness!), 0.001), `sick ${s && s.until - world.simTime}`);
   become(q, null);
   applyStatus(game, { kind: 'player', p: q }, 'sick', SICK_SEC, 1, '');
   const s2 = q.status.find((x) => x.id === 'sick');
   assert(s2 && near(s2.until - world.simTime, SICK_SEC, 0.001), 'no class: full duration');
-});
-
-check('assassin: ×1.5 on a monster at full hp only', () => {
-  become(p, 'assassin', 15, 'eq_sword_t1');
-  clearMonsters();
-  const z = dummy('zombie', 1.2);
-  const full = hitAs('assassin', z) / hitAs(null, z);
-  z.hp = z.maxHp - 1;
-  const hurt = hitAs('assassin', z) / hitAs(null, z);
-  assert(near(full, CLASS_PASSIVES.assassin.opener) && near(hurt, 1), `full ×${full.toFixed(3)} hurt ×${hurt.toFixed(3)}`);
-});
-
-check('night warden: night +30% damage, ×0.8 taken (no fog any more for anyone)', () => {
-  become(p, 'night_warden', 15, 'eq_spear_t1');
-  clearMonsters();
-  const z = dummy('zombie', 1.2);
-  setNight(false);
-  const day = hitAs('night_warden', z);
-  setNight(true);
-  const night = hitAs('night_warden', z);
-  assert(near(night / day, 1 + CLASS_PASSIVES.night_warden.nightDamage), `night ×${(night / day).toFixed(3)}`);
-  p.hp = p.eff.maxHp = 100000;
-  const taken = damagePlayer(game, p, 100, { fromMonster: true });
-  p.cls = null;
-  p.hp = 100000;
-  const takenNone = damagePlayer(game, p, 100, { fromMonster: true });
-  p.cls = 'night_warden';
-  assert(near(taken / takenNone, CLASS_PASSIVES.night_warden.nightTaken, 0.03), `taken ${taken} vs ${takenNone}`);
-  setNight(false);
-  refreshPower(p);
-  return `night ×${(night / day).toFixed(2)}, taken ${taken.toFixed(1)} vs ${takenNone.toFixed(1)}`;
-});
-
-check('summoner: spirit wolf lasts and hits ×1.5; spirit range from the class skill (auto turret 6 tiles)', () => {
-  become(p, 'summoner', 15);
-  clearMonsters();
-  cast('spirit_wolf', p.x + 1, p.y);
-  const s = p.status.find((x) => x.id === 'spirit');
-  assert(s, `no spirit (${lastToast(A)})`);
-  const d = SKILLS.spirit_wolf;
-  assert(near(s.until - world.simTime, atRank(d.selfStatus!.dur, 1) * 1.5, 0.01) && near(s.power, atRank(d.mult, 1) * 1.5, 0.001), `dur ${s.until - world.simTime} power ${s.power}`);
-  become(p, 'engineer', 15, 'eq_sword_t1');
-  const m = dummy('zombie', 5.4);
-  cast('auto_turret', p.x + 1, p.y);
-  assert(p.status.some((x) => x.id === 'spirit'), `no turret (${lastToast(A)})`);
-  run(2);
-  assert(m.hp < m.maxHp, 'turret did not hit at 5.4 tiles');
-  return `wolf ${(s.until - world.simTime).toFixed(0)} s`;
-});
-
-// ---------------------------------------------------------------- new skill mechanics
-
-check('direction skills without ammo: rock toss (pierce 1, slow), throwing knives (fan, no arrows), leaf blade (pierce 3)', () => {
-  become(p, 'gatherer', 15);
-  clearMonsters();
-  const a = dummy('zombie', 3);
-  const a2 = dummy('zombie', 5);
-  cast('rock_toss', p.x + 6, p.y);
-  run(1.5);
-  assert(a.hp < a.maxHp && a2.hp === a2.maxHp, `rock ${a.maxHp - a.hp} / ${a2.maxHp - a2.hp} (${lastToast(A)})`);
-  assert(a.status?.some((x) => x.id === 'slow'), 'rock: no slow');
-  become(p, 'assassin', 15, 'eq_sword_t1');
-  clearMonsters();
-  const k = dummy('zombie', 3);
-  cast('throwing_knives', p.x + 6, p.y);
-  run(1.5);
-  assert(k.hp < k.maxHp && countItem(p.inv, 'arrow') === 0, `knives ${k.maxHp - k.hp} (${lastToast(A)})`);
-  become(p, 'forest_saint', 15, 'eq_sword_t1');
-  clearMonsters();
-  const l = [dummy('zombie', 1.5), dummy('zombie', 2.8), dummy('zombie', 4.1), dummy('zombie', 5.4)];
-  cast('leaf_blade', p.x + 6, p.y);
-  run(1.5);
-  const hit = l.filter((m) => m.hp < m.maxHp).length;
-  assert(hit === 3, `leaf blade hit ${hit} (${lastToast(A)})`);
-  return `leaf blade ${hit}`;
-});
-
-check('gather_boost (deep dig) status; envenom: melee hits poison for status power × hit', () => {
-  become(p, 'gatherer', 15, 'stone_axe');
-  cast('deep_dig', p.x + 1, p.y);
-  assert(p.status.some((x) => x.id === 'gather_boost'), `no gather_boost (${lastToast(A)})`);
-  become(p, 'assassin', 15, 'eq_sword_t1');
-  clearMonsters();
-  const z = dummy('zombie', 1.2);
-  cast('envenom', p.x + 1, p.y);
-  assert(p.status.some((x) => x.id === 'venom_blade'), `no venom_blade (${lastToast(A)})`);
-  p.lastHitAt = 0;
-  const hp0 = z.hp;
-  game.handleMessage(A.s, { t: 'hit', id: z.id });
-  const dealt = hp0 - z.hp;
-  const poison = z.status?.find((x) => x.id === 'poison');
-  assert(dealt > 0 && poison && near(poison.power, atRank(SKILLS.envenom.selfStatus!.power, 1) * dealt, 0.01), `dealt ${dealt} poison ${poison?.power}`);
-});
-
-check('cleanse: purify (aura) and sanctuary (point allies) remove poison / bleed / burn / sick / infected; regen in hp per second', () => {
-  become(p, 'healer', 15);
-  become(q, null, 15);
-  q.x = p.x + 1;
-  for (const who of [p, q]) {
-    for (const id of ['poison', 'bleed', 'sick', 'infected'] as const) applyStatus(game, { kind: 'player', p: who }, id, 30, 1, 'mX');
-  }
-  cast('purify', p.x + 1, p.y);
-  for (const who of [p, q]) {
-    const bad = who.status.filter((x) => ['poison', 'bleed', 'burn', 'sick', 'infected'].includes(x.id));
-    assert(!bad.length, `left ${bad.map((x) => x.id)} (${lastToast(A)})`);
-  }
-  const regen = q.status.find((x) => x.id === 'regen');
-  assert(regen && near(regen.power, atRank(SKILLS.purify.selfStatus!.power, 1) * q.eff.maxHp * p.power.healMult, 0.01), `regen ${regen?.power}`);
-  applyStatus(game, { kind: 'player', p: q }, 'burn', 30, 1, 'mX');
-  q.hp = 1;
-  cast('sanctuary', q.x, q.y);
-  assert(!q.status.some((x) => x.id === 'burn') && q.hp > 1, `sanctuary hp ${q.hp} (${lastToast(A)})`);
-});
-
-check('self heal + restore (timeless), heal + regen (forest embrace); refused when nothing changes', () => {
-  become(p, 'wanderer', 15);
-  p.hp = 1;
-  p.stamina = 0;
-  cast('timeless', p.x + 1, p.y);
-  assert(p.hp > 1 && p.stamina > p.eff.maxStamina * 0.5, `timeless hp ${p.hp} st ${p.stamina} (${lastToast(A)})`);
-  p.hp = p.eff.maxHp;
-  const mark = A.msgs.length;
-  cast('timeless', p.x + 1, p.y);
-  assert(A.msgs.slice(mark).some((m) => m.t === 'toast' && /đã đầy/.test(m.text)), 'timeless at full: not refused');
-  become(p, 'forest_saint', 15);
-  p.hp = 1;
-  cast('forest_embrace', p.x + 1, p.y);
-  assert(p.hp > 1 && p.status.some((x) => x.id === 'regen'), `forest embrace (${lastToast(A)})`);
-});
-
-check('traveler strike: melee with whatever is held (fist when nothing)', () => {
-  become(p, 'wanderer', 15);
-  clearMonsters();
-  const z = dummy('zombie', 1.2);
-  cast('traveler_strike', z.x, z.y);
-  assert(z.hp < z.maxHp, `no damage (${lastToast(A)})`);
-});
-
-check('magicCdMult on magic-type skills only (elementalist fireball shorter, hunter snare trap not)', () => {
-  become(p, 'elementalist', 15);
-  const fb = skillCooldown(p, SKILLS.fireball, 1);
-  assert(p.power.magicCdMult < 1 && near(fb, atRank(SKILLS.fireball.cooldown, 1) * p.power.magicCdMult, 0.001), `fireball cd ${fb}`);
-  become(p, 'hunter', 15);
-  assert(skillCooldown(p, SKILLS.snare_trap, 1) === atRank(SKILLS.snare_trap.cooldown, 1), 'snare trap cd changed');
-  return `fireball ${fb.toFixed(2)} s`;
 });
 
 // ---------------------------------------------------------------- feats
@@ -546,53 +372,53 @@ check('Blood Moon feat: ≥ FOG_BLOOD_MOON_SEC outside every claim that night, a
 });
 
 check('no class unlocks by itself any more: every old hidden condition met, still the same class', () => {
-  become(p, 'druid', 30);
+  become(p, 'guardian', 30);
   p.feats = { deepestFloor: 10, trees: 5000, fogBloodMoon: 3, walked: 90000, biomes: 3 };
   p.featBiomes = 7;
   for (let i = 0; i < 5; i++) {
     world.simTime += 2;
     tickFeats(game, p, 0.05);
   }
-  assert(p.cls === 'druid' && p.line.join() === 'healer,druid', `cls ${p.cls} line ${p.line}`);
+  assert(p.cls === 'guardian' && p.line.join() === 'warrior,guardian', `cls ${p.cls} line ${p.line}`);
 });
 
 // ---------------------------------------------------------------- evolution scroll drops
 
-check('evolution scroll drops: chests / bosses only, tiers and rates of EVO_SCROLL_DROPS; floor bonus; lean to own evolutions', () => {
-  for (const t of TIER_IDS) for (let i = 0; i < 50; i++) assert(!['wanderer', 'night_warden'].includes(pickEvoScrollClass(t, null) ?? ''), `scroll-less class at ${t}`);
-  let own = 0;
-  for (let i = 0; i < 4000; i++) if (['guardian', 'berserker', 'gatherer'].includes(pickEvoScrollClass('D', 'warrior')!)) own++;
-  assert(Math.abs(own / 4000 - (0.6 + 0.4 / 3)) < 0.03, `own rate ${own / 4000}`);
-  const rate = (source: 'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss' | 'normal', floor = 0, n = 3000): { rate: number; classes: Set<ClassId> } => {
+check('evolution scroll drops: chests / bosses only, stages and rates of EVO_SCROLL_DROPS; floor bonus; leans to the stage needed next', () => {
+  const rate = (source: 'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss' | 'normal', floor = 0, n = 3000, cls: ClassId | null = null): { rate: number; stages: Map<number, number> } => {
     let got = 0;
-    const classes = new Set<ClassId>();
+    const stages = new Map<number, number>();
     for (let i = 0; i < n; i++) {
-      become(q, null, 1);
+      become(q, cls, 1);
       q.eff.scrollChanceMult = 1;
       const r = giveScrollDrop(game, q, source, floor);
       if (r.evoScroll) {
         got++;
         assert(countItem(q.inv, r.evoScroll) === 1, 'scroll not in the bag');
-        classes.add(ITEMS[r.evoScroll].evoScroll!);
+        const st = ITEMS[r.evoScroll].evoScroll!;
+        stages.set(st, (stages.get(st) ?? 0) + 1);
       }
     }
-    return { rate: got / n, classes };
+    return { rate: got / n, stages };
   };
-  const tiersOk = (set: Set<ClassId>, source: keyof typeof EVO_SCROLL_DROPS) => [...set].every((c) => EVO_SCROLL_DROPS[source].tiers[CLASSES[c].tier]);
+  const stagesOk = (r: { stages: Map<number, number> }, source: keyof typeof EVO_SCROLL_DROPS) => [...r.stages.keys()].every((st) => EVO_SCROLL_DROPS[source].stages[st as 2 | 3 | 4]);
   const tr = rate('treasure');
-  assert(Math.abs(tr.rate - EVO_SCROLL_DROPS.treasure.chance) < 0.015 && tiersOk(tr.classes, 'treasure'), `treasure ${tr.rate} ${[...tr.classes]}`);
+  assert(Math.abs(tr.rate - EVO_SCROLL_DROPS.treasure.chance) < 0.015 && stagesOk(tr, 'treasure'), `treasure ${tr.rate} ${[...tr.stages]}`);
   const wb = rate('world_boss', 0, 1500);
-  assert(Math.abs(wb.rate - EVO_SCROLL_DROPS.world_boss.chance) < 0.04 && tiersOk(wb.classes, 'world_boss'), `world boss ${wb.rate} ${[...wb.classes]}`);
+  assert(Math.abs(wb.rate - EVO_SCROLL_DROPS.world_boss.chance) < 0.04 && stagesOk(wb, 'world_boss'), `world boss ${wb.rate} ${[...wb.stages]}`);
   const db = rate('dungeon_boss', 10);
   assert(Math.abs(db.rate - (EVO_SCROLL_DROPS.dungeon_boss.chance + 10 * EVO_SCROLL_FLOOR_BONUS)) < 0.025, `dungeon floor 10 ${db.rate}`);
+  const own = rate('dungeon_boss', 10, 3000, 'guardian');
+  const share = (r: { stages: Map<number, number> }) => (r.stages.get(3) ?? 0) / [...r.stages.values()].reduce((a, b) => a + b, 0);
+  assert(share(own) > 0.55, `a stage 2 class gets stage 3 scrolls ${share(own).toFixed(2)} of the time`);
   assert(rate('normal', 0, 1000).rate === 0, 'normal kill dropped an evolution scroll');
-  return `treasure ${tr.rate.toFixed(3)}, world ${wb.rate.toFixed(2)}, dungeon f10 ${db.rate.toFixed(3)}`;
+  return `treasure ${tr.rate.toFixed(3)}, world ${wb.rate.toFixed(2)}, dungeon f10 ${db.rate.toFixed(3)}, own stage ${share(own).toFixed(2)}`;
 });
 
-check('using an evolution scroll item (C2S use) keeps it and points to the evolution panel', () => {
-  become(p, 'warrior', 15, EVO_SCROLLS.guardian);
+check('using an evolution scroll item (C2S use) keeps it and points to the class tree', () => {
+  become(p, 'warrior', 15, 'evo_2');
   game.handleMessage(A.s, { t: 'use', slot: 0 });
-  assert(p.cls === 'warrior' && countItem(p.inv, EVO_SCROLLS.guardian) === 1 && /[Tt]iến hóa/.test(lastToast(A)), `cls ${p.cls} (${lastToast(A)})`);
+  assert(p.cls === 'warrior' && countItem(p.inv, 'evo_2') === 1 && /[Tt]iến hóa/.test(lastToast(A)), `cls ${p.cls} (${lastToast(A)})`);
 });
 
 check('server log has no errors', () => {

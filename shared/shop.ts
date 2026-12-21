@@ -16,8 +16,8 @@ import { ITEMS, gatherPower, weaponDamage } from './data';
 import { eqOf } from './equipment';
 import { mainMaterial } from './smithing';
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem } from './survival';
-import { EVO_SCROLLS, EVO_SCROLL_SHOP } from './awakening';
-import type { EvoScrollClass, Cost, ItemId, NodeKind, Slot } from './types';
+import { EVO_SCROLL_PRICE } from './awakening';
+import type { Cost, ItemId, NodeKind, Slot } from './types';
 import type { TalentEffects } from './progression';
 import { MARKET_MAX_LISTINGS } from './constants';
 
@@ -51,8 +51,7 @@ export const SHOP_ITEMS: ShopEntry[] = [
   { item: 'cloth', price: 8 },
   { item: 'charcoal', price: 6 },
   ...BLUEPRINT_IDS.filter((id) => BLUEPRINTS[id].price).map((id) => ({ item: blueprintItem(id), price: BLUEPRINTS[id].price! })),
-  // Awakening round (2026-12-18): evolution scrolls (awakening.ts EVO_SCROLL_SHOP).
-  ...(Object.entries(EVO_SCROLL_SHOP) as [EvoScrollClass, number][]).map(([c, price]) => ({ item: EVO_SCROLLS[c], price })),
+  { item: 'evo_2', price: EVO_SCROLL_PRICE },
 ];
 
 /** Round B (2026-12-18): open market orders a player may have: MARKET_MAX_LISTINGS + the stall_keeper talent. */

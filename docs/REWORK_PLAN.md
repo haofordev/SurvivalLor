@@ -27,7 +27,7 @@ Bản yêu cầu "Major Game System Rework" (19 mục) của người dùng, chi
 |---|---|---|
 | 1 | Kiểm kê, dọn đồ cũ | xong 2026-12-21, cùng giai đoạn 2 |
 | 2 | Chế tạo ở công trình | xong 2026-12-21 |
-| 3 | Lớp nhân vật | dữ liệu xong (`shared/class/`), chưa nối vào game |
+| 3 | Lớp nhân vật | xong 2026-12-21 |
 | 4 | Trang bị (mũ, túi, song kiếm, phù phép) | chưa |
 | 5 | Thế giới 10 vùng, đảo | chưa |
 | 6 | Quái theo vùng | chưa |
@@ -44,4 +44,7 @@ Bản yêu cầu "Major Game System Rework" (19 mục) của người dùng, chi
 | Trạm y tế | Phòng giả kim |
 | Công thức ở lửa trại (lửa trại vẫn nấu theo thời gian) | Bếp nấu, Phòng giả kim, Lò rèn, Bàn chế tạo |
 | Chế cuộn kỹ năng ở bảng J | Tế đàn triệu hồi |
+| 17 lớp, tiến hóa ở cấp 20 / 40 / 80, cuộn tiến hóa riêng từng lớp | 132 lớp dữ liệu ở `shared/class/`, tiến hóa ở 15 / 30 / 50 / 75 / 100, cuộn II / III / IV |
+| Kỹ năng viết riêng theo id trên server | một bộ xử lý đọc dữ liệu (`server/src/cast.ts`) |
+| Hiệu ứng 'Thú rơi thêm thịt, da' của Thợ săn | bỏ, chưa có chỗ trong dữ liệu lớp |
 | Code đọc save cũ (vũ khí cũ, điểm thiên phú, nhiệm vụ theo số) | không cần: file thế giới bản 5 luôn bắt đầu mới |

@@ -40,3 +40,6 @@ export function nameColor(name: string): string {
   }
   return c;
 }
+
+/** Hue (0..359) of a name or id: rings and markers that belong to someone. */
+export const nameHue = (name: string): number => hashString(name) % 360;

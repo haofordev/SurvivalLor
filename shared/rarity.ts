@@ -16,6 +16,7 @@
  */
 import { ITEMS } from './data';
 import { eqStatePlain } from './eqslot';
+import { CLASSES } from './class';
 import type { Affix, AffixId, AttrId, Attrs, ClassId, ItemId, Rarity, Slot } from './types';
 
 export interface RarityDef {
@@ -65,26 +66,20 @@ export const AFFIXES: Record<AffixId, AffixDef> = {
 
 export const AFFIX_IDS = Object.keys(AFFIXES) as AffixId[];
 
-/** Extra weight (on top of 1) for affixes that suit a class. */
-export const CLASS_AFFIX_BIAS: Record<ClassId, Partial<Record<AffixId, number>>> = {
-  warrior: { str: 3, critDmg: 2, atk: 1, pen: 1 },
-  ranger: { agi: 3, crit: 2, critDmg: 1, pen: 1 },
-  guardian: { vit: 3, def: 2, end: 2 },
-  druid: { int: 3, heal: 2, end: 1 },
-  mage: { int: 4, end: 1 },
-  berserker: { str: 3, critDmg: 2, crit: 1 },
-  necromancer: { int: 3, vit: 1, heal: 1 },
-  hunter: { agi: 3, crit: 1, pen: 2 },
-  gatherer: { str: 2, end: 3, def: 1 },
-  engineer: { int: 2, str: 1, agi: 1, def: 1 },
-  healer: { int: 3, heal: 3 },
-  assassin: { agi: 3, crit: 2, critDmg: 2 },
-  elementalist: { int: 4, critDmg: 1 },
-  summoner: { int: 3, heal: 1, end: 1 },
-  forest_saint: { str: 2, int: 2, heal: 1 },
-  night_warden: { str: 3, agi: 1, def: 1 },
-  wanderer: { str: 1, agi: 1, vit: 1, int: 1, end: 1 },
-};
+/** Extra weight (on top of 1) for affixes that suit a class: its growth, and heal / crit / defense by what its passive gives. */
+export function affixBias(cls: ClassId | null): Partial<Record<AffixId, number>> {
+  const c = cls ? CLASSES[cls] : undefined;
+  if (!c) return {};
+  const out: Partial<Record<AffixId, number>> = {};
+  for (const id of ['str', 'agi', 'vit', 'int', 'end'] as AttrId[]) if (c.growth[id] >= 0.3) out[id] = Math.min(4, 3 * c.growth[id]);
+  const m = c.passive.mods ?? {};
+  if ((m.heal ?? 0) > 0) out.heal = 2;
+  if ((m.crit ?? 0) > 0) out.crit = 2;
+  if ((m.critDmg ?? 0) > 0 || (m.melee ?? 0) > 0) out.critDmg = 1;
+  if ((m.pen ?? 0) > 0) out.pen = 2;
+  if ((m.def ?? 0) > 0 || (m.guard ?? 0) > 0 || (m.block ?? 0) > 0) out.def = 2;
+  return out;
+}
 
 /** Rarity weights of a crafted weapon / gear piece. */
 export const CRAFT_RARITY_WEIGHTS: number[] = [70, 24, 6, 0, 0, 0];
@@ -138,7 +133,7 @@ export function rollRarity(weights: number[], rand: () => number = Math.random):
 export function rollAffixes(rarity: Rarity, cls: ClassId | null, rand: () => number = Math.random): Affix[] {
   const n = RARITIES[rarity].affixes;
   const mult = RARITIES[rarity].affixMult;
-  const bias = cls ? CLASS_AFFIX_BIAS[cls] : {};
+  const bias = affixBias(cls);
   const pool = [...AFFIX_IDS];
   const out: Affix[] = [];
   while (out.length < n && pool.length) {

@@ -1,5 +1,4 @@
 /** Joins every class file: the one place the engine, the server and the client read classes, skills, minions and ascensions from. */
-import type { ItemId } from '../types';
 import archer from './archer';
 import { ASCENSIONS } from './ascension';
 import { skill, type SkillDef } from './build';
@@ -39,11 +38,11 @@ export type EvoScrollId = 'evo_2' | 'evo_3' | 'evo_4';
 /** What every step asks for; ClassSpec.needs overrides keys. Stages 5–6 (and 4 outside the summoner line) are ascensions. */
 export const STAGE_NEEDS: Record<ClassStage, EvolveNeeds> = {
   1: { level: STAGE_LEVEL[1], mastery: 0 },
-  2: { level: STAGE_LEVEL[2], mastery: 3, scroll: 'evo_2' as ItemId, materials: { coin: 150 } },
-  3: { level: STAGE_LEVEL[3], mastery: 7, scroll: 'evo_3' as ItemId, materials: { coin: 800, relic: 1 } },
-  4: { level: STAGE_LEVEL[4], mastery: 12, scroll: 'evo_4' as ItemId, materials: { coin: 2500, relic: 3 } },
-  5: { level: STAGE_LEVEL[5], mastery: 16, materials: { coin: 6000, relic: 8 } },
-  6: { level: STAGE_LEVEL[6], mastery: 20, materials: { coin: 15000, relic: 15 } },
+  2: { level: STAGE_LEVEL[2], mastery: 3, scroll: 'evo_2', materials: { coin: 150 } },
+  3: { level: STAGE_LEVEL[3], mastery: 7, scroll: 'evo_3', materials: { coin: 800, relic: 1 } },
+  4: { level: STAGE_LEVEL[4], mastery: 12, scroll: 'evo_4', materials: { coin: 2500, relic: 3 }, trial: { kind: 'elite', n: 30 } },
+  5: { level: STAGE_LEVEL[5], mastery: 16, materials: { coin: 6000, relic: 8 }, trial: { kind: 'boss', n: 10 } },
+  6: { level: STAGE_LEVEL[6], mastery: 20, materials: { coin: 15000, relic: 15 }, trial: { kind: 'boss', n: 20 } },
 };
 /** Requirements of evolving into a class. A class's own materials come on top of the stage's coins and relics (the larger wins). */
 export function classNeeds(id: ClassId): EvolveNeeds {
@@ -101,3 +100,4 @@ export function reachable(path: ClassPath): Set<ClassId> {
 export { ASCENSIONS };
 export type { SkillDef } from './build';
 export * from './types';
+export * from './tune';

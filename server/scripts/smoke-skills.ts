@@ -1,13 +1,13 @@
 /**
  * Active skills smoke steps (shared/skills.ts, server/src/skills.ts), called from smoke.ts after dungeonMode with
- * the server still running, over real WebSockets: a level-10 character (admin setLevel) learns skills from Skill
+ * the server still running, over real WebSockets: a level-8 character (admin setLevel) learns skills from Skill
  * Scrolls (admin give sk_* then C2S use; tiered progression 2026-12-18), a level-locked scroll is refused and kept, a
- * duplicate turns into fragments, fragments + coins upgrade a level (C2S skillUpgrade), sets its bar, casts Battle Focus (SelfState focus and
+ * duplicate turns into fragments, fragments + coins upgrade a level (C2S skillUpgrade), sets its bar, casts Battle Focus (SelfState status and
  * skillCd, PlayerState cast / castN), a second cast is refused while cooling down (and by the global cooldown), then
  * the server restarts on the same data dir and the skills (levels) and the bar are still there.
  * Damage, targeting and every refusal are covered headless in test-rules.ts and test-scrolls.ts.
  */
-import { DUPLICATE_FRAGMENTS, SKILLS, SKILL_GCD_SEC, skillUpgradeCost, type ItemId, type SelfState } from '../../shared/index';
+import { DUPLICATE_FRAGMENTS, SKILLS, SKILL_GCD_SEC, SKILL_IDS, skillUpgradeCost, type ItemId, type SelfState } from '../../shared/index';
 import { ADMIN_PASSWORD, Client, assert, createAccount, login, sleep, startServer, step, stopServer, waitForLog } from './smoke-lib';
 
 export interface SkillsModeContext {
@@ -57,18 +57,20 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     pl = track(await Client.open(token, USER));
     await pl.waitFor('welcome', () => true, { timeout: 10_000 });
     let mark = pl.mark();
-    admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: 10 });
-    await pl.waitMe((me) => me.level === 10, { since: mark });
+    admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: 8 });
+    await pl.waitMe((me) => me.level === 8, { since: mark });
     // Heavy Strike is a warrior skill: awaken as a warrior (teaches it for free).
     mark = pl.mark();
     pl.send({ t: 'awaken', cls: 'warrior' });
     let me = await pl.waitMe((m) => m.cls === 'warrior' && (m.skills?.heavy_strike ?? 0) >= 1, { since: mark });
     assert((me.skills?.second_wind ?? 0) === 1, `starter skill missing: ${JSON.stringify(me.skills)}`);
-    // Execution needs level 12: refused, the scroll stays.
-    me = await giveItem('sk_execution', 1, (m) => count(m, 'sk_execution') === 1);
-    const locked = await expectToast(pl, () => pl.send({ t: 'use', slot: slotOf(me, 'sk_execution') }), /cấp 12/);
+    // A common skill above level 8: refused, the scroll stays.
+    const high = SKILL_IDS.find((id) => SKILLS[id].tree === 'common' && SKILLS[id].unlockLevel > 8)!;
+    const scroll: ItemId = `sk_${high}`;
+    me = await giveItem(scroll, 1, (m) => count(m, scroll) === 1);
+    const locked = await expectToast(pl, () => pl.send({ t: 'use', slot: slotOf(me, scroll) }), new RegExp(`cấp ${SKILLS[high].unlockLevel}`));
     await sleep(300);
-    assert(count(pl.me!, 'sk_execution') === 1 && !pl.me!.skills?.execution, 'level-locked scroll used up');
+    assert(count(pl.me!, scroll) === 1 && !pl.me!.skills?.[high], 'level-locked scroll used up');
     // Battle Focus: learned.
     me = await giveItem('sk_battle_focus', 1, (m) => count(m, 'sk_battle_focus') === 1);
     mark = pl.mark();
@@ -92,13 +94,13 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     return `${locked}; skills ${JSON.stringify(me.skills)}`;
   });
 
-  await step('skills: set the bar, cast Battle Focus (focus, skillCd, PlayerState.cast); cooldown and GCD refuse the next casts', async () => {
+  await step('skills: set the bar, cast Battle Focus (status, skillCd, PlayerState.cast); cooldown and GCD refuse the next casts', async () => {
     let mark = pl.mark();
     pl.send({ t: 'skillBar', bar: ['second_wind', 'battle_focus', 'heavy_strike'] });
     await pl.waitMe((m) => m.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,', { since: mark });
     mark = pl.mark();
     pl.send({ t: 'skill', slot: 1, x: pl.pos.x, y: pl.pos.y });
-    const me = await pl.waitMe((m) => (m.focus ?? 0) > 0, { since: mark });
+    const me = await pl.waitMe((m) => !!m.status?.some((x) => x.id === 'focus'), { since: mark });
     const cd = me.skillCd?.battle_focus ?? 0;
     assert(cd > SKILLS.battle_focus.cooldown[0] - 2 && cd <= SKILLS.battle_focus.cooldown[0], `skillCd ${JSON.stringify(me.skillCd)}`);
     assert((me.skillCd?.second_wind ?? 0) > 0, 'no global cooldown on the other skills');
@@ -108,7 +110,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     const gcd = await expectToast(pl, () => pl.send({ t: 'skill', slot: 0, x: pl.pos.x, y: pl.pos.y }), /đang hồi/);
     await sleep(SKILL_GCD_SEC * 1000 + 300);
     const cooling = await expectToast(pl, () => pl.send({ t: 'skill', slot: 1, x: pl.pos.x, y: pl.pos.y }), /đang hồi/);
-    return `focus ${me.focus} s, cd ${cd} s; "${gcd}"; "${cooling}"`;
+    return `cd ${cd} s; "${gcd}"; "${cooling}"`;
   });
 
   await step('skills: saved with the character (server restart on the same data dir keeps skills and the bar)', async () => {

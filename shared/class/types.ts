@@ -188,8 +188,7 @@ export type Ranks = number | number[];
  * everything crossed). aura: caster and players within radius. minions: only acts on the caster's minions (`minion`).
  */
 export type SkillTarget = 'enemy' | 'around' | 'direction' | 'point' | 'self' | 'dash' | 'aura' | 'minions';
-/** passive is never cast: owning it gives `passive`. */
-export type SkillKind = 'active' | 'ultimate' | 'utility' | 'passive';
+export type SkillKind = 'active' | 'ultimate' | 'utility';
 
 export interface SkillStatusIn {
   id: StatusId;
@@ -271,8 +270,6 @@ export interface SkillSpec {
    * sacrifice: the nearest minion explodes (mult, radius) or heals the caster (heal); mark: they all attack the target.
    */
   minion?: 'recall' | 'command' | 'empower' | 'sacrifice' | 'mark';
-  /** kind 'passive' only. */
-  passive?: PassiveDef;
   /** Visual effect family (client): colour and shape of the cast. Missing = from dmgType. */
   fx?: SkillFx;
 }

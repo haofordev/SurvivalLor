@@ -22,11 +22,12 @@ import {
   countItem,
   rangedOf,
 } from '../../../shared/index';
-import type { AlertId, ClassId, Inventory, ItemId, MonsterMod, MonsterTier, StatusId, SurvivalCond, Tier, WeatherKind } from '../../../shared/index';
+import type { AlertId, ClassId, Inventory, ItemId, MonsterMod, MonsterTier, NeedLine, ResourceDef, StatusId, SurvivalCond, Tier, WeatherKind } from '../../../shared/index';
 import { workPlace } from './where';
 import { el } from '../util/dom';
 import { setItemIcon } from './itemCard';
 import { itemTip, renderSlot, slotExtraSig } from './items';
+import { fmt, resourceLines } from './classText';
 import { rankEmblem } from './tier';
 import { bindTip, hideTip, showTip } from './tooltip';
 import './trade.css';
@@ -49,10 +50,18 @@ export interface HudHandlers {
   onHelp(): void;
   onRespawn(): void;
   onMenu(id: MenuId): void;
-  /** The "✨ Thức tỉnh" hint (SelfState.awakenReady). */
+  /** The call under the bars: awaken, spin, or open the class tree on the next step (setAwaken). */
   onAwaken(): void;
   /** Sleeping overlay "Dậy" button (C2S wake). */
   onWake(): void;
+}
+
+/** Class mechanics above the skill bar (SelfState res, empower, minions). */
+export interface ClassHud {
+  res: { def: ResourceDef; value: number } | null;
+  /** The next normal hit is empowered by this skill. */
+  empower: { icon: string; name: string; sec: number } | null;
+  minions: { used: number; max: number; defend?: boolean } | null;
 }
 
 interface Bar {
@@ -149,10 +158,10 @@ function makeBar(icon: string, label: string, cls: string): Bar {
   return { root, fill, text, sig: '' };
 }
 
-function setBar(b: Bar, value: number, max: number): void {
+function setBar(b: Bar, value: number, max: number, extra = 0): void {
   const v = Math.max(0, Math.round(value));
   const m = Math.max(1, Math.round(max));
-  const sig = `${v}/${m}`;
+  const sig = `${v}/${m}${extra > 0 ? ` +${extra}🛡️` : ''}`;
   if (sig === b.sig) return;
   b.sig = sig;
   b.fill.style.width = `${Math.min(100, (v / m) * 100)}%`;
@@ -208,6 +217,8 @@ export interface StatusChip {
 export class Hud {
   readonly root: HTMLElement;
   private readonly hp = makeBar('❤', 'Máu', 'bar-hp');
+  /** Absorb shield over the hp bar. */
+  private readonly shieldFill = el('div', { class: 'bar-shield' });
   private readonly hunger = makeBar('🍗', 'Đói', 'bar-hunger');
   private readonly stamina = makeBar('⚡', 'Thể lực', 'bar-stamina');
   private readonly thirst = makeBar('💧', 'Nước', 'bar-thirst');
@@ -263,6 +274,16 @@ export class Hud {
   private readonly bossPhase = el('span', { class: 'boss-phase hidden' });
   private readonly statusRow = el('div', { class: 'status-chips' });
   private readonly combatDock = el('div', { class: 'combat-dock' });
+  private readonly resFill = el('div', { class: 'res-fill' });
+  private readonly resText = el('span', { class: 'res-text' });
+  private readonly resBar = el('div', { class: 'res-bar hidden' }, [this.resFill, this.resText]);
+  private readonly empChip = el('span', { class: 'cls-chip emp hidden' });
+  private readonly minionChip = el('span', { class: 'cls-chip hidden' });
+  private readonly classRow = el('div', { class: 'class-row' }, [this.empChip, this.resBar, this.minionChip]);
+  private classView: ClassHud = { res: null, empower: null, minions: null };
+  private classSig = '';
+  private readonly trial = el('div', { class: 'trial-line hidden' });
+  private trialSig = '';
   private targetSig = '';
   private statusSig = '';
   private skillPts = -1;
@@ -369,7 +390,20 @@ export class Hud {
     this.awakenBtn.addEventListener('mousedown', (e) => e.stopPropagation());
     this.classChip.classList.add('clickable');
     this.classChip.addEventListener('click', () => h.onMenu('character'));
-    this.combatDock.append(this.statusRow);
+    this.combatDock.append(this.statusRow, this.classRow);
+    this.hp.fill.after(this.shieldFill);
+    bindTip(this.resBar, () => {
+      const r = this.classView.res;
+      return r ? { title: `${r.def.icon} ${r.def.name} ${Math.floor(r.value)}/${fmt(r.def.max)}`, color: r.def.color, lines: [r.def.desc, ...resourceLines(r.def)] } : null;
+    });
+    bindTip(this.empChip, () => {
+      const e = this.classView.empower;
+      return e ? { title: `${e.icon} ${e.name}`, lines: [`Đòn thường kế tiếp được cường hóa, còn ${Math.ceil(e.sec)} giây`] } : null;
+    });
+    bindTip(this.minionChip, () => {
+      const m = this.classView.minions;
+      return m ? { title: `🐾 Vật triệu hồi ${m.used}/${m.max}`, lines: ['Số chỗ đang dùng / tối đa', m.defend ? 'Lệnh: phòng thủ, chỉ đánh quái lại gần' : 'Lệnh: tấn công quái gần mình'] } : null;
+    });
 
     this.online.classList.add('clickable');
     this.online.addEventListener('click', () => h.onMenu('players'));
@@ -377,6 +411,8 @@ export class Hud {
     this.countdown.append(this.countMain, this.countSub);
     this.storyProg.append(this.storyFill, this.storyProgText);
     this.story.append(this.storyHead, this.storyHint, this.storyProg, this.storyReward);
+    // Phones show the card folded (title + progress); a tap opens and folds it.
+    this.story.addEventListener('click', () => this.story.classList.toggle('open'));
     this.topRight = el('div', { class: 'top-right' }, [
       el('div', { class: 'info' }, [this.clock, this.online, this.ping]),
       this.countdown,
@@ -439,6 +475,7 @@ export class Hud {
         this.settleChip,
         el('div', { class: 'xp-row' }, [this.classChip, this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
         this.awakenBtn,
+        this.trial,
         this.story,
         this.bossBar,
         this.targetBar,
@@ -499,8 +536,13 @@ export class Hud {
     this.changelogDot.classList.toggle('hidden', !on);
   }
 
-  setBars(hp: number, maxHp: number, hunger: number, maxHunger: number, stamina: number, maxStamina: number): void {
-    setBar(this.hp, hp, maxHp);
+  setBars(hp: number, maxHp: number, hunger: number, maxHunger: number, stamina: number, maxStamina: number, shield = 0): void {
+    const sh = Math.round(shield);
+    setBar(this.hp, hp, maxHp, sh);
+    if (this.shieldFill.dataset.v !== `${sh}/${maxHp}`) {
+      this.shieldFill.dataset.v = `${sh}/${maxHp}`;
+      this.shieldFill.style.width = `${Math.min(100, (sh / Math.max(1, maxHp)) * 100)}%`;
+    }
     setBar(this.hunger, hunger, maxHunger);
     setBar(this.stamina, stamina, maxStamina);
   }
@@ -534,9 +576,47 @@ export class Hud {
     this.attrDot.classList.toggle('hidden', n <= 0);
   }
 
+  /** Class resource bar, empowered hit, minions (above the skill bar). */
+  setClassHud(v: ClassHud): void {
+    this.classView = v;
+    const r = v.res;
+    const full = !!r && r.value >= r.def.max;
+    const sig = `${r ? `${r.def.name}${Math.floor(r.value * 10)}/${r.def.max}` : ''}|${v.empower ? `${v.empower.icon}${Math.ceil(v.empower.sec)}` : ''}|${v.minions ? `${v.minions.used}/${v.minions.max}${v.minions.defend}` : ''}`;
+    if (sig === this.classSig) return;
+    this.classSig = sig;
+    this.resBar.classList.toggle('hidden', !r);
+    this.resBar.classList.toggle('full', full);
+    if (r) {
+      this.resBar.style.setProperty('--res', r.def.color);
+      this.resFill.style.width = `${Math.min(100, (r.value / Math.max(1, r.def.max)) * 100)}%`;
+      this.resText.textContent = `${r.def.icon} ${r.def.name} ${Math.floor(r.value)}/${fmt(r.def.max)}`;
+    }
+    this.empChip.classList.toggle('hidden', !v.empower);
+    if (v.empower) this.empChip.textContent = `${v.empower.icon} Đòn mạnh ${Math.ceil(v.empower.sec)}s`;
+    const m = v.minions;
+    this.minionChip.classList.toggle('hidden', !m || (!m.max && !m.used));
+    if (m) this.minionChip.textContent = `🐾 ${m.used}/${m.max} ${m.defend ? '🛡️' : '⚔️'}`;
+  }
+
+  /** The class trial of the nearest evolution (null = none open or done). */
+  setTrial(n: NeedLine | null): void {
+    const sig = n ? `${n.text}|${n.have}` : '';
+    if (sig === this.trialSig) return;
+    this.trialSig = sig;
+    this.trial.classList.toggle('hidden', !n);
+    if (!n) return;
+    const fill = el('i');
+    fill.style.width = `${Math.min(100, (n.have / Math.max(1, n.want)) * 100)}%`;
+    this.trial.replaceChildren(
+      el('span', { text: `${n.icon} ${n.text}` }),
+      el('b', { text: `${Math.min(n.have, n.want).toLocaleString('vi-VN')}/${n.want.toLocaleString('vi-VN')}` }),
+      el('div', { class: 'trial-track' }, [fill]),
+    );
+  }
+
   /** Class icon + class rank crest next to the level badge (null = Survivor); `evo`: an evolution can be done now. */
-  setClass(cls: ClassId | null, rank: Tier | null, evo: boolean): void {
-    const sig = `${cls}|${rank}|${evo}`;
+  setClass(cls: ClassId | null, rank: Tier | null, evo: boolean, title: string): void {
+    const sig = `${title}|${cls}|${rank}|${evo}`;
     if (sig === this.clsSig) return;
     this.clsSig = sig;
     const c = cls ? CLASSES[cls] : null;
@@ -544,17 +624,20 @@ export class Hud {
     if (!c) return;
     this.classChip.replaceChildren(el('span', { text: c.icon }), rank ? rankEmblem(rank, 'mini') : '');
     this.classChip.classList.toggle('evo-ready', evo);
-    this.classChip.title = `${c.name}${rank ? ` · bậc lớp ${rank}` : ''}${evo ? ' · ✨ tiến hóa được!' : ''} (O: bảng Nhân vật)`;
+    this.classChip.title = `${title}${rank ? ` · bậc lớp ${rank}` : ''}${evo ? ' · ✨ tiến hóa được!' : ''} (O: bảng Nhân vật)`;
     this.classChip.style.setProperty('--cls', c.color);
   }
 
-  /** "✨ Thức tỉnh" call under the bars while SelfState.awakenReady. */
-  /** 'awaken' = the class choice is open to this player, 'spin' = a wheel is still to be spun. */
-  setAwaken(what: 'awaken' | 'spin' | null): void {
+  /** The call under the bars: 'awaken' = the class choice is open, 'spin' = a wheel is still to be spun, 'evolve' = a next class step is ready. */
+  setAwaken(what: 'awaken' | 'spin' | 'evolve' | null): void {
+    if (this.awakenBtn.dataset.what === String(what)) return;
+    this.awakenBtn.dataset.what = String(what);
     this.awakenBtn.classList.toggle('hidden', !what);
     if (!what) return;
-    this.awakenBtn.querySelector('b')!.textContent = what === 'spin' ? 'Vòng quay' : 'Thức tỉnh';
-    this.awakenBtn.querySelector('small')!.textContent = what === 'spin' ? 'Bạn còn lượt quay' : 'Chọn lớp của bạn';
+    const [icon, title, sub] = { awaken: ['✨', 'Thức tỉnh', 'Chọn lớp của bạn'], spin: ['✨', 'Vòng quay', 'Bạn còn lượt quay'], evolve: ['🧬', 'Tiến hóa', 'Đủ điều kiện, mở Cây lớp'] }[what];
+    this.awakenBtn.querySelector('.awaken-hint-icon')!.textContent = icon;
+    this.awakenBtn.querySelector('b')!.textContent = title;
+    this.awakenBtn.querySelector('small')!.textContent = sub;
   }
 
   setSkillPoints(n: number): void {
@@ -686,9 +769,6 @@ export class Hud {
     this.countSub.textContent = sub ?? '';
     this.countSub.classList.toggle('hidden', !sub);
   }
-
-  /** Obsolete (build mode 2026-12-18: warnings are alert icons, setAlerts). Kept so old callers compile; ignored. */
-  setDanger(_text: string | null): void {}
 
   /**
    * HUD alerts (SelfState.alerts): one icon per alert under the bars, tooltip on hover / tap with ALERTS[id].name and

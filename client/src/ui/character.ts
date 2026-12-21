@@ -6,7 +6,7 @@
  * - middle: the five attributes (class + allocated + rank + item affixes) with + buttons (C2S attrAdd, shift-click
  *   +5), unspent points and a free reset (C2S attrReset, two-step confirm); class passive; rank effects and traits;
  * - right: the power overview from PowerStats (computePower on the client, same numbers as the server), worn equipment;
- * - below, full width: the class path (classPath.ts): awakening, line history, evolution tree, requirements, evolve.
+ * - below, full width: the class path in one line, the next step's requirements, the class tree (classPath.ts) button.
  */
 import {
   ATTR_IDS,
@@ -15,14 +15,19 @@ import {
   ATTR_POINTS_PER_LEVEL,
   ATTR_SCALING,
   ATTR_SOFT_LEVEL,
+  ASCENSION,
+  AWAKEN_LEVEL,
   CLASSES,
   CLASS_CHANGE_COMBAT_SEC,
-  CLASS_STAGE,
   MASTERY_MAX,
   NO_CLASS_NAME,
   GEAR_PARTS,
   GEAR_PART_INFO,
   classAttrs,
+  classTitle,
+  evolutionStatus,
+  pathStage,
+  rankPassiveMult,
   critChance,
   masteryBonus,
   EQ_TIERS,
@@ -34,9 +39,10 @@ import {
   rankAttrBonus,
   weaponStats,
 } from '../../../shared/index';
-import type { AttrId, C2S, ClassId, Look, PowerStats, SelfState } from '../../../shared/index';
+import type { AttrId, C2S, Look, PassiveDef, PassiveMods, PowerStats, SelfState } from '../../../shared/index';
 import { el } from '../util/dom';
-import { ClassPath, rankLines, rankTraitRows } from './classPath';
+import { evolutionCtx, needList, rankLines, rankTraitRows } from './classPath';
+import { modLines, passiveLines, pct, resourceLines, whenText } from './classText';
 import { LookEditor } from './classPicker';
 import { itemTip, renderSlot } from './items';
 import { Panel } from './panel';
@@ -52,6 +58,8 @@ export interface CharacterDeps {
   send(msg: C2S): void;
   /** Opens the Class Awakening (SelfState.awakenReady; classPicker.ts mode 'awaken'). */
   openAwaken(): void;
+  /** Opens the class tree. */
+  openTree(): void;
   /** Seconds since the own player last dealt or took damage (client estimate). */
   sinceCombat(): number;
 }
@@ -67,6 +75,9 @@ const ATTR_POINT: Record<AttrId, string> = {
   int: `+${ATTR_SCALING.intMagic * 100}% sát thương phép, +${ATTR_SCALING.intHeal * 100}% hồi máu mỗi điểm; hồi chiêu phép nhanh dần`,
   end: `+${ATTR_SCALING.endStamina * 100}% thể lực tối đa, +${ATTR_SCALING.endRegen * 100}% hồi thể lực, +${ATTR_SCALING.endDef} thủ mỗi điểm`,
 };
+
+/** Passive bonuses that no row of the power table shows. */
+const EXTRA_MODS = new Set<keyof PassiveMods>(['thorns', 'statusDur', 'dot', 'lifesteal', 'killHeal', 'killCd', 'minionDmg', 'minionHp', 'minionMax', 'minionSec', 'minionShare', 'gather', 'gatherXp', 'itemHeal', 'illness', 'turret', 'repair', 'xp']);
 
 interface AttrRow {
   total: HTMLElement;
@@ -95,7 +106,7 @@ export class CharacterPanel extends Panel {
   private readonly milestoneBox = el('div', { class: 'ch-miles' });
   private readonly rankH = el('div', { class: 'ch-h', text: 'Bậc lớp' });
   private readonly rankInfo = el('div', { class: 'ch-rank-info' });
-  private readonly path: ClassPath;
+  private readonly path = el('div', { class: 'ch-way' });
   private stopAnim: (() => void) | null = null;
   private sig = '';
   private resetTimer = 0;
@@ -105,7 +116,6 @@ export class CharacterPanel extends Panel {
     onClose: () => void,
   ) {
     super('🧙 Nhân vật', 'panel-character', onClose);
-    this.path = new ClassPath({ getMe: () => deps.getMe(), openAwaken: () => deps.openAwaken(), evolve: (to) => deps.send({ t: 'evolve', to }) });
     bindTip(this.rankBox, () => {
       const { rank, cls } = deps.getMe();
       return { title: rank ? `Bậc lớp ${rank}` : 'Chưa có bậc lớp', lines: ['Tiềm năng của nhân vật, quay một lần lúc Thức tỉnh. Tiến hóa không đổi bậc.', ...(rank ? rankLines(cls, rank) : [])] };
@@ -166,7 +176,7 @@ export class CharacterPanel extends Panel {
       this.points,
       attrList,
       el('div', { class: 'ch-row-end' }, [el('span', { class: 'muted ch-hint', text: 'Shift + bấm: +5 điểm' }), this.resetBtn]),
-      el('div', { class: 'ch-h', text: 'Nội tại lớp' }),
+      el('div', { class: 'ch-h', text: 'Nội tại và cơ chế' }),
       this.passive,
       this.rankH,
       this.rankInfo,
@@ -177,7 +187,7 @@ export class CharacterPanel extends Panel {
       el('div', { class: 'ch-h', text: 'Trang bị' }),
       this.equip,
     ]);
-    this.body.append(el('div', { class: 'ch-grid' }, [left, mid, right]), el('div', { class: 'ch-h ch-path-h', text: '🧬 Con đường lớp' }), this.path.root);
+    this.body.append(this.path, el('div', { class: 'ch-grid' }, [left, mid, right]));
   }
 
   show(): void {
@@ -187,6 +197,7 @@ export class CharacterPanel extends Panel {
       const me = this.deps.getMe();
       return {
         cls: me.cls,
+        asc: me.asc?.[me.asc.length - 1] ?? null,
         look: this.previewLook ?? me.look,
         armor: me.equip?.armor?.item ?? null,
         held: me.inv[me.sel]?.item ?? null,
@@ -200,7 +211,6 @@ export class CharacterPanel extends Panel {
     this.stopAnim?.();
     this.stopAnim = null;
     this.toggleLook(false);
-    this.path.reset();
     this.resetConfirm();
   }
 
@@ -210,14 +220,14 @@ export class CharacterPanel extends Panel {
     const p = this.deps.getPower();
     const calm = this.deps.sinceCombat() >= CLASS_CHANGE_COMBAT_SEC;
     const eqSig = GEAR_PARTS.map((g) => JSON.stringify(me.equip?.[g] ?? null)).join('');
-    const sig = [me.level, me.xp, me.cls, (me.line ?? []).join(','), me.rank, JSON.stringify(me.mastery), JSON.stringify(me.smith), JSON.stringify(me.feats), me.dead, JSON.stringify(me.alloc), JSON.stringify(me.look), eqSig, JSON.stringify(me.inv), me.awakenReady, calm, me.maxHp, me.maxStamina].join('|');
+    const sig = [me.level, me.xp, me.cls, (me.line ?? []).join(','), (me.asc ?? []).join(','), Math.floor(me.res ?? 0), JSON.stringify(me.auras), JSON.stringify(me.trial), me.rank, JSON.stringify(me.mastery), JSON.stringify(me.smith), JSON.stringify(me.feats), me.dead, JSON.stringify(me.alloc), JSON.stringify(me.look), eqSig, JSON.stringify(me.inv), me.awakenReady, calm, me.maxHp, me.maxStamina].join('|');
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
     const c = me.cls ? CLASSES[me.cls] : null;
-    this.badge.textContent = c ? `${c.icon} ${c.name}` : `🧍 ${NO_CLASS_NAME}`;
+    this.badge.textContent = c ? `${c.icon} ${classTitle(me.line ?? [], me.asc ?? [])}` : `🧍 ${NO_CLASS_NAME}`;
     this.badge.style.setProperty('--cls', c?.color ?? '#777');
-    if (me.cls) this.badge.append(stageMark(CLASS_STAGE[me.cls]));
+    if (me.cls) this.badge.append(stageMark(pathStage(me.line ?? [], me.asc ?? []) || 1));
     else this.badge.append(el('small', { class: 'ch-nostage', text: 'Chưa thức tỉnh' }));
     const rank = me.rank ?? null;
     this.rankBox.replaceChildren(rankEmblem(rank, 'big'), el('small', { text: 'Bậc lớp' }));
@@ -255,7 +265,7 @@ export class CharacterPanel extends Panel {
     this.rating.replaceChildren(el('small', { text: 'Lực chiến' }), el('b', { text: p.rating.toLocaleString('vi-VN') }));
 
     // Attributes.
-    const base = classAttrs(me.cls, me.level);
+    const base = classAttrs(me.line ?? [], me.level, me.asc ?? []);
     const rankB = rankAttrBonus(me.cls, rank);
     for (const a of ATTR_IDS) {
       const r = this.attrRows.get(a)!;
@@ -275,7 +285,7 @@ export class CharacterPanel extends Panel {
     this.points.classList.toggle('has', p.attrPoints > 0);
     const spent = ATTR_IDS.reduce((n, a) => n + Math.max(0, Math.floor(me.alloc?.[a] ?? 0)), 0);
     this.resetBtn.disabled = spent === 0;
-    this.passive.textContent = c ? c.passive : 'Chưa có lớp nên chưa có nội tại. Thức tỉnh ở cấp 5 để có lớp.';
+    this.renderPassives(me, p);
     this.rankH.classList.toggle('hidden', !rank);
     this.rankInfo.classList.toggle('hidden', !rank);
     if (rank) {
@@ -287,7 +297,55 @@ export class CharacterPanel extends Panel {
 
     this.renderStats(me, p);
     this.renderEquip(me);
-    this.path.render(calm);
+    this.renderWay(me, calm);
+  }
+
+  /** The way so far, the nearest step and the buttons (top of the panel). */
+  private renderWay(me: SelfState, calm: boolean): void {
+    const line = me.line ?? [];
+    const asc = me.asc ?? [];
+    const steps = [`🧍 ${NO_CLASS_NAME}`, ...line.map((id) => `${CLASSES[id].icon} ${CLASSES[id].name}`), ...asc.map((id) => `${ASCENSION[id].icon} ${ASCENSION[id].title}`)];
+    const tree = el('button', { class: 'btn btn-small', type: 'button', text: '🌳 Cây lớp', onclick: () => this.deps.openTree() });
+    let hint: Node | string;
+    let main: HTMLElement | null = null;
+    if (!line.length) {
+      hint = me.awakenReady ? 'Bạn đã sẵn sàng thức tỉnh: chọn một lớp cơ bản.' : `Thức tỉnh ở cấp ${AWAKEN_LEVEL}. Xem trước mọi lớp trong Cây lớp.`;
+      if (me.awakenReady) main = el('button', { class: 'btn btn-primary ch-awaken-btn', type: 'button', text: '✨ Thức tỉnh', onclick: () => this.deps.openAwaken() });
+    } else {
+      const next = evolutionStatus(evolutionCtx(me)).filter((e) => !e.secret);
+      const ready = next.filter((e) => e.ok).length;
+      const best = [...next].sort((a, b) => b.needs.filter((n) => n.ok).length - a.needs.filter((n) => n.ok).length)[0];
+      if (ready) {
+        hint = calm ? (ready > 1 ? `Có ${ready} hướng đi tiếp được ngay bây giờ.` : 'Có một bước tiến hóa đi được ngay bây giờ.') : `Đi tiếp được khi ${CLASS_CHANGE_COMBAT_SEC} giây không đánh nhau.`;
+        main = el('button', { class: 'btn btn-primary ch-awaken-btn', type: 'button', text: '🧬 Tiến hóa', onclick: () => this.deps.openTree() });
+      } else if (best) hint = needList(best.needs.filter((n) => !n.ok));
+      else hint = 'Bạn đã đi hết con đường của lớp này.';
+    }
+    this.path.classList.toggle('ready', !!main);
+    this.path.replaceChildren(
+      el('div', { class: 'ch-way-line' }, steps.map((t, i) => el('span', { class: i === steps.length - 1 ? 'now' : '', text: t }))),
+      el('div', { class: 'ch-way-hint' }, [hint]),
+      el('div', { class: 'ch-way-btns' }, [main, tree]),
+    );
+  }
+
+  /** Passives of every class on the way at the own rank, the ascensions, the class resource, auras of minions near. */
+  private renderPassives(me: SelfState, p: PowerStats): void {
+    if (!me.cls) {
+      this.passive.replaceChildren(`Chưa có lớp nên chưa có nội tại. Thức tỉnh ở cấp ${AWAKEN_LEVEL} để có lớp.`);
+      return;
+    }
+    const k = rankPassiveMult(me.rank ?? null);
+    const row = (d: PassiveDef, from: string, mult: number): HTMLElement =>
+      el('div', { class: 'ch-pas' }, [el('span', { class: 'ch-stat-icon', text: d.icon }), el('div', {}, [el('b', { text: d.name }), el('small', { text: ` · ${from}` }), el('div', { text: passiveLines(d, mult).join('; ') || d.desc })])]);
+    const r = p.resource;
+    const aura = (me.auras ?? []).flatMap((m) => modLines(m));
+    this.passive.replaceChildren(
+      ...(me.line ?? []).map((id) => row(CLASSES[id].passive, CLASSES[id].name, k)),
+      ...(me.asc ?? []).map((id) => row(ASCENSION[id].passive, ASCENSION[id].title, 1)),
+      r ? el('div', { class: 'ch-pas' }, [el('span', { class: 'ch-stat-icon', text: r.icon }), el('div', {}, [el('b', { text: r.name, style: `color:${r.color}` }), el('small', { text: ' · cơ chế riêng' }), el('div', { text: resourceLines(r).join('. ') })])]) : '',
+      aura.length ? el('div', { class: 'ch-pas' }, [el('span', { class: 'ch-stat-icon', text: '🐾' }), el('div', {}, [el('b', { text: 'Vật triệu hồi ở gần' }), el('div', { text: aura.join('; ') })])]) : '',
+    );
   }
 
   private renderStats(me: SelfState, p: PowerStats): void {
@@ -298,12 +356,12 @@ export class CharacterPanel extends Panel {
     const rows: [string, string, string, string?][] = [
       ['⚔️', 'Sát thương cận chiến', signedPct(pctOf(p.meleeMult)), 'Từ Sức mạnh và nội tại lớp. Nhân với sát thương vũ khí.'],
       ['🏹', 'Sát thương tầm xa', signedPct(pctOf(p.rangedMult)), 'Cung: từ Nhanh nhẹn và nội tại lớp.'],
-      ['🔮', 'Sát thương phép', signedPct(pctOf(p.magicMult)), 'Gậy và kỹ năng phép: từ Trí tuệ và nội tại lớp.'],
+      ['🔮', 'Sát thương phép', signedPct(pctOf(p.magicMult)), 'Trượng, đũa, ma thư và kỹ năng phép: từ Trí tuệ và nội tại lớp.'],
       ['🗡️', 'Công (đồ)', `+${Math.round(p.atk)}%`, 'Từ trang bị và chỉ số phụ: mọi đòn × (1 + công / 100).'],
       ['💥', 'Chí mạng', `${Math.round(crit * 100)}%`, `Vũ khí đang cầm ${Math.round(ws.crit * 100)}% + thưởng ${Math.round(p.critBonus * 100)}% (Nhanh nhẹn, lớp, đồ).`],
       ['✴️', 'Sát thương chí mạng', `×${p.critMult.toFixed(2).replace('.', ',')}`],
       ['⏱️', 'Tốc độ đánh', signedPct(Math.round((1 / p.attackSpeedMult - 1) * 100)), 'Từ Nhanh nhẹn (giảm dần hiệu quả).'],
-      ['🛡️', 'Thủ', `${Math.round(p.def)} · giảm ${reduce}%`, 'Sát thương nhận × 100 / (100 + thủ). Từ trang bị, Bền bỉ, lớp Hiệp sĩ.'],
+      ['🛡️', 'Thủ', `${Math.round(p.def)} · giảm ${reduce}%`, 'Sát thương nhận × 100 / (100 + thủ). Từ trang bị, Bền bỉ, nội tại lớp.'],
       ['🪓', 'Xuyên giáp', String(Math.round(p.pen)), 'Bỏ qua bấy nhiêu giáp của quái.'],
       ['💚', 'Sức hồi máu', signedPct(pctOf(p.healMult))],
       ['🏃', 'Tốc độ chạy', signedPct(pctOf(p.moveMult))],
@@ -311,15 +369,20 @@ export class CharacterPanel extends Panel {
       ['⚡', 'Thể lực tối đa', String(me.maxStamina)],
     ];
     if (p.takenMult < 1) rows.push(['🧱', 'Nhận sát thương', signedPct(pctOf(p.takenMult))]);
-    if (p.magicCdMult < 0.995) rows.push(['⏳', 'Hồi chiêu phép', signedPct(pctOf(p.magicCdMult))]);
-    if (p.skillStaminaMult < 1) rows.push(['🌿', 'Thể lực kỹ năng', signedPct(pctOf(p.skillStaminaMult))]);
+    if (Math.abs(p.skillDmgMult - 1) > 0.004) rows.push(['✨', 'Sát thương kỹ năng', signedPct(pctOf(p.skillDmgMult)), 'Chỉ tính cho kỹ năng, không tính cho đòn thường.']);
+    if (Math.abs(p.skillCdMult - 1) > 0.004) rows.push(['⏳', 'Hồi chiêu', signedPct(pctOf(p.skillCdMult))]);
+    if (p.magicCdMult < 0.995) rows.push(['🌀', 'Hồi chiêu phép', signedPct(pctOf(p.magicCdMult)), 'Thêm vào Hồi chiêu, chỉ cho kỹ năng phép. Từ Trí tuệ.']);
+    if (Math.abs(p.skillStaminaMult - 1) > 0.004) rows.push(['🌿', 'Thể lực kỹ năng', signedPct(pctOf(p.skillStaminaMult))]);
+    if (p.block > 0) rows.push(['🔰', 'Đỡ đòn', pct(p.block), 'Cần cầm khiên hoặc vũ khí cận chiến hai tay.']);
     if (p.rangeBonus > 0) rows.push(['🎯', 'Tầm cung', `+${String(p.rangeBonus).replace('.', ',')} ô`]);
+    const extra = [...modLines(Object.fromEntries(Object.entries(p.mods).filter(([k]) => EXTRA_MODS.has(k as keyof PassiveMods)))), ...p.when.map(whenText)];
     this.stats.replaceChildren(
       ...rows.map(([icon, name, v, tip]) => {
         const row = el('div', { class: 'ch-stat' }, [el('span', { class: 'ch-stat-icon', text: icon }), el('span', { class: 'ch-stat-name', text: name }), el('b', { text: v })]);
         if (tip) bindTip(row, () => ({ title: `${icon} ${name}`, lines: [tip] }));
         return row;
       }),
+      ...extra.map((t) => el('div', { class: 'ch-stat-extra', text: t })),
     );
   }
 
@@ -381,13 +444,5 @@ export class CharacterPanel extends Panel {
     this.deps.send({ t: 'look', look: this.editor.value });
     toast('🎨 Đã lưu ngoại hình', 'info', 1500);
     this.toggleLook(false);
-  }
-
-  /** Opens the panel on class `cls` of the evolution tree (an evolution scroll used from the bag). */
-  showEvolution(cls: ClassId): void {
-    this.path.focus(cls);
-    if (this.isOpen) this.refresh(true);
-    else this.show();
-    window.setTimeout(() => this.path.root.scrollIntoView({ block: 'nearest' }), 0);
   }
 }

@@ -40,10 +40,11 @@ export function rankEmblem(rank: Tier | null, size: 'big' | 'mid' | 'mini' = 'mi
   return e;
 }
 
-/** Class STAGE as diamonds: ◆◆◇◇ + "Giai đoạn 2/4 · Tiến hóa". */
+const STAGES = Object.keys(STAGE_NAMES).map(Number) as ClassStage[];
+/** Class STAGE as diamonds: ◆◆◇◇◇◇ + "Giai đoạn 2 · Chuyên môn". */
 export function stageMark(stage: ClassStage, withText = true): HTMLElement {
-  return el('span', { class: 'stage-mark', title: `Giai đoạn ${stage}/4: ${STAGE_NAMES[stage]}` }, [
-    el('span', { class: 'stage-gems' }, ([1, 2, 3, 4] as const).map((i) => el('i', { class: i <= stage ? 'on' : '' }))),
+  return el('span', { class: 'stage-mark', title: `Giai đoạn ${stage}/${STAGES.length}: ${STAGE_NAMES[stage]}` }, [
+    el('span', { class: 'stage-gems' }, STAGES.map((i) => el('i', { class: i <= stage ? 'on' : '' }))),
     withText ? el('span', { text: `Giai đoạn ${stage} · ${STAGE_NAMES[stage]}` }) : null,
   ]);
 }

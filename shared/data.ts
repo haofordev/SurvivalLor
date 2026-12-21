@@ -4,14 +4,13 @@
  * Talents and XP live in progression.ts.
  */
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem, type BlueprintId, type ProcState } from './survival';
-import { SKILLS, SKILL_IDS, type SkillId } from './skills';
-import { CLASSES } from './classes';
-import { AWAKEN_LEVEL, EVO_SCROLLS, EVO_SCROLL_CLASSES, setEvolutionItemNames } from './awakening';
+import { SKILLS, SKILL_IDS, STAGE_LEVEL, STAGE_NAMES, type SkillId } from './class';
+import { AWAKEN_LEVEL, EVO_SCROLL_STAGES, evoScrollItem, setEvolutionItemNames, type EvoScrollStage } from './awakening';
 import { scrollBound, skillScrollItem } from './scrolls';
 import { EQ_BASES, EQ_BASE_IDS, EQ_TIERS, EQ_TIER_IDS, eqId, eqName, eqStats, type EqBase, type EqItemId, type EqTier } from './equipment';
 import { EQ_FAMILIES, PLAN_FAMILIES, PLAN_TIERS, SMITH_MATERIALS, planId, planItem, type PlanId, type PlanItemId, type SmithMaterialId } from './smithing';
 import { CRAFT_STATIONS, STATIONS, type CraftStation, type MadeAt } from './stations';
-import type { BiomeId, ClassId, BuildingType, Cost, EvoScrollClass, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StatusId, TreasureTier } from './types';
+import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
 
@@ -70,8 +69,8 @@ export interface ItemDef {
   plan?: PlanId;
   /** Using it removes poison, bleed and burn (antidote). */
   cleanse?: boolean;
-  /** Evolution scroll (Cuộn tiến hóa, evo_*): consumed by evolving into this class (C2S evolve, awakening.ts); using it opens the evolution panel. */
-  evoScroll?: ClassId;
+  /** Evolution scroll (Cuộn tiến hóa, evo_2 / 3 / 4): the class stage it is needed for (C2S evolve); using it opens the class tree. */
+  evoScroll?: EvoScrollStage;
   // ---- Survival 2026-12-18 (survival.ts)
   /** Thirst restored when used: PERCENT of max thirst (fix round 2026-12-18, was a fraction); negative = thirstier. */
   thirst?: number;
@@ -119,12 +118,12 @@ function blueprintItems(): Record<`bp_${BlueprintId}`, ItemDef> {
   return out;
 }
 
-/** The evo_* evolution scroll items, one per class whose evolution needs a scroll (awakening.ts EVO_SCROLLS); tradeable. */
-function evoScrollItems(): Record<`evo_${EvoScrollClass}`, ItemDef> {
-  const out = {} as Record<`evo_${EvoScrollClass}`, ItemDef>;
-  for (const c of EVO_SCROLL_CLASSES) {
-    const item = EVO_SCROLLS[c] as `evo_${EvoScrollClass}`;
-    out[item] = { id: item, name: `Cuộn tiến hóa: ${CLASSES[c].name}`, icon: '📜', kind: 'resource', maxStack: STACK_MAX, evoScroll: c };
+/** The evolution scroll items, one per class stage 2–4; tradeable. */
+function evoScrollItems(): Record<'evo_2' | 'evo_3' | 'evo_4', ItemDef> {
+  const out = {} as Record<'evo_2' | 'evo_3' | 'evo_4', ItemDef>;
+  for (const s of EVO_SCROLL_STAGES) {
+    const item = evoScrollItem(s);
+    out[item] = { id: item, name: `Cuộn tiến hóa ${STAGE_NAMES[s]} (cấp ${STAGE_LEVEL[s]})`, icon: '📜', kind: 'resource', maxStack: STACK_MAX, evoScroll: s };
   }
   return out;
 }
@@ -220,7 +219,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   antidote: { id: 'antidote', name: 'Thuốc giải', icon: '🧴', kind: 'medical', maxStack: STACK_MAX, heal: 10, cleanse: true },
   /** Reforge stone: re-rolls the affixes of one weapon / gear piece (C2S reforge, rarity.ts). */
   reforge_stone: { id: 'reforge_stone', name: 'Đá rèn', icon: '💠', kind: 'resource', maxStack: STACK_MAX },
-  // Evolution scrolls (Cuộn tiến hóa, awakening round 2026-12-18): one per class that needs a scroll.
+  // Evolution scrolls (Cuộn tiến hóa, awakening round 2026-12-18): one per class stage 2–4.
   ...evoScrollItems(),
   // ---- Survival 2026-12-18 (survival.ts). Water ladder: dirty < filtered < water (clean) < pure.
   empty_bottle: { id: 'empty_bottle', name: 'Bình rỗng', icon: '🍶', kind: 'resource', maxStack: STACK_MAX },
@@ -898,6 +897,10 @@ export const RECIPES: RecipeDef[] = [
   { id: 'feast', out: 'feast', qty: 1, cost: { cooked_meat: 3, fish_cooked: 2, potato: 2, carrot: 2, mushroom: 2, water: 2 }, returns: { empty_bottle: 2 }, level: 45, station: 'cook_station', lv: 5 },
   // Enchanter
   { id: 'reforge_stone', out: 'reforge_stone', qty: 1, cost: { golem_core: 1, shadow_essence: 1, bone_dust: 2, coin: 20 }, station: 'enchant_table', lv: 1 },
+  // Evolution scrolls (classes, rework phase 3): written at the summoning altar.
+  { id: 'evo_2', out: 'evo_2', qty: 1, station: 'summon_altar', lv: 1, level: 12, cost: { skill_fragment: 12, coin: 200, bone_dust: 3 } },
+  { id: 'evo_3', out: 'evo_3', qty: 1, station: 'summon_altar', lv: 3, level: 26, cost: { skill_fragment: 40, coin: 800, shadow_essence: 3, relic: 1 } },
+  { id: 'evo_4', out: 'evo_4', qty: 1, station: 'summon_altar', lv: 5, level: 46, cost: { skill_fragment: 90, coin: 2500, golem_core: 4, relic: 3 } },
 ];
 
 // ---------------------------------------------------------------- Story (kịch bản sinh tồn)
@@ -1182,5 +1185,5 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
   },
 };
 
-// Item names for awakening.ts evolutionStatus reasons (awakening.ts cannot import this file: cycle).
-setEvolutionItemNames((item) => ITEMS[item]?.name ?? item);
+// Item names for awakening.ts requirement lines (awakening.ts cannot import this file: cycle).
+setEvolutionItemNames((item) => ({ name: ITEMS[item]?.name ?? item, icon: ITEMS[item]?.icon ?? '📦' }));

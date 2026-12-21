@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
   BODY_NORMAL,
-  CLASS_PASSIVES,
+  CLASSES,
   CRAFT_RARITY_WEIGHTS,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
@@ -303,8 +303,8 @@ function testSeed(seed: number): void {
     reset(A.p, { scholar: 'SS' });
     hooks.setTalentRandom(() => 0);
     assert(scaledXp(A.p, 100) === 132, `scaled ${scaledXp(A.p, 100)}`);
-    const wand = hooks.xpGainMult({ eff: A.p.eff, cls: 'wanderer', rank: null });
-    assert(near(wand, 1.32 * (1 + CLASS_PASSIVES.wanderer.xp)), `wanderer ${wand}`);
+    const wand = hooks.xpGainMult({ eff: A.p.eff, power: { ...A.p.power, mods: { xp: CLASSES.wanderer.passive.mods!.xp } } });
+    assert(near(wand, 1.32 * (1 + CLASSES.wanderer.passive.mods!.xp!)), `wanderer ${wand}`);
     const lvl = A.p.level;
     const xp0 = A.p.xp;
     A.p.level = 29;

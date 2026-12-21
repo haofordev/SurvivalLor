@@ -12,7 +12,7 @@
 import { ITEMS, RECIPES, type RecipeDef } from './data';
 import { eqOf } from './equipment';
 import { SCROLL_CRAFT_FRAGMENTS, skillScrollItem } from './scrolls';
-import { SKILLS, type SkillId } from './skills';
+import { SKILLS, type SkillId } from './class';
 import { REFINE_MAX_QTY, REFINE_RECIPES, SMITH_RECIPES, refineBlock, refineRecipe, smithBlock, smithRecipe, type SmithBlock, type SmithView } from './smithing';
 import { CRAFT_STATIONS, stationNeedText, stationServes, type CraftStation, type MadeAt } from './stations';
 import { BLUEPRINTS } from './survival';
@@ -60,6 +60,7 @@ function categoryOf(item: ItemId): CraftCategory {
   const e = eqOf(item);
   if (e) return d.kind === 'weapon' ? 'weapon' : e.base === 'ring' || e.base === 'amulet' ? 'jewel' : 'armor';
   if (item === 'arrow') return 'ammo';
+  if (d.evoScroll) return 'scroll';
   if (d.gear) return 'clothing';
   if (d.kind === 'tool') return 'tool';
   if (d.kind === 'food') return 'food';

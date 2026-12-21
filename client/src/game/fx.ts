@@ -13,12 +13,16 @@
  * bolt), spirit (wisp dart), dash (afterimage streak), roots (vines rising in radius r for dur), poison (green cloud
  * radius r for dur), aura (expanding blue ring), heal_area (green circle with rising sparkles for dur), status (icon
  * pop, text = StatusId), phase (boss phase change: big shockwave + flash). Pixel icons come from art/icons.ts.
+ * Class rework 2026-12-21: any kind may carry a `skin` (art/skins.ts: colours, particle picture, ground texture). New kinds:
+ * zone (lasting area; sent again = refreshed / moved), trap (armed ring, gone when a burst lands on it), chain (beam or
+ * lightning x,y → x2,y2), pull (ring closing on x,y), shield (bubble pop), gain (class resource full), block, minion_die.
  *
  * Everything is pooled (free lists per kind) and capped, so a busy fight does not allocate every frame.
  */
 import { COMBAT, STATUSES } from '../../../shared/index';
 import type { S2C, StatusId } from '../../../shared/index';
 import { ICON } from './art/icons';
+import { SKINS, type Skin } from './art/skins';
 import { drawEmoji } from './sprites';
 
 type FxMsg = Extract<S2C, { t: 'fx' }>;
@@ -84,6 +88,7 @@ interface Ground {
   a: number;
   t0: number;
   dur: number;
+  skin: Skin | null;
 }
 
 type ProjKind = 'arrow' | 'rock' | 'shot' | 'bolt' | 'bone' | 'dark' | 'spirit';
@@ -102,11 +107,12 @@ interface Proj {
   h1: number;
   spin: number;
   tint: BoltTint | null;
+  skin: Skin | null;
 }
 
-/** Lasting area effects (roots, poison cloud, heal circle, aura ring, phase shockwave, dash streak, status pop). */
+/** Effects with an age: lasting areas (roots, poison, heal, zone, trap) and short ones (all others). */
 interface Area {
-  kind: 'roots' | 'poison' | 'heal' | 'aura' | 'phase' | 'dash' | 'status';
+  kind: 'roots' | 'poison' | 'heal' | 'aura' | 'phase' | 'dash' | 'status' | 'zone' | 'trap' | 'chain' | 'pull' | 'shield' | 'gain' | 'block';
   x: number;
   y: number;
   x2: number;
@@ -116,7 +122,11 @@ interface Area {
   dur: number;
   seed: number;
   text: string;
+  skin: Skin | null;
 }
+
+/** Kinds that stay for the duration the server sent. */
+const LASTING = new Set<Area['kind']>(['roots', 'poison', 'heal', 'zone', 'trap']);
 
 interface Part {
   x: number;
@@ -133,6 +143,8 @@ interface Part {
   /** Grows with age (smoke). */
   grow: number;
   color: string;
+  /** Pixel picture instead of a round dot. */
+  ic: HTMLCanvasElement | null;
 }
 
 /** Swap-remove with a free list: arrays never shrink their backing objects. */
@@ -171,18 +183,86 @@ class Pool<T> {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+/** Ground texture of a skin inside radius r (world tile units): rune star, stains, cracks, scorched ring or spirals. */
+function groundMark(ctx: CanvasRenderingContext2D, k: Skin, x: number, y: number, r: number, alpha: number, seed: number, now: number): void {
+  const TAU = Math.PI * 2;
+  ctx.strokeStyle = `rgba(${k.mid},${alpha.toFixed(3)})`;
+  ctx.lineWidth = 0.05;
+  ctx.beginPath();
+  if (k.ground === 'rune') {
+    const spin = now * 0.0003;
+    ctx.arc(x, y, r * 0.8, 0, TAU);
+    if (k.points) {
+      const jump = k.points === 6 ? 2 : k.points === 4 ? 1 : 2;
+      for (let i = 0; i < k.points; i++) {
+        for (const [j, first] of [[i, true], [i + jump, false]] as const) {
+          const a = spin + (j / k.points) * TAU;
+          if (first) ctx.moveTo(x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8);
+          else ctx.lineTo(x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8);
+        }
+      }
+    } else {
+      // cross with short bars
+      for (let i = 0; i < 4; i++) {
+        const c = Math.cos(spin + i * (TAU / 4));
+        const s = Math.sin(spin + i * (TAU / 4));
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + c * r * 0.8, y + s * r * 0.8);
+        ctx.moveTo(x + c * r * 0.55 - s * r * 0.14, y + s * r * 0.55 + c * r * 0.14);
+        ctx.lineTo(x + c * r * 0.55 + s * r * 0.14, y + s * r * 0.55 - c * r * 0.14);
+      }
+    }
+    ctx.stroke();
+  } else if (k.ground === 'crack') {
+    for (let i = 0; i < 7; i++) {
+      const a = seed + (i * TAU) / 7;
+      ctx.moveTo(x + Math.cos(a) * r * 0.12, y + Math.sin(a) * r * 0.12);
+      for (let j = 1; j <= 4; j++) {
+        const b = a + Math.sin(seed * 3 + i * 5 + j * 2.7) * 0.28;
+        const d = (r * (0.12 + 0.2 * j)) * (i % 2 && j === 4 ? 0.8 : 1);
+        ctx.lineTo(x + Math.cos(b) * d, y + Math.sin(b) * d);
+      }
+    }
+    ctx.stroke();
+  } else if (k.ground === 'swirl') {
+    for (let i = 0; i < 3; i++) {
+      const a = now * 0.003 + (i * TAU) / 3;
+      for (let j = 0; j <= 8; j++) {
+        const b = a + j * 0.28;
+        const d = r * (0.95 - j * 0.095);
+        if (j) ctx.lineTo(x + Math.cos(b) * d, y + Math.sin(b) * d);
+        else ctx.moveTo(x + Math.cos(b) * d, y + Math.sin(b) * d);
+      }
+    }
+    ctx.stroke();
+  } else {
+    // stains (blot) or embers in a ring (flame)
+    const flame = k.ground === 'flame';
+    ctx.fillStyle = `rgba(${flame ? k.mid : k.dark},${(alpha * 0.7).toFixed(3)})`;
+    for (let i = 0; i < 9; i++) {
+      const a = seed + i * (flame ? TAU / 9 : 2.4);
+      const d = r * (flame ? 0.72 + 0.1 * Math.sin(now * 0.004 + i * 2) : 0.8 * Math.sqrt((i + 0.3) / 9));
+      const q = r * (flame ? 0.1 : 0.1 + 0.07 * (i % 3)) * (0.9 + 0.1 * Math.sin(now * 0.003 + i));
+      ctx.moveTo(x + Math.cos(a) * d + q, y + Math.sin(a) * d);
+      ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, q, 0, TAU);
+    }
+    ctx.fill();
+  }
+}
+
 export class FxLayer {
   private readonly texts = new Pool<FloatText>(() => ({ x: 0, y: 0, text: '', color: '', size: 15, crit: false, drift: 0, t0: 0, life: 0 }), MAX_TEXT);
   private readonly telegraphs = new Pool<Telegraph>(() => ({ x: 0, y: 0, r: 0, t0: 0, dur: 0 }), 24);
-  private readonly ground = new Pool<Ground>(() => ({ kind: 'burst', x: 0, y: 0, r: 0, a: 0, t0: 0, dur: 0 }), MAX_GROUND);
-  private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0, tint: null }), MAX_PROJ);
-  private readonly areas = new Pool<Area>(() => ({ kind: 'aura', x: 0, y: 0, x2: 0, y2: 0, r: 0, t0: 0, dur: 0, seed: 0, text: '' }), 48);
-  private readonly parts = new Pool<Part>(() => ({ x: 0, y: 0, h: 0, vx: 0, vy: 0, vh: 0, g: 0, t0: 0, life: 0, size: 0, grow: 0, color: '' }), MAX_PARTS);
+  private readonly ground = new Pool<Ground>(() => ({ kind: 'burst', x: 0, y: 0, r: 0, a: 0, t0: 0, dur: 0, skin: null }), MAX_GROUND);
+  private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0, tint: null, skin: null }), MAX_PROJ);
+  private readonly areas = new Pool<Area>(() => ({ kind: 'aura', x: 0, y: 0, x2: 0, y2: 0, r: 0, t0: 0, dur: 0, seed: 0, text: '', skin: null }), 64);
+  private readonly parts = new Pool<Part>(() => ({ x: 0, y: 0, h: 0, vx: 0, vy: 0, vh: 0, g: 0, t0: 0, life: 0, size: 0, grow: 0, color: '', ic: null }), MAX_PARTS);
   /** Last number position: numbers landing on the same spot within a moment stack upward. */
   private lastNum = { x: 0, y: 0, t: -1e9, n: 0 };
 
   add(m: FxMsg, hint: FxHint = {}): void {
     const now = performance.now();
+    const k = m.skin ? SKINS[m.skin] : null;
     switch (m.kind) {
       case 'telegraph': {
         const t = this.telegraphs.get();
@@ -207,6 +287,8 @@ export class FxLayer {
         g.a = m.a ?? 0;
         g.t0 = now;
         g.dur = m.dur ? m.dur * 1000 : SLASH_MS;
+        g.skin = k;
+        if (k) this.bits(k, m.x + Math.cos(g.a) * g.r * 0.7, m.y + Math.sin(g.a) * g.r * 0.7, g.r * 0.4, 4, now);
         return;
       }
       case 'burst': {
@@ -218,11 +300,18 @@ export class FxLayer {
         g.a = 0;
         g.t0 = now;
         g.dur = BURST_MS;
-        this.sparks(m.x, m.y, 0.3, 14, '#ffd27a', 3.2, now);
+        g.skin = k;
+        if (k) this.bits(k, m.x, m.y, g.r * 0.7, Math.min(16, 6 + Math.round(g.r * 3)), now);
+        else this.sparks(m.x, m.y, 0.3, 14, '#ffd27a', 3.2, now);
+        for (const a of this.areas.live) if (a.kind === 'trap' && Math.hypot(a.x - m.x, a.y - m.y) < 0.6) a.dur = 0;
         return;
       }
       case 'summon':
-        this.puff(m.x, m.y, now);
+        this.puff(m.x, m.y, now, k);
+        return;
+      case 'minion_die':
+        this.puff(m.x, m.y, now, k ?? SKINS.spirit);
+        if (m.r) this.add({ ...m, kind: 'burst', skin: m.skin ?? 'fire' });
         return;
       case 'bolt':
       case 'bone':
@@ -232,6 +321,7 @@ export class FxLayer {
       case 'dash':
         this.addArea('dash', m, now, 0, 380);
         this.dust(m.x, m.y, now);
+        if (k) for (let i = 1; i <= 4; i++) this.bits(k, lerp(m.x, m.x2 ?? m.x, i / 4), lerp(m.y, m.y2 ?? m.y, i / 4), 0.25, 2, now);
         return;
       case 'roots':
         this.addArea('roots', m, now, 1.6, 2500);
@@ -241,10 +331,11 @@ export class FxLayer {
         return;
       case 'heal_area':
         this.addArea('heal', m, now, 2.5, 3000);
-        this.sparks(m.x, m.y, 0.2, 10, '#8affa8', 1.8, now);
+        if (!k) this.sparks(m.x, m.y, 0.2, 10, '#8affa8', 1.8, now);
         return;
       case 'aura':
         this.addArea('aura', m, now, 3, 900);
+        if (k) this.bits(k, m.x, m.y, 0.6, 8, now);
         return;
       case 'status':
         this.addArea('status', m, now, 0, 900);
@@ -253,6 +344,38 @@ export class FxLayer {
         this.addArea('phase', m, now, 5, 1200);
         this.sparks(m.x, m.y, 1.0, 26, '#ffe08a', 4.5, now);
         this.sparks(m.x, m.y, 0.6, 14, '#ff6a4a', 3.5, now);
+        return;
+      case 'zone': {
+        // The same zone again (it follows its caster, or was cast on the same spot): move and extend it.
+        const old = this.areas.live.find((a) => a.kind === 'zone' && a.skin === (k ?? SKINS.arcane) && a.r === (m.r ?? 2) && now - a.t0 < a.dur && Math.hypot(a.x2 - m.x, a.y2 - m.y) < 2);
+        if (old) {
+          old.x2 = m.x;
+          old.y2 = m.y;
+          old.dur = now - old.t0 + Math.max(300, (m.dur ?? 3) * 1000);
+        } else this.addArea('zone', { ...m, skin: m.skin ?? 'arcane' }, now, 2, 3000);
+        return;
+      }
+      case 'trap':
+        this.addArea('trap', m, now, 0.8, 20000);
+        return;
+      case 'chain':
+        this.addArea('chain', m, now, 0, 320);
+        this.bits(k ?? SKINS.lightning, m.x2 ?? m.x, m.y2 ?? m.y, 0.25, 3, now);
+        return;
+      case 'pull':
+        this.addArea('pull', m, now, 3, 480);
+        return;
+      case 'shield':
+        this.addArea('shield', m, now, 0, 520);
+        this.bits(k ?? SKINS.steel, m.x, m.y, 0.4, 5, now);
+        return;
+      case 'gain':
+        this.addArea('gain', m, now, 0.8, 750);
+        this.rise(m.x, m.y, 10, '#ffe08a');
+        return;
+      case 'block':
+        this.addArea('block', m, now, 0, 420);
+        this.sparks(m.x, m.y, 0.6, 7, '#e0f0ff', 2.6, now);
         return;
     }
     this.addText(m, hint, now);
@@ -267,9 +390,49 @@ export class FxLayer {
     a.y2 = m.y2 ?? m.y;
     a.r = m.r ?? r;
     a.t0 = now;
-    a.dur = kind === 'dash' || kind === 'status' || kind === 'phase' || kind === 'aura' ? (m.dur && kind === 'aura' ? Math.min(2000, m.dur * 1000) : durMs) : Math.max(300, m.dur ? m.dur * 1000 : durMs);
+    a.dur = m.dur && LASTING.has(kind) ? Math.max(300, m.dur * 1000) : m.dur && kind === 'aura' ? Math.min(2000, m.dur * 1000) : durMs;
     a.seed = Math.random() * 1000;
     a.text = m.text ?? '';
+    a.skin = m.skin ? SKINS[m.skin] : null;
+  }
+
+  /** n particles of a skin around x,y within r, moving the way that family moves. */
+  private bits(k: Skin, x: number, y: number, r: number, n: number, now: number): void {
+    const ic = k.bit();
+    for (let i = 0; i < n; i++) {
+      const p = this.parts.get();
+      const a = Math.random() * Math.PI * 2;
+      const d = r * Math.sqrt(Math.random());
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      p.x = x + c * d;
+      p.y = y + s * d;
+      p.t0 = now;
+      p.color = '';
+      p.ic = ic;
+      p.grow = 0;
+      p.size = 1;
+      p.h = 0.1 + Math.random() * 0.4;
+      p.vx = p.vy = p.vh = p.g = 0;
+      p.life = 420 + Math.random() * 260;
+      if (k.move === 'rise') p.vh = 1 + Math.random() * 0.9;
+      else if (k.move === 'fall') {
+        p.h = 1.1 + Math.random() * 0.7;
+        p.vh = -2.6;
+      } else if (k.move === 'fly') {
+        p.vx = c * 1.8;
+        p.vy = s * 1.8;
+        p.vh = 1.5 + Math.random() * 2;
+        p.g = 9;
+      } else if (k.move === 'swirl') {
+        p.vx = -s * 1.9 + c * 0.4;
+        p.vy = c * 1.9 + s * 0.4;
+        p.vh = 0.5;
+      } else {
+        p.h = Math.random();
+        p.life *= 0.5;
+      }
+    }
   }
 
   private dust(x: number, y: number, now: number): void {
@@ -288,6 +451,7 @@ export class FxLayer {
       p.size = 3 + Math.random() * 2;
       p.grow = 1.5;
       p.color = 'rgba(210,200,180,0.7)';
+      p.ic = null;
     }
   }
 
@@ -298,6 +462,7 @@ export class FxLayer {
     const p = this.projs.get();
     p.kind = m.kind === 'bone' && m.text === 'dark' ? 'dark' : (m.kind as ProjKind);
     p.tint = tint;
+    p.skin = m.skin ? SKINS[m.skin] : null;
     p.x = m.x;
     p.y = m.y;
     p.x2 = x2;
@@ -348,7 +513,8 @@ export class FxLayer {
       size = crit ? 21 + grow : 15 + grow;
       if (crit) life = CRIT_LIFE_MS;
       // Impact: a few sparks where it landed (crit: more, gold).
-      if (!hint.self) this.sparks(m.x, m.y, 0.5, crit ? 9 : 4, crit ? '#ffd23a' : '#ffffff', crit ? 3 : 2.2, now);
+      if (m.skin) this.bits(SKINS[m.skin], m.x, m.y, 0.25, crit ? 5 : 3, now);
+      else if (!hint.self) this.sparks(m.x, m.y, 0.5, crit ? 9 : 4, crit ? '#ffd23a' : '#ffffff', crit ? 3 : 2.2, now);
     } else if (m.kind === 'heal') {
       s = amt !== undefined ? `+${Math.round(amt)}` : (m.text ?? '');
       color = '#6cff7a';
@@ -402,6 +568,7 @@ export class FxLayer {
       p.size = 1.8 + Math.random() * 1.4;
       p.grow = 0;
       p.color = color;
+      p.ic = null;
     }
   }
 
@@ -422,16 +589,18 @@ export class FxLayer {
       p.size = 1.6 + Math.random() * 1.4;
       p.grow = 0;
       p.color = color;
+      p.ic = null;
     }
   }
 
-  private puff(x: number, y: number, now: number): void {
+  private puff(x: number, y: number, now: number, k: Skin | null): void {
     const g = this.ground.get();
     g.kind = 'burst';
     g.x = x;
     g.y = y;
     g.r = 0.9;
-    g.a = 1; // purple
+    g.a = 0;
+    g.skin = k ?? SKINS.arcane;
     g.t0 = now;
     g.dur = 500;
     for (let i = 0; i < 12; i++) {
@@ -449,7 +618,8 @@ export class FxLayer {
       p.life = 550 + Math.random() * 350;
       p.size = 4 + Math.random() * 4;
       p.grow = 2.2;
-      p.color = i % 3 === 0 ? '#c28cff' : '#8a7a9a';
+      p.color = k ? k.hex[i % 3 === 0 ? 0 : 1] : i % 3 === 0 ? '#c28cff' : '#8a7a9a';
+      p.ic = null;
     }
   }
 
@@ -496,27 +666,27 @@ export class FxLayer {
         const sweep = lerp(-span / 2, span / 2, Math.min(1, e * 1.6));
         const a0 = g.a - span / 2;
         const alpha = 1 - e;
-        ctx.strokeStyle = `rgba(255,255,255,${(0.75 * alpha).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${g.skin?.core ?? '255,255,255'},${((g.skin ? 0.95 : 0.75) * alpha).toFixed(3)})`;
         ctx.lineWidth = 0.16 * (1 - e * 0.6);
         ctx.beginPath();
         ctx.arc(g.x, g.y, g.r * (0.85 + 0.15 * e), a0, g.a + sweep);
         ctx.stroke();
-        ctx.strokeStyle = `rgba(255,230,170,${(0.35 * alpha).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${g.skin?.mid ?? '255,230,170'},${((g.skin ? 0.6 : 0.35) * alpha).toFixed(3)})`;
         ctx.lineWidth = 0.4 * (1 - e);
         ctx.beginPath();
         ctx.arc(g.x, g.y, g.r * 0.7, a0, g.a + sweep);
         ctx.stroke();
       } else {
-        const purple = g.a === 1;
         const r = g.r * (0.25 + 0.75 * (1 - (1 - e) * (1 - e)));
         const alpha = 1 - e;
-        ctx.fillStyle = purple ? `rgba(170,110,255,${(0.25 * alpha).toFixed(3)})` : `rgba(255,170,70,${(0.3 * alpha).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${g.skin?.mid ?? '255,170,70'},${(0.3 * alpha).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(g.x, g.y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = purple ? `rgba(220,190,255,${(0.9 * alpha).toFixed(3)})` : `rgba(255,236,190,${(0.95 * alpha).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${g.skin?.core ?? '255,236,190'},${(0.95 * alpha).toFixed(3)})`;
         ctx.lineWidth = 0.14 * alpha + 0.02;
         ctx.stroke();
+        if (g.skin && g.r >= 0.8) groundMark(ctx, g.skin, g.x, g.y, r, 0.8 * alpha, g.t0 * 0.01, now);
       }
     }
 
@@ -561,11 +731,11 @@ export class FxLayer {
     const f = Math.min(fadeIn, fadeOut);
     switch (a.kind) {
       case 'roots': {
-        ctx.fillStyle = `rgba(40,70,20,${(0.35 * f).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${a.skin?.dark ?? '40,70,20'},${(0.35 * f).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = `rgba(110,190,60,${(0.7 * f).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${a.skin?.mid ?? '110,190,60'},${(0.7 * f).toFixed(3)})`;
         ctx.lineWidth = 0.06;
         ctx.setLineDash([0.18, 0.12]);
         ctx.beginPath();
@@ -581,12 +751,12 @@ export class FxLayer {
           const cx = a.x + Math.cos(ang) * rr;
           const cy = a.y + Math.sin(ang) * rr;
           const br = a.r * (i === 0 ? 0.75 : 0.5) * (0.9 + 0.1 * Math.sin(now * 0.004 + i));
-          ctx.fillStyle = `rgba(${i % 2 ? '120,200,40' : '90,160,30'},${(0.16 * f).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${a.skin?.mid ?? (i % 2 ? '120,200,40' : '90,160,30')},${(0.16 * f).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(cx, cy, br, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.strokeStyle = `rgba(160,240,70,${(0.45 * f).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${a.skin?.core ?? '160,240,70'},${(0.45 * f).toFixed(3)})`;
         ctx.lineWidth = 0.05;
         ctx.beginPath();
         ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
@@ -595,11 +765,11 @@ export class FxLayer {
       }
       case 'heal': {
         const p = 0.5 + 0.5 * Math.sin(now * 0.008);
-        ctx.fillStyle = `rgba(90,230,130,${(0.14 * f).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${a.skin?.mid ?? '90,230,130'},${(0.16 * f).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = `rgba(140,255,170,${((0.5 + 0.3 * p) * f).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${a.skin?.core ?? '140,255,170'},${((0.5 + 0.3 * p) * f).toFixed(3)})`;
         ctx.lineWidth = 0.07;
         ctx.stroke();
         // inner rotating rune ring
@@ -614,12 +784,12 @@ export class FxLayer {
       }
       case 'aura': {
         const r = a.r * (0.2 + 0.8 * (1 - (1 - e) * (1 - e)));
-        ctx.strokeStyle = `rgba(122,184,255,${(0.9 * (1 - e)).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${a.skin?.mid ?? '122,184,255'},${(0.9 * (1 - e)).toFixed(3)})`;
         ctx.lineWidth = 0.16 * (1 - e) + 0.03;
         ctx.beginPath();
         ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = `rgba(122,184,255,${(0.14 * (1 - e)).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${a.skin?.mid ?? '122,184,255'},${(0.14 * (1 - e)).toFixed(3)})`;
         ctx.fill();
         return;
       }
@@ -642,7 +812,7 @@ export class FxLayer {
       case 'dash': {
         // a fading streak with afterimage blobs along x,y → x2,y2
         ctx.lineCap = 'round';
-        ctx.strokeStyle = `rgba(220,235,255,${(0.35 * (1 - e)).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${a.skin?.mid ?? '220,235,255'},${(0.4 * (1 - e)).toFixed(3)})`;
         ctx.lineWidth = 0.5 * (1 - e);
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -650,11 +820,79 @@ export class FxLayer {
         ctx.stroke();
         for (let i = 1; i <= 3; i++) {
           const t = i / 4;
-          ctx.fillStyle = `rgba(200,225,255,${(0.25 * (1 - e) * t).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${a.skin?.core ?? '200,225,255'},${(0.25 * (1 - e) * t).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(lerp(a.x, a.x2, t), lerp(a.y, a.y2, t), 0.28, 0, Math.PI * 2);
           ctx.fill();
         }
+        return;
+      }
+      case 'zone': {
+        const k = a.skin ?? SKINS.arcane;
+        // Glides to where it was last sent (zones that follow their caster).
+        a.x = lerp(a.x, a.x2, 0.12);
+        a.y = lerp(a.y, a.y2, 0.12);
+        const r = a.r * (0.6 + 0.4 * fadeIn);
+        ctx.fillStyle = `rgba(${k.dark},${(0.28 * f).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(${k.mid},${(0.14 * f).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${k.mid},${((0.7 + 0.2 * Math.sin(now * 0.005)) * f).toFixed(3)})`;
+        ctx.lineWidth = 0.07;
+        ctx.stroke();
+        groundMark(ctx, k, a.x, a.y, r, 0.55 * f, a.seed, now);
+        return;
+      }
+      case 'trap': {
+        const k = a.skin ?? SKINS.steel;
+        const r = a.r;
+        const blink = 0.45 + 0.35 * Math.max(0, Math.sin(now * 0.006));
+        ctx.fillStyle = `rgba(${k.dark},${(0.35 * f).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, Math.min(0.42, r), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${k.mid},${f.toFixed(3)})`;
+        ctx.lineWidth = 0.06;
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(${k.core},${(blink * f).toFixed(3)})`;
+        ctx.lineWidth = 0.04;
+        ctx.setLineDash([0.14, 0.16]);
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        return;
+      }
+      case 'pull': {
+        const k = a.skin ?? SKINS.shadow;
+        const r = a.r * (1 - e * e * 0.9);
+        ctx.fillStyle = `rgba(${k.dark},${(0.25 * (1 - e)).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${k.mid},${(0.9 - 0.5 * e).toFixed(3)})`;
+        ctx.lineWidth = 0.12;
+        ctx.stroke();
+        ctx.lineWidth = 0.07;
+        ctx.strokeStyle = `rgba(${k.core},${(0.9 - 0.6 * e).toFixed(3)})`;
+        ctx.beginPath();
+        for (let i = 0; i < 9; i++) {
+          // streaks curling inward
+          const b = a.seed + i * 0.698;
+          ctx.moveTo(a.x + Math.cos(b) * r, a.y + Math.sin(b) * r);
+          ctx.lineTo(a.x + Math.cos(b + 0.35) * r * 0.62, a.y + Math.sin(b + 0.35) * r * 0.62);
+        }
+        ctx.stroke();
+        return;
+      }
+      case 'gain': {
+        ctx.strokeStyle = `rgba(255,214,90,${(1 - e).toFixed(3)})`;
+        ctx.lineWidth = 0.1 * (1 - e) + 0.02;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.r * (0.4 + 0.6 * e), 0, Math.PI * 2);
+        ctx.stroke();
         return;
       }
       default:
@@ -673,7 +911,7 @@ export class FxLayer {
       const fade = Math.min(1, Math.min(age / 250, ((1 - e) * a.dur) / 350));
       switch (a.kind) {
         case 'roots': {
-          const ic = ICON.vine();
+          const ic = !a.skin || a.skin.id === 'nature' ? ICON.vine() : a.skin.bit();
           const n = Math.max(5, Math.round(a.r * 5));
           for (let i = 0; i < n; i++) {
             const ang = a.seed + i * 2.39996;
@@ -687,7 +925,7 @@ export class FxLayer {
           break;
         }
         case 'poison': {
-          const ic = ICON.bubble();
+          const ic = a.skin ? a.skin.bit() : ICON.bubble();
           ctx.globalAlpha = fade;
           for (let i = 0; i < 8; i++) {
             const t = ((now * 0.0006 + i / 8 + a.seed) % 1);
@@ -701,8 +939,9 @@ export class FxLayer {
           break;
         }
         case 'heal': {
-          const ic = ICON.sparkle();
           for (let i = 0; i < 10; i++) {
+            // Green sparkles always say "heal"; every other one is the skin's.
+            const ic = a.skin && i % 2 ? a.skin.bit() : ICON.sparkle();
             const t = ((now * 0.0007 + i / 10 + a.seed) % 1);
             const ang = a.seed + i * 2.4;
             const rr = a.r * 0.85 * (((i * 0.53) % 1) * 0.85 + 0.15);
@@ -745,6 +984,92 @@ export class FxLayer {
           }
           break;
         }
+        case 'zone': {
+          const kk = a.skin ?? SKINS.arcane;
+          const ic = kk.bit();
+          const n = Math.min(14, 4 + Math.round(a.r * 2.5));
+          for (let i = 0; i < n; i++) {
+            const speed = kk.move === 'strike' ? 0.0016 : kk.move === 'fall' ? 0.0011 : 0.0007;
+            const run = now * speed + i * 0.618 + a.seed;
+            const t = run % 1;
+            // A new random spot each time round.
+            const spin = kk.move === 'swirl' ? now * 0.0016 : 0;
+            const ang = i * 2.4 + Math.floor(run) * 1.7 + spin;
+            const rr = a.r * Math.sqrt((i * 0.618 + Math.floor(run) * 0.37 + 0.1) % 1) * 0.92;
+            const h = kk.move === 'fall' ? (1 - t) * 1.6 : kk.move === 'strike' ? 0.25 : kk.move === 'fly' ? 2.4 * t * (1 - t) : kk.move === 'swirl' ? 0.15 + 0.35 * t : t;
+            const [sx, sy] = project(a.x + Math.cos(ang) * rr, a.y + Math.sin(ang) * rr, h);
+            ctx.globalAlpha = fade * Math.min(1, 1.6 * Math.sin(t * Math.PI));
+            ctx.drawImage(ic, Math.round(sx - (ic.width * k) / 2), Math.round(sy - (ic.height * k) / 2), ic.width * k, ic.height * k);
+          }
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'trap': {
+          const ic = (a.skin ?? SKINS.steel).bit();
+          const [sx, sy] = project(a.x, a.y, 0.08);
+          ctx.globalAlpha = fade * 0.9;
+          ctx.drawImage(ic, Math.round(sx - (ic.width * k) / 2), Math.round(sy - (ic.height * k) / 2), ic.width * k, ic.height * k);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'chain': {
+          const kk = a.skin ?? SKINS.lightning;
+          const [x0, y0] = project(a.x, a.y, 0.6);
+          const [x1, y1] = project(a.x2, a.y2, 0.5);
+          const L = Math.hypot(x1 - x0, y1 - y0) || 1;
+          const n = Math.max(3, Math.round(L / (tilePx * 0.3)));
+          const jag = kk.move === 'strike' ? 0.17 : 0.06;
+          const step = kk.move === 'strike' ? Math.floor(age / 55) : age * 0.012;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          for (let i = 1; i < n; i++) {
+            const o = (kk.move === 'strike' ? (i % 2 ? 1 : -1) * (0.35 + 0.65 * Math.abs(Math.sin(a.seed + i * 1.9 + step * 7.7))) : Math.sin(a.seed + i * 0.9 + step)) * jag * tilePx;
+            ctx.lineTo(lerp(x0, x1, i / n) - ((y1 - y0) / L) * o, lerp(y0, y1, i / n) + ((x1 - x0) / L) * o);
+          }
+          ctx.lineTo(x1, y1);
+          ctx.lineJoin = 'miter';
+          ctx.strokeStyle = `rgba(${kk.dark},${(0.45 * (1 - e)).toFixed(3)})`;
+          ctx.lineWidth = 0.18 * tilePx;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(${kk.mid},${(0.9 * (1 - e)).toFixed(3)})`;
+          ctx.lineWidth = 0.09 * tilePx;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(${kk.core},${(1 - e * e).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, 0.03 * tilePx);
+          ctx.stroke();
+          break;
+        }
+        case 'shield': {
+          const [sx, sy] = project(a.x, a.y, 0.6);
+          const g = 1.35 - 0.35 * Math.min(1, e * 2.5);
+          ctx.fillStyle = `rgba(${a.skin?.mid ?? '110,190,255'},${(0.35 * (1 - e)).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(${a.skin?.core ?? '220,240,255'},${(1 - e).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, 0.05 * tilePx);
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 0.32 * tilePx * g, 0.47 * tilePx * g, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          break;
+        }
+        case 'gain': {
+          // a short column of light
+          const [sx, sy] = project(a.x, a.y, 0);
+          const w = 0.34 * tilePx * (1 - e);
+          ctx.fillStyle = `rgba(255,224,130,${(0.3 * (1 - e)).toFixed(3)})`;
+          ctx.fillRect(sx - w, sy - 1.3 * tilePx, w * 2, 1.3 * tilePx);
+          ctx.fillStyle = `rgba(255,250,220,${(0.4 * (1 - e)).toFixed(3)})`;
+          ctx.fillRect(sx - w * 0.4, sy - 1.3 * tilePx, w * 0.8, 1.3 * tilePx);
+          break;
+        }
+        case 'block': {
+          const ic = ICON.shield();
+          const kk = Math.max(1, Math.round(k * (e < 0.25 ? 1.2 + e * 3.5 : 2)));
+          const [sx, sy] = project(a.x, a.y, 0.75);
+          ctx.globalAlpha = e < 0.6 ? 1 : 1 - (e - 0.6) / 0.4;
+          ctx.drawImage(ic, Math.round(sx - (ic.width * kk) / 2), Math.round(sy - (ic.height * kk) / 2), ic.width * kk, ic.height * kk);
+          ctx.globalAlpha = 1;
+          break;
+        }
         default:
           break;
       }
@@ -766,8 +1091,9 @@ export class FxLayer {
         // Landed: a short flash at the target (arrows and bolts).
         const f = (now - p.t0 - p.dur) / 140;
         const [sx, sy] = project(p.x2, p.y2, p.h1);
-        ctx.fillStyle =
-          p.kind === 'shot'
+        ctx.fillStyle = p.skin
+          ? `rgba(${p.skin.core},${(0.9 * (1 - f)).toFixed(3)})`
+          : p.kind === 'shot'
             ? `rgba(255,230,150,${(1 - f).toFixed(3)})`
             : p.kind === 'bolt'
               ? `rgba(150,255,140,${(0.9 * (1 - f)).toFixed(3)})`
@@ -790,8 +1116,8 @@ export class FxLayer {
         ctx.save();
         ctx.translate(sx, sy);
         ctx.rotate(p.spin + e * 9);
-        ctx.fillStyle = '#7a6a58';
-        ctx.strokeStyle = '#3a3026';
+        ctx.fillStyle = p.skin?.hex[1] ?? '#7a6a58';
+        ctx.strokeStyle = p.skin?.hex[2] ?? '#3a3026';
         ctx.lineWidth = Math.max(1, tilePx * 0.03);
         ctx.beginPath();
         ctx.moveTo(-r, -r * 0.3);
@@ -823,19 +1149,19 @@ export class FxLayer {
       dy /= l;
       if (p.kind === 'shot') {
         const L = tilePx * 0.9;
-        ctx.strokeStyle = 'rgba(255,200,80,0.35)';
+        ctx.strokeStyle = `rgba(${p.skin?.mid ?? '255,200,80'},0.4)`;
         ctx.lineWidth = Math.max(2, tilePx * 0.1);
         ctx.beginPath();
         ctx.moveTo(sx - dx * L, sy - dy * L);
         ctx.lineTo(sx, sy);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,245,190,0.95)';
+        ctx.strokeStyle = `rgba(${p.skin?.core ?? '255,245,190'},0.95)`;
         ctx.lineWidth = Math.max(1, tilePx * 0.035);
         ctx.stroke();
         continue;
       }
       if (p.kind === 'bolt' || p.kind === 'dark' || p.kind === 'spirit') {
-        this.drawBolt(ctx, project, p, ec, sx, sy, tilePx, now);
+        this.drawBolt(ctx, project, p, ec, sx, sy, Math.atan2(dy, dx), tilePx, now);
         continue;
       }
       // Arrow: shaft, head, fletching (bone arrows: pale shaft, dark head).
@@ -845,7 +1171,7 @@ export class FxLayer {
       const nx = -dy;
       const ny = dx;
       const w = Math.max(1.2, tilePx * 0.03);
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.strokeStyle = p.skin ? `rgba(${p.skin.mid},0.5)` : 'rgba(255,255,255,0.18)';
       ctx.lineWidth = w * 3;
       ctx.beginPath();
       ctx.moveTo(tx - dx * L * 0.6, ty - dy * L * 0.6);
@@ -859,7 +1185,7 @@ export class FxLayer {
       ctx.lineTo(sx, sy);
       ctx.stroke();
       const hl = tilePx * 0.12;
-      ctx.fillStyle = bone ? '#6a5a78' : '#d8d8d8';
+      ctx.fillStyle = p.skin?.hex[0] ?? (bone ? '#6a5a78' : '#d8d8d8');
       ctx.beginPath();
       ctx.moveTo(sx + dx * hl * 0.6, sy + dy * hl * 0.6);
       ctx.lineTo(sx - dx * hl * 0.4 + nx * hl * 0.45, sy - dy * hl * 0.4 + ny * hl * 0.45);
@@ -877,9 +1203,9 @@ export class FxLayer {
     }
   }
 
-  /** Magic bolt (green core, purple trail), dark bolt (necromancer) or spirit dart, with a pixel trail. */
-  private drawBolt(ctx: CanvasRenderingContext2D, project: Project, p: Proj, e: number, sx: number, sy: number, tilePx: number, now: number): void {
-    const t = p.tint ? BOLT_RGB[p.tint] : null;
+  /** Magic bolt (green core, purple trail), dark bolt (necromancer) or spirit dart, with a pixel trail; a skin gives colours and the flying picture. */
+  private drawBolt(ctx: CanvasRenderingContext2D, project: Project, p: Proj, e: number, sx: number, sy: number, dir: number, tilePx: number, now: number): void {
+    const t = p.skin ? [p.skin.core, p.skin.mid, p.skin.dark] : p.tint ? BOLT_RGB[p.tint] : null;
     const core = t ? t[0] : p.kind === 'bolt' ? '200,255,170' : p.kind === 'dark' ? '230,180,255' : '230,255,250';
     const mid = t ? t[1] : p.kind === 'bolt' ? '110,230,90' : p.kind === 'dark' ? '150,60,230' : '140,240,220';
     const trail = t ? t[2] : p.kind === 'bolt' ? '170,90,255' : p.kind === 'dark' ? '70,20,120' : '120,200,255';
@@ -897,13 +1223,27 @@ export class FxLayer {
       ctx.fillRect(Math.round(tx - sz / 2) + jx, Math.round(ty - sz / 2), sz, sz);
     }
     const r = tilePx * (p.kind === 'spirit' ? 0.2 : 0.24);
-    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-    g.addColorStop(0, `rgba(${core},0.95)`);
-    g.addColorStop(0.45, `rgba(${mid},0.55)`);
-    g.addColorStop(1, `rgba(${mid},0)`);
-    ctx.fillStyle = g;
-    ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+    for (const [c, rr, a] of [[mid, r, 0.3], [mid, r * 0.65, 0.4], [core, r * 0.35, 0.8]] as const) {
+      ctx.fillStyle = `rgba(${c},${a})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.globalCompositeOperation = 'source-over';
+    if (p.skin) {
+      // Long pictures point where they fly, thrown ones tumble, the others stay upright.
+      const ic = p.skin.bit();
+      const k = Math.max(1, Math.round(tilePx * 0.06));
+      ctx.imageSmoothingEnabled = false;
+      ctx.save();
+      ctx.translate(sx, sy);
+      if (p.skin.move === 'fall') ctx.rotate(dir - Math.PI / 2);
+      else if (p.skin.move === 'fly') ctx.rotate(p.spin + e * 12);
+      ctx.drawImage(ic, (-ic.width * k) / 2, (-ic.height * k) / 2, ic.width * k, ic.height * k);
+      ctx.restore();
+      ctx.imageSmoothingEnabled = true;
+      return;
+    }
     ctx.fillStyle = `rgb(${core})`;
     ctx.fillRect(Math.round(sx - px), Math.round(sy - px), px * 2, px * 2);
     if (p.kind === 'spirit') {
@@ -919,12 +1259,20 @@ export class FxLayer {
     this.parts.sweep((p) => now - p.t0 < p.life);
     if (!this.parts.live.length) return;
     const k = tilePx / 40; // particle sizes are tuned for a 40 px tile
+    const px = Math.max(1, Math.round(tilePx * 0.035));
     for (const p of this.parts.live) {
       const t = (now - p.t0) / 1000;
       const e = (now - p.t0) / p.life;
       const h = Math.max(0, p.h + p.vh * t - 0.5 * p.g * t * t);
       const [sx, sy] = project(p.x + p.vx * t, p.y + p.vy * t, h);
       ctx.globalAlpha = Math.max(0, 1 - e * e);
+      if (p.ic) {
+        ctx.imageSmoothingEnabled = false;
+        const w = p.ic.width * px;
+        const hh = p.ic.height * px;
+        ctx.drawImage(p.ic, Math.round(sx - w / 2), Math.round(sy - hh / 2), w, hh);
+        continue;
+      }
       ctx.fillStyle = p.color;
       const s = (p.size + p.grow * p.size * e) * k;
       ctx.beginPath();
@@ -932,6 +1280,7 @@ export class FxLayer {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    ctx.imageSmoothingEnabled = true;
   }
 
   private drawTexts(ctx: CanvasRenderingContext2D, project: Project, now: number): void {

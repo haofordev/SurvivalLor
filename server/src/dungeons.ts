@@ -57,11 +57,10 @@ import {
   slotRarity,
   type Slot,
 } from '../../shared/index';
+import { PHASE_2, PHASE_3 } from './bossPhases';
 import { closeChestFor } from './chests';
 import { monsterHitsPlayer, type Attacker } from './combat';
 import {
-  PHASE_2,
-  PHASE_3,
   applyTier,
   archetypeBusy,
   archetypeEngage,
@@ -76,19 +75,19 @@ import {
   ambushCheck,
   type Host,
 } from './monsterai';
-import { applyStatus, monsterMoveMult } from './status';
+import { applyStatus, canBeTargeted, monsterMoveMult } from './status';
 import type { LairSite } from './atlasTypes';
 import { DungeonFloorMap, generateFloor, generateLair, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import { giveBlueprintDrop } from './structures';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
 import { giveMastery } from './mastery';
+import { trialAdd } from './trial';
 import { giveSlots, killXp, levelEquipment, levelExtras } from './worldLevel';
 import { rollMonsterDrops, talentCoins } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { WALL_RADIUS_MAX, monsterRadius, separateMonsters, type Monster } from './monsters';
 import { ensureValidPosition, zoneOf, type Player } from './players';
-import { untouchable } from './protection';
 import { isInt, round2 } from './util';
 import { giveXp } from './xp';
 
@@ -125,6 +124,9 @@ const BOSS_HEAL_RANGE = 20;
  */
 const wallRadius = (m: Monster): number => Math.min(monsterRadius(m.kind), WALL_RADIUS_MAX);
 const NEIGHBOURS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+/** What walkTo moves: a monster, or a summoned unit (minions.ts). */
+type Walker = Pick<Monster, 'x' | 'y' | 'a' | 'steerSide' | 'steerUntil'>;
 
 interface Floor {
   dungeonId: string;
@@ -1000,7 +1002,7 @@ export class DungeonSystem {
       },
       los: (x0, y0, x1, y1) => sightClear(f.map, x0, y0, x1, y1),
       separated: () => false,
-      canHit: (_m, p) => !untouchable(p) && zoneOf(p) === f.zone && !!game.sessionOf(p.key)?.inWorld,
+      canHit: (m, p) => canBeTargeted(p, m, game.world.simTime) && zoneOf(p) === f.zone && !!game.sessionOf(p.key)?.inWorld,
       speed: (m) => this.speedOf(f, m),
       summon: (kind, x, y, by) => {
         for (let i = 0; i < 8; i++) {
@@ -1036,7 +1038,7 @@ export class DungeonSystem {
   private pickTarget(f: Floor, m: Monster, players: Player[], allowed?: (p: Player) => boolean): { p: Player; d: number } | null {
     const aggro = Math.min(MONSTERS[m.kind].aggroRange, AGGRO_MAX);
     if (m.targetKey) {
-      const p = players.find((q) => q.key === m.targetKey && !untouchable(q));
+      const p = players.find((q) => q.key === m.targetKey && canBeTargeted(q, m, this.game.world.simTime));
       if (p && (!allowed || allowed(p))) {
         const d = Math.hypot(p.x - m.x, p.y - m.y);
         const s = this.steps(f, m.x, m.y, p.x, p.y);
@@ -1047,7 +1049,7 @@ export class DungeonSystem {
     }
     let best: { p: Player; d: number } | null = null;
     for (const p of players) {
-      if (untouchable(p) || (allowed && !allowed(p))) continue;
+      if (!canBeTargeted(p, m, this.game.world.simTime) || (allowed && !allowed(p))) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= aggro && (!best || d < best.d)) best = { p, d };
     }
@@ -1079,6 +1081,7 @@ export class DungeonSystem {
       this.engage(f, m, t.p, t.d, dt);
       return;
     }
+    if (game.minions.monsterTick(f.host, m, dt)) return; // summoned units of players near it
     onIdle(m, now);
     m.ai = 'patrol';
     if (leashReturning(m, now) && m.homeX !== undefined && m.homeY !== undefined && Math.hypot(m.x - m.homeX, m.y - m.homeY) > 1.5) {
@@ -1132,6 +1135,7 @@ export class DungeonSystem {
       f.slam = null;
       f.nextSlam = now + DUNGEON_BOSS_SLAM.every / rate;
       const dmg = hit * DUNGEON_BOSS_SLAM.mult;
+      game.minions.areaHit(m, x, y, r, dmg);
       for (const p of players) if (!p.dead && Math.hypot(p.x - x, p.y - y) <= r) monsterHitsPlayer(game, m, p, dmg, `${m.kind} slam`);
       if (pool) {
         f.pools.push({ x, y, r, until: now + BOSS_POOL_SEC, next: now, dps: hit * BOSS_POOL_DPS });
@@ -1154,6 +1158,7 @@ export class DungeonSystem {
       f.charge = null;
       f.nextCharge = now + cs.every / rate;
       m.nextAttack = Math.max(m.nextAttack, now + 0.5);
+      game.minions.areaHit(m, m.x, m.y, cs.radius, hit * cs.mult);
       for (const p of players) if (!p.dead && Math.hypot(p.x - m.x, p.y - m.y) <= cs.radius) monsterHitsPlayer(game, m, p, hit * cs.mult, `${m.kind} charge`);
       return;
     }
@@ -1257,6 +1262,7 @@ export class DungeonSystem {
 
   /** Melee in reach, otherwise chase (walls are walked around along the distance field). */
   private engage(f: Floor, m: Monster, target: Player, dist: number, dt: number, extraReach = 0, rate = 1): void {
+    if (this.game.minions.divert(f.host, m, dist, dt, extraReach, rate)) return; // a summoned unit in between
     const def = MONSTERS[m.kind];
     m.a = Math.atan2(target.y - m.y, target.x - m.x);
     // Archetypes (ranged skeletons, necromancers, golem slams, bats): monsterai.ts; false = plain melee below.
@@ -1318,9 +1324,8 @@ export class DungeonSystem {
    * Walks toward (gx, gy): straight when the way is clear, otherwise along the distance field, aiming at the
    * farthest of the next few tiles on the path that can be reached in a straight line (smooth corners).
    */
-  private walkTo(f: Floor, m: Monster, gx: number, gy: number, step: number): void {
+  private walkTo(f: Floor, m: Walker, gx: number, gy: number, step: number, r = wallRadius(m as Monster)): void {
     const map = f.map;
-    const r = wallRadius(m);
     let ax = gx;
     let ay = gy;
     if (!this.lineClear(map, m.x, m.y, gx, gy, r)) {
@@ -1375,6 +1380,12 @@ export class DungeonSystem {
       m.steerSide = Math.random() < 0.5 ? 1 : -1;
       m.steerUntil = now + STEER_SEC;
     }
+  }
+
+  /** A summoned unit (minions.ts) of radius `r` walks on a floor like its monsters do. */
+  walkUnit(zone: string, u: Walker, r: number, gx: number, gy: number, step: number): void {
+    const f = this.zones.get(zone);
+    if (f) this.walkTo(f, u, gx, gy, step, r);
   }
 
   private wander(f: Floor, m: Monster, dt: number): void {
@@ -1494,6 +1505,7 @@ export class DungeonSystem {
       giveScrollDrop(game, p, 'dungeon_boss', f.n); // tiered progression 2026-12-18
       giveEssence(game, p, BOSS_ESSENCE.dungeon(f.n));
       giveMastery(game, p, MASTERY_XP.boss);
+      trialAdd(game, p, 'boss');
       let gear: ItemId | null = null;
       let gearLost = false;
       let gearSlot: Slot | null = null;

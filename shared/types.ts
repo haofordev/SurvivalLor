@@ -1,5 +1,5 @@
 import type { BlueprintId } from './survival';
-import type { SkillId } from './skills';
+import type { SkillId } from './class/types';
 import type { Tier } from './tiers';
 import type { EqItemId, EqPart, EqTier, Quality } from './equipment';
 import type { PlanItemId, SmithMaterialId } from './smithing';
@@ -139,9 +139,10 @@ export type ItemId =
   | 'bone_dust'
   | 'antidote'
   | 'reforge_stone'
-  // Evolution scrolls (Cuộn tiến hóa, awakening round 2026-12-18; awakening.ts EVO_SCROLLS): one per class reached
-  // by an evolution that needs a scroll. They replace the old class scrolls scroll_<cls>.
-  | `evo_${EvoScrollClass}`
+  // Evolution scrolls (Cuộn tiến hóa), one per class stage 2–4 (shared/class/index.ts STAGE_NEEDS).
+  | 'evo_2'
+  | 'evo_3'
+  | 'evo_4'
   // Survival 2026-12-18 (survival.ts). Water.
   | 'empty_bottle'
   | 'water_dirty'
@@ -315,44 +316,8 @@ export interface Affix {
   v: number;
 }
 
-/** Playable class (lớp nhân vật, classes.ts). */
-/**
- * Round 1 (2026-12-18): warrior, ranger, guardian, druid (tier F). Round B of the F → SSS progression (2026-12-18):
- * hunter, gatherer (E), engineer, healer (D), assassin, elementalist (C), and the hidden summoner (B), forest_saint (A),
- * night_warden (S), wanderer (SSS).
- */
-export type ClassId =
-  | 'warrior'
-  | 'ranger'
-  | 'guardian'
-  | 'druid'
-  | 'hunter'
-  | 'gatherer'
-  | 'engineer'
-  | 'healer'
-  | 'assassin'
-  | 'elementalist'
-  | 'summoner'
-  | 'forest_saint'
-  | 'night_warden'
-  | 'wanderer'
-  // Awakening round 2026-12-18 (awakening.ts): new basic class mage, new stage-2 classes berserker, necromancer.
-  | 'mage'
-  | 'berserker'
-  | 'necromancer';
-
-/** Classes whose evolution needs an evolution scroll (item evo_<cls>, awakening.ts EVOLUTIONS / EVO_SCROLLS). */
-export type EvoScrollClass =
-  | 'guardian'
-  | 'berserker'
-  | 'gatherer'
-  | 'hunter'
-  | 'assassin'
-  | 'elementalist'
-  | 'engineer'
-  | 'druid'
-  | 'necromancer'
-  | 'forest_saint';
+/** Classes, skills and minion kinds are data (shared/class/): plain string ids. */
+export type { ClassId, SkillId } from './class/types';
 
 /** The five attributes (chỉ số, classes.ts). */
 export type AttrId = 'str' | 'agi' | 'vit' | 'int' | 'end';

@@ -3,6 +3,7 @@
  * the level of the content and of the player who gets it (rolled equipment, plans, rare smithing materials, kill XP).
  */
 import {
+  CLASSES,
   DROP_RARITY_WEIGHTS,
   EQ_BASES,
   EQ_BASE_IDS,
@@ -55,15 +56,6 @@ export function killXp(m: Monster, playerLevel: number, base: number): number {
   return base > 0 ? Math.max(1, Math.round(base * killXpMult(playerLevel, baseLevel(m)))) : 0;
 }
 
-const MAGIC: ClassId[] = ['mage', 'healer', 'summoner', 'elementalist', 'engineer', 'druid', 'necromancer'];
-const BOW: ClassId[] = ['ranger', 'hunter'];
-/** Weapon bases that fit a class (its skills' weapon). */
-function fits(base: EqBase, cls: ClassId | null): boolean {
-  const w = EQ_BASES[base].weapon;
-  if (!w || !cls) return true;
-  const want = MAGIC.includes(cls) ? 'staff' : BOW.includes(cls) ? 'bow' : 'melee';
-  return w.skill === want;
-}
 /** Chance that a drop is a weapon the receiver's class uses; else any piece. */
 const DROP_OWN_WEAPON = 0.3;
 /** Chance that any other piece is a weapon (else a worn piece). */
@@ -83,7 +75,7 @@ export function levelEquipment(
   p: Pick<Player, 'level' | 'cls'>, place: number, source: keyof typeof DROP_RARITY_WEIGHTS, best = false, rand: () => number = Math.random,
 ): Slot {
   const cls = p.cls ?? null;
-  const own = cls && rand() < DROP_OWN_WEAPON ? EQ_BASE_IDS.filter((b) => EQ_BASES[b].weapon && fits(b, cls)) : [];
+  const own = cls && rand() < DROP_OWN_WEAPON ? CLASSES[cls].weapons.filter((b) => EQ_BASES[b].weapon) : [];
   const base = own.length ? own[Math.min(own.length - 1, Math.floor(rand() * own.length))] : undefined;
   return rollEquipment(dropEqTier(lootLevel(place, p.level), best, rand), DROP_RARITY_WEIGHTS[source], cls, rand, base);
 }

@@ -15,6 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
+  ASCENSIONS,
+  CLASSES,
   CLASS_CHANGE_COMBAT_SEC,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
@@ -151,7 +153,7 @@ await check('new character: no talents, no wheel, 0 essence, STARTER_SKILLS at l
 });
 
 await check('save round trip: tiers, base, wheel, essence, skills; junk talents and skills dropped', () => {
-  const p = playerFromSave('r', { name: 'r', level: 6, talents: { lumberjack: 'E', vitality: 'A', nope: 'A', miner: 3 }, talentBase: { vitality: 'A' }, wheel: { talent: 'vitality', tier: 'A' }, wheelSeen: true, essence: 9, cls: 'warrior', skills: { heavy_strike: 3, second_wind: 1, taunt: 1, nope: 1 }, skillBar: ['heavy_strike', 'taunt', null, null] } as never, world);
+  const p = playerFromSave('r', { name: 'r', level: 6, talents: { lumberjack: 'E', vitality: 'A', nope: 'A', miner: 3 }, talentBase: { vitality: 'A' }, wheel: { talent: 'vitality', tier: 'A' }, wheelSeen: true, essence: 9, line: ['warrior'], skills: { heavy_strike: 3, second_wind: 1, taunt: 1, nope: 1 }, skillBar: ['heavy_strike', 'taunt', null, null] } as never, world);
   assert(p.talents.lumberjack === 'E' && p.talents.vitality === 'A' && Object.keys(p.talents).length === 2 && p.essence === 9, `tiers ${JSON.stringify(p.talents)} ${p.essence}`);
   assert(p.skills.heavy_strike === 3 && !p.skills.taunt && p.skills.second_wind === 1 && p.skillBar.join() === 'heavy_strike,,,', `skills ${JSON.stringify(p.skills)}`);
   assert(talentEffects(p.talents, p.level).maxHp > talentEffects({}, p.level).maxHp, 'vitality tier has no effect');
@@ -177,7 +179,7 @@ await check('wheels: spun by the player after the awakening, once; saved to worl
   assert(JSON.stringify(wheelOnDisk) === JSON.stringify({ talent: w.talent, tier: w.tier }), `world.json at send time: ${JSON.stringify(wheelOnDisk)}`);
   assert(A.p.wheel?.talent === w.talent && A.p.talents[w.talent] === w.tier && A.p.talentBase[w.talent] === w.tier && !A.p.wheelSeen, 'state');
   const m2 = A.msgs.length;
-  await handleAwaken(game, A.s, A.p, { cls: 'ranger' });
+  await handleAwaken(game, A.s, A.p, { cls: 'archer' });
   assert(!A.msgs.slice(m2).some((m) => m.t === 'wheel') && toasts(A, m2).some((t) => t.includes('đã thức tỉnh')) && A.p.cls === 'warrior', 'second awakening');
   game.handleMessage(A.s, { t: 'wheelSeen' });
   assert(A.p.wheelSeen, 'wheelSeen');
@@ -264,13 +266,22 @@ await check('admin: grantClass / setRank / addMastery / grantSkill / grantTalent
   cmd({ cmd: 'grantClass', name: 'alice', cls: 'guardian' });
   assert(p.cls === 'guardian' && p.line.join() === 'warrior,guardian' && p.skills.shield_bash === 1 && p.skills.heavy_strike === 1, `grantClass extends ${p.line}`);
   cmd({ cmd: 'grantClass', name: 'alice', cls: 'druid' });
-  assert(String(p.cls) === 'druid' && p.line.join() === 'healer,druid' && p.skills.nature_burst === 1 && !p.skills.shield_bash, `grantClass replaces ${p.line}`);
+  assert(String(p.cls) === 'druid' && p.line.join() === 'mage,nature_mage,druid' && CLASSES.druid.starts.every((id) => p.skills[id] === 1) && !p.skills.shield_bash, `grantClass replaces ${p.line}`);
   cmd({ cmd: 'setRank', name: 'alice', rank: 'SS' });
   assert(p.rank === 'SS', 'setRank');
   assert(cmd({ cmd: 'setRank', name: 'alice', rank: 'Z' }).some((t) => t.includes('không hợp lệ')) && p.rank === 'SS', 'setRank bad');
   const ap = p.power.attrPoints;
   cmd({ cmd: 'addMastery', name: 'alice', xp: 80 + 110 + 140 });
   assert(p.mastery.level === 4 && p.power.attrPoints === ap + 2, `addMastery ${p.mastery.level} points ${ap} → ${p.power.attrPoints}`);
+  assert(cmd({ cmd: 'grantAscension', name: 'alice', asc: 'nope' }).some((t) => t.includes('danh hiệu')) && p.asc.length === 0, 'grantAscension bad');
+  cmd({ cmd: 'grantClass', name: 'alice', cls: 'archmage' });
+  const asc = ASCENSIONS.find((a) => a.line === 'mage' && a.stage === CLASSES[String(p.cls)].stage + 1)!;
+  cmd({ cmd: 'grantAscension', name: 'alice', asc: asc.id });
+  assert(p.asc.join() === asc.id, `grantAscension ${p.asc}`);
+  cmd({ cmd: 'fillTrial', name: 'alice' });
+  assert(p.trial.kill! > 1000 && p.trial.floor === 10, 'fillTrial');
+  const seen = cmd({ cmd: 'inspect', name: 'alice' }).join();
+  assert(seen.includes(asc.title) && seen.includes('Thử thách:') && seen.includes('Bước tiếp'), `inspect ${seen}`);
   cmd({ cmd: 'grantSkill', name: 'alice', skill: 'battle_focus', level: 4 });
   assert(p.skills.battle_focus === 4, 'grantSkill');
   cmd({ cmd: 'grantSkill', name: 'alice', skill: 'battle_focus', level: 0 });
@@ -281,7 +292,7 @@ await check('admin: grantClass / setRank / addMastery / grantSkill / grantTalent
   cmd({ cmd: 'grantTalent', name: 'alice', talent: 'forager', tier: null });
   assert(!p.talents.forager && !p.talentBase.forager, 'grantTalent null');
   cmd({ cmd: 'resetWheel', name: 'alice' });
-  assert(p.wheel === null && !p.wheelSeen && p.cls === null && p.line.length === 0 && p.rank === null && Number(p.mastery.level) === 0 && !p.skills.nature_burst, 'resetWheel');
+  assert(p.wheel === null && !p.wheelSeen && p.cls === null && p.line.length === 0 && p.rank === null && Number(p.mastery.level) === 0 && CLASSES.druid.starts.every((id) => !p.skills[id]), 'resetWheel');
   assert(cmd({ cmd: 'addMastery', name: 'alice', xp: 10 }).some((t) => t.includes('chưa thức tỉnh')), 'addMastery on a Survivor');
   const text = cmd({ cmd: 'inspect', name: 'alice' }).find((t) => t.includes('Tinh hoa'));
   assert(text && text.includes('Lớp:') && text.includes('Vòng quay: chưa quay'), `inspect ${text}`);

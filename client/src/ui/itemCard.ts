@@ -7,7 +7,6 @@
 import {
   AFFIXES,
   CLASSES,
-  CLASS_IDS,
   EQ_BASES,
   EQ_PART_INFO,
   EQ_SET_PARTS,
@@ -17,7 +16,7 @@ import {
   PLAN_FAMILIES,
   QUALITIES,
   RARITIES,
-  SKILLS,
+  affixBias,
   affixLabel,
   eqOf,
   eqSetBonus,
@@ -36,7 +35,7 @@ import {
   weaponStats,
   ITEM_LEVEL_DAMAGE,
 } from '../../../shared/index';
-import type { AffixId, ClassId, EqBase, ItemId, Slot } from '../../../shared/index';
+import type { AffixId, ClassId, EqBase, ItemId, Slot, WeaponCat } from '../../../shared/index';
 import { itemIconUrl } from '../game/art/icons';
 import { eqItemIcon } from '../game/art/eqIcons';
 import { el } from '../util/dom';
@@ -70,21 +69,14 @@ export function pieceDamage(slot: Slot): number {
   return Math.round(d * rarityMult(slot) * qualityMult(slot) * (1 + ITEM_LEVEL_DAMAGE * slotLevel(slot)) * 10) / 10;
 }
 
-/** Classes whose skills mostly need this kind of weapon in the hand. */
-const classUse = new Map<string, ClassId[]>();
-export function weaponClasses(base: EqBase): ClassId[] {
-  const kind = EQ_BASES[base].weapon?.skill;
-  if (!kind) return [];
-  let out = classUse.get(kind);
-  if (!out) {
-    out = CLASS_IDS.filter((c) => {
-      const n = { melee: 0, bow: 0, staff: 0 };
-      for (const s of Object.values(SKILLS)) if (s.tree === c && s.needs) n[s.needs]++;
-      return n[kind] > 0 && n[kind] >= Math.max(n.melee, n.bow, n.staff);
-    });
-    classUse.set(kind, out);
-  }
-  return out;
+/** How well a weapon kind suits the viewer's class. */
+function suits(base: EqBase, cls: ClassId | null | undefined): HTMLElement {
+  if (!EQ_BASES[base].weapon) return el('span', { class: 'muted', text: 'Mọi lớp mặc được' });
+  const c = cls ? CLASSES[cls] : null;
+  const cat = base as WeaponCat;
+  if (c?.forbidden?.includes(cat)) return el('span', { class: 'bad', text: `✘ ${c.name} cầm chỉ còn một nửa sát thương` });
+  if (c?.weapons.includes(cat)) return el('span', { class: 'ok', text: `★ Hợp với lớp ${c.name}` });
+  return el('span', { class: 'muted', text: c ? `Cầm được, nhưng không phải vũ khí chính của ${c.name}` : 'Mọi lớp cầm được' });
 }
 
 const num = (n: number): string => String(Math.round(n * 10) / 10).replace('.', ',');
@@ -187,15 +179,15 @@ export function itemCard(slot: Slot, o: CardOpts = {}): HTMLElement {
     for (const a of s?.aff ?? []) m[a.id] = (m[a.id] ?? 0) + a.v;
     return m;
   };
-  const affs: HTMLElement[] = (slot.aff ?? []).map((a) => el('div', { class: 'ic-aff' }, [el('span', { text: `◆ ${affixLabel(a)}` }), cmp && other ? delta(a.v - (aff(other)[a.id] ?? 0), AFFIXES[a.id].unit) : null]));
+  const fits = affixBias(o.cls ?? null);
+  const affs: HTMLElement[] = (slot.aff ?? []).map((a) => el('div', { class: 'ic-aff' }, [el('span', { text: `◆ ${affixLabel(a)}` }), fits[a.id] ? el('small', { class: 'ic-fit', text: 'hợp lớp' }) : null, cmp && other ? delta(a.v - (aff(other)[a.id] ?? 0), AFFIXES[a.id].unit) : null]));
   if (cmp && other) for (const a of other.aff ?? []) if (!aff(slot)[a.id]) affs.push(el('div', { class: 'ic-aff lost' }, [el('span', { text: `◇ mất ${affixLabel(a)}` })]));
 
   const need = itemLevelReq(slot.item);
   const low = o.level !== undefined && o.level < need;
-  const uses = weaponClasses(e.base);
   const use = el('div', { class: 'ic-use' }, [
     el('span', { class: low ? 'bad' : 'ok', text: `${low ? '🔒' : '✔'} Cần cấp ${need}${low ? ` (bạn cấp ${o.level})` : ''}` }),
-    el('span', { class: o.cls && uses.includes(o.cls) ? 'ok' : 'muted', text: b.weapon ? `Mọi lớp cầm được · hợp kỹ năng ${uses.map((c) => CLASSES[c].name).join(', ')}` : 'Mọi lớp mặc được' }),
+    suits(e.base, o.cls),
   ]);
   const block = o.recipe ? null : slotBlock(slot, o.level ?? 999);
   const kids: (HTMLElement | null)[] = [

@@ -16,10 +16,10 @@
  *   (ItemDef.bound). Every other scroll and the fragments are tradeable.
  * - Drops: SCROLL_DROPS per source (server rolls with rollScrollDrop). The scroll's skill leans to the receiver's
  *   class line and common skills (PREFER_OWN_CLASS), but any class can drop (to trade).
- * - Guarantees: a new character knows STARTER_SKILLS; awakening and every evolution learns the class's first skill
- *   (CLASSES[cls].skills[0]) for free.
+ * - Guarantees: a new character knows STARTER_SKILLS; reaching a class learns its ClassSpec.starts for free.
  */
-import { SKILLS, SKILL_IDS, skillOwnable, type SkillId } from './skills';
+import { SKILLS, SKILL_IDS, reachable, type SkillId } from './class';
+import { skillOwnable } from './skills';
 import { TIER_IDS, rollTier, tierIndex, type Tier, type TierWeights } from './tiers';
 import type { ClassId, ItemId } from './types';
 
@@ -84,7 +84,7 @@ export const SCROLL_DROPS: Record<ScrollSource, ScrollDropRule> = {
   treasure: { scroll: 0.05, tiers: { F: 30, E: 45, D: 25 }, fragChance: 0.25, fragments: [1, 2] },
   nest_boss: { scroll: 0.3, tiers: { C: 50, B: 35, A: 15 }, fragChance: 1, fragments: [4, 8] },
   dungeon_boss: { scroll: 0.25, tiers: { C: 40, B: 38, A: 20, S: 2 }, fragChance: 1, fragments: [3, 6] },
-  world_boss: { scroll: 0.4, tiers: { A: 80, S: 15, SS: 3, SSS: 2 }, fragChance: 1, fragments: [10, 10] },
+  world_boss: { scroll: 0.4, tiers: { A: 80, S: 15, SS: 5 }, fragChance: 1, fragments: [10, 10] },
 };
 export const DUNGEON_FLOOR_SCROLL_BONUS = 0.02;
 
@@ -107,13 +107,17 @@ export function scrollCraftable(id: SkillId, classes: readonly ClassId[]): boole
 
 /**
  * A scroll skill of `tier` for a receiver with class line `classes`: PREFER_OWN_CLASS of the time among skills it can
- * own, else any. No skill at that tier → the next lower tier that has one; none at all → null.
+ * own (when there is none: of the classes still ahead of it), else any. No skill at that tier → the next lower tier that has one; none at all → null.
  */
 export function pickScrollSkill(tier: Tier, classes: readonly ClassId[], rand: () => number = Math.random): SkillId | null {
   for (let i = tierIndex(tier); i >= 0; i--) {
     const all = droppableSkills(TIER_IDS[i], classes);
     if (!all.length) continue;
-    const own = all.filter((id) => skillOwnable(id, classes));
+    let own = all.filter((id) => skillOwnable(id, classes));
+    if (!own.length && classes.length) {
+      const ahead = reachable(classes);
+      own = all.filter((id) => ahead.has(SKILLS[id].tree));
+    }
     const pool = own.length && rand() < PREFER_OWN_CLASS ? own : all;
     return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))];
   }

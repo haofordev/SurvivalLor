@@ -15,6 +15,8 @@ import {
   EQ_TIERS,
   EQ_TIER_IDS,
   MAX_LEVEL,
+  STAGE_LEVEL,
+  STAGE_NAMES,
   MILESTONES,
   NPC_SMITH_MAX_TIER,
   PLAN_MIN_TIER,
@@ -61,7 +63,7 @@ const CONTROLS: [string, string][] = [
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, uống, băng bó, học bản thiết kế, dựng lều) · đứng sát hồ: uống nước; cầm 🍶 bình rỗng thì múc nước; cầm 🎣 cần câu thì câu cá'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
-  ['O', 'Nhân vật: thức tỉnh, bậc lớp, thông thạo, tiến hóa, chỉ số (cộng điểm), sức mạnh, ngoại hình'],
+  ['O', 'Nhân vật: lớp, bậc lớp, thông thạo, chỉ số (cộng điểm), sức mạnh, ngoại hình; nút 🌳 Cây lớp để xem mọi lớp và tiến hóa'],
   ['C', 'Xây dựng: tường, cửa, công trình chế tạo, công trình sinh tồn, bản thiết kế; thẻ Làm ở đâu? để tìm món đồ làm ở công trình nào'],
   ['E / Chuột phải', 'Lõi nhà: kho đồ, 💤 ngủ · công trình chế tạo (bàn chế tạo, lò rèn, bếp…): chế tạo, nâng cấp, sửa đồ · lửa trại, bộ lọc, luống đất, giường… · nói chuyện với NPC · mở rương · cổng ổ quái, hầm ngục · sửa cầu'],
   ['R', 'Sửa công trình gần nhất (tường, cửa…) bằng nguyên liệu'],
@@ -69,7 +71,7 @@ const CONTROLS: [string, string][] = [
   ['L', 'Sổ nhiệm vụ: cốt truyện, nhiệm vụ phụ của NPC, 📍 xem trên bản đồ'],
   ['N', 'Nhật ký: lời người đi trước, chương truyện'],
   ['T', 'Thiên phú: bậc F → SSS, học và nâng bằng ✨ tinh hoa, thiên phú từ vòng quay thức tỉnh'],
-  ['J', 'Kỹ năng: nâng cấp bằng 🧩 Mảnh kỹ năng, gắn vào ô Q / Z / X / V'],
+  ['J', 'Kỹ năng của mọi lớp bạn đã qua: xem số liệu, nâng bằng 🧩 Mảnh kỹ năng, gắn vào ô Q / Z / X / V'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
   ['P', 'Danh sách người chơi, mời giao dịch'],
   ['K', 'Chợ (đổi đồ với người chơi khác)'],
@@ -117,9 +119,11 @@ function combatTips(): HTMLElement {
     el('div', { text: '⏳ Đại kiếm và Cung: giữ chuột trái (hoặc Space, nút ⚔) để tích lực, thả ra để đánh; thanh vàng dưới chân đầy là mạnh nhất. Bấm nhanh thì đánh thường ngay. Nỏ: thanh xanh là đang nạp tên. Vũ khí hai tay không dùng chung với khiên.' }),
     el('div', { text: `💥 Chí mạng: số vàng to, ×${COMBAT.critMult} sát thương. Mũi tên bay tới mục tiêu mới gây sát thương. Quái gồng một nhịp trước khi đánh: lùi ra kịp là né được.` }),
     el('div', {
-      text: `✨ Kỹ năng (J): mỗi lớp có kỹ năng riêng và một tuyệt kỹ, thêm kỹ năng chung. Học bằng Cuộn kỹ năng 📃 (rơi từ quái, rương, boss; F hoặc chuột phải để học). Cuộn trùng đổi thành Mảnh kỹ năng 🧩; mảnh + xu nâng kỹ năng (cấp tối đa theo bậc lớp: ${capTable()}), hoặc đổi lấy cuộn mới ở 🕯️ Tế đàn triệu hồi. Gắn vào ${SKILL_BAR_SIZE} ô ${SKILL_KEY_LABELS.join(', ')} (tối đa 1 tuyệt kỹ, từ cấp 60 được 2) rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột.`,
+      text: `✨ Kỹ năng (J): mỗi lớp bạn đi qua cho thêm kỹ năng và giữ kỹ năng cũ; lớp sau còn nâng mạnh kỹ năng của lớp trước. Học bằng Cuộn kỹ năng 📃 (rơi từ quái, rương, boss; F hoặc chuột phải để học). Cuộn trùng đổi thành Mảnh kỹ năng 🧩; mảnh + xu nâng kỹ năng (cấp tối đa theo bậc lớp: ${capTable()}), hoặc đổi lấy cuộn mới ở 🕯️ Tế đàn triệu hồi. Gắn vào ${SKILL_BAR_SIZE} ô ${SKILL_KEY_LABELS.join(', ')} (tối đa 1 tuyệt kỹ, từ cấp 60 được 2) rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột.`,
     }),
-    el('div', { text: '🌀 Hiệu ứng: độc, chảy máu, bỏng mất máu theo thời gian (Thuốc giải 🧴 chữa); choáng, trói, chậm khống chế quái. Hiệu ứng trên bạn hiện ở hàng biểu tượng trên thanh kỹ năng, trên quái hiện ở khung mục tiêu.' }),
+    el('div', { text: '🔥 Cơ chế riêng: nhiều lớp có một thanh điểm cạnh thanh kỹ năng (nộ, combo, linh hồn…). Đánh, đỡ đòn hay dùng kỹ năng thì đầy lên; điểm đang giữ làm bạn mạnh hơn, một số kỹ năng tiêu điểm để mạnh gấp bội. Ô kỹ năng mờ đi khi chưa đủ điểm.' }),
+    el('div', { text: '🐾 Vật triệu hồi: chiếm chỗ (hiện ở thanh dưới cùng, đang dùng / tối đa), tự đánh quái gần bạn; vài kỹ năng gọi về, ra lệnh tấn công hoặc phòng thủ, hay hiến tế chúng.' }),
+    el('div', { text: '🌀 Hiệu ứng: độc, chảy máu, bỏng, nguyền mất máu theo thời gian (Thuốc giải 🧴 chữa); choáng, trói, chậm, đóng băng khống chế quái; suy yếu làm quái đánh nhẹ hơn; tàng hình thì quái không thấy bạn. Hiệu ứng trên bạn hiện ở hàng biểu tượng trên thanh kỹ năng, trên quái hiện ở khung mục tiêu.' }),
     el('div', { text: '⭐ Quái Tinh anh (xanh) và Vô địch (cam) mạnh hơn, có thêm đặc tính (nhanh, bọc giáp, hút máu…), cho nhiều XP và đồ hiếm hơn.' }),
   ]);
 }
@@ -135,7 +139,10 @@ function classTips(): HTMLElement {
       text: `🏅 Bậc lớp (${TIER_IDS.join(' ')}): vòng quay lúc thức tỉnh cho bậc, giữ mãi. Bậc là tiềm năng: thêm chỉ số, nội tại mạnh hơn, kỹ năng nâng cao hơn, thông thạo nhanh hơn, đặc tính riêng từ bậc S. Bậc khác với cấp nhân vật (XP) và giai đoạn lớp (tiến hóa).`,
     }),
     el('div', {
-      text: '🧬 Tiến hóa (bảng O, Con đường lớp): từ cấp 15 lớp tiến hóa lên giai đoạn cao hơn khi đủ cấp, 📖 thông thạo lớp, Cuộn tiến hóa 📜 và nguyên liệu. Bậc nào cũng tới được mọi lớp; bậc cao chỉ được miễn bớt. Tiến hóa giữ nguyên bậc, thông thạo và kỹ năng. Cuộn rơi từ rương, ổ quái, Chúa hầm ngục, Hộ vệ cổ đại; vài cuộn có bán ở 💰 thương nhân thị trấn.',
+      text: `🧬 Tiến hóa (🌳 Cây lớp, mở từ bảng O): ${([2, 3, 4] as const).map((s) => `cấp ${STAGE_LEVEL[s]} ${STAGE_NAMES[s].toLowerCase()}`).join(', ')}; mỗi lần chọn một nhánh và không quay lại được. Cần đủ cấp, 📖 thông thạo, một thử thách của lớp, Cuộn tiến hóa 📜 và nguyên liệu. Lớp mới giữ mọi kỹ năng, nội tại và bậc của lớp cũ. Cây lớp cho xem trước mọi nhánh; vài lớp ẩn chỉ có câu gợi ý. Cuộn tiến hóa rơi từ rương, ổ quái, boss, hoặc đổi từ 🧩 Mảnh kỹ năng ở 🕯️ Tế đàn triệu hồi.`,
+    }),
+    el('div', {
+      text: `🌟 Danh hiệu: ở cấp ${STAGE_LEVEL[5]} và ${STAGE_LEVEL[6]} (hoặc cấp ${STAGE_LEVEL[4]} nếu nhánh không có lớp mới) bạn giữ nguyên lớp và chọn một danh hiệu kèm một sức mạnh riêng.`,
     }),
     el('div', { text: `🎡 Thiên phú có bậc F → SSS (${TIER_IDS.join(' ')}), chia 9 nhánh (chiến đấu, thu thập, chiến lợi phẩm, sinh tồn, chế tạo, thám hiểm, trồng trọt, buôn bán, nhà cửa; mỗi nhánh một thẻ trong bảng T). Vòng quay lúc thức tỉnh cho một thiên phú ở đúng bậc lớp của bạn. Mỗi cấp lên được ${ESSENCE_PER_LEVEL} ✨ tinh hoa để học thiên phú mới hoặc nâng bậc (tới ${TALENT_ESSENCE_CAP}); tẩy miễn phí, hoàn lại tinh hoa.` }),
     el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm (từ cấp ${ATTR_SOFT_LEVEL + 1}: +${ATTR_POINTS_PER_HIGH_LEVEL}) để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),

@@ -47,12 +47,14 @@ import {
   talentEffects,
   STARTER_SKILLS,
   isTier,
-  sanitizeLine,
+  sanitizePath,
+  resourceOf,
+  sanitizeAscensions,
+  type TrialCounts,
   masteryBonus,
   masteryNext,
   AWAKEN_LEVEL,
   MASTERY_MAX,
-  CLASSES,
   sanitizeTalentTiers,
   tileBlocked,
   weaponStats,
@@ -96,11 +98,11 @@ import {
   computePower,
   emptyAttrs,
   hasRarity,
-  isClassId,
   randomLook,
   sanitizeAttrAlloc,
   sanitizeLook,
   slotRarity,
+  statusCooldownMult,
   statusIds,
   statusMoveMult,
   statusPower,
@@ -110,7 +112,9 @@ import {
   type ClassId,
   type Feats,
   type Look,
+  type PassiveMods,
   type PowerStats,
+  type SkillStatus,
   type StatusInst,
   ITEM_STATUS_SRC,
 } from '../../shared/index';
@@ -118,8 +122,9 @@ import { wearWeapon } from './durability';
 import { deliverOwed, isPlanId, jobView, sanitizeSmith, usePlanItem, type SmithJob } from './smithing';
 import { afterAttack, afterHit, beginAttack, noteHeld } from './weaponTraits';
 import { craftView, itemName, refuseBlocks } from './stations';
-import { damageMonster, damagePlayer, isBossKind, onMeleeLanded, playerHit, type PlayerHitOpts } from './combat';
-import { applyStatus, cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
+import { damagePlayer, knockbackHit, landHit, playerHit, type PlayerHitOpts } from './combat';
+import { tickResource } from './resource';
+import { applyStatus, cleanseStatus, selfStatusList, statusOnMonster, takeOpener, tickPlayerStatus, type Opener } from './status';
 import { protectView, tickProtection, type Guard } from './protection';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -145,6 +150,7 @@ import {
 } from './survival';
 import { craftIsFree, gatherYieldMult } from './talentHooks';
 import { classGatherPower, classGatherXp, classItemHeal } from './classes';
+import { sanitizeTrial } from './trial';
 import { featAdd, sanitizeBiomeMask, sanitizeFeats, tickFeats } from './feats';
 import { atlasFromSave, atlasToSave, newAtlasFields } from './explore';
 import { lifeFromSave, lifeToSave, permadeathRestart, type LifeSave } from './lifecycle';
@@ -269,11 +275,27 @@ export interface Player {
   cls: ClassId | null;
   /** Class line: basic class first … cls last ([] = Survivor); awakening.ts. Saved. */
   line: ClassId[];
+  /** Ascensions taken after the last class (shared/class/ascension.ts), in order. Saved. */
+  asc: string[];
+  /** Class trial counters since the last step (trial.ts). Saved. */
+  trial: TrialCounts;
+  /** Class resource (resource.ts): points held (saved), the mechanic they belong to ('' = none yet), simTime of the last gain. */
+  res: number;
+  resOf: string;
+  resAt: number;
+  /** Runtime: simTime of the last accepted step (still / moving). */
+  movedSim: number;
+  /** Runtime: absorb shield (hp left, simTime it ends). */
+  shield: { hp: number; until: number } | null;
+  /** Runtime: `empower` skill waiting for the next normal hit. */
+  empower: { id: SkillId; mult: number; rank: number; status?: SkillStatus; until: number } | null;
+  /** Runtime: passives of friendly minions' auras near (setAuras). */
+  auras: readonly PassiveMods[];
   /** Class rank F..SSS (the awakening wheel's tier); null before the awakening. Saved. */
   rank: Tier | null;
   /** Class mastery: level 0 before the awakening, then 1..MASTERY_MAX; xp inside the level (may be fractional). Saved. */
   mastery: { level: number; xp: number };
-  /** Runtime: the spirit-type skill cast last (status.ts spiritStrike). */
+  /** Runtime: the skill that gave the running 'spirit' status (status.ts spiritStrike). */
   spiritSkill?: SkillId;
   look: Look;
   /** The first look was chosen (first-login look picker). Saved. */
@@ -328,9 +350,21 @@ export function refreshGear(p: Player): void {
   refreshPower(p);
 }
 
-/** computePower for `p` as it is now (class, line, rank, mastery, level, allocated points, worn gear, the held slot's affixes). */
-export function powerOf(p: Pick<Player, 'cls' | 'line' | 'rank' | 'mastery' | 'level' | 'alloc' | 'equip' | 'inv' | 'sel' | 'gear'>): PowerStats {
-  return computePower({ cls: p.cls, line: p.line, rank: p.rank, mastery: p.mastery.level, level: p.level, alloc: p.alloc, equip: p.equip, held: p.inv[p.sel], gearAtk: p.gear.atk, gearDef: p.gear.def, gearHp: p.gear.hp });
+type PowerSource = Pick<Player, 'line' | 'asc' | 'rank' | 'mastery' | 'level' | 'res' | 'auras' | 'alloc' | 'equip' | 'inv' | 'sel' | 'gear'>;
+
+/** computePower for `p` as it is now (path, ascensions, rank, mastery, level, resource points, auras, points, worn gear, held affixes). */
+export function powerOf(p: PowerSource): PowerStats {
+  return computePower({
+    line: p.line, asc: p.asc, rank: p.rank, mastery: p.mastery.level, level: p.level, res: p.res, extra: p.auras,
+    alloc: p.alloc, equip: p.equip, held: p.inv[p.sel], gearAtk: p.gear.atk, gearDef: p.gear.def, gearHp: p.gear.hp,
+  });
+}
+
+/** Passives of friendly minions' auras around `p` right now (minions.ts); the power is recomputed only when they changed. */
+export function setAuras(p: Player, list: readonly PassiveMods[]): void {
+  if (p.auras.length === list.length && p.auras.every((a, i) => a === list[i])) return;
+  p.auras = list;
+  refreshPower(p);
 }
 
 /**
@@ -367,6 +401,9 @@ export interface PlayerSave {
   wheelSeen?: boolean;
   wheelTier?: Tier | null;
   line?: ClassId[];
+  asc?: string[];
+  trial?: TrialCounts;
+  res?: number;
   rank?: Tier | null;
   mastery?: { level: number; xp: number };
   /** Id of the current story goal; STORY_DONE = finished. */
@@ -376,7 +413,6 @@ export interface PlayerSave {
   kit?: boolean;
   skills?: SkillRanks;
   skillBar?: (SkillId | null)[];
-  cls?: ClassId | null;
   look?: Look;
   alloc?: Attrs;
   lookSet?: boolean;
@@ -434,7 +470,7 @@ export function sanitizeEquip(raw: unknown): Equipment {
 /** A new character (a Survivor without talents: the Talent Wheel spins at the Class Awakening; knows STARTER_SKILLS). */
 export function createPlayer(key: string, name: string, x: number, y: number): Player {
   const inv = emptyInventory(INV_SIZE);
-  const power = computePower({ cls: null, level: 1, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
+  const power = computePower({ line: [], level: 1, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
   const eff = withPower(talentEffects({}, 1), power);
   const skills: SkillRanks = {};
   for (const id of STARTER_SKILLS) skills[id] = 1;
@@ -495,6 +531,15 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     lastSkillToastAt: -1e9,
     cls: null,
     line: [],
+    asc: [],
+    trial: {},
+    res: 0,
+    resOf: '',
+    resAt: -1e9,
+    movedSim: -1e9,
+    shield: null,
+    empower: null,
+    auras: [],
     rank: null,
     mastery: { level: 0, xp: 0 },
     look: randomLook(),
@@ -521,17 +566,24 @@ export function loadSkills(p: Player, rawSkills: unknown, rawBar: unknown): void
 }
 
 /**
- * Class, line, rank and mastery from a save: a broken line becomes the canonical one (sanitizeLine). No class = Survivor
+ * Class, line, rank and mastery from a save: a broken path keeps its valid beginning (sanitizePath). No class = Survivor
  * (the awakening is pending from AWAKEN_LEVEL on).
  */
 function classFromSave(p: Player, raw: Partial<PlayerSave>): void {
-  p.cls = isClassId(raw.cls) && CLASSES[raw.cls].enabled !== false ? raw.cls : null;
-  p.line = sanitizeLine(raw.line, p.cls);
+  p.line = sanitizePath(raw.line);
+  p.cls = p.line[p.line.length - 1] ?? null;
+  p.asc = sanitizeAscensions(raw.asc, p.line);
+  p.trial = p.cls ? sanitizeTrial(raw.trial) : {};
   p.rank = p.cls ? (isTier(raw.rank) ? raw.rank : 'F') : null;
   const m = raw.mastery;
   const level = p.cls ? (m && isInt(m.level) ? Math.max(1, Math.min(MASTERY_MAX, m.level)) : 1) : 0;
   const next = masteryNext(level);
   p.mastery = { level, xp: next > 0 && m && isNum(m.xp) ? Math.max(0, Math.min(next - 0.01, m.xp)) : 0 };
+  const def = resourceOf(p.line);
+  if (def && isNum(raw.res)) {
+    p.resOf = def.name;
+    p.res = Math.max(0, Math.min(def.max, raw.res));
+  }
 }
 
 /**
@@ -643,6 +695,9 @@ export function playerToSave(p: Player): PlayerSave {
     wheelSeen: p.wheelSeen,
     wheelTier: p.wheelTier,
     line: p.line,
+    asc: p.asc,
+    trial: p.trial,
+    res: round2(p.res),
     rank: p.rank,
     mastery: { level: p.mastery.level, xp: round2(p.mastery.xp) },
     goalKills: p.goalKills,
@@ -650,7 +705,6 @@ export function playerToSave(p: Player): PlayerSave {
     kit: p.kit,
     skills: p.skills,
     skillBar: p.skillBar,
-    cls: p.cls,
     look: p.look,
     alloc: p.alloc,
     lookSet: p.lookSet,
@@ -703,6 +757,8 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
     ...(p.equip.armor ? { armor: p.equip.armor.item } : {}),
     ...(p.cast ? { cast: p.cast, castN: p.castN } : {}),
     ...(p.cls ? { cls: p.cls } : {}),
+    ...(p.shield ? { sh: round2(p.shield.hp / p.eff.maxHp) } : {}),
+    ...(p.asc.length ? { asc: p.asc[p.asc.length - 1] } : {}),
     look: p.look,
     ...(st ? { st } : {}),
     ...(wr > 0 ? { wr } : {}),
@@ -718,7 +774,8 @@ export function selfState(
   p: Player,
   base: { coreId: string | null; townId: string | null; goalProgress: number; now?: number; alerts?: AlertId[]; built?: number },
 ): SelfState {
-  const status = selfStatusList(p, base.now ?? 0);
+  const now = base.now ?? 0;
+  const status = selfStatusList(p, now);
   return {
     id: p.id,
     hp: round1(p.hp),
@@ -748,15 +805,21 @@ export function selfState(
     equip: p.equip,
     cls: p.cls,
     line: p.line,
+    asc: p.asc,
+    trial: p.trial,
+    ...(p.power.resource ? { res: round1(p.res) } : {}),
+    ...(p.shield ? { shield: { hp: Math.ceil(p.shield.hp), sec: round1(Math.max(0, p.shield.until - now)) } } : {}),
+    ...(p.empower && p.empower.until > now ? { empower: { id: p.empower.id, sec: round1(p.empower.until - now) } } : {}),
+    ...(p.auras.length ? { auras: [...p.auras] } : {}),
     rank: p.rank,
     mastery: { level: p.mastery.level, xp: Math.floor(p.mastery.xp), next: masteryNext(p.mastery.level) },
     awakenReady: awakenReady(p),
     feats: p.feats,
     look: p.look,
     lookSet: p.lookSet,
-    ...(p.guard ? { protect: protectView(p, base.now ?? 0) } : {}),
+    ...(p.guard ? { protect: protectView(p, now) } : {}),
     alloc: p.alloc,
-    ...survSelfState(p, base.now ?? 0),
+    ...survSelfState(p, now),
     ...(status ? { status } : {}),
     // Atlas (agent N): Game.selfStateFor fills `quests` from quests.ts.
     lore: p.lore,
@@ -845,6 +908,7 @@ export function updateVitals(game: Game, dt: number): void {
     noteHeld(p);
     tickProtection(game, p);
     tickPlayerStatus(game, p, now);
+    tickResource(game, p, dt);
     tickFeats(game, p, dt); // feats for evolutions (feats.ts)
     if (p.dead) {
       clearActivity(p);
@@ -919,6 +983,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   p.x = x;
   p.y = y;
   p.lastPosAt = now;
+  if (moved > 0.01) p.movedSim = game.world.simTime;
   sprintDrain(game, p, m, elapsed, moved); // agent W: sprint stamina
 }
 
@@ -956,14 +1021,9 @@ export function hitToast(game: Game, s: Session, p: Player, now: number, text: s
   game.toast(s, text, 'error');
 }
 
-/** Toast for anything a player without a class may not do yet (hits, skills, gathering). */
-
-/**
- * Attack cooldown multiplier: talents and AGI (eff.cooldownMult, withPower), Berserker rage (× (1 − 0.5 × power)),
- * never below MIN_COOLDOWN_MULT.
- */
+/** Attack cooldown multiplier: talents, AGI and passives (eff.cooldownMult), rage (× (1 − 0.5 × power)), haste; never below MIN_COOLDOWN_MULT. */
 export function attackCooldownMult(p: Player, now: number): number {
-  return Math.max(MIN_COOLDOWN_MULT, p.eff.cooldownMult * (1 - 0.5 * statusPower(p.status, 'rage', now)));
+  return Math.max(MIN_COOLDOWN_MULT, p.eff.cooldownMult * (1 - 0.5 * statusPower(p.status, 'rage', now)) * statusCooldownMult(p.status, now));
 }
 
 /** Attacking with a broken or too-high-level item (it hits like bare hands): says so. */
@@ -995,8 +1055,8 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     const cy = node.y + 0.5;
     if (Math.hypot(cx - p.x, cy - p.y) > HIT_RANGE + 0.5) return;
     const def = NODES[node.kind];
-    // Round B classes: gatherer +2, deep dig (gather_boost) × (1 + power) (classes.ts classGatherPower).
-    let power = classGatherPower(game, p, gatherPowerWith(held, node.kind, p.eff, heldLevel(p)));
+    // Class passives and the gather_boost status (classes.ts classGatherPower).
+    const power = classGatherPower(game, p, gatherPowerWith(held, node.kind, p.eff, heldLevel(p)));
     if (power <= 0) {
       // Trees and rocks need their tool (NodeDef.tool): bare hands and weapons do nothing.
       hitToast(game, s, p, now, needToolText(p, node.kind));
@@ -1034,7 +1094,8 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     if (held && ITEMS[held].gather?.[node.kind]) wearWeapon(game, p, slot); // tools wear on what they are made for
     if (node.hp <= 0) {
       world.removeNode(node);
-      if (node.kind === 'tree') featAdd(p, 'trees', 1); // feat counter (feats.ts)
+      if (node.kind === 'tree') featAdd(p, 'trees', 1); // feat counters (feats.ts)
+      else if (NODES[node.kind].tool === 'stone_pickaxe') featAdd(p, 'ores', 1);
       game.broadcastWorld({ t: 'nodeGone', id: node.id });
     } else {
       game.broadcastWorld({ t: 'node', node: nodeState(node) });
@@ -1066,10 +1127,13 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       if (ammo) removeItem(p.inv, ammo, 1);
       p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
       const atk = beginAttack(game, p, weapon, mon, m.charge, readyFrom, range, now);
+      const opener = takeOpener(game, p);
       let landed = false;
       atk.targets.forEach((t, i) => {
-        const hit = playerHit(game, p, 1, undefined, { target: t, traitMult: atk.multFor(t) });
-        fireArrow(game, p, t, hit.amount, hit.crit, ranged.speed, range, i === 0, ranged.magic ? 'bolt' : 'arrow', undefined, () => {
+        const hit = playerHit(game, p, 1, undefined, { target: t, traitMult: atk.multFor(t) * opener.mult });
+        fireArrow(game, p, t, { speed: ranged.speed, range, fx: i === 0, kind: ranged.magic ? 'bolt' : 'arrow' }, () => {
+          landHit(game, p, t, hit, { normal: true });
+          openerStatus(game, p, t, hit.amount, opener);
           afterHit(game, p, weapon.trait, t, hit.amount);
           if (landed) return;
           landed = true; // once per shot, however many it pierced
@@ -1082,8 +1146,10 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     if (!spendStamina(game, s, p, now, weapon.stamina)) return;
     p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
     const atk = beginAttack(game, p, weapon, mon, m.charge, readyFrom, range, now);
+    const opener = takeOpener(game, p);
     for (const t of atk.targets) {
-      const hit = meleeHit(game, s, p, t, 1, { traitMult: atk.multFor(t) });
+      const hit = meleeHit(game, p, t, { traitMult: atk.multFor(t) * opener.mult });
+      openerStatus(game, p, t, hit.amount, opener);
       afterHit(game, p, weapon.trait, t, hit.amount);
     }
     afterAttack(game, p, weapon.trait, mon);
@@ -1091,21 +1157,16 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   }
 }
 
-/**
- * A melee hit (normal or skill) of `p` on `mon`: damage through playerHit (crit fx), then the held weapon's
- * knockback (spear) if the monster lives and is not a boss. Range and stamina are the caller's checks.
- */
-export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster, skillMult: number, opts: PlayerHitOpts & { knockback?: number } = {}): { amount: number; crit: boolean } {
-  const hit = playerHit(game, p, skillMult, undefined, { ...opts, target: mon });
-  damageMonster(game, mon, hit.amount, { player: p, session: s }, true, hit.crit);
-  onMeleeLanded(game, p, mon, hit.amount); // round B: envenom (venom_blade) poison
-  const kb = Math.max(weaponStats(usableHeld(p)?.item ?? null).knockback, opts.knockback ?? 0);
-  if (kb > 0 && mon.hp > 0 && !isBossKind(mon.kind)) {
-    const d = Math.hypot(mon.x - p.x, mon.y - p.y);
-    const ux = d > 1e-6 ? (mon.x - p.x) / d : Math.cos(p.a);
-    const uy = d > 1e-6 ? (mon.y - p.y) / d : Math.sin(p.a);
-    game.mobs.knockback(mon, ux, uy, kb);
-  }
+/** The status of an `empower` skill on what the empowered hit landed on. */
+function openerStatus(game: Game, p: Player, m: Monster, amount: number, o: Opener): void {
+  if (o.status) statusOnMonster(game, p, o.status, o.rank, m, amount);
+}
+
+/** A normal melee hit of `p` on `mon` (range and stamina are the caller's checks): damage, procs, the weapon's knockback. */
+export function meleeHit(game: Game, p: Player, mon: Monster, opts: PlayerHitOpts = {}): { amount: number; crit: boolean } {
+  const hit = playerHit(game, p, 1, undefined, { ...opts, target: mon });
+  landHit(game, p, mon, hit, { normal: true, melee: true });
+  knockbackHit(game, mon, p.x, p.y, weaponStats(usableHeld(p)?.item ?? null).knockback, p.a);
   return hit;
 }
 

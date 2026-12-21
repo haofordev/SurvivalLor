@@ -13,7 +13,7 @@
  *
  * Loot (rollChestLoot): TREASURES[kind].loot (RANDOM_CHEST_BANNED items never), gear / weapons with a rarity of at
  * most RANDOM_CHEST_MAX_RARITY, a skill scroll with TreasureDef.scrollChance (× scroll_seeker) of a tier at most
- * RANDOM_CHEST_MAX_TIER, fragments (SCROLL_DROPS.treasure), an evolution scroll (EVO_SCROLL_DROPS.treasure, tiers capped
+ * RANDOM_CHEST_MAX_TIER, fragments (SCROLL_DROPS.treasure), an evolution scroll (EVO_SCROLL_DROPS.treasure; the tiers capped
  * likewise), a tier-1 blueprint with TreasureDef.blueprintChance.
  */
 import {
@@ -42,6 +42,7 @@ import {
   blueprintItem,
   blueprintsOfTiers,
   hasRarity,
+  pathStage,
   rollEvoScroll,
   pickScrollSkill,
   rollTier,
@@ -116,6 +117,8 @@ export function capTiers(w: TierWeights): TierWeights {
 export interface ChestOpener {
   cls: ClassId | null;
   classes: readonly ClassId[];
+  /** Class stage reached (pathStage; evolution scroll picks). */
+  stage?: number;
   scrollChanceMult: number;
   coins: (qty: number) => number;
   /** Player level and place level of the chest (worldLevel.ts; missing = low-level loot as in the table). */
@@ -162,8 +165,7 @@ export function rollChestLoot(def: TreasureDef, who: ChestOpener, rand: () => nu
     out.push({ item: 'skill_fragment', qty: a + Math.floor(rand() * (b - a + 1)) });
   }
   if (rand() < EVO_SCROLL_DROPS.treasure.chance) {
-    const evo = rollEvoScroll(capTiers(EVO_SCROLL_DROPS.treasure.tiers), who.cls, rand);
-    if (evo) out.push({ item: evo, qty: 1 });
+    out.push({ item: rollEvoScroll('treasure', who.stage ?? 0, rand), qty: 1 });
   }
   if (rand() < def.blueprintChance) {
     const ids = blueprintsOfTiers([1]);
@@ -356,6 +358,7 @@ export class TreasureSystem {
       place,
       cls: p.cls ?? null,
       classes: classesOf(p),
+      stage: pathStage(p.line, p.asc),
       scrollChanceMult: p.eff.scrollChanceMult ?? 1,
       coins: (q) => talentCoins(p, q),
     });

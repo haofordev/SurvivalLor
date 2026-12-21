@@ -26,6 +26,7 @@ import { isNum } from './util';
 import type { World } from './world';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
 import { giveMastery } from './mastery';
+import { trialAdd } from './trial';
 import { giveXp } from './xp';
 import { giveSlots, levelEquipment, levelExtras } from './worldLevel';
 
@@ -206,6 +207,7 @@ export class BossSystem {
       giveScrollDrop(game, p, 'world_boss'); // tiered progression 2026-12-18
       giveEssence(game, p, BOSS_ESSENCE.world);
       giveMastery(game, p, MASTERY_XP.boss);
+      trialAdd(game, p, 'boss');
       game.story.onBossShare(p);
       const s = game.sessionOf(key);
       if (s) {

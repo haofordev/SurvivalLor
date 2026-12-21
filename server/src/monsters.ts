@@ -77,6 +77,7 @@ import type { Game } from './game';
 import { raidCoreHit, raidDamage } from './lifecycle';
 import { zoneOf, type Player } from './players';
 import { untouchable } from './protection';
+import { canBeTargeted } from './status';
 import { round1, round2 } from './util';
 import type { Building } from './world';
 
@@ -196,6 +197,9 @@ export interface Monster {
   settleIn?: boolean;
   /** simTime of its last hit on them (or of its start). */
   settleAt?: number;
+  /** Summoned unit of a player it fights (minions.ts), and when it looks again. */
+  unitTarget?: string;
+  unitPickAt?: number;
   /** NPC it is after this tick. */
   npcTarget?: string;
   /** Damage by players (account key): kill credit when an NPC finishes it. */
@@ -807,7 +811,7 @@ export class MonsterSystem {
       const shelter = !!prey && this.sheltered.has(prey);
       const fenced = !!prey && m.stalker ? this.houseAt(prey.x, prey.y) : undefined;
       const safe = shelter || !!fenced;
-      if (prey && !untouchable(prey) && !safe && !prey.dungeon && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
+      if (prey && canBeTargeted(prey, m, now) && !safe && !prey.dungeon && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
         this.engage(m, prey, d, dt);
         return;
       }
@@ -838,7 +842,7 @@ export class MonsterSystem {
     let target: Player | null = null;
     let targetDist = Infinity;
     for (const p of players) {
-      if (untouchable(p) || (!core && this.sheltered.has(p))) continue;
+      if (!canBeTargeted(p, m, now) || (!core && this.sheltered.has(p))) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= aggro && d < targetDist) {
         target = p;
@@ -848,7 +852,7 @@ export class MonsterSystem {
     // Wolf pack alert: a pack member went for this player.
     if (!target && !core && m.packKey && (m.packUntil ?? 0) > now) {
       const p = game.players.get(m.packKey);
-      if (p && !untouchable(p) && !p.dungeon && !this.sheltered.has(p) && Math.hypot(p.x - m.x, p.y - m.y) <= def.aggroRange * 3) {
+      if (p && canBeTargeted(p, m, now) && !p.dungeon && !this.sheltered.has(p) && Math.hypot(p.x - m.x, p.y - m.y) <= def.aggroRange * 3) {
         target = p;
         targetDist = Math.hypot(p.x - m.x, p.y - m.y);
       }
@@ -859,13 +863,14 @@ export class MonsterSystem {
       this.engage(m, target, targetDist, dt);
       return;
     }
+    if (game.minions.monsterTick(this.host, m, dt)) return; // summoned units of players near it
     onIdle(m, now);
     if (core) {
       m.ai = 'chase';
       // The owner near home (HOME_CLAIM_RADIUS + RAID_OWNER_MARGIN): straight for them, breaking what is in the way.
       const owner = game.players.get(core.ownerKey);
       const od = owner ? Math.hypot(owner.x - m.x, owner.y - m.y) : Infinity;
-      const ownerHome = !!owner && !untouchable(owner) && !owner.dungeon && !!game.sessionOf(owner.key)?.inWorld && Math.hypot(owner.x - core.x - 0.5, owner.y - core.y - 0.5) <= HOME_CLAIM_RADIUS + RAID_OWNER_MARGIN;
+      const ownerHome = !!owner && canBeTargeted(owner, m, now) && !owner.dungeon && !!game.sessionOf(owner.key)?.inWorld && Math.hypot(owner.x - core.x - 0.5, owner.y - core.y - 0.5) <= HOME_CLAIM_RADIUS + RAID_OWNER_MARGIN;
       if (owner && ownerHome && od <= RAID_OWNER_CHASE && od > 1e-6) {
         this.chase(m, (owner.x - m.x) / od, (owner.y - m.y) / od, this.speedOf(m) * dt, owner.x, owner.y);
         return;
@@ -1026,6 +1031,7 @@ export class MonsterSystem {
       this.tickWindup(m); // normally already resolved by the AI this tick
       return;
     }
+    if (this.game.minions.divert(this.host, m, dist, dt, bossReach(m.kind), bossRage(m).rate)) return; // a unit of a player in between
     m.targetKey = target.key;
     // Archetypes (ranged, caster, flyer, slams): monsterai.ts; false = plain melee below.
     if (archetypeEngage(this.host, m, target, dist, dt)) return;
@@ -1046,7 +1052,7 @@ export class MonsterSystem {
   /**
    * Starts a melee wind-up against `target` (open world or a dungeon floor): the hit (`dmg`) lands
    * monsterWindup(kind) / rate seconds later if the target is still in reach (tickWindup), then `cooldown` / rate.
-   * `target` is a player, or an NPC / fixture with the key "npc:<id>" / "fx:<id>" (npcAi.ts).
+   * `target` is a player, an NPC / fixture with the key "npc:<id>" / "fx:<id>" (npcAi.ts), or a summoned unit "min:<id>" (minions.ts).
    */
   startWindup(m: Monster, target: { key: string; x: number; y: number }, reach: number, dmg: number, cooldown: number, rate = 1): void {
     const now = this.game.world.simTime;
@@ -1085,7 +1091,7 @@ export class MonsterSystem {
     const dmg = m.windDmg ?? 0;
     m.nextAttack = now + (m.windCd ?? 0);
     m.windUntil = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
-    if (key && !m.zone && game.npcs.ai.windupLands(m, key, reach, dmg)) return true;
+    if (key && (game.minions.windupLands(m, key, reach, dmg) || (!m.zone && game.npcs.ai.windupLands(m, key, reach, dmg)))) return true;
     if (!target || untouchable(target) || zoneOf(target) !== m.zone || !game.sessionOf(target.key)?.inWorld) return true;
     if (Math.hypot(target.x - m.x, target.y - m.y) > reach) return true; // stepped out: the swing misses
     if (!m.zone && !m.raidCoreId && this.sheltered.has(target)) return true;

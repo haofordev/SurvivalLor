@@ -41,7 +41,7 @@ export const ADMIN_PASSWORD = 'smoketest';
 /** The character's effects as the server computes them: talents with the class power folded in (players.ts refreshPower). */
 export function selfEffects(me: SelfState): TalentEffects {
   const g = gearStats(me.equip);
-  const power = computePower({ cls: me.cls, level: me.level, alloc: me.alloc, equip: me.equip, held: me.inv[me.sel], gearAtk: g.atk, gearDef: g.def });
+  const power = computePower({ line: me.line, asc: me.asc, rank: me.rank, mastery: me.mastery.level, res: me.res, extra: me.auras, level: me.level, alloc: me.alloc, equip: me.equip, held: me.inv[me.sel], gearAtk: g.atk, gearDef: g.def });
   return withPower(talentEffects(me.talents, me.level), power);
 }
 

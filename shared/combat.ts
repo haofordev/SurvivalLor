@@ -8,7 +8,7 @@
  *   × weapon upgrade (1 + ITEM_LEVEL_DAMAGE · lvl, shop.ts)
  *   × Strength talent (TalentEffects.damageMult)
  *   × class + attributes for the damage type (power.ts typeMult: melee STR, ranged AGI, magic INT, class passives)
- *     × (1 + warrior crowd bonus)
+ *     × conditional passives (power.ts whenMult)
  *   × gear Attack (gearAtkMult(PowerStats.atk) = 1 + atk / 100, gear.ts; atk affixes included)
  *   × skill multiplier (skills.ts, 1 for a normal hit)
  *   × weapon trait (combo, charge, backstab: weaponTraits.ts on the server; 1 = none)
@@ -112,7 +112,7 @@ export interface HitInputs {
   upgrade: number;
   /** TalentEffects.damageMult. */
   strengthMult: number;
-  /** Class + attributes for this damage type (power.ts typeMult × (1 + warriorCrowdBonus)); missing = 1. */
+  /** Class + attributes for this damage type (power.ts typeMult, conditional passives whenMult); missing = 1. */
   classMult?: number;
   /** Total attack points (PowerStats.atk: gear + atk affixes). */
   gearAtk: number;

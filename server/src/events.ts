@@ -45,6 +45,7 @@ import type { Monster } from './monsters';
 import type { Player } from './players';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
 import { giveMastery } from './mastery';
+import { trialAdd } from './trial';
 import { baseLevel, giveSlots, levelEquipment, levelExtras } from './worldLevel';
 import { talentCoins } from './talentHooks';
 import { giveXp } from './xp';
@@ -586,6 +587,7 @@ export class EventSystem {
         giveScrollDrop(game, p, 'nest_boss');
         giveEssence(game, p, BOSS_ESSENCE.nest);
         giveMastery(game, p, MASTERY_XP.boss);
+        trialAdd(game, p, 'boss');
         const loot = levelExtras(p, { from: 'travel_boss' }, { source: 'travel_boss', level: e.level });
         if (Math.random() < 0.35) loot.push(levelEquipment(p, e.level, 'boss'));
         lost = giveSlots(p, loot, parts) || lost;

@@ -26,6 +26,7 @@ import {
   EARLY_DAYS,
   FIXTURES,
   INTERACT_RANGE,
+  MINIONS,
   MONSTER_RADIUS,
   MONSTERS,
   MONSTER_MODS,
@@ -67,13 +68,14 @@ import { LAIR_TOP, drawBoat, drawLairEntrance, drawNote, drawRewardChest } from 
 import type { LiveNpcs } from './npcs';
 import { ICON, itemIcon } from './art/icons';
 import { FIXTURE_TOP, PROP_K, fixtureSprite, fixtureStage, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
+import { minionHalfW, minionTop } from './art/minions';
 import { tintOf, type PixelSprite } from './art/raster';
 import { WeatherFx } from './weather';
 import { clockText, powerText } from '../ui/dungeon';
 import { hashString } from '../util/color';
 import { BUILD_MAT, WallBlocks } from './blocks';
 import { FLY_HEIGHT, Figures, MONSTER_HALF_W, PLAYER_TOP, VIEW_PER_PX, monsterTop, tierScale, type EyeSink } from './characters';
-import type { MonsterView, PlayerView, RemotePlayer } from './entities';
+import type { MinionView, MonsterView, PlayerView, RemotePlayer } from './entities';
 import type { FxLayer } from './fx';
 import { ISO_H, ISO_LIFT, ISO_W, UPRIGHT_SCALE, isoMatrix, isoX, isoY, unIso } from './iso';
 import { Lighting, type Light } from './lighting';
@@ -104,6 +106,8 @@ export interface Scene {
   readonly players: ReadonlyMap<string, RemotePlayer>;
   readonly monsters: ReadonlyMap<string, MonsterView>;
   readonly dying: readonly { m: MonsterView; at: number }[];
+  /** Summoned minions in view (friendly, never a target). */
+  readonly minions: ReadonlyMap<string, MinionView>;
   /** Last time a node / building lost hp (wobble). */
   readonly hitAt: ReadonlyMap<string, number>;
   readonly time: TimeState;
@@ -204,6 +208,7 @@ const K_DYING = 7;
 const K_NPC = 8;
 const K_NOTE = 9;
 const K_FIXTURE = 10;
+const K_MINION = 11;
 /** Edge arrow toward an alerted settlement up to this far (tiles). */
 const SETTLE_ARROW_RANGE = 150;
 /** NPC name plates are shown within this distance (always when hurt, marked or hovered): towns are full of people. */
@@ -213,7 +218,7 @@ const NPC_NAME_RANGE = 7;
 interface Item {
   key: number;
   k: number;
-  ref: NodeState | BuildingState | PlayerView | MonsterView | LairState | NpcState | NoteState | TreasureState | FixtureState | null;
+  ref: NodeState | BuildingState | PlayerView | MonsterView | MinionView | LairState | NpcState | NoteState | TreasureState | FixtureState | null;
   /** wall: tile index; player: 1 = own player; lair: 1 = the reward chest next to it. */
   i: number;
   /** dying: death progress 0..1. */
@@ -580,6 +585,7 @@ export class Renderer implements EyeSink {
     for (const m of sc.monsters.values()) {
       if (this.visible(m.x, m.y, 3)) this.push(m.x + m.y + (FLY_HEIGHT[m.state.kind] ? 0.6 : 0), K_MONSTER, m);
     }
+    for (const m of sc.minions.values()) if (this.visible(m.x, m.y, 3)) this.push(m.x + m.y + (MINIONS[m.state.kind]?.flying ? 0.6 : 0), K_MINION, m);
     for (const d of sc.dying) {
       const e = (now - d.at) / 300;
       if (e < 1 && this.visible(d.m.x, d.m.y, 3)) this.push(d.m.x + d.m.y, K_DYING, d.m, 0, Math.max(0, e));
@@ -595,7 +601,11 @@ export class Renderer implements EyeSink {
         const v = sc.live.view(it.ref as NpcState);
         this.shadow(v.x, v.y, 0.3, v.state.dead || v.state.sleep ? 0.12 : 0.22);
       } else if (it.k === K_FIXTURE) this.shadow((it.ref as FixtureState).x + 0.5, (it.ref as FixtureState).y + 0.5, 0.55, 0.2);
-      else if (it.k === K_MONSTER) {
+      else if (it.k === K_MINION) {
+        const m = it.ref as MinionView;
+        const fly = MINIONS[m.state.kind]?.flying;
+        this.shadow(m.x, m.y, Math.max(0.2, minionHalfW(m.state.kind) * (fly ? 0.55 : 0.75)), fly ? 0.14 : 0.22);
+      } else if (it.k === K_MONSTER) {
         const m = it.ref as MonsterView;
         const fly = FLY_HEIGHT[m.state.kind];
         this.shadow(m.x, m.y, Math.max(0.25, monsterRadius(m.state.kind)) * (fly ? 0.7 : 1.05), fly ? 0.14 : 0.24);
@@ -624,6 +634,12 @@ export class Renderer implements EyeSink {
         case K_MONSTER:
           this.drawMonsterFig(it.ref as MonsterView, -1, now);
           break;
+        case K_MINION: {
+          const m = it.ref as MinionView;
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          this.figures.drawMinion(ctx, m, now, this.dx(m.x, m.y), this.dy(m.x, m.y), this.s, m.state.owner === sc.self.id);
+          break;
+        }
         case K_DYING:
           this.drawMonsterFig(it.ref as MonsterView, it.f, now);
           break;
@@ -1133,7 +1149,7 @@ export class Renderer implements EyeSink {
       drawBoat(ctx, ba, false, now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
-    this.figures.drawPlayer(ctx, p, now, ax, ay - (boat ? 0.05 * s : 0), s, this.bob);
+    this.figures.drawPlayer(ctx, p, now, ax, ay - (boat ? 0.05 * s : 0), s, this.bob, own);
     if (boat) {
       ctx.setTransform(u, 0, 0, u, ax, ay);
       drawBoat(ctx, ba, true, now);
@@ -1775,6 +1791,10 @@ export class Renderer implements EyeSink {
     const [x, top] = this.project(p.x, p.y, p.state.dead || p.state.sleep ? 0.45 : PLAYER_TOP);
     const barY = top - 9;
     this.bar(x - 17, barY, 34, p.state.hp / Math.max(1, p.state.maxHp));
+    if (p.state.sh) {
+      ctx.fillStyle = '#7cc4ff';
+      ctx.fillRect(x - 17, barY - 3, 34 * Math.min(1, p.state.sh), 2);
+    }
     const shown = p.state.nick || p.state.name;
     const name = p.state.admin ? `👑 ${shown}` : shown;
     const lv = `Lv${p.state.level ?? 1}`;
@@ -1911,6 +1931,13 @@ export class Renderer implements EyeSink {
       this.drawHouseOwner(sc, h, own);
     }
 
+    for (const m of sc.minions.values()) {
+      // Own minions always show their health, others only when hurt.
+      const own = m.state.owner === sc.self.id;
+      if ((!own && m.state.hp >= 1) || !MINIONS[m.state.kind] || !this.visible(m.x, m.y, 1)) continue;
+      const [x, y] = this.project(m.x, m.y, minionTop(m.state.kind));
+      this.bar(x - 11, y - 6, 22, m.state.hp, own ? '#6ee07a' : '#8ab890');
+    }
     for (const p of sc.players.values()) this.drawPlayerLabel(p);
     this.drawPlayerLabel(sc.self);
     sc.treasures.drawScreen(ctx, this, sc.self, now);

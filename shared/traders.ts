@@ -21,12 +21,11 @@
  */
 import { ITEMS } from './data';
 import { SHOP_ITEMS } from './shop';
-import { EVO_SCROLLS, EVO_SCROLL_SHOP } from './awakening';
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem } from './survival';
 import type { RegionId } from './atlas';
 import { EQ_FAMILIES, planItem } from './smithing';
 import { eqId, eqOf, type EqBase } from './equipment';
-import type { EvoScrollClass, ItemId } from './types';
+import type { ItemId } from './types';
 
 /** How much the buy price rises at empty stock (×(1 + this)). */
 export const TRADER_SCARCITY = 1.0;
@@ -95,7 +94,6 @@ export const TRADER_COMMON: TraderGood[] = [
 ];
 
 const blueprintGoods: TraderGood[] = BLUEPRINT_IDS.filter((id) => BLUEPRINTS[id].price).map((id) => ({ item: blueprintItem(id), max: 2, restock: 0.1 }));
-const evoScrollGoods: TraderGood[] = (Object.keys(EVO_SCROLL_SHOP) as EvoScrollClass[]).map((c) => ({ item: EVO_SCROLLS[c], max: 1, restock: 0.05 }));
 
 /** Region specialities (on top of TRADER_COMMON; a repeated item uses the larger max). */
 export const TRADER_REGION_GOODS: Record<RegionId, TraderGood[]> = {
@@ -148,7 +146,7 @@ export const TRADER_REGION_GOODS: Record<RegionId, TraderGood[]> = {
     ...eqGoods(2),
     ...planGoods(4),
     ...blueprintGoods,
-    ...evoScrollGoods,
+    { item: 'evo_2', max: 1, restock: 0.05 },
   ],
   wild: [
     { item: 'raw_meat', max: 15 },

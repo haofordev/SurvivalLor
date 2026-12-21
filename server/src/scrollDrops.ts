@@ -14,10 +14,9 @@
  * Round B (2026-12-18): the scroll_seeker talent multiplies the skill scroll chance (eff.scrollChanceMult). Evolution
  * scrolls (shared/awakening.ts EVO_SCROLL_DROPS): the same receivers of 'treasure' / 'nest_boss' / 'dungeon_boss'
  * (+ EVO_SCROLL_FLOOR_BONUS × floor) / 'world_boss' roll once more for an evolution scroll (rollEvoScroll, leaning
- * to evolutions of the receiver's current class); normal / elite / champion kills never drop one. Not affected by scroll_seeker. Announced in chat.
+ * to the stage the receiver needs next); normal / elite / champion kills never drop one. Not affected by scroll_seeker. Announced in chat.
  */
 import {
-  CLASSES,
   DUNGEON_FLOOR_SCROLL_BONUS,
   EVO_SCROLL_DROPS,
   EVO_SCROLL_FLOOR_BONUS,
@@ -26,7 +25,7 @@ import {
   SKILLS,
   TIERS,
   addItem,
-  evoScrollClass,
+  pathStage,
   rollEvoScroll,
   rollScrollDrop,
   skillOfScroll,
@@ -120,10 +119,8 @@ function giveEvoScrollDrop(game: Game, p: Player, source: ScrollSource, floor: n
   const rule = EVO_SCROLL_DROPS[source];
   const chance = rule.chance + (source === 'dungeon_boss' ? EVO_SCROLL_FLOOR_BONUS * floor : 0);
   if (!(rand() < chance)) return;
-  const item = rollEvoScroll(rule.tiers, p.cls, rand);
-  const cls = item ? evoScrollClass(item) : null;
-  if (!item || !cls) return;
-  const label = `${CLASSES[cls].icon} ${ITEMS[item].name}`;
+  const item = rollEvoScroll(source, pathStage(p.line, p.asc), rand);
+  const label = ITEMS[item].name;
   const s = game.sessionOf(p.key);
   if (addItem(p.inv, item, 1) > 0) {
     out.lost = true;
