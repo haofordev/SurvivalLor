@@ -1,4 +1,5 @@
 :root {
+  scrollbar-color: #7a6236 rgba(0, 0, 0, 0.25);
   --bg: #0d130e;
   --panel: rgba(24, 21, 16, 0.94);
   --panel-solid: #1a1712;
@@ -1709,6 +1710,7 @@ select option {
   position: absolute;
   /* Inside the square view (side = the window's short side). */
   max-width: min(92vw, 92vh);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1744,6 +1746,53 @@ select option {
   font-weight: 600;
   color: #f1eadb;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+}
+
+/* A panel is open: a small card with a solid backing above it, so neither text runs into the other. */
+.panel-open .banner-layer {
+  top: 10px;
+}
+
+.panel-open .banner {
+  max-width: min(92vw, 460px);
+  gap: 1px;
+  padding: 7px 18px;
+  border-radius: 10px;
+  background: #1c1610;
+  border: 1px solid #a8843f;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.7);
+}
+
+.panel-open .banner-text {
+  font-size: 17px !important;
+  letter-spacing: 0.3px;
+}
+
+.panel-open .banner-sub {
+  font-size: 12.5px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+/* Toasts share that spot: while such a card shows, they stand at the bottom edge. */
+.panel-open:has(.banner.show) .toasts {
+  top: auto;
+  bottom: 14px;
+}
+
+/* Wide windows: narrow enough to stay between the quest card (left) and the menu (right) of the square view. */
+@media (min-width: 900px) and (min-aspect-ratio: 1/1) {
+  body:not(.panel-open) .banner {
+    max-width: 45vh;
+    padding: 14px 10px;
+  }
+}
+@media (min-width: 900px) and (min-aspect-ratio: 1/1) and (min-height: 800px) {
+  body:not(.panel-open) .banner {
+    max-width: 42vh;
+  }
 }
 
 .banner-info .banner-text {

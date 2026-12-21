@@ -5,7 +5,7 @@
  *   two clicks).
  * - GatePanel: floor chooser when entering a gate whose dungeon already went deeper than floor 1 (`.panel-gate`).
  */
-import { DUNGEON_FLOORS, LAIR_EGGS, LAIR_EXIT_DELAY_SEC, LAIR_TOTEMS, LAIR_TOTEM_SHIELD, NEST_TIER_BONUS } from '../../../shared/index';
+import { lairLevel, DUNGEON_FLOORS, LAIR_EGGS, LAIR_EXIT_DELAY_SEC, LAIR_TOTEMS, LAIR_TOTEM_SHIELD, NEST_TIER_BONUS } from '../../../shared/index';
 import type { DungeonView, Landmark, LairObjective } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
@@ -99,7 +99,7 @@ export class DungeonHud {
     if (sig === this.sig) return;
     this.sig = sig;
     this.title.textContent = `🕳️ ${lr.name}`;
-    this.title.title = `Độ nguy hiểm ${lr.danger}/5`;
+    this.title.title = `Độ nguy hiểm ${lr.danger}/5 · quái khoảng cấp ${lairLevel(lr.danger)}`;
     this.root.classList.toggle('cleared', d.cleared);
     this.root.classList.remove('final');
     if (d.cleared) {
@@ -110,7 +110,7 @@ export class DungeonHud {
       this.power.classList.remove('hidden');
     } else {
       this.monsters.textContent = `${lairObjectiveText(lr.objective)} · còn ${d.left}/${d.total}`;
-      this.boss.textContent = `${DANGER_SKULLS(lr.danger)} Nguy hiểm ${lr.danger}/5`;
+      this.boss.textContent = `${DANGER_SKULLS(lr.danger)} Nguy hiểm ${lr.danger}/5 · ~Lv${lairLevel(lr.danger)}`;
       this.boss.classList.remove('ok');
       const sh = Math.round(Math.min(3, lr.totems) * LAIR_TOTEM_SHIELD * 100);
       this.power.textContent = lr.totems > 0 ? `🗿 Khiên tà thuật: quái chịu ít hơn ${sh}% sát thương` : '';
@@ -168,7 +168,7 @@ export class GatePanel extends Panel {
       this.floors,
       el('div', {
         class: 'hint',
-        text: `Hầm ngục có ${DUNGEON_FLOORS} tầng. Mỗi tầng có quái và một Chúa hầm ngục 👑 canh cầu thang: hạ nó để mở đường xuống tầng sau. Càng sâu quái càng mạnh, thưởng càng lớn (xu, Di vật 💎, trang bị). Chết trong hầm thì hồi sinh ở giường hoặc Lõi nhà, không mất đồ.`,
+        text: `Hầm ngục có ${DUNGEON_FLOORS} tầng. Mỗi tầng có quái và một Chúa hầm ngục 👑 canh cầu thang: hạ nó để mở đường xuống tầng sau. Càng sâu quái càng mạnh, thưởng càng lớn (xu, Di vật 💎, trang bị). 💀 Chết trong hầm cũng như chết ở ngoài: với chế độ chết vĩnh viễn (mặc định) là mất nhân vật, làm lại từ cấp 1.`,
       }),
     );
   }

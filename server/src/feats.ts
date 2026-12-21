@@ -1,8 +1,9 @@
 /**
- * Feats and hidden classes (round B of "Class, Talent & Skill Progression F → SSS", 2026-12-18; rules in
- * shared/classes.ts HIDDEN_UNLOCKS / hiddenUnlockMet / FeatId).
+ * Feats: per-character counters used by evolution requirements (shared/classes.ts FeatId, awakening.ts
+ * EvolutionDef.feat). Round B of "Class, Talent & Skill Progression F → SSS", 2026-12-18; since the awakening round
+ * nothing unlocks by itself any more (C2S evolve checks them).
  *
- * Feats are counted per character (Player.feats, saved, never sent to other players):
+ * Feats are counted per character (Player.feats, saved, sent only to the owner as SelfState.feats):
  * - deepestFloor: deepest dungeon floor stood on (feat tick);
  * - trees: trees felled by this player's last hit (players.ts gather → featAdd);
  * - fogBloodMoon: Blood Moon nights survived to dawn (alive at dawn, no death that night) after ≥ FOG_BLOOD_MOON_SEC
@@ -12,41 +13,27 @@
  *   respawn / gate teleports, do not count);
  * - biomes: distinct home regions (forest / rocky / meadow, monsterai.ts biomeAt within BIOME_RADIUS) stood in;
  *   which ones is the saved bitmask Player.featBiomes.
- *
- * Hidden unlock: checked at most once per FEAT_CHECK_SEC per player (covers level-ups, feat changes, class unlocks and
- * login, since the tick runs for every online player). When met the class is unlocked directly (no scroll, the active
- * class does not change), every non-ultimate skill of it is learned at level 1 (into that class's saved bar), and the
- * player gets the banner "🔓 Bí mật được hé lộ" + a chat announce to everyone.
  */
 import {
-  CLASSES,
-  CLASS_IDS,
+  FEAT_IDS,
   FOG_BLOOD_MOON_SEC,
-  SKILLS,
-  hiddenUnlockMet,
   insideAnyClaim,
   isNight,
-  sanitizeClassList,
   type BiomeId,
-  type ClassId,
   type FeatId,
   type Feats,
-  type SkillId,
 } from '../../shared/index';
 import type { Game } from './game';
-import { log } from './log';
 import { biomeAt } from './monsterai';
 import type { Player } from './players';
-import { addToClassBar } from './skills';
 
-/** Seconds between hidden-unlock checks of one player. */
+/** Seconds between home-region checks of one player (biomes feat). */
 export const FEAT_CHECK_SEC = 1;
 /** A position change bigger than this between two ticks is a teleport, not a walk. */
 export const WALK_JUMP_MAX = 3;
 /** Home region radius for the biomes feat (same as the monster ecology). */
 export const BIOME_RADIUS = 22;
 const BIOME_BITS: Record<BiomeId, number> = { forest: 1, rocky: 2, meadow: 4 };
-const FEAT_IDS: FeatId[] = ['deepestFloor', 'trees', 'fogBloodMoon', 'walked', 'biomes'];
 
 /** Runtime feat state (not saved). */
 interface FeatRuntime {
@@ -59,7 +46,7 @@ interface FeatRuntime {
   /** Seconds in the night fog during the Blood Moon night of day `fogDay` (−1 = none). */
   fogSec: number;
   fogDay: number;
-  /** simTime of the next hidden-unlock check. */
+  /** simTime of the next home-region check. */
   nextCheck: number;
 }
 const runtime = new WeakMap<Player, FeatRuntime>();
@@ -113,47 +100,7 @@ export function featBiome(p: Player, b: BiomeId): void {
   p.feats.biomes = bitCount(p.featBiomes);
 }
 
-/**
- * Unlocks hidden class `cls` for `p` without a scroll: unlocked (not active), every non-ultimate skill learned at
- * level 1 (put on that class's saved bar). Banner + chat when online. Returns the skills learned.
- */
-export function unlockHiddenClass(game: Game, p: Player, cls: ClassId): SkillId[] {
-  if (p.classes.includes(cls)) return [];
-  p.classes = sanitizeClassList([...p.classes, cls]);
-  const def = CLASSES[cls];
-  const learned: SkillId[] = [];
-  for (const id of def.skills) {
-    const d = SKILLS[id];
-    if (!d || d.kind === 'ultimate' || d.enabled === false || (p.skills[id] ?? 0) > 0) continue;
-    p.skills = { ...p.skills, [id]: 1 };
-    addToClassBar(p, id);
-    learned.push(id);
-  }
-  const s = game.sessionOf(p.key);
-  if (s) game.banner(s, 'level', `🔓 Bí mật được hé lộ: ${def.icon} ${def.name}`, `Lớp ẩn bậc ${def.tier} đã mở khóa: đổi lớp ở bảng Nhân vật (O). ${def.passive}`);
-  game.systemChat(`🔓 ${p.display} đã khám phá lớp ẩn ${def.icon} ${def.name}!`);
-  log(`${p.name} unlocked hidden class ${cls} (feats ${JSON.stringify(p.feats)}, learned ${learned.join(', ')})`);
-  return learned;
-}
-
-/** Hidden classes `p` earns right now and has not unlocked yet. */
-export function hiddenClassesDue(p: Player): ClassId[] {
-  return CLASS_IDS.filter((c) => CLASSES[c].hidden && CLASSES[c].enabled !== false && !p.classes.includes(c) && hiddenUnlockMet(c, p.level, p.classes, p.feats));
-}
-
-/** Unlocks every hidden class `p` has earned (several in one go: one unlock can complete another's class list). */
-export function checkHiddenUnlocks(game: Game, p: Player): ClassId[] {
-  const out: ClassId[] = [];
-  for (let guard = 0; guard < CLASS_IDS.length; guard++) {
-    const due = hiddenClassesDue(p);
-    if (!due.length) break;
-    unlockHiddenClass(game, p, due[0]);
-    out.push(due[0]);
-  }
-  return out;
-}
-
-/** Per tick for every online player (players.ts updateVitals): walk, floor, biome, Blood Moon fog, unlock check. */
+/** Per tick for every online player (players.ts updateVitals): walk, floor, biome, Blood Moon outside. */
 export function tickFeats(game: Game, p: Player, dt: number): void {
   const r = rt(p);
   const w = game.world;
@@ -198,6 +145,5 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
     const b = biomeAt(game, p.x, p.y, BIOME_RADIUS);
     if (b !== 'wild') featBiome(p, b);
   }
-  checkHiddenUnlocks(game, p);
 }
 

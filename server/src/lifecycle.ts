@@ -337,6 +337,7 @@ export function onPlayerDeath(game: Game, p: Player, by?: string): boolean {
   void game.accounts.recordLife(p.key, days, p.level).catch((err: unknown) => logError('Saving the lives record failed:', err));
   game.systemChat(`💀 ${p.display} đã chết ở ngày ${day} (cấp ${p.level})`);
   const footprint = wipeFootprint(game, p.key);
+  game.npcs.ai.raids.forget(p.key); // settlement raid points end with the character
   log(`PERMADEATH ${p.name}: ${l.death.cause}, day ${day}, ${days} day(s) lived, level ${p.level}, ${l.kills} kill(s); ${footprint.buildings} building(s) removed`);
   const s = game.sessionOf(p.key);
   if (s && s.player === p) game.send(s, { t: 'death', info: l.death });

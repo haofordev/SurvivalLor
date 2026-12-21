@@ -10,6 +10,7 @@ import {
   TRADE_INVITE_SEC,
   TRADE_MAX_SLOTS,
   applyTrade,
+  copyEqState,
   holdsOffer,
   isUpgradeable,
   mergeOffer,
@@ -282,7 +283,7 @@ export class TradeSystem {
       const r = e as Slot;
       if (r.rar !== undefined) entry.rar = r.rar;
       if (r.aff !== undefined) entry.aff = r.aff;
-      items.push(sanitizeRarity(entry));
+      items.push(copyEqState(sanitizeRarity(entry), r)); // quality and durability too (2026-12-21)
     }
     const offer = valid ? mergeOffer(items) : [];
     let error: string | null = null;

@@ -21,12 +21,15 @@ export interface InventoryDeps {
   use(slot: number): void;
   /** Worn gear (SelfState.equip). */
   getEquip(): Equipment | undefined;
+  getLevel(): number;
   /** Wear the gear piece in inventory slot `slot` (C2S equip). */
   equip(slot: number): void;
   /** Take off the piece worn in `part` (C2S unequip). */
   unequip(part: GearPart): void;
   /** Re-roll the affixes of the item in slot `slot` with a reforge stone (C2S reforge). */
   reforge(slot: number): void;
+  /** Repair (C2S repairItem): the panel shows cost and what is missing (ui/smith.ts repairBox). */
+  repairBox(where: 'bag', slot: number): HTMLElement | null;
   /** Inside the own / a town member's claim (the reforge button shows there; the server checks the workbench). */
   atHome(): boolean;
 }
@@ -57,6 +60,8 @@ export class InventoryPanel extends Panel {
     super('🎒 Túi đồ', 'panel-inv', onClose);
     this.gear = new EquipView({
       getEquip: () => this.deps.getEquip(),
+      getLevel: () => this.deps.getLevel(),
+      getHeld: () => this.deps.getInv()[this.deps.getSel()],
       onClick: (part) => this.onGearCell(part),
       onContext: (part) => {
         this.picked = -1;
@@ -106,7 +111,7 @@ export class InventoryPanel extends Panel {
     const sel = this.deps.getSel();
     const equip = this.deps.getEquip();
     const home = this.deps.atHome();
-    let sig = `${sel}|${this.picked}|${equipSig(equip)}|${home}|`;
+    let sig = `${this.deps.getLevel()}|${sel}|${this.picked}|${equipSig(equip)}|${home}|`;
     for (let i = 0; i < INV_SIZE; i++) {
       const s = inv[i];
       sig += s ? `${s.item}:${s.qty}:${slotExtraSig(s)},` : '-,';
@@ -132,6 +137,8 @@ export class InventoryPanel extends Panel {
     const slot = this.picked;
     this.actions.classList.remove('hidden');
     this.actions.replaceChildren(slotNameEl(picked, 'inv-act-name'), ...this.discardControls(slot, picked.qty));
+    const fix = this.deps.repairBox('bag', slot);
+    if (fix) this.actions.append(fix);
     if (slotRarity(picked) < 1) return;
     const stones = countItem(inv, 'reforge_stone');
     const why = stones <= 0 ? `Cần ${ITEMS.reforge_stone.icon} ${ITEMS.reforge_stone.name} (chế tạo từ nguyên liệu quái)` : !home ? 'Đứng gần bàn chế tạo để rèn lại' : '';

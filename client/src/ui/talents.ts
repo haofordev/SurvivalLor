@@ -1,11 +1,12 @@
 /**
  * Talents (thiên phú) panel, T. Tiered since 2026-12-18 (shared/progression.ts): every owned talent has a tier
  * F → SSS (its effect counts talentRank(tier) ranks). Talent Essence (✨ tinh hoa, ESSENCE_PER_LEVEL per level-up,
- * bosses) learns a talent at F or raises it one tier, up to TALENT_ESSENCE_CAP (A); S / SSS only from the starting
+ * bosses) learns a talent at F or raises it one tier, up to TALENT_ESSENCE_CAP (A); S / SS / SSS only from the awakening
  * Talent Wheel (ui/wheel.ts) or admin. Free reset (two-step confirm) refunds talentRefund and goes back to the base
  * tiers (wheel / old-save migration).
  */
 import {
+  AWAKEN_LEVEL,
   ESSENCE_PER_LEVEL,
   TALENTS,
   TALENT_BRANCHES,
@@ -33,10 +34,10 @@ export interface TalentDeps {
   getMe(): SelfState;
   learn(id: TalentId): void;
   reset(): void;
+  /** Opens the wheel that is still to be spun (SelfState.spin). */
+  openWheel(): void;
   /** Opens the active skills panel (J). */
   openSkills?(): void;
-  /** Opens the starting Talent Wheel (only while SelfState.wheel is null). */
-  openWheel?(): void;
 }
 
 interface Card {
@@ -114,7 +115,7 @@ export class TalentPanel extends Panel {
       cols,
       el('div', {
         class: 'muted talent-foot',
-        text: `Học thiên phú mới: ${TALENT_LEARN_ESSENCE} ✨ (bậc F). Mỗi bậc thêm một cấp hiệu ứng (F = 1 … SSS = 8). Tinh hoa nâng tối đa tới bậc ${TALENT_ESSENCE_CAP}; bậc S, SSS chỉ có từ Vòng quay. Tẩy miễn phí (ngoài chiến đấu): về bậc gốc, hoàn lại toàn bộ tinh hoa đã dùng.`,
+        text: `Học thiên phú mới: ${TALENT_LEARN_ESSENCE} ✨ (bậc F). Mỗi bậc thêm một cấp hiệu ứng (F = 1 … SSS = 9). Tinh hoa nâng tối đa tới bậc ${TALENT_ESSENCE_CAP}; bậc S, SS, SSS chỉ có từ vòng quay lúc Thức tỉnh. Tẩy miễn phí (ngoài chiến đấu): về bậc gốc, hoàn lại toàn bộ tinh hoa đã dùng.`,
       }),
       el('div', { class: 'section-title', text: 'Chỉ số hiện tại' }),
       this.stats,
@@ -132,7 +133,7 @@ export class TalentPanel extends Panel {
     const talents = me.talents ?? {};
     const baseT = me.talentBase ?? {};
     const essence = me.essence ?? 0;
-    const sig = `${me.level}|${essence}|${JSON.stringify(me.wheel)}|${JSON.stringify(talents)}|${JSON.stringify(baseT)}`;
+    const sig = `${me.level}|${essence}|${JSON.stringify(me.wheel)}|${JSON.stringify(me.spin ?? null)}|${JSON.stringify(talents)}|${JSON.stringify(baseT)}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
@@ -146,16 +147,21 @@ export class TalentPanel extends Panel {
     if (me.wheel) {
       const d = TALENTS[me.wheel.talent];
       this.wheelRow.replaceChildren(
-        el('span', { class: 'talent-innate-title', text: '🎡 Vòng quay khởi đầu' }),
+        el('span', { class: 'talent-innate-title', text: '🎡 Vòng quay thức tỉnh' }),
         tierBadge(me.wheel.tier),
         el('b', { text: d ? talentLabel(me.wheel.talent, me.wheel.tier) : me.wheel.talent }),
         el('span', { class: 'muted', text: d ? `Mỗi bậc: ${d.desc} · bậc gốc, không mất khi tẩy` : '' }),
       );
+    } else if (me.spin) {
+      this.wheelRow.replaceChildren(
+        el('span', { class: 'talent-innate-title', text: '🎡 Vòng quay thức tỉnh' }),
+        ...(me.spin.tier ? [tierBadge(me.spin.tier)] : []),
+        el('button', { class: 'btn btn-primary btn-small', type: 'button', text: me.spin.stage === 'rank' ? '🎡 Quay bậc lớp' : '🎡 Quay thiên phú', onclick: () => this.deps.openWheel() }),
+      );
     } else {
       this.wheelRow.replaceChildren(
-        el('span', { class: 'talent-innate-title', text: '🎡 Vòng quay thiên phú' }),
-        el('span', { class: 'muted', text: 'Bạn chưa quay: một lần duy nhất, ra một thiên phú ngẫu nhiên từ bậc F tới SSS.' }),
-        ...(this.deps.openWheel ? [el('button', { class: 'btn btn-primary btn-small', text: '🎡 Quay ngay', onclick: () => this.deps.openWheel?.() })] : []),
+        el('span', { class: 'talent-innate-title', text: '🎡 Vòng quay thức tỉnh' }),
+        el('span', { class: 'muted', text: `Lên cấp ${AWAKEN_LEVEL} để Thức tỉnh: tự tay quay bậc lớp, rồi quay một thiên phú ở bậc đó.` }),
       );
     }
     this.wheelRow.hidden = false;

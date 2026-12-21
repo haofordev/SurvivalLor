@@ -18,8 +18,9 @@ export function atTrader(game: Game, p: Player, item: ItemId | null = null): str
     const g = item ? info.goods.find((x) => x.item === item) : info.goods[0];
     if (!g) continue;
     game.traders.setStock(n.id, g.item, g.max);
-    p.x = n.x + 1;
-    p.y = n.y;
+    const at = game.npcs.at(n); // living NPCs walk (npcAi.ts)
+    p.x = at.x + 1;
+    p.y = at.y;
     delete p.dungeon;
     return n.id;
   }

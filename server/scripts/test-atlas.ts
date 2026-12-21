@@ -357,7 +357,7 @@ check('quest generation is deterministic, has the story chain and the boat', () 
 });
 
 function atNpc(c: Client, id: string): void {
-  const n = atlas.npcs.find((x) => x.id === id)!;
+  const n = game.npcs.at(atlas.npcs.find((x) => x.id === id)!); // living NPCs walk (npcAi.ts)
   moveTo(c, n.x + 0.8, n.y);
 }
 

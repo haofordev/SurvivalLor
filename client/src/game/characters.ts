@@ -11,12 +11,13 @@
  * Drawing is in device px: the caller passes the projected foot point (ax, ay) and the renderer scale s (device px per
  * view unit) and leaves ctx at the identity transform. Steady state allocates nothing per frame.
  */
-import { CLASSES, CLASS_IDS, GEAR_TIERS, ITEMS, MONSTERS, MONSTER_TIERS, RARITIES, SKILLS, randomLook, weaponStats } from '../../../shared/index';
-import type { ClassId, ItemId, Look, MonsterKind, SkillId, StatusId } from '../../../shared/index';
+import { CLASSES, CLASS_IDS, MONSTERS, MONSTER_TIERS, NPC_ROLES, RARITIES, milestoneAt, SKILLS, randomLook, weaponStats } from '../../../shared/index';
+import type { ClassId, ItemId, Look, MonsterKind, NpcRole, SkillId, StatusId } from '../../../shared/index';
+import { eqOf } from '../../../shared/equipment';
 import { hashString, rng } from '../util/color';
 import { KeyPacker, SpriteCache } from './art/cache';
 import { ICON } from './art/icons';
-import { HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, type HumanAnim, type HumanSpec } from './art/human';
+import { HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, weaponTier, type HumanAnim, type HumanSpec } from './art/human';
 import { MONSTER_FRAMES, buildMonster, monsterScale, type MonsterAnim } from './art/monsters';
 import { PPU, hexRgb, packRgb, tintOf, type PixelSprite } from './art/raster';
 import type { MonsterView, PlayerView } from './entities';
@@ -104,13 +105,17 @@ export function monsterTop(kind: MonsterKind, tier?: string): number {
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
 /**
- * Class → sprite-cache key index (0 = no class). Order is CLASS_IDS (round 1 classes keep 1–4); 14 classes need
- * 4 bits in the key (CLASS_KEY_BITS), so a class index never wraps onto another class's cached sprites.
+ * Class → sprite-cache key index (0 = no class). Order is CLASS_IDS (round 1 classes keep 1–4); 17 classes need
+ * 5 bits in the key (CLASS_KEY_BITS), so a class index never wraps onto another class's cached sprites.
  */
 const CLASS_OF_INDEX: (ClassId | null)[] = [null, ...CLASS_IDS];
 const CLASS_INDEX: Record<string, number> = Object.fromEntries(CLASS_IDS.map((c, i) => [c, i + 1]));
-const CLASS_KEY_BITS = 4;
-const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8 };
+const CLASS_KEY_BITS = 5;
+const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9 };
+/** NPC profession → sprite-cache key index (0 = a player). */
+const NPC_INDEX = new Map((Object.keys(NPC_ROLES) as NpcRole[]).map((r, i) => [r, i + 1]));
+/** Animation length of NPC work swings (hammering, hoeing). */
+const NPC_WORK_MS = 620;
 /** Worn cloak item → HumanSpec.cloak index (survival 2026-12-18). */
 const CLOAK_INDEX: Partial<Record<ItemId, number>> = { warm_cloak: 1, raincoat: 2, winter_coat: 3 };
 /** Fishing bobber: distance in front of the player (tiles). */
@@ -138,6 +143,11 @@ function skillRgb(id: SkillId): string {
 const ELITE_INK = packRgb(...hexRgb(MONSTER_TIERS.elite.color));
 const CHAMPION_INK = packRgb(...hexRgb(MONSTER_TIERS.champion.color));
 const RARITY_RGB: string[] = [0, 1, 2, 3, 4, 5].map((r) => hexRgb(RARITIES[r as 0].color).join(','));
+
+/** Equipment tier 1..10 of a worn item for its look, 0 = none. */
+function eqTier(item: ItemId | null | undefined): number {
+  return eqOf(item)?.tier ?? 0;
+}
 
 /** Look used for characters without one (before the overhaul): stable per name. */
 const fallbackLooks = new Map<string, Look>();
@@ -169,7 +179,7 @@ export class Figures {
   private readonly anims = new WeakMap<object, Anim>();
   private eyeSink: EyeSink | null = null;
   private frameId = 0;
-  private readonly spec: HumanSpec = { cls: null, body: 'm', skin: 0, hair: 0, hairColor: 0, tier: 0, weapon: 'none', cloak: 0 };
+  private readonly spec: HumanSpec = { cls: null, body: 'm', skin: 0, hair: 0, hairColor: 0, tier: 0, weapon: 'none', wt: 1, shield: 0, cloak: 0, npc: null };
 
   /** Glow sink for the night: set before a frame's figures, null to skip. Also starts a new frame (build budget). */
   setEyes(sink: EyeSink | null): void {
@@ -204,12 +214,15 @@ export class Figures {
       .add(spec.skin, 3)
       .add(spec.hair, 3)
       .add(spec.hairColor, 3)
-      .add(spec.tier, 2)
-      .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 4)
+      .add(spec.tier, 4)
+      .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 5)
+      .add(spec.wt ?? 1, 4)
+      .add(spec.shield ?? 0, 4)
       .add(dir, 3)
       .add(HUMAN_ANIM_INDEX[anim], 4)
       .add(frame, 3)
-      .add(spec.cloak ?? 0, 2).key;
+      .add(spec.cloak ?? 0, 2)
+      .add(spec.npc ? (NPC_INDEX.get(spec.npc) ?? 0) : 0, 4).key;
     const hit = this.humans.lookup(key);
     if (hit) return hit;
     if (!this.humans.allowBuild(force)) return null;
@@ -252,16 +265,28 @@ export class Figures {
     spec.skin = look.skin;
     spec.hair = look.hair;
     spec.hairColor = look.hairColor;
-    spec.tier = st.armor ? (ITEMS[st.armor]?.gear?.tier ?? 0) : 0;
+    spec.tier = eqTier(st.armor);
+    spec.shield = eqTier(st.offhand);
     const held = st.held ?? null;
     const sleeping = !dead && !!st.sleep;
     const fishing = !dead && !sleeping && !!st.fish;
+    const act = p.npc?.act ?? null;
+    spec.npc = p.npc?.role ?? null;
     spec.weapon = sleeping ? 'none' : fishing ? 'rod' : weaponKind(held);
+    spec.wt = spec.weapon === 'none' || spec.weapon === 'rod' ? 1 : weaponTier(held);
     spec.cloak = st.cloak ? (CLOAK_INDEX[st.cloak] ?? 0) : 0;
+    if (act && !dead) {
+      if (act === 'hammer') spec.weapon = 'mallet';
+      else if (act === 'farm') spec.weapon = 'hoe';
+      else if (act === 'carry') spec.weapon = 'sack';
+      else if (act === 'sit') spec.weapon = 'none';
+    }
+    if (dead && p.npc) spec.weapon = 'none';
+    if (act) spec.wt = 1;
     const dir = dir8(p.a);
     const speed = dead ? 0 : p.speed;
     const ph = this.stride(a, speed, now, 3.6);
-    const animMs = weaponStats(held).animMs;
+    const animMs = act === 'hammer' || act === 'farm' ? NPC_WORK_MS : weaponStats(held).animMs;
     const se = now - p.swingAt;
     const ce = now - p.castAt;
     const fe = now - p.flashAt;
@@ -283,13 +308,20 @@ export class Figures {
       anim = spec.weapon === 'item' ? 'reach' : 'attack';
       const n = HUMAN_FRAMES[anim];
       frame = Math.min(n - 1, Math.floor((se / Math.max(160, animMs)) * n));
+    } else if (p.charge !== undefined) {
+      // Holding a charge weapon: the drawn bow / the raised greatsword, until the blow falls.
+      anim = 'attack';
+      frame = spec.weapon === 'bow' && p.charge > 0.3 ? Math.min(HUMAN_FRAMES.attack - 1, Math.floor(HUMAN_FRAMES.attack * 0.45)) : 0;
     } else if (hurt > 0.35) {
       anim = 'hurt';
       frame = 0;
     } else if (speed > 0.3) {
-      anim = speed > 2.9 ? 'run' : 'walk';
+      anim = speed > (p.npc ? 2.3 : 2.9) ? 'run' : 'walk';
       const n = HUMAN_FRAMES[anim];
       frame = (((Math.floor((ph / (Math.PI * 2)) * n) % n) + n) % n);
+    } else if (act === 'sit') {
+      anim = 'sit';
+      frame = Math.floor(now / 1100 + a.ph) % HUMAN_FRAMES.sit;
     } else {
       anim = 'idle';
       frame = Math.floor((now / 420 + a.ph) % HUMAN_FRAMES.idle);
@@ -302,6 +334,8 @@ export class Figures {
 
     // --- under the figure
     ctx.setTransform(s, 0, 0, s, ax, ay);
+    if (!dead && !p.npc && milestoneAt(st.level ?? 1).aura) levelAura(ctx, now);
+    if (!dead && st.guard) guardRing(ctx, now);
     if (!dead && sts) underStatus(ctx, sts, now, 0.3);
     const casting = !dead && p.castSkill && ce >= 0 && ce < CAST_MS ? ce / CAST_MS : -1;
     if (casting >= 0 && p.castSkill) castGlow(ctx, skillRgb(p.castSkill), casting, now);
@@ -314,7 +348,7 @@ export class Figures {
     const h = Math.round(sp.h * d);
     ctx.imageSmoothingEnabled = false;
     const alpha0 = ctx.globalAlpha;
-    if (dead) ctx.globalAlpha = alpha0 * (0.85 - 0.3 * deathE);
+    if (dead && !p.npc) ctx.globalAlpha = alpha0 * (0.85 - 0.3 * deathE);
     if (!dead && statusHas(sts, 'evade')) {
       // afterimages
       ctx.globalAlpha = alpha0 * 0.25;
@@ -496,7 +530,7 @@ const previewFigures = { cache: new SpriteCache(), keys: new KeyPacker() };
  */
 export function drawPreview(
   canvas: HTMLCanvasElement,
-  opts: { cls: ClassId | null; look: Look; armor?: ItemId | null; held?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
+  opts: { cls: ClassId | null; look: Look; armor?: ItemId | null; held?: ItemId | null; shield?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
 ): void {
   const g = canvas.getContext('2d');
   if (!g) return;
@@ -512,8 +546,10 @@ export function drawPreview(
     skin: opts.look.skin,
     hair: opts.look.hair,
     hairColor: opts.look.hairColor,
-    tier: opts.armor ? (ITEMS[opts.armor]?.gear?.tier ?? 0) : 0,
+    tier: eqTier(opts.armor),
     weapon: weaponKind(held),
+    wt: weaponTier(held),
+    shield: eqTier(opts.shield),
     cloak: opts.cloak ? (CLOAK_INDEX[opts.cloak] ?? 0) : 0,
   };
   const key = previewFigures.keys
@@ -523,8 +559,10 @@ export function drawPreview(
     .add(spec.skin, 3)
     .add(spec.hair, 3)
     .add(spec.hairColor, 3)
-    .add(spec.tier, 2)
-    .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 4)
+    .add(spec.tier, 4)
+    .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 5)
+    .add(spec.wt ?? 1, 4)
+    .add(spec.shield ?? 0, 4)
     .add(dir, 3)
     .add(HUMAN_ANIM_INDEX[anim], 4)
     .add(frame, 3)
@@ -1005,8 +1043,49 @@ function fishLine(ctx: CanvasRenderingContext2D, tx: number, ty: number, ax: num
 }
 
 // keep the old helpers referenced (rarity colours by index)
-void GEAR_TIERS;
 void CLASS_OF_INDEX;
+
+/** Protected time (shared/protection.ts): a pale blue ring that breathes (ctx: tiles, foot at the origin). */
+function guardRing(ctx: CanvasRenderingContext2D, now: number): void {
+  const k = 0.7 + 0.3 * Math.sin(now / 260);
+  ctx.save();
+  ctx.scale(1, 0.5);
+  ctx.fillStyle = `rgba(120,200,255,${(0.2 * k).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(190,232,255,${(0.9 * k).toFixed(3)})`;
+  ctx.lineWidth = 0.06;
+  ctx.beginPath();
+  ctx.arc(0, 0, 0.62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Level-100 milestone: a slow golden ring with four turning points under the feet (ctx: tiles, foot at the origin). */
+function levelAura(ctx: CanvasRenderingContext2D, now: number): void {
+  const t = now / 1000;
+  const k = 0.75 + 0.25 * Math.sin(t * 2);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(0, 0, 0.1, 0, 0, 0.75);
+  g.addColorStop(0, `rgba(255,120,120,${(0.22 * k).toFixed(3)})`);
+  g.addColorStop(1, 'rgba(255,190,90,0)');
+  ctx.scale(1, 0.5);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, 0.75, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255,214,120,${(0.75 * k).toFixed(3)})`;
+  ctx.lineWidth = 0.035;
+  ctx.beginPath();
+  ctx.arc(0, 0, 0.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,240,190,0.95)';
+  for (let i = 0; i < 4; i++) {
+    const a = t * 0.9 + (i * Math.PI) / 2;
+    ctx.fillRect(Math.cos(a) * 0.5 - 0.04, Math.sin(a) * 0.5 - 0.06, 0.08, 0.12);
+  }
+  ctx.restore();
+}
 
 // ---------------------------------------------------------------- lair targets (static objectives)
 

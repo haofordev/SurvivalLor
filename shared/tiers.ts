@@ -3,10 +3,10 @@
  * 2026-12-18). Separate from item rarity (rarity.ts, 0..5): a tier says how rare / strong a class, a skill or a
  * talent is, and drives drop odds, wheel odds, upgrade costs and UI colors.
  */
-export type Tier = 'F' | 'E' | 'D' | 'C' | 'B' | 'A' | 'S' | 'SSS';
+export type Tier = 'F' | 'E' | 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | 'SSS';
 
-/** Low to high. tierIndex('F') = 0 … tierIndex('SSS') = 7. */
-export const TIER_IDS: Tier[] = ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'SSS'];
+/** Low to high. tierIndex('F') = 0 … tierIndex('SS') = 7, tierIndex('SSS') = 8 (SS added 2026-12-18, awakening round). */
+export const TIER_IDS: Tier[] = ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'SS', 'SSS'];
 
 export interface TierDef {
   id: Tier;
@@ -26,6 +26,7 @@ export const TIERS: Record<Tier, TierDef> = {
   B: { id: 'B', name: 'Bậc B', color: '#e0a23a', glow: '' },
   A: { id: 'A', name: 'Bậc A', color: '#e0563a', glow: 'rgba(224,86,58,0.55)' },
   S: { id: 'S', name: 'Bậc S', color: '#ffd84a', glow: 'rgba(255,216,74,0.6)' },
+  SS: { id: 'SS', name: 'Bậc SS', color: '#3ee0d0', glow: 'rgba(62,224,208,0.65)' },
   SSS: { id: 'SSS', name: 'Bậc SSS', color: '#ff5ce1', glow: 'rgba(255,92,225,0.7)' },
 };
 
@@ -62,5 +63,8 @@ export function rollTier(w: TierWeights, rand: () => number = Math.random): Tier
   return 'F';
 }
 
-/** Starting Talent Wheel odds, in percent (sum 100). Shown in the wheel panel. */
-export const WHEEL_ODDS: Record<Tier, number> = { F: 40, E: 25, D: 15, C: 10, B: 6, A: 3, S: 0.9, SSS: 0.1 };
+/**
+ * Talent Wheel odds, in percent (sum 100). Shown in the wheel panel. Awakening round 2026-12-18: the one wheel spin
+ * happens at the Class Awakening (awakening.ts) and its tier is also the character's CLASS RANK.
+ */
+export const WHEEL_ODDS: Record<Tier, number> = { F: 40, E: 25, D: 15, C: 10, B: 6, A: 2.9, S: 0.8, SS: 0.25, SSS: 0.05 };

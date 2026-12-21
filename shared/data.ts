@@ -5,9 +5,12 @@
  */
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem, type BlueprintId, type ProcState } from './survival';
 import { SKILLS, SKILL_IDS, type SkillId } from './skills';
-import { CLASSES, CLASS_IDS } from './classes';
+import { CLASSES } from './classes';
+import { AWAKEN_LEVEL, EVO_SCROLLS, EVO_SCROLL_CLASSES, setEvolutionItemNames } from './awakening';
 import { scrollBound, skillScrollItem } from './scrolls';
-import type { BiomeId, ClassId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StationType, StatusId, TreasureTier } from './types';
+import { EQ_BASES, EQ_BASE_IDS, EQ_TIERS, EQ_TIER_IDS, eqId, eqName, eqStats, type EqBase, type EqItemId, type EqTier } from './equipment';
+import { EQ_FAMILIES, PLAN_FAMILIES, PLAN_TIERS, SMITH_MATERIALS, SMITH_STATIONS, planId, planItem, type PlanId, type PlanItemId, type SmithMaterialId } from './smithing';
+import type { BiomeId, ClassId, BuildingType, Cost, EvoScrollClass, ForgeType, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StationType, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
 
@@ -55,16 +58,19 @@ export interface ItemDef {
   animMs?: number;
   knockback?: number;
   /**
-   * Gear piece (kind 'gear', maxStack 1): worn in equipment slot `part` (C2S equip), it adds `atk` percent to
-   * the damage of every hit on a monster and `def` defense points (damage taken × 100 / (100 + def)). Each upgrade
-   * level adds GEAR_LEVEL_BONUS of the base values; a full set of one tier adds GEAR_SET_BONUS (gear.ts).
-   * Held in the hand a gear piece does nothing (fist damage).
+   * Gear piece (kind 'gear', maxStack 1): worn in equipment slot `part` (C2S equip, gear.ts), it adds `atk` percent to
+   * the damage of every hit on a monster, `def` defense points (damage taken × 100 / (100 + def)) and `hp` max hp.
+   * Held in the hand a gear piece does nothing (fist damage). Clothing (cloak) has tier 1 and no equipment.ts entry.
    */
-  gear?: { part: GearPart; tier: GearTier; atk: number; def: number };
+  gear?: { part: GearPart; tier: GearTier; atk: number; def: number; hp?: number };
+  /** Equipment rework 2026-12-21: base and tier of an eq_* item (equipment.ts; same as eqOf(id)). */
+  eq?: { base: EqBase; tier: EqTier };
+  /** Plan item (plan_*, smithing.ts): using it learns the plan (SelfState.plans); already known = kept. */
+  plan?: PlanId;
   /** Using it removes poison, bleed and burn (antidote). */
   cleanse?: boolean;
-  /** Class scroll (Cuộn lớp): using it (F / right click) makes the player this class and uses up the scroll (classes.ts). */
-  classScroll?: ClassId;
+  /** Evolution scroll (Cuộn tiến hóa, evo_*): consumed by evolving into this class (C2S evolve, awakening.ts); using it opens the evolution panel. */
+  evoScroll?: ClassId;
   // ---- Survival 2026-12-18 (survival.ts)
   /** Thirst restored when used: PERCENT of max thirst (fix round 2026-12-18, was a fraction); negative = thirstier. */
   thirst?: number;
@@ -93,7 +99,7 @@ export interface ItemDef {
   rod?: boolean;
   /** Skill Scroll (sk_*, scrolls.ts): using it learns the skill, or turns a duplicate into fragments. */
   skillScroll?: SkillId;
-  /** Bound to the character: no trade, market or shop (S / SSS skill scrolls). */
+  /** Bound to the character: no trade, market or shop (S / SS / SSS skill scrolls). */
   bound?: boolean;
 }
 
@@ -109,15 +115,12 @@ function blueprintItems(): Record<`bp_${BlueprintId}`, ItemDef> {
   return out;
 }
 
-/** The scroll_* class scroll items, one per class (classes.ts CLASS_SCROLLS); hidden classes' scrolls are bound. */
-function classScrollItems(): Record<`scroll_${ClassId}`, ItemDef> {
-  const out = {} as Record<`scroll_${ClassId}`, ItemDef>;
-  for (const c of CLASS_IDS) {
-    const item = `scroll_${c}` as const;
-    out[item] = {
-      id: item, name: `Cuộn ${CLASSES[c].name}`, icon: '📜', kind: 'resource', maxStack: STACK_MAX, classScroll: c,
-      ...(CLASSES[c].hidden ? { bound: true } : {}),
-    };
+/** The evo_* evolution scroll items, one per class whose evolution needs a scroll (awakening.ts EVO_SCROLLS); tradeable. */
+function evoScrollItems(): Record<`evo_${EvoScrollClass}`, ItemDef> {
+  const out = {} as Record<`evo_${EvoScrollClass}`, ItemDef>;
+  for (const c of EVO_SCROLL_CLASSES) {
+    const item = EVO_SCROLLS[c] as `evo_${EvoScrollClass}`;
+    out[item] = { id: item, name: `Cuộn tiến hóa: ${CLASSES[c].name}`, icon: '📜', kind: 'resource', maxStack: STACK_MAX, evoScroll: c };
   }
   return out;
 }
@@ -132,6 +135,48 @@ function skillScrollItems(): Record<`sk_${SkillId}`, ItemDef> {
       id: item, name: `Cuộn kỹ năng: ${d.name}`, icon: '📃', kind: 'resource', maxStack: STACK_MAX, skillScroll: id,
       ...(scrollBound(id) ? { bound: true } : {}),
     };
+  }
+  return out;
+}
+
+/** Swing / shot animation length (ms) per weapon category. */
+const EQ_ANIM_MS: Partial<Record<EqBase, number>> = { sword: 220, greatsword: 380, axe: 300, spear: 300, hammer: 400, dagger: 160, bow: 250, crossbow: 300, staff: 300, wand: 180, holy_staff: 300, grimoire: 280 };
+
+/** Every equipment item (equipment.ts EQ_BASES × EQ_TIERS): weapons are held, the rest is worn in its part's slot. */
+function equipmentItems(): Record<EqItemId, ItemDef> {
+  const out = {} as Record<EqItemId, ItemDef>;
+  for (const base of EQ_BASE_IDS) {
+    const b = EQ_BASES[base];
+    for (const tier of EQ_TIER_IDS) {
+      const id = eqId(base, tier);
+      const st = eqStats(base, tier);
+      const common = { id, name: eqName(base, tier), icon: b.icon, maxStack: 1, eq: { base, tier } };
+      const w = b.weapon;
+      if (w) {
+        out[id] = {
+          ...common, kind: 'weapon', damage: st.damage, cooldown: w.cooldown, crit: w.crit, hitStamina: w.stamina, animMs: EQ_ANIM_MS[base],
+          ...(w.type === 'melee' ? { reach: w.range } : { ranged: { range: w.range, ...(w.ammo ? { ammo: w.ammo } : {}), speed: w.speed, ...(w.type === 'magic' ? { magic: true } : {}) } }),
+          ...(w.knockback ? { knockback: w.knockback } : {}),
+        };
+      } else out[id] = { ...common, kind: 'gear', gear: { part: b.part!, tier, atk: st.atk, def: st.def, hp: st.hp } };
+    }
+  }
+  return out;
+}
+
+/** Smithing materials (smithing.ts SMITH_MATERIALS). */
+function smithMaterialItems(): Record<SmithMaterialId, ItemDef> {
+  const out = {} as Record<SmithMaterialId, ItemDef>;
+  for (const [id, m] of Object.entries(SMITH_MATERIALS) as [SmithMaterialId, { name: string; icon: string }][]) out[id] = { id, name: m.name, icon: m.icon, kind: 'resource', maxStack: STACK_MAX };
+  return out;
+}
+
+/** Equipment plans, one per family and tier from PLAN_MIN_TIER (lower ones are known by everyone: no item). */
+function planItems(): Record<PlanItemId, ItemDef> {
+  const out = {} as Record<PlanItemId, ItemDef>;
+  for (const f of EQ_FAMILIES) for (const t of PLAN_TIERS) {
+    const id = planItem(f, t);
+    out[id] = { id, name: `Bản vẽ: ${PLAN_FAMILIES[f].name} (${EQ_TIERS[t].name})`, icon: '📐', kind: 'resource', maxStack: STACK_MAX, plan: planId(f, t) };
   }
   return out;
 }
@@ -153,36 +198,14 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 25, cures: ['bleed'] },
   stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3 } },
   stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3, iron_vein: 1, copper_vein: 1 } },
-  // Weapon balance 2026-12-17 (combat.ts): sword = balanced, spear = reach + knockback but slow, guardian sword = high
-  // damage late game (2 stamina a hit), bow = safe range, low damage, arrows, projectile travel time.
-  spear: { id: 'spear', name: 'Giáo', icon: '🔱', kind: 'weapon', maxStack: 1, damage: 14, cooldown: 0.85, reach: 2.4, knockback: 0.7, crit: 0.05, animMs: 300 },
-  stone_sword: { id: 'stone_sword', name: 'Kiếm đá', icon: '🗡️', kind: 'weapon', maxStack: 1, damage: 16, cooldown: 0.55, crit: 0.08, animMs: 220 },
-  guardian_sword: { id: 'guardian_sword', name: 'Kiếm hộ vệ', icon: '⚔️', kind: 'weapon', maxStack: 1, damage: 30, cooldown: 0.6, reach: 1.8, hitStamina: 2, crit: 0.12, animMs: 260 },
-  // Damage 5 since 2026-12-17 (was 10: too strong from behind the fence).
-  bow: { id: 'bow', name: 'Cung gỗ', icon: '🏹', kind: 'weapon', maxStack: 1, damage: 6, cooldown: 0.8, ranged: { range: 8, ammo: 'arrow', speed: 14 }, crit: 0.1, animMs: 250 },
+  // Weapons and gear: generated from equipment.ts (equipment rework 2026-12-21).
+  ...equipmentItems(),
+  ...smithMaterialItems(),
+  ...planItems(),
   arrow: { id: 'arrow', name: 'Mũi tên', icon: '➶', kind: 'resource', maxStack: STACK_MAX },
   // Water flask: drink anywhere (F). Sold in the shop; at a lake or river you can drink for free (C2S drink).
   // Survival 2026-12-18: "Nước sạch" (boiled quality; shop, boiling pot, well), drinking gives the bottle back.
   water: { id: 'water', name: 'Nước sạch', icon: '💧', kind: 'food', maxStack: STACK_MAX, stamina: 15, thirst: 20, returns: 'empty_bottle' },
-  // Gear sets (trang bị, gear.ts). atk = +% damage on monsters, def = defense points. Tier 1 is crafted from basic
-  // resources, tiers 2 / 3 need relics (or drops from deep floor bosses).
-  hunter_knife: { id: 'hunter_knife', name: 'Dao săn', icon: '🔪', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 1, atk: 10, def: 0 } },
-  hunter_vest: { id: 'hunter_vest', name: 'Áo da', icon: '🦺', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 1, atk: 0, def: 10 } },
-  hunter_gloves: { id: 'hunter_gloves', name: 'Găng da', icon: '🧤', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 1, atk: 4, def: 4 } },
-  hunter_boots: { id: 'hunter_boots', name: 'Ủng da', icon: '🥾', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 1, atk: 0, def: 6 } },
-  crystal_hammer: { id: 'crystal_hammer', name: 'Búa tinh thạch', icon: '🔨', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 2, atk: 25, def: 0 } },
-  crystal_armor: { id: 'crystal_armor', name: 'Giáp tinh thạch', icon: '🥋', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 2, atk: 0, def: 25 } },
-  crystal_gloves: { id: 'crystal_gloves', name: 'Găng tinh thạch', icon: '🥊', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 2, atk: 10, def: 10 } },
-  crystal_boots: { id: 'crystal_boots', name: 'Giày tinh thạch', icon: '👟', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 2, atk: 0, def: 15 } },
-  royal_scepter: { id: 'royal_scepter', name: 'Trượng cổ vương', icon: '⚜️', kind: 'gear', maxStack: 1, gear: { part: 'weapon', tier: 3, atk: 45, def: 0 } },
-  royal_armor: { id: 'royal_armor', name: 'Giáp cổ vương', icon: '🛡️', kind: 'gear', maxStack: 1, gear: { part: 'armor', tier: 3, atk: 0, def: 45 } },
-  royal_gloves: { id: 'royal_gloves', name: 'Găng cổ vương', icon: '🦾', kind: 'gear', maxStack: 1, gear: { part: 'hands', tier: 3, atk: 18, def: 18 } },
-  royal_boots: { id: 'royal_boots', name: 'Giày cổ vương', icon: '👢', kind: 'gear', maxStack: 1, gear: { part: 'feet', tier: 3, atk: 0, def: 27 } },
-  // RPG overhaul 2026-12-18. Druid staff: magic bolts (magic damage from INT), no ammo, shoots like a bow.
-  wood_staff: {
-    id: 'wood_staff', name: 'Gậy gỗ', icon: '🔮', kind: 'weapon', maxStack: 1, damage: 7, cooldown: 0.9,
-    ranged: { range: 7, speed: 11, magic: true }, crit: 0.06, animMs: 300,
-  },
   // Monster materials (biome drops), used to craft antidotes and reforge stones.
   wolf_pelt: { id: 'wolf_pelt', name: 'Da sói hóa ác', icon: '🐺', kind: 'resource', maxStack: STACK_MAX },
   venom_sac: { id: 'venom_sac', name: 'Túi độc', icon: '🧪', kind: 'resource', maxStack: STACK_MAX },
@@ -193,9 +216,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   antidote: { id: 'antidote', name: 'Thuốc giải', icon: '🧴', kind: 'medical', maxStack: STACK_MAX, heal: 10, cleanse: true },
   /** Reforge stone: re-rolls the affixes of one weapon / gear piece (C2S reforge, rarity.ts). */
   reforge_stone: { id: 'reforge_stone', name: 'Đá rèn', icon: '💠', kind: 'resource', maxStack: STACK_MAX },
-  // Class scrolls (2026-12-18): the story goal "Chọn con đường" gives one of the player's choice; they can be traded.
-  // Class scrolls (Cuộn lớp): one per class, generated from CLASSES (round B 2026-12-18; hidden classes bound).
-  ...classScrollItems(),
+  // Evolution scrolls (Cuộn tiến hóa, awakening round 2026-12-18): one per class that needs a scroll.
+  ...evoScrollItems(),
   // ---- Survival 2026-12-18 (survival.ts). Water ladder: dirty < filtered < water (clean) < pure.
   empty_bottle: { id: 'empty_bottle', name: 'Bình rỗng', icon: '🍶', kind: 'resource', maxStack: STACK_MAX },
   water_dirty: { id: 'water_dirty', name: 'Nước chưa lọc', icon: '🥤', kind: 'food', maxStack: STACK_MAX, thirst: 15, stamina: 5, illness: 0.25, returns: 'empty_bottle' },
@@ -241,7 +263,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   tent: { id: 'tent', name: 'Lều', icon: '⛺', kind: 'tool', maxStack: 1, tent: true },
   warm_cloak: { id: 'warm_cloak', name: 'Áo ấm', icon: '🧥', kind: 'gear', maxStack: 1, gear: { part: 'cloak', tier: 1, atk: 0, def: 2 }, warmth: 8, rain: 0.8 },
   raincoat: { id: 'raincoat', name: 'Áo mưa', icon: '🥼', kind: 'gear', maxStack: 1, gear: { part: 'cloak', tier: 1, atk: 0, def: 1 }, warmth: 3, rain: 0.15 },
-  winter_coat: { id: 'winter_coat', name: 'Áo lông mùa đông', icon: '🧣', kind: 'gear', maxStack: 1, gear: { part: 'cloak', tier: 2, atk: 0, def: 4 }, warmth: 16, rain: 0.5 },
+  winter_coat: { id: 'winter_coat', name: 'Áo lông mùa đông', icon: '🧣', kind: 'gear', maxStack: 1, gear: { part: 'cloak', tier: 1, atk: 0, def: 4 }, warmth: 16, rain: 0.5 },
   // Blueprint items (bp_*): generated below from BLUEPRINTS.
   ...blueprintItems(),
   // Skill progression 2026-12-18 (scrolls.ts).
@@ -567,9 +589,9 @@ export const MONSTER_MODS: Record<MonsterMod, { name: string; icon: string; desc
   regenerating: { name: 'Tự hồi', icon: '💚', desc: 'hồi 2% máu mỗi giây khi không bị đánh 3 giây' },
 };
 
-/** Monster level shown on the name plate (MonsterState.lv): day, + 2 per dungeon floor, + 2 elite / + 4 champion. */
-export function monsterLevel(day: number, floor = 0, tier?: MonsterTier): number {
-  return Math.max(1, Math.floor(day)) + 2 * floor + (tier === 'elite' ? 2 : tier === 'champion' ? 4 : 0);
+/** Monster level shown on the name plate (MonsterState.lv): the level of its place (worldLevel.ts), + 2 elite / + 4 champion. */
+export function monsterLevel(base: number, tier?: MonsterTier): number {
+  return Math.max(1, Math.floor(base)) + (tier === 'elite' ? 2 : tier === 'champion' ? 4 : 0);
 }
 
 /**
@@ -611,6 +633,8 @@ export interface BuildingDef {
   unique?: boolean;
   color: string;
   // ---- Survival structures (2026-12-18, survival.ts). Placed with C2S place (build rules: build.ts).
+  /** Blacksmith level to build it (forges, smithing.ts). */
+  smith?: number;
   /** Can be placed (C2S place). Cost = `cost`; pickup gives it all back. */
   place?: boolean;
   /** Needs this blueprint learned to place. */
@@ -649,6 +673,17 @@ const WATERS: ItemId[] = ['water_dirty', 'water_filtered', 'water', 'water_pure'
 /** What a food container (fridge, clay jar, insulated box) takes: everything that can spoil, plus any food or drink (kind 'food'). */
 function fridgeItems(): ItemId[] {
   return (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].spoilMin || ITEMS[id].kind === 'food');
+}
+
+/** The five forges, from SMITH_STATIONS (hp, cost, smith level). A lit forge glows at night. */
+function forgeBuildings(): Record<ForgeType, BuildingDef> {
+  const colors: Record<ForgeType, string> = { forge: '#8a5a44', advanced_forge: '#6d7480', enchanted_forge: '#5a62b8', ancient_forge: '#a88a4a', legendary_forge: '#d08a30' };
+  const out = {} as Record<ForgeType, BuildingDef>;
+  for (const type of Object.keys(colors) as ForgeType[]) {
+    const s = SMITH_STATIONS[type];
+    out[type] = { type, name: s.name, icon: s.icon, maxHp: s.hp, cost: s.cost as Cost, blocksPlayer: true, blocksMonster: true, light: 4, station: type, smith: s.smith, color: colors[type] };
+  }
+  return out;
 }
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
@@ -773,6 +808,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     type: 'medical_station', name: 'Trạm y tế', icon: '🏥', maxHp: 80, cost: { wood: 30, cloth: 10, stone: 20, herb: 10 }, blocksPlayer: false, blocksMonster: false,
     color: '#d0e0e8', place: true, blueprint: 'medical_station', station: 'medical',
   },
+  // Blacksmithing stations (smithing.ts SMITH_STATIONS, 2026-12-21): need a smith level instead of a blueprint.
+  ...forgeBuildings(),
 };
 
 // BUILD_MENU moved to build.ts (build mode 2026-12-18).
@@ -798,36 +835,18 @@ export interface RecipeDef {
 export const RECIPES: RecipeDef[] = [
   { id: 'stone_axe', out: 'stone_axe', qty: 1, cost: { wood: 6, stone: 4 } },
   { id: 'stone_pickaxe', out: 'stone_pickaxe', qty: 1, cost: { wood: 6, stone: 6 } },
-  { id: 'spear', out: 'spear', qty: 1, cost: { wood: 8, fiber: 4, stone: 2 } },
   { id: 'bandage', out: 'bandage', qty: 1, cost: { fiber: 6 } },
-  { id: 'stone_sword', out: 'stone_sword', qty: 1, cost: { wood: 5, stone: 12, fiber: 4 }, station: 'workbench' },
-  { id: 'guardian_sword', out: 'guardian_sword', qty: 1, cost: { relic: 2, stone: 20, wood: 10 }, station: 'workbench' },
-  { id: 'bow', out: 'bow', qty: 1, cost: { wood: 10, fiber: 8 } },
+  // Weapons and gear are made by smithing (C2S smithCraft, smithing.ts SMITH_RECIPES) since 2026-12-21.
   // Atlas 2026-12-18: iron tools (mountain ores) and the boat (blueprint from quests / the shop).
   { id: 'iron_axe', out: 'iron_axe', qty: 1, cost: { wood: 10, iron_ore: 12, copper_ore: 4 }, station: 'workbench' },
   { id: 'iron_pickaxe', out: 'iron_pickaxe', qty: 1, cost: { wood: 10, iron_ore: 14, copper_ore: 4 }, station: 'workbench' },
   // Electricity (agent S, fix round 2026-12-18): copper wire smelted at a campfire.
   { id: 'copper_wire', out: 'copper_wire', qty: 2, cost: { copper_ore: 1, charcoal: 1 }, station: 'campfire' },
   { id: 'boat', out: 'boat', qty: 1, cost: { wood: 60, fiber: 20, iron_ore: 10, scrap_metal: 6 }, station: 'workbench', blueprint: 'boat' },
-  // RPG overhaul 2026-12-18: druid staff, and what monster materials make.
-  { id: 'wood_staff', out: 'wood_staff', qty: 1, cost: { wood: 12, fiber: 6, berries: 4 } },
+  // RPG overhaul 2026-12-18: what monster materials make.
   { id: 'antidote', out: 'antidote', qty: 1, cost: { venom_sac: 1, berries: 3 } },
   { id: 'reforge_stone', out: 'reforge_stone', qty: 1, cost: { golem_core: 1, shadow_essence: 1, bone_dust: 2, coin: 20 }, station: 'workbench' },
   { id: 'arrow', out: 'arrow', qty: 10, cost: { wood: 3, stone: 2, fiber: 2 } },
-  // 2026-12-17: gear (trang bị, gear.ts). Like tools, one of each (craftOnce counts the bag, house storage and worn gear).
-  // Tier 1 Bộ Thợ săn: anywhere. Tiers 2–3: the workbench, relics.
-  { id: 'hunter_knife', out: 'hunter_knife', qty: 1, cost: { wood: 8, stone: 8, fiber: 6, coin: 10 } },
-  { id: 'hunter_vest', out: 'hunter_vest', qty: 1, cost: { fiber: 20, wood: 6, coin: 15 } },
-  { id: 'hunter_gloves', out: 'hunter_gloves', qty: 1, cost: { fiber: 10, coin: 8 } },
-  { id: 'hunter_boots', out: 'hunter_boots', qty: 1, cost: { fiber: 10, wood: 4, coin: 8 } },
-  { id: 'crystal_hammer', out: 'crystal_hammer', qty: 1, cost: { relic: 3, stone: 30, wood: 10, coin: 40 }, station: 'workbench' },
-  { id: 'crystal_armor', out: 'crystal_armor', qty: 1, cost: { relic: 4, stone: 40, coin: 50 }, station: 'workbench' },
-  { id: 'crystal_gloves', out: 'crystal_gloves', qty: 1, cost: { relic: 2, stone: 20, coin: 30 }, station: 'workbench' },
-  { id: 'crystal_boots', out: 'crystal_boots', qty: 1, cost: { relic: 2, stone: 20, coin: 30 }, station: 'workbench' },
-  { id: 'royal_scepter', out: 'royal_scepter', qty: 1, cost: { relic: 10, coin: 150 }, station: 'workbench' },
-  { id: 'royal_armor', out: 'royal_armor', qty: 1, cost: { relic: 12, coin: 150 }, station: 'workbench' },
-  { id: 'royal_gloves', out: 'royal_gloves', qty: 1, cost: { relic: 7, coin: 100 }, station: 'workbench' },
-  { id: 'royal_boots', out: 'royal_boots', qty: 1, cost: { relic: 7, coin: 100 }, station: 'workbench' },
   // ---- Survival 2026-12-18 (survival.ts). Cooking food, boiling, charcoal and drying are done in structures over time
   // (BuildingDef.process); the instant "Thịt nướng" recipe is gone (a campfire cooks it).
   { id: 'cloth', out: 'cloth', qty: 1, cost: { fiber: 3 } },
@@ -850,6 +869,11 @@ export const STATION_NAMES: Record<StationType, string> = {
   workbench: 'Bàn chế tạo',
   campfire: 'Lửa trại',
   medical: 'Trạm y tế',
+  forge: SMITH_STATIONS.forge.name,
+  advanced_forge: SMITH_STATIONS.advanced_forge.name,
+  enchanted_forge: SMITH_STATIONS.enchanted_forge.name,
+  ancient_forge: SMITH_STATIONS.ancient_forge.name,
+  legendary_forge: SMITH_STATIONS.legendary_forge.name,
 };
 
 // ---------------------------------------------------------------- Story (kịch bản sinh tồn)
@@ -859,7 +883,10 @@ export const STATION_NAMES: Record<StationType, string> = {
 export type StoryCheck =
   /** Have qty of item in the inventory. Progress = count held. */
   | { kind: 'have'; item: ItemId; qty: number }
-  /** Craft the item once, or own one (bag or house storage) when checked: tools are crafted only while you own none (craftOnce). */
+  /**
+   * Craft the item once, or own one (bag or house storage) when checked. An equipment weapon stands for its kind: any
+   * ranged weapon (bow, crossbow, magic) counts for a ranged one, any tier.
+   */
   | { kind: 'craft'; item: ItemId }
   /** Repair one of your buildings once (C2S buildRepair; build mode 2026-12-18). */
   | { kind: 'repair' }
@@ -873,8 +900,8 @@ export type StoryCheck =
   | { kind: 'night' }
   /** Be in the world and alive at the dawn after a Blood Moon. */
   | { kind: 'bloodMoon' }
-  /** Claim the class scroll of the player's choice (C2S pathScroll; SelfState.pathReady). */
-  | { kind: 'path' }
+  /** Have awakened (a class chosen at AWAKEN_LEVEL, C2S awaken); already awakened counts at once. */
+  | { kind: 'awaken' }
   /**
    * Own at least `qty` (default 1) placed buildings of this type (counts when checked, so ones built earlier count).
    * Survival structures and build-mode buildings alike.
@@ -889,7 +916,15 @@ export type StoryCheck =
   /** Atlas 2026-12-18: be eligible for the reward of a cleared lair (any lair, before or after the goal started). */
   | { kind: 'lair' }
   /** Atlas 2026-12-18: discover this many locations (known, own; the start-known ones do not count). */
-  | { kind: 'explore'; qty: number };
+  | { kind: 'explore'; qty: number }
+  /** Level-100 round 2026-12-21: have an equipment piece of at least this tier (bag, worn or house storage; crafted, bought or found). */
+  | { kind: 'equip'; tier: number }
+  /** Repair a worn-down weapon, tool or armor piece once (at a station or by a smith NPC). */
+  | { kind: 'mend' }
+  /** Get the reward of a defended settlement raid (settlementRaids.ts). */
+  | { kind: 'defend' }
+  /** Reach this character level. */
+  | { kind: 'level'; level: number };
 
 export interface StoryGoal {
   id: string;
@@ -932,11 +967,13 @@ export const STORY: StoryGoal[] = [
   // Build mode 2026-12-18: walls and a door replace the house upgrade (house2).
   { id: 'walls', title: 'Dựng tường', hint: 'Bảng Chế tạo (C), thẻ "🏗 Xây dựng": dựng 8 Tường gỗ quanh Lõi nhà trước khi trời tối', check: { kind: 'place', building: 'wall_wood', qty: 8 }, reward: { xp: 30, coin: 10 } },
   { id: 'door', title: 'Cửa gỗ', hint: 'Đặt một Cửa gỗ vào tường: người đi qua được, quái thì không', check: { kind: 'place', building: 'door_wood' }, reward: { xp: 20 } },
-  { id: 'bow', title: 'Cung tên', hint: 'Chế tạo Cung gỗ và Mũi tên (C): bắn quái từ xa, từ sau tường', check: { kind: 'craft', item: 'bow' }, reward: { xp: 20 } },
+  // Before the bow since 2026-12-21: weapons are made at a workbench (smithing).
+  { id: 'workbench', title: 'Bàn chế tạo', hint: 'Đặt Bàn chế tạo gần nhà (15 gỗ, 5 đá): vũ khí và nhiều công thức cần đứng gần nó', check: { kind: 'place', building: 'workbench' }, reward: { xp: 20 } },
+  { id: 'bow', title: 'Cung tên', hint: 'Đứng cạnh Bàn chế tạo, mở C, thẻ Rèn: làm Cung Thô sơ (hoặc vũ khí phép), rồi chế Mũi tên. Bắn quái từ sau tường', check: { kind: 'craft', item: 'eq_bow_t1' }, reward: { xp: 20 } },
   { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá tường. Giữ nhà, bắn cung 🏹 và sửa tường (R) tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
     journal: 'Đêm đầu tiên đã qua. Tôi để lại bản vẽ cần câu: hồ còn nhiều cá, và cá thì không bao giờ hết.' },
-  // 2026-12-18: characters start without a class ("Người sống sót"); this goal gives the scroll of one class.
-  { id: 'path', title: 'Chọn con đường', hint: 'Bạn đã sống qua đêm đầu. Mở bảng Nhân vật (O), chọn một lớp và nhận Cuộn lớp 📜, rồi dùng cuộn (F hoặc chuột phải)', check: { kind: 'path' }, reward: { xp: 20 } },
+  // Awakening round 2026-12-18: a Survivor awakens into a basic class at AWAKEN_LEVEL (was the class scroll goal "path").
+  { id: 'awaken', title: 'Thức tỉnh', hint: `Lên cấp ${AWAKEN_LEVEL}, mở bảng Nhân vật (O) và Thức tỉnh: chọn lớp, quay vòng quay để biết bậc lớp của bạn`, check: { kind: 'awaken' }, reward: { xp: 20 } },
   {
     id: 'fish', title: 'Câu cá', hint: 'Chế tạo Cần câu (C), cầm nó đứng sát hồ bấm F và đứng yên chờ cá cắn câu',
     check: { kind: 'have', item: 'fish_raw', qty: 1 }, reward: { xp: 25, blueprints: ['food_dryer'] },
@@ -952,12 +989,17 @@ export const STORY: StoryGoal[] = [
     journal: 'Rau tự trồng thì ăn mãi không hết. Thảo dược mọc ở rìa rừng: đem về sắc thuốc chữa đau bụng.',
   },
   { id: 'repair', title: 'Sửa tường', hint: 'Quái đã đánh hỏng tường: đứng gần, bấm R để sửa', check: { kind: 'repair' }, reward: { xp: 15 } },
-  { id: 'workbench', title: 'Bàn chế tạo', hint: 'Đặt Bàn chế tạo gần nhà: nhiều công thức cần đứng gần nó', check: { kind: 'place', building: 'workbench' }, reward: { xp: 20 } },
   { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },
   { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Giao dịch với người khác (phím P) hoặc mua bán một đơn ở Chợ (phím K)', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
   { id: 'stonewall', title: 'Tường đá', hint: 'Tường đá bền gấp đôi tường gỗ: dựng 6 Tường đá', check: { kind: 'place', building: 'wall_stone', qty: 6 }, reward: { xp: 50, coin: 15 } },
   { id: 'night2', title: 'Đêm thứ hai', hint: 'Đêm nay 2 con quái kéo đến. Hạ chúng trước khi tường vỡ', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
   { id: 'treasure', title: 'Kho báu', hint: 'Rương báu giấu khắp bản đồ, chỉ thấy khi đến gần. Tìm và mở một cái', check: { kind: 'treasure' }, reward: { xp: 40, coin: 15 } },
+  // Equipment and level 100 (2026-12-21): the first forge.
+  {
+    id: 'forge', title: 'Lò rèn đầu tiên', hint: 'Đặt Lò rèn (C, thẻ "🏗 Xây dựng"): nấu quặng thành thỏi, rèn đồ đồng và đồ sắt',
+    check: { kind: 'place', building: 'forge' }, reward: { xp: 60, coin: 20, items: { copper_ore: 6, charcoal: 4 } },
+    journal: 'Tiếng búa đầu tiên vang lên giữa làng chết. Thợ rèn giỏi lên theo từng món đồ, không theo số quái đã hạ.',
+  },
   // Atlas 2026-12-18: explore the big world, then clear a lair (it becomes a dungeon for good).
   {
     id: 'explore', title: 'Thám hiểm', hint: 'Mở bản đồ (M), đi khám phá 3 địa điểm mới: làng, trại, hang… Có thể gặp người sống sót',
@@ -971,7 +1013,18 @@ export const STORY: StoryGoal[] = [
   },
   { id: 'blood', title: 'Đêm trăng máu', hint: 'Đêm thứ 3 quái kéo đến 3 đợt. Giữ nhà và sống sót', check: { kind: 'bloodMoon' }, reward: { xp: 150, coin: 40 } },
   { id: 'tower', title: 'Tháp canh', hint: 'Dựng một Tháp canh (cần quặng sắt từ núi): tháp tự bắn quái', check: { kind: 'place', building: 'tower' }, reward: { xp: 120, coin: 50 } },
-  { id: 'boss', title: 'Hộ vệ cổ đại', hint: 'Cùng mọi người hạ boss ở Hang Hộ vệ cổ đại', check: { kind: 'boss' }, reward: { xp: 300, coin: 100 } },
+  {
+    id: 'iron', title: 'Đồ sắt', hint: 'Có một món đồ Sắt trở lên (cần nhân vật cấp 10 để dùng): rèn với bản vẽ, nhờ thợ rèn NPC, trao đổi hoặc nhặt được',
+    check: { kind: 'equip', tier: 3 }, reward: { xp: 150, coin: 50 },
+  },
+  { id: 'mend', title: 'Giữ lưỡi bén', hint: 'Đồ dùng nhiều sẽ mòn. Sửa một món ở lò, bàn chế tạo hoặc chỗ thợ rèn NPC', check: { kind: 'mend' }, reward: { xp: 60, coin: 20 } },
+  {
+    id: 'defend', title: 'Người bảo vệ', hint: 'Ban đêm có khu dân cư bị tấn công. Ở lại làng hoặc thị trấn, cùng lính gác đẩy lùi một đợt quái',
+    check: { kind: 'defend' }, reward: { xp: 200, coin: 60 },
+    journal: 'Họ nhớ mặt người đã đứng cạnh họ trong đêm. Đến lúc cần, họ cũng sẽ đứng cạnh bạn.',
+  },
+  { id: 'level20', title: 'Kẻ dày dạn', hint: 'Đạt cấp 20: quái ở vùng xa, trên núi và trong thành phố mạnh hơn, cho nhiều kinh nghiệm hơn', check: { kind: 'level', level: 20 }, reward: { xp: 300, coin: 100 } },
+  { id: 'boss', title: 'Hộ vệ cổ đại', hint: 'Boss cấp 50: cùng mọi người hạ nó ở Hang Hộ vệ cổ đại', check: { kind: 'boss' }, reward: { xp: 1500, coin: 300 } },
 ];
 
 // ---------------------------------------------------------------- Home biomes (v3)
@@ -1075,7 +1128,7 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     tier: 'tools', name: 'Hộp đồ nghề', icon: '🧰', rolls: 3, xp: 15, count: 12, announce: false, scrollChance: 0.03, blueprintChance: 0.15,
     loot: [
       { item: 'scrap_metal', min: 2, max: 5 }, { item: 'iron_ore', min: 2, max: 5 }, { item: 'wood', min: 10, max: 20 }, { item: 'arrow', min: 10, max: 20 },
-      { item: 'stone_sword', min: 1, max: 1, chance: 0.2 }, { item: 'fishing_rod', min: 1, max: 1, chance: 0.2 }, { item: 'reforge_stone', min: 1, max: 1, chance: 0.1 },
+      { item: 'eq_sword_t1', min: 1, max: 1, chance: 0.2 }, { item: 'fishing_rod', min: 1, max: 1, chance: 0.2 }, { item: 'reforge_stone', min: 1, max: 1, chance: 0.1 },
       { item: 'electronic_parts', min: 1, max: 2, chance: 0.35 }, { item: 'copper_wire', min: 2, max: 4, chance: 0.5 }, { item: 'bp_generator', min: 1, max: 1, chance: 0.08 },
     ],
   },
@@ -1092,8 +1145,8 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     tier: 'police', name: 'Tủ đồ cảnh sát', icon: '🗃️', rolls: 3, xp: 20, count: 8, announce: false, scrollChance: 0.06, blueprintChance: 0.1,
     loot: [
       { item: 'arrow', min: 15, max: 25 }, { item: 'bandage', min: 2, max: 3 }, { item: 'coin', min: 15, max: 30 },
-      { item: 'hunter_vest', min: 1, max: 1, chance: 0.25 }, { item: 'hunter_boots', min: 1, max: 1, chance: 0.25 }, { item: 'hunter_gloves', min: 1, max: 1, chance: 0.25 },
-      { item: 'spear', min: 1, max: 1, chance: 0.2 }, { item: 'electronic_parts', min: 1, max: 2, chance: 0.3 },
+      { item: 'eq_armor_t2', min: 1, max: 1, chance: 0.25 }, { item: 'eq_feet_t2', min: 1, max: 1, chance: 0.25 }, { item: 'eq_hands_t2', min: 1, max: 1, chance: 0.25 },
+      { item: 'eq_spear_t2', min: 1, max: 1, chance: 0.2 }, { item: 'electronic_parts', min: 1, max: 2, chance: 0.3 },
     ],
   },
   water: {
@@ -1104,3 +1157,6 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     ],
   },
 };
+
+// Item names for awakening.ts evolutionStatus reasons (awakening.ts cannot import this file: cycle).
+setEvolutionItemNames((item) => ITEMS[item]?.name ?? item);

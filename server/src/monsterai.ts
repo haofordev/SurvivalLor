@@ -35,6 +35,7 @@ import { eliteDashBusy, tryEliteDash } from './eliteDash';
 import type { Game } from './game';
 import { monsterRadius, type Monster } from './monsters';
 import { zoneOf, type Player } from './players';
+import { untouchable } from './protection';
 import { applyStatus, monsterDisabled, monsterMoveMult, tickMonsterStatus } from './status';
 import { round2 } from './util';
 
@@ -83,12 +84,13 @@ export function behaviorOf(kind: MonsterKind): NonNullable<MonsterDef['behavior'
 }
 
 /** RPG fields every new monster gets (monsters.ts create). */
-export function initRpg(m: Monster, day: number, floor = 0): void {
+export function initRpg(m: Monster, level: number): void {
   const def = MONSTERS[m.kind];
   m.status = [];
   m.cc = {};
   m.armor = def.armor ?? 0;
-  m.lv = monsterLevel(day, floor);
+  m.baseLv = Math.max(1, Math.floor(level));
+  m.lv = m.baseLv;
   m.ai = 'idle';
   m.prevHp = m.hp;
   if (behaviorOf(m.kind) === 'ambush') m.hidden = true;
@@ -111,7 +113,7 @@ export function rollTier(day: number, floor: number, rand: () => number = tierRa
 }
 
 /** Upgrades a fresh monster to `tier`: stat multipliers, random distinct mods, armor, level. */
-export function applyTier(m: Monster, tier: MonsterTier, day: number, floor = 0, rand: () => number = Math.random): void {
+export function applyTier(m: Monster, tier: MonsterTier, rand: () => number = Math.random): void {
   const t = MONSTER_TIERS[tier];
   m.tier = tier;
   m.maxHp = Math.max(1, Math.round(m.maxHp * t.hp));
@@ -123,7 +125,7 @@ export function applyTier(m: Monster, tier: MonsterTier, day: number, floor = 0,
   while (mods.length < t.mods && pool.length) mods.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
   m.mods = mods;
   if (mods.includes('armored')) m.armor = (m.armor ?? 0) + ARMORED_BONUS;
-  m.lv = monsterLevel(day, floor, tier);
+  m.lv = monsterLevel(m.baseLv ?? 1, tier);
 }
 
 export function hasMod(m: Monster, mod: MonsterMod): boolean {
@@ -213,7 +215,7 @@ export function tauntedBy(game: Game, m: Monster, now: number): Player | undefin
   const key = m.tauntKey && (m.tauntUntil ?? 0) > now ? m.tauntKey : undefined;
   if (!key) return undefined;
   const p = game.players.get(key);
-  if (!p || p.dead || zoneOf(p) !== m.zone || !game.sessionOf(p.key)?.inWorld) return undefined;
+  if (!p || untouchable(p) || zoneOf(p) !== m.zone || !game.sessionOf(p.key)?.inWorld) return undefined;
   return p;
 }
 
@@ -308,7 +310,7 @@ export function openWorldHost(game: Game): Host {
     los: () => true,
     separated: () => false,
     canHit: (m, p) =>
-      !p.dead &&
+      !untouchable(p) &&
       !p.dungeon &&
       !!game.sessionOf(p.key)?.inWorld &&
       (!!m.raidCoreId || !mobs.isSheltered(p)),
@@ -318,6 +320,7 @@ export function openWorldHost(game: Game): Host {
       mobs.spawnAround(kind, x, y, 1, 1.2, 2.8, {
         noBurn: true,
         minionOf: by.id,
+        level: by.baseLv,
         onSpawn: (z) => {
           made = z;
         },

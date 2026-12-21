@@ -48,6 +48,8 @@ export interface BuildSpots {
   passes?: Iterable<BuildCircle>;
   /** Settlement / location no-build circles. */
   zones?: Iterable<BuildCircle>;
+  /** Settlement fixtures (npcAi.ts): TILE coordinates (integers). */
+  fixtures?: Iterable<BuildPoint>;
 }
 
 function inside(world: CollisionWorld, x: number, y: number): boolean {
@@ -108,6 +110,7 @@ export function terrainBuildReason(world: CollisionWorld, tx: number, ty: number
 export function spotBuildReason(tx: number, ty: number, spots: BuildSpots): string | null {
   const cx = tx + 0.5;
   const cy = ty + 0.5;
+  for (const f of spots.fixtures ?? []) if (Math.floor(f.x) === tx && Math.floor(f.y) === ty) return 'Ô này có công trình của khu dân cư';
   for (const c of spots.passes ?? []) if (Math.hypot(cx - c.x, cy - c.y) <= c.r) return 'Không xây trong đèo';
   for (const c of spots.zones ?? []) if (Math.hypot(cx - c.x, cy - c.y) <= c.r) return 'Không xây trong làng, trại hay khu dân cư';
   for (const n of spots.npcs ?? []) if (Math.hypot(cx - n.x, cy - n.y) <= NPC_NO_BUILD) return `Không xây cách người dân dưới ${NPC_NO_BUILD} ô`;

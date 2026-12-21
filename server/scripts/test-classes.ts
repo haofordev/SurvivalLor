@@ -1,6 +1,6 @@
 /**
  * Round B classes (2026-12-18, "Class, Talent & Skill Progression F → SSS"): the server-side class passives, the new
- * skill mechanics, hidden classes via feats, and class scroll drops. No network, no ports: the real server modules run
+ * skill mechanics, feat counters and evolution scroll drops (awakening / evolutions: test-awaken.ts). No network, no ports: the real server modules run
  * headless inside a Game with fake sockets (like test-scrolls.ts).
  *
  *   npx tsx scripts/test-classes.ts          (from server/; or: npm run test-classes -w server)
@@ -14,8 +14,10 @@ import {
   CLASSES,
   CLASS_IDS,
   CLASS_PASSIVES,
-  CLASS_SCROLLS,
-  CLASS_SCROLL_DROPS,
+  EVO_SCROLLS,
+  EVO_SCROLL_CLASSES,
+  EVO_SCROLL_DROPS,
+  EVO_SCROLL_FLOOR_BONUS,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   FOG_BLOOD_MOON_SEC,
@@ -35,7 +37,9 @@ import {
   emptyAttrs,
   emptyInventory,
   isNight,
-  pickDropClass,
+  evoScrollClass,
+  lineTo,
+  pickEvoScrollClass,
   type ClassId,
   type ItemId,
   type S2C,
@@ -66,10 +70,10 @@ const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
-const { PATH_GOAL, findFreeSpot, pathReady, playerFromSave, playerToSave, refreshPower } = await import('../src/players');
+const { findFreeSpot, playerFromSave, playerToSave, refreshPower } = await import('../src/players');
 const { damageMonster, damagePlayer, playerHit, setCritRandom } = await import('../src/combat');
 const { repairCostFor } = await import('../src/buildings');
-const { classGatherPower, classGatherXp, classTurretMult, useClassScroll } = await import('../src/classes');
+const { classGatherPower, classGatherXp, classTurretMult } = await import('../src/classes');
 const { skillCooldown } = await import('../src/skills');
 const { applyStatus, tickPlayerStatus } = await import('../src/status');
 const { giveScrollDrop } = await import('../src/scrollDrops');
@@ -159,17 +163,18 @@ for (let i = 0; i < 2000 && !spot; i++) {
 if (!spot) throw new Error('no open spot');
 const SPOT = spot;
 
-/** Fresh state for `who` as class `cls` (unlocked), level `level`, holding `held` (+ extra items). */
+const lineTo2 = (cls: ClassId | null): ClassId[] => (cls ? lineTo(cls) : []);
+/** Fresh state for `who` as class `cls` (its canonical line), level `level`, holding `held` (+ extra items). */
 function become(who: Player, cls: ClassId | null, level = 15, held: ItemId | null = null, extra: [ItemId, number][] = []): void {
   who.dead = false;
   who.level = level;
-  who.classes = cls ? [cls] : [];
+  who.line = lineTo2(cls);
+  who.rank = null;
+  who.mastery = { level: cls ? 1 : 0, xp: 0 };
   who.cls = cls;
   who.alloc = emptyAttrs();
   who.skills = {};
   who.skillBar = Array<SkillId | null>(SKILL_BAR_SIZE).fill(null);
-  who.classBars = {};
-  who.classAlloc = {};
   who.inv = emptyInventory(INV_SIZE);
   if (held) addItem(who.inv, held, 1);
   for (const [it, n] of extra) addItem(who.inv, it, n);
@@ -227,22 +232,20 @@ world.day = 4; // no day 1–2 rules (safe zone hunters)
 
 // ---------------------------------------------------------------- data
 
-check('data: 14 classes; every class skill exists, last is the ultimate; class scrolls exist, hidden ones bound', () => {
-  assert(CLASS_IDS.length === 14, `classes ${CLASS_IDS.length}`);
+check('data: 17 classes; every class skill exists, last is the ultimate; evolution scroll items, stage 3 ones bound or not by data', () => {
+  assert(CLASS_IDS.length === 17, `classes ${CLASS_IDS.length}`);
   for (const c of CLASS_IDS) {
     const d = CLASSES[c];
-    assert(d.skills.every((id) => SKILLS[id] && SKILLS[id].tree === c), `${c} skills`);
+    assert(d.skills.length >= 5 && d.skills.every((id) => SKILLS[id] && SKILLS[id].tree === c), `${c} skills`);
     assert(SKILLS[d.skills[d.skills.length - 1]].kind === 'ultimate', `${c} last skill not ultimate`);
-    const it = ITEMS[CLASS_SCROLLS[c]];
-    assert(it && it.classScroll === c, `${c} scroll item`);
-    assert(!!it.bound === !!d.hidden, `${c} bound ${it.bound}`);
   }
+  for (const c of EVO_SCROLL_CLASSES) assert(ITEMS[EVO_SCROLLS[c]]?.evoScroll === c && evoScrollClass(EVO_SCROLLS[c]) === c, `${c} scroll item`);
 });
 
 // ---------------------------------------------------------------- passives
 
 check('hunter: +25% on beasts (wolf) only; beasts killed drop +1 raw meat +1 hide', () => {
-  become(p, 'hunter', 15, 'bow', [['arrow', 50]]);
+  become(p, 'hunter', 15, 'eq_bow_t1', [['arrow', 50]]);
   clearMonsters();
   const wolf = dummy('wolf', 1.5);
   const zombie = dummy('zombie', -1.5);
@@ -269,7 +272,7 @@ check('gatherer: gather power +2 with a tool (0 without), deep dig ×(1 + power)
   const z = dummy('zombie', 1.2);
   const r = hitAs('gatherer', z, 'melee') / hitAs(null, z, 'melee');
   assert(near(r, 1 + CLASS_PASSIVES.gatherer.toolMelee), `axe ×${r.toFixed(3)}`);
-  become(p, 'gatherer', 15, 'stone_sword');
+  become(p, 'gatherer', 15, 'eq_sword_t1');
   const r2 = hitAs('gatherer', z, 'melee') / hitAs(null, z, 'melee');
   assert(near(r2, 1), `sword ×${r2.toFixed(3)}`);
   let sum = 0;
@@ -291,7 +294,7 @@ check('gatherer: gather power +2 with a tool (0 without), deep dig ×(1 + power)
 });
 
 check('engineer: turret ×1.4 (owner class), wall repair at 1 / (1 + repair bonus) of the cost', () => {
-  become(p, 'engineer', 15, 'stone_sword');
+  become(p, 'engineer', 15, 'eq_sword_t1');
   assert(near(classTurretMult(p), 1.4) && classTurretMult(q) === 1, 'turret mult');
   const b = game.houses.houseOf(p.key);
   assert(b, 'no house');
@@ -338,7 +341,7 @@ check('healer: items heal +50%; sick / infected last half as long', () => {
 });
 
 check('assassin: ×1.5 on a monster at full hp only', () => {
-  become(p, 'assassin', 15, 'stone_sword');
+  become(p, 'assassin', 15, 'eq_sword_t1');
   clearMonsters();
   const z = dummy('zombie', 1.2);
   const full = hitAs('assassin', z) / hitAs(null, z);
@@ -348,7 +351,7 @@ check('assassin: ×1.5 on a monster at full hp only', () => {
 });
 
 check('night warden: night +30% damage, ×0.8 taken (no fog any more for anyone)', () => {
-  become(p, 'night_warden', 15, 'spear');
+  become(p, 'night_warden', 15, 'eq_spear_t1');
   clearMonsters();
   const z = dummy('zombie', 1.2);
   setNight(false);
@@ -376,7 +379,7 @@ check('summoner: spirit wolf lasts and hits ×1.5; spirit range from the class s
   assert(s, `no spirit (${lastToast(A)})`);
   const d = SKILLS.spirit_wolf;
   assert(near(s.until - world.simTime, atRank(d.selfStatus!.dur, 1) * 1.5, 0.01) && near(s.power, atRank(d.mult, 1) * 1.5, 0.001), `dur ${s.until - world.simTime} power ${s.power}`);
-  become(p, 'engineer', 15, 'stone_sword');
+  become(p, 'engineer', 15, 'eq_sword_t1');
   const m = dummy('zombie', 5.4);
   cast('auto_turret', p.x + 1, p.y);
   assert(p.status.some((x) => x.id === 'spirit'), `no turret (${lastToast(A)})`);
@@ -396,13 +399,13 @@ check('direction skills without ammo: rock toss (pierce 1, slow), throwing knive
   run(1.5);
   assert(a.hp < a.maxHp && a2.hp === a2.maxHp, `rock ${a.maxHp - a.hp} / ${a2.maxHp - a2.hp} (${lastToast(A)})`);
   assert(a.status?.some((x) => x.id === 'slow'), 'rock: no slow');
-  become(p, 'assassin', 15, 'stone_sword');
+  become(p, 'assassin', 15, 'eq_sword_t1');
   clearMonsters();
   const k = dummy('zombie', 3);
   cast('throwing_knives', p.x + 6, p.y);
   run(1.5);
   assert(k.hp < k.maxHp && countItem(p.inv, 'arrow') === 0, `knives ${k.maxHp - k.hp} (${lastToast(A)})`);
-  become(p, 'forest_saint', 15, 'stone_sword');
+  become(p, 'forest_saint', 15, 'eq_sword_t1');
   clearMonsters();
   const l = [dummy('zombie', 1.5), dummy('zombie', 2.8), dummy('zombie', 4.1), dummy('zombie', 5.4)];
   cast('leaf_blade', p.x + 6, p.y);
@@ -416,7 +419,7 @@ check('gather_boost (deep dig) status; envenom: melee hits poison for status pow
   become(p, 'gatherer', 15, 'stone_axe');
   cast('deep_dig', p.x + 1, p.y);
   assert(p.status.some((x) => x.id === 'gather_boost'), `no gather_boost (${lastToast(A)})`);
-  become(p, 'assassin', 15, 'stone_sword');
+  become(p, 'assassin', 15, 'eq_sword_t1');
   clearMonsters();
   const z = dummy('zombie', 1.2);
   cast('envenom', p.x + 1, p.y);
@@ -482,7 +485,7 @@ check('magicCdMult on magic-type skills only (elementalist fireball shorter, hun
   return `fireball ${fb.toFixed(2)} s`;
 });
 
-// ---------------------------------------------------------------- hidden classes
+// ---------------------------------------------------------------- feats
 
 check('feats: walk counts open-world steps (not teleports); deepest floor; biomes; saved and loaded', () => {
   become(p, null, 1);
@@ -542,54 +545,24 @@ check('Blood Moon feat: ≥ FOG_BLOOD_MOON_SEC outside every claim that night, a
   refreshPower(p);
 });
 
-check('hidden unlocks: each class unlocks when its conditions hold (not before); not active; non-ultimates learned; banner + chat', () => {
-  const cases: [ClassId, number, ClassId[], Player['feats']][] = [
-    ['summoner', 12, ['druid'], { deepestFloor: 5 }],
-    ['forest_saint', 15, ['warrior'], { trees: 1000 }],
-    ['night_warden', 18, [], { fogBloodMoon: 1 }],
-    ['wanderer', 25, ['warrior', 'ranger', 'guardian', 'druid'], { walked: 50000, biomes: 3 }],
-  ];
-  const notes: string[] = [];
-  for (const [cls, level, classes, feats] of cases) {
-    become(p, classes[0] ?? null, level);
-    p.classes = [...classes];
-    p.feats = { ...feats };
-    p.featBiomes = feats.biomes ? 7 : 0; // the biomes feat is the bitmask's count
-    // One short: level − 1.
-    p.level = level - 1;
+check('no class unlocks by itself any more: every old hidden condition met, still the same class', () => {
+  become(p, 'druid', 30);
+  p.feats = { deepestFloor: 10, trees: 5000, fogBloodMoon: 3, walked: 90000, biomes: 3 };
+  p.featBiomes = 7;
+  for (let i = 0; i < 5; i++) {
     world.simTime += 2;
     tickFeats(game, p, 0.05);
-    assert(!p.classes.includes(cls), `${cls} unlocked one level early`);
-    p.level = level;
-    const mark = A.msgs.length;
-    world.simTime += 2;
-    tickFeats(game, p, 0.05);
-    assert(p.classes.includes(cls) && p.cls === (classes[0] ?? null), `${cls}: classes ${p.classes} active ${p.cls}`);
-    const want = CLASSES[cls].skills.filter((id) => SKILLS[id].kind !== 'ultimate');
-    assert(want.every((id) => p.skills[id] === 1), `${cls} skills ${JSON.stringify(p.skills)}`);
-    const ult = CLASSES[cls].skills[CLASSES[cls].skills.length - 1];
-    assert(!p.skills[ult], `${cls} ultimate learned`);
-    const msgs = A.msgs.slice(mark);
-    // Banners are queued (one every few seconds): look in the queue too.
-    const banners = [...msgs.filter((m) => m.t === 'banner'), ...A.s.bannerQ];
-    assert(banners.some((m) => /Bí mật được hé lộ/.test(JSON.stringify(m))), `${cls}: no banner`);
-    A.s.bannerQ.length = 0;
-    assert(msgs.some((m) => m.t === 'chat' && /lớp ẩn/.test(JSON.stringify(m))), `${cls}: no chat`);
-    notes.push(cls);
   }
-  return notes.join(', ');
+  assert(p.cls === 'druid' && p.line.join() === 'healer,druid', `cls ${p.cls} line ${p.line}`);
 });
 
-// ---------------------------------------------------------------- class scroll drops
+// ---------------------------------------------------------------- evolution scroll drops
 
-check('class scroll drops: chests / bosses only, never hidden classes, roughly CLASS_SCROLL_DROPS; floor bonus', () => {
-  for (const t of TIER_IDS) {
-    for (let i = 0; i < 50; i++) {
-      const c = pickDropClass(t);
-      assert(!c || !CLASSES[c].hidden, `hidden ${c} dropped at ${t}`);
-    }
-  }
-  assert(pickDropClass('E', () => 0) === 'hunter' && pickDropClass('F', () => 0) === 'warrior', 'pick');
+check('evolution scroll drops: chests / bosses only, tiers and rates of EVO_SCROLL_DROPS; floor bonus; lean to own evolutions', () => {
+  for (const t of TIER_IDS) for (let i = 0; i < 50; i++) assert(!['wanderer', 'night_warden'].includes(pickEvoScrollClass(t, null) ?? ''), `scroll-less class at ${t}`);
+  let own = 0;
+  for (let i = 0; i < 4000; i++) if (['guardian', 'berserker', 'gatherer'].includes(pickEvoScrollClass('D', 'warrior')!)) own++;
+  assert(Math.abs(own / 4000 - (0.6 + 0.4 / 3)) < 0.03, `own rate ${own / 4000}`);
   const rate = (source: 'treasure' | 'nest_boss' | 'dungeon_boss' | 'world_boss' | 'normal', floor = 0, n = 3000): { rate: number; classes: Set<ClassId> } => {
     let got = 0;
     const classes = new Set<ClassId>();
@@ -597,45 +570,29 @@ check('class scroll drops: chests / bosses only, never hidden classes, roughly C
       become(q, null, 1);
       q.eff.scrollChanceMult = 1;
       const r = giveScrollDrop(game, q, source, floor);
-      if (r.classScroll) {
+      if (r.evoScroll) {
         got++;
-        classes.add(ITEMS[r.classScroll].classScroll!);
+        assert(countItem(q.inv, r.evoScroll) === 1, 'scroll not in the bag');
+        classes.add(ITEMS[r.evoScroll].evoScroll!);
       }
     }
     return { rate: got / n, classes };
   };
+  const tiersOk = (set: Set<ClassId>, source: keyof typeof EVO_SCROLL_DROPS) => [...set].every((c) => EVO_SCROLL_DROPS[source].tiers[CLASSES[c].tier]);
   const tr = rate('treasure');
-  assert(Math.abs(tr.rate - CLASS_SCROLL_DROPS.treasure.chance) < 0.015, `treasure ${tr.rate}`);
-  assert([...tr.classes].every((c) => ['E', 'D', 'C'].includes(CLASSES[c].tier)), `treasure classes ${[...tr.classes]}`);
+  assert(Math.abs(tr.rate - EVO_SCROLL_DROPS.treasure.chance) < 0.015 && tiersOk(tr.classes, 'treasure'), `treasure ${tr.rate} ${[...tr.classes]}`);
   const wb = rate('world_boss', 0, 1500);
-  assert(Math.abs(wb.rate - 0.2) < 0.04 && [...wb.classes].every((c) => CLASSES[c].tier === 'C'), `world boss ${wb.rate} ${[...wb.classes]}`);
+  assert(Math.abs(wb.rate - EVO_SCROLL_DROPS.world_boss.chance) < 0.04 && tiersOk(wb.classes, 'world_boss'), `world boss ${wb.rate} ${[...wb.classes]}`);
   const db = rate('dungeon_boss', 10);
-  assert(Math.abs(db.rate - (CLASS_SCROLL_DROPS.dungeon_boss.chance + 0.1)) < 0.025, `dungeon floor 10 ${db.rate}`);
-  assert(rate('normal', 0, 1000).rate === 0, 'normal kill dropped a class scroll');
+  assert(Math.abs(db.rate - (EVO_SCROLL_DROPS.dungeon_boss.chance + 10 * EVO_SCROLL_FLOOR_BONUS)) < 0.025, `dungeon floor 10 ${db.rate}`);
+  assert(rate('normal', 0, 1000).rate === 0, 'normal kill dropped an evolution scroll');
   return `treasure ${tr.rate.toFixed(3)}, world ${wb.rate.toFixed(2)}, dungeon f10 ${db.rate.toFixed(3)}`;
 });
 
-check('using a dropped new-class scroll: unlocks (first class: active), skills[0] free, starter bow + arrows', () => {
-  become(p, null, 15, CLASS_SCROLLS.hunter);
-  p.inv = emptyInventory(INV_SIZE);
-  addItem(p.inv, CLASS_SCROLLS.hunter, 1);
-  useClassScroll(game, A.s, p, 0);
-  assert(p.cls === 'hunter' && p.classes.includes('hunter'), `cls ${p.cls} (${lastToast(A)})`);
-  assert(p.skills.snare_trap === 1, `skills ${JSON.stringify(p.skills)}`);
-  assert(countItem(p.inv, 'bow') === 1 && countItem(p.inv, 'arrow') === CLASSES.hunter.starterArrows, `bow ${countItem(p.inv, 'bow')} arrows ${countItem(p.inv, 'arrow')}`);
-});
-
-check('pathScroll: only the 4 tier F classes (hidden / higher tier refused, nothing claimed); warrior accepted', () => {
-  become(p, null, 15);
-  p.pathClaimed = false;
-  p.goal = PATH_GOAL;
-  assert(pathReady(p), 'not path ready');
-  for (const cls of ['night_warden', 'wanderer', 'assassin', 'hunter'] as ClassId[]) {
-    game.handleMessage(A.s, { t: 'pathScroll', cls });
-    assert(!p.pathClaimed && countItem(p.inv, CLASS_SCROLLS[cls]) === 0, `${cls} accepted (${lastToast(A)})`);
-  }
-  game.handleMessage(A.s, { t: 'pathScroll', cls: 'warrior' });
-  assert(p.pathClaimed && countItem(p.inv, CLASS_SCROLLS.warrior) === 1, `warrior refused (${lastToast(A)})`);
+check('using an evolution scroll item (C2S use) keeps it and points to the evolution panel', () => {
+  become(p, 'warrior', 15, EVO_SCROLLS.guardian);
+  game.handleMessage(A.s, { t: 'use', slot: 0 });
+  assert(p.cls === 'warrior' && countItem(p.inv, EVO_SCROLLS.guardian) === 1 && /[Tt]iến hóa/.test(lastToast(A)), `cls ${p.cls} (${lastToast(A)})`);
 });
 
 check('server log has no errors', () => {

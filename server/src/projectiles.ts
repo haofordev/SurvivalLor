@@ -77,6 +77,8 @@ export function fireArrow(
   fx = true,
   kind: 'arrow' | 'bolt' = 'arrow',
   onLand?: (m: Monster) => void,
+  /** Like onLand, but also when the hit killed the monster (weapon traits, durability). */
+  onHit?: () => void,
 ): void {
   const ox = p.x;
   const oy = p.y;
@@ -86,6 +88,7 @@ export function fireArrow(
     if (!map || map.get(target.id) !== target || target.hp <= 0) return; // died or gone meanwhile
     if (Math.hypot(target.x - ox, target.y - oy) > range + ARROW_LEAVE_SLACK) return; // ran out of range
     damageMonster(game, target, amount, { player: p, session: game.sessionOf(p.key) ?? null }, true, crit);
+    onHit?.();
     if (onLand && target.hp > 0 && map.get(target.id) === target) onLand(target);
   });
 }

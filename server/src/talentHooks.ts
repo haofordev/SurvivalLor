@@ -15,7 +15,7 @@
  * - talentDropChance(p, chance) / talentCoins(p, qty): monster loot (combat.ts damageMonster drop loop, see
  *   rollMonsterDrops, and tierKillBonus coins / gearChance).
  */
-import { CLASS_PASSIVES, MONSTERS, type ItemId, type MonsterKind, type TalentEffects } from '../../shared/index';
+import { rankPassiveMult, CLASS_PASSIVES, MONSTERS, type ItemId, type MonsterKind, type TalentEffects } from '../../shared/index';
 import type { Game } from './game';
 import type { Player } from './players';
 
@@ -113,8 +113,8 @@ export function craftIsFree(p: Player): boolean {
  * Every XP gain × this: scholar talent (eff.xpMult) × the wanderer class passive (CLASS_PASSIVES.wanderer.xp,
  * while wanderer is the active class). xp.ts giveXp applies it, so callers pass the base amount.
  */
-export function xpGainMult(p: Pick<Player, 'eff' | 'cls'>): number {
-  return p.eff.xpMult * (p.cls === 'wanderer' ? 1 + CLASS_PASSIVES.wanderer.xp : 1);
+export function xpGainMult(p: Pick<Player, 'eff' | 'cls' | 'rank'>): number {
+  return p.eff.xpMult * (p.cls === 'wanderer' ? 1 + CLASS_PASSIVES.wanderer.xp * rankPassiveMult(p.rank) : 1);
 }
 
 // ---------------------------------------------------------------- survival

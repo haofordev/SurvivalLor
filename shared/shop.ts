@@ -13,9 +13,11 @@
  * marketPost is refused when there are not enough plain copies (countPlain).
  */
 import { ITEMS, gatherPower, weaponDamage } from './data';
+import { eqOf } from './equipment';
+import { mainMaterial } from './smithing';
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem } from './survival';
-import { CLASS_SCROLLS, CLASS_SCROLL_SHOP } from './classes';
-import type { ClassId, Cost, ItemId, NodeKind, Slot } from './types';
+import { EVO_SCROLLS, EVO_SCROLL_SHOP } from './awakening';
+import type { EvoScrollClass, Cost, ItemId, NodeKind, Slot } from './types';
 import type { TalentEffects } from './progression';
 import { MARKET_MAX_LISTINGS } from './constants';
 
@@ -49,8 +51,8 @@ export const SHOP_ITEMS: ShopEntry[] = [
   { item: 'cloth', price: 8 },
   { item: 'charcoal', price: 6 },
   ...BLUEPRINT_IDS.filter((id) => BLUEPRINTS[id].price).map((id) => ({ item: blueprintItem(id), price: BLUEPRINTS[id].price! })),
-  // Round B (2026-12-18): tier E class scrolls (classes.ts CLASS_SCROLL_SHOP).
-  ...(Object.entries(CLASS_SCROLL_SHOP) as [ClassId, number][]).map(([c, price]) => ({ item: CLASS_SCROLLS[c], price })),
+  // Awakening round (2026-12-18): evolution scrolls (awakening.ts EVO_SCROLL_SHOP).
+  ...(Object.entries(EVO_SCROLL_SHOP) as [EvoScrollClass, number][]).map(([c, price]) => ({ item: EVO_SCROLLS[c], price })),
 ];
 
 /** Round B (2026-12-18): open market orders a player may have: MARKET_MAX_LISTINGS + the stall_keeper talent. */
@@ -82,14 +84,15 @@ export function slotLevel(s: Slot | null | undefined): number {
 }
 
 /**
- * Cost to upgrade an item to level `to` (1..ITEM_MAX_LEVEL): 10·L wood, 10·L stone, 10·L coins, and from
- * level 4 on also L − 3 relics. Total from +0 to +5: 150 wood, 150 stone, 150 coins, 3 relics.
- * Gear of tier 2 / 3 (gear.ts, pass `item`) also takes (tier − 1)·⌈L/2⌉ more relics (tier 2: 9 for +0 → +5, tier 3: 18).
+ * Cost to upgrade an item to level `to` (1..ITEM_MAX_LEVEL).
+ * - Tools, clothing and tier-1 equipment: 10·L wood, 10·L stone, 10·L coins, and from level 4 on L − 3 relics.
+ * - Equipment of tier t ≥ 2 (2026-12-21): 10·L stone, 10·L·t coins, ⌈L/2⌉ of the tier's main material (mainMaterial:
+ *   ingots, plates, star metal), and from level 4 on (L − 3)·⌈t/3⌉ relics.
  */
 export function itemUpgradeCost(to: number, item?: ItemId): Cost {
-  const cost: Cost = { wood: 10 * to, stone: 10 * to, coin: 10 * to };
-  const tier = item ? ITEMS[item].gear?.tier ?? 0 : 0;
-  const relic = (to >= 4 ? to - 3 : 0) + (tier >= 2 ? (tier - 1) * Math.ceil(to / 2) : 0);
+  const t = item ? (eqOf(item)?.tier ?? 1) : 1;
+  const cost: Cost = t <= 1 ? { wood: 10 * to, stone: 10 * to, coin: 10 * to } : { stone: 10 * to, coin: 10 * to * t, [mainMaterial(t)]: Math.ceil(to / 2) };
+  const relic = to >= 4 ? (to - 3) * Math.ceil(t / 3) : 0;
   if (relic > 0) cost.relic = relic;
   return cost;
 }

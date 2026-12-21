@@ -1,7 +1,8 @@
 /** Pure inventory helpers shared by server (authoritative) and client (UI checks). */
 import { ITEMS } from './data';
+import { eqStatePlain } from './eqslot';
 import { freshOf, mergeFresh, perishable } from './freshness';
-import type { Cost, Inventory, ItemId } from './types';
+import type { Cost, Inventory, ItemId, Slot } from './types';
 
 export function countItem(inv: Inventory, item: ItemId): number {
   let n = 0;
@@ -51,9 +52,9 @@ export function canFit(inv: Inventory, item: ItemId, qty: number): boolean {
   return addItem(copy, item, qty) === 0;
 }
 
-/** Not upgraded, no rarity, no affixes (RPG overhaul 2026-12-18: rarity counts like an upgrade here). */
-function plain(s: { lvl?: number; rar?: number; aff?: unknown[] }): boolean {
-  return !(s.lvl && s.lvl > 0) && !(s.rar && s.rar > 0) && !(s.aff && s.aff.length);
+/** Not upgraded, no rarity, no affixes, normal quality, not worn down (equipment rework 2026-12-21). */
+function plain(s: Slot): boolean {
+  return !(s.lvl && s.lvl > 0) && !(s.rar && s.rar > 0) && !(s.aff && s.aff.length) && eqStatePlain(s);
 }
 
 /**

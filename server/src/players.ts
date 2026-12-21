@@ -52,11 +52,22 @@ import {
   STARTER_SKILLS,
   TIER_IDS,
   isTier,
-  sanitizeClassList,
+  sanitizeLine,
+  masteryBonus,
+  masteryNext,
+  AWAKEN_LEVEL,
+  MASTERY_MAX,
+  CLASSES,
   sanitizeTalentTiers,
   tileBlocked,
   weaponStats,
   xpToNext,
+  itemLevelReq,
+  slotBlock,
+  slotBroken,
+  smithNext,
+  usableSlot,
+  type PlanId,
   SKILL_BAR_SIZE,
   sanitizeSkillBar,
   sanitizeSkillRanks,
@@ -65,8 +76,8 @@ import {
   type ChatChannel,
   type CollisionWorld,
   type Equipment,
-  type GearPart,
-  type GearTier,
+  type EqPart,
+  type GearStats,
   type Inventory,
   type ItemId,
   type NodeKind,
@@ -78,6 +89,7 @@ import {
   type TalentId,
   type TalentRanks,
   type TalentTiers,
+  type SpinStage,
   type Tier,
   type AlertId,
 } from '../../shared/index';
@@ -94,7 +106,6 @@ import {
   randomLook,
   sanitizeAttrAlloc,
   sanitizeLook,
-  sanitizeRarity,
   slotRarity,
   statusIds,
   statusMoveMult,
@@ -109,14 +120,18 @@ import {
   type StatusInst,
 } from '../../shared/index';
 import { noteNoStation } from './alerts';
+import { wearWeapon } from './durability';
+import { deliverOwed, isPlanId, jobView, sanitizeSmith, usePlanItem, type SmithJob } from './smithing';
+import { afterAttack, afterHit, beginAttack, noteHeld } from './weaponTraits';
 import { stationNear } from './buildings';
 import { damageMonster, damagePlayer, isBossKind, onMeleeLanded, playerHit, type PlayerHitOpts } from './combat';
 import { applyStatus, cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
+import { protectView, tickProtection, type Guard } from './protection';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { monsterRadius, type Monster } from './monsters';
 import { fireArrow } from './projectiles';
-import { addSlot, hasKey, isInt, isNum, round1, round2, sanitizeSlots } from './util';
+import { addSlot, hasKey, isInt, isNum, round1, round2, sanitizeSlotList, sanitizeSlots } from './util';
 import {
   clearActivity,
   exhausted,
@@ -136,7 +151,7 @@ import {
   type SurvState,
 } from './survival';
 import { craftIsFree, gatherYieldMult } from './talentHooks';
-import { classGatherPower, classGatherXp, classItemHeal, useClassScroll } from './classes';
+import { classGatherPower, classGatherXp, classItemHeal } from './classes';
 import { featAdd, sanitizeBiomeMask, sanitizeFeats, tickFeats } from './feats';
 import { atlasFromSave, atlasToSave, newAtlasFields } from './explore';
 import { lifeFromSave, lifeToSave, permadeathRestart, type LifeSave } from './lifecycle';
@@ -186,9 +201,15 @@ export interface Player {
   talentBase: TalentTiers;
   /** Talent Essence (Tinh hoa thiên phú). Saved. */
   essence: number;
-  /** The one starting Talent Wheel spin (null = not spun yet) and whether its reveal was shown. Saved. */
+  /** Highest level milestone whose reward was paid (milestones.ts; xp.ts payMilestones). */
+  ms: number;
+  /** The one Talent Wheel spin, made at the Class Awakening (awaken.ts; null = not spun yet) and whether its reveal was shown. Saved. */
   wheel: { talent: TalentId; tier: Tier } | null;
   wheelSeen: boolean;
+  /** Tier of the first wheel while the talent wheel is not spun yet (spin.ts). Saved. */
+  wheelTier: Tier | null;
+  /** An open wheel: server clock (ms) of opening and pressing. Runtime only. */
+  spin?: { openAt: number; holdAt: number | null } | null;
   /** talentEffects(talents, level), cached: refresh with refreshEffects after changing any of them. */
   eff: TalentEffects;
   /** Story: index of the current goal in STORY (STORY.length = finished). */
@@ -231,22 +252,15 @@ export interface Player {
   /** Worn gear (trang bị, shared/gear.ts). Saved. */
   equip: Equipment;
   /** gearStats(equip), cached: refresh with refreshGear after any change of equip. */
-  gear: { atk: number; def: number; set: GearTier | null };
+  gear: GearStats;
   /**
    * Runtime only: the dungeon floor the player is on (dungeons.ts); missing = the open world. back = where they
    * stood in the open world when they went in (they come back there; a save stores it as their position).
    */
   dungeon?: { id: string; floor: number; backX: number; backY: number };
-  /** Active skills (shared/skills.ts): owned levels (every unlocked class + common) and the ACTIVE class's skill bar. Saved. */
+  /** Active skills (shared/skills.ts): owned levels (every class of the line + common) and the skill bar. Saved. */
   skills: SkillRanks;
   skillBar: (SkillId | null)[];
-  /**
-   * Multi-class 2026-12-18: unlocked classes (cls is one of them, or null), and the attribute allocation / skill bar
-   * kept for each class while another one is active ('none' = no class). The ACTIVE class's live in alloc / skillBar.
-   */
-  classes: ClassId[];
-  classAlloc: Partial<Record<ClassKey, Attrs>>;
-  classBars: Partial<Record<ClassKey, (SkillId | null)[]>>;
   /** Runtime: simTime when each skill is ready again, and the global cooldown (SKILL_GCD_SEC) end. */
   skillReady: Partial<Record<SkillId, number>>;
   gcdUntil: number;
@@ -256,13 +270,22 @@ export interface Player {
   /** performance.now() of the last refused-skill toast. */
   lastSkillToastAt: number;
   // ---------------------------------------------------------------- RPG overhaul 2026-12-18 (classes.ts, power.ts, status.ts)
-  /** Class (null = no class yet, "Người sống sót"; a class comes from a class scroll) and look. Saved. */
+  /** Current class (null = Survivor until the Class Awakening) and look. Saved. */
   cls: ClassId | null;
+  /** Class line: basic class first … cls last ([] = Survivor); awakening.ts. Saved. */
+  line: ClassId[];
+  /** Class rank F..SSS (the awakening wheel's tier); null before the awakening. Saved. */
+  rank: Tier | null;
+  /** Class mastery: level 0 before the awakening, then 1..MASTERY_MAX; xp inside the level (may be fractional). Saved. */
+  mastery: { level: number; xp: number };
+  /** Runtime: the spirit-type skill cast last (status.ts spiritStrike). */
+  spiritSkill?: SkillId;
   look: Look;
   /** The first look was chosen (first-login look picker). Saved. */
   lookSet: boolean;
-  /** The class scroll of the story goal "Chọn con đường" was claimed. Saved. */
-  pathClaimed: boolean;
+  /** Runtime: protected time (protection.ts), and when opening the awakening protects again (simTime). */
+  guard?: Guard | null;
+  guardAgainAt?: number;
   /** Allocated attribute points. Saved. */
   alloc: Attrs;
   /** computePower(...) cached: refresh (with eff = withPower(talentEffects(...), power)) after any change of level, class, alloc, equip, held slot. */
@@ -274,7 +297,7 @@ export interface Player {
   lastCombatSim: number;
   /** Survival 2026-12-18 (survival.ts): thirst, rest, body temperature, wetness, blueprints, journal, sleep, fishing. Saved in part. */
   surv: SurvState;
-  /** Round B 2026-12-18 (feats.ts): feats for hidden classes, and the visited home biomes (bitmask). Saved. */
+  /** Round B 2026-12-18 (feats.ts): feats for evolutions, and the visited home biomes (bitmask). Saved. */
   feats: Feats;
   featBiomes: number;
   // ---- Atlas 2026-12-18 (agent N: explore.ts, quests.ts, notes.ts). Saved (atlasFromSave / atlasToSave in explore.ts).
@@ -289,13 +312,12 @@ export interface Player {
   /** Active side quests and their progress. */
   quests: Map<string, { progress: number }>;
   questsDone: Set<string>;
-}
-
-/** Key of the per-class saved data (Player.classAlloc / classBars): a class, or 'none' for no class. */
-export type ClassKey = ClassId | 'none';
-
-export function classKey(cls: ClassId | null): ClassKey {
-  return cls ?? 'none';
+  // ---- Blacksmithing 2026-12-21 (smithing.ts). Saved, except the job (its materials are saved as owed: refunded on load).
+  smith: { level: number; xp: number };
+  plans: Set<PlanId>;
+  smithJob?: SmithJob;
+  /** Items that are the player's but did not fit in the bag yet (finished crafts, refunds, the old worn weapon). */
+  owed: Slot[];
 }
 
 /** Where a player moves: the open world, or a dungeon floor (dungeonmap.ts). */
@@ -306,15 +328,14 @@ export function zoneOf(p: Player): string | undefined {
   return p.dungeon ? `${p.dungeon.id}:${p.dungeon.floor}` : undefined;
 }
 
-/** Recomputes the cached gear stats (p.gear) from p.equip, then the power (refreshPower). */
+/** After any change of p.equip: refreshPower recomputes the cached gear stats too. */
 export function refreshGear(p: Player): void {
-  p.gear = gearStats(p.equip);
   refreshPower(p);
 }
 
-/** computePower for `p` as it is now (class, level, allocated points, worn gear, the held slot's affixes). */
-export function powerOf(p: Pick<Player, 'cls' | 'level' | 'alloc' | 'equip' | 'inv' | 'sel' | 'gear'>): PowerStats {
-  return computePower({ cls: p.cls, level: p.level, alloc: p.alloc, equip: p.equip, held: p.inv[p.sel], gearAtk: p.gear.atk, gearDef: p.gear.def });
+/** computePower for `p` as it is now (class, line, rank, mastery, level, allocated points, worn gear, the held slot's affixes). */
+export function powerOf(p: Pick<Player, 'cls' | 'line' | 'rank' | 'mastery' | 'level' | 'alloc' | 'equip' | 'inv' | 'sel' | 'gear'>): PowerStats {
+  return computePower({ cls: p.cls, line: p.line, rank: p.rank, mastery: p.mastery.level, level: p.level, alloc: p.alloc, equip: p.equip, held: p.inv[p.sel], gearAtk: p.gear.atk, gearDef: p.gear.def, gearHp: p.gear.hp });
 }
 
 /**
@@ -323,6 +344,7 @@ export function powerOf(p: Pick<Player, 'cls' | 'level' | 'alloc' | 'equip' | 'i
  * higher maximum does not raise the current value (no free healing by swapping items back and forth).
  */
 export function refreshPower(p: Player): void {
+  p.gear = gearStats(p.equip, { level: p.level, held: p.inv[p.sel] });
   p.power = powerOf(p);
   p.eff = withPower(talentEffects(p.talents, p.level), p.power);
   p.hp = Math.min(p.hp, p.eff.maxHp);
@@ -350,12 +372,15 @@ export interface PlayerSave {
   talentV?: number;
   talentBase?: TalentTiers;
   essence?: number;
+  /** Missing in saves from before 2026-12-21: milestones already reached are paid on the next join. */
+  ms?: number;
   wheel?: { talent: TalentId; tier: Tier } | null;
   wheelSeen?: boolean;
-  /** Multi-class 2026-12-18 (missing = [cls] if any). */
-  classes?: ClassId[];
-  classAlloc?: Partial<Record<ClassKey, Attrs>>;
-  classBars?: Partial<Record<ClassKey, (SkillId | null)[]>>;
+  wheelTier?: Tier | null;
+  /** Awakening round 2026-12-18 (missing = from cls / wheel: classFromSave). */
+  line?: ClassId[];
+  rank?: Tier | null;
+  mastery?: { level: number; xp: number };
   goal: number;
   goalKills: number;
   /** Worn gear (missing in saves from before 2026-12-17). */
@@ -369,9 +394,8 @@ export interface PlayerSave {
   cls?: ClassId | null;
   look?: Look;
   alloc?: Attrs;
-  /** 2026-12-18 class scrolls: look chosen, scroll claimed, story list version (2 = with the "path" goal). */
+  /** 2026-12-18: look chosen, story list version (2 = with the old "path" goal, now "awaken"). */
   lookSet?: boolean;
-  pathClaimed?: boolean;
   storyV?: number;
   /** Survival 2026-12-18: id of the current story goal (storyV 3; 'done' = finished). Preferred over the index. */
   goalId?: string;
@@ -387,43 +411,49 @@ export interface PlayerSave {
   lore?: string[];
   quests?: Record<string, number>;
   questsDone?: string[];
+  /** Blacksmithing 2026-12-21 (missing = level 1, no plans, nothing waiting). */
+  smith?: { level: number; xp: number };
+  plans?: PlanId[];
+  owed?: Slot[];
   /** Lifecycle (agent T, lifecycle.ts): birth day, kills of this life, unread raid reports, the death screen. */
   life?: LifeSave;
 }
 
-/** Index of the story goal "Chọn con đường" (class scroll). */
-export const PATH_GOAL = STORY.findIndex((g) => g.id === 'path');
+/** The awakening wheel `p` can still spin (shared/wheel.ts): the class rank, then the talent; null = none. */
+export function spinStage(p: Pick<Player, 'cls' | 'wheel' | 'wheelTier'>): SpinStage | null {
+  return p.cls && !p.wheel ? (p.wheelTier ? 'talent' : 'rank') : null;
+}
 
-/** SelfState.pathReady: the class scroll of the "path" goal can be claimed. */
-export function pathReady(p: Player): boolean {
-  return !p.pathClaimed && PATH_GOAL >= 0 && p.goal >= PATH_GOAL;
+/** SelfState.awakenReady: the Class Awakening can be done now (C2S awaken). */
+export function awakenReady(p: Pick<Player, 'cls' | 'level'>): boolean {
+  return p.cls === null && p.level >= AWAKEN_LEVEL;
+}
+
+/** Allocated attribute points `v` cleaned for `p` (level and mastery points; points that do not fit are dropped = refunded). */
+export function cleanAlloc(p: Pick<Player, 'level' | 'mastery'>, v: unknown): Attrs {
+  return sanitizeAttrAlloc(v, p.level, masteryBonus(p.mastery.level).attrPoints);
 }
 
 let nextPlayerSeq = 1;
 
-const GEAR_PART_KEYS: GearPart[] = ['weapon', 'armor', 'hands', 'feet', 'cloak'];
-
-/** Valid worn gear from a save: each part holds one gear piece made for that part (qty 1, level clamped). */
-export function sanitizeEquip(raw: unknown): Equipment {
+/**
+ * Valid worn gear from a save: each part holds one gear piece made for that part (qty 1, level clamped), old ids become
+ * their equipment item. A valid item that is not worn there any more (the old "weapon" slot) goes to `spill`.
+ */
+export function sanitizeEquip(raw: unknown, spill?: Slot[]): Equipment {
   const out: Equipment = {};
   if (!raw || typeof raw !== 'object') return out;
-  for (const part of GEAR_PART_KEYS) {
-    const v = (raw as Record<string, unknown>)[part] as { item?: unknown; lvl?: unknown } | undefined;
-    if (!v || typeof v !== 'object' || !hasKey(ITEMS, v.item)) continue;
-    const item = v.item;
-    if (ITEMS[item].gear?.part !== part) continue;
-    const slot: Slot = { item, qty: 1 };
-    const lvl = slotLevel(v as Slot);
-    if (lvl > 0) slot.lvl = lvl;
-    const r = v as Slot;
-    if (r.rar !== undefined) slot.rar = r.rar;
-    if (r.aff !== undefined) slot.aff = r.aff;
-    out[part] = sanitizeRarity(slot);
+  for (const [part, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue;
+    const slot = sanitizeSlots([{ ...v, qty: 1 }], 1)[0];
+    if (!slot) continue;
+    if (ITEMS[slot.item].gear?.part === part) out[part as EqPart] = slot;
+    else spill?.push(slot);
   }
   return out;
 }
 
-/** A new character (no talents: the Talent Wheel comes after the look picker; knows STARTER_SKILLS). */
+/** A new character (a Survivor without talents: the Talent Wheel spins at the Class Awakening; knows STARTER_SKILLS). */
 export function createPlayer(key: string, name: string, x: number, y: number): Player {
   const inv = emptyInventory(INV_SIZE);
   const power = computePower({ cls: null, level: 1, alloc: {}, equip: {}, held: null, gearAtk: 0, gearDef: 0 });
@@ -451,8 +481,10 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     talents: {},
     talentBase: {},
     essence: 0,
+    ms: 0,
     wheel: null,
     wheelSeen: false,
+    wheelTier: null,
     eff,
     goal: 0,
     goalKills: 0,
@@ -475,20 +507,19 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     lastHitToastAt: -1e9,
     lastDrinkAt: -1e9,
     equip: {},
-    gear: { atk: 0, def: 0, set: null },
+    gear: { atk: 0, def: 0, hp: 0, set: null },
     skills,
     skillBar: Array<SkillId | null>(SKILL_BAR_SIZE).fill(null),
-    classes: [],
-    classAlloc: {},
-    classBars: {},
     skillReady: {},
     gcdUntil: -1e9,
     castN: 0,
     lastSkillToastAt: -1e9,
     cls: null,
+    line: [],
+    rank: null,
+    mastery: { level: 0, xp: 0 },
     look: randomLook(),
     lookSet: false,
-    pathClaimed: false,
     alloc: emptyAttrs(),
     power,
     status: [],
@@ -498,27 +529,32 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     feats: {},
     featBiomes: 0,
     ...newAtlasFields(), // atlas (agent N)
+    smith: { level: 1, xp: 0 },
+    plans: new Set(),
+    owed: [],
   };
 }
 
-/** Cleans owned skills (common + unlocked classes, levels 1..max) and the active class's bar. */
+/** Cleans owned skills (common + every class of the line, levels 1..max) and the bar. */
 export function loadSkills(p: Player, rawSkills: unknown, rawBar: unknown): void {
-  p.skills = sanitizeSkillRanks(rawSkills, p.classes);
-  p.skillBar = sanitizeSkillBar(rawBar, p.skills, p.cls);
+  p.skills = sanitizeSkillRanks(rawSkills, p.line);
+  p.skillBar = sanitizeSkillBar(rawBar, p.skills, p.line, p.level);
 }
 
-/** Cleans the stored per-class allocations / bars of the inactive classes (unlocked ones, plus 'none'). */
-export function loadClassData(p: Player, rawAlloc: unknown, rawBars: unknown): void {
-  p.classAlloc = {};
-  p.classBars = {};
-  const keys: ClassKey[] = ['none', ...p.classes];
-  for (const k of keys) {
-    if (k === classKey(p.cls)) continue;
-    const a = rawAlloc && typeof rawAlloc === 'object' ? (rawAlloc as Record<string, unknown>)[k] : undefined;
-    if (a) p.classAlloc[k] = sanitizeAttrAlloc(a, p.level);
-    const b = rawBars && typeof rawBars === 'object' ? (rawBars as Record<string, unknown>)[k] : undefined;
-    if (b) p.classBars[k] = sanitizeSkillBar(b, p.skills, k === 'none' ? null : k);
-  }
+/**
+ * Class, line, rank and mastery from a save. Saves from before the awakening round have no line / rank / mastery: a
+ * class keeps its place in the evolution tree (sanitizeLine: lineTo), the wheel's tier becomes the rank (F without a
+ * wheel), mastery starts at level 1. The old list of several unlocked classes is ignored. No class = Survivor (the
+ * awakening is pending from AWAKEN_LEVEL on). Needs p.wheel loaded.
+ */
+function classFromSave(p: Player, raw: Partial<PlayerSave>): void {
+  p.cls = isClassId(raw.cls) && CLASSES[raw.cls].enabled !== false ? raw.cls : null;
+  p.line = sanitizeLine(raw.line, p.cls);
+  p.rank = p.cls ? (isTier(raw.rank) ? raw.rank : (p.wheel?.tier ?? 'F')) : null;
+  const m = raw.mastery;
+  const level = p.cls ? (m && isInt(m.level) ? Math.max(1, Math.min(MASTERY_MAX, m.level)) : 1) : 0;
+  const next = masteryNext(level);
+  p.mastery = { level, xp: next > 0 && m && isNum(m.xp) ? Math.max(0, Math.min(next - 0.01, m.xp)) : 0 };
 }
 
 /** OLD saves (before talentV 2): learned ranks per talent. */
@@ -537,6 +573,7 @@ function sanitizeTalents(raw: unknown): TalentRanks {
  */
 export function refreshEffects(p: Player): void {
   const before = p.eff;
+  p.gear = gearStats(p.equip, { level: p.level, held: p.inv[p.sel] });
   p.power = powerOf(p);
   p.eff = withPower(talentEffects(p.talents, p.level), p.power);
   if (!p.dead) {
@@ -563,6 +600,8 @@ const STORY_V1 = ['wood', 'stone', 'house2', 'bow', 'night1', 'repair', 'reinfor
 const STORY_V2 = ['wood', 'stone', 'house2', 'bow', 'night1', 'path', 'repair', 'reinforce', 'kill5', 'trade', 'house3', 'night2', 'treasure', 'blood', 'house5', 'boss'];
 /** PlayerSave.goalId of a finished story. */
 const STORY_DONE = 'done';
+/** Goals renamed since an older save (old id → the goal that took its place). */
+const STORY_RENAMED: Record<string, string> = { path: 'awaken' };
 
 /**
  * Index of the current story goal from a save: goalId (storyV 3) first; else the index in the list of its storyV
@@ -571,13 +610,15 @@ const STORY_DONE = 'done';
 export function storyGoalFromSave(raw: Partial<PlayerSave>): number {
   if (raw.goalId === STORY_DONE) return STORY.length;
   if (typeof raw.goalId === 'string') {
-    const i = STORY.findIndex((g) => g.id === raw.goalId);
+    const id = STORY_RENAMED[raw.goalId] ?? raw.goalId;
+    const i = STORY.findIndex((g) => g.id === id);
     if (i >= 0) return i;
   }
   if (!isInt(raw.goal) || raw.goal <= 0) return 0;
   const list = raw.storyV === 2 ? STORY_V2 : STORY_V1;
   if (raw.goal >= list.length) return STORY.length;
-  const i = STORY.findIndex((g) => g.id === list[raw.goal as number]);
+  const id = list[raw.goal as number];
+  const i = STORY.findIndex((g) => g.id === (STORY_RENAMED[id] ?? id));
   return i >= 0 ? i : 0;
 }
 
@@ -620,36 +661,38 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.goalKills = isInt(raw.goalKills) ? Math.max(0, raw.goalKills) : 0;
   p.kit = raw.kit === true;
   p.level = isInt(raw.level) ? Math.max(1, Math.min(MAX_LEVEL, raw.level)) : 1;
+  p.ms = isInt(raw.ms) ? Math.max(0, Math.min(MAX_LEVEL, raw.ms)) : 0;
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
-  // RPG overhaul 2026-12-18: characters from before have no class (null: a class comes from a class scroll).
-  p.cls = isClassId(raw.cls) ? raw.cls : null;
-  // Multi-class 2026-12-18: unlocked classes (old saves: the one class they had).
-  p.classes = sanitizeClassList(Array.isArray(raw.classes) ? [...raw.classes, ...(p.cls ? [p.cls] : [])] : p.cls ? [p.cls] : []);
-  if (p.cls && !p.classes.includes(p.cls)) p.cls = p.classes[0] ?? null; // a switched-off class
   p.look = raw.look && typeof raw.look === 'object' ? sanitizeLook(raw.look) : randomLook();
   // Characters that already had a look (picked in the class picker of the first overhaul build) keep it.
   p.lookSet = raw.lookSet === true || (raw.lookSet === undefined && !!raw.look);
-  p.pathClaimed = raw.pathClaimed === true;
-  p.alloc = sanitizeAttrAlloc(raw.alloc, p.level);
   p.inv = sanitizeSlots(raw.inv, INV_SIZE);
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
-  p.equip = sanitizeEquip(raw.equip);
-  p.gear = gearStats(p.equip);
+  // Waiting items: saved ones, the materials of a job that was running (playerToSave), the old worn "weapon" piece.
+  p.owed = sanitizeSlotList(raw.owed);
+  p.equip = sanitizeEquip(raw.equip, p.owed);
+  deliverOwed(p);
+  p.smith = sanitizeSmith(raw.smith);
+  p.plans = new Set((Array.isArray(raw.plans) ? raw.plans : []).filter(isPlanId));
   const tiered = raw.talentV === 2;
   if (tiered) {
     p.talentBase = sanitizeTalentTiers(raw.talentBase);
     p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
     p.wheel = sanitizeWheel(raw.wheel);
     p.wheelSeen = raw.wheelSeen === true;
-    setTalents(p, sanitizeTalentTiers(raw.talents));
+    p.wheelTier = isTier(raw.wheelTier) && !p.wheel ? raw.wheelTier : null;
+    p.talents = sanitizeTalentTiers(raw.talents);
   } else {
     const mig = migrateTalents(raw, p.level);
     p.talentBase = mig.base;
     p.essence = mig.essence;
     p.wheel = mig.wheel;
     p.wheelSeen = true;
-    setTalents(p, mig.talents);
+    p.talents = mig.talents;
   }
+  classFromSave(p, raw);
+  p.alloc = cleanAlloc(p, raw.alloc);
+  refreshEffects(p);
   const clampStat = (v: unknown, max: number, fallback: number) => (isNum(v) ? Math.max(0, Math.min(max, v)) : fallback);
   p.dead = raw.dead === true;
   p.hp = p.dead ? 0 : clampStat(raw.hp, p.eff.maxHp, p.eff.maxHp);
@@ -659,7 +702,6 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   loadSkills(p, raw.skills, raw.skillBar);
   // Old saves (before the tiered progression) learn the starter skills too, like a new character.
   if (!tiered) for (const id of STARTER_SKILLS) if (!p.skills[id]) p.skills[id] = 1;
-  loadClassData(p, raw.classAlloc, raw.classBars);
   p.surv = survFromSave(raw.surv, p.level);
   p.feats = sanitizeFeats(raw.feats);
   p.featBiomes = sanitizeBiomeMask(raw.featBiomes);
@@ -684,15 +726,17 @@ export function playerToSave(p: Player): PlayerSave {
     dead: p.dead,
     level: p.level,
     xp: p.xp,
+    ms: p.ms,
     talents: p.talents,
     talentV: 2,
     talentBase: p.talentBase,
     essence: p.essence,
     wheel: p.wheel,
     wheelSeen: p.wheelSeen,
-    classes: p.classes,
-    classAlloc: p.classAlloc,
-    classBars: p.classBars,
+    wheelTier: p.wheelTier,
+    line: p.line,
+    rank: p.rank,
+    mastery: { level: p.mastery.level, xp: round2(p.mastery.xp) },
     goal: p.goal,
     goalKills: p.goalKills,
     equip: p.equip,
@@ -703,7 +747,6 @@ export function playerToSave(p: Player): PlayerSave {
     look: p.look,
     alloc: p.alloc,
     lookSet: p.lookSet,
-    pathClaimed: p.pathClaimed,
     storyV: 3,
     goalId: STORY[p.goal]?.id ?? STORY_DONE,
     surv: survToSave(p.surv),
@@ -711,6 +754,9 @@ export function playerToSave(p: Player): PlayerSave {
     featBiomes: p.featBiomes,
     ...atlasToSave(p), // atlas (agent N)
     life: lifeToSave(p), // lifecycle (agent T)
+    smith: { level: p.smith.level, xp: p.smith.xp },
+    plans: [...p.plans],
+    owed: [...p.owed, ...(p.smithJob?.taken ?? [])],
   };
 }
 
@@ -718,9 +764,14 @@ export function heldItem(p: Player): ItemId | null {
   return p.inv[p.sel]?.item ?? null;
 }
 
-/** Upgrade level of the held item (0 for bare hands or a plain item; shared/shop.ts). */
+/** The held slot when it works in the hand: not broken, level reached (eqslot.ts usableSlot); else null = bare hands. */
+export function usableHeld(p: Player): Slot | null {
+  return usableSlot(p.inv[p.sel], p.level);
+}
+
+/** Upgrade level of the usable held item (0 for bare hands or a plain item; shared/shop.ts). */
 export function heldLevel(p: Player): number {
-  return slotLevel(p.inv[p.sel]);
+  return slotLevel(usableHeld(p));
 }
 
 export function publicState(p: Player, townName: string | null, now = 0): PlayerState {
@@ -751,6 +802,8 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
     ...(p.surv.sleeping ? { sleep: true } : {}),
     ...(p.surv.fishing ? { fish: true } : {}),
     ...(p.equip.cloak ? { cloak: p.equip.cloak.item } : {}),
+    ...(p.equip.offhand ? { offhand: p.equip.offhand.item } : {}),
+    ...(p.guard ? { guard: true as const } : {}),
   };
 }
 
@@ -778,6 +831,7 @@ export function selfState(
     essence: p.essence,
     wheel: p.wheel,
     wheelSeen: p.wheelSeen,
+    ...(spinStage(p) ? { spin: { stage: spinStage(p)!, tier: p.wheelTier } } : {}),
     coreId: base.coreId,
     alerts: base.alerts ?? [],
     built: base.built ?? 0,
@@ -786,10 +840,14 @@ export function selfState(
     goalProgress: base.goalProgress,
     equip: p.equip,
     cls: p.cls,
-    classes: p.classes,
+    line: p.line,
+    rank: p.rank,
+    mastery: { level: p.mastery.level, xp: Math.floor(p.mastery.xp), next: masteryNext(p.mastery.level) },
+    awakenReady: awakenReady(p),
+    feats: p.feats,
     look: p.look,
     lookSet: p.lookSet,
-    pathReady: pathReady(p),
+    ...(p.guard ? { protect: protectView(p, base.now ?? 0) } : {}),
     alloc: p.alloc,
     ...survSelfState(p, base.now ?? 0),
     ...(status ? { status } : {}),
@@ -797,6 +855,10 @@ export function selfState(
     lore: p.lore,
     found: p.found,
     quests: [],
+    smith: { level: p.smith.level, xp: p.smith.xp, next: smithNext(p.smith.level) },
+    plans: [...p.plans],
+    ...(p.smithJob ? { smithJob: jobView(p.smithJob) } : {}),
+    ...(p.owed.length ? { owed: p.owed } : {}),
   };
 }
 
@@ -873,12 +935,15 @@ export function updateVitals(game: Game, dt: number): void {
       heldRef.set(p, held);
       refreshPower(p);
     }
+    noteHeld(p);
+    tickProtection(game, p);
     tickPlayerStatus(game, p, now);
-    tickFeats(game, p, dt); // round B: hidden-class feats and unlocks (feats.ts)
+    tickFeats(game, p, dt); // feats for evolutions (feats.ts)
     if (p.dead) {
       clearActivity(p);
       continue;
     }
+    if (p.guard && p.guard.kind !== 'grace') continue; // choosing on an overlay: vitals stand still
     // Survival (survival.ts): thirst, rest, temperature, wetness, illness, sleep, fishing; sets p.surv multipliers.
     tickSurvival(game, p, dt);
     if (p.dead) continue;
@@ -970,6 +1035,8 @@ export function needToolText(p: Player, kind: NodeKind): string {
   const tool = NODES[kind].tool;
   const verb = kind === 'tree' ? 'chặt cây' : kind === 'rock' ? 'đập đá' : `thu ${NODES[kind].name.toLowerCase()}`;
   if (!tool) return `Không ${verb} được bằng món đang cầm`;
+  const inHand = p.inv[p.sel];
+  if (inHand && ITEMS[inHand.item].gather?.[kind] && slotBroken(inHand)) return `${ITEMS[inHand.item].icon} ${ITEMS[inHand.item].name} đã hỏng: sửa ở bàn chế tạo hoặc nhờ thợ rèn`;
   const slot = p.inv.findIndex((sl, i) => i < HOTBAR_SIZE && !!sl && !!ITEMS[sl.item].gather?.[kind]);
   const where = slot >= 0 ? ` (phím ${slot + 1})` : '';
   return `Tay không không ${verb} được: cầm ${ITEMS[tool].icon} ${ITEMS[tool].name}${where}`;
@@ -992,12 +1059,24 @@ export function attackCooldownMult(p: Player, now: number): number {
   return Math.max(MIN_COOLDOWN_MULT, p.eff.cooldownMult * (1 - 0.5 * statusPower(p.status, 'rage', now)));
 }
 
+/** Attacking with a broken or too-high-level item (it hits like bare hands): says so. */
+function unusableToast(game: Game, s: Session, p: Player, now: number): void {
+  const slot = p.inv[p.sel];
+  const why = slot && ITEMS[slot.item].damage ? slotBlock(slot, p.level) : null;
+  if (!why) return;
+  const d = ITEMS[slot!.item];
+  hitToast(game, s, p, now, why === 'broken' ? `${d.icon} ${d.name} đã hỏng, đánh như tay không: sửa trước đã` : `${d.icon} ${d.name} cần cấp ${itemLevelReq(slot!.item)}: chưa dùng được`);
+}
+
 export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
   if (p.dead || typeof m.id !== 'string') return;
   const now = performance.now();
-  const held = heldItem(p);
+  noteHeld(p, now);
+  const slot = usableHeld(p);
+  const held = slot?.item ?? null;
   const weapon = weaponStats(held);
-  if (now - p.lastHitAt < weapon.cooldown * attackCooldownMult(p, game.world.simTime) * 1000 - HIT_TOLERANCE_MS) return;
+  const cooldownMs = weapon.cooldown * attackCooldownMult(p, game.world.simTime) * 1000;
+  if (now - p.lastHitAt < cooldownMs - HIT_TOLERANCE_MS) return;
   const world = game.world;
   const inDungeon = !!p.dungeon;
 
@@ -1045,9 +1124,10 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     if (parts.length) game.send(s, { t: 'fx', kind: 'text', x: cx, y: cy, text: parts.join(' ') });
     if (overflow) game.toast(s, 'Túi đồ đã đầy', 'error');
     node.hp -= dmg;
+    if (held && ITEMS[held].gather?.[node.kind]) wearWeapon(game, p, slot); // tools wear on what they are made for
     if (node.hp <= 0) {
       world.removeNode(node);
-      if (node.kind === 'tree') featAdd(p, 'trees', 1); // round B: hidden class feat (feats.ts)
+      if (node.kind === 'tree') featAdd(p, 'trees', 1); // feat counter (feats.ts)
       game.broadcastWorld({ t: 'nodeGone', id: node.id });
     } else {
       game.broadcastWorld({ t: 'node', node: nodeState(node) });
@@ -1062,9 +1142,11 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
     if (!mon) return;
     const dist = Math.hypot(mon.x - p.x, mon.y - p.y);
     const ranged = weapon.ranged;
+    const readyFrom = p.lastHitAt + cooldownMs; // the charge clock starts when the weapon was ready again
     // weaponStats: reach (spear 2.4) or bow range (+ ranger passive), stamina per hit (guardian sword 2), crit, knockback.
     const range = ranged ? ranged.range + (ranged.magic ? 0 : p.power.rangeBonus) : weapon.range;
     if (dist > range + monsterRadius(mon.kind)) return;
+    unusableToast(game, s, p, now);
     if (ranged) {
       // Bow: long range, one arrow per shot; the damage lands when the arrow arrives.
       // Staff (ranged.magic, no ammo): a magic bolt.
@@ -1076,13 +1158,29 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       if (!spendStamina(game, s, p, now, weapon.stamina)) return;
       if (ammo) removeItem(p.inv, ammo, 1);
       p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-      const hit = playerHit(game, p, 1, undefined, { target: mon });
-      fireArrow(game, p, mon, hit.amount, hit.crit, ranged.speed, range, true, ranged.magic ? 'bolt' : 'arrow');
+      const atk = beginAttack(game, p, weapon, mon, m.charge, readyFrom, range, now);
+      let landed = false;
+      atk.targets.forEach((t, i) => {
+        const hit = playerHit(game, p, 1, undefined, { target: t, traitMult: atk.multFor(t) });
+        fireArrow(game, p, t, hit.amount, hit.crit, ranged.speed, range, i === 0, ranged.magic ? 'bolt' : 'arrow', undefined, () => {
+          afterHit(game, p, weapon.trait, t, hit.amount);
+          if (landed) return;
+          landed = true; // once per shot, however many it pierced
+          afterAttack(game, p, weapon.trait, t);
+          wearWeapon(game, p, slot);
+        });
+      });
       return;
     }
     if (!spendStamina(game, s, p, now, weapon.stamina)) return;
     p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-    meleeHit(game, s, p, mon, 1);
+    const atk = beginAttack(game, p, weapon, mon, m.charge, readyFrom, range, now);
+    for (const t of atk.targets) {
+      const hit = meleeHit(game, s, p, t, 1, { traitMult: atk.multFor(t) });
+      afterHit(game, p, weapon.trait, t, hit.amount);
+    }
+    afterAttack(game, p, weapon.trait, mon);
+    if (slot) wearWeapon(game, p, slot);
   }
 }
 
@@ -1094,7 +1192,7 @@ export function meleeHit(game: Game, s: Session | null, p: Player, mon: Monster,
   const hit = playerHit(game, p, skillMult, undefined, { ...opts, target: mon });
   damageMonster(game, mon, hit.amount, { player: p, session: s }, true, hit.crit);
   onMeleeLanded(game, p, mon, hit.amount); // round B: envenom (venom_blade) poison
-  const kb = Math.max(weaponStats(heldItem(p)).knockback, opts.knockback ?? 0);
+  const kb = Math.max(weaponStats(usableHeld(p)?.item ?? null).knockback, opts.knockback ?? 0);
   if (kb > 0 && mon.hp > 0 && !isBossKind(mon.kind)) {
     const d = Math.hypot(mon.x - p.x, mon.y - p.y);
     const ux = d > 1e-6 ? (mon.x - p.x) / d : Math.cos(p.a);
@@ -1174,8 +1272,6 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${XP_REWARDS.craft} XP` });
   giveXp(game, p, XP_REWARDS.craft);
   game.story.onCraft(p, recipe.out);
-  // Story goal "Cung tên": any ranged weapon counts (the druid's staff too).
-  if (recipe.out === 'wood_staff') game.story.onCraft(p, 'bow');
 }
 
 export function handleSelect(p: Player, m: Msg): void {
@@ -1190,13 +1286,19 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   const slot = p.inv[m.slot];
   if (!slot) return;
   const def = ITEMS[slot.item];
-  if (def.classScroll) {
-    useClassScroll(game, s, p, m.slot);
+  // Evolution scrolls (awakening.ts) are used up by C2S evolve only; the client opens the evolution panel.
+  if (def.evoScroll) {
+    game.toast(s, `${def.icon} ${def.name}: mở bảng Nhân vật (O) để xem điều kiện và tiến hóa`);
     return;
   }
   // Skill Scrolls (scrolls.ts): learn, or a duplicate turns into fragments (skills.ts).
   if (def.skillScroll) {
     useSkillScroll(game, s, p, m.slot);
+    return;
+  }
+  // Equipment plans (smithing.ts): learn, or keep it when known.
+  if (def.plan) {
+    usePlanItem(game, s, p, m.slot);
     return;
   }
   // Survival 2026-12-18: blueprint items teach (kept when known), a tent puts the player to sleep (not used up).
@@ -1300,7 +1402,7 @@ export function handleSwap(p: Player, m: Msg): void {
   const b = p.inv[to];
   if (!a && !b) return;
   // Merge stacks only between equal upgrade levels (upgraded items have maxStack 1, so they just swap).
-  if (a && b && a.item === b.item && slotLevel(a) === slotLevel(b)) {
+  if (a && b && a.item === b.item && ITEMS[a.item].maxStack > 1 && slotLevel(a) === slotLevel(b)) {
     const max = ITEMS[a.item].maxStack;
     const move = Math.min(a.qty, max - b.qty);
     if (move > 0) {

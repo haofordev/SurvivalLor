@@ -127,6 +127,11 @@ async function join(game: Game, accounts: AccountsT, name: string, admin = false
   if (admin) acc.isAdmin = true;
   const msgs: S2C[] = [];
   const s = game.connect(fakeSocket(msgs), acc);
+  // Past the look picker: a character still choosing is in protected time (shared/protection.ts).
+  if (s.player) {
+    s.player.lookSet = true;
+    s.player.guard = null;
+  }
   return { s, msgs, account: acc };
 }
 
@@ -292,7 +297,9 @@ function msgsOf<T extends S2C['t']>(c: Client, t: T): Extract<S2C, { t: T }>[] {
   old.level = 9;
   old.essence = 30;
   old.cls = 'warrior';
-  old.classes = ['warrior'];
+  old.line = ['warrior'];
+  old.rank = 'C';
+  old.mastery = { level: 4, xp: 10 };
   old.talents = { strength: 'C' } as Player['talents'];
   old.lookSet = true;
   old.wheel = { talent: 'strength', tier: 'C' } as Player['wheel'];
@@ -346,7 +353,7 @@ function msgsOf<T extends S2C['t']>(c: Client, t: T): Extract<S2C, { t: T }>[] {
     game.handleMessage(A.s, { t: 'respawn' });
     const np = p(A);
     assert(np !== old && game.players.get('doomed') === np, 'same player object');
-    assert(!np.dead && np.level === 1 && np.xp === 0 && np.essence === 0 && np.cls === null && np.classes.length === 0, `stats ${np.level} ${np.essence} ${np.cls}`);
+    assert(!np.dead && np.level === 1 && np.xp === 0 && np.essence === 0 && np.cls === null && np.line.length === 0 && np.rank === null && np.mastery.level === 0, `stats ${np.level} ${np.essence} ${np.cls}`);
     assert(Object.keys(np.talents).length === 0 && np.wheel === null && !np.lookSet, 'talents / wheel / look kept');
     assert(Object.keys(np.skills).every((k) => (STARTER_SKILLS as readonly string[]).includes(k)), `skills ${Object.keys(np.skills)}`);
     assert(countItem(np.inv, 'wood') < 500 && countItem(np.inv, 'stone') < 50, 'items kept');
@@ -359,6 +366,9 @@ function msgsOf<T extends S2C['t']>(c: Client, t: T): Extract<S2C, { t: T }>[] {
   });
 
   await check('permadeath: the second death shows the account record (lives 2, best of both)', async () => {
+    assert(p(A).guard?.kind === 'look', 'the new character is not in protected time');
+    p(A).lookSet = true;
+    p(A).guard = null;
     const np = p(A);
     np.level = 2;
     damagePlayer(game, np, 1e9, { by: 'thirst' });

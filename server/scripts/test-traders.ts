@@ -14,6 +14,7 @@ import {
   ITEMS,
   RANDOM_CHEST_BANNED,
   RECIPES,
+  SMITH_RECIPES,
   REGION_ORDER,
   TRADER_OVERSTOCK,
   addItem,
@@ -83,10 +84,10 @@ check('relic replaces ancient_shard and crystal everywhere', () => {
   assert(!ids.includes('ancient_shard') && !ids.includes('crystal'), 'old ids still in ITEMS');
   const uses = RECIPES.filter((r) => (r.cost as Record<string, number>).relic).map((r) => r.id);
   for (const r of RECIPES) for (const k of Object.keys(r.cost)) assert(k !== 'crystal' && k !== 'ancient_shard', `${r.id} costs ${k}`);
-  assert(uses.includes('guardian_sword') && uses.includes('royal_armor') && uses.includes('crystal_armor'), uses.join());
+  assert(SMITH_RECIPES.filter((r) => r.cost.relic || r.cost.ancient_ingot).length > 20, 'high-tier equipment uses relics');
   assert(RANDOM_CHEST_BANNED.includes('relic'), 'random chests may drop relics');
   assert(!itemUpgradeCost(3).relic && itemUpgradeCost(4).relic === 1 && itemUpgradeCost(5).relic === 2, 'upgrade relics');
-  assert((itemUpgradeCost(1, 'crystal_armor').relic ?? 0) === 1 && (itemUpgradeCost(5, 'royal_armor').relic ?? 0) === 2 + 6, 'gear upgrade relics');
+  assert(!itemUpgradeCost(1, 'eq_armor_t4').relic && itemUpgradeCost(5, 'eq_armor_t4').relic === 4 && itemUpgradeCost(5, 'eq_armor_t10').relic === 8, 'gear upgrade relics');
   for (const c of ['coin', 'relic', 'skill_fragment', 'reforge_stone'] as ItemId[]) assert(CURRENCY_USES[c], `no use line for ${c}`);
   return `${uses.length} recipes use relics`;
 });
@@ -102,13 +103,16 @@ check('trader goods: every region has priced goods, never relic / gear / skill s
     }
     assert(new Set(goods.map((g) => g.item)).size === goods.length, `${r}: duplicates`);
   }
-  for (const it of ['relic', 'lab_keycard', 'boat', 'coin', 'skill_fragment', 'reforge_stone', 'royal_armor', 'hunter_vest'] as ItemId[]) {
-    assert(traderNeverTrades(it) && traderBasePrice(it) === null, `${it} is traded`);
+  for (const it of ['relic', 'lab_keycard', 'boat', 'coin', 'skill_fragment', 'reforge_stone', 'eq_armor_t5', 'eq_sword_t3', 'mana_crystal', 'plan_blade_t5'] as ItemId[]) {
+    assert(traderBasePrice(it) === null, `${it} is traded`);
   }
   const scroll = (Object.keys(ITEMS) as ItemId[]).find((i) => ITEMS[i].skillScroll)!;
   assert(traderNeverTrades(scroll), 'skill scroll traded');
+  for (const r of REGION_ORDER) for (const it of ['eq_sword_t1', 'eq_bow_t1', 'eq_armor_t1', 'plan_blade_t3', 'plan_jewel_t3', 'copper_ingot'] as ItemId[]) assert(traderGoods(r).some((g) => g.item === it), `${r}: no ${it}`);
+  const hub = traderGoods('forest', true).map((g) => g.item);
+  assert(hub.includes('plan_armor_t4') && hub.includes('eq_ring_t2') && hub.includes('steel_ingot') && !traderGoods('forest').some((g) => g.item === 'plan_armor_t4'), 'town goods');
   const city = traderGoods('city').map((g) => g.item);
-  assert(city.includes('scrap_metal') && city.some((i) => i.startsWith('bp_')) && city.some((i) => i.startsWith('scroll_')), city.join());
+  assert(city.includes('scrap_metal') && city.some((i) => i.startsWith('bp_')) && city.some((i) => i.startsWith('evo_')), city.join());
   assert(traderGoods('mountain').some((g) => g.item === 'iron_ore') && !traderGoods('forest').some((g) => g.item === 'iron_ore'), 'regional');
 });
 

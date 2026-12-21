@@ -3,12 +3,13 @@
  *
  * Tiered talents (2026-12-18, round A of "Class, Talent & Skill Progression F → SSS"): talents are no longer bought
  * with one point per level. Each owned talent has a TIER (F..SSS, tiers.ts); its effect uses talentRank(tier) ranks
- * (F = 1 … SSS = 8) in the old per-rank formulas. Sources:
- * - the starting Talent Wheel: exactly one spin per character (server-authoritative, WHEEL_ODDS), one random enabled
- *   talent at the rolled tier; that tier is the talent's free BASE tier;
+ * (F = 1 … S = 7, SS = 8, SSS = 9) in the old per-rank formulas. Sources:
+ * - the Talent Wheel: exactly one spin per character, at the Class Awakening (awakening.ts; server-authoritative,
+ *   WHEEL_ODDS), one random enabled talent at the rolled tier; that tier is the talent's free BASE tier and the
+ *   character's class rank;
  * - Talent Essence (Tinh hoa thiên phú, a per-player counter, SelfState.essence): ESSENCE_PER_LEVEL on every level-up,
  *   boss rewards. Learn a new talent at F for TALENT_LEARN_ESSENCE (needs TalentDef.minLevel), raise one tier for
- *   TALENT_UPGRADE_ESSENCE[current tier], up to TALENT_ESSENCE_CAP (A); S / SSS only from the wheel or admin;
+ *   TALENT_UPGRADE_ESSENCE[current tier], up to TALENT_ESSENCE_CAP (A); S / SS / SSS only from the wheel or admin;
  * - free reset (out of combat): every talent goes back to its base tier (talentBase; missing = removed) and all
  *   essence spent comes back (talentRefund).
  * Old saves: learned ranks + innate (+5) become tiers (rank r → TIER_IDS[r − 1]); the innate talent counts as the
@@ -21,14 +22,27 @@ import { HP_BASE, HP_PER_LEVEL, STAMINA_BASE, STAMINA_FULL_REGEN_SEC, STAMINA_PE
 import { buildCostMult, repairCostMult } from './build';
 import { weaponCooldown } from './data';
 import { leveledDamage, leveledGatherPower } from './shop';
-import { TIER_IDS, WHEEL_ODDS, rollTier, tierIndex, type Tier } from './tiers';
+import { TIER_IDS, tierIndex, type Tier } from './tiers';
 import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentRanks, TalentTiers } from './types';
 
-export const MAX_LEVEL = 30;
+/** Level cap (30 until 2026-12-21). Milestones and perks: milestones.ts. */
+export const MAX_LEVEL = 100;
+/** The old cap: up to here xp, hp, stamina, attribute points and class growth per level are exactly as before; above, softer. */
+export const SOFT_LEVEL = 30;
 
-/** XP needed to go from `level` to `level + 1` (0 at MAX_LEVEL). */
+/**
+ * XP needed to go from `level` to `level + 1` (0 at MAX_LEVEL): 40 + 25 · level, and from SOFT_LEVEL on also
+ * 1.5 · (level − 29)². Level 30 takes 12 035 XP in total (as before), level 60 about 73 000, level 100 about 303 000.
+ */
 export function xpToNext(level: number): number {
-  return level >= MAX_LEVEL ? 0 : 40 + level * 25;
+  if (level >= MAX_LEVEL) return 0;
+  return 40 + level * 25 + Math.round(1.5 * Math.max(0, level - SOFT_LEVEL + 1) ** 2);
+}
+
+/** `level` with the levels above SOFT_LEVEL counted `rate` each. */
+function softLevel(level: number, rate: number): number {
+  const l = clampLevel(level);
+  return Math.min(l, SOFT_LEVEL) + rate * Math.max(0, l - SOFT_LEVEL);
 }
 
 /** XP rewards. Monster kills give MonsterDef.xp. */
@@ -48,13 +62,13 @@ export const XP_REWARDS = {
 function clampLevel(level: number): number {
   return Math.max(1, Math.min(MAX_LEVEL, Math.floor(level) || 1));
 }
-/** Max hp at `level` before talents and attributes: HP_BASE + HP_PER_LEVEL × level (level 1: 50). */
+/** Max hp at `level` before talents and attributes: HP_BASE + HP_PER_LEVEL × level (level 1: 50, 30: 340), half per level above 30 (100: 690). */
 export function hpMax(level: number): number {
-  return HP_BASE + HP_PER_LEVEL * clampLevel(level);
+  return Math.round(HP_BASE + HP_PER_LEVEL * softLevel(level, 0.5));
 }
-/** Max stamina at `level` before talents and attributes: STAMINA_BASE + STAMINA_PER_LEVEL × level (level 1: 45). */
+/** Max stamina at `level` before talents and attributes: STAMINA_BASE + STAMINA_PER_LEVEL × level (level 1: 45, 30: 190), 2 per level above 30 (100: 330). */
 export function staminaMax(level: number): number {
-  return STAMINA_BASE + STAMINA_PER_LEVEL * clampLevel(level);
+  return Math.round(STAMINA_BASE + STAMINA_PER_LEVEL * softLevel(level, 0.4));
 }
 
 /** Sum of an OLD save's learned talent ranks (migration only). */
@@ -73,7 +87,7 @@ export const TALENT_UPGRADE_ESSENCE: Partial<Record<Tier, number>> = { F: 5, E: 
 /** Highest tier essence can reach. */
 export const TALENT_ESSENCE_CAP: Tier = 'A';
 
-/** Ranks a talent tier counts as in the effect formulas: F 1 … SSS 8. */
+/** Ranks a talent tier counts as in the effect formulas: F 1 … SSS 9. */
 export function talentRank(tier: Tier | undefined): number {
   return tier ? tierIndex(tier) + 1 : 0;
 }
@@ -121,13 +135,6 @@ export function sanitizeTalentTiers(v: unknown): TalentTiers {
   return out;
 }
 
-/** The starting Talent Wheel: one spin = a tier by WHEEL_ODDS and a uniformly random enabled talent. */
-export function rollWheel(rand: () => number = Math.random): { talent: TalentId; tier: Tier } {
-  const tier = rollTier(WHEEL_ODDS, rand);
-  const pool = TALENT_ORDER.filter((id) => TALENTS[id].enabled !== false);
-  return { talent: pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))], tier };
-}
-
 /** Round B (2026-12-18) adds loot, craft, explore, farm, trade. 'build' = house (Nhà cửa). */
 export type TalentBranch = 'combat' | 'gather' | 'loot' | 'survival' | 'craft' | 'explore' | 'farm' | 'trade' | 'build';
 
@@ -171,7 +178,7 @@ export const TALENTS: Record<TalentId, TalentDef> = {
   carpenter: { id: 'carpenter', name: 'Thợ mộc', icon: '🔨', branch: 'build', maxRank: 3, minLevel: 1, desc: '-8% nguyên liệu xây dựng' },
   architect: { id: 'architect', name: 'Thợ sửa', icon: '🧰', branch: 'build', maxRank: 2, minLevel: 3, desc: '-12% nguyên liệu sửa công trình' },
   engineer: { id: 'engineer', name: 'Kỹ sư', icon: '🗼', branch: 'build', maxRank: 2, minLevel: 5, desc: 'Tháp canh +25% sát thương' },
-  // ---- round B (2026-12-18); maxRank unused since tiers. desc = effect of ONE rank (F = 1 rank … SSS = 8).
+  // ---- round B (2026-12-18); maxRank unused since tiers. desc = effect of ONE rank (F = 1 rank … SSS = 9).
   crit_eye: { id: 'crit_eye', name: 'Mắt tinh', icon: '🎯', branch: 'combat', maxRank: 3, minLevel: 3, desc: '+2% chí mạng' },
   bloodlust: { id: 'bloodlust', name: 'Khát máu', icon: '🩸', branch: 'combat', maxRank: 3, minLevel: 6, desc: 'Hạ một con quái hồi 1% máu tối đa' },
   boss_slayer: { id: 'boss_slayer', name: 'Diệt boss', icon: '👑', branch: 'combat', maxRank: 3, minLevel: 10, desc: '+5% sát thương lên boss' },
@@ -311,7 +318,7 @@ export function craftRarityWeights(base: number[], ranks: number): number[] {
 }
 
 /**
- * Effects of owned talent tiers (rank = talentRank(tier), F 1 … SSS 8) and the max hp / hunger / stamina of a
+ * Effects of owned talent tiers (rank = talentRank(tier), F 1 … SSS 9) and the max hp / hunger / stamina of a
  * character at `level`. Multipliers are clamped so no combination breaks the game.
  */
 export function talentEffects(t: TalentTiers, level: number): TalentEffects {

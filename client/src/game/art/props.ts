@@ -9,7 +9,7 @@
  * (propState) and is part of the cache key, so each look is rasterized once. Animated bits (flames, steam, drips,
  * glints) are drawn live by the renderer on top.
  */
-import type { BuildingState, BuildingType, ItemId, NodeKind, NodeState } from '../../../../shared/index';
+import type { BuildingState, BuildingType, FixtureKind, ItemId, NodeKind, NodeState } from '../../../../shared/index';
 import { BUILDINGS, CROPS } from '../../../../shared/index';
 import { KeyPacker, SpriteCache } from './cache';
 import { RASTER, mat, type Mat, type PixelSprite, type Raster, type Sample } from './raster';
@@ -237,6 +237,13 @@ const PROP_TYPES: BuildingType[] = [
   'generator',
   'solar_panel',
   'battery',
+  // Blacksmithing 2026-12-21: the bench and the five forges (smithing.ts SMITH_STATIONS).
+  'workbench',
+  'forge',
+  'advanced_forge',
+  'enchanted_forge',
+  'ancient_forge',
+  'legendary_forge',
 ];
 const PROP_INDEX = new Map<BuildingType, number>(PROP_TYPES.map((t, i) => [t, i]));
 
@@ -630,6 +637,157 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     for (let i = 0; i < 3; i++) box(R, 0.26, 0.27, -0.12 + i * 0.09, -0.05 + i * 0.09, 0.14, 0.3, i < L.outN ? P.leafLight : P.metalDark);
   },
 
+  workbench(R) {
+    // a heavy plank table: vise at the front corner, a saw, a mallet and a tool rail at the back
+    for (const [f, r] of [[-0.36, -0.36], [0.36, -0.36], [-0.36, 0.36], [0.36, 0.36]]) box(R, f - 0.05, f + 0.05, r - 0.05, r + 0.05, 0, 0.4, P.woodDark);
+    box(R, -0.34, 0.34, -0.34, 0.34, 0.12, 0.16, P.woodDark);
+    box(R, -0.2, 0.08, 0.0, 0.26, 0.16, 0.3, P.plankLight, (s) => (Math.abs(s.u - 0.23) < 0.02 ? P.woodDark : undefined));
+    box(R, -0.44, 0.44, -0.44, 0.44, 0.4, 0.5, P.plank, (s) => (s.nu > 0.5 ? (Math.abs((((s.r + 0.44) * 4) % 1) - 0.5) > 0.44 ? P.wood : undefined) : s.u < 0.43 ? P.woodDark : undefined));
+    box(R, -0.44, -0.38, -0.44, 0.44, 0.5, 0.86, P.wood, (s) => (s.u > 0.8 ? P.plankLight : undefined));
+    stick(R, [-0.35, -0.3, 0.56], [-0.35, -0.3, 0.74], 0.02, P.metal);
+    stick(R, [-0.35, -0.16, 0.56], [-0.35, -0.16, 0.68], 0.018, P.plankLight);
+    R.sphere(-0.34, -0.16, 0.74, 0.045, P.metalDark);
+    stick(R, [-0.35, 0.02, 0.58], [-0.35, 0.02, 0.76], 0.014, P.copper);
+    // saw on the table
+    R.quad([-0.22, 0.02, 0.515], [-0.12, 0.02, 0.515], [-0.06, 0.36, 0.515], [-0.22, 0.36, 0.515], P.metal);
+    stick(R, [-0.17, -0.04, 0.53], [-0.17, -0.12, 0.53], 0.035, P.woodDark);
+    // mallet
+    stick(R, [0.1, -0.28, 0.53], [0.18, -0.02, 0.53], 0.018, P.woodDark);
+    R.capsule(0.03, -0.27, 0.55, 0.18, -0.32, 0.55, 0.05, 0.05, P.log);
+    // vise
+    box(R, 0.26, 0.46, 0.14, 0.34, 0.5, 0.56, P.metalDark);
+    box(R, 0.28, 0.33, 0.14, 0.34, 0.56, 0.66, P.metal);
+    box(R, 0.4, 0.45, 0.14, 0.34, 0.56, 0.66, P.metal);
+    stick(R, [0.45, 0.24, 0.58], [0.54, 0.24, 0.58], 0.016, P.metalDark);
+  },
+
+  forge(R) {
+    // fieldstone hearth with an arched fire mouth, one stubby chimney, an anvil on a log
+    box(R, -0.46, 0.2, -0.46, 0.22, 0, 0.56, P.stone, (s) => {
+      const m = mouth(s, -0.12, 0.17, F_FIRE, P.ember);
+      return m === undefined ? masonry(s, 9, P.stoneDark, P.clay) : m;
+    });
+    box(R, -0.4, 0.06, -0.4, 0.14, 0.56, 0.68, P.stoneDark, (s) => masonry(s, 9, P.metalDark, P.stone));
+    cyl(R, -0.2, -0.16, 0.68, 1.08, 0.15, P.stone, P.charcoal, (s) => masonry(s, 10, P.stoneDark, P.clay), 10);
+    cyl(R, -0.2, -0.16, 1.04, 1.1, 0.18, P.stoneDark, P.charcoal, undefined, 10);
+    R.glowAt(0.21, -0.12, 0.2, 10, F_FIRE);
+    anvil(R, 0.3, 0.38, P.metal, P.metalDark);
+  },
+
+  advanced_forge(R, L) {
+    // a riveted steel blast furnace: bellows on the side, copper pipe, twin smokestacks, a pressure gauge
+    void L;
+    const plate = (s: Sample): Mat | undefined => {
+      const h = s.nf > 0.5 ? s.r : s.f;
+      if (s.u < 0.06 || Math.abs(s.u - 0.68) < 0.025) return P.metalDark;
+      const v = Math.abs((((h + 1) * 5) % 1) - 0.5);
+      return (Math.abs(s.u - 0.1) < 0.02 || Math.abs(s.u - 0.63) < 0.02) && v < 0.16 && s.nu < 0.5 ? P.stoneLight : undefined;
+    };
+    box(R, -0.46, 0.24, -0.46, 0.18, 0, 0.74, S_STEEL, (s) => {
+      const m = mouth(s, -0.14, 0.2, F_HOT, F_FIRE);
+      return m === undefined ? plate(s) : m;
+    });
+    box(R, 0.24, 0.28, -0.38, 0.1, 0.02, 0.08, P.metalDark);
+    box(R, -0.4, 0.14, -0.4, 0.12, 0.74, 0.82, P.metalDark);
+    for (const [f, r, h] of [[-0.24, -0.26, 1.42], [0.0, -0.06, 1.2]]) {
+      cyl(R, f, r, 0.82, h, 0.105, S_STEEL, P.charcoal, (s) => (Math.abs(((s.u * 4) % 1) - 0.5) > 0.42 ? P.metalDark : undefined), 10);
+      cyl(R, f, r, h - 0.05, h + 0.02, 0.135, P.copper, P.charcoal, undefined, 10);
+    }
+    // copper pipe around the corner, gauge
+    stick(R, [0.27, 0.14, 0.12], [0.27, 0.14, 0.6], 0.032, P.copper);
+    stick(R, [0.27, 0.14, 0.6], [-0.3, 0.22, 0.6], 0.032, P.copper);
+    R.sphere(0.27, 0.14, 0.6, 0.05, P.copper);
+    R.sphere(0.27, -0.34, 0.52, 0.065, P.white, (s) => (Math.abs(s.u - 0.52 - (s.r + 0.34)) < 0.014 ? P.red : undefined));
+    // leather bellows on the +r side
+    for (let i = 0; i < 4; i++) box(R, -0.38, -0.06 - i * 0.02, 0.2, 0.44 - i * 0.03, 0.04 + i * 0.075, 0.09 + i * 0.075, i % 2 ? S_LEATHER : P.woodDark);
+    box(R, -0.4, -0.08, 0.2, 0.42, 0.34, 0.39, P.wood);
+    R.glowAt(0.25, -0.14, 0.26, 13, F_HOT);
+    anvil(R, 0.32, 0.38, S_STEEL, P.metalDark);
+  },
+
+  enchanted_forge(R) {
+    // midnight stone ring around a floating blue flame, four rune pylons, a crystal cluster
+    cyl(R, 0, 0, 0, 0.1, 0.47, S_NIGHT, S_NIGHTL, (s) => (Math.abs(s.u - 0.05) < 0.018 ? S_RUNE : undefined), 16);
+    R.glowAt(0.4, 0.2, 0.05, 8, S_RUNE);
+    cyl(R, 0, 0, 0.1, 0.42, 0.27, S_NIGHT, S_RUNE, (s) => {
+      const a = Math.atan2(s.r, s.f);
+      const c = Math.floor((a + Math.PI) * 3.2);
+      return s.u > 0.36 ? S_SILVER : hn(c, Math.floor(s.u * 16), 4) > 0.74 ? S_RUNE : undefined;
+    }, 14, 0.32);
+    disc(R, 0, 0, 0.43, 0.25, S_FLAME);
+    for (const [f, r] of [[-0.34, -0.34], [0.36, -0.3], [-0.3, 0.36], [0.35, 0.35]]) {
+      const h = f + r < -0.3 ? 1.12 : f + r > 0.3 ? 0.42 : 0.78;
+      box(R, f - 0.07, f + 0.07, r - 0.07, r + 0.07, 0.08, h, S_NIGHTL, (s) => (Math.abs(s.nu) < 0.5 && Math.abs((((s.u + 0.04) * 6) % 1) - 0.5) < 0.2 && Math.abs((s.nf > 0.5 ? s.r - r : s.f - f)) < 0.028 ? S_RUNE : undefined));
+      gemUp(R, f, r, h + 0.03, 0.055, 0.17, S_CRYSTAL);
+      R.glowAt(f, r, h + 0.12, 6, S_CRYSTAL);
+    }
+    // blue flame
+    R.capsule(0, 0, 0.45, 0.02, -0.02, 0.86, 0.15, 0.015, S_FLAME);
+    R.capsule(0, 0, 0.45, 0, 0, 0.66, 0.085, 0.01, S_FLAMEW, undefined, false);
+    R.capsule(0.12, 0.08, 0.45, 0.14, 0.1, 0.66, 0.05, 0.008, S_FLAME);
+    R.glowAt(0, 0, 0.6, 16, S_FLAME);
+  },
+
+  ancient_forge(R) {
+    // a sandstone shrine: stepped base, two gold-banded columns under a lintel, a jade fire bowl between them
+    box(R, -0.48, 0.48, -0.48, 0.48, 0, 0.09, S_SAND, (s) => (s.nu < 0.5 && Math.abs((((s.f + s.r) * 5) % 1) - 0.5) > 0.44 ? S_SANDD : undefined));
+    box(R, -0.4, 0.38, -0.4, 0.38, 0.09, 0.18, S_SANDL, (s) => (s.nu < 0.5 && s.u < 0.12 ? S_SANDD : undefined));
+    for (const r of [-0.32, 0.3]) {
+      cyl(R, -0.24, r, 0.18, 0.24, 0.13, S_GOLD, S_GOLD, undefined, 12);
+      cyl(R, -0.24, r, 0.24, 0.98, 0.095, S_SANDL, null, (s) => (Math.abs(((Math.atan2(s.r - r, s.f + 0.24) * 2.2 + 7) % 1) - 0.5) > 0.36 ? S_SANDD : Math.abs(s.u - 0.6) < 0.035 ? S_GOLD : undefined), 12);
+      cyl(R, -0.24, r, 0.96, 1.03, 0.14, S_GOLD, S_GOLD, undefined, 12);
+    }
+    box(R, -0.38, -0.1, -0.47, 0.45, 1.03, 1.2, S_SAND, (s) => {
+      if (s.u > 1.16) return S_GOLD;
+      if (s.nf > 0.5 && Math.abs((((s.r + 0.01) * 5.5 + 10) % 1) - 0.5) < 0.2 && Math.abs(s.u - 1.1) < 0.03) return S_JADE;
+      return undefined;
+    });
+    // pediment with the sun disc
+    R.quad([-0.12, -0.42, 1.2], [-0.12, 0.4, 1.2], [-0.12, 0.06, 1.42], [-0.12, -0.08, 1.42], S_SANDL);
+    R.sphere(-0.08, -0.01, 1.3, 0.075, S_GOLD, (s) => (Math.hypot(s.r + 0.01, s.u - 1.3) < 0.035 ? S_JADE : undefined));
+    R.glowAt(-0.08, -0.01, 1.3, 6, S_JADE);
+    // bowl with jade fire
+    cyl(R, 0.1, 0, 0.18, 0.34, 0.09, S_SANDD, null, undefined, 10);
+    cyl(R, 0.1, 0, 0.34, 0.46, 0.13, S_GOLD, F_FIRE, (s) => (Math.abs(s.u - 0.42) < 0.02 ? S_JADE : undefined), 14, 0.22);
+    R.capsule(0.1, 0, 0.47, 0.1, 0, 0.8, 0.13, 0.012, S_JADE);
+    R.capsule(0.1, 0, 0.47, 0.1, 0, 0.64, 0.07, 0.01, S_JADEW);
+    R.glowAt(0.1, 0, 0.6, 14, S_JADE);
+  },
+
+  legendary_forge(R) {
+    // obsidian and gold: a molten pool on a stepped dais with lava cracks, dragon-horn arches and a floating star
+    const lava = (s: Sample): Mat | undefined => {
+      const h = s.nf > 0.5 ? s.r : s.f;
+      const y = s.u * 9 + Math.sin(h * 13) * 0.7;
+      return s.nu < 0.5 && Math.abs(y - Math.round(y)) < 0.1 && hn(Math.floor(h * 6), Math.round(y), 9) > 0.42 ? F_FIRE : undefined;
+    };
+    box(R, -0.48, 0.48, -0.48, 0.48, 0, 0.13, S_OBS, lava);
+    box(R, -0.485, 0.485, -0.485, 0.485, 0.13, 0.16, S_GOLD);
+    box(R, -0.36, 0.36, -0.36, 0.36, 0.16, 0.42, S_OBS, lava);
+    cyl(R, 0, 0, 0.42, 0.5, 0.3, S_GOLD, S_GOLD, undefined, 16, 0.33);
+    disc(R, 0, 0, 0.505, 0.27, P.ember);
+    disc(R, 0.02, 0.02, 0.51, 0.18, F_FIRE);
+    disc(R, 0.04, 0.04, 0.515, 0.08, F_HOT);
+    R.glowAt(0, 0, 0.52, 20, F_FIRE);
+    R.glowAt(0.4, 0, 0.1, 9, P.ember);
+    R.glowAt(0, 0.4, 0.1, 9, P.ember);
+    // four horns curving over the pool
+    for (const [f, r] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const k = f + r > 0 ? 0.62 : 1;
+      const at = (d: number): [number, number] => [f * d, r * d];
+      const [a, b] = at(0.4);
+      const [c, d] = at(0.41);
+      const [g, h] = at(0.26);
+      R.capsule(a, b, 0.14, c, d, 0.14 + 0.62 * k, 0.07, 0.052, S_OBS);
+      R.capsule(c, d, 0.14 + 0.62 * k, g, h, 0.14 + 1.05 * k, 0.05, 0.012, S_GOLD, undefined, false);
+      R.sphere(c, d, 0.14 + 0.62 * k, 0.065, S_GOLD);
+    }
+    // the floating star core
+    gemUp(R, 0, 0, 0.92, 0.1, 0.28, S_STAR);
+    gemUp(R, 0, 0, 0.92, 0.1, -0.16, S_STAR);
+    R.glowAt(0, 0, 0.98, 13, S_STAR);
+  },
+
   medical_station(R) {
     // a white cabinet with red crosses, a first-aid box on top and herbs drying on a hook
     box(R, -0.34, 0.34, -0.3, 0.3, 0, 0.66, P.white, (s) => {
@@ -661,6 +819,60 @@ const BUILD: Partial<Record<BuildingType, (R: Raster, L: PropLook) => void>> = {
     R.capsule(-0.2, 0.38, 0.56, -0.2, 0.4, 0.4, 0.035, 0.06, P.leaf, (s) => (hn(s.f * 50, s.u * 50, 1) > 0.7 ? P.leafLight : undefined));
   },
 };
+
+// ---------------------------------------------------------------- forges (materials and parts)
+
+const F_HOT = mat('#fff2b0', { emissive: true });
+const S_STEEL = mat('#7a8696', { shiny: true });
+const S_LEATHER = mat('#9a5a34');
+const S_NIGHT = mat('#2c3060');
+const S_NIGHTL = mat('#424a8a');
+const S_SILVER = mat('#c8d0ec', { shiny: true });
+const S_RUNE = mat('#7ae0ff', { emissive: true });
+const S_CRYSTAL = mat('#9a8cff', { emissive: true });
+const S_FLAME = mat('#4aa8ff', { emissive: true });
+const S_FLAMEW = mat('#d8f4ff', { emissive: true });
+const S_SAND = mat('#c8a468');
+const S_SANDL = mat('#e2c88c');
+const S_SANDD = mat('#94744a');
+const S_GOLD = mat('#f0c040', { shiny: true });
+const S_JADE = mat('#3ce0a8', { emissive: true });
+const S_JADEW = mat('#dcfff0', { emissive: true });
+const S_OBS = mat('#33283c', { shiny: true });
+const S_STAR = mat('#ff6a9a', { emissive: true });
+
+/** Stone courses: joints in `gap`, some stones in `alt`. */
+function masonry(s: Sample, rows: number, gap: Mat, alt: Mat): Mat | undefined {
+  const row = Math.floor(s.u * rows);
+  const col = (s.f + s.r + (row % 2) * 0.08) * 6;
+  if (s.u * rows - row < 0.16 || Math.abs(col - Math.floor(col)) < 0.12) return gap;
+  return hn(row, Math.floor(col), 3) > 0.74 ? alt : undefined;
+}
+
+/** The arched fire mouth on the +f face, centered at r = c with half width w; undefined outside. */
+function mouth(s: Sample, c: number, w: number, hot: Mat, warm: Mat): Mat | undefined {
+  if (s.nf <= 0.5) return undefined;
+  const dr = s.r - c;
+  const in1 = (k: number) => Math.abs(dr) < w * k && s.u > 0.1 && (s.u < 0.1 + w ? true : Math.hypot(dr, s.u - 0.1 - w) < w * k);
+  if (!in1(1.28)) return undefined;
+  if (!in1(1)) return P.metalDark;
+  const h = s.u - 0.1 + 0.03 * Math.sin(dr * 45);
+  return h < w * 0.75 ? hot : h < w * 1.25 ? warm : P.charcoal;
+}
+
+function anvil(R: Raster, f: number, r: number, m: Mat, dark: Mat): void {
+  cyl(R, f, r, 0, 0.17, 0.1, P.log, P.plankLight, undefined, 10);
+  box(R, f - 0.05, f + 0.05, r - 0.04, r + 0.04, 0.17, 0.23, dark);
+  box(R, f - 0.11, f + 0.1, r - 0.06, r + 0.06, 0.23, 0.31, m);
+  R.capsule(f + 0.1, r, 0.28, f + 0.2, r, 0.29, 0.045, 0.01, m);
+}
+
+/** A four-sided spike from height u up by h (negative = down). */
+function gemUp(R: Raster, f: number, r: number, u: number, rad: number, h: number, m: Mat): void {
+  R.newPart();
+  const c: V3[] = [[f + rad, r, u], [f, r + rad, u], [f - rad, r, u], [f, r - rad, u]];
+  for (let i = 0; i < 4; i++) R.tri(...c[i], ...c[(i + 1) % 4], f, r, u + h, m);
+}
 
 /** A crop plant at (f, r) on the soil top u0. stage 0 sprout, 1 growing, 2 ripe. */
 function plant(R: Raster, out: ItemId, stage: number, f: number, r: number, u0: number, i: number): void {
@@ -807,4 +1019,200 @@ function sandNode(R: Raster, rnd: () => number, k: number): void {
 /** Sprite height above the foot, in sprite px (labels): the top of the cropped sprite. */
 export function spriteTopPx(sp: PixelSprite): number {
   return sp.oy;
+}
+
+// ---------------------------------------------------------------- settlement fixtures (shared/npcAi.ts, 2026-12-21)
+
+const FIXTURE_INDEX: Record<FixtureKind, number> = { barricade: 0, forge: 1, infirmary: 2, storehouse: 3 };
+/** Top of each fixture above its tile, tiles (labels, bars, pick boxes). */
+export const FIXTURE_TOP: Record<FixtureKind, number> = { barricade: 0.85, forge: 1.35, infirmary: 1.2, storehouse: 1.3 };
+const F_CROSS = mat('#d02a2a');
+const F_ROOF = mat('#9a4a32');
+const F_ROOF_DARK = mat('#74321f');
+const F_CANVAS = mat('#e6e0d0');
+const F_CANVAS_SHADE = mat('#bdb5a2');
+const F_BRICK = mat('#7a6a62');
+const F_FIRE = mat('#ffb040', { emissive: true });
+
+/** 0 intact, 1 damaged (60% hp or less), 2 wrecked. */
+export function fixtureStage(f: { hp: number; maxHp: number }): number {
+  return f.hp <= 0 ? 2 : f.hp <= f.maxHp * 0.6 ? 1 : 0;
+}
+
+export function fixtureSprite(kind: FixtureKind, stage: number): PixelSprite {
+  const key = keys.reset().add(30, 5).add(FIXTURE_INDEX[kind] ?? 0, 2).add(stage, 2).key;
+  const hit = cache.lookup(key);
+  if (hit) return hit;
+  cache.allowBuild(true);
+  const R = RASTER;
+  R.begin(BW, BH, BAX, BAY, FACING, PROP_K, 0);
+  const rnd = seeded(FIXTURE_INDEX[kind] * 331 + 17);
+  if (kind === 'barricade') barricade(R, stage, rnd);
+  else if (kind === 'forge') forge(R, stage, rnd);
+  else if (kind === 'infirmary') infirmary(R, stage, rnd);
+  else storehouse(R, stage, rnd);
+  const sp = R.finish(0, 1.6);
+  cache.store(key, sp);
+  return sp;
+}
+
+/** Broken pieces lying around a wreck. */
+function debris(R: Raster, rnd: () => number, n: number, planks: Mat[], stones: Mat | null, rad = 0.5): void {
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d = Math.sqrt(rnd()) * rad;
+    const f = Math.cos(a) * d;
+    const r = Math.sin(a) * d;
+    const b = rnd() * Math.PI;
+    const L = 0.12 + rnd() * 0.16;
+    if (stones && i % 2) mound(R, f, r, 0.07 + rnd() * 0.06, 0.01, stones);
+    else stick(R, [f - Math.cos(b) * L, r - Math.sin(b) * L, 0.035], [f + Math.cos(b) * L, r + Math.sin(b) * L, 0.035 + rnd() * 0.16], 0.03, planks[i % planks.length]);
+  }
+}
+
+function barricade(R: Raster, stage: number, rnd: () => number): void {
+  if (stage === 2) {
+    debris(R, rnd, 13, [P.wood, P.woodDark, P.plank], null, 0.52);
+    stick(R, [-0.1, -0.36, 0], [0.02, -0.3, 0.3], 0.05, P.log);
+    return;
+  }
+  // three crossed frames of sharpened stakes along r, held by rails
+  const xs = [-0.44, 0, 0.44];
+  xs.forEach((r, i) => {
+    const broken = stage === 1 && i === 2;
+    const top = broken ? 0.42 : 0.78;
+    const k = top / 0.78;
+    stick(R, [-0.26, r - 0.05, 0], [-0.26 + 0.52 * k, r - 0.05, top], 0.048, P.log);
+    if (!broken) R.capsule(0.26, r - 0.05, 0.78, 0.33, r - 0.05, 0.89, 0.046, 0.006, P.plankLight);
+    stick(R, [0.26, r + 0.05, 0], [0.26 - 0.52 * k, r + 0.05, top], 0.048, P.wood);
+    if (!(stage === 1 && i > 0)) R.capsule(-0.26, r + 0.05, 0.78, -0.33, r + 0.05, 0.89, 0.046, 0.006, P.plankLight);
+    R.sphere(0, r, 0.39, 0.075, P.rope);
+  });
+  if (stage === 0) stick(R, [0, -0.62, 0.42], [0, 0.62, 0.42], 0.055, P.bark);
+  else {
+    stick(R, [0, -0.62, 0.42], [0, 0.16, 0.42], 0.055, P.bark);
+    stick(R, [0.05, 0.2, 0.36], [0.2, 0.62, 0.04], 0.05, P.bark);
+  }
+  // front planks with iron bands
+  box(R, 0.2, 0.25, -0.6, stage ? 0.05 : 0.6, 0.16, 0.3, P.plank, (s) => (Math.abs(Math.abs(s.r) - 0.4) < 0.03 ? P.metalDark : undefined));
+  if (stage) debris(R, rnd, 4, [P.wood, P.plank], null, 0.6);
+}
+
+function forge(R: Raster, stage: number, rnd: () => number): void {
+  const brick = (s: Sample): Mat | undefined => {
+    const row = Math.floor(s.u * 11);
+    const col = (s.f + s.r + (row % 2) * 0.07) * 7;
+    if (s.u * 11 - row < 0.16 || Math.abs(col - Math.floor(col)) < 0.12) return P.stoneDark;
+    return hn(row, Math.floor(col), 3) > 0.72 ? F_BRICK : undefined;
+  };
+  if (stage === 2) {
+    box(R, -0.42, 0.12, -0.42, 0.16, 0, 0.26, P.stone, brick);
+    box(R, -0.42, -0.2, -0.42, -0.1, 0.26, 0.52, P.stone, brick);
+    disc(R, -0.12, -0.12, 0.27, 0.16, P.ash);
+    debris(R, rnd, 15, [P.woodDark, P.charcoal], P.stone, 0.58);
+    stick(R, [0.3, 0.34, 0.05], [0.44, 0.44, 0.05], 0.06, P.metalDark);
+    return;
+  }
+  const hurt = stage === 1;
+  // furnace body with an arched mouth on the +f face, hood and chimney
+  box(R, -0.44, 0.14, -0.44, 0.2, 0, 0.58, P.stone, (s) => {
+    if (s.nf > 0.5) {
+      const dr = s.r + 0.12;
+      const arch = Math.abs(dr) < 0.17 && s.u > 0.12 && (s.u < 0.3 || Math.hypot(dr, s.u - 0.3) < 0.17);
+      if (arch) return s.u < 0.24 + 0.05 * Math.sin(dr * 40) ? F_FIRE : s.u < 0.34 ? P.ember : P.charcoal;
+    }
+    if (hurt && hn(Math.floor(s.r * 16), Math.floor(s.u * 16), Math.floor(s.f * 16)) > 0.86) return P.charcoal;
+    return brick(s);
+  });
+  box(R, -0.38, 0.02, -0.38, 0.12, 0.58, 0.72, P.stoneDark, brick);
+  box(R, -0.32, -0.08, -0.32, -0.02, 0.72, hurt ? 0.98 : 1.3, P.stone, brick);
+  if (!hurt) box(R, -0.35, -0.05, -0.35, 0.01, 1.3, 1.36, P.stoneDark);
+  R.glowAt(0.15, -0.12, 0.24, 9, F_FIRE);
+  // anvil on a block, water bucket
+  cyl(R, 0.4, 0.4, 0, 0.18, 0.11, P.log, P.plankLight, undefined, 10);
+  box(R, 0.27, 0.53, 0.33, 0.47, 0.24, 0.33, P.metal);
+  box(R, 0.34, 0.46, 0.36, 0.44, 0.18, 0.24, P.metalDark);
+  R.capsule(0.53, 0.4, 0.29, 0.64, 0.4, 0.3, 0.05, 0.012, P.metal);
+  if (!hurt) {
+    cyl(R, -0.12, 0.44, 0, 0.2, 0.1, P.plank, null, (s) => (Math.abs(s.u - 0.14) < 0.018 ? P.metalDark : undefined), 12);
+    disc(R, -0.12, 0.44, 0.17, 0.09, P.water);
+  } else debris(R, rnd, 6, [P.woodDark], P.stone, 0.6);
+}
+
+/** Red cross shader on a canvas slope: (a, b) = offsets along the slope from the cross center. */
+const crossAt = (a: number, b: number): boolean => (Math.abs(a) < 0.045 && Math.abs(b) < 0.14) || (Math.abs(b) < 0.045 && Math.abs(a) < 0.14);
+
+function infirmary(R: Raster, stage: number, rnd: () => number): void {
+  if (stage === 2) {
+    // collapsed canvas over broken poles
+    R.sphere(-0.05, 0, -0.42, 0.62, F_CANVAS, (s) => (s.u < 0 ? null : crossAt(s.f + 0.02, s.r - 0.05) ? F_CROSS : hn(Math.floor(s.f * 14), Math.floor(s.r * 14), 5) > 0.75 ? F_CANVAS_SHADE : undefined));
+    stick(R, [-0.3, 0.3, 0], [-0.1, 0.12, 0.55], 0.03, P.wood);
+    debris(R, rnd, 9, [P.wood, P.plank], null, 0.6);
+    return;
+  }
+  const hurt = stage === 1;
+  const E = 0.52; // half length along f (the ridge)
+  const Wd = 0.5;
+  const eave = 0.4;
+  const top = 1.1;
+  // posts and bed under the canopy
+  for (const f of [-E + 0.05, E - 0.05]) for (const r of [-Wd + 0.04, Wd - 0.04]) stick(R, [f, r, 0], [f, r, eave + 0.05], 0.03, P.wood);
+  box(R, -0.38, 0.38, -0.1, 0.3, 0.1, 0.2, P.plank);
+  box(R, -0.38, 0.38, -0.1, 0.3, 0.2, 0.27, P.white, (s) => (s.f > 0.2 ? P.pillow : s.f < 0.05 ? P.redBlanket : undefined));
+  // back wall
+  R.quad([-E, -Wd, 0], [E, -Wd, 0], [E, -Wd, eave], [-E, -Wd, eave], F_CANVAS_SHADE);
+  R.quad([-E, -Wd, 0], [-E, Wd, 0], [-E, Wd, eave], [-E, -Wd, eave], F_CANVAS_SHADE);
+  const torn = (s: Sample) => hurt && Math.hypot(s.f - 0.3, (s.r - 0.32) * 1.3) < 0.13 + 0.03 * Math.sin(s.f * 60);
+  const slope = (s: Sample): Mat | null | undefined => {
+    if (torn(s)) return null;
+    if (crossAt(s.f + (hurt ? 0.1 : 0), (s.r - 0.25) * 1.45)) return F_CROSS;
+    if (s.r > Wd - 0.03) return F_CROSS; // red hem
+    if (hurt && hn(Math.floor(s.f * 12), Math.floor(s.r * 12), 9) > 0.8) return F_CANVAS_SHADE;
+    return undefined;
+  };
+  const ridgeF = hurt ? top - 0.16 : top;
+  R.quad([-E, 0, top], [E, 0, ridgeF], [E, Wd, eave], [-E, Wd, eave], F_CANVAS, slope);
+  R.quad([-E, 0, top], [E, 0, ridgeF], [E, -Wd, eave], [-E, -Wd, eave], F_CANVAS);
+  // gable on the +f side: open below, a red cross banner
+  R.tri(E, -Wd, eave, E, Wd, eave, E, 0, ridgeF, F_CANVAS_SHADE, undefined, (s) => (crossAt(s.r * 1.3, (s.u - eave - 0.2) * 1.3) ? F_CROSS : undefined));
+  if (hurt) debris(R, rnd, 5, [P.wood, P.woodDark], null, 0.62);
+}
+
+function storehouse(R: Raster, stage: number, rnd: () => number): void {
+  if (stage === 2) {
+    box(R, -0.44, -0.36, -0.44, 0.3, 0, 0.34, P.plank);
+    box(R, -0.44, 0.1, -0.44, -0.36, 0, 0.22, P.plank);
+    R.quad([-0.3, -0.3, 0.3], [0.38, -0.34, 0.06], [0.42, 0.24, 0.04], [-0.26, 0.28, 0.2], F_ROOF, (s) => (Math.abs(Math.sin(s.v * 14)) < 0.25 ? F_ROOF_DARK : undefined));
+    debris(R, rnd, 13, [P.wood, P.woodDark, P.plank], null, 0.6);
+    return;
+  }
+  const hurt = stage === 1;
+  const planks = (s: Sample): Mat | null | undefined => {
+    const a = s.nf > 0.5 ? s.r : s.f;
+    const col = Math.floor((a + 1) * 9);
+    if (hurt && s.u > 0.16 && s.u < 0.5 && s.nr > 0.5 && (col === 10 || col === 11)) return P.charcoal;
+    if (Math.abs((a + 1) * 9 - col) < 0.12) return P.woodDark;
+    return hn(col, 1, s.nf > 0.5 ? 1 : 2) > 0.6 ? P.plankLight : undefined;
+  };
+  // shed: door on +f, plank wall on +r
+  box(R, -0.46, 0.34, -0.46, 0.3, 0, 0.72, P.plank, (s) => {
+    if (s.nf > 0.5 && Math.abs(s.r + 0.08) < 0.17 && s.u < 0.56) {
+      if (Math.abs(Math.abs(s.r + 0.08) - 0.16) < 0.02 || s.u > 0.535) return P.woodDark;
+      return Math.hypot(s.r + 0.2, s.u - 0.28) < 0.022 ? P.metal : Math.abs(s.u - 0.12) < 0.02 || Math.abs(s.u - 0.44) < 0.02 ? P.metalDark : P.wood;
+    }
+    return planks(s);
+  });
+  const roof = (s: Sample): Mat | null | undefined => {
+    if (hurt && Math.hypot(s.f - 0.05, s.r - 0.22) < 0.14) return P.charcoal;
+    const row = Math.floor(s.v * 5);
+    if (s.v * 5 - row < 0.2) return F_ROOF_DARK;
+    return hn(Math.floor(s.f * 9 + (row % 2) * 0.5), row, 4) > 0.7 ? F_ROOF_DARK : undefined;
+  };
+  R.quad([-0.54, -0.08, 1.12], [0.42, -0.08, 1.12], [0.42, 0.4, 0.66], [-0.54, 0.4, 0.66], F_ROOF, roof);
+  R.quad([-0.54, -0.08, 1.12], [0.42, -0.08, 1.12], [0.42, -0.54, 0.66], [-0.54, -0.54, 0.66], F_ROOF, roof);
+  R.tri(0.35, -0.46, 0.72, 0.35, 0.3, 0.72, 0.35, -0.08, 1.06, P.plank, undefined, planks);
+  // barrel and crate outside
+  if (!hurt) box(R, 0.42, 0.68, -0.44, -0.16, 0, 0.26, P.plankLight, (s) => (s.t < 0.14 || s.t > 0.86 || s.v < 0.14 || s.v > 0.86 ? P.woodDark : undefined));
+  cyl(R, 0.5, 0.36, 0, 0.36, 0.13, P.wood, P.plankLight, (s) => (Math.abs(s.u - 0.09) < 0.02 || Math.abs(s.u - 0.28) < 0.02 ? P.metalDark : undefined), 12);
+  if (hurt) debris(R, rnd, 6, [P.wood, P.plank], null, 0.66);
 }

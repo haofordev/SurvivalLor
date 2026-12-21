@@ -15,7 +15,7 @@ import type { WebSocket } from 'ws';
 import {
   BLUEPRINTS,
   CLASSES,
-  CLASS_SCROLLS,
+  EVO_SCROLLS,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   DUNGEON_FLOORS,
@@ -631,7 +631,7 @@ async function testGame(seed: number): Promise<void> {
   check(`${tag} chest loot: ${9 * 3000} rolls, nothing banned, scrolls ≤ ${RANDOM_CHEST_MAX_TIER}, class scrolls ≤ ${RANDOM_CHEST_MAX_TIER}, blueprints tier 1, gear rarity ≤ ${RANDOM_CHEST_MAX_RARITY}`, () => {
     const banned = new Set<ItemId>(RANDOM_CHEST_BANNED);
     const scrollCls = new Map<ItemId, ClassId>();
-    for (const [c, it] of Object.entries(CLASS_SCROLLS) as [ClassId, ItemId][]) scrollCls.set(it, c);
+    for (const [c, it] of Object.entries(EVO_SCROLLS) as [ClassId, ItemId][]) scrollCls.set(it, c);
     let scrolls = 0;
     let classScrolls = 0;
     let bps = 0;

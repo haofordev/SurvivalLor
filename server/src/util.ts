@@ -1,5 +1,5 @@
 /** Small validation / math helpers. */
-import { ITEMS, addSlot as addSlotShared, freshMax, isUpgradeable, perishable, sanitizeRarity, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
+import { ITEMS, addSlot as addSlotShared, copyEqState, freshMax, isUpgradeable, migrateItemId, perishable, sanitizeRarity, slotLevel, type Cost, type Inventory, type ItemId, type Slot } from '../../shared/index';
 
 export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -42,11 +42,13 @@ export function isItemId(v: unknown): v is ItemId {
   return hasKey(ITEMS, v);
 }
 
-/** A valid slot { item, qty } with 1 ≤ qty (not capped). */
+/** A valid slot { item, qty } with 1 ≤ qty (not capped). Old weapon / gear ids become their equipment item (LEGACY_EQUIPMENT). */
 export function parseSlot(v: unknown): Slot | null {
   const s = v as { item?: unknown; qty?: unknown } | null;
-  if (!s || typeof s !== 'object' || !isItemId(s.item) || !isInt(s.qty) || s.qty < 1) return null;
-  return { item: s.item, qty: s.qty };
+  if (!s || typeof s !== 'object') return null;
+  const item = migrateItemId(s.item);
+  if (!isItemId(item) || !isInt(s.qty) || s.qty < 1) return null;
+  return { item, qty: s.qty };
 }
 
 /**
@@ -68,9 +70,14 @@ export function sanitizeSlots(raw: unknown, size: number): (Slot | null)[] {
     if (r.aff !== undefined) slot.aff = r.aff;
     // Freshness (agent S, freshness.ts): kept on perishables; missing = full.
     if (perishable(s.item) && isNum(r.fresh) && r.fresh >= 0) slot.fresh = Math.min(freshMax(s.item), r.fresh);
-    out[i] = sanitizeRarity(slot);
+    out[i] = copyEqState(sanitizeRarity(slot), r); // quality and durability (2026-12-21, eqslot.ts)
   }
   return out;
+}
+
+/** A saved list of slots of any length (items waiting for bag room), cleaned; empty entries dropped. */
+export function sanitizeSlotList(raw: unknown, max = 400): Slot[] {
+  return Array.isArray(raw) ? sanitizeSlots(raw, Math.min(max, raw.length)).filter((s): s is Slot => !!s) : [];
 }
 
 /** Moved to shared/trade.ts (also used by trades); re-exported for the chest code. */

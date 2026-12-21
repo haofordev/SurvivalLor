@@ -3,13 +3,17 @@
  * "⚒ Nâng cấp": every tool / weapon / gear piece in the bag, and the worn gear, with its upgrade level,
  * stats now → next and the cost.
  * A tool / weapon / gear piece you already own (bag, house storage or worn) is not offered again (craftOnce,
- * trade.ts): upgrade it. Gear recipes (shared/gear.ts) are listed last, grouped by set.
+ * trade.ts): upgrade it. Weapons, armor, jewelry and refining have their own tab "⚒ Rèn" (ui/smith.ts).
  */
 import {
   GEAR_LEVEL_BONUS,
   GEAR_PARTS,
   GEAR_PART_INFO,
-  GEAR_TIERS,
+  EQ_TIERS,
+  STATION_RANK,
+  SMITH_STATIONS,
+  slotMaxDur,
+  slotWear,
   HOTBAR_SIZE,
   ITEMS,
   ITEM_LEVEL_DAMAGE,
@@ -46,10 +50,14 @@ import {
   lairReward,
 } from '../../../shared/index';
 import type { BlueprintId, BuildingType, Equipment, GearPart, Inventory, ItemId, NodeKind, RecipeDef, Slot, StationType, TalentEffects } from '../../../shared/index';
+import { structureIdle } from '../game/art/props';
 import { el } from '../util/dom';
 import { equipSig } from './gear';
-import { GATHER_LABEL, costChips, invCountsSig, itemTip, setGearTier, setLevelBadge, setRarity, slotDamage, slotGearTier, slotNameEl } from './items';
+import { GATHER_LABEL, costChips, invCountsSig, itemTip, setDurBar, setLevelBadge, setRarity, setTierBadge, slotDamage, slotExtraSig, slotNameEl } from './items';
+import { inlineIcon, setItemIcon } from './itemCard';
 import { Panel } from './panel';
+import { ForgeView, repairBox } from './smith';
+import type { SmithDeps } from './smith';
 import { bindTip } from './tooltip';
 import { structureLines } from './structure';
 import './shop.css';
@@ -57,6 +65,8 @@ import './survival.css';
 import './trade.css';
 
 export interface CraftDeps {
+  /** Blacksmithing tab and repairs (ui/smith.ts). */
+  smith: SmithDeps;
   getInv(): Inventory;
   /** Tools / weapons in the own house storage (SelfState.stored): they lock their recipe too. */
   getStored(): readonly ItemId[] | null | undefined;
@@ -120,7 +130,7 @@ interface Row {
   upgBtn: HTMLButtonElement;
 }
 
-export type CraftTab = 'craft' | 'upgrade' | 'construct' | 'build' | 'blueprints';
+export type CraftTab = 'craft' | 'smith' | 'upgrade' | 'construct' | 'build' | 'blueprints';
 type Tab = CraftTab;
 
 /** The tab the next open of the crafting panel shows (smith NPC → 'upgrade', core panel → 'construct'). */
@@ -140,11 +150,34 @@ function gearStatLines(slot: Slot, next: number | null): HTMLElement[] {
   const after = next === null ? null : gearPieceStats({ ...slot, lvl: next });
   const out: HTMLElement[] = [];
   if (now.atk > 0) out.push(statLine('⚔ Công', `+${now.atk}%`, after ? `+${after.atk}%` : null));
+  if (now.hp > 0) out.push(statLine('❤️ Máu tối đa', `+${now.hp}`, after ? `+${after.hp}` : null));
   if (now.def > 0) out.push(statLine('🛡 Thủ', `+${now.def}`, after ? `+${after.def}` : null));
   return out;
 }
 
+const bldUrls = new Map<BuildingType, string | null>();
+function buildingIconUrl(type: BuildingType): string | null {
+  let u = bldUrls.get(type);
+  if (u === undefined) {
+    const c = structureIdle(type)?.c;
+    u = c instanceof HTMLCanvasElement ? c.toDataURL() : null;
+    bldUrls.set(type, u);
+  }
+  return u;
+}
+
+/** Icon of a building: the drawn picture for the smithing stations, else its emoji. */
+function buildIcon(type: BuildingType): HTMLElement {
+  if (type in STATION_RANK) {
+    const url = buildingIconUrl(type);
+    if (url) return el('img', { class: 'px-ico bld-ico', src: url, alt: '', draggable: false });
+  }
+  return el('span', { text: BUILDINGS[type].icon });
+}
+
 export class CraftPanel extends Panel {
+  /** The "⚒ Rèn" tab. */
+  readonly forge: ForgeView;
   private readonly rows: Row[] = [];
   private sig = '';
   private tab: Tab = 'craft';
@@ -164,35 +197,16 @@ export class CraftPanel extends Panel {
   ) {
     super('🛠️ Chế tạo', 'panel-craft', onClose);
     const list = el('div', { class: 'craft-list' });
-    // Plain recipes first, then gear by set (tier 1 → 3, parts in GEAR_PARTS order), each set under a heading.
-    // Clothing (cloak) is gear but no set: listed with the plain recipes.
-    const setGear = (id: ItemId) => {
-      const g = ITEMS[id].gear;
-      return g && g.part !== 'cloak' ? g : undefined;
-    };
-    const gearOrder = (r: RecipeDef) => {
-      const g = setGear(r.out);
-      return g ? g.tier * 10 + GEAR_PARTS.indexOf(g.part) : 0;
-    };
-    const ordered = RECIPES.map((r, i) => ({ r, i })).sort((a, b) => gearOrder(a.r) - gearOrder(b.r) || a.i - b.i);
-    let lastTier = 0;
-    for (const { r: recipe } of ordered) {
+    for (const recipe of RECIPES) {
       const out = ITEMS[recipe.out];
-      const tier = setGear(recipe.out)?.tier ?? 0;
-      if (tier && tier !== lastTier) {
-        const head = el('div', { class: 'craft-group', 'data-tier': String(tier), text: `🛡️ Trang bị · ${GEAR_TIERS[tier].name}` });
-        head.style.setProperty('--gear-color', GEAR_TIERS[tier].color);
-        list.append(head);
-      }
-      lastTier = tier;
       const cost = el('div', { class: 'craft-cost' });
       const station = recipe.station ? el('div', { class: 'craft-station' }) : null;
       const btn = el('button', { class: 'btn btn-primary btn-small', text: 'Chế tạo', onclick: () => this.deps.craft(recipe.id) });
-      const upgBtn = el('button', { class: 'btn btn-small hidden', text: '⚒ Nâng cấp', title: 'Bạn đã có món này: nâng cấp nó', onclick: () => this.setTab('upgrade') });
+      const upgBtn = el('button', { class: 'btn btn-small hidden', text: '⬆️ Nâng cấp', title: 'Bạn đã có món này: nâng cấp nó', onclick: () => this.setTab('upgrade') });
       const lock = el('div', { class: 'craft-lock hidden' });
       const bp = el('div', { class: 'craft-bp hidden' });
-      const icon = el('div', { class: 'craft-icon', text: out.icon });
-      setGearTier(icon, out.gear?.tier ?? 0);
+      const icon = el('div', { class: 'craft-icon' });
+      setItemIcon(icon, recipe.out);
       bindTip(icon, () => itemTip({ item: recipe.out, qty: recipe.qty }));
       list.append(
         el('div', { class: 'craft-row', 'data-recipe': recipe.id }, [
@@ -214,23 +228,20 @@ export class CraftPanel extends Panel {
     const tabs = el('div', { class: 'craft-tabs' });
     const tabDefs: [Tab, string][] = [
       ['craft', '🛠️ Chế tạo'],
-      ['upgrade', '⚒ Nâng cấp'],
+      ['smith', '⚒ Rèn'],
+      ['upgrade', '⬆️ Nâng cấp'],
       ['construct', '🏗 Xây dựng'],
       ['build', '🏗 Công trình'],
       ['blueprints', '📘 Bản thiết kế'],
     ];
     for (const [id, label] of tabDefs) {
-      const b = el('button', { class: 'mk-tab', text: label, onclick: () => this.setTab(id) });
+      const b = el('button', { class: 'mk-tab', 'data-tab': id, text: label, onclick: () => this.setTab(id) });
       this.tabBtns.set(id, b);
       tabs.append(b);
     }
     const craftView = el('div', { class: 'craft-view' }, [
       list,
-      el('div', { class: 'hint', text: 'Công cụ, vũ khí và trang bị: mỗi loại chỉ chế tạo được khi chưa có (kể cả món đang mặc); có rồi thì nâng cấp ở thẻ ⚒ Nâng cấp.' }),
-      el('div', {
-        class: 'hint',
-        text: `🛡️ Trang bị mặc ở Túi đồ (I). ${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} cần ${ITEMS.relic.icon} ${ITEMS.relic.name.toLowerCase()} (từ boss, ổ quái, hầm ngục) và bàn chế tạo.`,
-      }),
+      el('div', { class: 'hint', text: '⚔️ Vũ khí, áo giáp, trang sức và thỏi kim loại làm ở thẻ ⚒ Rèn. Rìu, cuốc và đồ nghề: mỗi loại chỉ chế tạo khi chưa có; có rồi thì nâng cấp.' }),
       el('div', { class: 'hint', text: `🛠️ Món cần trạm: đứng trong ${STATION_RANGE} ô quanh trạm thật (bàn chế tạo, lửa trại, trạm y tế). Xây trạm ở thẻ 🏗 Xây dựng.` }),
     ]);
     const upgradeView = el('div', { class: 'craft-view' }, [
@@ -240,8 +251,8 @@ export class CraftPanel extends Panel {
         class: 'hint',
         text:
           `Mỗi cấp: +${Math.round(ITEM_LEVEL_DAMAGE * 100)}% sát thương gốc; rìu, cuốc thêm +${ITEM_LEVEL_GATHER} sức chặt cây / đập đá; ` +
-          `trang bị +${Math.round(GEAR_LEVEL_BONUS * 100)}% công / thủ gốc (${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} cần thêm ${ITEMS.relic.icon}). ` +
-          `Tối đa +${ITEM_MAX_LEVEL}, từ +4 cần thêm ${ITEMS.relic.icon} ${ITEMS.relic.name.toLowerCase()}. Cấp nâng cấp đi theo món đồ (đổi ô, cất kho, mặc vào vẫn giữ); Chợ không nhận đồ đã nâng cấp.`,
+          `đồ mặc +${Math.round(GEAR_LEVEL_BONUS * 100)}% chỉ số gốc. Giá theo bậc của món. ` +
+          `Tối đa +${ITEM_MAX_LEVEL}. Cấp nâng cấp đi theo món đồ (đổi ô, cất kho, mặc vào vẫn giữ); Chợ không nhận đồ đã nâng cấp.`,
       }),
     ]);
     const buildView = el('div', { class: 'craft-view' }, [
@@ -264,12 +275,14 @@ export class CraftPanel extends Panel {
       this.bpList,
       el('div', { class: 'hint', text: '📘 Dùng vật phẩm Bản thiết kế (F hoặc chuột phải trong túi) để học. Đã biết thì giữ lại được để bán, giao dịch.' }),
     ]);
+    this.forge = new ForgeView(this.deps.smith);
     this.views.set('craft', craftView);
+    this.views.set('smith', this.forge.root);
     this.views.set('upgrade', upgradeView);
     this.views.set('construct', conView);
     this.views.set('build', buildView);
     this.views.set('blueprints', bpView);
-    this.body.append(tabs, craftView, upgradeView, conView, buildView, bpView);
+    this.body.append(tabs, craftView, this.forge.root, upgradeView, conView, buildView, bpView);
     this.setTab('craft');
   }
 
@@ -292,6 +305,7 @@ export class CraftPanel extends Panel {
 
   refresh(force = false): void {
     if (!this.isOpen) return;
+    if (this.tab === 'smith') this.forge.refresh(force);
     const inv = this.deps.getInv();
     const near: Partial<Record<StationType, boolean>> = {};
     // Build mode: stations are real buildings; crafting needs one within STATION_RANGE.
@@ -311,13 +325,13 @@ export class CraftPanel extends Panel {
     const eff = this.deps.getEffects();
     let upgSig = '';
     inv.forEach((s, i) => {
-      if (s && isUpgradeable(s.item)) upgSig += `${i}:${s.item}:${slotLevel(s)},`;
+      if (s && isUpgradeable(s.item)) upgSig += `${i}:${s.item}:${slotExtraSig(s)},`;
     });
     const effSig = `${eff.upgradeCostMult}|${eff.damageMult}|${eff.gatherBonus.tree},${eff.gatherBonus.rock},${eff.gatherBonus.bush}`;
     const stored = this.deps.getStored() ?? [];
     const equip = this.deps.getEquip();
     const placedSig = [...placed].map(([t, n]) => `${t}${n}`).join(',');
-    const sig = `${this.tab}|${invCountsSig(inv)}|${home ? 1 : 0}${bench ? 1 : 0}${near.campfire ? 1 : 0}${near.medical ? 1 : 0}|${upgSig}|${effSig}|${eff.buildCostMult}|${stored.join(',')}|${equipSig(equip)}|${known.join(',')}|${built}|${placedSig}`;
+    const sig = `${this.tab}|${invCountsSig(inv)}|${home ? 1 : 0}${bench ? 1 : 0}${near.campfire ? 1 : 0}${near.medical ? 1 : 0}|${upgSig}|${effSig}|${eff.buildCostMult}|${stored.join(',')}|${equipSig(equip)}|${known.join(',')}|${built}|${placedSig}|${this.deps.smith.stationRank()}|${this.deps.smith.me().smith?.level}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     if (this.tab === 'upgrade') this.renderUpgrades(inv, eff, home, bench, stored, equip);
@@ -399,12 +413,15 @@ export class CraftPanel extends Panel {
       const cost = adjustedBuildCost(def.cost, eff);
       const afford = canAfford(inv, cost);
       const can = Math.min(999, ...Object.entries(cost).map(([it, q]) => Math.floor(countItem(inv, it as ItemId) / Math.max(1, q as number))));
-      const why = full ? `Đã xây tối đa ${BUILD_LIMIT} công trình` : !afford ? 'Không đủ nguyên liệu' : '';
+      const smithLv = this.deps.smith.me().smith?.level ?? 1;
+      const lowSmith = !!def.smith && smithLv < def.smith;
+      const why = lowSmith ? `Cần thợ rèn cấp ${def.smith} (bạn cấp ${smithLv})` : full ? `Đã xây tối đa ${BUILD_LIMIT} công trình` : !afford ? 'Không đủ nguyên liệu' : '';
       const facts: string[] = [`❤ ${def.maxHp} bền`];
       if (def.blocksMonster) facts.push(def.blocksPlayer ? 'chặn quái và người' : 'chặn quái, người đi qua được');
       if (def.light) facts.push(`💡 sáng ${def.light} ô`);
       if (def.damage) facts.push(`🩸 ${def.damage}/giây quái đứng trên`);
-      if (def.station) facts.push(`trạm: ${STATION_NAMES[def.station]}`);
+      if (type in STATION_RANK) facts.push(`⚒ ${SMITH_STATIONS[type as keyof typeof SMITH_STATIONS].desc}`);
+      else if (def.station) facts.push(`trạm: ${STATION_NAMES[def.station]}`);
       if (def.container) facts.push(`📦 ${def.container} ô`);
       if (def.attack) facts.push(`🏹 bắn ${def.attack.damage} mỗi ${def.attack.cooldown}s, tầm ${def.attack.range}`);
       if (def.spawn) facts.push('hồi sinh ở đây');
@@ -416,11 +433,12 @@ export class CraftPanel extends Panel {
         onclick: () => (this.deps.startBuild ? this.deps.startBuild(type) : this.deps.startPlace(type)),
       });
       rows.push(
-        el('div', { class: `craft-row build-row${afford ? '' : ' poor'}` }, [
-          el('div', { class: 'craft-icon', text: def.icon }),
+        el('div', { class: `craft-row build-row${lowSmith ? ' locked' : afford ? '' : ' poor'}`, 'data-build': type }, [
+          el('div', { class: 'craft-icon' }, [buildIcon(type)]),
           el('div', { class: 'craft-info' }, [
             el('div', { class: 'craft-name' }, [el('span', { text: def.name }), afford ? el('span', { class: 'upg-slot', text: `đủ cho ${can}` }) : null]),
             el('div', { class: 'craft-cost' }, [costChips(cost, inv)]),
+            lowSmith ? el('div', { class: 'craft-bp', text: `🔒 Cần thợ rèn cấp ${def.smith} (bạn cấp ${smithLv})` }) : null,
             el('div', { class: 'struct-does muted', text: facts.join(' · ') }),
           ]),
           btn,
@@ -485,7 +503,7 @@ export class CraftPanel extends Panel {
       for (const part of worn) {
         const slot = equip![part]!;
         rows.push(
-          this.upgradeRow(slot, `đang mặc · ${GEAR_PART_INFO[part].name}`, inv, eff, bench, () => this.deps.getEquip()?.[part], () => this.deps.gearUpgrade(part)),
+          this.upgradeRow(slot, `đang mặc · ${GEAR_PART_INFO[part].name}`, inv, eff, bench, () => this.deps.getEquip()?.[part], () => this.deps.gearUpgrade(part), undefined, part),
         );
       }
     }
@@ -516,14 +534,17 @@ export class CraftPanel extends Panel {
     upgrade: () => void,
     /** Inventory slot (bag items can be reforged; worn ones must be taken off first). */
     invSlot?: number,
+    part?: GearPart,
   ): HTMLElement {
     const d = ITEMS[slot.item];
     const lvl = slotLevel(slot);
     const next = lvl >= ITEM_MAX_LEVEL ? null : lvl + 1;
 
-    const icon = el('div', { class: 'craft-icon', text: d.icon });
+    const icon = el('div', { class: 'craft-icon' });
+    setItemIcon(icon, slot.item);
     setLevelBadge(icon, lvl);
-    setGearTier(icon, slotGearTier(slot));
+    setTierBadge(icon, slot);
+    setDurBar(icon, slot);
     setRarity(icon, slotRarity(slot));
     bindTip(icon, () => itemTip(current(), undefined, { noCompare: true }));
 
@@ -550,6 +571,8 @@ export class CraftPanel extends Panel {
       stats,
       slot.aff?.length ? el('div', { class: 'upg-affixes' }, slot.aff.map((a) => el('span', { class: 'affix-chip', text: affixLabel(a), style: `--rar-color:${RARITIES[rar].color}` }))) : null,
     ]);
+    const fix = invSlot !== undefined ? repairBox({ where: 'bag', slot: invSlot }, this.deps.smith) : part ? repairBox({ where: 'worn', part }, this.deps.smith) : null;
+    if (fix) info.append(fix);
     let action: HTMLElement;
     if (next === null) {
       action = el('span', { class: 'upg-max', text: `Đã tối đa (+${ITEM_MAX_LEVEL})` });

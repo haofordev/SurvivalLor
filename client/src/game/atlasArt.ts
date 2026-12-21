@@ -1,10 +1,9 @@
 /**
- * Atlas art (2026-12-18): lair entrances by theme, the reward chest of a cleared lair, lore notes, the boat under a
- * player on deep water, and NPC looks. All drawn procedurally with ctx at (u, 0, 0, u, ax, ay): one unit = one tile
+ * Atlas art (2026-12-18): lair entrances by theme, the reward chest of a cleared lair, lore notes and the boat under
+ * a player on deep water. All drawn procedurally with ctx at (u, 0, 0, u, ax, ay): one unit = one tile
  * width at the foot point (ax, ay) of the thing (upright billboard, y up is negative).
  */
-import type { LairTheme, Look, NpcRole, NpcState, PlayerState, ClassId, ItemId } from '../../../shared/index';
-import type { PlayerView } from './entities';
+import type { LairTheme } from '../../../shared/index';
 
 /** Height of a lair entrance above the ground, tiles (labels). */
 export const LAIR_TOP: Record<LairTheme, number> = {
@@ -365,57 +364,4 @@ export function drawBoat(ctx: CanvasRenderingContext2D, a: number, front: boolea
   hull();
   ctx.stroke();
   ctx.restore();
-}
-
-const NPC_HELD: Partial<Record<NpcRole, ItemId>> = { smith: 'stone_pickaxe', scout: 'bow', elder: 'wood_staff' };
-const NPC_CLASS: Partial<Record<NpcRole, ClassId>> = { smith: 'warrior', scout: 'ranger', medic: 'healer', elder: 'druid' };
-
-/** NPC → a PlayerView the character renderer can draw (look from NpcState.look 0..7). Cached per id. */
-export function npcView(n: NpcState, cache: Map<string, PlayerView>): PlayerView {
-  let v = cache.get(n.id);
-  if (!v) {
-    const k = n.look | 0;
-    const look: Look = { body: k % 2 ? 'f' : 'm', skin: (k * 3) % 6, hair: (k * 5 + 1) % 8, hairColor: (k * 3 + 2) % 8 };
-    const st: PlayerState = {
-      id: n.id,
-      name: n.name,
-      x: n.x,
-      y: n.y,
-      a: n.a,
-      hp: 1,
-      maxHp: 1,
-      dead: false,
-      held: NPC_HELD[n.role] ?? null,
-      swing: 0,
-      admin: false,
-      level: 1,
-      town: null,
-      cls: NPC_CLASS[n.role],
-      look,
-    };
-    v = { id: n.id, x: n.x, y: n.y, a: n.a, state: st, swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: -1e9 };
-    cache.set(n.id, v);
-  }
-  // NPCs walk slowly between snapshots: ease toward the latest position
-  const dx = n.x - v.x;
-  const dy = n.y - v.y;
-  const d = Math.hypot(dx, dy);
-  if (d > 4) {
-    v.x = n.x;
-    v.y = n.y;
-    v.speed = 0;
-  } else if (d > 0.01) {
-    const step = Math.min(d, 0.05);
-    v.x += (dx / d) * step;
-    v.y += (dy / d) * step;
-    v.a = Math.atan2(dy, dx);
-    v.speed = 1.2;
-  } else {
-    v.speed = 0;
-    v.a = n.a;
-  }
-  v.state.x = v.x;
-  v.state.y = v.y;
-  v.state.a = v.a;
-  return v;
 }

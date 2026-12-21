@@ -4,6 +4,7 @@
  */
 
 import type { ItemId } from '../../../../shared/index';
+import { eqItemIcon } from './eqIcons';
 
 type Pal = Record<string, string>;
 
@@ -138,13 +139,13 @@ const BLUEPRINT_ICON = () =>
   pix('i_bp', ['kkkkkkkkkkk.', 'kBBBBBBBBBkk', 'kBwwwBBwBBbk', 'kBwBwBBwBBbk', 'kBwwwBwwwBbk', 'kBBBBBBBBBbk', 'kBwwwwwwBBbk', 'kBBBBBBBwBbk', 'kBwwwBBBwBbk', 'kBBBBBBBBBkk', 'kkkkkkkkkkk.'], { k: '#0e2040', B: '#2f6fc0', b: '#1f4f90', w: '#d8ecff' });
 
 /**
- * Pixel icon of an item (the survival items and all blueprints, bp_*), native size (about 12 × 12 px); null for items
+ * Pixel icon of an item (the survival items, all blueprints bp_*, equipment, smithing materials and plans), native size (12–16 px); null for items
  * without one (the UI keeps their emoji ItemDef.icon).
  */
 export function itemIcon(id: ItemId): HTMLCanvasElement | null {
   if (id.startsWith('bp_')) return BLUEPRINT_ICON();
   const f = ITEM_ICON[id];
-  return f ? f() : null;
+  return f ? f() : eqItemIcon(id);
 }
 
 const urlCache = new Map<string, string>();

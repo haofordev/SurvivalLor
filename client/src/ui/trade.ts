@@ -7,7 +7,8 @@
 import { INV_SIZE, ITEMS, TRADE_MAX_QTY, TRADE_MAX_SLOTS, addSlot, countVariant, holdsOffer, itemLabel, mergeOffer, offerLevel, removeVariant, slotRarity } from '../../../shared/index';
 import type { C2S, Inventory, Slot, TradeState } from '../../../shared/index';
 import { el } from '../util/dom';
-import { itemTip, renderSlot, setLevelBadge, setRarity, slotNameEl } from './items';
+import { setItemIcon } from './itemCard';
+import { itemTip, renderSlot, setDurBar, setTierBadge, setLevelBadge, setRarity, slotNameEl } from './items';
 import { Panel } from './panel';
 import { toast } from './toast';
 import { bindTip } from './tooltip';
@@ -350,7 +351,10 @@ export class TradePanel extends Panel {
 
   private makeRow(s: Slot, key: string): OfferRow {
     const lvl = offerLevel(s);
-    const icon = el('span', { class: 'tr-icon', text: ITEMS[s.item].icon });
+    const icon = el('span', { class: 'tr-icon' });
+    setItemIcon(icon, s.item);
+    setTierBadge(icon, s);
+    setDurBar(icon, s);
     setLevelBadge(icon, lvl);
     setRarity(icon, slotRarity(s));
     bindTip(icon, () => itemTip({ ...s, qty: 1 }));
@@ -384,7 +388,10 @@ export class TradePanel extends Panel {
     this.theirList.replaceChildren(
       ...theirs.map((s) => {
         const lvl = offerLevel(s);
-        const icon = el('span', { class: 'tr-icon', text: ITEMS[s.item].icon });
+        const icon = el('span', { class: 'tr-icon' });
+    setItemIcon(icon, s.item);
+    setTierBadge(icon, s);
+    setDurBar(icon, s);
         setLevelBadge(icon, lvl);
         setRarity(icon, slotRarity(s));
         bindTip(icon, () => itemTip(s));

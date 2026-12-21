@@ -78,6 +78,7 @@ import {
   isSeaWater,
   SURVIVAL_MAX,
   FRESH_TICK_SEC,
+  slotBroken,
   ageStacks,
   perishable,
   type BlueprintId,
@@ -88,6 +89,7 @@ import {
 } from '../../shared/index';
 import { pushContainer } from './chests';
 import { damagePlayer } from './combat';
+import { wearWeapon } from './durability';
 import { feelsWithColdResist, illnessChance } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -446,6 +448,10 @@ export function handleFish(game: Game, s: Session, p: Player): void {
     game.toast(s, 'Cần cầm Cần câu 🎣 để câu cá', 'error');
     return;
   }
+  if (slotBroken(held)) {
+    game.toast(s, `${ITEMS[held.item].icon} ${ITEMS[held.item].name} đã hỏng: sửa ở bàn chế tạo hoặc nhờ thợ rèn`, 'error');
+    return;
+  }
   if (p.surv.sleeping) return;
   if (p.surv.fishing) return;
   const w = waterNear(game.world, p.x, p.y, FISH_RANGE);
@@ -486,6 +492,7 @@ function tickFishing(game: Game, p: Player): void {
   if (p.lastCombatSim > f.since) return stopFishing(game, p, 'Đang đánh nhau, không câu được');
   if (game.world.simTime < f.until) return;
   p.surv.fishing = undefined;
+  wearWeapon(game, p, held); // the rod: −1 per catch
   const c = rollCatch();
   const got = c.qty - addItem(p.inv, c.item, c.qty);
   const s = game.sessionOf(p.key);

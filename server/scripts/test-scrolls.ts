@@ -26,7 +26,10 @@ import {
   atRank,
   countItem,
   emptyInventory,
+  PREFER_OWN_CLASS,
+  droppableSkills,
   pickScrollSkill,
+  rankSkillMaxLevel,
   rollScrollDrop,
   skillLevelCd,
   skillLevelMult,
@@ -118,10 +121,12 @@ function slotOf(p: Player, item: ItemId): number {
   assert(i >= 0, `no ${item} in the bag`);
   return i;
 }
+/** Skill level cap without a class rank. */
+const CAP = rankSkillMaxLevel(null);
 const snap = (p: Player) => JSON.stringify({ inv: p.inv, skills: p.skills, bar: p.skillBar });
-/** Sets classes / active class the way players.ts keeps them. */
+/** Sets the class line and the current class (tests: any list, the skills of all of them are usable). */
 function setClasses(p: Player, classes: ClassId[], cls: ClassId | null): void {
-  p.classes = [...classes];
+  p.line = [...classes];
   p.cls = cls;
 }
 
@@ -153,14 +158,13 @@ function testSeed(seed: number): void {
     setClasses(p, classes, cls);
     p.skills = {};
     p.skillBar = Array<SkillId | null>(SKILL_BAR_SIZE).fill(null);
-    p.classBars = {};
     p.inv = emptyInventory(INV_SIZE);
   };
   const use = (item: ItemId) => useSkillScroll(game, A.s, p, slotOf(p, item));
 
   check(`${tag} new character: owns the starter skill (second_wind), no class`, () => {
     assert((p.skills.second_wind ?? 0) === 1, `skills ${JSON.stringify(p.skills)}`);
-    assert(classesOf(p).length === 0, `classes ${JSON.stringify(p.classes)}`);
+    assert(classesOf(p).length === 0, `classes ${JSON.stringify(p.line)}`);
   });
 
   check(`${tag} scroll: level too low refuses and keeps the scroll; at the level it learns (level 1, on the bar, scroll gone)`, () => {
@@ -193,7 +197,7 @@ function testSeed(seed: number): void {
     const before = snap(p);
     assert(use(skillScrollItem('heavy_strike')) === 'refused', 'learned a locked class skill');
     assert(snap(p) === before, 'state changed');
-    assert(/Cần mở khóa lớp/.test(lastToast(A)), lastToast(A));
+    assert(/Chiến binh/.test(lastToast(A)), lastToast(A));
     setClasses(p, ['warrior'], 'warrior');
     assert(use(skillScrollItem('heavy_strike')) === 'learned', lastToast(A));
     assert(p.skillBar.includes('heavy_strike'), `bar ${JSON.stringify(p.skillBar)}`);
@@ -208,12 +212,11 @@ function testSeed(seed: number): void {
     assert(snap(p) === before, 'state changed');
   });
 
-  check(`${tag} scroll: a skill of another unlocked (inactive) class goes onto that class's saved bar`, () => {
-    fresh(1, ['warrior', 'ranger'], 'warrior');
-    give(p, [[skillScrollItem('piercing_arrow'), 1]]);
-    assert(use(skillScrollItem('piercing_arrow')) === 'learned', lastToast(A));
-    assert(!p.skillBar.includes('piercing_arrow'), 'put on the active (warrior) bar');
-    assert(p.classBars.ranger?.includes('piercing_arrow'), `classBars ${JSON.stringify(p.classBars)}`);
+  check(`${tag} scroll: a skill of an earlier class of the line is learned and goes on the bar`, () => {
+    fresh(1, ['warrior', 'guardian'], 'guardian');
+    give(p, [[skillScrollItem('heavy_strike'), 1]]);
+    assert(use(skillScrollItem('heavy_strike')) === 'learned', lastToast(A));
+    assert(p.skillBar.includes('heavy_strike'), `bar ${JSON.stringify(p.skillBar)}`);
   });
 
   check(`${tag} scroll: full bag refuses a duplicate (scroll stack of 2) and keeps everything; a last scroll frees its own slot`, () => {
@@ -231,7 +234,7 @@ function testSeed(seed: number): void {
   });
 
   check(`${tag} bar: at most one ultimate; a second learned ultimate does not go on the bar`, () => {
-    fresh(15, ['warrior'], 'warrior');
+    fresh(SKILLS.earthshatter.unlockLevel, ['warrior'], 'warrior');
     give(p, [[skillScrollItem('earthshatter'), 1]]);
     assert(use(skillScrollItem('earthshatter')) === 'learned', lastToast(A));
     assert(p.skillBar.includes('earthshatter'), 'ultimate not on the bar');
@@ -239,30 +242,37 @@ function testSeed(seed: number): void {
     assert(p.skillBar.filter((x) => x === 'earthshatter').length === 1, `bar ${JSON.stringify(p.skillBar)}`);
   });
 
-  check(`${tag} upgrade: refused without fragments / coins (nothing taken); pays exactly; max level ${SKILL_MAX_LEVEL}`, () => {
+  check(`${tag} upgrade: refused without fragments / coins (nothing taken); pays exactly; max level ${CAP}`, () => {
     fresh(1, ['warrior'], 'warrior');
     p.skills = { heavy_strike: 1 };
+    p.rank = null;
     give(p, [['coin', 5]]);
     const before = snap(p);
     handleSkillUpgrade(game, A.s, p, { id: 'heavy_strike' });
     assert(snap(p) === before, 'state changed on a refused upgrade');
     let frags = 0;
     let coins = 0;
-    for (let l = 1; l < SKILL_MAX_LEVEL; l++) {
+    for (let l = 1; l < CAP; l++) {
       const c = skillUpgradeCost(SKILLS.heavy_strike.tier, l);
       frags += c.fragments;
       coins += c.coins;
     }
     give(p, [['coin', coins], ['skill_fragment', frags]]);
-    for (let l = 1; l < SKILL_MAX_LEVEL; l++) handleSkillUpgrade(game, A.s, p, { id: 'heavy_strike' });
-    assert(p.skills.heavy_strike === SKILL_MAX_LEVEL, `level ${p.skills.heavy_strike}: ${lastToast(A)}`);
+    for (let l = 1; l < CAP; l++) handleSkillUpgrade(game, A.s, p, { id: 'heavy_strike' });
+    assert(p.skills.heavy_strike === CAP, `level ${p.skills.heavy_strike}: ${lastToast(A)}`);
     assert(countItem(p.inv, 'coin') === 0 && countItem(p.inv, 'skill_fragment') === 0, 'cost not exact');
     give(p, [['coin', 9999], ['skill_fragment', 9999]]);
     handleSkillUpgrade(game, A.s, p, { id: 'heavy_strike' });
-    assert(p.skills.heavy_strike === SKILL_MAX_LEVEL && countItem(p.inv, 'coin') === 9999, 'upgraded past the max');
+    assert(p.skills.heavy_strike === CAP && countItem(p.inv, 'coin') === 9999, 'upgraded past the max');
+    // The class rank raises the cap (rankSkillMaxLevel): SSS reaches SKILL_MAX_LEVEL.
+    p.rank = 'SSS';
+    for (let l = 0; l < 10; l++) handleSkillUpgrade(game, A.s, p, { id: 'heavy_strike' });
+    assert(p.skills.heavy_strike === SKILL_MAX_LEVEL && SKILL_MAX_LEVEL === 8, `SSS cap ${p.skills.heavy_strike}`);
+    p.rank = null;
+    give(p, [['coin', 9999], ['skill_fragment', 9999]]);
     handleSkillUpgrade(game, A.s, p, { id: 'whirlwind' });
     assert(!p.skills.whirlwind && countItem(p.inv, 'coin') === 9999, 'upgraded a skill not owned');
-    return `${frags} 🧩 + ${coins} 🟡 for 1→${SKILL_MAX_LEVEL}`;
+    return `${frags} 🧩 + ${coins} 🟡 for 1→${CAP}`;
   });
 
   check(`${tag} craft: locked class / too few fragments / full bag refused untouched; enough fragments make the scroll`, () => {
@@ -357,8 +367,8 @@ function testSeed(seed: number): void {
     assert(spot, 'no open spot');
     const notes: string[] = [];
     const cases: [SkillId, ClassId, ItemId | null, string, (m: { status?: { id: string }[] }) => boolean][] = [
-      ['earthshatter', 'warrior', 'stone_sword', 'stun', (m) => !!m.status?.some((x) => x.id === 'stun')],
-      ['arrow_storm', 'ranger', 'bow', 'slow', (m) => !!m.status?.some((x) => x.id === 'slow')],
+      ['earthshatter', 'warrior', 'eq_sword_t1', 'stun', (m) => !!m.status?.some((x) => x.id === 'stun')],
+      ['arrow_storm', 'ranger', 'eq_bow_t1', 'slow', (m) => !!m.status?.some((x) => x.id === 'slow')],
       ['wrath_of_nature', 'druid', null, 'root', (m) => !!m.status?.some((x) => x.id === 'root')],
     ];
     for (const [id, cls, held, label, hasStatus] of cases) {
@@ -402,8 +412,8 @@ function testSeed(seed: number): void {
     return notes.join(', ');
   });
 
-  check(`${tag} cast: a skill of an unlocked but inactive class is refused`, () => {
-    fresh(10, ['warrior', 'ranger'], 'warrior');
+  check(`${tag} cast: a skill outside the class line is refused`, () => {
+    fresh(10, ['warrior'], 'warrior');
     p.skills = { second_wind: 1, evasive_roll: 1 };
     p.skillBar = ['evasive_roll', null, null, null]; // stale bar entry
     p.skillReady = {};
@@ -412,7 +422,7 @@ function testSeed(seed: number): void {
     const x = p.x;
     const y = p.y;
     game.handleMessage(A.s, { t: 'skill', slot: 0, x: x + 3, y });
-    assert(p.x === x && p.y === y, 'the inactive class skill was cast');
+    assert(p.x === x && p.y === y, 'a skill outside the line was cast');
   });
 
   check(`${tag} bound items: refused by the market, the shop and trade offers`, () => {
@@ -493,7 +503,8 @@ function rollTests(): void {
     const N = 20000;
     for (let i = 0; i < N; i++) if (pickScrollSkill('A', ['warrior'], rand) === 'earthshatter') own++;
     const rate = own / N;
-    assert(rate > 0.65 && rate < 0.75, `own-class rate ${rate}`);
+    const want = PREFER_OWN_CLASS + (1 - PREFER_OWN_CLASS) / droppableSkills('A', ['warrior']).length;
+    assert(Math.abs(rate - want) < 0.015, `own-class rate ${rate}, want ${want}`);
     const s = pickScrollSkill('SSS', [], rand);
     assert(s && SKILLS[s].tier === 'A', `SSS fallback ${s}`);
     return `own class ${(rate * 100).toFixed(1)} %`;

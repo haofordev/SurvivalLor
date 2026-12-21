@@ -213,6 +213,7 @@ export function startBossSkill(game: Game, m: Monster, target: Player, dist: num
       const n = game.mobs.spawnAround(sk.summon.kind, m.x, m.y, sk.summon.count, 2, 4, {
         noBurn: true,
         minionOf: m.id,
+        level: m.baseLv,
         onSpawn: (z) => game.sendNear(z.x, z.y, { t: 'fx', kind: 'summon', x: round2(z.x), y: round2(z.y) }),
       });
       say(game, m, '📯 Gọi quân!');

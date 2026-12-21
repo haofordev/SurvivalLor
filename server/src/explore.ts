@@ -267,6 +267,7 @@ export class ExploreSystem {
     for (const l of lairs) st.lairs.add(l.id);
     const npcs = this.game.npcs.views(p).filter((n) => n.loc === loc.id);
     this.game.send(s, { t: 'locationFound', loc, ...(by ? { by } : {}), ...(lairs.length ? { lairs } : {}), ...(npcs.length ? { npcs } : {}) });
+    this.game.npcs.ai.sendFixtures(s, p, loc.id);
   }
 
   /** Online open-world sessions of the player and their town mates. */

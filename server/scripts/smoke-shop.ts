@@ -183,6 +183,9 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     await give('coin', 100);
     const far = await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 1, npc: trader.id }), /Lại gần/);
     await teleportShopper(trader.x + 1, trader.y);
+    const snap = await shopper.waitFor('snap', (m) => !!m.npcs?.some((x) => x.id === trader.id), { since: shopper.mark() });
+    const at = snap.npcs!.find((x) => x.id === trader.id)!; // living NPCs walk
+    await teleportShopper(at.x + 0.6, at.y);
     const v = await openTrader();
     const w = waterOf(v);
     assert(w && w.stock > 2, `water stock ${JSON.stringify(w)}`);
@@ -391,9 +394,9 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     const raw = [
       { item: 'stone_axe', qty: 1, lvl: 3 },
       { item: 'wood', qty: 5, lvl: 2 },
-      { item: 'stone_sword', qty: 1, lvl: 99 },
-      { item: 'spear', qty: 1, lvl: 0 },
-      { item: 'bow', qty: 1, lvl: '2' },
+      { item: 'eq_sword_t1', qty: 1, lvl: 99 },
+      { item: 'eq_spear_t1', qty: 1, lvl: 0 },
+      { item: 'eq_bow_t1', qty: 1, lvl: '2' },
       { item: 'stone_pickaxe', qty: 1, lvl: 2.7 },
       { item: 'wood', qty: 12_000 },
     ];

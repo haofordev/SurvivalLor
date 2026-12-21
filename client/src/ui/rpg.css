@@ -819,11 +819,6 @@
   font-size: 17px;
 }
 
-.ch-level {
-  font-size: 12.5px;
-  color: #c9b78f;
-}
-
 .ch-rating {
   display: flex;
   flex-direction: column;
@@ -928,6 +923,10 @@
   color: #9fd88f;
 }
 
+.ch-attr-parts .rk {
+  color: #ffd27a;
+}
+
 .ch-attr-parts .aff {
   color: #7fb8ff;
 }
@@ -1011,6 +1010,7 @@
 
 .ch-equip {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -1027,39 +1027,6 @@
   opacity: 0.3;
 }
 
-.ch-change {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-}
-
-.ch-change-opts {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.ch-cls-btn {
-  --cls: #888;
-  font: inherit;
-  font-size: 12.5px;
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  color: var(--text);
-  background: color-mix(in srgb, var(--cls) 12%, rgba(0, 0, 0, 0.4));
-  border: 1px solid color-mix(in srgb, var(--cls) 45%, transparent);
-}
-
-.ch-cls-btn.on {
-  border-color: var(--cls);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--cls) 50%, transparent);
-}
-
 .ch-cond.ok {
   color: var(--ok);
 }
@@ -1070,19 +1037,6 @@
 
 .ch-note {
   font-size: 11.5px;
-}
-
-.ch-confirm {
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid #b8463c;
-  background: rgba(90, 20, 16, 0.35);
-}
-
-.ch-confirm-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: 6px;
 }
 
 @media (max-width: 900px) {
@@ -1103,7 +1057,7 @@
   }
 }
 
-/* Class scrolls (2026-12-18): the picker's two modes. */
+/* The picker's two modes (awakening round: look, awaken). */
 .class-picker.mode-look .cp-cards {
   display: none;
 }
@@ -1111,27 +1065,13 @@
   grid-template-columns: minmax(280px, 380px);
   justify-content: center;
 }
-.class-picker.mode-path .cp-look-title,
-.class-picker.mode-path .look-editor {
+.class-picker.mode-awaken .cp-look-title,
+.class-picker.mode-awaken .look-editor {
   display: none;
 }
 .cp-later {
   margin-top: 6px;
   width: 100%;
-}
-.ch-scroll {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 4px 0;
-}
-.ch-path {
-  width: 100%;
-  margin-bottom: 6px;
-}
-.ch-cls-btn.current {
-  outline: 2px solid var(--cls);
 }
 
 .inv-discard-qty {

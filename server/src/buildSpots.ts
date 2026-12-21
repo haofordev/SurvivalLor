@@ -45,5 +45,6 @@ export function buildSpotsOf(game: Game): BuildSpots {
     spots: st?.spots ?? [],
     passes: st?.passes ?? [],
     zones: st?.zones ?? [],
+    fixtures: [...game.npcs.ai.fixtures.values()],
   };
 }

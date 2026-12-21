@@ -13,12 +13,17 @@
  *
  * Loot (rollChestLoot): TREASURES[kind].loot (RANDOM_CHEST_BANNED items never), gear / weapons with a rarity of at
  * most RANDOM_CHEST_MAX_RARITY, a skill scroll with TreasureDef.scrollChance (× scroll_seeker) of a tier at most
- * RANDOM_CHEST_MAX_TIER, fragments (SCROLL_DROPS.treasure), a class scroll (CLASS_SCROLL_DROPS.treasure, tiers capped
+ * RANDOM_CHEST_MAX_TIER, fragments (SCROLL_DROPS.treasure), an evolution scroll (EVO_SCROLL_DROPS.treasure, tiers capped
  * likewise), a tier-1 blueprint with TreasureDef.blueprintChance.
  */
 import {
-  CLASS_SCROLLS,
-  CLASS_SCROLL_DROPS,
+  dropEqTier,
+  eqId,
+  eqOf,
+  homeLevel,
+  lootLevel,
+  rewardMult,
+  EVO_SCROLL_DROPS,
   DROP_RARITY_WEIGHTS,
   INTERACT_RANGE,
   ITEMS,
@@ -37,7 +42,7 @@ import {
   blueprintItem,
   blueprintsOfTiers,
   hasRarity,
-  pickDropClass,
+  rollEvoScroll,
   pickScrollSkill,
   rollTier,
   skillScrollItem,
@@ -59,6 +64,7 @@ import { classesOf } from './scrollDrops';
 import { talentCoins } from './talentHooks';
 import { hasKey, idNumber, isInt, isNum, putSlot, round2 } from './util';
 import { giveXp } from './xp';
+import { levelExtras, placeLevelAt } from './worldLevel';
 
 /** Seconds of open-world time between top-up checks. */
 const TOP_UP_EVERY = 10;
@@ -112,6 +118,9 @@ export interface ChestOpener {
   classes: readonly ClassId[];
   scrollChanceMult: number;
   coins: (qty: number) => number;
+  /** Player level and place level of the chest (worldLevel.ts; missing = low-level loot as in the table). */
+  level?: number;
+  place?: number;
 }
 
 /**
@@ -140,7 +149,7 @@ export function rollChestLoot(def: TreasureDef, who: ChestOpener, rand: () => nu
   for (const [item, qty0] of rollLoot(def, rand)) {
     if (banned.has(item)) continue;
     const qty = item === 'coin' ? Math.max(1, who.coins(qty0)) : qty0;
-    if (hasRarity(item)) for (let i = 0; i < qty; i++) out.push(applyRoll({ item, qty: 1 }, CHEST_RARITY_WEIGHTS, who.cls, rand));
+    if (hasRarity(item)) for (let i = 0; i < qty; i++) out.push(applyRoll({ item: chestTier(item, who, rand), qty: 1 }, CHEST_RARITY_WEIGHTS, who.cls, rand));
     else out.push({ item, qty });
   }
   const rule = SCROLL_DROPS.treasure;
@@ -152,15 +161,24 @@ export function rollChestLoot(def: TreasureDef, who: ChestOpener, rand: () => nu
     const [a, b] = rule.fragments;
     out.push({ item: 'skill_fragment', qty: a + Math.floor(rand() * (b - a + 1)) });
   }
-  if (rand() < CLASS_SCROLL_DROPS.treasure.chance) {
-    const cls = pickDropClass(rollTier(capTiers(CLASS_SCROLL_DROPS.treasure.tiers), rand), rand);
-    if (cls) out.push({ item: CLASS_SCROLLS[cls], qty: 1 });
+  if (rand() < EVO_SCROLL_DROPS.treasure.chance) {
+    const evo = rollEvoScroll(capTiers(EVO_SCROLL_DROPS.treasure.tiers), who.cls, rand);
+    if (evo) out.push({ item: evo, qty: 1 });
   }
   if (rand() < def.blueprintChance) {
     const ids = blueprintsOfTiers([1]);
     if (ids.length) out.push({ item: blueprintItem(ids[Math.min(ids.length - 1, Math.floor(rand() * ids.length))]), qty: 1 });
   }
+  out.push(...levelExtras({ level: who.level ?? 1 }, null, { source: 'chest', level: who.place ?? 1 }, rand));
   return out.filter((s) => !banned.has(s.item));
+}
+
+/** Equipment of the table raised to the tier of the chest's place and the player's level (never lowered). */
+function chestTier(item: ItemId, who: ChestOpener, rand: () => number): ItemId {
+  const e = eqOf(item);
+  if (!e || !who.level || !who.place) return item;
+  const t = dropEqTier(lootLevel(who.place, who.level), false, rand);
+  return t > e.tier ? eqId(e.base, t) : item;
 }
 
 function putLoot(inv: (Slot | null)[], s: Slot): boolean {
@@ -331,7 +349,11 @@ export class TreasureSystem {
   private complete(o: Opening, s: Session, p: Player, c: Chest): void {
     const game = this.game;
     const def = TREASURES[c.tier];
+    const place = Math.max(homeLevel(game.world.day, false), placeLevelAt(game, c.x + 0.5, c.y + 0.5));
+    const xp = Math.round(def.xp * rewardMult(p.level, place));
     const loot = rollChestLoot(def, {
+      level: p.level,
+      place,
       cls: p.cls ?? null,
       classes: classesOf(p),
       scrollChanceMult: p.eff.scrollChanceMult ?? 1,
@@ -350,12 +372,12 @@ export class TreasureSystem {
 
     game.send(s, { t: 'opening', id: c.id, dur: 0 });
     const short = loot.map((sl) => `+${sl.qty} ${ITEMS[sl.item].icon}`);
-    game.send(s, { t: 'fx', kind: 'text', x: round2(c.x + 0.5), y: round2(c.y + 0.5), text: `${short.join(' ')} · +${def.xp} XP` });
+    game.send(s, { t: 'fx', kind: 'text', x: round2(c.x + 0.5), y: round2(c.y + 0.5), text: `${short.join(' ')} · +${xp} XP` });
     const long = loot.map((sl) => `${sl.qty} ${ITEMS[sl.item].icon} ${ITEMS[sl.item].name}`);
-    game.toast(s, `${def.icon} ${def.name}: ${long.join(', ')} (+${def.xp} XP)`);
+    game.toast(s, `${def.icon} ${def.name}: ${long.join(', ')} (+${xp} XP)`);
     if (def.announce) game.systemChat(`💰 ${p.display} đã tìm thấy ${def.name}!`);
     log(`${p.name} opened ${def.name} ${c.id} at ${c.x},${c.y}: ${loot.map((sl) => `${sl.qty} ${sl.item}${sl.rar ? `(r${sl.rar})` : ''}`).join(', ')}`);
-    giveXp(game, p, def.xp);
+    giveXp(game, p, xp);
     game.story.onTreasure(p);
   }
 

@@ -9,6 +9,9 @@
  */
 import { randomInt } from 'node:crypto';
 import {
+  TRAVEL_BOSS_LEVEL,
+  rewardMult,
+  MASTERY_XP,
   BOSS,
   BOSS_EVERY_DAYS,
   BOSS_FIRST_DAY,
@@ -41,6 +44,8 @@ import { applyTier, tauntedBy } from './monsterai';
 import type { Monster } from './monsters';
 import type { Player } from './players';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
+import { giveMastery } from './mastery';
+import { baseLevel, giveSlots, levelEquipment, levelExtras } from './worldLevel';
 import { talentCoins } from './talentHooks';
 import { giveXp } from './xp';
 
@@ -63,6 +68,8 @@ export interface WorldEvent {
   /** Monsters spawned in all, and the sum of their max HP (contributor share). */
   total: number;
   hpTotal: number;
+  /** Highest level of its monsters (worldLevel.ts): rewards. */
+  level: number;
   damage: Map<string, number>;
   /** Spot the guards keep to (outbreak, infected). */
   center?: Tile;
@@ -244,6 +251,13 @@ export class EventSystem {
     return true;
   }
 
+  /** Level of the traveling boss: a bit above the average player outside, WANDER_BOSS_MIN..WANDER_BOSS_MAX. */
+  private bossLevel(): number {
+    const ps = this.game.worldPlayers();
+    const avg = ps.reduce((n, p) => n + p.level, 0) / Math.max(1, ps.length);
+    return Math.round(Math.max(TRAVEL_BOSS_LEVEL[0], Math.min(TRAVEL_BOSS_LEVEL[1], avg + 2)));
+  }
+
   private newEvent(kind: WorldEventKind, name: string, x: number, y: number, sec: number): WorldEvent {
     const now = this.game.world.simTime;
     return {
@@ -256,6 +270,7 @@ export class EventSystem {
       endsAt: now + sec,
       mobs: new Set(),
       total: 0,
+      level: 1,
       hpTotal: 0,
       damage: new Map(),
       ri: 0,
@@ -269,23 +284,25 @@ export class EventSystem {
     e.mobs.add(m.id);
     e.total++;
     e.hpTotal += m.maxHp;
+    e.level = Math.max(e.level, baseLevel(m));
     this.byMob.set(m.id, e);
   }
 
   /** Spawns one `kind` monster near (x, y) (within r) for e; `tier` forces elite / champion. */
-  private spawn(e: WorldEvent, kind: MonsterKind, x: number, y: number, r: number, tier?: 'elite' | 'champion', power?: number): Monster | null {
+  private spawn(e: WorldEvent, kind: MonsterKind, x: number, y: number, r: number, tier?: 'elite' | 'champion', power?: number, level?: number): Monster | null {
     let made: Monster | null = null;
     this.game.mobs.spawnAround(kind, x, y, 1, 0.5, Math.max(1, r), {
       noBurn: true,
       noTier: true,
       ...(power ? { power } : {}),
+      ...(level ? { level } : {}),
       onSpawn: (m) => {
         made = m;
       },
     });
     const m = made as Monster | null;
     if (!m) return null;
-    if (tier) applyTier(m, tier, this.game.world.day);
+    if (tier) applyTier(m, tier);
     this.adopt(e, m);
     return m;
   }
@@ -452,7 +469,7 @@ export class EventSystem {
     e.from = r.from.name;
     e.to = r.to.name;
     if (boss) {
-      const m = this.spawn(e, 'nest_lord', s.x, s.y, 2, undefined, BOSS.power);
+      const m = this.spawn(e, 'nest_lord', s.x, s.y, 2, undefined, BOSS.power, this.bossLevel());
       if (!m) return this.abort(e);
       e.bossId = m.id;
       game.bannerAll('boss', '👑 Boss du hành xuất hiện!', `Chúa ổ đi từ ${r.from.name} tới ${r.to.name}`);
@@ -479,6 +496,7 @@ export class EventSystem {
         (L.kind === 'village' || L.kind === 'camp') &&
         L.friendly &&
         npcLocs.has(L.id) &&
+        !game.npcs.ai.raids.at(L.id) &&
         !players.some((p) => Math.hypot(p.x - L.x, p.y - L.y) < L.r + 12),
     );
     if (!cands.length) return null;
@@ -557,7 +575,9 @@ export class EventSystem {
       const p = game.players.get(key);
       if (!p) continue;
       names.push(p.display);
-      const coins = talentCoins(p, rw.coins[0] + randomInt(0, rw.coins[1] - rw.coins[0] + 1) + 2 * day);
+      const k = rewardMult(p.level, e.level); // level bands (worldLevel.ts)
+      const xp = Math.round(rw.xp * k);
+      const coins = talentCoins(p, Math.round((rw.coins[0] + randomInt(0, rw.coins[1] - rw.coins[0] + 1) + 2 * day) * k));
       let lost = addItem(p.inv, 'coin', coins) > 0;
       const parts = [`+${coins} 🟡`];
       if (e.kind === 'boss') {
@@ -565,11 +585,16 @@ export class EventSystem {
         parts.push(`+${BOSS.reward.relic} 💎`);
         giveScrollDrop(game, p, 'nest_boss');
         giveEssence(game, p, BOSS_ESSENCE.nest);
+        giveMastery(game, p, MASTERY_XP.boss);
+        const loot = levelExtras(p, { from: 'travel_boss' }, { source: 'travel_boss', level: e.level });
+        if (Math.random() < 0.35) loot.push(levelEquipment(p, e.level, 'boss'));
+        lost = giveSlots(p, loot, parts) || lost;
       } else {
         giveScrollDrop(game, p, 'treasure');
+        lost = giveSlots(p, levelExtras(p, null, { source: 'champion', level: e.level }), parts) || lost;
       }
-      giveXp(game, p, rw.xp);
-      parts.push(`+${rw.xp} XP`);
+      giveXp(game, p, xp);
+      parts.push(`+${xp} XP`);
       const s = game.sessionOf(key);
       if (s) {
         game.toast(s, `📦 Rương thưởng ${e.name}: ${parts.join(' ')}`);
@@ -648,6 +673,7 @@ export class EventSystem {
       return true;
     }
     if (target) return false; // the normal AI fights (archetypes, wind-ups, dashes)
+    if (game.npcs.ai.monsterTick(m, dt)) return true; // an NPC of a settlement near (npcAi.ts)
     this.walk(e, m, anchor, dA, dt);
     return true;
   }

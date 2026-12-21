@@ -1,6 +1,9 @@
 /** World boss: lair placement, spawning / respawning, AI (leash, skills: bossSkills.ts) and loot. */
 import { randomInt } from 'node:crypto';
 import {
+  GUARDIAN_LEVEL,
+  rewardMult,
+  MASTERY_XP,
   BOSS_LEASH,
   BOSS_LOOT_MIN_SHARE,
   BOSS_RESPAWN_SEC,
@@ -18,10 +21,13 @@ import { log } from './log';
 import { mulberry32 } from './mapgen';
 import { monsterRadius, type Monster } from './monsters';
 import { findFreeSpot, type Player } from './players';
+import { untouchable } from './protection';
 import { isNum } from './util';
 import type { World } from './world';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
+import { giveMastery } from './mastery';
 import { giveXp } from './xp';
+import { giveSlots, levelEquipment, levelExtras } from './worldLevel';
 
 const LAIR_ID = 'lair1';
 const LAIR_NAME = 'Hang Hộ vệ cổ đại';
@@ -88,6 +94,9 @@ export function clearLair(world: World): number {
   }
   return n;
 }
+
+/** Chance of an equipment piece per helper. */
+const GUARDIAN_GEAR_CHANCE = 0.5;
 
 export class BossSystem {
   /** simTime until which the boss stays dead (null = alive or never killed). */
@@ -182,18 +191,26 @@ export class BossSystem {
       if (dealt < BOSS_LOOT_MIN_SHARE * m.maxHp) continue;
       const p = game.players.get(key);
       if (!p) continue;
-      const coins = talentCoins(p, 40 + randomInt(0, 21)); // coin_finder talent
+      const k = rewardMult(p.level, GUARDIAN_LEVEL);
+      const coins = talentCoins(p, Math.round((40 + randomInt(0, 21)) * k)); // coin_finder talent
+      const xp = Math.round(def.xp * k);
       const shards = key === topKey ? 3 : 2; // relics (economy round 2026-12-18)
       const lostCoins = addItem(p.inv, 'coin', coins);
       const lostShards = addItem(p.inv, 'relic', shards);
-      giveXp(game, p, def.xp);
+      // Smithing plan, rare materials, and half the time equipment, by the boss's and the player's level (worldLevel.ts).
+      const extra: string[] = [];
+      const loot = levelExtras(p, { from: 'guardian' }, { source: 'guardian', level: GUARDIAN_LEVEL });
+      if (Math.random() < GUARDIAN_GEAR_CHANCE) loot.push(levelEquipment(p, GUARDIAN_LEVEL, 'boss'));
+      const lostExtra = giveSlots(p, loot, extra);
+      giveXp(game, p, xp);
       giveScrollDrop(game, p, 'world_boss'); // tiered progression 2026-12-18
       giveEssence(game, p, BOSS_ESSENCE.world);
+      giveMastery(game, p, MASTERY_XP.boss);
       game.story.onBossShare(p);
       const s = game.sessionOf(key);
       if (s) {
-        game.toast(s, `Phần thưởng hạ boss: +${coins} 🟡 +${shards} 💎 +${def.xp} XP`);
-        if (lostCoins || lostShards) game.toast(s, 'Túi đồ đã đầy, một phần phần thưởng bị mất', 'error');
+        game.toast(s, `Phần thưởng hạ boss: +${coins} 🟡 +${shards} 💎 +${xp} XP${extra.length ? ` ${extra.join(' ')}` : ''}`);
+        if (lostCoins || lostShards || lostExtra) game.toast(s, 'Túi đồ đã đầy, một phần phần thưởng bị mất', 'error');
       }
     }
     game.broadcastWorld({ t: 'landmark', lm: this.landmark() });
@@ -248,7 +265,7 @@ export class BossSystem {
     let targetDist = Infinity;
     let anyNear = false;
     for (const p of players) {
-      if (p.dead) continue;
+      if (untouchable(p)) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= def.aggroRange + HEAL_CLEAR_EXTRA) anyNear = true;
       if (d <= def.aggroRange && d < targetDist) {

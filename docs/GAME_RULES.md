@@ -3,19 +3,20 @@
 Toàn bộ luật chơi hiện hành, để người và Claude hiểu game mà không cần đọc code. Mọi con số do Claude chọn, người dùng chưa duyệt từng số.
 
 - Nguồn sự thật luôn là code:
-  - `shared/*.ts` (đặc biệt `constants.ts`, `data.ts`, `progression.ts`, `build.ts`, `buildRules.ts`, `claims.ts`, `survival.ts`, `freshness.ts`, `electric.ts`, `traders.ts`, `shop.ts`, `atlas.ts`, `events.ts`, `movement.ts`, `lifecycle.ts`, `combat.ts`, `power.ts`, `classes.ts`, `skills.ts`, `status.ts`, `rarity.ts`, `gear.ts`, `dungeon.ts`, `tiers.ts`, `scrolls.ts`, `trade.ts`);
+  - `shared/*.ts` (đặc biệt `constants.ts`, `data.ts`, `progression.ts`, `build.ts`, `buildRules.ts`, `claims.ts`, `survival.ts`, `freshness.ts`, `electric.ts`, `traders.ts`, `shop.ts`, `atlas.ts`, `events.ts`, `movement.ts`, `lifecycle.ts`, `combat.ts`, `power.ts`, `classes.ts`, `skills.ts`, `status.ts`, `rarity.ts`, `gear.ts`, `dungeon.ts`, `tiers.ts`, `scrolls.ts`, `trade.ts`, `equipment.ts`, `smithing.ts`, `awakening.ts`, `milestones.ts`, `worldLevel.ts`, `npcAi.ts`, `wheel.ts`, `protection.ts`);
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc. File này chỉ ghi luật đang chạy; lịch sử thay đổi ở `CHANGELOG.md` và `CLAUDE.md`.
 
 ## 1. Vòng chơi
 
-1. Tạo tài khoản, chọn ngoại hình, quay **vòng quay thiên phú** một lần.
+1. Tạo tài khoản, chọn ngoại hình. Nhân vật mới là **Người sống sót**, chưa có lớp.
 2. Nhân vật xuất hiện cạnh **Lõi nhà** của mình (do server đặt), với Rìu đá, Cuốc đá, 2 bình rỗng, 2 nước sạch, 4 quả mọng.
 3. Ban ngày: thu thập, chế tạo, **tự xây** tường, cửa, công trình; đi khám phá bản đồ lớn, dọn ổ quái, buôn bán với thương nhân và người chơi.
 4. Ban đêm (3 phút): **N xác sống đến phá nhà** vào đêm thứ N. Ra ngoài đất riêng ban đêm thì bị **xác sống săn**.
-5. Mỗi ngày quái mạnh hơn. Ngày chia hết cho 3 là **Đêm trăng máu**.
-6. **Chết là hết** (permadeath, mặc định bật): mất nhân vật, làm lại từ đầu, giữ tài khoản.
-7. Chuỗi nhiệm vụ cốt truyện dẫn đường từ ngày 1 tới khi hạ boss Hộ vệ cổ đại.
+5. Cấp 5 thì **thức tỉnh**: chọn lớp cơ bản và quay vòng quay để nhận bậc lớp. Về sau tiến hóa lớp, rèn đồ 10 bậc, lên tới cấp 100.
+6. Quái quanh nhà mạnh dần theo ngày, quái nơi xa mạnh theo nơi (mục 7). Ngày chia hết cho 3 là **Đêm trăng máu**.
+7. **Chết là hết** (permadeath, mặc định bật): mất nhân vật, làm lại từ đầu, giữ tài khoản.
+8. Chuỗi nhiệm vụ cốt truyện dẫn đường từ ngày 1 tới khi hạ boss Hộ vệ cổ đại.
 
 Không PvP.
 
@@ -58,13 +59,13 @@ Không PvP.
 
 | Chỉ số | Giá trị |
 |---|---|
-| Máu | 40 + 10 × cấp (cấp 1: 50, cấp 30: 340), rồi + thiên phú và nhân theo VIT |
-| Thể lực | 40 + 5 × cấp (cấp 1: 45, cấp 30: 190), rồi + thiên phú và nhân theo END |
+| Máu | 40 + 10 × cấp tới cấp 30 (340), sau đó +5 mỗi cấp (cấp 100: 690), rồi + thiên phú, trang bị và nhân theo VIT |
+| Thể lực | 40 + 5 × cấp tới cấp 30 (190), sau đó +2 mỗi cấp (cấp 100: 330), rồi + thiên phú và nhân theo END |
 | Đói | luôn 100. Cạn trong 12 phút |
 | Khát | luôn 100. Cạn trong 16 phút (mục 13) |
 | Mệt mỏi | 100 = khỏe. Thức thì cạn trong 40 phút (mục 15) |
 | Tốc độ | 3,5 ô/giây |
-| Túi đồ | 24 ô, 6 ô đầu là thanh công cụ (phím 1–6); 5 ô trang bị |
+| Túi đồ | 24 ô, 6 ô đầu là thanh công cụ (phím 1–6); 7 ô trang bị |
 
 - Đồ ăn, đồ uống, thuốc hồi theo **phần trăm** mức tối đa, nên cấp nào cũng đáng như nhau.
 - Hồi máu 0,5% máu tối đa mỗi giây khi đói trên một nửa và 5 giây không bị đánh.
@@ -72,7 +73,19 @@ Không PvP.
 - Thể lực: mỗi đòn đánh hoặc thu thập tốn 1. Tự hồi từ cạn tới đầy trong 60 giây, bắt đầu 1 giây sau lần dùng cuối. Ăn, uống hồi ngay.
 - Sau mỗi đòn, phát bắn hoặc lần thu thập: chậm còn 50% trong 0,45 giây.
 - **Chạy nhanh** (giữ Shift; cảm ứng: nút 🏃): nhanh ×1,35, tốn 7% thể lực tối đa mỗi giây (khoảng 14 giây). Cần ít nhất 5% thể lực để bắt đầu. Không hồi thể lực khi đang chạy.
-- Cấp tối đa 30. XP cần để lên cấp kế: 40 + 25 × cấp hiện tại. Lên cấp: +3 tinh hoa thiên phú, +2 điểm chỉ số.
+- **Cấp tối đa 100.** XP để lên cấp kế: 40 + 25 × cấp, từ cấp 30 cộng thêm 1,5 × (cấp − 29)². Lên cấp: +3 tinh hoa; +2 điểm chỉ số (từ cấp 31: +1).
+
+| Mốc cấp | Danh hiệu | Thưởng một lần | Mở khóa |
+|---|---|---|---|
+| 1 | Người sống sót | | |
+| 5 | Người thức tỉnh | 20 xu | thức tỉnh lớp, vòng quay |
+| 20 | Kẻ dày dạn | 5 tinh hoa, 150 xu, 1 di vật | tiến hóa giai đoạn 2 |
+| 40 | Cao thủ | 10 tinh hoa, 500 xu, 3 di vật | tiến hóa giai đoạn 3, +2 điểm chỉ số |
+| 60 | Tinh anh | 20 tinh hoa, 1.500 xu, 6 di vật | 2 tuyệt kỹ trên thanh, +3 điểm |
+| 80 | Huyền thoại | 30 tinh hoa, 4.000 xu, 10 di vật | lớp huyền thoại, cấp kỹ năng tối đa +1 (không quá 8), +5 điểm |
+| 100 | Bất diệt | 50 tinh hoa, 10.000 xu, 20 di vật | hào quang, đồ Thần khí, +10 điểm |
+
+- Túi đầy thì thưởng mốc chờ tới khi có chỗ. Danh hiệu hiện trên đầu nhân vật từ cấp 20.
 
 | Nguồn XP | XP |
 |---|---|
@@ -83,6 +96,19 @@ Không PvP.
 | Lõi nhà bị trăng máu tấn công mà vẫn sống | 120 (+ 20 xu) |
 | Nâng cấp đồ lên cấp L | 10 × L |
 | Quái, boss, rương, ghi chép, ổ quái, sự kiện, nhiệm vụ | theo từng mục |
+
+### Thời gian được bảo vệ
+
+- Lúc màn hình đang bị che để chọn, nhân vật **không nhận sát thương**, quái không nhắm tới, đói, khát, mệt đứng yên. Chip "🛡️ Đang được bảo vệ" và vòng xanh dưới chân cho biết còn bao lâu.
+
+| Lúc | Bao lâu |
+|---|---|
+| Tạo nhân vật (chọn ngoại hình), kể cả khi "Bắt đầu lại" | tới khi bấm Bắt đầu, rồi thêm 10 giây |
+| Mở bảng thức tỉnh | tối đa 60 giây; hết giờ thì bảng đóng |
+| Vòng quay (bậc lớp, thiên phú) | tới khi bấm Nhận hoặc Để sau, tối đa 60 giây, rồi thêm 5 giây |
+
+- Mất ngay khi đánh, dùng kỹ năng, xây, mở rương, vào ổ hay hầm. Đang chọn mà đi lại thì cũng mất; trong 5–10 giây cuối thì đi lại được.
+- Bảng thức tỉnh chỉ được bảo vệ khi đã 3 giây không đánh nhau, và 2 phút mới được một lần.
 
 ### Chết
 
@@ -115,9 +141,11 @@ Không PvP.
 - Mọi vật phẩm cộng dồn tối đa **9999 mỗi ô**. Dụng cụ, vũ khí, trang bị không cộng dồn.
 - **Bỏ đồ:** trong túi (I) chọn ô, nhập số lượng, bấm 🗑 Bỏ hai lần. Đồ mất hẳn.
 - Chế tạo xong ngay, +4 XP. Công thức có ghi trạm thì phải đứng trong 3 ô của trạm thật (bàn chế tạo, lửa trại, trạm y tế).
-- **Dụng cụ, vũ khí, trang bị chỉ chế được khi chưa có** (trong túi, kho Lõi nhà hoặc đang mặc). Muốn mạnh hơn thì nâng cấp. Đồ có từ rương, giao dịch, admin không bị giới hạn. Đồ tiêu hao chế bao nhiêu cũng được.
+- **Dụng cụ chỉ chế được khi chưa có** (trong túi hoặc kho Lõi nhà). Vũ khí và trang bị (mục 29) rèn bao nhiêu cũng được, để trao đổi. Đồ tiêu hao chế bao nhiêu cũng được.
 
-### Vũ khí và dụng cụ
+### Dụng cụ
+
+Vũ khí nằm ở mục 29.
 
 | Món | Sát thương / hồi đòn | Khác | Công thức |
 |---|---|---|---|
@@ -126,22 +154,17 @@ Không PvP.
 | ⛏️ Cuốc đá | 7 / 0,6 | đập đá 3 | 6 gỗ, 6 đá |
 | 🪓 Rìu sắt | 11 / 0,55 | chặt cây 5 | 10 gỗ, 12 quặng sắt, 4 quặng đồng, bàn chế tạo |
 | ⛏️ Cuốc sắt | 10 / 0,55 | đập đá 5, quặng 2 | 10 gỗ, 14 quặng sắt, 4 quặng đồng, bàn chế tạo |
-| 🔱 Giáo | 14 / 0,85 | với 2,4 ô, đẩy lùi 0,7 ô (không đẩy boss) | 8 gỗ, 4 sợi, 2 đá |
-| 🗡️ Kiếm đá | 16 / 0,55 | chí mạng 8% | 5 gỗ, 12 đá, 4 sợi, bàn chế tạo |
-| ⚔️ Kiếm hộ vệ | 30 / 0,6 | với 1,8 ô, chí mạng 12%, mỗi đòn 2 thể lực | 2 di vật, 20 đá, 10 gỗ, bàn chế tạo |
-| 🏹 Cung gỗ | 6 / 0,8 | bắn 8 ô, mỗi phát 1 mũi tên bay 14 ô/giây, chí mạng 10% | 10 gỗ, 8 sợi |
-| 🔮 Gậy gỗ | 7 phép / 0,9 | bắn cầu phép 7 ô, không cần đạn | 12 gỗ, 6 sợi, 4 quả mọng |
 | 🎣 Cần câu | 3 / 0,8 | câu cá | 6 gỗ, 8 sợi, bản thiết kế |
 | ⛺ Lều | | ngủ ngoài trời | 10 gỗ, 8 vải, 2 da thú, bản thiết kế |
-| 🛶 Thuyền gỗ | | đi trên nước sâu | 60 gỗ, 20 sợi, 10 quặng sắt, 6 sắt vụn, bản thiết kế |
+| 🛶 Thuyền gỗ | | đi trên nước sâu | 60 gỗ, 20 sợi, 10 quặng sắt, 6 sắt vụn, bàn chế tạo, bản thiết kế |
 
 Đồ tiêu hao: Mũi tên ×10 (3 gỗ, 2 đá, 2 sợi), Băng gạc (6 sợi), Vải (3 sợi), Bình rỗng (2 đất sét, lửa trại), 🧴 Thuốc giải (1 túi độc, 3 quả mọng), 💠 Đá rèn (1 lõi người đá, 1 tinh chất bóng tối, 2 bột xương, 20 xu, bàn chế tạo).
 
 ### Nâng cấp đồ
 
-- Dụng cụ, vũ khí, trang bị nâng từ **+1 tới +5** ở bảng Chế tạo (C), thẻ "⚒ Nâng cấp". Cần đứng gần bàn chế tạo, hoặc gần thợ rèn NPC.
+- Dụng cụ, vũ khí, trang bị nâng từ **+1 tới +5** ở bảng Chế tạo (C), thẻ "⬆️ Nâng cấp". Cần đứng gần bàn chế tạo hoặc lò rèn, hoặc gần thợ rèn NPC đang làm việc.
 - Mỗi cấp: +20% sát thương gốc (trang bị: +20% công và thủ gốc); dụng cụ +1 sức thu thập.
-- Giá lên cấp L: 10·L gỗ, 10·L đá, 10·L xu; từ +4 thêm L − 3 di vật; trang bị bộ Tinh thạch thêm 1 × ⌈L/2⌉ di vật, bộ Cổ vương 2 × ⌈L/2⌉. Thiên phú Thợ rèn giảm giá.
+- Giá lên cấp L: dụng cụ, áo khoác và đồ bậc 1 tốn 10·L gỗ, 10·L đá, 10·L xu, từ +4 thêm L − 3 di vật. Đồ bậc t từ 2: 10·L đá, 10·L·t xu, ⌈L/2⌉ nguyên liệu chính của bậc, từ +4 thêm (L − 3)·⌈t/3⌉ di vật. Thiên phú Thợ rèn giảm giá.
 - Cấp nâng đi theo món đồ (đổi ô, cất kho, giao dịch đều giữ). Chợ không nhận đồ đã nâng cấp.
 
 ## 6. Chiến đấu
@@ -179,7 +202,17 @@ Không PvP.
 - Nhân viên ổ quái (không di chuyển): Lõi ổ 500 máu (gọi 2 xác sống mỗi 12 giây, tối đa 6), Trứng 140 (nở sói mỗi 25 giây, tối đa 2), Cột tà thuật 260.
 - Quái bắn xa và pháp sư dưới 20% máu chạy lùi 2,5 giây.
 
-### Mạnh dần theo ngày
+### Cấp quái theo nơi
+
+- **Quanh nhà:** trong 30 ô của Lõi nhà hoặc khu dân cư, và mọi quái tìm tới người hay nhà (phá nhà, trăng máu, săn đêm, săn ngày 1–2, tấn công làng), mạnh theo ngày (bảng dưới), tương đương cấp 7 là cùng.
+- **Ngoài 30 ô:** cấp = 2 + 0,4 × số ô + vùng (ven sông 1, hoang dã 4, núi 10, thành phố 18), tối đa 60. Không bao giờ yếu hơn quái quanh nhà cùng ngày.
+- **Ổ quái** nguy hiểm 1–5: cấp 4, 11, 25, 42, 62. **Hầm ngục** nguy hiểm 1–5, tầng 1 → 10: cấp 8–20, 18–34, 32–50, 48–70, 68–100.
+- Boss du hành: cấp trung bình của người chơi + 2 (4–75). Hộ vệ cổ đại: cấp 50.
+- Máu và sát thương có đường cong riêng theo cấp (`LEVEL_HP`, `LEVEL_DAMAGE` trong `shared/worldLevel.ts`). Mốc cân bằng khi quái bằng cấp mình: quái thường 3–6 giây, tinh anh 12–25 giây, Chúa ổ đánh một mình 60–150 giây, chịu được 6–12 đòn.
+- **XP hạ quái:** +1,5% mỗi cấp quái trên 10 (tính tối đa cấp mình + 8); quái thấp hơn mình quá 10 cấp thì −5% mỗi cấp, còn ít nhất 10%.
+- **Đồ rơi** theo cấp nơi đó, tối đa cấp mình + 10.
+
+### Mạnh dần theo ngày (quanh nhà)
 
 `d = ngày − 1`. Đường cong có trần (`MONSTER_SCALING`): đầu + nhanh × min(d, mốc) + chậm × (d − mốc), không quá trần.
 
@@ -188,7 +221,6 @@ Không PvP.
 | Đêm | 1 + 0,25·d tới mốc 6, rồi +0,12/ngày, trần ×5 | 1,15 + 0,2·d tới mốc 6, rồi +0,08, trần ×3,5 |
 | Ngày | 1 + 0,08·d tới mốc 8, rồi +0,05, trần ×3 | 1 + 0,08·d tới mốc 8, rồi +0,04, trần ×2,2 |
 
-- Hộ vệ cổ đại không bị nhân.
 
 ### Tinh anh và vô địch
 
@@ -200,7 +232,7 @@ Không PvP.
 - Tỉ lệ tinh anh 2% ngày 1, +1,2% mỗi ngày (+1,5% mỗi tầng hầm), tối đa 22%; vô địch từ ngày 4 (hoặc tầng 3), tối đa 6%. Không bao giờ: boss, quân gọi, quái phá nhà, quái săn ngày 1–2.
 - Thuộc tính: 💨 Nhanh +30% tốc độ, 🛡️ Bọc giáp +40 giáp, 🧛 Hút máu 30%, ☠️ Có độc 40%, ⚡ Điên cuồng đánh nhanh hơn 40%, 💚 Tự hồi 2%/giây.
 - **Lao tới của tinh anh / vô địch cận chiến:** mỗi 7 giây, khi mục tiêu cách 3–7 ô, đánh dấu chỗ mục tiêu (vòng r 1,2), gồng 0,6 giây rồi lao 8 ô/giây (tối đa 5 ô); ai trong vòng trúng một đòn.
-- Mỗi con có **cấp** trên bảng tên: ngày + 2 × tầng hầm (+2 tinh anh, +4 vô địch).
+- Mỗi con có **cấp** trên bảng tên (thêm +2 tinh anh, +4 vô địch).
 
 ### Tốc độ và bỏ đuổi
 
@@ -312,7 +344,7 @@ Không PvP.
 | Món | Dùng để |
 |---|---|
 | 🟡 Xu | mua của thương nhân, nâng cấp, chế trang bị, nâng kỹ năng, thầy thuốc, trinh sát |
-| 💎 Di vật | nâng cấp +4/+5, trang bị bậc cao, Kiếm hộ vệ, Máy lọc tiên tiến |
+| 💎 Di vật | nâng cấp +4/+5, thỏi cổ đại và đồ từ bậc 7, lò cổ đại, tiến hóa lớp, Máy lọc tiên tiến |
 | 🧩 Mảnh kỹ năng | nâng cấp kỹ năng, chế cuộn kỹ năng |
 | 💠 Đá rèn | đổi dòng phụ của đồ |
 
@@ -475,7 +507,7 @@ Số là phần trăm mức tối đa.
 - **Địa hình:** núi (không đi qua, có đèo), nước nông (lội, chậm ×0,6), nước sâu (cần 🛶 Thuyền, chậm ×0,8), đường và vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường đổ nát, cửa khóa phòng thí nghiệm (cần 💳 Thẻ từ), ruộng.
 - **Cầu gãy:** đứng gần bấm E: 60 gỗ, 30 đá, 8 quặng sắt, +80 XP, cả server đi qua được.
 - **Sương mù bản đồ:** bản đồ M (kéo, lăn chuột hoặc chụm hai ngón để zoom, bấm địa điểm xem thẻ) chỉ hiện chỗ mình đã đi qua (bán kính 14 ô) cộng chỗ thành viên thị trấn đã đi. Thành phố, thị trấn, làng, đài phát thanh biết sẵn; chỗ khác phải tự tới gần, hỏi trinh sát (40 xu) hoặc dùng 🗺️ Bản đồ cũ.
-- **NPC** ở làng, trại, thị trấn (không bị đánh, bấm E): thương nhân, người giao nhiệm vụ, thầy thuốc (hồi đầy máu, chữa bệnh, 5 xu × cấp), thợ rèn (nâng cấp đồ), trinh sát, đài phát thanh, già làng.
+- **NPC** ở làng, trại, thị trấn (bấm E): thương nhân, người giao nhiệm vụ, thầy thuốc (hồi đầy máu, chữa bệnh, 5 xu × cấp), thợ rèn (sửa đồ, rèn thuê, nâng cấp), trinh sát, đài phát thanh, già làng, lính gác, thợ săn, kỹ sư, nông dân, chủ quán. Cách họ sống và chiến đấu ở mục 32.
 - **Nhiệm vụ phụ** (sổ nhiệm vụ phím **L**): mỗi người giao 3–5 nhiệm vụ gắn với nơi thật (dọn ổ gần, săn quái, mang đồ, tới nơi ẩn, sửa cầu, đọc ghi chép), tối đa 5 cùng lúc.
 - **Chuỗi đài phát thanh** (5 bước): tìm nguồn tín hiệu → bệnh viện → dọn ổ dưới bệnh viện (nhận Thẻ từ) → vào phòng thí nghiệm → đọc ghi chép cuối. Thưởng 1.500 XP, 300 xu, 2 di vật, bản thiết kế bậc 3, 3 tinh hoa.
 - **Ghi chép** 📜 (21 bài, câu chuyện "Dự án Bình Minh"): bấm E để đọc, lần đầu +15 XP, đọc lại ở Nhật ký (N).
@@ -488,7 +520,7 @@ Số là phần trăm mức tối đa.
 - **Dọn xong là xong mãi:** ổ không mọc lại, cả server được báo, người trong ổ được đưa ra sau 20 giây. Ổ trống người 10 phút khi chưa dọn xong thì làm lại từ đầu.
 - **Thưởng riêng từng người:** ai gây ít nhất 5% sát thương vào mục tiêu + Chúa ổ nhận một lần ở cửa ổ (E), lúc nào cũng được. Túi không đủ chỗ thì chưa nhận, không mất.
 
-| Nguy hiểm d | Xu | XP | Tinh hoa | Di vật | Cuộn kỹ năng | Cuộn lớp | Bản thiết kế | Trang bị |
+| Nguy hiểm d | Xu | XP | Tinh hoa | Di vật | Cuộn kỹ năng | Cuộn tiến hóa | Bản thiết kế | Trang bị |
 |---|---|---|---|---|---|---|---|---|
 | công thức | 30 + 30d | 120 + 100d | 1 + d | d + max(0, d − 2) | 40% + 10%·d | 5% + 3%·d | 35% + 10%·d | 30% + 12%·d |
 
@@ -511,7 +543,7 @@ Số là phần trăm mức tối đa.
 
 - Vào bằng cổng trên ổ đã dọn (vĩnh viễn, nhớ tầng sâu nhất đã tới) hoặc cổng thử của admin (20 phút). Đứng trong 3 ô bấm E; đã có người xuống sâu thì chọn tầng.
 - **10 tầng**, mỗi tầng 48 × 48 ô gồm phòng và hành lang, luôn tối. 6 + số tầng quái thường; **Chúa hầm ngục** ở phòng xa nhất cạnh cầu thang.
-- Quái trong hầm ×3 máu và sát thương; máu × (1 + 0,25·(tầng − 1)) × (1 + 0,08·(ngày − 1)), sát thương × (1 + 0,12·(tầng − 1)) × (1 + 0,1·(ngày − 1)), nhân thêm sức mạnh ổ. Quái thường tối đa 3,2 ô/giây (mục 7). Chúa hầm ngục thêm ×1,5 máu; tầng 10 ×2,5 máu, ×1,3 sát thương.
+- Cấp quái theo nguy hiểm của ổ và tầng (mục 7), không phụ thuộc ngày. Quái thường tối đa 3,2 ô/giây.
 - Quái nhận ra người trong 10 ô (cả qua tường) rồi đi vòng theo hành lang. Chúa hầm ngục chỉ đuổi trong 20 bước quanh chỗ của nó.
 - Hạ Chúa hầm ngục thì cầu thang mở cho mọi người trong hầm. Hạ Chúa tầng 10 là chinh phục, cả server được báo.
 - **Ra:** nút "🚪 Rời hầm ngục" (bấm 2 lần) hoặc E 2 lần ở lối ra; về ô cổng. Thoát game cũng về ô cổng.
@@ -521,8 +553,9 @@ Số là phần trăm mức tối đa.
 | Thưởng | |
 |---|---|
 | Mỗi quái thường | đồ rơi, XP × (1 + 0,2·(tầng − 1)), ⌈tầng/2⌉ xu, 3% + 1,5%·tầng di vật (tối đa 20%) |
-| Chúa hầm ngục (mỗi người góp ≥ 5%) | (20 + 10·tầng) × sức mạnh xu (tầng 10 ×2), 1 + ⌊tầng/2⌋ di vật (tầng 10 +2), (60 + 30·tầng) × sức mạnh XP, tinh hoa 1 + ⌊tầng/3⌋, trang bị 15% + 5%·tầng (tầng 1–3 bộ Thợ săn, 4–7 Tinh thạch, 8–10 Cổ vương; tầng 10 chắc chắn một món Cổ vương) |
+| Chúa hầm ngục (mỗi người góp ≥ 5%) | (20 + 10·tầng) × sức mạnh xu (tầng 10 ×2), 1 + ⌊tầng/2⌋ di vật (tầng 10 +2), (60 + 30·tầng) × sức mạnh XP, tinh hoa 1 + ⌊tầng/3⌋, trang bị 15% + 5%·tầng theo cấp của tầng (mục 29; tầng 10 chắc chắn một món bậc cao nhất cho phép), nguyên liệu rèn hiếm và bản vẽ |
 
+- Xu và XP nhân thêm theo cấp nội dung (cấp 30 ×1,3, 60 ×1,75, 100 ×2,35), tính tối đa cấp mình + 10. Ổ quái, sự kiện, nhiệm vụ phụ, rương, Hộ vệ cũng vậy.
 - Túi đầy thì phần không vừa bị mất.
 
 ## 21. Sự kiện thế giới
@@ -540,7 +573,7 @@ Sự kiện xảy ra lặp lại theo thời gian thế giới (khi có người
 
 - 9 loại theo nơi: thường (bãi trống, ven đường), tiếp tế (trại, nhà gỗ, trang trại, bờ sông), kho (nhà đổ nát), và theo tòa nhà: y tế, đồ ăn, dụng cụ, công nghiệp, cảnh sát, nước.
 - Chỉ thấy khi đến gần. Đứng trong 3 ô bấm E, mở mất vài giây, bị hủy nếu đi xa, chết hoặc bị đánh.
-- Đồ tối đa bậc D (cuộn kỹ năng, cuộn lớp), bản thiết kế bậc 1–3 tùy loại rương, trang bị tối đa Hiếm; không có di vật, Kiếm hộ vệ, Thẻ từ.
+- Đồ tối đa bậc D (cuộn kỹ năng, cuộn tiến hóa), bản thiết kế bậc 1–3 tùy loại rương, trang bị tối đa Hiếm; không có di vật, Thẻ từ.
 - Mở xong, 15 phút sau rương mới xuất hiện ở chỗ khác cùng loại, không trong 3 ô cửa ổ quái.
 
 ## 23. Nhiệm vụ cốt truyện
@@ -557,65 +590,98 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 | 6 | Nước sạch | 30 XP, bản thiết kế Luống đất, 3 hạt cà rốt |
 | 7 | Dựng tường (8 tường gỗ) | 30 XP, 10 xu |
 | 8 | Cửa gỗ | 20 XP |
-| 9 | Cung tên (có Cung gỗ hoặc Gậy gỗ) | 20 XP |
-| 10 | Đêm đầu tiên | 40 XP, 10 xu, bản thiết kế Cần câu |
-| 11 | Chọn con đường (nhận Cuộn lớp tự chọn) | 20 XP |
-| 12 | Câu cá | 25 XP, bản thiết kế Giàn phơi |
-| 13 | Giấc ngủ | 20 XP, bản thiết kế Áo ấm |
-| 14 | Vụ mùa đầu | 40 XP, 15 xu, bản thiết kế Thuốc thảo dược |
-| 15 | Sửa tường | 15 XP |
-| 16 | Bàn chế tạo | 20 XP |
+| 9 | Bàn chế tạo | 20 XP |
+| 10 | Cung tên (có một vũ khí bắn xa hoặc phép) | 20 XP |
+| 11 | Đêm đầu tiên | 40 XP, 10 xu, bản thiết kế Cần câu |
+| 12 | Thức tỉnh (cấp 5, chọn lớp) | 20 XP |
+| 13 | Câu cá | 25 XP, bản thiết kế Giàn phơi |
+| 14 | Giấc ngủ | 20 XP, bản thiết kế Áo ấm |
+| 15 | Vụ mùa đầu | 40 XP, 15 xu, bản thiết kế Thuốc thảo dược |
+| 16 | Sửa tường | 15 XP |
 | 17 | Thợ săn (hạ 5 quái) | 30 XP, 10 xu |
 | 18 | Trao đổi (Chợ hoặc giao dịch) | 30 XP, 10 xu |
 | 19 | Tường đá (6 cái) | 50 XP, 15 xu |
 | 20 | Đêm thứ hai | 60 XP, 15 xu |
 | 21 | Kho báu (mở một rương) | 40 XP, 15 xu |
-| 22 | Thám hiểm (tự tìm 3 địa điểm) | 60 XP, 20 xu, Bản đồ cũ |
-| 23 | Dọn ổ quái | 150 XP, 40 xu |
-| 24 | Đêm trăng máu | 150 XP, 40 xu |
-| 25 | Tháp canh | 120 XP, 50 xu |
-| 26 | Hộ vệ cổ đại | 300 XP, 100 xu |
+| 22 | Lò rèn đầu tiên | 60 XP, 20 xu, 6 quặng đồng, 4 than |
+| 23 | Thám hiểm (tự tìm 3 địa điểm) | 60 XP, 20 xu, Bản đồ cũ |
+| 24 | Dọn ổ quái | 150 XP, 40 xu |
+| 25 | Đêm trăng máu | 150 XP, 40 xu |
+| 26 | Tháp canh | 120 XP, 50 xu |
+| 27 | Đồ sắt (có một món bậc 3 trở lên) | 150 XP, 50 xu |
+| 28 | Giữ lưỡi bén (sửa một món đồ) | 60 XP, 20 xu |
+| 29 | Người bảo vệ (giúp giữ một khu dân cư) | 200 XP, 60 xu |
+| 30 | Kẻ dày dạn (cấp 20) | 300 XP, 100 xu |
+| 31 | Hộ vệ cổ đại | 1.500 XP, 300 xu |
 
 - **📔 Nhật ký** (phím N): lời người đi trước, mở dần theo nhiệm vụ, và các ghi chép đã đọc.
 
 ## 24. Lớp nhân vật
 
-- Nhân vật mới là **🧍 Người sống sót**: chỉ số 5 đều (mỗi cấp +0,4 mỗi chỉ số), chỉ kỹ năng chung, không nội tại.
-- **Cuộn lớp** 📜: dùng (F hoặc chuột phải) để mở khóa lớp đó và chuyển sang nó; cần 10 giây không đánh nhau. Cuộn của lớp đã mở bị từ chối (giữ cuộn). Lần đầu mở một lớp được vũ khí khởi đầu và học miễn phí kỹ năng đầu của lớp.
-- Nhiệm vụ "Chọn con đường" cho một cuộn tự chọn trong 4 lớp bậc F.
-- **Đổi lớp** ở bảng Nhân vật (O): sang lớp đã mở, còn sống, 10 giây không đánh nhau, miễn phí. Điểm chỉ số và thanh kỹ năng nhớ riêng từng lớp.
+### Hành trình
 
-| Lớp | Bậc | Nội tại |
-|---|---|---|
-| ⚔️ Chiến binh | F | cận chiến +15%; mỗi quái quanh 3 ô sau con đầu +5% (tối đa +20%) |
-| 🏹 Xạ thủ | F | cung +15%, chí mạng +10%, bắn xa +1,5 ô; +15% lên mục tiêu bị đánh dấu |
-| 🛡️ Hộ vệ | F | thủ ×1,25 và +10; nhận ít hơn 10% |
-| 🌿 Druid | F | hồi máu ×1,25; phép +15%; kỹ năng tốn ít hơn 20% thể lực |
-| 🐾 Thợ săn | E | cung +10%; +25% lên thú; thú rơi thêm thịt, da |
-| ⛏️ Thợ khai thác | E | sức thu thập +2; XP thu thập +25%; đánh bằng rìu cuốc +15% |
-| 🔧 Kỹ sư | D | kỹ năng tầm xa +10%; tháp +40%; sửa công trình rẻ hơn |
-| ⚕️ Thầy lang | D | hồi máu ×1,4; đồ ăn, thuốc hồi thêm 50%; bệnh hết nhanh gấp đôi |
-| 🗡️ Sát thủ | C | cận chiến +10%; chí mạng +15%, sát thương chí mạng +50%; đòn đầu vào quái đầy máu ×1,5 |
-| 🔥 Pháp sư nguyên tố | C | phép +25%; hồi chiêu phép −10% |
-| 👻 Triệu hồi sư (ẩn) | B | phép +10%; vật triệu hồi mạnh và ở lâu ×1,5 |
-| 🌳 Kiếm thánh rừng (ẩn) | A | cận chiến và phép +20%; hồi máu ×1,2; +10 thủ |
-| 🌙 Kẻ gác đêm (ẩn) | S | ban đêm +30% sát thương, nhận ít hơn 20% |
-| 🌍 Người lữ hành vĩnh cửu (ẩn) | SSS | mọi sát thương +15%; chạy nhanh +10%; XP +10% |
+Người sống sót (cấp 1–4, chưa có lớp) → **thức tỉnh** ở cấp 5 → lớp cơ bản → tiến hóa (cấp 20) → cao cấp (cấp 40) → huyền thoại (cấp 80). Mỗi nhân vật đi **một dòng lớp duy nhất**, không đổi qua lại.
 
-- Vũ khí khởi đầu: Chiến binh, Kỹ sư, Sát thủ, Kiếm thánh Kiếm đá; Xạ thủ, Thợ săn Cung gỗ + mũi tên; Hộ vệ, Kẻ gác đêm Giáo; Druid, Thầy lang, Pháp sư, Triệu hồi sư Gậy gỗ.
-- **Cuộn lớp rơi** (mỗi người góp sức): rương 2% (E 80%, D 20%), Chúa ổ 6% (E 30%, D 40%, C 30%), Chúa hầm ngục 6% + 1%/tầng (D, C), Hộ vệ cổ đại 20% (C); cộng tỉ lệ trong thưởng ổ quái. Cuộn Thợ săn, Thợ khai thác bán ở thương nhân thị trấn (800 xu).
-- **Lớp ẩn** không có cuộn rơi. Bảng O hiện "❔ ???" và gợi ý; đủ điều kiện thì tự mở khóa, học 4 kỹ năng thường, cả server được báo.
+- **Người sống sót:** chỉ số 5 đều, chỉ kỹ năng chung, không nội tại.
+- **Thức tỉnh:** từ cấp 5, bấm nút trên HUD hoặc ở bảng O, không làm được khi vừa đánh nhau. Chọn 1 trong 5 lớp cơ bản, rồi tự tay quay **hai vòng**: **bậc lớp** (F → SSS), rồi một thiên phú ở bậc đó (mục 26). Chưa quay thì là bậc F. Được vũ khí khởi đầu và học miễn phí kỹ năng đầu của lớp.
+- Lớp, giai đoạn, bậc lớp, cấp nhân vật và độ thông thạo là năm thứ riêng. Tiến hóa không quay lại và không đổi bậc.
 
-| Lớp ẩn | Điều kiện |
-|---|---|
-| Triệu hồi sư | cấp 12, đã mở Druid, xuống tới tầng 5 hầm ngục |
-| Kiếm thánh rừng | cấp 15, đã mở Chiến binh, tự đốn 1000 cây |
-| Kẻ gác đêm | cấp 18, sống tới bình minh sau đêm trăng máu đã đứng ngoài mọi đất riêng ít nhất 90 giây |
-| Người lữ hành vĩnh cửu | cấp 25, đã mở 4 lớp, đi bộ 50.000 ô, đã tới rừng, núi đá và đồng cỏ |
+### Các lớp
+
+| Giai đoạn | Lớp | Tiến hóa từ | Nội tại |
+|---|---|---|---|
+| 1 | ⚔️ Chiến binh | | cận chiến +15%; mỗi quái quanh 3 ô sau con đầu +5% (tối đa +20%) |
+| 1 | 🏹 Xạ thủ | | cung +15%, chí mạng +10%, bắn xa +1,5 ô; +15% lên mục tiêu bị đánh dấu |
+| 1 | 🔮 Pháp sư | | phép +12%; kỹ năng tốn ít hơn 10% thể lực |
+| 1 | ⚕️ Thầy thuốc | | hồi máu ×1,4; đồ ăn, thuốc hồi thêm 50% máu; bệnh hết nhanh gấp đôi |
+| 1 | 👻 Triệu hồi sư | | phép +10%; vật triệu hồi mạnh và ở lâu ×1,5 |
+| 2 | 🛡️ Hiệp sĩ | Chiến binh | thủ ×1,25 và +10; nhận ít hơn 10% |
+| 2 | 🪓 Cuồng chiến binh | Chiến binh | cận chiến +18%; sát thương chí mạng +25% |
+| 2 | ⛏️ Thợ khai thác | Chiến binh | sức thu thập +2; XP thu thập +25%; đánh bằng rìu cuốc +15% |
+| 2 | 🐾 Thợ săn | Xạ thủ | cung +10%; +25% lên thú; thú rơi thêm thịt, da |
+| 2 | 🗡️ Sát thủ | Xạ thủ | cận chiến +10%; chí mạng +15%, sát thương chí mạng +50%; đòn đầu vào quái đầy máu ×1,5 |
+| 2 | 🔥 Pháp sư nguyên tố | Pháp sư | phép +25%; hồi chiêu phép −10% |
+| 2 | 🔧 Kỹ sư | Pháp sư | kỹ năng tầm xa +10%; tháp +40%; sửa công trình rẻ một nửa |
+| 2 | 🌿 Druid | Thầy thuốc | hồi máu ×1,25; phép +15%; kỹ năng tốn ít hơn 20% thể lực |
+| 2 | 💀 Tử linh sư | Triệu hồi sư | phép +15%; hồi máu ×1,1 |
+| 3 | 🌳 Kiếm sư | Hiệp sĩ, Cuồng chiến binh | cận chiến và phép +20%; hồi máu ×1,2; +10 thủ |
+| 3 | 🌙 Kẻ gác đêm | mọi lớp giai đoạn 2 | ban đêm +30% sát thương, nhận ít hơn 20% |
+| 4 | 🌍 Người lữ hành vĩnh cửu | Kiếm sư, Kẻ gác đêm | mọi sát thương +15%; chạy nhanh +10%; XP +10% |
+
+### Tiến hóa
+
+- Ở bảng O, cần 10 giây không đánh nhau. Giữ bậc, thông thạo, thiên phú, kỹ năng, điểm chỉ số. Cuộn và nguyên liệu chỉ mất khi tiến hóa.
+
+| Tới | Cấp | Thông thạo | Cần thêm | Đường tắt theo bậc |
+|---|---|---|---|---|
+| Giai đoạn 2 | 20 | 5 | Cuộn tiến hóa của lớp, 200–300 xu và vài nguyên liệu | bậc B trở lên không cần nguyên liệu |
+| Kiếm sư | 40 | 12 | Cuộn tiến hóa, 3 di vật, 4 da sói hóa ác, 1.500 xu | bậc B trở lên: cấp 36 |
+| Kẻ gác đêm | 40 | 12 | 3 tinh chất bóng tối, 1.000 xu; đứng ngoài đất riêng ít nhất 90 giây trong đêm trăng máu và sống tới bình minh | bậc B trở lên: cấp 36 |
+| Người lữ hành vĩnh cửu | 80 | 18 | 10 di vật, 5.000 xu; đi bộ 50.000 ô, tới cả rừng, núi đá, đồng cỏ | bậc SSS không cần thành tích |
+
+- **Cuộn tiến hóa** rơi từ: rương 3%, boss du hành 6%, Chúa hầm ngục 6% + 1% mỗi tầng, Hộ vệ cổ đại 20%, thưởng ổ quái. Cuộn Thợ săn, Thợ khai thác bán ở thương nhân thị trấn (800 xu).
+
+### Bậc lớp
+
+Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nào cũng tới được mọi lớp.
+
+| | F | E | D | C | B | A | S | SS | SSS |
+|---|---|---|---|---|---|---|---|---|---|
+| Điểm chỉ số chính | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| Nội tại × | 1 | 1,04 | 1,08 | 1,12 | 1,16 | 1,2 | 1,24 | 1,28 | 1,32 |
+| Cấp kỹ năng tối đa | 5 | 5 | 5 | 5 | 6 | 6 | 7 | 7 | 8 |
+| XP thông thạo × | 1 | 1,05 | 1,1 | 1,15 | 1,2 | 1,25 | 1,3 | 1,35 | 1,4 |
+
+- Bậc S có một nét riêng nhỏ của dòng lớp, SS thêm nét thứ hai, SSS mở đường tắt lên lớp huyền thoại.
+
+### Thông thạo lớp
+
+- Cấp 1–20, giữ nguyên khi tiến hóa. Từ cấp L cần 50 + 30 × L XP. Mỗi 2 cấp +1 điểm chỉ số.
+- XP: bằng XP gốc của quái hạ được, 100 mỗi lần góp sức hạ boss hoặc dọn ổ, 2 mỗi lần dùng kỹ năng khi đang đánh nhau.
 
 ## 25. Chỉ số
 
-- 5 chỉ số: 💪 STR, 💨 AGI, ❤️ VIT, 🔮 INT, ⚡ END. Tổng = chỉ số lớp theo cấp + điểm tự cộng (2 mỗi cấp, bảng O) + đồ. Đặt lại điểm miễn phí khi 10 giây không đánh nhau.
+- 5 chỉ số: 💪 STR, 💨 AGI, ❤️ VIT, 🔮 INT, ⚡ END. Tổng = chỉ số lớp theo cấp + bậc lớp + điểm tự cộng + đồ. Điểm tự cộng: 2 mỗi cấp tới cấp 30, sau đó 1 mỗi cấp, thêm điểm ở mốc cấp (cấp 100: 148 điểm) và từ thông thạo. Từ cấp 31 chỉ số lớp tăng chậm một nửa. Đặt lại điểm miễn phí khi 10 giây không đánh nhau.
 
 | Chỉ số | Mỗi điểm |
 |---|---|
@@ -629,15 +695,19 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 
 ## 26. Bậc, thiên phú, vòng quay
 
-- 8 bậc: **F, E, D, C, B, A, S, SSS**. Lớp, kỹ năng, thiên phú đều có bậc.
-- **Vòng quay thiên phú:** mỗi nhân vật quay một lần sau khi chọn ngoại hình. Server lưu kết quả trước khi vòng quay chạy hình.
+- 9 bậc: **F, E, D, C, B, A, S, SS, SSS**. Bậc lớp, kỹ năng, thiên phú đều dùng thang này.
+- **Vòng quay** (`shared/wheel.ts`): sau khi thức tỉnh ở cấp 5, mỗi nhân vật quay **bậc lớp** một lần rồi quay **thiên phú** một lần.
+  - Người chơi tự quay: nhấn giữ vòng quay (hoặc nút, phím Cách) để lấy lực, thả ra thì vòng quay chậm dần rồi dừng. Ô nằm dưới kim lúc dừng là kết quả; không có số ngẫu nhiên nào khác.
+  - Ô của vòng bậc rộng đúng bằng tỉ lệ dưới đây. Vòng thiên phú có 42 ô bằng nhau. Dải phóng to dưới vòng cho thấy rõ các ô hẹp.
+  - Server tính góc và lực theo đồng hồ của nó lúc nhấn và lúc thả, rồi lưu trước khi báo. Lệch 1 phần nghìn giây là lệch khoảng 2–4°, nên không ngắm được.
+  - Bấm "Để sau" thì lượt quay vẫn còn: mở lại ở nút "Vòng quay" trên HUD hoặc bảng T. Nhân vật cũ có lớp mà chưa từng quay cũng quay được.
 
-| F | E | D | C | B | A | S | SSS |
-|---|---|---|---|---|---|---|---|
-| 40% | 25% | 15% | 10% | 6% | 3% | 0,9% | 0,1% |
+| F | E | D | C | B | A | S | SS | SSS |
+|---|---|---|---|---|---|---|---|---|
+| 40% | 25% | 15% | 10% | 6% | 2,9% | 0,8% | 0,25% | 0,05% |
 
-- Kết quả là một thiên phú ngẫu nhiên (42 loại) ở bậc đó, là **bậc gốc** (đặt lại không mất). Bậc A trở lên được báo lên chat.
-- Hiệu ứng: bậc F = 1 cấp trong bảng dưới, E 2, D 3, C 4, B 5, A 6, S 7, SSS 8. Có giới hạn để không quá đà (hồi đòn còn ít nhất 55%, sát thương nhận ít nhất 40%, chạy nhanh tối đa +16%, giảm giá mua tối đa 30%…).
+- Thiên phú quay được ở đúng bậc lớp, là **bậc gốc** (đặt lại không mất). Bậc A trở lên được báo lên chat.
+- Hiệu ứng: bậc F = 1 cấp trong bảng dưới, E 2, D 3, C 4, B 5, A 6, S 7, SS 8, SSS 9. Có giới hạn để không quá đà (hồi đòn còn ít nhất 55%, sát thương nhận ít nhất 40%, chạy nhanh tối đa +16%, giảm giá mua tối đa 30%…).
 - **✨ Tinh hoa:** +3 mỗi cấp; Chúa ổ 2, Chúa hầm ngục 1 + ⌊tầng/3⌋, Hộ vệ cổ đại 5, ổ quái 1 + nguy hiểm.
 - Học thiên phú mới (bậc F): 8 tinh hoa, cần đủ cấp. Nâng bậc: F→E 5, E→D 10, D→C 20, C→B 35, B→A 60. Tinh hoa chỉ nâng tới bậc A.
 - Đặt lại (10 giây không đánh nhau): về bậc gốc, trả lại toàn bộ tinh hoa.
@@ -656,11 +726,11 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 
 ## 27. Kỹ năng
 
-- Thanh kỹ năng 4 ô: **Q, Z, X, V** (ngắm theo con trỏ). Bảng kỹ năng phím **J**. Chỉ dùng được kỹ năng chung và kỹ năng của lớp đang dùng. Thanh chỉ chứa một tuyệt kỹ.
+- Thanh kỹ năng 4 ô: **Q, Z, X, V** (ngắm theo con trỏ). Bảng kỹ năng phím **J**. Dùng được kỹ năng chung và kỹ năng của mọi lớp trong dòng của mình. Thanh chứa một tuyệt kỹ, từ cấp 60 là hai.
 - Server kiểm tra: đã học, đủ cấp, trên thanh, hồi chiêu riêng và hồi chung 1 giây, thể lực, mũi tên, vũ khí đúng loại, tầm. Mỗi lần dùng tính như một đòn (hồi đòn, chậm người). Sát thương kỹ năng đi qua công thức chung.
-- **📃 Cuộn kỹ năng:** dùng để học ở cấp 1 (cần lớp đã mở hoặc kỹ năng chung, đủ cấp mở; không đủ thì giữ cuộn). Cuộn của kỹ năng đã học đổi thành **🧩 Mảnh**: F 2, E 3, D 5, C 8, B 12, A 20, S 35, SSS 60.
-- **Nâng kỹ năng** cấp 1 → 5 (bảng J, ở đâu cũng được): từ cấp L tốn mảnh (F 3, E 4, D 6, C 8, B 10, A 14, S 20, SSS 30) × L và 20 × L × bậc (F = 1 … SSS = 8) xu. Cấp 4–5: sát thương, hồi máu +12% mỗi cấp, hồi chiêu −8% mỗi cấp.
-- **Chế cuộn:** đổi mảnh lấy cuộn tự chọn (kỹ năng chung hoặc lớp đã mở): F 10, E 15, D 25, C 40, B 60, A 100. Bậc S, SSS không chế được.
+- **📃 Cuộn kỹ năng:** dùng để học ở cấp 1 (cần lớp trong dòng của mình hoặc kỹ năng chung, đủ cấp mở; không đủ thì giữ cuộn). Cuộn của kỹ năng đã học đổi thành **🧩 Mảnh**: F 2, E 3, D 5, C 8, B 12, A 20, S 35, SS 45, SSS 60.
+- **Nâng kỹ năng** tới cấp tối đa theo bậc lớp (5–8, từ cấp nhân vật 80 thêm 1, không quá 8), ở bảng J: từ cấp L tốn mảnh (F 3, E 4, D 6, C 8, B 10, A 14, S 20, SS 25, SSS 30) × L và 20 × L × số thứ tự bậc (F = 1 … SSS = 9) xu. Từ cấp 4: sát thương, hồi máu +12% mỗi cấp, hồi chiêu −8% mỗi cấp.
+- **Chế cuộn:** đổi mảnh lấy cuộn tự chọn (kỹ năng chung hoặc dòng lớp của mình): F 10, E 15, D 25, C 40, B 60, A 100. Bậc S, SS, SSS không chế được.
 - Nhân vật mới biết sẵn **Lấy hơi**.
 
 | Nguồn | Cuộn | Bậc cuộn | Mảnh |
@@ -671,29 +741,34 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 | Rương | 5% | F 30%, E 45%, D 25% | 25%: 1–2 |
 | Chúa ổ | 30% | C 50%, B 35%, A 15% | 4–8 |
 | Chúa hầm ngục | 25% + 2%/tầng | C 40%, B 38%, A 20%, S 2% | 3–6 |
-| Hộ vệ cổ đại | 40% | A 80%, S 17%, SSS 3% | 10 |
+| Hộ vệ cổ đại | 40% | A 80%, S 15%, SS 3%, SSS 2% | 10 |
 
-- 60% cuộn rơi là kỹ năng chung hoặc của lớp mình đã mở. Cuộn bậc B trở lên được báo lên chat. Cuộn S, SSS gắn với nhân vật (không giao dịch, không bán).
+- 60% cuộn rơi là kỹ năng chung hoặc của dòng lớp mình. Cuộn bậc B trở lên được báo lên chat. Cuộn S, SS, SSS gắn với nhân vật (không giao dịch, không bán).
 
-| Lớp | Kỹ năng (bậc, cấp mở) |
+Kỹ năng cuối của mỗi lớp là **tuyệt kỹ**.
+
+| Lớp | Kỹ năng (bậc) |
 |---|---|
-| Chung | 🌬️ Lấy hơi (F, 2); 👁️ Tập trung (E, 6); 💚 Cấp cứu (D, 10) |
-| Chiến binh | 💥 Trọng kích (F); 🌀 Lốc xoáy (E); 😡 Cuồng chiến (D); 🔨 Phá giáp (C); 🪓 Kết liễu (C); 🌋 Địa chấn (A, tuyệt kỹ) |
-| Xạ thủ | ➶ Tên xuyên (F); 💨 Lộn tránh (E); 🎯 Mưa tên (D); 🎯 Dấu thợ săn (D); 🧨 Tên nổ (C); 🌧️ Bão tên (A, tuyệt kỹ) |
-| Hộ vệ | 🛡️ Húc khiên (F); 😤 Khiêu khích (E); ✨ Hào quang hộ thể (D); 🧱 Tường sắt (C); 🔁 Phản đòn (C); 🏰 Thành lũy (A, tuyệt kỹ) |
-| Druid | 🌸 Bùng nổ tự nhiên (F); 🌵 Gai độc (E); 🌱 Rễ trói (D); 💞 Vòng hồi phục (C); 🦉 Linh thú (C); 🌪️ Thịnh nộ thiên nhiên (A, tuyệt kỹ) |
-| Thợ săn | 🕸️ Bẫy thú; 🏹 Tên tẩm độc; 🐕 Gọi chó săn; 🎯 Loạt tên; 🐺 Kẻ săn mồi đỉnh cao (tuyệt kỹ) |
-| Thợ khai thác | 🪓 Bổ củi; ⛏️ Đào sâu; ⛰️ Ném đá; 🦶 Dậm đất; 🏔️ Lở núi (tuyệt kỹ) |
-| Kỹ sư | 💣 Bom lửa; 🗼 Máy bắn tự động; ⚡ Bẫy điện; 🔩 Giáp gia cố; 💥 Pháo kích (tuyệt kỹ) |
-| Thầy lang | 💗 Chữa thương; ✨ Thanh tẩy; ☁️ Khí độc; 💞 Vòng sinh mệnh; 🌟 Thánh địa (tuyệt kỹ) |
-| Sát thủ | 🗡️ Đâm lén; 👤 Bước bóng; 🔪 Phi dao; 🧪 Tẩm độc; 💀 Vũ điệu tử thần (tuyệt kỹ) |
-| Pháp sư nguyên tố | 🔥 Cầu lửa; ❄️ Băng giá; ⚡ Sét đánh; 🔰 Lá chắn nguyên tố; ☄️ Mưa thiên thạch (tuyệt kỹ) |
-| Triệu hồi sư | 🐺 Sói linh hồn; 👻 Hồn tiễn; 🛡️ Khiên linh hồn; 💀 Gặt hồn; 👥 Đạo quân linh hồn (tuyệt kỹ) |
-| Kiếm thánh rừng | 🍃 Kiếm lá; 🌳 Rừng ôm ấp; 🌿 Lốc gai; 🌲 Rễ cổ thụ; ⚔️ Phán quyết đại ngàn (tuyệt kỹ) |
-| Kẻ gác đêm | 🌙 Trảm nguyệt; 🕯️ Canh đêm; 🌑 Săn trong bóng tối; 🏮 Đèn trấn yểm; 🌌 Đêm vĩnh hằng (tuyệt kỹ) |
-| Người lữ hành vĩnh cửu | 👣 Đòn lữ khách; 🌬️ Bộ pháp gió; 🌠 Mưa sao; ⏳ Vô thời hạn; 🌍 Tận cùng thế giới (tuyệt kỹ) |
+| Chung | 🌬️ Lấy hơi F; 👁️ Tập trung E; 💚 Cấp cứu D |
+| Chiến binh | 💥 Trọng kích F; 🌀 Lốc xoáy E; 😡 Cuồng chiến D; 🔨 Phá giáp C; 🪓 Kết liễu C; 🌋 Địa chấn A |
+| Xạ thủ | ➶ Tên xuyên F; 💨 Lộn tránh E; 🎯 Mưa tên D; 🎯 Dấu thợ săn D; 🧨 Tên nổ C; 🌧️ Bão tên A |
+| Pháp sư | ✴️ Tia ma pháp F; 💫 Bùng nổ ma lực E; 🔵 Cầu ma pháp D; 🔰 Lá chắn ma pháp C; 🌌 Bão ma pháp A |
+| Thầy thuốc | 💗 Chữa thương F; ✨ Thanh tẩy E; ☁️ Khí độc D; 💞 Vòng sinh mệnh C; 🌟 Thánh địa A |
+| Triệu hồi sư | 👻 Hồn tiễn F; 🐺 Sói linh hồn E; 🛡️ Khiên linh hồn D; 💀 Gặt hồn C; 👥 Đạo quân linh hồn A |
+| Hiệp sĩ | 🛡️ Húc khiên F; 😤 Khiêu khích E; ✨ Hào quang hộ thể D; 🧱 Tường sắt C; 🔁 Phản đòn C; 🏰 Thành lũy A |
+| Cuồng chiến binh | 🌪️ Chém liều E; 🩸 Cuồng huyết E; 💥 Nện đất D; 📣 Tiếng gầm D; 😈 Cuồng sát A |
+| Thợ khai thác | 🪓 Bổ củi E; ⛏️ Đào sâu E; 🥌 Ném đá D; 🦶 Dậm đất D; 🏔️ Lở núi B |
+| Thợ săn | 🕸️ Bẫy thú E; 🏹 Tên tẩm độc E; 🐕 Gọi chó săn D; 🎯 Loạt tên D; 🐺 Kẻ săn mồi đỉnh cao B |
+| Sát thủ | 🗡️ Đâm lén C; 👤 Bước bóng C; 🔪 Phi dao B; 🧪 Tẩm độc B; 💀 Vũ điệu tử thần A |
+| Pháp sư nguyên tố | 🔥 Cầu lửa C; ❄️ Băng giá C; ⚡ Sét đánh B; 🔰 Lá chắn nguyên tố B; ☄️ Mưa thiên thạch A |
+| Kỹ sư | 💣 Bom lửa D; 🗼 Máy bắn tự động D; ⚡ Bẫy điện C; 🔩 Giáp gia cố C; 💥 Pháo kích A |
+| Druid | 🌸 Bùng nổ tự nhiên F; 🌵 Gai độc E; 🌱 Rễ trói D; 💞 Vòng hồi phục C; 🦉 Linh thú C; 🌪️ Thịnh nộ thiên nhiên A |
+| Tử linh sư | 🦴 Giáo xương E; 🧟 Gọi xác E; 🖤 Hút sinh lực D; ☠️ Nổ xác C; ⚰️ Đạo quân tử thi A |
+| Kiếm sư | 🍃 Kiếm lá A; 🌳 Rừng ôm ấp A; 🌿 Lốc gai A; 🌲 Rễ cổ thụ S; ⚔️ Phán quyết đại ngàn S |
+| Kẻ gác đêm | 🌙 Trảm nguyệt A; 🕯️ Canh đêm A; 🌑 Săn trong bóng tối S; 🏮 Đèn trấn yểm S; 🌌 Đêm vĩnh hằng SS |
+| Người lữ hành vĩnh cửu | 👣 Đòn lữ khách S; 🌬️ Bộ pháp gió S; 🌠 Mưa sao S; ⏳ Vô thời hạn SSS; 🌍 Tận cùng thế giới SSS |
 
-- Tuyệt kỹ mở ở cấp 15. Số liệu từng kỹ năng ở `shared/skills.ts`; bảng J hiện đủ.
+- Tuyệt kỹ học từ cấp 25 (lớp cơ bản), 40 (giai đoạn 2), 60 (giai đoạn 3 và 4). Kỹ năng giai đoạn 2 học từ cấp 20–35, giai đoạn 3 từ 36–54. Số liệu ở `shared/skills.ts`; bảng J hiện đủ.
 
 ## 28. Hiệu ứng trạng thái
 
@@ -709,24 +784,109 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 - **Giảm dần khống chế:** cùng nhóm (choáng + trói một nhóm, chậm riêng) lần 2 trong 12 giây còn 50%, lần 3 còn 25%, rồi miễn nhiễm tới hết 12 giây.
 - Người chơi không bao giờ bị choáng hay trói bởi quái (thành chậm 50%).
 
-## 29. Trang bị và độ hiếm
+## 29. Trang bị, rèn đồ, độ bền
 
-- 5 ô: **Vũ khí, Áo giáp, Găng tay, Giày, Áo khoác**. Chuột phải để mặc; bấm ô đang mặc để tháo.
+### Bốn thứ riêng của một món đồ
+
+- **Bậc** (1–10): chỉ số gốc, cấp để dùng, nguyên liệu. **Độ hiếm:** hệ số và dòng phụ ngẫu nhiên. **Chất lượng:** tay nghề người rèn. **Nâng cấp** +1 → +5 (mục 5). Mỗi thứ nhân đúng một lần.
+
+| Bậc | Tên | Cấp dùng | Cấp thợ rèn | Sát thương × | Giáp × | Độ bền gốc |
+|---|---|---|---|---|---|---|
+| 1 | Thô sơ | 1 | 1 | 1 | 1 | 160 |
+| 2 | Đồng | 5 | 10 | 1,25 | 1,6 | 220 |
+| 3 | Sắt | 10 | 20 | 1,55 | 2,3 | 290 |
+| 4 | Thép | 20 | 30 | 1,95 | 3,2 | 370 |
+| 5 | Gia cường | 30 | 40 | 2,4 | 4,2 | 460 |
+| 6 | Phù phép | 40 | 50 | 2,95 | 5,3 | 560 |
+| 7 | Cổ đại | 55 | 65 | 3,6 | 6,6 | 680 |
+| 8 | Anh hùng | 70 | 75 | 4,3 | 8 | 820 |
+| 9 | Truyền kỳ | 85 | 90 | 5,1 | 9,6 | 980 |
+| 10 | Thần khí | 100 | 100 | 6 | 11,5 | 1200 |
+
+- Chưa đủ cấp dùng thì không mặc được; vũ khí đánh như tay không.
+
+### 12 loại vũ khí (số ở bậc 1)
+
+| Vũ khí | Sát thương / hồi đòn | Tầm | Riêng |
+|---|---|---|---|
+| 🗡️ Kiếm | 12 / 0,55 | 1,7 | đòn thứ 3 liên tiếp ×1,4 và chém rộng |
+| ⚔️ Đại kiếm (2 tay) | 24 / 1,1 | 2 | giữ để tích lực 1 giây: ×0,8 → ×2, đầy lực thì quét rộng |
+| 🪓 Rìu chiến | 16 / 0,8 | 1,6 | mỗi đòn trừ 8 giáp mục tiêu, tối đa 40, 6 giây |
+| 🔱 Giáo (2 tay) | 15 / 0,8 | 2,6 | đâm xuyên mọi quái trên một đường, đẩy lùi nhẹ |
+| 🔨 Búa chiến (2 tay) | 22 / 1,1 | 1,7 | 25% choáng 1 giây, đẩy lùi |
+| 🔪 Dao găm | 7 / 0,36 | 1,4 | chí mạng 15%; từ sau lưng hoặc khi quái bận đánh người khác ×1,5 |
+| 🏹 Cung (2 tay) | 15 / 0,75 | 8 | giữ để kéo căng 0,8 giây: ×0,8 → ×1,7, đầy lực xuyên thêm 1 quái; tốn mũi tên |
+| 🎯 Nỏ (2 tay) | 32 / 1,9 | 9 | xuyên 25 giáp, nạp lâu; tốn mũi tên |
+| 🔮 Trượng phép (2 tay) | 14 / 0,9 | 7 | luân phiên lửa (bỏng), băng (chậm), sét (nhảy thêm 2 quái) |
+| ✨ Đũa phép | 7,5 / 0,42 | 6 | mỗi phát trúng giảm 0,3 giây hồi chiêu (1 giây một lần) |
+| ☀️ Thánh trượng (2 tay) | 11 / 0,9 | 6,5 | trúng thì hồi máu cho đồng đội yếu nhất trong 7 ô |
+| 📖 Ma thư | 11 / 0,85 | 6,5 | cứ 4 đòn trúng gọi một linh hồn đánh mục tiêu |
+
+### Đồ mặc (số ở bậc 1)
+
+7 ô: 🛡️ Khiên thủ 6 (không dùng cùng vũ khí 2 tay), 🦺 Áo giáp thủ 8 máu 5, 🧤 Găng tay công 2 thủ 3, 🥾 Giày thủ 4, 🧥 Áo khoác (mục 15), 💍 Nhẫn công 3, 📿 Dây chuyền công 1 thủ 1 máu 8. Mặc áo, găng, giày cùng bậc t: +(2 + t) công và thủ.
+
 - **Công:** +công % sát thương vào quái. **Thủ:** sát thương nhận × 100 / (100 + thủ).
 
-| Bộ | Vũ khí | Áo giáp | Găng | Giày | Đủ 4 món |
-|---|---|---|---|---|---|
-| Thợ săn | 🔪 Dao săn công 10 | 🦺 Áo da thủ 10 | 🧤 công 4, thủ 4 | 🥾 thủ 6 | +5 công, +5 thủ |
-| Tinh thạch | 🔨 Búa công 25 | 🥋 Giáp thủ 25 | 🥊 công 10, thủ 10 | 👟 thủ 15 | +10, +10 |
-| Cổ vương | ⚜️ Trượng công 45 | 🛡️ Giáp thủ 45 | 🦾 công 18, thủ 18 | 👢 thủ 27 | +15, +15 |
+### Thợ rèn
 
-| Món | Công thức |
+- Cấp thợ rèn 1–100, tách khỏi cấp nhân vật. Từ cấp L cần 30 + 9·L + 0,35·L² XP. XP chỉ có từ rèn, nấu nguyên liệu và sửa đồ; làm món quá thấp so với tay nghề thì được ít dần.
+- Không ai bắt buộc phải làm thợ: đồ rơi từ quái, ổ, hầm; mua bán với người khác; thợ rèn NPC rèn thuê đồ bậc 1–4 (nguyên liệu + 15 × bậc² xu).
+- **Rèn** ở bảng C, thẻ "⚒ Rèn": cần cấp thợ rèn, đứng gần đúng lò (lò tốt hơn làm được mọi việc của lò thấp hơn), nguyên liệu, và từ bậc 3 cần **bản vẽ** của nhóm đồ và bậc đó. Bảng ghi đủ mọi thứ còn thiếu.
+- Nguyên liệu bị lấy lúc bắt đầu, rèn mất 5–20 giây. Đi xa quá 1 ô, chết, rời game hay mất lò thì dừng và trả lại đủ. Bị đánh không làm dừng. Túi đầy thì món đồ được giữ hộ (🎁 trên HUD).
+
+| Lò | Bậc | Cấp thợ | Nguyên liệu dựng |
+|---|---|---|---|
+| 🛠️ Bàn chế tạo | 1 | 1 | 15 gỗ, 5 đá |
+| ⚒️ Lò rèn | 2–3 | 5 | 40 đá, 10 đất sét, 20 gỗ, 10 than |
+| 🏭 Lò rèn cao cấp | 4–5 | 30 | 80 đá, 20 thỏi sắt, 20 đất sét, 10 thỏi đồng, 200 xu |
+| 🔮 Lò phù phép | 6 | 45 | 100 đá, 25 thỏi thép, 10 pha lê ma lực, 600 xu |
+| 🏛️ Lò cổ đại | 7–8 | 60 | 150 đá, 20 thỏi phù phép, 10 di vật, 1.500 xu |
+| 👑 Lò huyền thoại | 9–10 | 85 | 200 đá, 20 thỏi cổ đại, 6 lõi linh hồn, 20 di vật, 5.000 xu |
+
+- Lò của thành viên cùng thị trấn dùng chung được.
+
+| Nguyên liệu | Cách có |
 |---|---|
-| Dao săn / Áo da / Găng da / Ủng da | 8 gỗ 8 đá 6 sợi 10 xu / 20 sợi 6 gỗ 15 xu / 10 sợi 8 xu / 10 sợi 4 gỗ 8 xu |
-| Búa / Giáp / Găng, Giày tinh thạch | 3 di vật 30 đá 10 gỗ 40 xu / 4 di vật 40 đá 50 xu / mỗi món 2 di vật 20 đá 30 xu; bàn chế tạo |
-| Trượng / Giáp / Găng, Giày cổ vương | 10 di vật 150 xu / 12 di vật 150 xu / mỗi món 7 di vật 100 xu; bàn chế tạo |
+| 👝 Da thuộc | 2 da thú, bàn chế tạo |
+| 🟧 Thỏi đồng / ⬜ Thỏi sắt | 2 quặng + 1 than, lò rèn |
+| 🔗 Thỏi thép | 2 thỏi sắt + 2 than, lò rèn |
+| 🔩 Tấm thép dày | 2 thỏi thép + 1 lõi người đá, lò cao cấp |
+| 🟦 Thỏi phù phép | 2 thỏi thép + 1 pha lê ma lực, lò phù phép |
+| 🟨 Thỏi cổ đại | 2 thỏi phù phép + 1 di vật, lò cổ đại |
+| 🔷 Pha lê ma lực | tinh anh, pháp sư, hầm từ tầng 3, ổ nguy hiểm từ 2 (cấp 8+) |
+| 🟣 Lõi linh hồn | Chúa hầm ngục nguy hiểm từ 3, ổ nguy hiểm 4–5 (cấp 45+) |
+| 🌠 Kim loại sao | Chúa hầm ngục nguy hiểm từ 4, boss du hành, Hộ vệ (cấp 60+) |
+| 🌈 Tinh hoa thần thoại | boss tầng 10 nguy hiểm 5, Hộ vệ (cấp 75+) |
 
-- Trang bị chế một lần như dụng cụ, nâng cấp +1 → +5 (mục 5). Rơi từ Chúa hầm ngục, tinh anh, vô địch, ổ quái, rương.
+| Bản vẽ bậc | Có từ |
+|---|---|
+| 3 | thương nhân, nhiệm vụ phụ, rương, quái tinh anh |
+| 4 | thương nhân thị trấn, nhiệm vụ phụ, ổ nguy hiểm 1–2 |
+| 5 | ổ nguy hiểm 2–3, Chúa hầm ngục nguy hiểm 1–2 |
+| 6 | ổ nguy hiểm 3–4, Chúa hầm ngục nguy hiểm 2–3, rương nơi cấp cao |
+| 7 | ổ nguy hiểm 4–5, Chúa hầm ngục nguy hiểm 3 |
+| 8 | Chúa hầm ngục nguy hiểm 4, boss du hành |
+| 9–10 | Chúa hầm ngục nguy hiểm 5, Hộ vệ cổ đại |
+
+| Chất lượng | Chỉ số × | Độ bền × |
+|---|---|---|
+| Kém | 0,92 | 0,75 |
+| Bình thường | 1 | 1 |
+| Khá | 1,05 | 1,15 |
+| Xuất sắc | 1,1 | 1,3 |
+| Kiệt tác | 1,16 | 1,5 |
+
+- Tay nghề vừa đủ: Kém 20%, Kiệt tác 0,5%. Hơn 40 cấp: Kém 0%, Kiệt tác 8%.
+
+### Độ bền và sửa
+
+- Vũ khí, dụng cụ −1 mỗi đòn trúng; đồ mặc −1 mỗi lần bị đánh trúng (nhẫn, dây chuyền không mòn). Dưới 20% thì cảnh báo.
+- Về 0 là **hỏng**, không mất: vũ khí đánh như tay không, đồ mặc không có tác dụng tới khi sửa.
+- Tự sửa ở lò của bậc đó (cấp thợ rèn thấp hơn yêu cầu rèn 10 cấp là được): tới 30% nguyên liệu chính, theo phần đã mòn. Dụng cụ sửa bằng gỗ, đá ở bàn chế tạo.
+- Thợ rèn NPC sửa mọi món bằng xu: 6 × bậc² × phần đã mòn. Sửa giữ nguyên độ hiếm, chất lượng, nâng cấp, dòng phụ.
+
+### Độ hiếm
 
 | Độ hiếm | Màu | Chỉ số gốc × | Dòng phụ |
 |---|---|---|---|
@@ -737,7 +897,7 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 | Huyền thoại | cam | 1,6 | 3 |
 | Thần thoại | đỏ | 1,85 | 4 |
 
-- Chỉ vũ khí (không tính rìu, cuốc) và trang bị có độ hiếm. Chế tạo: 70% Thường, 24% Tốt, 6% Hiếm; boss, tinh anh, ổ quái ra đồ hiếm hơn.
+- Chỉ vũ khí (không tính rìu, cuốc) và trang bị có độ hiếm. Rèn: 70% Thường, 24% Tốt, 6% Hiếm; boss, tinh anh, ổ quái ra đồ hiếm hơn.
 - Dòng phụ: +STR/AGI/VIT/INT/END, +% chí mạng, +% sát thương chí mạng, xuyên giáp, +% hồi máu, +Công, +Thủ; dòng hợp lớp dễ ra hơn.
 - 💠 Đá rèn: "💠 Rèn lại" đổi ngẫu nhiên các dòng phụ (giữ món, độ hiếm, cấp nâng).
 
@@ -779,10 +939,36 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 
 - ⚙ Admin: đóng / mở thế giới, lưu ngay, kick, chuyển ngày / đêm, đặt ngày, gọi trăng máu, gọi boss, tặng vật phẩm (tối đa 9999, cả cuộn `sk_<kỹ năng>` và `skill_fragment`), mở cổng hầm ngục thử (20 phút, chỉ ngoài trời).
 - Tài khoản: tạo, đổi biệt danh, đặt lại mật khẩu, chế độ đăng ký, mã mời, duyệt tài khoản chờ.
-- Tiến trình người đang online: mở / bỏ lớp, đặt cấp kỹ năng, đặt bậc thiên phú, cộng / trừ tinh hoa, cho quay lại vòng quay, xem tóm tắt.
+- Tiến trình người đang online: đặt lớp, đặt bậc lớp, cộng XP thông thạo, đặt cấp kỹ năng, đặt bậc thiên phú, cộng / trừ tinh hoa, cho quay lại vòng quay, đặt cấp thợ rèn, cho bản vẽ, xem tóm tắt.
 - Bản đồ: dọn ổ ngay, tới cửa ổ, mở hết bản đồ, dịch chuyển tới tọa độ.
 - Lệnh `setLevel` (chỉ cho test tự động).
 - **Reset thế giới** (gõ `RESET`, ô "Bản đồ mới" mặc định bật): chơi lại từ ngày 1 không cần tắt server. Mất mọi thứ trong thế giới; giữ tài khoản, mật khẩu, biệt danh, cài đặt. File cũ cất ở `data/backups/reset-world-<giờ>.json`.
+
+## 32. NPC sống và phòng thủ khu dân cư
+
+### Ai ở đâu
+
+- Thị trấn: 4 lính gác, thợ săn, kỹ sư, nông dân, chủ quán, thương nhân, thầy thuốc, thợ rèn, già làng, trinh sát, người giao nhiệm vụ. Làng: 2 lính gác, nông dân, kỹ sư, chủ quán, thương nhân, thầy thuốc, già làng, người giao nhiệm vụ. Trại: 1 lính gác và vài nghề.
+- NPC thân thiện với mọi người chơi; người chơi không đánh được họ, quái thì có. Bong bóng trên đầu cho biết họ đang làm gì.
+
+### Lịch trong ngày
+
+- Người dân: 07–12 và 13–18 làm việc, trưa ra quảng trường, tối về nhà, 19:30 đi nghỉ. Lính gác đi tuần ban ngày, giữ cổng từ 18:00, chia ca nghỉ nên luôn có người thức.
+- Thương nhân và thợ rèn đóng cửa 19:30–06:00. Thầy thuốc và trinh sát luôn phục vụ. NPC đang đánh nhau, chạy trốn hoặc gục ngã thì không nói chuyện được; dưới 30% máu thì không phục vụ.
+
+### Khi có quái
+
+- Quái tới gần 8 ô quanh khu dân cư là báo động: lính gác, thợ săn, trinh sát ra đánh (không đuổi quá 12 ô), người dân chạy vào chỗ trú, thầy thuốc chữa người bị thương (cả người chơi, trong 4 ô, 3 giây một lần). Hết quái 8 giây thì thôi báo động, kỹ sư và thợ rèn đi sửa.
+- Lính gác yếu máu thì lùi về chỗ thầy thuốc. Boss và NPC không đánh nhau.
+- NPC hết máu thì **gục ngã**, không chết hẳn: tự dậy sau 180 giây, hoặc ngay khi được cứu (đứng cạnh bấm E, tốn một băng gạc hay thuốc).
+- Máu và sát thương NPC tăng 12% mỗi ngày, tối đa ×4.
+- NPC đánh đòn cuối thì người chơi gây ít nhất 5% sát thương, còn sống và ở trong 30 ô vẫn được tính là hạ quái.
+
+### Đêm bị tấn công
+
+- Mỗi đêm tối đa 2 khu dân cư có lính gác và có người chơi trong 60 ô bị tấn công. Số quái: 3 + 0,5 × ngày + 1,5 × số người chơi gần, tối đa 14; trăng máu ×1,5. Từ ngày 6 hoặc trăng máu có thêm quái khổng lồ.
+- Quái phá **công trình làng**: 🚧 Rào chắn (phải phá mới vào trong), ⚒️ Lò rèn, 🏥 Trạm xá, 🏪 Nhà kho. Công trình hỏng thì dịch vụ của nó ngừng. Người chơi sửa được: đứng cạnh, tốn ít gỗ, đá, sợi.
+- **Thưởng** một lần mỗi đêm cho ai góp ít nhất 20 điểm (đánh quái, chữa và cứu NPC, sửa công trình): (120 XP + 25 xu) × sức mạnh NPC của ngày, ×1,5 nếu không ai gục và không công trình nào hỏng. Đã thoát game vẫn nhận.
 
 ## Đã bỏ
 
@@ -801,3 +987,7 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 - Admin tạo mọi tài khoản, thế giới đóng chờ admin mở, tự đóng khi admin thoát.
 - Điểm thiên phú, điểm kỹ năng, thiên phú bẩm sinh +5, đổi lớp tốn xu.
 - Khung chơi vuông cố định 9 × 9 ô, không zoom.
+- Lớp mở bằng cuộn lớp, mở nhiều lớp và đổi qua lại, lớp ẩn: thay bằng thức tỉnh và một dòng lớp tiến hóa.
+- Vòng quay lúc tạo nhân vật: dời sang lúc thức tỉnh.
+- Ba bộ trang bị (Thợ săn, Tinh thạch, Cổ vương), Kiếm hộ vệ, ô trang bị "Vũ khí": thay bằng hệ 10 bậc.
+- Cấp tối đa 30; hầm ngục mạnh theo ngày và ×3.

@@ -4,7 +4,7 @@
  * Effects (công on hits, thủ on damage taken) are applied once each in the shared pipeline (shared/combat.ts), through
  * playerHit and damagePlayer in combat.ts.
  */
-import { GEAR_PART_INFO, INV_SIZE, ITEMS, itemLabel, slotLevel, type Slot } from '../../shared/index';
+import { GEAR_PART_INFO, INV_SIZE, ITEMS, copyEqState, isTwoHanded, itemLabel, itemLevelReq, slotLevel, type Slot } from '../../shared/index';
 import type { Game, Session } from './game';
 import { refreshGear, type Player } from './players';
 import { upgradeItem } from './shop';
@@ -22,6 +22,11 @@ export function handleEquip(game: Game, s: Session, p: Player, m: Msg): void {
     game.toast(s, 'Không phải trang bị', 'error');
     return;
   }
+  const need = itemLevelReq(it.item);
+  if (p.level < need) {
+    game.toast(s, `Cần cấp ${need} để mặc ${ITEMS[it.item].icon} ${ITEMS[it.item].name} (bạn đang cấp ${p.level})`, 'error');
+    return;
+  }
   const prev = p.equip[g.part];
   const worn: Slot = { item: it.item, qty: 1 };
   const lvl = slotLevel(it);
@@ -29,6 +34,7 @@ export function handleEquip(game: Game, s: Session, p: Player, m: Msg): void {
   // Rarity and affixes go with the piece (RPG overhaul 2026-12-18).
   if (it.rar) worn.rar = it.rar;
   if (it.aff?.length) worn.aff = it.aff.map((a) => ({ ...a }));
+  copyEqState(worn, it); // quality and durability (2026-12-21)
   if (it.qty > 1) {
     // Gear never stacks (maxStack 1); a stack from an old save only gives one piece away.
     const free = p.inv.findIndex((x) => !x);
@@ -44,6 +50,7 @@ export function handleEquip(game: Game, s: Session, p: Player, m: Msg): void {
   p.equip[g.part] = worn;
   refreshGear(p);
   game.toast(s, `Đã trang bị ${ITEMS[worn.item].icon} ${itemLabel(worn.item, lvl)} (${GEAR_PART_INFO[g.part].name})`);
+  if (g.part === 'offhand' && isTwoHanded(p.inv[p.sel])) game.toast(s, 'Khiên không có tác dụng khi cầm vũ khí hai tay');
 }
 
 /** C2S unequip {part}: take the worn piece off into the first free inventory slot. */

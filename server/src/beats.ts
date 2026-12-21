@@ -23,6 +23,7 @@ import {
   nightStalkers,
 } from '../../shared/index';
 import type { Game } from './game';
+import { untouchable } from './protection';
 import { giveXp } from './xp';
 
 /** Dusk banner window (in-game hours): from 18:30, but not when the world opens late at night. */
@@ -97,7 +98,7 @@ export class DayBeats {
       if (!s.inWorld || !p) continue;
       const home = game.world.coreOf(p.key);
       // A player on a dungeon floor is not in the open world: no danger zone, no hunters.
-      const outside = !p.dead && !p.dungeon && w.day <= EARLY_DAYS && !!home && inDangerZone(w.day, home, p.x, p.y);
+      const outside = !untouchable(p) && !p.dungeon && w.day <= EARLY_DAYS && !!home && inDangerZone(w.day, home, p.x, p.y);
       if (!outside) {
         if (p.danger) p.safeSince = now;
         p.danger = false;
@@ -136,7 +137,7 @@ export class DayBeats {
     for (const s of game.sessions.values()) {
       const p = s.player;
       if (!s.inWorld || !p) continue;
-      const outside = night && !p.dead && !p.dungeon && !p.danger && !insideAnyClaim(houses, p.x, p.y);
+      const outside = night && !untouchable(p) && !p.dungeon && !p.danger && !insideAnyClaim(houses, p.x, p.y);
       if (!outside) {
         if (p.stalkOut) p.stalkSafeSince = now;
         p.stalkOut = false;

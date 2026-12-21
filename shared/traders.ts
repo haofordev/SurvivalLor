@@ -21,10 +21,12 @@
  */
 import { ITEMS } from './data';
 import { SHOP_ITEMS } from './shop';
-import { CLASS_SCROLLS, CLASS_SCROLL_SHOP } from './classes';
+import { EVO_SCROLLS, EVO_SCROLL_SHOP } from './awakening';
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem } from './survival';
 import type { RegionId } from './atlas';
-import type { ClassId, ItemId } from './types';
+import { EQ_FAMILIES, planItem } from './smithing';
+import { eqId, eqOf, type EqBase } from './equipment';
+import type { EvoScrollClass, ItemId } from './types';
 
 /** How much the buy price rises at empty stock (×(1 + this)). */
 export const TRADER_SCARCITY = 1.0;
@@ -61,7 +63,23 @@ export const TRADER_EXTRA_PRICES: Partial<Record<ItemId, number>> = {
   scrap_metal: 8,
   antiseptic: 30,
   medicine: 60,
+  // Blacksmithing 2026-12-21: metal for people who are not smiths (NPC smiths forge it), above the price of the ore.
+  leather: 20,
+  copper_ingot: 28,
+  iron_ingot: 32,
+  steel_ingot: 90,
 };
+/** Smithing plans (every trader tier 3, towns tier 4) and equipment (every trader some tier 1, towns some tier 2). */
+export const TRADER_PLAN_PRICE = { 3: 400, 4: 900 } as const;
+export const TRADER_EQ_PRICE = { 1: 40, 2: 160 } as const;
+const EQ_SOLD: Record<1 | 2, EqBase[]> = {
+  1: ['sword', 'bow', 'armor'],
+  2: ['sword', 'spear', 'bow', 'staff', 'dagger', 'axe', 'shield', 'armor', 'hands', 'feet', 'ring', 'amulet'],
+};
+for (const t of [3, 4] as const) for (const f of EQ_FAMILIES) TRADER_EXTRA_PRICES[planItem(f, t)] = TRADER_PLAN_PRICE[t];
+for (const t of [1, 2] as const) for (const b of EQ_SOLD[t]) TRADER_EXTRA_PRICES[eqId(b, t)] = TRADER_EQ_PRICE[t];
+const planGoods = (t: 3 | 4): TraderGood[] => EQ_FAMILIES.map((f) => ({ item: planItem(f, t), max: 1, restock: 0.05 }));
+const eqGoods = (t: 1 | 2): TraderGood[] => EQ_SOLD[t].map((b) => ({ item: eqId(b, t), max: 1, restock: 0.1 }));
 
 /** Every trader sells these. */
 export const TRADER_COMMON: TraderGood[] = [
@@ -71,10 +89,13 @@ export const TRADER_COMMON: TraderGood[] = [
   { item: 'cooked_meat', max: 8 },
   { item: 'bandage', max: 6 },
   { item: 'arrow', max: 60 },
+  { item: 'copper_ingot', max: 10, restock: 0.5 },
+  ...eqGoods(1),
+  ...planGoods(3),
 ];
 
 const blueprintGoods: TraderGood[] = BLUEPRINT_IDS.filter((id) => BLUEPRINTS[id].price).map((id) => ({ item: blueprintItem(id), max: 2, restock: 0.1 }));
-const classScrollGoods: TraderGood[] = (Object.keys(CLASS_SCROLL_SHOP) as ClassId[]).map((c) => ({ item: CLASS_SCROLLS[c], max: 1, restock: 0.05 }));
+const evoScrollGoods: TraderGood[] = (Object.keys(EVO_SCROLL_SHOP) as EvoScrollClass[]).map((c) => ({ item: EVO_SCROLLS[c], max: 1, restock: 0.05 }));
 
 /** Region specialities (on top of TRADER_COMMON; a repeated item uses the larger max). */
 export const TRADER_REGION_GOODS: Record<RegionId, TraderGood[]> = {
@@ -93,6 +114,9 @@ export const TRADER_REGION_GOODS: Record<RegionId, TraderGood[]> = {
     { item: 'copper_ore', max: 20 },
     { item: 'gravel', max: 60 },
     { item: 'charcoal', max: 20 },
+    { item: 'copper_ingot', max: 20 },
+    { item: 'iron_ingot', max: 20 },
+    { item: 'steel_ingot', max: 8, restock: 0.4 },
   ],
   grassland: [
     { item: 'fiber', max: 80 },
@@ -118,8 +142,13 @@ export const TRADER_REGION_GOODS: Record<RegionId, TraderGood[]> = {
     { item: 'medicine', max: 5 },
     { item: 'bandage', max: 15 },
     { item: 'empty_bottle', max: 30 },
+    { item: 'leather', max: 15 },
+    { item: 'iron_ingot', max: 20 },
+    { item: 'steel_ingot', max: 8, restock: 0.4 },
+    ...eqGoods(2),
+    ...planGoods(4),
     ...blueprintGoods,
-    ...classScrollGoods,
+    ...evoScrollGoods,
   ],
   wild: [
     { item: 'raw_meat', max: 15 },
@@ -135,7 +164,7 @@ export const TRADER_REGION_GOODS: Record<RegionId, TraderGood[]> = {
 const NEVER: ReadonlySet<ItemId> = new Set<ItemId>(['coin', 'relic', 'skill_fragment', 'reforge_stone', 'lab_keycard', 'boat']);
 export function traderNeverTrades(item: ItemId): boolean {
   const d = ITEMS[item];
-  return !d || NEVER.has(item) || d.kind === 'gear' || !!d.skillScroll || !!d.bound;
+  return !d || NEVER.has(item) || (d.kind === 'gear' && !eqOf(item)) || !!d.skillScroll || !!d.bound;
 }
 
 /** Base price of an item at traders (coins per unit at full stock), or null when traders do not price it. */
@@ -205,7 +234,7 @@ export interface TraderStockEntry {
 export const CURRENCY_USES: Partial<Record<ItemId, string>> = {
   coin: '🟡 Dùng để: mua bán với thương nhân, chợ (K), phí y sĩ, trinh sát, nâng cấp đồ, nâng kỹ năng.',
   relic:
-    '💎 Dùng để: làm trang bị bộ Tinh thạch và Cổ vương, Kiếm hộ vệ, máy lọc tiên tiến, nâng cấp đồ từ +4 (trang bị bậc cao cần thêm). Có từ boss, ổ quái, hầm ngục. Thương nhân không mua bán.',
+    '💎 Dùng để: nấu thỏi cổ đại, rèn trang bị cổ đại trở lên, xây lò rèn bậc cao, máy lọc tiên tiến, nâng cấp đồ từ +4. Có từ boss, ổ quái, hầm ngục. Thương nhân không mua bán.',
   skill_fragment: '🧩 Dùng để: nâng cấp kỹ năng hoặc chế Cuộn kỹ năng (bảng Kỹ năng, phím J).',
   reforge_stone: '💠 Dùng để: rèn lại chỉ số phụ của vũ khí, trang bị (Túi đồ hoặc thẻ ⚒ Nâng cấp, gần bàn chế tạo).',
 };

@@ -3,6 +3,7 @@ import { ITEMS, MARKET_MAX_QTY, countItem, isPlainSlot, marketOrderLimit } from 
 import type { C2S, Inventory, ItemId, MarketListing, Slot } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
+import { inlineIcon } from './itemCard';
 import { invCountsSig } from './items';
 import { Panel } from './panel';
 import { toast } from './toast';
@@ -29,7 +30,7 @@ const ALL_ITEMS = Object.keys(ITEMS) as ItemId[];
 function slotChip(s: Slot): HTMLElement {
   const d = ITEMS[s.item];
   return el('span', { class: 'mk-item', title: d.name }, [
-    el('span', { class: 'mk-icon', text: d.icon }),
+    el('span', { class: 'mk-icon' }, [inlineIcon(s.item)]),
     el('b', { text: `×${s.qty}` }),
     el('span', { class: 'mk-name', text: d.name }),
   ]);

@@ -59,11 +59,10 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     let mark = pl.mark();
     admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: 10 });
     await pl.waitMe((me) => me.level === 10, { since: mark });
-    // Heavy Strike is a warrior skill: become a warrior with a class scroll (the first unlock teaches it for free).
-    let me = await giveItem('scroll_warrior', 1, (m) => m.inv.some((x) => x?.item === 'scroll_warrior'));
+    // Heavy Strike is a warrior skill: awaken as a warrior (teaches it for free).
     mark = pl.mark();
-    pl.send({ t: 'use', slot: slotOf(me, 'scroll_warrior') });
-    me = await pl.waitMe((m) => m.cls === 'warrior' && (m.skills?.heavy_strike ?? 0) >= 1, { since: mark });
+    pl.send({ t: 'awaken', cls: 'warrior' });
+    let me = await pl.waitMe((m) => m.cls === 'warrior' && (m.skills?.heavy_strike ?? 0) >= 1, { since: mark });
     assert((me.skills?.second_wind ?? 0) === 1, `starter skill missing: ${JSON.stringify(me.skills)}`);
     // Execution needs level 12: refused, the scroll stays.
     me = await giveItem('sk_execution', 1, (m) => count(m, 'sk_execution') === 1);

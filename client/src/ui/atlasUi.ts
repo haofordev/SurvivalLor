@@ -18,9 +18,8 @@
  * It never writes game.atlas; it keeps its own copy of the last quest list.
  */
 import { REGIONS } from '../../../shared/index';
-import type { BridgeState, C2S, LairState, MapLocation, NoteState, NpcState, QuestView, S2C, SelfState } from '../../../shared/index';
+import type { BridgeState, C2S, LairState, MapLocation, NoteState, NpcLive, NpcState, QuestView, S2C, SelfState } from '../../../shared/index';
 import { el } from '../util/dom';
-import { requestCraftTab } from './craft';
 import { LorePanel, rememberLore } from './lore';
 import { minimapOf, questMarkPos } from './minimap';
 import { NpcPanel } from './npc';
@@ -47,13 +46,17 @@ export interface ClientAtlas {
 export interface AtlasHost {
   send(m: C2S): void;
   me(): SelfState;
+  /** Live hp / activity of an NPC in view (npcAi.ts); null = not in view. */
+  npcLive?(id: string): NpcLive | null;
   /** Close every open panel. */
   closePanels(): void;
   /**
-   * Show one of Game's own panels (closing the others): 'shop' (trader), 'craft' (smith: opens on the upgrade tab),
+   * Show one of Game's own panels (closing the others): 'shop' (trader), 'craft',
    * 'map' (the big map, Minimap.panel). Must open, not toggle off, an open panel.
    */
   openPanel(name: 'shop' | 'craft' | 'map'): void;
+  /** The smith NPC's window: repair, forge, upgrade (ui/smith.ts). */
+  openSmith(npc: string, name: string): void;
 }
 
 export type AtlasGame = object & { readonly atlas?: ClientAtlas | null; readonly self?: { x: number; y: number } };
@@ -95,13 +98,14 @@ export function atlasPanels(game: AtlasGame, host: AtlasHost): { npc: Panel; que
   s.npc = new NpcPanel(
     {
       me: () => host.me(),
+      live: (id) => host.npcLive?.(id) ?? null,
+      help: (id) => host.send({ t: 'npcHelp', id }),
       accept: (id) => host.send({ t: 'questAccept', id }),
       turnIn: (id) => host.send({ t: 'questTurnIn', id }),
       service: (npc, id) => {
         if (id === 'shop') host.openPanel('shop');
         else if (id === 'smith') {
-          requestCraftTab('upgrade');
-          host.openPanel('craft');
+          host.openSmith(npc, game.atlas?.npcs.get(npc)?.name ?? 'Thợ rèn');
         } else host.send({ t: 'npcService', npc, service: id });
       },
     },

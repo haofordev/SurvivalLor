@@ -9,7 +9,7 @@
  *   accept), repair the nearest broken bridge, read a specific note. The giver is the settlement's quest NPC (else
  *   elder, scout, medic, smith, trader). From the third quest of a settlement on, each needs the previous one (`after`).
  * - Rewards scale with the danger d of the target (1..5): xp (50 + 45·d) and coins (10 + 12·d), × a kind factor
- *   (KIND_MULT). Extras: kill +2 bandages, clear_lair d ≥ 3 +1 medicine, visit 30% an Old map, clear_lair / repair_bridge
+ *   (KIND_MULT) × xpLevelMult(questLevel(d)); quests without other items: QUEST_PLAN_CHANCE of a tier 3–4 smithing plan. Extras: kill +2 bandages, clear_lair d ≥ 3 +1 medicine, visit 30% an Old map, clear_lair / repair_bridge
  *   50% a random tier-2 blueprint, kill / read_note 30% the reveal of a nearby hidden place. The boat blueprint is the
  *   reward of the first repair_bridge (else visit) quest of a riverlands settlement (else of the first such quest).
  * - The radio story chain (story: true) at the radio tower's NPC: read the operator's log (LORE_STORY_START) → visit the
@@ -28,6 +28,10 @@
  *   (NPC_TALK_RANGE), abandon anywhere.
  */
 import {
+  EQ_FAMILIES,
+  planItem,
+  questLevel,
+  xpLevelMult,
   BLUEPRINTS,
   LORE_STORY_END,
   LORE_STORY_START,
@@ -111,6 +115,9 @@ interface Draft {
 }
 
 /** Generates every quest of a world (pure: same atlas and seed, same list). */
+/** Chance of a smithing plan on a side quest without other items. */
+const QUEST_PLAN_CHANCE = 0.5;
+
 export function generateQuests(atlas: Atlas, seed: number): QuestDef[] {
   const out: QuestDef[] = [];
   let n = 1;
@@ -249,7 +256,8 @@ export function generateQuests(atlas: Atlas, seed: number): QuestDef[] {
     let prev: string | undefined;
     picked.forEach((dr, i) => {
       const m = KIND_MULT[dr.kind];
-      const reward: QuestDef['reward'] = { xp: Math.round((50 + 45 * dr.d) * m), coins: Math.round((10 + 12 * dr.d) * m) };
+      const k = m * xpLevelMult(questLevel(dr.d)); // level bands (worldLevel.ts)
+      const reward: QuestDef['reward'] = { xp: Math.round((50 + 45 * dr.d) * k), coins: Math.round((10 + 12 * dr.d) * k) };
       if (dr.kind === 'kill') reward.items = { bandage: 2 };
       if (dr.kind === 'clear_lair' && dr.d >= 3) reward.items = { medicine: 1 };
       if (dr.kind === 'visit' && rng() < 0.3) reward.items = { old_map: 1 };
@@ -257,6 +265,10 @@ export function generateQuests(atlas: Atlas, seed: number): QuestDef[] {
       if ((dr.kind === 'kill' || dr.kind === 'read_note') && rng() < 0.3) {
         const other = near(atlas.locations.filter((l) => l.hidden && l.id !== loc.id && l.id !== dr.target && !NO_VISIT.has(l.kind)))[1];
         if (other) reward.reveal = [other.id];
+      }
+      // Smithing plans of tier 3–4 (smithing.ts PLAN_SOURCES): about a third of the quests without another item or blueprint.
+      if (!reward.items && !reward.blueprints && rng() < QUEST_PLAN_CHANCE) {
+        reward.items = { [planItem(EQ_FAMILIES[Math.floor(rng() * EQ_FAMILIES.length)]!, dr.d >= 2 ? 4 : 3)]: 1 };
       }
       const q: QuestDef = {
         id: nextId(),
@@ -488,10 +500,17 @@ export class QuestSystem {
 
   private atGiver(s: Session, p: Player, q: QuestDef): boolean {
     const n = this.npc(q.giver);
-    if (!n || p.dungeon || Math.hypot(p.x - n.x, p.y - n.y) > NPC_TALK_RANGE + NPC_RANGE_SLACK) {
+    const at = this.game.npcs.ai.byId.get(q.giver) ?? n; // living NPCs walk (npcAi.ts)
+    if (!n || !at || p.dungeon || Math.hypot(p.x - at.x, p.y - at.y) > NPC_TALK_RANGE + NPC_RANGE_SLACK) {
       this.game.toast(s, `Hãy tới gặp ${n?.name ?? 'người giao việc'}`, 'error');
       return false;
     }
+    const why = this.game.npcs.ai.block(q.giver, false);
+    if (why) {
+      this.game.toast(s, why, 'error');
+      return false;
+    }
+    this.game.npcs.ai.hold(q.giver, p);
     return true;
   }
 

@@ -17,11 +17,16 @@
     "test-progression": "tsx scripts/test-progression.ts",
     "test-scrolls": "tsx scripts/test-scrolls.ts",
     "test-classes": "tsx scripts/test-classes.ts",
+    "test-awaken": "tsx scripts/test-awaken.ts",
     "test-talents": "tsx scripts/test-talents.ts",
     "test-lairs": "tsx scripts/test-lairs.ts",
     "test-atlas": "tsx scripts/test-atlas.ts",
+    "test-npcs": "tsx scripts/test-npcs.ts",
     "test-traders": "tsx scripts/test-traders.ts",
     "test-lifecycle": "tsx scripts/test-lifecycle.ts",
+    "balance": "tsx scripts/balance-sim.ts",
+    "test-balance": "tsx scripts/test-balance.ts",
+    "test-equipment": "tsx scripts/test-equipment.ts",
     "check-emoji": "tsx scripts/check-emoji.ts"
   },
   "dependencies": {

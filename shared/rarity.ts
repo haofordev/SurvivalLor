@@ -15,6 +15,7 @@
  *   no aff, lvl 0) can be listed, like upgraded items before; direct trade keeps everything.
  */
 import { ITEMS } from './data';
+import { eqStatePlain } from './eqslot';
 import type { Affix, AffixId, AttrId, Attrs, ClassId, ItemId, Rarity, Slot } from './types';
 
 export interface RarityDef {
@@ -70,6 +71,9 @@ export const CLASS_AFFIX_BIAS: Record<ClassId, Partial<Record<AffixId, number>>>
   ranger: { agi: 3, crit: 2, critDmg: 1, pen: 1 },
   guardian: { vit: 3, def: 2, end: 2 },
   druid: { int: 3, heal: 2, end: 1 },
+  mage: { int: 4, end: 1 },
+  berserker: { str: 3, critDmg: 2, crit: 1 },
+  necromancer: { int: 3, vit: 1, heal: 1 },
   hunter: { agi: 3, crit: 1, pen: 2 },
   gatherer: { str: 2, end: 3, def: 1 },
   engineer: { int: 2, str: 1, agi: 1, def: 1 },
@@ -110,9 +114,9 @@ export function rarityMult(s: Slot | null | undefined): number {
   return RARITIES[slotRarity(s)].mult;
 }
 
-/** A plain item: no upgrade, rarity or affix (what the market accepts). */
+/** A plain item: no upgrade, rarity or affix, normal quality, not worn down (what the market accepts). */
 export function isPlainSlot(s: Slot): boolean {
-  return !s.lvl && !slotRarity(s) && !(s.aff && s.aff.length);
+  return !s.lvl && !slotRarity(s) && !(s.aff && s.aff.length) && eqStatePlain(s);
 }
 
 function pickWeighted<T>(items: T[], weights: number[], rand: () => number): T {

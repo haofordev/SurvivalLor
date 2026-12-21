@@ -58,6 +58,7 @@ export function applyStatus(game: Game, target: StatusTarget, id: StatusId, dur:
   let d = dur;
   if (target.kind === 'player') {
     if (target.p.dead) return false;
+    if (target.p.guard && src.startsWith('m')) return false; // protected time: nothing from monsters
     if (sid === 'stun' || sid === 'root') {
       sid = 'slow';
       pow = PLAYER_CC_AS_SLOW;
@@ -174,12 +175,13 @@ export function tickPlayerStatus(game: Game, p: Player, now: number): void {
 }
 
 /**
- * The spirit-type skill of class `cls` (spirit companion, beast call, auto turret, spirit wolf; round B): its range and
- * damage type drive the strikes. null = none (a spirit kept after a class switch strikes like the spirit companion).
+ * The spirit-type skill of a class line (spirit companion, beast call, auto turret, spirit wolf, raise dead): its range
+ * and damage type drive the strikes. Latest class first; null = none. The skill actually cast last wins (Player.spiritSkill).
  */
-export function spiritSkillOf(cls: ClassId | null): SkillDef | null {
-  if (!cls) return null;
-  for (const id of CLASSES[cls].skills) if (SKILLS[id]?.selfStatus?.id === 'spirit') return SKILLS[id];
+export function spiritSkillOf(line: readonly ClassId[]): SkillDef | null {
+  for (let i = line.length - 1; i >= 0; i--) {
+    for (const id of CLASSES[line[i]].skills) if (SKILLS[id]?.selfStatus?.id === 'spirit') return SKILLS[id];
+  }
   return null;
 }
 
@@ -188,7 +190,7 @@ export function spiritSkillOf(cls: ClassId | null): SkillDef | null {
  * crossing fences. Magic spirits use MAGIC_BASE_DAMAGE without a magic weapon; ranged ones (hound, turret) the held weapon.
  */
 function spiritStrike(game: Game, p: Player, mult: number): void {
-  const sk = spiritSkillOf(p.cls);
+  const sk = p.spiritSkill ? SKILLS[p.spiritSkill] : spiritSkillOf(p.line);
   const range = sk && sk.range > 0 ? sk.range : SPIRIT_RANGE;
   const type = sk ? skillDamageType(sk) : 'magic';
   const zone = zoneOf(p);

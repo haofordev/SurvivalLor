@@ -559,7 +559,7 @@ function testSeed(seed: number): void {
     place(A.p, dry);
     vitals(24);
     assert(Math.abs(A.p.surv.rest - (REST_MAX - 1)) < 0.05, `rest ${fmt(A.p.surv.rest, 3)}`);
-    A.p.inv[0] = { item: 'stone_sword', qty: 1 };
+    A.p.inv[0] = { item: 'eq_sword_t1', qty: 1 };
     const fresh = playerHit(game, A.p, 1, false).amount;
     A.p.surv.rest = REST_EXHAUSTED - 1;
     const tired = playerHit(game, A.p, 1, false).amount;

@@ -22,6 +22,8 @@
  */
 import { ITEMS } from './data';
 import { addItem } from './inventory';
+import { QUALITIES, eqOf } from './equipment';
+import { copyEqState, eqStatePlain, slotBroken, slotDur, slotQuality } from './eqslot';
 import { minFresh, perishable } from './freshness';
 import { RARITIES } from './rarity';
 import { isUpgradeable, slotLevel } from './shop';
@@ -42,9 +44,12 @@ export const PLAYER_LIST_REFRESH_SEC = 2;
 
 // ---------------------------------------------------------------- Crafting rule
 
-/** Crafting `item` is limited to players who do not own one yet (tools and weapons). */
+/**
+ * Crafting `item` is limited to players who do not own one yet: tools and clothing. Equipment (equipment.ts) is free of
+ * this rule since 2026-12-21: smiths make pieces for others.
+ */
 export function craftOnce(item: ItemId): boolean {
-  return isUpgradeable(item);
+  return isUpgradeable(item) && !eqOf(item);
 }
 
 /**
@@ -57,10 +62,10 @@ export function ownsItem(inv: Inventory, stored: readonly ItemId[] | null | unde
   return !!stored?.includes(item);
 }
 
-/** Distinct tools / weapons (craftOnce items) among `slots`, in first-seen order: SelfState.stored. */
+/** Distinct tools, weapons and gear among `slots`, in first-seen order: SelfState.stored (craftOnce and story checks). */
 export function craftOnceItems(slots: readonly (Slot | null)[] | null | undefined): ItemId[] {
   const out: ItemId[] = [];
-  for (const s of slots ?? []) if (s && s.qty > 0 && craftOnce(s.item) && !out.includes(s.item)) out.push(s.item);
+  for (const s of slots ?? []) if (s && s.qty > 0 && isUpgradeable(s.item) && !out.includes(s.item)) out.push(s.item);
   return out;
 }
 
@@ -96,7 +101,7 @@ export function addSlot(inv: Inventory, s: Slot): number {
   const lvl = slotLevel(s);
   const rar = s.rar && s.rar > 0 ? s.rar : 0;
   const aff = s.aff && s.aff.length ? s.aff : null;
-  if (lvl <= 0 && !rar && !aff) return addItem(inv, s.item, s.qty, s.fresh); // freshness travels with the stack
+  if (lvl <= 0 && !rar && !aff && eqStatePlain(s)) return addItem(inv, s.item, s.qty, s.fresh); // freshness travels with the stack
   let left = s.qty;
   for (let i = 0; i < inv.length && left > 0; i++) {
     if (inv[i]) continue;
@@ -104,6 +109,7 @@ export function addSlot(inv: Inventory, s: Slot): number {
     if (lvl > 0) put.lvl = lvl;
     if (rar) put.rar = rar;
     if (aff) put.aff = aff.map((a) => ({ ...a }));
+    copyEqState(put, s); // quality and durability (2026-12-21)
     inv[i] = put;
     left--;
   }
@@ -116,6 +122,7 @@ export function addSlot(inv: Inventory, s: Slot): number {
  */
 export function sameVariant(a: Slot, b: Slot): boolean {
   if (a.item !== b.item || offerLevel(a) !== offerLevel(b) || (a.rar ?? 0) !== (b.rar ?? 0)) return false;
+  if (slotQuality(a) !== slotQuality(b) || slotDur(a) !== slotDur(b)) return false; // 2026-12-21
   const fa = a.aff ?? [];
   const fb = b.aff ?? [];
   return fa.length === fb.length && fa.every((x, i) => x.id === fb[i].id && x.v === fb[i].v);
@@ -166,6 +173,7 @@ export function mergeOffer(items: readonly Slot[]): Slot[] {
       // Rarity and affixes stay with the entry (RPG overhaul): holdsOffer checks the exact variant is in the bag.
       if (s.rar && s.rar > 0) e.rar = s.rar;
       if (s.aff && s.aff.length) e.aff = s.aff.map((a) => ({ id: a.id, v: a.v }));
+      copyEqState(e, s);
       out.push(e);
     }
   }
@@ -205,5 +213,5 @@ export function applyTrade(a: Inventory, giveA: readonly Slot[], b: Inventory, g
 export function offerLabel(s: Slot): string {
   const lvl = offerLevel(s);
   const rar = s.rar && s.rar > 0 ? RARITIES[s.rar as Rarity]?.name : '';
-  return `${s.qty} ${ITEMS[s.item].icon} ${ITEMS[s.item].name}${lvl > 0 ? ` +${lvl}` : ''}${rar ? ` (${rar})` : ''}`;
+  return `${s.qty} ${ITEMS[s.item].icon} ${ITEMS[s.item].name}${lvl > 0 ? ` +${lvl}` : ''}${rar ? ` (${rar})` : ''}${slotQuality(s) !== 1 ? ` · ${QUALITIES[slotQuality(s)].name}` : ''}${slotBroken(s) ? ' · hỏng' : ''}`;
 }

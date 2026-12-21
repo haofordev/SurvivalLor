@@ -28,6 +28,8 @@ import {
   STORY,
   NO_CLASS_NAME,
   TALENTS,
+  AWAKEN_LEVEL,
+  CLASSES,
   TRADE_INVITE_SEC,
   NODES,
   MONSTER_TIERS,
@@ -43,6 +45,8 @@ import {
   withPower,
   clockLabel,
   countItem,
+  FIXTURE_REPAIR_COOLDOWN,
+  NPC_HELP_ITEMS,
   gameHour,
   hitCooldown,
   monsterScale,
@@ -54,7 +58,7 @@ import {
   skillUpgradeCost,
   skillOfScroll,
   skillLearnBlock,
-  SKILL_MAX_LEVEL,
+  rankSkillMaxLevel,
   isNight,
   moveCircle,
   nearWater,
@@ -62,6 +66,15 @@ import {
   talentEffects,
   marketOrderLimit,
   weaponStats,
+  slotDur,
+  slotQuality,
+  eqOf,
+  QUALITIES,
+  slotMaxDur,
+  usableSlot,
+  DUR_WARN,
+  EQ_PARTS,
+  STATION_RANK,
   BODY_NORMAL,
   CHAPTERS,
   EXHAUSTED_MOVE,
@@ -112,7 +125,9 @@ import type {
   TimeState,
   TownInfo,
   TradeState,
+  Slot,
   WeaponStats,
+  WeaponTrait,
   ClassId,
   Look,
   PowerStats,
@@ -139,7 +154,13 @@ import { JournalPanel } from '../ui/journal';
 import { StructurePanel } from '../ui/structure';
 import { PlacementGhost } from './placement';
 import { CharacterPanel } from '../ui/character';
+import { evolutionCtx, evolutionsReady } from '../ui/classPath';
 import { ClassPicker } from '../ui/classPicker';
+import { SmithNpcPanel, jobOut, repairBox } from '../ui/smith';
+import type { SmithDeps } from '../ui/smith';
+import { requestCraftTab } from '../ui/craft';
+import { CombatMeter } from '../ui/combatMeter';
+import type { GearWarning } from '../ui/hud';
 import { setBlueprintContext, setItemContext, setProgressContext } from '../ui/items';
 import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
@@ -147,7 +168,7 @@ import { CraftPanel } from '../ui/craft';
 import { DungeonHud, GatePanel } from '../ui/dungeon';
 import { HelpPanel } from '../ui/help';
 import { HousePanel } from '../ui/house';
-import { Hud, type MenuId, type StatusChip, type StoryView, type TargetView } from '../ui/hud';
+import { Hud, type MenuId, type SettlementView, type StatusChip, type StoryView, type TargetView } from '../ui/hud';
 import { InventoryPanel } from '../ui/inventory';
 import { MarketPanel } from '../ui/market';
 import { Minimap } from '../ui/minimap';
@@ -164,6 +185,7 @@ import { TradePanel } from '../ui/trade';
 import { el, isTyping } from '../util/dom';
 import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
+import { LiveNpcs, helpItem, repairCost } from './npcs';
 import { FxLayer, type FxHint } from './fx';
 import { Input } from './input';
 import { screenDirToWorld } from './iso';
@@ -212,6 +234,9 @@ export type GameMsg = Extract<
       | 'quests'
       | 'lore'
       | 'npcs'
+      | 'fixtures' // living NPC round (settlement defense visuals)
+      | 'settlementAlert' // living NPC round
+      | 'smithDone' // blacksmithing
       | 'trader' // economy round (agent E)
       | 'death' // lifecycle (agent T)
       | 'raidReport' // lifecycle (agent T)
@@ -229,6 +254,7 @@ export interface GameDeps {
 }
 
 type PanelName =
+  | 'smith'
   | 'inventory'
   | 'character'
   | 'craft'
@@ -309,6 +335,11 @@ export class Game implements Scene {
   time: TimeState;
   readonly dayFraction: number;
   readonly fx = new FxLayer();
+  /** Living NPCs, settlement fixtures and alerts (npcs.ts). */
+  readonly live = new LiveNpcs(this.fx);
+  /** The wounded NPC or damaged fixture in reach: prompt text, and what E / R would do (updateCare, every frame). */
+  careHint: { id: string; kind: 'npc' | 'fixture'; text: string; ok: boolean; dist: number; e: boolean } | null = null;
+  private lastFixAt = -1e9;
   hover: Hover | null = null;
   readonly landmarks = new Map<string, Landmark>();
   readonly treasures = new Treasures();
@@ -352,12 +383,21 @@ export class Game implements Scene {
   private readonly picker: ClassPicker;
   /** The help card opens after the first-login look instead of under the picker. */
   private helpAfterPick = false;
-  /** The player closed the "Chọn con đường" choice ("Để sau"); the panel O reopens it. */
-  private pathDismissed = false;
-  /** Talent Wheel overlay (ui/wheel.ts): shown while SelfState.wheel is null (until "Để sau") or a result is unseen. */
+  /** The Class Awakening choice is open (SelfState.awakenReady; opened by the player: panel O, HUD hint). */
+  private awakenOpen = false;
+  /** The server protected this awakening choice (SelfState.protect): when that runs out, the choice closes. */
+  private awakenGuarded = false;
+  /** "🛡️ Đang được bảo vệ" chip over the overlays and the HUD (shared/protection.ts). */
+  private readonly protectChip = el('div', { class: 'protect-chip hidden' });
+  /** The basic class sent with C2S awaken (the reveal may land before the snapshot with the new line). */
+  private awakening: ClassId | null = null;
+  /** Awakening wheel overlay (ui/wheel.ts): shown after C2S awaken, or while a result is unseen (reconnect). */
   private readonly wheel: TalentWheel;
-  private wheelDismissed = false;
   private wheelSeenSent = false;
+  /** "Để sau": the wheel does not open by itself again (HUD hint and panel T open it). */
+  private wheelLater = false;
+  /** The open wheel had protected time: it closes when that runs out. */
+  private wheelGuarded = false;
   private talentSig = '';
   private selfSnap: PlayerState | null = null;
   private status: Status;
@@ -383,6 +423,8 @@ export class Game implements Scene {
   private readonly hud: Hud;
   private readonly chat: ChatOverlay;
   private readonly panels: Record<PanelName, Panel>;
+  private readonly smithPanel: SmithNpcPanel;
+  private readonly meter: CombatMeter;
   private readonly adminPanel: AdminPanel;
   private readonly chestPanel: ChestPanel;
   private readonly marketPanel: MarketPanel;
@@ -535,6 +577,7 @@ export class Game implements Scene {
       onRespawn: () => this.deps.send({ t: 'respawn' }),
       onMenu: (id: MenuId) => (id === 'map' ? this.toggleMap() : id === 'quests' ? this.toggleQuests() : this.togglePanel(id)),
       onWake: () => this.wake(),
+      onAwaken: () => (this.me.spin ? this.openWheel() : this.openAwaken()),
     });
     this.chat = new ChatOverlay(deps.chat, (text, channel: ChatChannel) => this.deps.send({ t: 'chat', text, channel }));
     const close = () => this.closePanels();
@@ -572,11 +615,11 @@ export class Game implements Scene {
       cast: (slot) => this.castSkill(slot),
       assign: (slot, id) => {
         if (!(this.me.skills ?? {})[id]) return;
-        if (!skillAllowed(id, this.me.cls ?? null)) {
-          toast('Chỉ gắn được kỹ năng chung và kỹ năng của lớp đang dùng', 'error');
+        if (!skillAllowed(id, this.me.line ?? this.me.cls ?? null)) {
+          toast('Chỉ gắn được kỹ năng chung và kỹ năng trong con đường lớp của bạn', 'error');
           return;
         }
-        this.sendSkillBar(placeOnBar(this.me.skillBar, slot, id));
+        this.sendSkillBar(placeOnBar(this.me.skillBar, slot, id, this.me.level));
       },
       openPanel: () => this.togglePanel('skills'),
     });
@@ -590,28 +633,54 @@ export class Game implements Scene {
     this.picker = new ClassPicker(
       {
         setLook: (look: Look) => this.deps.send({ t: 'look', look }),
-        claim: (cls: ClassId) => this.deps.send({ t: 'pathScroll', cls }),
+        awaken: (cls: ClassId) => {
+          this.awakenOpen = false;
+          this.wheelSeenSent = false;
+          this.wheelLater = false;
+          this.awakening = cls;
+          this.syncPicker();
+          this.wheel.showWaiting(CLASSES[cls].name);
+          this.deps.send({ t: 'awaken', cls });
+        },
         closed: () => {
-          this.pathDismissed = true;
+          this.awakenOpen = false;
+          this.deps.send({ t: 'awakenOpen', open: false });
           this.syncPicker();
         },
       },
       this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 },
     );
     this.wheel = new TalentWheel({
-      spin: () => this.deps.send({ t: 'wheelSpin' }),
+      send: (act) => this.deps.send({ t: 'spin', do: act }),
+      later: () => {
+        this.wheelLater = true;
+        this.maybeShowChangelog();
+      },
       seen: () => {
         this.wheelSeenSent = true;
         this.deps.send({ t: 'wheelSeen' });
         this.afterWheel();
       },
-      later: () => {
-        this.wheelDismissed = true;
-        this.afterWheel();
+      failed: () => {
+        toast('Chưa thức tỉnh được. Đợi vài giây không chiến đấu rồi thử lại.', 'error', 5000);
+        this.maybeShowChangelog();
       },
+      getLine: () => (this.me.line?.length ? this.me.line : this.awakening ? [this.awakening] : []),
     });
-    setItemContext({ getEquip: () => this.me.equip, getHeld: () => this.me.inv[this.me.sel] });
-    setProgressContext(() => ({ level: this.me.level, classes: this.me.classes ?? (this.me.cls ? [this.me.cls] : []), skills: this.me.skills ?? {} }));
+    setItemContext({
+      getEquip: () => this.me.equip,
+      getHeld: () => this.me.inv[this.me.sel],
+      getLevel: () => this.me.level,
+      getClass: () => this.me.cls ?? null,
+      getPlans: () => this.me.plans ?? [],
+    });
+    setProgressContext(() => ({
+      level: this.me.level,
+      classes: this.me.line ?? (this.me.cls ? [this.me.cls] : []),
+      skills: this.me.skills ?? {},
+      skillMax: rankSkillMaxLevel(this.me.rank ?? null, this.me.level),
+      evo: evolutionCtx(this.me),
+    }));
     setBlueprintContext(() => this.me.blueprints ?? []);
     this.structPanel = new StructurePanel(
       {
@@ -629,17 +698,26 @@ export class Game implements Scene {
       },
       close,
     );
+    this.meter = new CombatMeter();
+    this.smithPanel = new SmithNpcPanel(
+      {
+        me: getMe,
+        send,
+        openUpgrade: () => {
+          this.closePanels();
+          requestCraftTab('upgrade');
+          this.togglePanel('craft');
+        },
+      },
+      close,
+    );
     this.panels = {
       character: new CharacterPanel(
         {
           getMe,
           getPower: () => this.powerStats,
           send,
-          openPath: () => {
-            this.pathDismissed = false;
-            this.closePanels();
-            this.syncPicker();
-          },
+          openAwaken: () => this.openAwaken(),
           sinceCombat: () => (performance.now() - this.lastCombatAt) / 1000,
         },
         close,
@@ -657,11 +735,15 @@ export class Game implements Scene {
           unequip: (part) => this.deps.send({ t: 'unequip', part }),
           reforge: (slot) => this.deps.send({ t: 'reforge', slot }),
           atHome: () => this.atHome(),
+          getLevel: () => this.me.level,
+          repairBox: (where, slot) => repairBox({ where, slot }, this.smithDeps),
         },
         close,
       ),
+      smith: this.smithPanel,
       craft: new CraftPanel(
         {
+          smith: this.smithDeps,
           getInv,
           getStored: () => this.me.stored,
           stationNear: (s) => this.stationNear(s),
@@ -687,12 +769,8 @@ export class Game implements Scene {
           getMe,
           learn: (id) => this.deps.send({ t: 'talent', id }),
           reset: () => this.deps.send({ t: 'talentReset' }),
+          openWheel: () => this.openWheel(),
           openSkills: () => this.togglePanel('skills'),
-          openWheel: () => {
-            this.wheelDismissed = false;
-            this.closePanels();
-            this.syncWheel();
-          },
         },
         close,
       ),
@@ -754,12 +832,13 @@ export class Game implements Scene {
       ...this.makeAtlasPanels(send),
     };
     // The square game view (canvas + HUD + chat) sits centered on a black stage; panels float over the whole window.
-    this.view = el('div', { class: 'game' }, [this.canvas, this.ghost.root, this.hud.root, this.chat.root]);
+    this.view = el('div', { class: 'game' }, [this.canvas, this.meter.root, this.ghost.root, this.hud.root, this.chat.root]);
     this.root = el('div', { class: 'game-stage' }, [
       this.view,
       el('div', { class: 'panels' }, Object.values(this.panels).map((p) => p.root)),
       this.picker.root,
       this.wheel.root,
+      this.protectChip,
     ]);
     parent.append(this.root);
     this.layoutView();
@@ -803,6 +882,7 @@ export class Game implements Scene {
     this.input.destroy();
     this.touch?.destroy();
     window.removeEventListener('resize', this.onResize);
+    document.body.classList.remove('panel-open');
     this.chat.destroy();
     this.hud.destroy();
     this.picker.hide();
@@ -884,7 +964,15 @@ export class Game implements Scene {
         this.structPanel.serverClosed(m.id);
         break;
       case 'fx':
-        this.fx.add(m, m.kind === 'dmg' || m.kind === 'crit' ? this.fxHint(m.x, m.y) : undefined);
+        if (m.kind === 'dmg' || m.kind === 'crit') {
+          const hint = this.fxHint(m.x, m.y);
+          this.fx.add(m, hint);
+          if (!hint.self) this.traitLand(m.x, m.y);
+        } else {
+          // The staff's own bolt wears the color of its element.
+          const mine = m.kind === 'bolt' && this.weapon.trait?.kind === 'elements' && Math.hypot(m.x - this.px, m.y - this.py) < 0.9;
+          this.fx.add(m, mine ? { bolt: (['fire', 'ice', 'spark'] as const)[this.element] } : undefined);
+        }
         break;
       case 'correct':
         this.px = m.x;
@@ -944,12 +1032,7 @@ export class Game implements Scene {
         else this.tradePanel.serverClosed();
         break;
       case 'wheel':
-        // The server saved the spin: animate onto it (opens the overlay on a reconnect too).
-        this.me = { ...this.me, wheel: { talent: m.talent, tier: m.tier }, wheelSeen: false };
-        if (!this.picker.isOpen) {
-          if (!this.wheel.isOpen) this.closePanels();
-          this.wheel.onResult({ talent: m.talent, tier: m.tier });
-        }
+        this.wheel.onSpin(m);
         break;
       case 'adminInspect':
         this.adminPanel.showInspect(m.name, m.text);
@@ -984,6 +1067,10 @@ export class Game implements Scene {
         this.atlas.bridges.set(m.b.id, m.b);
         this.bumpAtlas();
         break;
+      case 'smithDone':
+        (this.panels.craft as CraftPanel).forge.onDone(m);
+        if (!this.panels.craft.isOpen && !this.smithPanel.isOpen) this.showSmithDone(m);
+        break;
       case 'trader': // economy round (agent E)
         (this.panels.shop as ShopPanel).setTrader(m);
         break;
@@ -991,6 +1078,12 @@ export class Game implements Scene {
         for (const n of m.list) n.gone ? this.atlas.npcs.delete(n.id) : this.atlas.npcs.set(n.id, n); // gone: agent W events
         this.bumpAtlas();
         break;
+      case 'fixtures':
+        this.live.onFixtures(m.list, performance.now());
+        return;
+      case 'settlementAlert':
+        this.live.onAlert(m.loc, m.alert);
+        return;
       case 'npcDialog':
         onNpcDialog(this, m);
         break;
@@ -1024,7 +1117,13 @@ export class Game implements Scene {
     const host: AtlasHost = {
       send,
       me: () => this.me,
+      npcLive: (id) => this.live.live(id),
       closePanels: () => this.closePanels(),
+      openSmith: (npc, name) => {
+        this.closePanels();
+        this.smithPanel.setNpc(npc, name);
+        this.togglePanel('smith');
+      },
       openPanel: (name) => {
         if (name === 'map') {
           if (!this.panels.map.isOpen) this.toggleMap();
@@ -1061,6 +1160,47 @@ export class Game implements Scene {
     return false;
   }
 
+  /** What the smithing views need (ui/smith.ts). */
+  private readonly smithDeps: SmithDeps = {
+    me: () => this.me,
+    stationRank: () => this.stationRank(),
+    qualityBonus: () => Math.min(0.2, 0.02 * this.talents.craftRarity), // server/src/smithing.ts ARTISAN_QUALITY
+    send: (m) => this.deps.send(m),
+    underground: () => !!this.dungeon,
+  };
+
+  /** Best own / town smithing station within STATION_RANGE (STATION_RANK; −1 = none). Same rule as the server. */
+  private stationRank(): number {
+    if (this.dungeon) return -1;
+    const r = Math.ceil(STATION_RANGE);
+    const cx = Math.floor(this.px);
+    const cy = Math.floor(this.py);
+    let best = -1;
+    for (let ty = cy - r; ty <= cy + r; ty++) {
+      for (let tx = cx - r; tx <= cx + r; tx++) {
+        const b = this.world.buildingOnTile(tx, ty);
+        const rank = b ? STATION_RANK[b.type as keyof typeof STATION_RANK] : undefined;
+        if (!b || rank === undefined || rank <= best || Math.hypot(b.x + 0.5 - this.px, b.y + 0.5 - this.py) > STATION_RANGE) continue;
+        if (b.owner === this.status.username || this.town?.members.includes(b.owner)) best = rank;
+      }
+    }
+    return best;
+  }
+
+  /** Worn-out gear for the HUD row: the held piece and everything worn, broken first. */
+  private gearWarnings(): GearWarning[] {
+    const out: GearWarning[] = [];
+    const add = (s: Slot | null | undefined, where: string) => {
+      const max = slotMaxDur(s);
+      if (!s || !max) return;
+      const left = slotDur(s);
+      if (left / max < DUR_WARN) out.push({ item: s.item, left, max, where });
+    };
+    add(this.me.inv[this.me.sel], 'đang cầm');
+    for (const p of EQ_PARTS) add(this.me.equip?.[p], 'đang mặc');
+    return out.sort((a, b) => a.left / a.max - b.left / b.max);
+  }
+
   /** Trade window state from the server: a new trade closes the other panels first (they never cancel it). */
   private openTrade(t: TradeState): void {
     if (!this.tradePanel.wants(t)) return;
@@ -1069,6 +1209,12 @@ export class Game implements Scene {
       this.hud.clearInvites('trade');
     }
     this.tradePanel.setTrade(t);
+  }
+
+  /** A craft finished while the forge tab was closed (or an NPC order): one line with what came out. */
+  private showSmithDone(m: Extract<GameMsg, { t: 'smithDone' }>): void {
+    const q = eqOf(m.slot.item) ? QUALITIES[slotQuality(m.slot)].name : `×${m.slot.qty}`;
+    toast(`⚒ Rèn xong: ${ITEMS[m.slot.item].name} (${q})${m.xp ? ` · +${m.xp} XP thợ rèn` : ''}`, 'info', 5000);
   }
 
   private showTradeInvite(id: string, from: string, fromName: string): void {
@@ -1124,6 +1270,7 @@ export class Game implements Scene {
   private onSnap(s: Snap, now: number): void {
     this.updateTime(s.time);
     this.treasures.onSnap(s.treasures, this.px, this.py);
+    this.live.onSnap(s.npcs, this.atlas.npcs, now);
     // Lore notes in see range (missing = none).
     {
       const notes = this.atlas.notes;
@@ -1169,10 +1316,15 @@ export class Game implements Scene {
     this.setMyStatus(now);
     // A class switch (or level / gear change) that lowers max hp also lowers hp: not a hit.
     if (this.me.hp < prevHp && !this.me.dead && this.me.maxHp >= prevMaxHp && this.me.cls === prevCls) {
+      if (this.awakenOpen) {
+        this.awakenOpen = false; // hit while choosing: back to the game at once
+        toast('Bị tấn công! Thức tỉnh lại khi an toàn', 'error');
+      }
       this.self.flashAt = now;
       this.lastCombatAt = now;
       this.hud.hurt();
     }
+    this.syncProtect();
     this.syncPicker();
     if (this.me.dead && !wasDead) this.onDeath();
     if (!this.me.dead && wasDead) {
@@ -1299,11 +1451,14 @@ export class Game implements Scene {
 
   /** PowerStats of the own player (same inputs as the server: class, level, allocated points, worn gear, held slot). */
   private computeMyPower(): PowerStats {
-    const g = gearStats(this.me.equip);
+    const g = gearStats(this.me.equip, { level: this.me.level, held: this.me.inv[this.me.sel] });
     return computePower({
       cls: this.me.cls ?? null,
       level: this.me.level,
       alloc: this.me.alloc ?? {},
+      line: this.me.line ?? [],
+      rank: this.me.rank ?? null,
+      mastery: this.me.mastery?.level ?? 0,
       equip: this.me.equip,
       held: this.me.inv[this.me.sel],
       gearAtk: g.atk,
@@ -1314,7 +1469,7 @@ export class Game implements Scene {
   /** Recomputes power (and the folded talent effects) when its inputs changed. */
   private refreshPower(): void {
     const me = this.me;
-    const sig = `${me.cls}|${me.level}|${JSON.stringify(me.alloc ?? {})}|${JSON.stringify(me.equip ?? {})}|${JSON.stringify(me.inv[me.sel] ?? null)}`;
+    const sig = `${me.cls}|${(me.line ?? []).join()}|${me.rank}|${me.mastery?.level}|${me.level}|${JSON.stringify(me.alloc ?? {})}|${JSON.stringify(me.equip ?? {})}|${JSON.stringify(me.inv[me.sel] ?? null)}`;
     if (sig === this.powerSig) return;
     this.powerSig = sig;
     this.powerStats = this.computeMyPower();
@@ -1337,25 +1492,24 @@ export class Game implements Scene {
   }
 
   /**
-   * Shows the picker: the look while SelfState.lookSet is false, the class scroll choice while SelfState.pathReady
-   * (until the player closes it); hides it otherwise.
+   * Shows the picker: the look while SelfState.lookSet is false, the Class Awakening once the player opened it
+   * (openAwaken) and while SelfState.awakenReady; hides it otherwise.
    */
   private syncPicker(): void {
-    const mode = this.dungeon ? null : !this.me.lookSet ? 'look' : this.me.pathReady && !this.pathDismissed ? 'path' : null;
+    if (!this.me.awakenReady || this.me.dead) this.awakenOpen = false;
+    const mode = this.dungeon && !this.awakenOpen ? null : !this.me.lookSet ? 'look' : this.awakenOpen ? 'awaken' : null;
     const open = this.picker.openMode;
     if (mode === open) return;
     if (open) {
       this.picker.hide();
       this.view.append(this.chat.root);
       if (open === 'look' && this.me.lookSet) {
-        toast(`🧍 Bạn là ${NO_CLASS_NAME}. Sống qua đêm đầu tiên để nhận Cuộn lớp 📜.`, 'info', 6000);
-        // A new character spins the Talent Wheel next; the help card waits until it closes (afterWheel).
-        if (this.helpAfterPick && this.me.wheel !== null) {
+        toast(`🧍 Bạn là ${NO_CLASS_NAME}. Lên cấp ${AWAKEN_LEVEL} để Thức tỉnh và chọn lớp ✨.`, 'info', 6000);
+        if (this.helpAfterPick) {
           this.helpAfterPick = false;
           this.togglePanel('help');
         }
       }
-      if (open === 'path' && !this.me.pathReady) toast('📜 Đã nhận Cuộn lớp: dùng cuộn (F khi cầm, chuột phải trong túi đồ) để có lớp. Sau đó mở bảng Kỹ năng (J).', 'info', 7000);
       if (!mode) {
         this.syncWheel();
         this.maybeShowChangelog();
@@ -1369,38 +1523,84 @@ export class Game implements Scene {
     }
   }
 
+  /** Protected time: the chip with the seconds left; an awakening choice closes when its protection has run out. */
+  private syncProtect(): void {
+    const g = this.me.protect;
+    if (this.awakenOpen) {
+      if (g?.kind === 'awaken') this.awakenGuarded = true;
+      else if (this.awakenGuarded && !g) {
+        this.awakenOpen = false;
+        toast('Hết thời gian bảo vệ: mở lại thức tỉnh ở chỗ an toàn', 'error', 4000);
+      }
+    }
+    const text = g ? `🛡️ Đang được bảo vệ${g.left === null ? '' : ` · ${g.left} giây`}` : '';
+    if (this.protectChip.textContent !== text) this.protectChip.textContent = text;
+    this.protectChip.classList.toggle('hidden', !g);
+  }
 
   /**
-   * Talent Wheel (ui/wheel.ts): opens after the look picker while SelfState.wheel is null (unless "Để sau"), shows the
-   * spin again for a saved result not seen yet (reconnect), and lands a pending spin when a snapshot has the result.
-   * `wheel` undefined (older server) never opens it.
+   * Opens the Class Awakening. Never by itself: it covers the screen and dying is permanent, so the player picks a safe
+   * moment (HUD hint, panel O).
+   */
+  private openAwaken(): void {
+    if (!this.me.awakenReady || this.me.dead || this.wheel.isOpen) return;
+    if ((performance.now() - this.lastCombatAt) / 1000 < 3) {
+      toast('Đang chiến đấu: tới chỗ an toàn rồi thức tỉnh', 'error');
+      return;
+    }
+    this.awakenOpen = true;
+    this.awakenGuarded = false;
+    this.deps.send({ t: 'awakenOpen', open: true });
+    this.syncPicker();
+  }
+
+  /** Opens the wheel still to be spun (HUD hint, panel T). */
+  private openWheel(): void {
+    const sp = this.me.spin;
+    if (!sp || this.me.dead || this.wheel.isOpen || this.picker.isOpen) return;
+    if ((performance.now() - this.lastCombatAt) / 1000 < 3) {
+      toast('Đang chiến đấu: tới chỗ an toàn rồi quay', 'error');
+      return;
+    }
+    this.closePanels();
+    this.input.leftDown = false;
+    this.wheelLater = false;
+    this.wheelGuarded = false;
+    this.wheelSeenSent = false;
+    this.wheel.openStage(sp.stage, sp.tier);
+  }
+
+  /**
+   * Awakening wheel (ui/wheel.ts): opens after the awakening, and on login while a spin is pending (only when the server
+   * protects the player: it covers the screen) or its result was not seen; closes when the protected time has run out.
    */
   private syncWheel(): void {
     if (this.picker.isOpen) return;
     const w = this.me.wheel;
     if (this.wheel.isOpen) {
-      if (this.wheel.waiting && w) this.wheel.onResult(w);
+      if (this.wheel.waiting) {
+        if (!this.me.cls) return;
+        this.wheelGuarded = false;
+        if (this.me.spin) this.wheel.openStage(this.me.spin.stage, this.me.spin.tier);
+        else if (w) this.wheel.showResult(w);
+      } else if (this.me.protect?.kind === 'wheel') this.wheelGuarded = true;
+      else if ((this.me.dead || this.wheelGuarded) && this.wheel.idle) {
+        if (!this.me.dead) toast('Hết thời gian bảo vệ: mở lại vòng quay ở chỗ an toàn', 'error', 4000);
+        this.wheel.later();
+      }
       return;
     }
     if (!this.me.lookSet) return;
-    if (w === null && !this.wheelDismissed) {
+    if (w && this.me.wheelSeen === false && !this.wheelSeenSent) {
       this.closePanels();
       this.input.leftDown = false;
-      this.wheel.showSpin();
-    } else if (w && this.me.wheelSeen === false && !this.wheelSeenSent) {
-      this.closePanels();
-      this.input.leftDown = false;
-      this.wheel.onResult(w);
-    }
+      this.wheel.showResult(w);
+    } else if (this.me.spin && !this.wheelLater && !this.me.dead && this.me.protect?.kind === 'wheel') this.openWheel();
   }
 
-  /** The wheel overlay closed: the deferred first-login help card, then the changelog. */
+  /** The wheel overlay closed after an awakening: the character panel shows the new class and rank. */
   private afterWheel(): void {
-    if (this.helpAfterPick) {
-      this.helpAfterPick = false;
-      this.togglePanel('help');
-    }
-    this.maybeShowChangelog();
+    if (this.me.cls && !Object.values(this.panels).some((p) => p.isOpen)) this.togglePanel('character');
   }
 
   /** Talents that can be learned / raised now (dot on the Thiên phú menu button). */
@@ -1418,11 +1618,11 @@ export class Game implements Scene {
     let n = 0;
     for (const id of Object.keys(owned) as SkillId[]) {
       const lv = owned[id] ?? 0;
-      if (lv <= 0 || lv >= SKILL_MAX_LEVEL || !SKILLS[id]) continue;
+      if (lv <= 0 || lv >= rankSkillMaxLevel(this.me.rank ?? null, this.me.level) || !SKILLS[id]) continue;
       const c = skillUpgradeCost(SKILLS[id].tier, lv);
       if (frags >= c.fragments && coins >= c.coins) n++;
     }
-    const classes = this.me.classes ?? (this.me.cls ? [this.me.cls] : []);
+    const classes = this.me.line ?? (this.me.cls ? [this.me.cls] : []);
     for (const s of this.me.inv) {
       const id = s ? skillOfScroll(s.item) : null;
       if (id && skillLearnBlock(id, this.me.level, classes, owned) === null) n++;
@@ -1485,6 +1685,8 @@ export class Game implements Scene {
     const rt = now - INTERP_DELAY_MS;
     for (const p of this.players.values()) p.interp.sample(rt, p);
     for (const m of this.monsters.values()) m.interp.sample(rt, m);
+    this.live.frame(rt, now, dt, this.atlas.npcs);
+    this.updateCare();
 
     // Camera + mouse.
     this.updateCamera(dt);
@@ -1504,13 +1706,15 @@ export class Game implements Scene {
 
     // Actions.
     if (this.canAct && !this.me.sleeping) {
-      if (this.input.leftDown && !this.placing) this.hitHover();
-      if (keys.has('Space') && !typing) {
-        const t = this.nearestTarget();
+      this.updateCharge(now, typing);
+      if (this.chargeAt === null && this.input.leftDown && !this.placing) this.hitHover();
+      if (this.chargeAt === null && keys.has('Space') && !typing) {
+        const t = this.chargeTrait && this.startCharge(false) ? null : this.nearestTarget();
         if (t && 'blocked' in t) this.warnBlocked(t.blocked);
         else if (t) this.tryHit(t.id, t.x, t.y, t.id.startsWith('m'));
       }
-    }
+    } else this.chargeAt = null;
+    this.updateMeter(now);
 
     // Position upload.
     this.posTimer += dt;
@@ -1598,6 +1802,24 @@ export class Game implements Scene {
     };
   }
 
+  /** The nearest alerted settlement for the HUD chip (raids anywhere, wandering threats only nearby). */
+  private settlementView(): SettlementView | null {
+    if (this.dungeon) return null;
+    let best: SettlementView | null = null;
+    let more = 0;
+    for (const a of this.live.alerts.values()) {
+      const dist = Math.hypot(a.x - this.px, a.y - this.py);
+      if (a.kind === 'threat' && dist > 80) continue;
+      if (best) more++;
+      if (best && dist >= best.dist) continue;
+      const dx = a.x - this.px;
+      const dy = a.y - this.py;
+      best = { name: a.name, raid: a.kind === 'raid', left: a.left, total: a.total, dist, dir: Math.atan2((dx + dy) / 2, dx - dy), inside: dist <= (this.atlas.locations.get(a.loc)?.r ?? 8), more: 0 };
+    }
+    if (best) best.more = more;
+    return best;
+  }
+
   private updateHud(now: number): void {
     const me = this.me;
     this.hud.setBars(me.hp, me.maxHp, me.hunger, me.maxHunger, me.stamina, me.maxStamina);
@@ -1622,10 +1844,14 @@ export class Game implements Scene {
     this.hud.setTalentPoints(this.talentsReady());
     this.hud.setSkillPoints(this.skillsReady());
     this.hud.setAttrPoints(me.cls ? this.powerStats.attrPoints : 0);
-    this.hud.setClass(me.cls ?? null);
+    this.hud.setClass(me.cls ?? null, me.rank ?? null, evolutionsReady(evolutionCtx(me)) > 0);
+    this.hud.setAwaken(me.dead || this.picker.isOpen || this.wheel.isOpen ? null : me.awakenReady ? 'awaken' : me.spin ? 'spin' : null);
     this.skillBar.update(this.skillViews(now));
     this.hud.setStatus(this.statusChips(now));
     this.hud.setHotbar(me.inv, me.sel);
+    this.hud.setGearWarnings(me.dead ? [] : this.gearWarnings(), me.owed?.length ?? 0);
+    this.hud.setSmithJob(me.smithJob && !this.panels.craft.isOpen ? { item: jobOut(me.smithJob.recipe), left: me.smithJob.left, sec: me.smithJob.sec } : null);
+    document.body.classList.toggle('panel-open', this.anyPanelOpen());
     const wh = me.wheel && TALENTS[me.wheel.talent] ? me.wheel : null;
     this.hud.setInnate(wh ? `${talentLabel(wh.talent, wh.tier)} · mỗi bậc ${TALENTS[wh.talent].desc}` : null, wh ? TALENTS[wh.talent].icon : undefined);
 
@@ -1659,6 +1885,7 @@ export class Game implements Scene {
     this.hud.setTarget(this.targetView(now, boss));
 
     // Warnings are HUD alert icons now (SelfState.alerts, set on every snapshot).
+    this.hud.setSettlement(this.settlementView());
 
     this.hud.setStory(this.storyView());
     this.hud.setMode(this.placing ? null : this.drinkHint());
@@ -1742,7 +1969,7 @@ export class Game implements Scene {
   /** Buildings that open with E: the own house, town members' houses (storage), accessible chests. */
   private canInteract(b: BuildingState): boolean {
     if (b.type === 'core') return this.houseAccess(b);
-    if (!BUILDINGS[b.type].container && !BUILDINGS[b.type].place) return false;
+    if (!BUILDINGS[b.type].container && !BUILDINGS[b.type].place && !(b.type in STATION_RANK)) return false;
     if (b.owner === this.status.username || this.status.isAdmin) return true;
     return !!this.town && this.town.members.includes(b.owner);
   }
@@ -1855,8 +2082,9 @@ export class Game implements Scene {
     return this.distToTile(tx, ty) <= HIT_RANGE + 0.5;
   }
 
+  /** What the hand really uses: a broken or too-high-level piece counts as bare hands (server: usableHeld). */
   private get held(): ItemId | null {
-    return this.me.inv[this.me.sel]?.item ?? null;
+    return usableSlot(this.me.inv[this.me.sel], this.me.level)?.item ?? null;
   }
 
   /**
@@ -1995,6 +2223,7 @@ export class Game implements Scene {
    */
   private hitHover(click = false): void {
     const h = this.hover;
+    if (this.chargeTrait && this.startCharge(true)) return;
     if (h?.kind === 'monster' && h.inRange) {
       const l = h.m.interp.latest;
       this.tryHit(h.m.id, l.x, l.y, true);
@@ -2021,7 +2250,170 @@ export class Game implements Scene {
     if (why === 'ammo') this.warn('🏹 Hết mũi tên: chế tạo thêm (C)');
   }
 
-  private tryHit(id: string, x: number, y: number, monster = false): void {
+  // ---------------------------------------------------------------- hold to charge (greatsword, bow)
+
+  /** performance.now() of the press that started the charge; null = not charging. */
+  private chargeAt: number | null = null;
+  private chargeMouse = true;
+  /** The full-charge sparkle was shown. */
+  private chargeFull = false;
+
+  private get chargeTrait(): Extract<WeaponTrait, { kind: 'charge' }> | null {
+    const t = this.weapon.trait;
+    return t?.kind === 'charge' ? t : null;
+  }
+
+  /** performance.now() from which the weapon may hit again. */
+  private readyAt(): number {
+    return Math.max(this.hitReadyAt, this.lastHitAt + hitCooldown(this.held, this.effects) * 1000 + 30);
+  }
+
+  /**
+   * Begins drawing a charge weapon; false when the press is for something to gather (no monster in reach), which hits at
+   * once as with every other item. The blow itself falls on release (releaseCharge), so a quick tap attacks at once.
+   */
+  private startCharge(mouse: boolean): boolean {
+    const near = this.monsterInReach(mouse);
+    if (near.blocked && !near.target) {
+      this.warnBlocked(near.blocked);
+      return true;
+    }
+    if (!near.target) {
+      if (mouse ? this.hover && this.hover.kind !== 'monster' : !('blocked' in (this.nearestTarget() ?? { blocked: null }))) return false;
+      if (this.weapon.ranged?.ammo && countItem(this.me.inv, this.weapon.ranged.ammo) <= 0) {
+        this.warnBlocked('ammo');
+        return true;
+      }
+    }
+    this.chargeAt = performance.now();
+    this.chargeMouse = mouse;
+    this.chargeFull = false;
+    return true;
+  }
+
+  /** Charged fraction 0..1 now: counted from the press, or from when the weapon was ready again. */
+  private chargeFrac(now: number): number {
+    const t = this.chargeTrait;
+    if (!t || this.chargeAt === null) return 0;
+    return clamp((now - Math.max(this.chargeAt, this.readyAt())) / 1000 / t.sec, 0, 1);
+  }
+
+  private updateCharge(now: number, typing: boolean): void {
+    if (this.chargeAt === null) return;
+    if (!this.chargeTrait || this.placing || typing) {
+      this.chargeAt = null;
+      return;
+    }
+    const c = this.chargeFrac(now);
+    if (c >= 1 && !this.chargeFull) {
+      this.chargeFull = true;
+      this.fx.sparkle(this.px, this.py, 0.8, 8, '#ffe28a', 2.4);
+    }
+    if (this.chargeMouse ? this.input.leftDown : this.input.keys.has('Space')) return;
+    // Released: a tap during the last moment of the cooldown waits for it, then hits.
+    const wait = this.readyAt() - now;
+    if (wait > 0 && wait <= 300) return;
+    this.chargeAt = null;
+    if (wait > 0) return;
+    const h = this.hover;
+    if (this.chargeMouse && h?.kind === 'monster' && h.inRange) {
+      const l = h.m.interp.latest;
+      this.tryHit(h.m.id, l.x, l.y, true, c);
+      return;
+    }
+    const { target, blocked } = this.monsterInReach(this.chargeMouse);
+    if (target) this.tryHit(target.id, target.x, target.y, true, c);
+    else if (blocked) this.warnBlocked(blocked);
+    else if (h?.kind === 'monster' && this.chargeMouse) this.warn('Quá xa — hãy lại gần hơn');
+  }
+
+  /** Charge meter, crossbow reload, and the draw pose of the own figure. */
+  private updateMeter(now: number): void {
+    const t = this.weapon.trait;
+    const c = this.chargeFrac(now);
+    this.self.charge = this.chargeAt === null ? undefined : c;
+    let view: Parameters<CombatMeter['set']>[0] = null;
+    if (this.chargeAt !== null && now - this.chargeAt > 90) view = { kind: 'charge', f: c };
+    else if (t?.kind === 'reload') {
+      const cd = hitCooldown(this.held, this.effects) * 1000 + 30;
+      const f = (now - this.lastHitAt) / cd;
+      if (f < 1) view = { kind: 'reload', f };
+      else if (now - this.lastHitAt < cd + 350) view = { kind: 'reload', f: 1 };
+    }
+    this.meter.set(view);
+    if (view) {
+      const [x, y] = this.renderer.project(this.px, this.py, 0);
+      this.meter.place(x, y);
+    }
+  }
+
+  // ---------------------------------------------------------------- weapon traits: what the own attack shows
+
+  /** Consecutive sword hits as the server counts them, and the staff's next element (0 fire, 1 ice, 2 lightning). */
+  private combo = 0;
+  private comboAt = -1e9;
+  private element = 0;
+  /** The attack in flight, until its damage number shows. */
+  private pending: { id: string; trait: WeaponTrait; behind: boolean; at: number } | null = null;
+
+  private traitSwing(t: WeaponTrait | null, id: string, x: number, y: number, now: number, charge: number): void {
+    if (!t) return;
+    const a = Math.atan2(y - this.py, x - this.px);
+    const mv = this.monsters.get(id);
+    let behind = false;
+    if (t.kind === 'combo') {
+      this.combo = now - this.comboAt < t.window * 1000 ? this.combo + 1 : 1;
+      this.comboAt = now;
+      if (this.combo >= t.every) {
+        this.combo = 0;
+        this.fx.add({ t: 'fx', kind: 'slash', x: this.px, y: this.py, r: this.weapon.range + 0.3, a });
+      }
+    } else if (t.kind === 'charge' && charge >= 0.95) {
+      if (t.arc) this.fx.add({ t: 'fx', kind: 'slash', x: this.px, y: this.py, r: this.weapon.range + 0.5, a, dur: 0.32 });
+      this.fx.sparkle(this.px + Math.cos(a) * 0.6, this.py + Math.sin(a) * 0.6, 0.7, 10, '#ffd27a', 3);
+    } else if (t.kind === 'thrust') {
+      const r = this.weapon.range;
+      this.fx.add({ t: 'fx', kind: 'dash', x: this.px, y: this.py, x2: this.px + Math.cos(a) * r, y2: this.py + Math.sin(a) * r });
+    } else if (t.kind === 'backstab' && mv) behind = Math.abs(angleDiff(mv.a, a)) <= Math.PI / 3;
+    this.pending = { id, trait: t, behind, at: now };
+  }
+
+  /** A damage number landed at x, y: the trait effect of the own attack on that monster. */
+  private traitLand(x: number, y: number): void {
+    const p = this.pending;
+    if (!p || performance.now() - p.at > 1500) return;
+    const l = this.monsters.get(p.id)?.interp.latest;
+    if (!l || Math.hypot(l.x - x, l.y - y) > 1.1) return;
+    this.pending = null;
+    switch (p.trait.kind) {
+      case 'sunder':
+        this.fx.sparkle(x, y, 0.6, 7, '#b8c4d4', 3.4);
+        break;
+      case 'stun':
+        this.fx.sparkle(x, y, 0.1, 9, '#c8b08a', 2.6);
+        break;
+      case 'backstab':
+        if (p.behind) this.fx.sparkle(x, y, 0.6, 12, '#ff4a5a', 3.4);
+        break;
+      case 'reload':
+        this.fx.sparkle(x, y, 0.5, 10, '#ffe9b0', 4);
+        break;
+      case 'elements':
+        this.fx.sparkle(x, y, 0.5, 9, ['#ff8a3a', '#9fe4ff', '#fff27a'][this.element], 2.8);
+        this.element = (this.element + 1) % 3;
+        break;
+      case 'mend':
+        this.fx.sparkle(x, y, 0.6, 6, '#fff0a8', 2);
+        break;
+      case 'focus':
+        this.fx.rise(this.px, this.py, 3, '#8fb4ff');
+        break;
+      default:
+        break;
+    }
+  }
+
+  private tryHit(id: string, x: number, y: number, monster = false, charge = 0): void {
     const now = performance.now();
     const held = this.held;
     if (now < this.hitReadyAt) return;
@@ -2037,7 +2429,9 @@ export class Game implements Scene {
     this.me.stamina -= cost; // optimistic until the next snapshot
     const ranged = monster ? ws.ranged : null;
     if (ranged?.ammo) removeItem(this.me.inv, ranged.ammo, 1); // the shot's arrow, optimistic too (staff: none)
-    this.deps.send({ t: 'hit', id });
+    const charging = monster && ws.trait?.kind === 'charge';
+    this.deps.send(charging ? { t: 'hit', id, charge: Math.round(charge * 100) / 100 } : { t: 'hit', id });
+    if (monster) this.traitSwing(ws.trait, id, x, y, now, charge);
     this.self.swingAt = now;
     this.faceOverride = { a: Math.atan2(y - this.py, x - this.px), until: now + Math.max(220, ws.animMs) };
     if (monster) {
@@ -2075,13 +2469,13 @@ export class Game implements Scene {
     if (this.me.dead) return 'Bạn đã gục ngã';
     if (rank <= 0) return 'Chưa học kỹ năng này (J)';
     const d = SKILLS[id];
-    if (!skillAllowed(id, this.me.cls ?? null)) {
+    if (!skillAllowed(id, this.me.line ?? this.me.cls ?? null)) {
       return d.tree === 'common' ? 'Không dùng được' : `Chỉ lớp ${CLASSES_INFO(d.tree).name} dùng được`;
     }
     const ws = this.weapon;
-    if (d.needs === 'bow' && (!ws.ranged || ws.ranged.magic)) return `Cần cầm cung ${ITEMS.bow.icon}`;
-    if (d.needs === 'staff' && !ws.ranged?.magic) return `Cần cầm gậy phép ${ITEMS.wood_staff.icon}`;
-    if (d.needs === 'melee' && ws.ranged) return `Cần vũ khí cận chiến (đang cầm ${ws.ranged.magic ? 'gậy' : 'cung'})`;
+    if (d.needs === 'bow' && (!ws.ranged || ws.ranged.magic)) return 'Cần cầm cung hoặc nỏ 🏹';
+    if (d.needs === 'staff' && !ws.ranged?.magic) return 'Cần cầm vũ khí phép 🔮';
+    if (d.needs === 'melee' && ws.ranged) return `Cần vũ khí cận chiến (đang cầm vũ khí ${ws.ranged.magic ? 'phép' : 'tầm xa'})`;
     const ammo = atRank(d.ammo, rank);
     if (ammo > 0) {
       const have = countItem(this.me.inv, ws.ranged?.ammo ?? 'arrow');
@@ -2389,6 +2783,54 @@ export class Game implements Scene {
     this.togglePanel('house');
   }
 
+  /** Finds the wounded NPC or damaged fixture in reach and words its prompt. */
+  private updateCare(): void {
+    this.careHint = null;
+    if (!this.canAct || this.dungeon) return;
+    // Nearest NPC that E would talk to (a fallen one cannot talk).
+    let talk = Infinity;
+    const pt = this.live.patient(this.atlas.npcs, this.px, this.py);
+    const item = pt ? helpItem(this.me.inv) : null;
+    for (const n of this.atlas.npcs.values()) {
+      if (n.id === pt?.n.id || this.live.down(n.id)) continue;
+      const d = Math.hypot(n.x - this.px, n.y - this.py);
+      if (d <= NPC_TALK_RANGE) talk = Math.min(talk, d);
+    }
+    // Without a bandage, E still talks to somebody who is hurt but standing.
+    if (pt && (pt.down || item) && (pt.down || pt.dist <= talk)) {
+      const def = item ? ITEMS[item.item] : null;
+      const first = ITEMS[NPC_HELP_ITEMS[0].item];
+      const text = def ? `E: ${pt.down ? 'cứu dậy' : 'băng bó'} · dùng ${def.icon} ${def.name}` : `🆘 Cần ${first.icon} ${first.name} hoặc thuốc để cứu`;
+      this.careHint = { id: pt.n.id, kind: 'npc', text, ok: !!def, dist: pt.dist, e: true };
+      return;
+    }
+    const fx = this.live.damagedFixture(this.px, this.py);
+    if (!fx) return;
+    const cost = repairCost(fx.f, this.me.inv);
+    const ok = cost.every((c) => c.have >= c.need);
+    const e = fx.dist <= talk;
+    const list = cost.map((c) => `${ITEMS[c.item].icon} ${c.need}${c.have < c.need ? ` (có ${c.have})` : ''}`).join('  ');
+    this.careHint = { id: fx.f.id, kind: 'fixture', text: ok ? `${e ? 'E / R' : 'R'}: sửa · ${list}` : `🔧 Thiếu đồ sửa: ${list}`, ok, dist: fx.dist, e };
+  }
+
+  /** E / R on careHint: C2S npcHelp / fixtureRepair, or why not. */
+  private doCare(): void {
+    const h = this.careHint;
+    if (!h) return;
+    if (!h.ok) {
+      this.warn(h.text);
+      return;
+    }
+    if (h.kind === 'npc') {
+      this.deps.send({ t: 'npcHelp', id: h.id });
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastFixAt < FIXTURE_REPAIR_COOLDOWN * 1000) return;
+    this.lastFixAt = now;
+    this.deps.send({ t: 'fixtureRepair', id: h.id });
+  }
+
   /**
    * E on atlas things, nearest first within their ranges: a lair entrance (INTERACT_RANGE; claimable → lairClaim,
    * active → lairEnter, cleared → its dungeon, floor picker past floor 1), the reward chest beside a cleared lair,
@@ -2401,7 +2843,10 @@ export class Game implements Scene {
       const d = Math.min(this.distToTile(l.x, l.y), l.status === 'cleared' ? this.distToTile(l.x + 1, l.y + 1) : Infinity);
       if (d <= INTERACT_RANGE) cands.push({ dist: d, run: () => this.enterLair(l) });
     }
+    const care = this.careHint?.e ? this.careHint : null;
+    if (care) cands.push({ dist: care.kind === 'npc' ? -1 : care.dist, run: () => this.doCare() });
     for (const n of this.atlas.npcs.values()) {
+      if (n.id === care?.id || this.live.down(n.id)) continue;
       const d = Math.hypot(n.x - this.px, n.y - this.py);
       if (d <= NPC_TALK_RANGE) cands.push({ dist: d, run: () => this.deps.send({ t: 'npcTalk', id: n.id }) });
     }
@@ -2509,6 +2954,12 @@ export class Game implements Scene {
       this.deps.send({ t: 'chestOpen', id: b.id });
       return;
     }
+    // Workbench and forges: the smithing tab.
+    if (b.type in STATION_RANK) {
+      requestCraftTab('smith');
+      this.togglePanel('craft');
+      return;
+    }
     // Survival structures (water barrel included: its panel has "Mở thùng").
     if (BUILDINGS[b.type].place) {
       this.structPanel.openFor(b.id);
@@ -2537,6 +2988,10 @@ export class Game implements Scene {
    */
   private quickRepair(): void {
     if (this.dungeon) return;
+    if (this.careHint?.kind === 'fixture') {
+      this.doCare();
+      return;
+    }
     const mine = (b: BuildingState) => b.owner === this.status.username || (!!this.me.townId && b.town === this.me.townId);
     const h = this.hover;
     if (h && h.kind === 'building' && h.b.type !== 'core' && h.b.hp < h.b.maxHp && mine(h.b) && this.distToTile(h.b.x, h.b.y) <= REPAIR_RANGE) {
@@ -2593,6 +3048,12 @@ export class Game implements Scene {
     const s = this.me.inv[slot];
     if (!s) return;
     const d = ITEMS[s.item];
+    if (d.evoScroll) {
+      // Evolution scrolls are used up by evolving: open the class path on that class.
+      this.closePanels();
+      (this.panels.character as CharacterPanel).showEvolution(d.evoScroll);
+      return;
+    }
     if (!usable(s.item)) {
       this.warn(`Không thể dùng ${d.name}`);
       return;
@@ -2761,6 +3222,7 @@ export class Game implements Scene {
     for (const t of this.treasures.visible.values()) if (t.x === tx && t.y === ty) return 'Có rương ở ô này';
     for (const n of this.atlas.notes.values()) if (n.x === tx && n.y === ty) return 'Có ghi chép ở ô này';
     for (const n of this.atlas.npcs.values()) if (onTile(n.x, n.y)) return 'Có người ở ô này';
+    for (const fx of this.live.fixtures.values()) if (fx.x === tx && fx.y === ty) return 'Có công trình của làng ở ô này';
     // Roads, bridges, fords, passes, settlements, NPCs, lair entrances, notes, chests, sealing a route (agent W, shared/buildRules.ts).
     const rule = buildRestriction(w, tx, ty, this.buildSpots(), !!def.blocksPlayer);
     if (rule) return rule;
@@ -2776,6 +3238,7 @@ export class Game implements Scene {
     const locs = [...this.atlas.locations.values()];
     return {
       npcs: this.atlas.npcs.values(),
+      fixtures: this.live.fixtures.values(),
       entrances: [
         ...[...this.atlas.lairs.values()].map((l) => ({ x: l.x + 0.5, y: l.y + 0.5 })),
         ...[...this.landmarks.values()].filter((lm) => lm.kind === 'dungeon').map((lm) => ({ x: lm.x + 0.5, y: lm.y + 0.5 })),
@@ -2834,7 +3297,12 @@ export class Game implements Scene {
     for (let ty = cy - r; ty <= cy + r; ty++) {
       for (let tx = cx - r; tx <= cx + r; tx++) {
         const b = this.world.buildingOnTile(tx, ty);
-        if (b && BUILDINGS[b.type].station === station && this.distToTile(tx, ty) <= STATION_RANGE) return true;
+        const st = b ? BUILDINGS[b.type].station : undefined;
+        if (!st || this.distToTile(tx, ty) > STATION_RANGE) continue;
+        // A better forge does everything a lower station of the smithing line does.
+        const have = STATION_RANK[st as keyof typeof STATION_RANK] ?? -1;
+        const need = STATION_RANK[station as keyof typeof STATION_RANK] ?? 99;
+        if (st === station || have >= need) return true;
       }
     }
     return false;
@@ -2862,7 +3330,7 @@ export class Game implements Scene {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
       return;
     }
-    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && !this.canAct) return;
+    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && name !== 'smith' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -2910,17 +3378,16 @@ export class Game implements Scene {
       return;
     }
     if (this.wheel.isOpen) {
-      if (code === 'Escape' && this.wheel.idle) {
-        this.wheel.hide();
-        this.wheelDismissed = true;
-        this.afterWheel();
-      }
+      if (code === 'Space') {
+        e.preventDefault();
+        this.wheel.pressKey();
+      } else if (code === 'Escape') this.wheel.later();
       return;
     }
     if (this.picker.isOpen) {
-      // Choosing: only the chat works; Esc closes the class scroll choice ("Để sau").
-      if (code === 'Escape' && this.picker.openMode === 'path') {
-        this.pathDismissed = true;
+      // Choosing: only the chat works; Esc closes the awakening ("Để sau").
+      if (code === 'Escape' && this.picker.openMode === 'awaken') {
+        this.awakenOpen = false;
         this.syncPicker();
       }
       return;
@@ -3104,12 +3571,12 @@ function statusTip(id: StatusInst['id'], power: number, left: number): string {
 }
 
 /**
- * Items `use` accepts: food, drinks, medicine (cures), anything restoring stamina, antidote, class scrolls, and
+ * Items `use` accepts: food, drinks, medicine (cures), anything restoring stamina, antidote, evolution scrolls (open the class path), and
  * (survival 2026-12-18) blueprint items (learn) and the tent (sleep here).
  */
 function usable(item: ItemId): boolean {
   const d = ITEMS[item];
-  return !!(d.food || d.heal || d.stamina || d.cleanse || d.classScroll || d.skillScroll || d.thirst || d.cures?.length || d.buff || d.blueprint || d.tent);
+  return !!(d.food || d.heal || d.stamina || d.cleanse || d.evoScroll || d.skillScroll || d.thirst || d.cures?.length || d.buff || d.blueprint || d.plan || d.tent);
 }
 
 /** Guarantees INV_SIZE entries (null for empty) whatever the server sends. */

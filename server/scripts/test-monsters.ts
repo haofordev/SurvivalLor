@@ -196,6 +196,11 @@ function testSeed(seed: number): void {
   game.openWorld('test-monsters');
   A.p = A.s.player!;
   B.p = B.s.player!;
+  // Past the look picker: a character still choosing is in protected time (shared/protection.ts).
+  for (const c of [A, B]) {
+    c.p.lookSet = true;
+    c.p.guard = null;
+  }
   world.day = 5;
   // Only the AI under test: no random spawns.
   (game.mobs as unknown as { spawn: () => void }).spawn = () => {};
@@ -266,8 +271,8 @@ function testSeed(seed: number): void {
 
   check(`${tag} tiers at spawn: applyTier multiplies hp / damage, picks distinct mods, armored adds armor, level; MonsterState carries tier / mods / lv`, () => {
     reset();
-    const m = game.mobs.create('wolf', arena.x, arena.y, 1, 1);
-    AI.applyTier(m, 'champion', 7, 0, rng(3));
+    const m = game.mobs.create('wolf', arena.x, arena.y, 1, 1, 7);
+    AI.applyTier(m, 'champion', rng(3));
     const t = MONSTER_TIERS.champion;
     assert(m.maxHp === Math.round(MONSTERS.wolf.maxHp * t.hp) && m.hp === m.maxHp, `hp ${m.maxHp}`);
     assert(Math.abs(m.dmgMult - t.damage) < 1e-9, `dmg ×${m.dmgMult}`);
@@ -275,7 +280,7 @@ function testSeed(seed: number): void {
     assert(m.lv === 7 + 4, `lv ${m.lv}`);
     const armored = game.mobs.create('wolf', arena.x, arena.y, 1, 1);
     armored.mods = [];
-    AI.applyTier(armored, 'elite', 7, 0, () => 1.5 / 6); // MONSTER_MODS index 1 = armored
+    AI.applyTier(armored, 'elite', () => 1.5 / 6); // MONSTER_MODS index 1 = armored
     assert(armored.mods!.includes('armored') && armored.armor === (MONSTERS.wolf.armor ?? 0) + AI.ARMORED_BONUS, `armored ${armored.mods} armor ${armored.armor}`);
     const st = monsterState(m, world.simTime);
     assert(st.tier === 'champion' && st.mods?.length === t.mods && st.lv === 11, `state ${JSON.stringify(st)}`);

@@ -1,5 +1,6 @@
 /** Remote entities (other players, monsters) rendered ~100 ms in the past from buffered snapshots. */
 import type { MonsterState, PlayerState, SkillId } from '../../../shared/index';
+import type { NpcFigure } from './npcs';
 
 export const INTERP_DELAY_MS = 100;
 /** A jump longer than this between snapshots is a teleport (respawn): no interpolation. */
@@ -78,6 +79,10 @@ export interface PlayerView extends Pose {
   speed: number;
   /** performance.now() when the player was seen dead (death animation); -1e9 while alive. */
   deadAt: number;
+  /** Own player holding a charge weapon: 0..1 (undefined = not charging). */
+  charge?: number;
+  /** Settlement NPC: profession outfit and action (game/npcs.ts). */
+  npc?: NpcFigure;
 }
 
 export interface RemotePlayer extends PlayerView {

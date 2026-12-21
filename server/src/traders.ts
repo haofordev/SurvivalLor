@@ -17,6 +17,7 @@ import {
   TRADER_REFRESH_SEC,
   addItem,
   countItem,
+  countPlain,
   removeItem,
   traderBasePrice,
   traderBuyTotal,
@@ -123,7 +124,8 @@ export class TraderSystem {
   }
 
   private inRange(p: Player, info: TraderInfo): boolean {
-    return !p.dungeon && !this.game.npcs.hidden(info.site) && Math.hypot(p.x - info.site.x, p.y - info.site.y) <= NPC_TALK_RANGE + RANGE_SLACK;
+    const at = this.game.npcs.at(info.site); // living NPCs walk (npcAi.ts)
+    return !p.dungeon && !this.game.npcs.hidden(info.site) && Math.hypot(p.x - at.x, p.y - at.y) <= NPC_TALK_RANGE + RANGE_SLACK;
   }
 
   /** The nearest trader within talk range of p, if any. */
@@ -131,7 +133,8 @@ export class TraderSystem {
     let best: TraderInfo | undefined;
     let bd = Infinity;
     for (const t of this.traders().values()) {
-      const d = Math.hypot(p.x - t.site.x, p.y - t.site.y);
+      const at = this.game.npcs.at(t.site);
+      const d = Math.hypot(p.x - at.x, p.y - at.y);
       if (d < bd && this.inRange(p, t)) {
         bd = d;
         best = t;
@@ -181,6 +184,12 @@ export class TraderSystem {
       this.game.toast(s, `Lại gần ${info.site.name} để mua bán`, 'error');
       return null;
     }
+    const why = this.game.npcs.ai.block(info.site.id, true);
+    if (why) {
+      this.game.toast(s, why, 'error');
+      return null;
+    }
+    this.game.npcs.ai.hold(info.site.id, p);
     return info;
   }
 
@@ -244,8 +253,13 @@ export class TraderSystem {
     const t = this.parse(s, info, m);
     if (!t) return;
     const d = ITEMS[t.item];
-    const have = countItem(p.inv, t.item);
+    // Only plain copies: an upgraded, rare, well-made or worn piece is never sold for the plain price by accident.
+    const have = countPlain(p.inv, t.item);
     if (have < t.qty) {
+      if (countItem(p.inv, t.item) > have) {
+        this.game.toast(s, `Thương nhân chỉ mua ${d.icon} ${d.name} thường, còn mới, chưa nâng cấp`, 'error');
+        return;
+      }
       this.game.toast(s, `Không đủ ${d.icon} ${d.name} để bán (bạn có ${have})`, 'error');
       return;
     }

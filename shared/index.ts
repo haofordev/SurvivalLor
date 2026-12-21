@@ -8,6 +8,9 @@ export * from './progression';
 export * from './shop';
 export * from './trade';
 export * from './gear';
+export * from './equipment'; // equipment rework 2026-12-21: tiers, bases, quality, durability
+export * from './eqslot'; // quality / durability / level rules of a slot
+export * from './smithing'; // blacksmithing: materials, stations, recipes, plans, repair
 export * from './dungeon';
 export * from './claims';
 export * from './house';
@@ -17,6 +20,7 @@ export * from './skills';
 export * from './tiers';
 export * from './scrolls';
 export * from './classes';
+export * from './awakening';
 export * from './rarity';
 export * from './status';
 export * from './power';
@@ -33,3 +37,8 @@ export * from './electric';
 export * from './movement'; // agent W (2026-12-18): sprint, dungeon speed cap, chase leash, elite dash
 export * from './events'; // agent W (2026-12-18): world events
 export * from './buildRules'; // agent W (2026-12-18): build restrictions
+export * from './npcAi'; // living NPCs, settlement defense (2026-12-21)
+export * from './milestones'; // agent L (2026-12-21): level 100 milestones
+export * from './worldLevel'; // agent L (2026-12-21): monster level by place, level curves, xp and loot by level
+export * from './wheel'; // the two awakening wheels: slices and spin physics (2026-12-21)
+export * from './protection'; // protected time while creating a character / awakening (2026-12-21)

@@ -11,25 +11,24 @@
  * Scrolls and fragments go into the bag; what does not fit is lost with a red toast (like dungeon rewards).
  * A scroll of tier ≥ ANNOUNCE_TIER is announced in chat.
  *
- * Round B (2026-12-18): the scroll_seeker talent multiplies the skill scroll chance (eff.scrollChanceMult). Class
- * scrolls (shared/classes.ts CLASS_SCROLL_DROPS): the same receivers of 'treasure' / 'nest_boss' / 'dungeon_boss'
- * (+ CLASS_SCROLL_FLOOR_BONUS × floor) / 'world_boss' roll once more for a class scroll of a non-hidden class
- * (pickDropClass); normal / elite / champion kills never drop one. Not affected by scroll_seeker. Announced in chat.
+ * Round B (2026-12-18): the scroll_seeker talent multiplies the skill scroll chance (eff.scrollChanceMult). Evolution
+ * scrolls (shared/awakening.ts EVO_SCROLL_DROPS): the same receivers of 'treasure' / 'nest_boss' / 'dungeon_boss'
+ * (+ EVO_SCROLL_FLOOR_BONUS × floor) / 'world_boss' roll once more for an evolution scroll (rollEvoScroll, leaning
+ * to evolutions of the receiver's current class); normal / elite / champion kills never drop one. Not affected by scroll_seeker. Announced in chat.
  */
 import {
   CLASSES,
-  CLASS_SCROLLS,
-  CLASS_SCROLL_DROPS,
-  CLASS_SCROLL_FLOOR_BONUS,
   DUNGEON_FLOOR_SCROLL_BONUS,
+  EVO_SCROLL_DROPS,
+  EVO_SCROLL_FLOOR_BONUS,
   ITEMS,
   SCROLL_DROPS,
   SKILLS,
   TIERS,
   addItem,
-  pickDropClass,
+  evoScrollClass,
+  rollEvoScroll,
   rollScrollDrop,
-  rollTier,
   skillOfScroll,
   tierIndex,
   type ClassId,
@@ -53,10 +52,9 @@ export const BOSS_ESSENCE = {
   dungeon: (floor: number) => 1 + Math.floor(floor / 3),
 } as const;
 
-/** Unlocked classes of a player (falls back to the active class for saves without the list). */
-export function classesOf(p: Player): ClassId[] {
-  if (Array.isArray(p.classes) && (p.classes.length || !p.cls)) return p.classes;
-  return p.cls ? [p.cls] : [];
+/** The class line of a player (scroll picks lean to it, skills of it can be learned). */
+export function classesOf(p: Player): readonly ClassId[] {
+  return p.line;
 }
 
 /** The drop source of a killed (non-boss) monster. */
@@ -66,8 +64,8 @@ export function killSource(tier: MonsterTier | undefined): ScrollSource {
 
 export interface ScrollDropResult {
   scroll: ItemId | null;
-  /** Round B: a class scroll dropped too (bosses, chests). */
-  classScroll: ItemId | null;
+  /** An evolution scroll dropped too (bosses, chests). */
+  evoScroll: ItemId | null;
   fragments: number;
   /** Something rolled but did not fit in the bag. */
   lost: boolean;
@@ -85,9 +83,9 @@ export function giveScrollDrop(game: Game, p: Player, source: ScrollSource, floo
   const roll = rollScrollDrop(rule, classesOf(p), rand, bonus);
   let fragments = roll.fragments;
   if (source === 'dungeon_boss') fragments += Math.floor(floor / 2);
-  const out: ScrollDropResult = { scroll: null, classScroll: null, fragments: 0, lost: false };
+  const out: ScrollDropResult = { scroll: null, evoScroll: null, fragments: 0, lost: false };
   const s = game.sessionOf(p.key);
-  giveClassScrollDrop(game, p, source, floor, rand, out);
+  giveEvoScrollDrop(game, p, source, floor, rand, out);
   if (!roll.scroll && fragments <= 0) return out;
   if (roll.scroll) {
     const skill = skillOfScroll(roll.scroll);
@@ -116,27 +114,26 @@ export function giveScrollDrop(game: Game, p: Player, source: ScrollSource, floo
   return out;
 }
 
-/** Rolls CLASS_SCROLL_DROPS[source] (chests and bosses only) for `p`; the scroll goes into the bag (lost if full). */
-function giveClassScrollDrop(game: Game, p: Player, source: ScrollSource, floor: number, rand: () => number, out: ScrollDropResult): void {
+/** Rolls EVO_SCROLL_DROPS[source] (chests and bosses only) for `p`; the scroll goes into the bag (lost if full). */
+function giveEvoScrollDrop(game: Game, p: Player, source: ScrollSource, floor: number, rand: () => number, out: ScrollDropResult): void {
   if (source !== 'treasure' && source !== 'nest_boss' && source !== 'dungeon_boss' && source !== 'world_boss') return;
-  const rule = CLASS_SCROLL_DROPS[source];
-  const chance = rule.chance + (source === 'dungeon_boss' ? CLASS_SCROLL_FLOOR_BONUS * floor : 0);
+  const rule = EVO_SCROLL_DROPS[source];
+  const chance = rule.chance + (source === 'dungeon_boss' ? EVO_SCROLL_FLOOR_BONUS * floor : 0);
   if (!(rand() < chance)) return;
-  const cls = pickDropClass(rollTier(rule.tiers, rand), rand);
-  if (!cls) return;
-  const item = CLASS_SCROLLS[cls];
-  const def = CLASSES[cls];
-  const label = `${def.icon} ${ITEMS[item].name} (${TIERS[def.tier].name})`;
+  const item = rollEvoScroll(rule.tiers, p.cls, rand);
+  const cls = item ? evoScrollClass(item) : null;
+  if (!item || !cls) return;
+  const label = `${CLASSES[cls].icon} ${ITEMS[item].name}`;
   const s = game.sessionOf(p.key);
   if (addItem(p.inv, item, 1) > 0) {
     out.lost = true;
     if (s) game.toast(s, `Rơi 📜 ${label} nhưng túi đồ đã đầy: bị mất`, 'error');
   } else {
-    out.classScroll = item;
-    if (s) game.toast(s, `📜 Rơi ${label}: dùng cuộn để mở khóa lớp ${def.name}`);
-    game.systemChat(`📜 ${p.display} nhận được ${ITEMS[item].name} (${TIERS[def.tier].name})!`);
+    out.evoScroll = item;
+    if (s) game.toast(s, `📜 Rơi ${label}: xem điều kiện tiến hóa ở bảng Nhân vật (O)`);
+    game.systemChat(`📜 ${p.display} nhận được ${ITEMS[item].name}!`);
   }
-  log(`${p.name} class scroll drop ${item} (${source})${out.lost ? ' (lost, bag full)' : ''}`);
+  log(`${p.name} evolution scroll drop ${item} (${source})${out.lost ? ' (lost, bag full)' : ''}`);
 }
 
 /** Adds Talent Essence to `p` (boss rewards) with a toast. SelfState.essence carries it to the client. */

@@ -1,6 +1,8 @@
 import type { BlueprintId } from './survival';
 import type { SkillId } from './skills';
 import type { Tier } from './tiers';
+import type { EqItemId, EqPart, EqTier, Quality } from './equipment';
+import type { PlanItemId, SmithMaterialId } from './smithing';
 /**
  * Core shared types.
  *
@@ -70,7 +72,9 @@ export type MonsterKind =
   | 'lair_egg'
   | 'lair_totem';
 /** medical (2026-12-18): only a placed medical station counts (not 'inside the fence'). */
-export type StationType = 'workbench' | 'campfire' | 'medical';
+/** The five forges (equipment rework 2026-12-21, smithing.ts SMITH_STATIONS): a better forge does everything a lower one does. */
+export type StationType = 'workbench' | 'campfire' | 'medical' | ForgeType;
+export type ForgeType = 'forge' | 'advanced_forge' | 'enchanted_forge' | 'ancient_forge' | 'legendary_forge';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
 export type BiomeId = 'forest' | 'rocky' | 'meadow';
@@ -109,7 +113,9 @@ export type BuildingType =
   | 'insulated_box'
   | 'generator'
   | 'solar_panel'
-  | 'battery';
+  | 'battery'
+  // Blacksmithing stations (smithing.ts, 2026-12-21).
+  | ForgeType;
 
 export type ItemId =
   | 'wood'
@@ -124,27 +130,14 @@ export type ItemId =
   | 'bandage'
   | 'stone_axe'
   | 'stone_pickaxe'
-  | 'spear'
-  | 'stone_sword'
-  | 'guardian_sword'
-  | 'bow'
   | 'arrow'
   | 'water'
-  // 2026-12-17: the three gear sets (gear.ts). Tier 1 Thợ săn, tier 2 Tinh thạch, tier 3 Cổ vương.
-  | 'hunter_knife'
-  | 'hunter_vest'
-  | 'hunter_gloves'
-  | 'hunter_boots'
-  | 'crystal_hammer'
-  | 'crystal_armor'
-  | 'crystal_gloves'
-  | 'crystal_boots'
-  | 'royal_scepter'
-  | 'royal_armor'
-  | 'royal_gloves'
-  | 'royal_boots'
-  // RPG overhaul (2026-12-18): the druid's staff, monster materials (biome drops) and what they craft.
-  | 'wood_staff'
+  // Equipment rework 2026-12-21: every weapon and gear piece is eq_<base>_t<tier> (equipment.ts; the old ids are mapped
+  // by LEGACY_EQUIPMENT where saves are read), its materials and its plans (smithing.ts; plan items exist from PLAN_MIN_TIER).
+  | EqItemId
+  | SmithMaterialId
+  | PlanItemId
+  // RPG overhaul (2026-12-18): monster materials (biome drops) and what they craft.
   | 'wolf_pelt'
   | 'venom_sac'
   | 'shadow_essence'
@@ -152,9 +145,9 @@ export type ItemId =
   | 'bone_dust'
   | 'antidote'
   | 'reforge_stone'
-  // Class scrolls (Cuộn lớp, 2026-12-18): using one sets the class (classes.ts).
-  // Round B (2026-12-18): one per ClassId (scroll_warrior … scroll_wanderer).
-  | `scroll_${ClassId}`
+  // Evolution scrolls (Cuộn tiến hóa, awakening round 2026-12-18; awakening.ts EVO_SCROLLS): one per class reached
+  // by an evolution that needs a scroll. They replace the old class scrolls scroll_<cls>.
+  | `evo_${EvoScrollClass}`
   // Survival 2026-12-18 (survival.ts). Water.
   | 'empty_bottle'
   | 'water_dirty'
@@ -215,11 +208,9 @@ export type ItemId =
   | 'electronic_parts'
   | 'fuel_can';
 
-/** Equipment slots (trang bị, gear.ts): weapon (vũ khí), armor (áo giáp), hands (găng tay), feet (giày). */
-/** cloak (áo khoác, 2026-12-18): clothing for warmth / rain (ItemDef.warmth, rainproof); not part of gear sets. */
-export type GearPart = 'weapon' | 'armor' | 'hands' | 'feet' | 'cloak';
-/** Gear set tier: 1 Bộ Thợ săn, 2 Bộ Tinh thạch, 3 Bộ Cổ vương. */
-export type GearTier = 1 | 2 | 3;
+/** Worn equipment slot and gear tier: aliases of the equipment rework's types (equipment.ts EQ_PARTS, EQ_TIERS). */
+export type GearPart = EqPart;
+export type GearTier = EqTier;
 
 export type TalentId =
   | 'lumberjack'
@@ -293,6 +284,10 @@ export interface Slot {
   rar?: Rarity;
   /** Random secondary stats of a weapon / gear piece (rarity.ts). Missing = none. */
   aff?: Affix[];
+  /** Quality of an equipment piece (equipment.ts QUALITIES, 0 Kém … 4 Kiệt tác). Missing = 1 (Bình thường). */
+  q?: Quality;
+  /** Durability left of equipment and tools (eqslot.ts slotMaxDur). Missing = full; 0 = broken: unusable, never destroyed. */
+  dur?: number;
   /**
    * Freshness of a perishable stack (agent S, fix round 2026-12-18; shared/freshness.ts): active-world seconds left
    * before the whole stack turns into spoiled_food. Missing on a perishable = full (freshMax). Merging two stacks keeps
@@ -334,7 +329,24 @@ export type ClassId =
   | 'summoner'
   | 'forest_saint'
   | 'night_warden'
-  | 'wanderer';
+  | 'wanderer'
+  // Awakening round 2026-12-18 (awakening.ts): new basic class mage, new stage-2 classes berserker, necromancer.
+  | 'mage'
+  | 'berserker'
+  | 'necromancer';
+
+/** Classes whose evolution needs an evolution scroll (item evo_<cls>, awakening.ts EVOLUTIONS / EVO_SCROLLS). */
+export type EvoScrollClass =
+  | 'guardian'
+  | 'berserker'
+  | 'gatherer'
+  | 'hunter'
+  | 'assassin'
+  | 'elementalist'
+  | 'engineer'
+  | 'druid'
+  | 'necromancer'
+  | 'forest_saint';
 
 /** The five attributes (chỉ số, classes.ts). */
 export type AttrId = 'str' | 'agi' | 'vit' | 'int' | 'end';
@@ -384,7 +396,7 @@ export type MonsterTier = 'elite' | 'champion';
 export type MonsterMod = 'swift' | 'armored' | 'vampiric' | 'venomous' | 'frenzied' | 'regenerating';
 
 /** Worn gear (trang bị): one slot per part, qty 1; missing part = nothing worn there. */
-export type Equipment = Partial<Record<GearPart, Slot>>;
+export type Equipment = Partial<Record<EqPart, Slot>>;
 
 export type Inventory = (Slot | null)[];
 

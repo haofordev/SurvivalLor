@@ -3,22 +3,21 @@
  *
  * - Every skill has a scroll item sk_<SkillId> (ItemDef.skillScroll, generated in data.ts). Using it (C2S use, F or
  *   right click) LEARNS the skill at level 1. Learning is atomic: every check runs first (skillLearnBlock: enabled,
- *   common tree or an UNLOCKED class, character level ≥ unlockLevel, not owned yet) and the scroll is consumed only
+ *   common tree or a class of the player's LINE, character level ≥ unlockLevel, not owned yet) and the scroll is consumed only
  *   in the same step that adds the skill; a refused scroll stays in the bag untouched.
  * - A scroll of a skill already owned is a DUPLICATE: using it converts it into DUPLICATE_FRAGMENTS[tier] Skill
  *   Fragments (🧩 skill_fragment, a normal stackable item). The server asks nothing: the toast says what happened.
  *   (A scroll the player cannot learn for another reason — class locked, level — is never converted.)
- * - Upgrade (C2S skillUpgrade): level L → L + 1 (max SKILL_MAX_LEVEL 5) costs skillUpgradeCost(tier, L) fragments
+ * - Upgrade (C2S skillUpgrade): level L → L + 1 (max awakening.ts rankSkillMaxLevel(rank): 5 … 8) costs skillUpgradeCost(tier, L) fragments
  *   and coins, anywhere, atomic (nothing taken on failure).
  * - Scroll crafting (C2S scrollCraft): SCROLL_CRAFT_FRAGMENTS[tier] fragments make the scroll of a chosen skill that
- *   is enabled and ownable (common or an unlocked class; hidden class skills only for their owners, round B;
- *   scrollCraftable). S / SSS cannot be crafted.
- * - Bound scrolls: tiers in BOUND_TIERS (S, SSS). Bound items cannot be traded, sold on the market or to the shop
+ *   is enabled and ownable (common or a class of the line, scrollCraftable). S / SS / SSS cannot be crafted.
+ * - Bound scrolls: tiers in BOUND_TIERS (S, SS, SSS). Bound items cannot be traded, sold on the market or to the shop
  *   (ItemDef.bound). Every other scroll and the fragments are tradeable.
  * - Drops: SCROLL_DROPS per source (server rolls with rollScrollDrop). The scroll's skill leans to the receiver's
- *   unlocked classes and common skills (PREFER_OWN_CLASS), but any class can drop (to trade).
- * - Guarantees: a new character knows STARTER_SKILLS; unlocking a class for the first time learns its first skill
- *   (CLASSES[cls].skills[0], tier F) for free.
+ *   class line and common skills (PREFER_OWN_CLASS), but any class can drop (to trade).
+ * - Guarantees: a new character knows STARTER_SKILLS; awakening and every evolution learns the class's first skill
+ *   (CLASSES[cls].skills[0]) for free.
  */
 import { SKILLS, SKILL_IDS, skillOwnable, type SkillId } from './skills';
 import { TIER_IDS, rollTier, tierIndex, type Tier, type TierWeights } from './tiers';
@@ -38,14 +37,14 @@ export function skillOfScroll(item: string): SkillId | null {
 }
 
 /** Scroll tiers that are bound to the character (no trade, market, shop). */
-export const BOUND_TIERS: Tier[] = ['S', 'SSS'];
+export const BOUND_TIERS: Tier[] = ['S', 'SS', 'SSS'];
 
 export function scrollBound(id: SkillId): boolean {
   return BOUND_TIERS.includes(SKILLS[id].tier);
 }
 
 /** Fragments a duplicate scroll turns into. */
-export const DUPLICATE_FRAGMENTS: Record<Tier, number> = { F: 2, E: 3, D: 5, C: 8, B: 12, A: 20, S: 35, SSS: 60 };
+export const DUPLICATE_FRAGMENTS: Record<Tier, number> = { F: 2, E: 3, D: 5, C: 8, B: 12, A: 20, S: 35, SS: 45, SSS: 60 };
 
 /** Fragments to craft a scroll of a chosen skill of this tier (missing = cannot be crafted). */
 export const SCROLL_CRAFT_FRAGMENTS: Partial<Record<Tier, number>> = { F: 10, E: 15, D: 25, C: 40, B: 60, A: 100 };
@@ -55,7 +54,7 @@ export const STARTER_SKILLS: SkillId[] = ['second_wind'];
 
 /** Cost to raise a skill of `tier` from level `level` to level + 1. */
 export function skillUpgradeCost(tier: Tier, level: number): { fragments: number; coins: number } {
-  const base = [3, 4, 6, 8, 10, 14, 20, 30][tierIndex(tier)];
+  const base = [3, 4, 6, 8, 10, 14, 20, 25, 30][tierIndex(tier)];
   return { fragments: base * level, coins: 20 * level * (tierIndex(tier) + 1) };
 }
 
@@ -85,7 +84,7 @@ export const SCROLL_DROPS: Record<ScrollSource, ScrollDropRule> = {
   treasure: { scroll: 0.05, tiers: { F: 30, E: 45, D: 25 }, fragChance: 0.25, fragments: [1, 2] },
   nest_boss: { scroll: 0.3, tiers: { C: 50, B: 35, A: 15 }, fragChance: 1, fragments: [4, 8] },
   dungeon_boss: { scroll: 0.25, tiers: { C: 40, B: 38, A: 20, S: 2 }, fragChance: 1, fragments: [3, 6] },
-  world_boss: { scroll: 0.4, tiers: { A: 80, S: 17, SSS: 3 }, fragChance: 1, fragments: [10, 10] },
+  world_boss: { scroll: 0.4, tiers: { A: 80, S: 15, SS: 3, SSS: 2 }, fragChance: 1, fragments: [10, 10] },
 };
 export const DUNGEON_FLOOR_SCROLL_BONUS = 0.02;
 
@@ -93,21 +92,21 @@ export const DUNGEON_FLOOR_SCROLL_BONUS = 0.02;
 export const PREFER_OWN_CLASS = 0.6;
 
 /**
- * Skills that can drop / be crafted at `tier` for a receiver with unlocked `classes`: enabled, and not hidden unless
- * the receiver has unlocked the hidden skill's class (round B: hidden class skills drop only for their owners).
+ * Skills that can drop / be crafted at `tier` for a receiver with class line `classes`: enabled, and not hidden unless
+ * the hidden skill's class is in the line (stage 3 / legendary skills drop only for characters of that line).
  */
 export function droppableSkills(tier: Tier, classes: readonly ClassId[] = []): SkillId[] {
   return SKILL_IDS.filter((id) => SKILLS[id].tier === tier && SKILLS[id].enabled !== false && (!SKILLS[id].hidden || skillOwnable(id, classes)));
 }
 
-/** Whether `id`'s scroll can be crafted by a receiver with unlocked `classes` (ownable, tier craftable). */
+/** Whether `id`'s scroll can be crafted by a receiver with class line `classes` (ownable, tier craftable). */
 export function scrollCraftable(id: SkillId, classes: readonly ClassId[]): boolean {
   const d = SKILLS[id];
   return !!d && d.enabled !== false && skillOwnable(id, classes) && SCROLL_CRAFT_FRAGMENTS[d.tier] !== undefined;
 }
 
 /**
- * A scroll skill of `tier` for a receiver with unlocked `classes`: PREFER_OWN_CLASS of the time among skills it can
+ * A scroll skill of `tier` for a receiver with class line `classes`: PREFER_OWN_CLASS of the time among skills it can
  * own, else any. No skill at that tier → the next lower tier that has one; none at all → null.
  */
 export function pickScrollSkill(tier: Tier, classes: readonly ClassId[], rand: () => number = Math.random): SkillId | null {

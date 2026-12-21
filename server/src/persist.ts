@@ -34,6 +34,8 @@ export interface WorldExtras {
   treasures?: unknown;
   /** NPC trader stock (traders.ts), economy round (agent E). */
   traders?: unknown;
+  /** NPC and fixture hp, settlement raids (npcAi.ts). */
+  npcs?: unknown;
 }
 
 interface WorldFile extends WorldSaveData, WorldExtras {
@@ -90,6 +92,7 @@ function parseWorldFile(text: string): Omit<LoadedWorld, 'source'> {
     sites: data.sites,
     treasures: data.treasures,
     traders: data.traders,
+    npcs: data.npcs,
   };
   return { world, players, extras, version: fileVersion };
 }
@@ -165,6 +168,7 @@ export function serializeWorld(game: Game): string {
     sites: game.sites.toSave(),
     treasures: game.treasures.toSave(),
     traders: game.traders.toSave(),
+    npcs: game.npcs.ai.toSave(),
   };
   return JSON.stringify(out);
 }

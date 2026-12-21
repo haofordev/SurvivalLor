@@ -24,6 +24,7 @@ import {
   DUNGEON_FLOORS,
   DUNGEON_LIGHT,
   EARLY_DAYS,
+  FIXTURES,
   INTERACT_RANGE,
   MONSTER_RADIUS,
   MONSTERS,
@@ -35,16 +36,19 @@ import {
   HOME_CLAIM_RADIUS,
   LAIR_THEMES,
   NPC_ROLES,
+  NPC_STATES,
   NPC_TALK_RANGE,
   SAFE_RADIUS,
   Terrain,
   darkness,
   rangedOf,
+  milestoneAt,
 } from '../../../shared/index';
 import type {
   BuildingState,
   BuildingType,
   DungeonView,
+  FixtureState,
   ItemId,
   LairState,
   Landmark,
@@ -57,9 +61,10 @@ import type {
   TimeState,
   TreasureState,
 } from '../../../shared/index';
-import { LAIR_TOP, drawBoat, drawLairEntrance, drawNote, drawRewardChest, npcView } from './atlasArt';
+import { LAIR_TOP, drawBoat, drawLairEntrance, drawNote, drawRewardChest } from './atlasArt';
+import type { LiveNpcs } from './npcs';
 import { ICON, itemIcon } from './art/icons';
-import { PROP_K, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
+import { FIXTURE_TOP, PROP_K, fixtureSprite, fixtureStage, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
 import { tintOf, type PixelSprite } from './art/raster';
 import { WeatherFx } from './weather';
 import { clockText, powerText } from '../ui/dungeon';
@@ -86,7 +91,7 @@ export type Hover =
 
 /** What pick() returns: the topmost object drawn last frame under a screen point. */
 export interface Picked {
-  kind: 'monster' | 'player' | 'node' | 'treasure' | 'building' | 'npc' | 'lair' | 'note';
+  kind: 'monster' | 'player' | 'node' | 'treasure' | 'building' | 'npc' | 'lair' | 'note' | 'fixture';
   id: string;
 }
 
@@ -118,6 +123,10 @@ export interface Scene {
     readonly npcs: ReadonlyMap<string, NpcState>;
     readonly notes: ReadonlyMap<string, NoteState>;
   } | null;
+  /** Live NPC positions / actions, settlement fixtures and alerts (npcs.ts). */
+  readonly live: LiveNpcs;
+  /** What E / R does for a wounded NPC or a damaged fixture in reach, and whether the materials are there. */
+  readonly careHint: { id: string; text: string; ok: boolean } | null;
   /** Lore ids already read (SelfState.lore): read notes stop glowing. */
   readonly loreRead: ReadonlySet<string>;
   /** The own player holds the key of locked doors (green lamp). */
@@ -175,6 +184,9 @@ const CORE_LIGHT = 4;
 /** Alpha of tall things in front of the own player. */
 const SEE_THROUGH = 0.42;
 
+/** Colored light of the magic forges (the plain ones are warm like a fire). */
+const FORGE_LIGHT: Partial<Record<BuildingType, [number, number, number]>> = { enchanted_forge: [90, 160, 255], ancient_forge: [70, 230, 170], legendary_forge: [255, 130, 90] };
+
 export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
 }
@@ -189,12 +201,17 @@ const K_WALL = 6;
 const K_DYING = 7;
 const K_NPC = 8;
 const K_NOTE = 9;
+const K_FIXTURE = 10;
+/** Edge arrow toward an alerted settlement up to this far (tiles). */
+const SETTLE_ARROW_RANGE = 150;
+/** NPC name plates are shown within this distance (always when hurt, marked or hovered): towns are full of people. */
+const NPC_NAME_RANGE = 7;
 
 /** One upright thing to draw this frame (pooled: reused every frame). */
 interface Item {
   key: number;
   k: number;
-  ref: NodeState | BuildingState | PlayerView | MonsterView | LairState | NpcState | NoteState | TreasureState | null;
+  ref: NodeState | BuildingState | PlayerView | MonsterView | LairState | NpcState | NoteState | TreasureState | FixtureState | null;
   /** wall: tile index; player: 1 = own player; lair: 1 = the reward chest next to it. */
   i: number;
   /** dying: death progress 0..1. */
@@ -264,7 +281,6 @@ export class Renderer implements EyeSink {
   private nLights = 0;
   private readonly eyes: Eye[] = [];
   private nEyes = 0;
-  private readonly npcViews = new Map<string, PlayerView>();
   private readonly blk = { m: 0, h: 0 };
   /** Own player's body box (device px) and depth key this frame, for the see-through test. */
   private readonly selfBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
@@ -539,7 +555,11 @@ export class Renderer implements EyeSink {
         this.push(l.x + l.y + 0.8, K_LAIR, l);
         if (l.status === 'cleared') this.push(l.x + l.y + 2.6, K_LAIR, l, 1);
       }
-      for (const n of atlas.npcs.values()) if (this.visible(n.x, n.y, 2)) this.push(n.x + n.y, K_NPC, n);
+      for (const n of atlas.npcs.values()) {
+        const v = sc.live.view(n);
+        if (this.visible(v.x, v.y, 2)) this.push(v.x + v.y, K_NPC, n);
+      }
+      for (const f of sc.live.fixtures.values()) if (this.visible(f.x + 0.5, f.y + 0.5, 2)) this.push(f.x + f.y + (f.hp > 0 ? 1 : 0.7), K_FIXTURE, f);
       for (const n of atlas.notes.values()) if (this.visible(n.x + 0.5, n.y + 0.5, 1)) this.push(n.x + n.y + 0.9, K_NOTE, n);
     }
     const self = sc.self;
@@ -569,7 +589,10 @@ export class Renderer implements EyeSink {
     for (let i = 0; i < this.nItems; i++) {
       const it = this.pool[i];
       if (it.k === K_PLAYER) this.shadow((it.ref as PlayerView).x, (it.ref as PlayerView).y, 0.3, (it.ref as PlayerView).state.dead ? 0.12 : 0.22);
-      else if (it.k === K_NPC) this.shadow((it.ref as NpcState).x, (it.ref as NpcState).y, 0.3, 0.22);
+      else if (it.k === K_NPC) {
+        const v = sc.live.view(it.ref as NpcState);
+        this.shadow(v.x, v.y, 0.3, v.state.dead || v.state.sleep ? 0.12 : 0.22);
+      } else if (it.k === K_FIXTURE) this.shadow((it.ref as FixtureState).x + 0.5, (it.ref as FixtureState).y + 0.5, 0.55, 0.2);
       else if (it.k === K_MONSTER) {
         const m = it.ref as MonsterView;
         const fly = FLY_HEIGHT[m.state.kind];
@@ -606,7 +629,10 @@ export class Renderer implements EyeSink {
           this.drawLairItem(sc, it.ref as LairState, it.i === 1, it.key, now);
           break;
         case K_NPC:
-          this.drawNpc(it.ref as NpcState, now);
+          this.drawNpc(sc, it.ref as NpcState, now);
+          break;
+        case K_FIXTURE:
+          this.drawFixture(sc, it.ref as FixtureState, it.key, now);
           break;
         case K_NOTE:
           this.drawNoteItem(sc, it.ref as NoteState, now);
@@ -836,6 +862,29 @@ export class Renderer implements EyeSink {
           }
         }
         break;
+      case 'forge':
+        this.propPt(ax, ay, 0.24, -0.12, 0.2);
+        this.sparks(this.pt.x, this.pt.y, now, seed, k, 3);
+        this.propPt(ax, ay, -0.2, -0.16, 1.12);
+        this.smoke(this.pt.x, this.pt.y, now, seed, k, '70,66,66');
+        break;
+      case 'advanced_forge':
+        this.propPt(ax, ay, 0.28, -0.14, 0.24);
+        this.sparks(this.pt.x, this.pt.y, now, seed, k, 5);
+        this.propPt(ax, ay, -0.24, -0.26, 1.46);
+        this.smoke(this.pt.x, this.pt.y, now, seed, k, '58,58,66');
+        break;
+      case 'enchanted_forge':
+        this.motes(ax, ay, 0.38, 0.45, 0.8, now, seed, k, '150,225,255');
+        break;
+      case 'ancient_forge':
+        this.motes(ax, ay, 0.26, 0.5, 0.7, now, seed, k, '140,255,210');
+        break;
+      case 'legendary_forge':
+        this.propPt(ax, ay, 0, 0, 0.55);
+        this.sparks(this.pt.x, this.pt.y, now, seed, k, 7);
+        this.motes(ax, ay, 0.34, 0.6, 0.8, now, seed, k, '255,150,190');
+        break;
       case 'compost_bin':
         if (L.busy) {
           this.propPt(ax, ay, 0, 0, 0.5);
@@ -858,6 +907,29 @@ export class Renderer implements EyeSink {
       const sy = y - e * 0.5 * this.s;
       ctx.fillStyle = e < 0.5 ? 'rgba(255,220,120,0.95)' : `rgba(255,120,40,${(1.6 * (1 - e)).toFixed(3)})`;
       ctx.fillRect(Math.round(sx), Math.round(sy), k, k);
+    }
+  }
+
+  /** Dark chimney smoke. */
+  private smoke(x: number, y: number, now: number, seed: number, k: number, rgb: string): void {
+    const ctx = this.ctx;
+    for (let i = 0; i < 4; i++) {
+      const e = (now * 0.00032 + i / 4 + (seed % 1)) % 1;
+      const r = Math.round((2 + 4 * e) * k);
+      ctx.fillStyle = `rgba(${rgb},${(0.55 * (1 - e)).toFixed(3)})`;
+      ctx.fillRect(Math.round(x + (Math.sin(e * 4 + i) * 0.05 + e * 0.12) * this.s - r / 2), Math.round(y - e * 0.6 * this.s - r / 2), r, r);
+    }
+  }
+
+  /** Magic motes rising in a spiral of model radius rad from height u0 by h. */
+  private motes(ax: number, ay: number, rad: number, u0: number, h: number, now: number, seed: number, k: number, rgb: string): void {
+    const ctx = this.ctx;
+    for (let i = 0; i < 7; i++) {
+      const e = (now * 0.00035 + i / 7 + (seed % 1)) % 1;
+      const a = e * 5 + i * 2.4;
+      this.propPt(ax, ay, Math.cos(a) * rad, Math.sin(a) * rad, u0 + e * h);
+      ctx.fillStyle = `rgba(${rgb},${Math.min(1, 1.8 * (1 - e)).toFixed(3)})`;
+      ctx.fillRect(Math.round(this.pt.x), Math.round(this.pt.y), k, k);
     }
   }
 
@@ -1185,8 +1257,8 @@ export class Renderer implements EyeSink {
     void sc;
   }
 
-  private drawNpc(n: NpcState, now: number): void {
-    const v = npcView(n, this.npcViews);
+  private drawNpc(sc: Scene, n: NpcState, now: number): void {
+    const v = sc.live.view(n);
     const ax = this.dx(v.x, v.y);
     const ay = this.dy(v.x, v.y);
     const s = this.s;
@@ -1194,7 +1266,48 @@ export class Renderer implements EyeSink {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.figures.drawPlayer(ctx, v, now, ax, ay, s);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.pushBox('npc', n.id, ax - 0.3 * s, ay - PLAYER_TOP * ISO_LIFT * s, ax + 0.3 * s, ay + 0.1 * s);
+    if (v.state.dead || v.state.sleep) this.pushBox('npc', n.id, ax - 0.6 * s, ay - 0.5 * s, ax + 0.6 * s, ay + 0.3 * s);
+    else this.pushBox('npc', n.id, ax - 0.3 * s, ay - PLAYER_TOP * ISO_LIFT * s, ax + 0.3 * s, ay + 0.1 * s);
+  }
+
+  /** A settlement structure (art/props.ts fixtureSprite): shakes when hit, smokes when badly damaged. */
+  private drawFixture(sc: Scene, f: FixtureState, key: number, now: number): void {
+    const stage = fixtureStage(f);
+    const sp = fixtureSprite(f.kind, stage);
+    const hit = sc.live.fixHitAt.get(f.id);
+    const e = hit === undefined ? 1e9 : now - hit;
+    const wob = e < 250 ? Math.sin(e * 0.08) * 0.05 * (1 - e / 250) : 0;
+    const ax = this.dx(f.x + 0.5, f.y + 0.5) + wob * this.s;
+    const ay = this.dy(f.x + 0.5, f.y + 0.5);
+    const d = this.s * VIEW_PER_PX;
+    const x0 = ax - sp.ox * d;
+    const y0 = ay - sp.oy * d;
+    this.blitPixel(sp, ax, ay, stage === 2 ? 1 : this.seeThrough(key, x0, y0, x0 + sp.w * d, ay - 0.2 * this.s));
+    const hb = this.hb;
+    this.pushBox('fixture', f.id, hb.x0, hb.y0, hb.x1, ay + 0.2 * this.s);
+    const ctx = this.ctx;
+    if (f.kind === 'forge' && stage < 2) {
+      // fire flicker and chimney smoke
+      const [gx, gy] = [this.dx(f.x + 0.66, f.y + 0.38), this.dy(f.x + 0.66, f.y + 0.38, 0.24)];
+      const p = 0.5 + 0.3 * Math.sin(now * 0.011) + 0.2 * Math.sin(now * 0.027);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255,140,40,${(0.14 + 0.1 * p).toFixed(3)})`;
+      circle(ctx, gx, gy, this.s * 0.26);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    if ((f.kind === 'forge' && stage === 0) || stage === 1) {
+      const sx = f.kind === 'forge' ? f.x + 0.3 : f.x + 0.5;
+      const sy = f.kind === 'forge' ? f.y + 0.32 : f.y + 0.5;
+      const h0 = f.kind === 'forge' && stage === 0 ? 1.36 : 0.6;
+      const px = Math.max(1, Math.round(d));
+      for (let i = 0; i < 4; i++) {
+        const t = (now * 0.00035 + i / 4 + f.x * 0.13) % 1;
+        const q = Math.round((2 + t * 3) * px);
+        ctx.fillStyle = `rgba(${stage === 1 ? '60,54,50' : '150,146,142'},${(0.4 * (1 - t)).toFixed(3)})`;
+        ctx.fillRect(Math.round(this.dx(sx, sy) + Math.sin(t * 5 + i) * 3 * px - q / 2), Math.round(this.dy(sx, sy, h0 + t * 0.9) - q / 2), q, q);
+      }
+    }
   }
 
   private drawNoteItem(sc: Scene, n: NoteState, now: number): void {
@@ -1548,7 +1661,8 @@ export class Renderer implements EyeSink {
       if (!this.visible(cx, cy, radius)) continue;
       const seed = b.x * 1.7 + b.y * 3.1;
       const f = 1 + 0.04 * Math.sin(now * 0.011 + seed) + 0.02 * Math.sin(now * 0.027 + seed * 1.7);
-      this.light(cx, cy, radius * f, true);
+      const tint = FORGE_LIGHT[b.type];
+      this.light(cx, cy, radius * f, !tint, tint);
     }
     if (sc.atlas) {
       for (const l of sc.atlas.lairs.values()) {
@@ -1558,6 +1672,16 @@ export class Renderer implements EyeSink {
       }
       for (const n of sc.atlas.notes.values()) {
         if (!sc.loreRead.has(n.lore) && this.visible(n.x + 0.5, n.y + 0.5, 1)) this.light(n.x + 0.5, n.y + 0.5, 1, true);
+      }
+      for (const f of sc.live.fixtures.values()) {
+        if (f.hp <= 0 || !this.visible(f.x + 0.5, f.y + 0.5, 4)) continue;
+        const flick = 1 + 0.05 * Math.sin(now * 0.011 + f.x) + 0.03 * Math.sin(now * 0.027 + f.y);
+        if (f.kind === 'forge') this.light(f.x + 0.8, f.y + 0.5, 3.4 * flick, true);
+        else if (f.kind !== 'barricade') this.light(f.x + 0.5, f.y + 0.5, 1.8, true);
+      }
+      for (const n of sc.atlas.npcs.values()) {
+        const v = sc.live.view(n);
+        if (v.live && this.visible(v.x, v.y, 2)) this.light(v.x, v.y, 1.5, false);
       }
     }
     for (const lm of sc.landmarks.values()) {
@@ -1655,10 +1779,13 @@ export class Renderer implements EyeSink {
     const left = x - total / 2;
     const baseY = barY - 4;
     ctx.textAlign = 'left';
-    this.label(lv, left, baseY, '#8fd0ff', 10, 700);
+    const mile = p.npc ? null : milestoneAt(p.state.level ?? 1);
+    this.label(lv, left, baseY, mile && mile.level >= 20 ? mile.color : '#8fd0ff', 10, 700);
     this.label(name, left + lvW + 4, baseY, p.state.dead ? '#aaaaaa' : p.state.admin ? '#ffd76a' : '#ffffff');
     ctx.textAlign = 'center';
     if (p.state.town) this.label(`«${p.state.town}»`, x, baseY - 14, '#9be08a', 10, 600);
+    // Level milestones from 20 on carry a title.
+    if (mile && mile.level >= 20) this.label(`${mile.icon} ${mile.title}`, x, baseY - (p.state.town ? 27 : 14), mile.color, 10, 700);
   }
 
   /** Owner line above a home core. */
@@ -1874,22 +2001,70 @@ export class Renderer implements EyeSink {
         this.label('E: nhận rương thưởng', cx, cy, '#fff2a8', 12, 800);
       }
     }
-    for (const n of atlas.npcs.values()) {
-      if (!this.visible(n.x, n.y, 2)) continue;
-      const v = this.npcViews.get(n.id);
-      const nx = v ? v.x : n.x;
-      const ny = v ? v.y : n.y;
-      const [x, top] = this.project(nx, ny, PLAYER_TOP);
-      const role = NPC_ROLES[n.role];
-      this.label(`${role?.icon ?? ''} ${n.name}`, x, top - 6, '#bfe8ff', 12, 700);
-      this.label(role?.name ?? '', x, top + 6 - 26, '#9ab8c8', 10, 600);
-      if (n.mark) {
-        const bob = Math.sin(now * 0.006 + n.x) * 3;
-        this.label(n.mark === 'offer' ? '❗' : '❓', x, top - 36 + bob, n.mark === 'offer' ? '#ffd24a' : '#8fe0ff', 20, 900);
+    // Settlement structures: a bar while damaged, name and cost when close.
+    for (const fx of sc.live.fixtures.values()) {
+      if (fx.hp >= fx.maxHp || !this.visible(fx.x + 0.5, fx.y + 0.5, 1)) continue;
+      const def = FIXTURES[fx.kind];
+      const [x, top] = this.project(fx.x + 0.5, fx.y + 0.5, fx.hp > 0 ? FIXTURE_TOP[fx.kind] : 0.6);
+      const r = fx.hp / Math.max(1, fx.maxHp);
+      this.bar(x - 18, top - 8, 36, r, r > 0.5 ? '#d0a060' : r > 0.25 ? '#e8a040' : '#e85040');
+      if (Math.hypot(fx.x + 0.5 - self.x, fx.y + 0.5 - self.y) <= NPC_NAME_RANGE) this.label(`${def.icon} ${def.name}${fx.hp > 0 ? '' : ' · đổ nát'}`, x, top - 12, fx.hp > 0 ? '#f0dcb4' : '#ff9a86', 11, 700);
+      if (sc.careHint?.id === fx.id) {
+        const [, by] = this.project(fx.x + 0.5, fx.y + 0.5, 0);
+        this.label(sc.careHint.text, x, by + 24, sc.careHint.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
       }
-      if (Math.hypot(nx - self.x, ny - self.y) <= NPC_TALK_RANGE) {
-        const [, by] = this.project(nx, ny, 0);
-        this.label('E: nói chuyện', x, by + 18, '#fff2a8', 12, 800);
+    }
+    // People: the nearest one in reach gets the prompt; a care prompt replaces it.
+    let talk: string | null = null;
+    if (!sc.careHint) {
+      let bd = NPC_TALK_RANGE;
+      for (const n of atlas.npcs.values()) {
+        const d = Math.hypot(n.x - self.x, n.y - self.y);
+        if (d <= bd && !sc.live.down(n.id)) {
+          bd = d;
+          talk = n.id;
+        }
+      }
+    }
+    for (const n of atlas.npcs.values()) {
+      const v = sc.live.view(n);
+      if (!this.visible(v.x, v.y, 2)) continue;
+      const l = v.live;
+      const lying = !!(v.state.dead || v.state.sleep);
+      const [x, top] = this.project(v.x, v.y, lying ? 0.5 : PLAYER_TOP);
+      const role = NPC_ROLES[n.role];
+      const hurt = !!l && l.hp < l.maxHp;
+      const care = sc.careHint?.id === n.id;
+      const near = Math.hypot(v.x - self.x, v.y - self.y) <= NPC_NAME_RANGE;
+      let y = top - 6;
+      if (l && hurt) {
+        this.bar(x - 17, top - 9, 34, l.hp / Math.max(1, l.maxHp));
+        y = top - 13;
+      }
+      // State bubble: only states the player should react to (sleepers already breathe "z" bubbles).
+      const icon = l && l.st !== 'REST' ? NPC_STATES[l.st].icon : '';
+      // Names: calm people nearby; during a fight only the one in reach, so the bubbles stay readable. Role line in reach.
+      const picked = care || talk === n.id;
+      if (picked || (near && !icon)) {
+        this.label(`${role?.icon ?? ''} ${n.name}`, x, y, v.state.dead ? '#ff9a86' : '#bfe8ff', 12, 700);
+        y -= 14;
+        if (picked) {
+          this.label(role?.name ?? '', x, y, '#9ab8c8', 10, 600);
+          y -= 14;
+        }
+      } else y -= 6;
+      if (icon) {
+        const pop = l!.st === 'DEAD' ? 1 + 0.12 * Math.sin(now * 0.008) : 1;
+        this.npcBubble(icon, x, y - 8, l!.st === 'DEAD' || l!.st === 'ALERT' || l!.st === 'FLEE', pop);
+        y -= 26;
+      }
+      if (n.mark && l?.st !== 'DEAD') {
+        const bob = Math.sin(now * 0.006 + n.look) * 3;
+        this.label(n.mark === 'offer' ? '❗' : '❓', x, y - 2 + bob, n.mark === 'offer' ? '#ffd24a' : '#8fe0ff', 20, 900);
+      }
+      if (care || talk === n.id) {
+        const [, by] = this.project(v.x, v.y, 0);
+        this.label(care ? sc.careHint!.text : 'E: nói chuyện', x, by + (lying ? 28 : 18), !care || sc.careHint!.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
       }
     }
     for (const n of atlas.notes.values()) {
@@ -1897,6 +2072,23 @@ export class Renderer implements EyeSink {
       const [x, y] = this.project(n.x + 0.5, n.y + 0.5, 0.5);
       this.label(sc.loreRead.has(n.lore) ? 'E: đọc lại ghi chép' : '📜 E: đọc ghi chép', x, y - 8, '#fff2a8', 12, 800);
     }
+  }
+
+  /** Small round speech bubble with a state icon, tail down; (x, y) = its center. */
+  private npcBubble(icon: string, x: number, y: number, urgent: boolean, k: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = urgent ? '#fff0e8' : '#f4efe2';
+    ctx.strokeStyle = urgent ? '#d83a2a' : '#4a4038';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 11 * k, Math.PI * 0.62, Math.PI * 0.38 + Math.PI * 2);
+    ctx.lineTo(x, y + 16 * k);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    drawEmoji(ctx, icon, x, y, 14 * k);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
   }
 
   /** Dungeon floor: exit portal and stairs labels, "E" prompts in reach. */
@@ -1970,6 +2162,10 @@ export class Renderer implements EyeSink {
       if (lm.kind !== 'boss_lair') continue;
       this.edgeArrow(sc, lm.x + 0.5, lm.y + 0.5, lm.active ? '👹' : '💤', lm.active ? '#ff5a4a' : '#9a9a9a', '');
     }
+    // A settlement under attack nearby, while its square is off-screen.
+    for (const al of sc.live.alerts.values()) {
+      if (Math.hypot(al.x - sc.self.x, al.y - sc.self.y) <= SETTLE_ARROW_RANGE) this.edgeArrow(sc, al.x, al.y, '🔔', al.kind === 'raid' ? '#ff5a46' : '#ffb04a', '');
+    }
     const home = sc.home;
     if (home) this.edgeArrow(sc, home.x + 0.5, home.y + 0.5, '🏠', '#7fe07a', 'Nhà · ');
     if (!home) return;
@@ -1997,17 +2193,23 @@ export class Renderer implements EyeSink {
     let k = Math.min(mx / Math.max(1e-6, Math.abs(dx)), my / Math.max(1e-6, Math.abs(dy)));
     // Slide toward the center (same direction) while the badge would sit on a HUD block:
     // stat bars + story card, clock + countdown, side menu, hotbar, minimap (the HUD lives in the square view).
+    const touchPortrait = H > W && isTouchDevice(); // hotbar lifted above the buttons
     const avoid: [number, number, number, number][] = [
-      [0, 0, 300, 250],
+      [0, 0, Math.min(300, W * 0.44), 370],
       [W - 300, 0, W, sc.dungeon ? 340 : 170], // + the dungeon box under the top-right buttons
       [W - 170, H / 2 - 150, W, H / 2 + 150],
-      [W / 2 - 220, H - 110, W / 2 + 220, H],
+      [W / 2 - 220, H - (touchPortrait ? 365 : 160), W / 2 + 220, H], // hotbar + skill bar
       [W - 210, H - 230, W, H],
     ];
     const blocked = (x: number, y: number) => avoid.some(([x0, y0, x1, y1]) => x > x0 - 22 && x < x1 + 22 && y > y0 - 22 && y < y1 + 44);
-    for (let i = 0; i < 40 && blocked(cx + dx * k, cy + dy * k); i++) k *= 0.95;
+    // ...but never onto the player itself.
+    const kMin = Math.min(k, 72 / Math.max(1, Math.hypot(dx, dy)));
+    while (k > kMin && blocked(cx + dx * k, cy + dy * k)) k = Math.max(kMin, k * 0.95);
     const px = cx + dx * k;
-    const py = cy + dy * k;
+    let py = cy + dy * k;
+    // Small view: the story card reaches almost to the player; go below it.
+    const [, , cardR, cardB] = avoid[0];
+    if (px < cardR && py < cardB + 24 && cardB + 24 < H - 180) py = cardB + 24;
     const dist = Math.round(Math.hypot(wx - sc.self.x, wy - sc.self.y));
     ctx.save();
     ctx.translate(px, py);

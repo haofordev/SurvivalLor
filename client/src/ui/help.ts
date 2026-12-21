@@ -7,10 +7,24 @@ import {
   DUNGEON_LOOT_MIN_SHARE,
   EARLY_DAYS,
   GEAR_LEVEL_BONUS,
-  GEAR_PARTS,
-  GEAR_PART_INFO,
-  GEAR_SET_BONUS,
-  GEAR_TIERS,
+  DUR_WARN,
+  EQ_BASES,
+  EQ_BASE_IDS,
+  EQ_PARTS,
+  EQ_PART_INFO,
+  EQ_TIERS,
+  EQ_TIER_IDS,
+  MAX_LEVEL,
+  MILESTONES,
+  NPC_SMITH_MAX_TIER,
+  PLAN_MIN_TIER,
+  PLAN_SOURCES,
+  QUALITIES,
+  SMITH_MAX,
+  SMITH_STATIONS,
+  SMITH_STATION_IDS,
+  eqId,
+  eqSetBonus,
   HUNTERS_PER_TRIP_BASE,
   ITEMS,
   ITEM_MAX_LEVEL,
@@ -26,30 +40,34 @@ import {
   RAID_BUILDING_HITS,
   SAFE_RADIUS,
 } from '../../../shared/index';
-import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_LEVEL, CLASSES, CLASS_IDS, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, SKILL_MAX_LEVEL, ESSENCE_PER_LEVEL, TALENT_ESSENCE_CAP, TIER_IDS, weaponStats } from '../../../shared/index';
-import type { GearTier, ItemDef } from '../../../shared/index';
+import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_HIGH_LEVEL, ATTR_POINTS_PER_LEVEL, ATTR_SOFT_LEVEL, AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, ESSENCE_PER_LEVEL, TALENT_ESSENCE_CAP, TIER_IDS, weaponStats } from '../../../shared/index';
+import type { EqBase, Quality } from '../../../shared/index';
 import { el } from '../util/dom';
+import { capTable } from './skills';
 import './gear.css';
+import { inlineIcon } from './itemCard';
 import { Panel } from './panel';
+
+const WEAPON_BASES = EQ_BASE_IDS.filter((b) => EQ_BASES[b].weapon);
 
 const CONTROLS: [string, string][] = [
   ['W A S D / Mũi tên', 'Di chuyển theo màn hình (W đi lên trên màn hình)'],
   ['Chuột', 'Hướng nhìn, ngắm kỹ năng'],
   ['Con lăn chuột', 'Phóng to / thu nhỏ góc nhìn (không ảnh hưởng lối chơi)'],
-  ['Chuột trái', 'Đánh / thu thập (giữ để đánh liên tục) · quái trong tầm luôn được đánh trước cây, đá'],
-  ['Space', 'Đánh mục tiêu gần nhất (quái trước)'],
+  ['Chuột trái', 'Đánh / thu thập (giữ để đánh liên tục; Đại kiếm, Cung: giữ để tích lực, thả để đánh) · quái trong tầm luôn được đánh trước cây, đá'],
+  ['Space', 'Đánh mục tiêu gần nhất (quái trước), cũng giữ được để tích lực'],
   ['Q · Z · X · V', 'Dùng kỹ năng trên thanh kỹ năng (ngắm theo con trỏ chuột / quái dưới chuột)'],
   ['1 – 6', 'Chọn ô trên thanh công cụ'],
   ['F', 'Dùng vật phẩm đang cầm (ăn, uống, băng bó, học bản thiết kế, dựng lều) · đứng sát hồ: uống nước; cầm 🍶 bình rỗng thì múc nước; cầm 🎣 cần câu thì câu cá'],
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
-  ['O', 'Nhân vật: lớp đã mở (đổi lớp), chỉ số (cộng điểm), sức mạnh, ngoại hình, Cuộn lớp'],
-  ['C', 'Chế tạo, nâng cấp công cụ / vũ khí, thẻ 🏗 Xây dựng (tường, cửa, đuốc, bàn chế tạo…)'],
+  ['O', 'Nhân vật: thức tỉnh, bậc lớp, thông thạo, tiến hóa, chỉ số (cộng điểm), sức mạnh, ngoại hình'],
+  ['C', 'Chế tạo, thẻ ⚒ Rèn (vũ khí, giáp, trang sức), ⬆️ Nâng cấp và sửa đồ, 🏗 Xây dựng (tường, cửa, lò rèn…)'],
   ['E / Chuột phải', 'Lõi nhà: kho đồ, 💤 ngủ · công trình: lửa trại, bộ lọc, luống đất, giường… · nói chuyện với NPC · mở rương · cổng ổ quái, hầm ngục · sửa cầu'],
   ['R', 'Sửa công trình gần nhất (tường, cửa…) bằng nguyên liệu'],
   ['M', 'Bản đồ lớn: kéo để di chuyển, con lăn / ＋ － để phóng to, bấm một địa điểm để xem thông tin'],
   ['L', 'Sổ nhiệm vụ: cốt truyện, nhiệm vụ phụ của NPC, 📍 xem trên bản đồ'],
   ['N', 'Nhật ký: lời người đi trước, chương truyện'],
-  ['T', 'Thiên phú: bậc F → SSS, học và nâng bằng ✨ tinh hoa, Vòng quay khởi đầu'],
+  ['T', 'Thiên phú: bậc F → SSS, học và nâng bằng ✨ tinh hoa, thiên phú từ vòng quay thức tỉnh'],
   ['J', 'Kỹ năng: nâng cấp bằng 🧩 Mảnh kỹ năng, chế Cuộn kỹ năng, gắn vào ô Q / Z / X / V'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
   ['P', 'Danh sách người chơi, mời giao dịch'],
@@ -71,39 +89,34 @@ function survivalTips(): HTMLElement {
     el('div', { text: '🍖 Thịt, cá, nấm sống dễ gây bệnh và đồ ăn để lâu bị ôi: nấu trên Lửa trại (E vào lửa, cho đồ và chất đốt vào), phơi khô trên Giàn phơi. Món ăn bổ dưỡng cho trạng thái No đủ chất.' }),
     el('div', { text: '🕒 Mỗi chồng đồ ăn có hạn dùng (thanh nhỏ dưới ô). Hết hạn thì cả chồng thành đồ ôi. Gộp chồng: lấy hạn dùng ngắn hơn. Cất trong 🏺 Hũ sành (×0,6), 🧳 Thùng đá (×0,3) hoặc ❄️ Tủ lạnh có điện (×0,05) để lâu hỏng hơn. Đồ ăn, nước, thuốc hồi theo % thanh tối đa; đói và khát luôn tối đa 100.' }),
     el('div', { text: '🥱 Mệt: ngủ ở nhà (E vào nhà → 💤 Ngủ), trên giường, hoặc dựng lều ngoài hoang dã (ban ngày). Mọi người cùng ngủ thì đêm trôi nhanh (trừ trăng máu). Bấm phím bất kỳ để dậy.' }),
-    el('div', { text: '🌡️ Thân nhiệt: mưa làm ướt và lạnh, rét đậm, bão rất lạnh, nắng nóng làm khát nhanh. Mặc áo khoác (ô thứ 5 trong Túi đồ), đứng gần lửa trại hoặc Lõi nhà.' }),
+    el('div', { text: '🌡️ Thân nhiệt: mưa làm ướt và lạnh, rét đậm, bão rất lạnh, nắng nóng làm khát nhanh. Mặc áo khoác (ô Áo khoác trong Túi đồ), đứng gần lửa trại hoặc Lõi nhà.' }),
     el('div', { text: '🤢 Đau bụng: uống thuốc thảo dược. 🦠 Nhiễm trùng (vết thương chảy máu): thuốc sát trùng. Trạm y tế làm thuốc tốt hơn.' }),
     el('div', { text: '🏗 Công trình (C → 🏗 Công trình): đặt ở đâu cũng được (trừ đất người khác), nhiều loại cần 📘 bản thiết kế (rương báu, ổ quái, hầm ngục, nhiệm vụ, NPC, thương nhân ở thị trấn). Thu lại được, trả đủ nguyên liệu.' }),
     el('div', { text: '🎣 Câu cá: cầm cần câu sát hồ bấm F, đứng yên. 🦌 Nai cho thịt, da, xương. 🌱 Trồng rau trên Luống đất: gieo hạt, tưới nước, bón phân.' }),
   ]);
 }
 
-/** Gear pieces of a set in slot order, e.g. "🔪 Dao săn (công +10%) · 🦺 Áo da (thủ +10) · …". */
-function setPieces(tier: GearTier): string {
-  const defs = (Object.values(ITEMS) as ItemDef[])
-    .filter((d) => d.gear?.tier === tier && d.gear.part !== 'cloak')
-    .sort((a, b) => GEAR_PARTS.indexOf(a.gear!.part) - GEAR_PARTS.indexOf(b.gear!.part));
-  return defs
-    .map((d) => {
-      const g = d.gear!;
-      const st = [g.atk ? `công +${g.atk}%` : '', g.def ? `thủ +${g.def}` : ''].filter(Boolean).join(', ');
-      return `${d.icon} ${d.name} (${st})`;
-    })
-    .join(' · ');
-}
-
 /** Weapons, crits and active skills (combat.ts, skills.ts; 2026-12-17). */
 function combatTips(): HTMLElement {
-  const w = (id: 'stone_sword' | 'spear' | 'guardian_sword' | 'bow') => {
-    const s = weaponStats(id);
-    return `${ITEMS[id].icon} ${ITEMS[id].name}: ${s.damage} sát thương / ${s.cooldown} giây, tầm ${s.range} ô, chí mạng ${pct(s.crit)}%${s.knockback ? ', đẩy lùi quái' : ''}${s.stamina > 1 ? `, ${s.stamina} ⚡ mỗi đòn` : ''}`;
+  const w = (id: EqBase) => {
+    const s = weaponStats(eqId(id, 1));
+    return el('div', { class: 'help-weapon' }, [
+      inlineIcon(eqId(id, 1)),
+      el('div', {}, [
+        el('b', { text: `${EQ_BASES[id].name}${EQ_BASES[id].weapon?.twoHanded ? ' (hai tay)' : ''}` }),
+        ` ${EQ_BASES[id].weapon?.desc ?? ''}`,
+        el('small', { text: `Đồ thô sơ: ${s.damage} sát thương / ${s.cooldown} giây, tầm ${s.range} ô, chí mạng ${pct(s.crit)}%${s.stamina > 1 ? `, ${s.stamina} ⚡ mỗi đòn` : ''}` }),
+      ]),
+    ]);
   };
   return el('div', { class: 'tips tips-combat' }, [
     el('div', { class: 'tips-head', text: '⚔️ Chiến đấu và kỹ năng' }),
-    el('div', { text: `${w('stone_sword')} · ${w('spear')} · ${w('guardian_sword')} · ${w('bow')}.` }),
+    el('div', { text: '12 loại vũ khí, mỗi loại một lối đánh riêng:' }),
+    el('div', { class: 'help-weapons' }, WEAPON_BASES.map(w)),
+    el('div', { text: '⏳ Đại kiếm và Cung: giữ chuột trái (hoặc Space, nút ⚔) để tích lực, thả ra để đánh; thanh vàng dưới chân đầy là mạnh nhất. Bấm nhanh thì đánh thường ngay. Nỏ: thanh xanh là đang nạp tên. Vũ khí hai tay không dùng chung với khiên.' }),
     el('div', { text: `💥 Chí mạng: số vàng to, ×${COMBAT.critMult} sát thương. Mũi tên bay tới mục tiêu mới gây sát thương. Quái gồng một nhịp trước khi đánh: lùi ra kịp là né được.` }),
     el('div', {
-      text: `✨ Kỹ năng (J): mỗi lớp có kỹ năng riêng và một tuyệt kỹ, thêm kỹ năng chung. Học bằng Cuộn kỹ năng 📃 (rơi từ quái, rương, boss; F hoặc chuột phải để học). Cuộn trùng đổi thành Mảnh kỹ năng 🧩; mảnh + xu nâng kỹ năng tới cấp ${SKILL_MAX_LEVEL}, hoặc chế cuộn mới. Gắn vào ${SKILL_BAR_SIZE} ô ${SKILL_KEY_LABELS.join(', ')} (tối đa 1 tuyệt kỹ) rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột.`,
+      text: `✨ Kỹ năng (J): mỗi lớp có kỹ năng riêng và một tuyệt kỹ, thêm kỹ năng chung. Học bằng Cuộn kỹ năng 📃 (rơi từ quái, rương, boss; F hoặc chuột phải để học). Cuộn trùng đổi thành Mảnh kỹ năng 🧩; mảnh + xu nâng kỹ năng (cấp tối đa theo bậc lớp: ${capTable()}), hoặc chế cuộn mới. Gắn vào ${SKILL_BAR_SIZE} ô ${SKILL_KEY_LABELS.join(', ')} (tối đa 1 tuyệt kỹ, từ cấp 60 được 2) rồi bấm phím để dùng; kỹ năng ngắm theo con trỏ chuột hoặc quái dưới chuột.`,
     }),
     el('div', { text: '🌀 Hiệu ứng: độc, chảy máu, bỏng mất máu theo thời gian (Thuốc giải 🧴 chữa); choáng, trói, chậm khống chế quái. Hiệu ứng trên bạn hiện ở hàng biểu tượng trên thanh kỹ năng, trên quái hiện ở khung mục tiêu.' }),
     el('div', { text: '⭐ Quái Tinh anh (xanh) và Vô địch (cam) mạnh hơn, có thêm đặc tính (nhanh, bọc giáp, hút máu…), cho nhiều XP và đồ hiếm hơn.' }),
@@ -115,40 +128,43 @@ function classTips(): HTMLElement {
   return el('div', { class: 'tips tips-classes' }, [
     el('div', { class: 'tips-head', text: '🧙 Lớp nhân vật, chỉ số, độ hiếm' }),
     el('div', {
-      text: `${CLASS_IDS.filter((c) => !CLASSES[c].hidden).length} lớp: ${CLASS_IDS.filter((c) => !CLASSES[c].hidden).map((c) => `${CLASSES[c].icon} ${CLASSES[c].name} (${CLASSES[c].tier})`).join(', ')}, và ${CLASS_IDS.filter((c) => CLASSES[c].hidden).length} lớp bí ẩn ❔. Bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Nhiệm vụ "Chọn con đường" sau đêm đầu cho một Cuộn lớp 📜 bậc F tự chọn; dùng cuộn (F hoặc chuột phải) để mở khóa lớp. Cuộn lớp khác rơi từ rương báu, Chúa ổ, Chúa hầm ngục, Hộ vệ cổ đại; cuộn Thợ săn, Thợ khai thác có bán ở 💰 thương nhân thị trấn (B khi đứng gần); mua bán, giao dịch được. Lớp bí ẩn không có cuộn: xem lời gợi ý ở bảng Nhân vật (O), làm được thì lớp tự mở. Mở nhiều lớp thì đổi qua lại miễn phí ở bảng O.`,
+      text: `✨ Thức tỉnh: bạn bắt đầu là Người sống sót (chưa có lớp, vẫn đánh và thu thập bình thường). Lên cấp ${AWAKEN_LEVEL}, bấm nút Thức tỉnh (hoặc bảng O) để chọn một lớp cơ bản: ${BASIC_CLASSES.map((c) => `${CLASSES[c].icon} ${CLASSES[c].name}`).join(', ')}. Mỗi nhân vật chỉ thức tỉnh một lần.`,
     }),
-    el('div', { text: `🎡 Thiên phú có bậc F → SSS (${TIER_IDS.join(' ')}), chia 9 nhánh (chiến đấu, thu thập, chiến lợi phẩm, sinh tồn, chế tạo, thám hiểm, trồng trọt, buôn bán, nhà cửa; mỗi nhánh một thẻ trong bảng T). Mỗi nhân vật quay Vòng quay thiên phú một lần. Mỗi cấp lên được ${ESSENCE_PER_LEVEL} ✨ tinh hoa để học thiên phú mới hoặc nâng bậc (tới ${TALENT_ESSENCE_CAP}); tẩy miễn phí, hoàn lại tinh hoa.` }),
-    el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),
+    el('div', {
+      text: `🏅 Bậc lớp (${TIER_IDS.join(' ')}): vòng quay lúc thức tỉnh cho bậc, giữ mãi. Bậc là tiềm năng: thêm chỉ số, nội tại mạnh hơn, kỹ năng nâng cao hơn, thông thạo nhanh hơn, đặc tính riêng từ bậc S. Bậc khác với cấp nhân vật (XP) và giai đoạn lớp (tiến hóa).`,
+    }),
+    el('div', {
+      text: '🧬 Tiến hóa (bảng O, Con đường lớp): từ cấp 15 lớp tiến hóa lên giai đoạn cao hơn khi đủ cấp, 📖 thông thạo lớp, Cuộn tiến hóa 📜 và nguyên liệu. Bậc nào cũng tới được mọi lớp; bậc cao chỉ được miễn bớt. Tiến hóa giữ nguyên bậc, thông thạo và kỹ năng. Cuộn rơi từ rương, ổ quái, Chúa hầm ngục, Hộ vệ cổ đại; vài cuộn có bán ở 💰 thương nhân thị trấn.',
+    }),
+    el('div', { text: `🎡 Thiên phú có bậc F → SSS (${TIER_IDS.join(' ')}), chia 9 nhánh (chiến đấu, thu thập, chiến lợi phẩm, sinh tồn, chế tạo, thám hiểm, trồng trọt, buôn bán, nhà cửa; mỗi nhánh một thẻ trong bảng T). Vòng quay lúc thức tỉnh cho một thiên phú ở đúng bậc lớp của bạn. Mỗi cấp lên được ${ESSENCE_PER_LEVEL} ✨ tinh hoa để học thiên phú mới hoặc nâng bậc (tới ${TALENT_ESSENCE_CAP}); tẩy miễn phí, hoàn lại tinh hoa.` }),
+    el('div', { text: `📊 5 chỉ số: ${ATTR_IDS.map((a) => `${ATTR_INFO[a].icon} ${ATTR_INFO[a].name} (${ATTR_INFO[a].desc.toLowerCase()})`).join('; ')}. Mỗi cấp +${ATTR_POINTS_PER_LEVEL} điểm (từ cấp ${ATTR_SOFT_LEVEL + 1}: +${ATTR_POINTS_PER_HIGH_LEVEL}) để cộng ở bảng Nhân vật (O); đặt lại miễn phí.` }),
+    el('div', { text: `🎖️ Cấp tối đa ${MAX_LEVEL}. Các mốc có danh hiệu, quà và quyền lợi: ${MILESTONES.filter((m) => m.level >= 20).map((m) => `${m.icon} cấp ${m.level} ${m.title} (${m.perk.toLowerCase()})`).join('; ')}.` }),
+    el('div', { text: '👾 Quái có cấp (Lv trên bảng tên) theo ngày, vùng và ổ quái: vùng xa nhà và ổ nguy hiểm có quái cấp cao hơn, cho nhiều XP và nguyên liệu tốt hơn. Xem cấp của ổ ở thẻ địa điểm trên bản đồ (M).' }),
     el('div', { text: `💎 Vũ khí và trang bị có độ hiếm: ${RARITY_IDS.map((r) => RARITIES[r].name).join(' → ')}. Càng hiếm càng mạnh và càng nhiều chỉ số phụ. Đá rèn 💠 đổi lại chỉ số phụ (gần bàn chế tạo).` }),
   ]);
 }
 
-/** The gear section of the help card. */
+/** The equipment and smithing section of the help card (shared/equipment.ts, smithing.ts, 2026-12-21). */
 function gearTips(): HTMLElement {
-  const sets = ([1, 2, 3] as GearTier[]).map((t) => `${GEAR_TIERS[t].name} +${GEAR_SET_BONUS[t].atk}/+${GEAR_SET_BONUS[t].def}`).join(', ');
-  const slots = GEAR_PARTS.map((p) => GEAR_PART_INFO[p].name).join(', ');
-  const nSlots = GEAR_PARTS.length;
-  const relic = `${ITEMS.relic.icon} ${ITEMS.relic.name.toLowerCase()}`;
+  const slots = EQ_PARTS.map((p) => EQ_PART_INFO[p].name).join(', ');
+  const tiers = EQ_TIER_IDS.map((t) => el('span', { class: 'tier-chip', style: `--c:${EQ_TIERS[t].color}`, title: `Mặc / cầm từ cấp ${EQ_TIERS[t].level}, rèn từ cấp thợ rèn ${EQ_TIERS[t].smith}` }, [`${t} ${EQ_TIERS[t].name} · cấp ${EQ_TIERS[t].level}`]));
+  const stations = SMITH_STATION_IDS.map((s) => `${SMITH_STATIONS[s].name} (bậc ${SMITH_STATIONS[s].tiers.join(', ')})`).join(' → ');
+  const quality = (Object.keys(QUALITIES) as unknown as Quality[]).map((q) => QUALITIES[q].name).join(' → ');
+  const lo = eqSetBonus(1);
+  const hi = eqSetBonus(10);
   return el('div', { class: 'tips tips-gear' }, [
-    el('div', { class: 'tips-head', text: '🛡️ Trang bị' }),
-    el('div', { text: `${nSlots} ô trang bị trong Túi đồ (I): ${slots} (áo khoác giữ ấm, chống mưa, không thuộc bộ nào). Chuột phải một món trong túi để mặc; bấm hoặc chuột phải ô đang mặc để tháo.` }),
-    el('div', {
-      text:
-        `⚔ Công +X%: mọi đòn đánh quái (cả cung) mạnh thêm X%, cộng thêm vào vũ khí đang cầm. ` +
-        `🛡 Thủ: giảm sát thương nhận từ quái (thủ 50 giảm ${pct(1 - gearDefMult(50))}%, thủ 100 giảm ${pct(1 - gearDefMult(100))}%). Không ảnh hưởng chặt cây, đập đá.`,
-    }),
-    el('div', { text: `🟫 ${GEAR_TIERS[1].name}: ${setPieces(1)}. Chế tạo ở đâu cũng được bằng gỗ, đá, sợi, xu.` }),
-    el('div', { text: `🔷 ${GEAR_TIERS[2].name}: ${setPieces(2)}. Cần ${relic} (từ boss, ổ quái, hầm ngục), chế tạo gần bàn chế tạo.` }),
-    el('div', {
-      text: `👑 ${GEAR_TIERS[3].name}: ${setPieces(3)}. Cần nhiều ${relic} hơn, chế tạo gần bàn chế tạo; hoặc rơi từ Chúa hầm ngục các tầng sâu.`,
-    }),
-    el('div', { text: `✨ Mặc đủ 4 món cùng một bộ được thưởng thêm công / thủ: ${sets}.` }),
-    el('div', {
-      text:
-        `⚒ Nâng cấp trang bị +1 đến +${ITEM_MAX_LEVEL} ở bảng Chế tạo (C), thẻ ⚒ Nâng cấp, gần bàn chế tạo hoặc thợ rèn: mỗi cấp +${pct(GEAR_LEVEL_BONUS)}% công / thủ gốc ` +
-        `(${GEAR_TIERS[2].name}, ${GEAR_TIERS[3].name} tốn thêm ${ITEMS.relic.icon}). Nâng được cả món đang mặc.`,
-    }),
-    el('div', { text: '💀 Chết không mất trang bị. Mỗi món chỉ chế tạo một lần (kể cả món đang mặc). Giao dịch (P) được; Chợ chỉ nhận món chưa nâng cấp.' }),
+    el('div', { class: 'tips-head', text: '🛡️ Trang bị và rèn đồ' }),
+    el('div', { text: `Vũ khí cầm trên thanh công cụ. ${EQ_PARTS.length} ô mặc trong Túi đồ (I): ${slots}. Chuột phải để mặc; bấm ô đang mặc để tháo. Áo khoác giữ ấm, chống mưa.` }),
+    el('div', { text: 'Mỗi món có 4 thứ riêng: bậc (chất liệu, cần đủ cấp nhân vật), độ hiếm (màu viền, chỉ số phụ), chất lượng (tay nghề lúc rèn) và cấp nâng (+1 đến +5).' }),
+    el('div', { class: 'tier-chips' }, tiers),
+    el('div', { text: `🛡 Thủ: giảm sát thương nhận từ quái (thủ 50 giảm ${pct(1 - gearDefMult(50))}%, thủ 100 giảm ${pct(1 - gearDefMult(100))}%). Mặc áo giáp, găng và giày cùng bậc được thưởng bộ: từ +${lo.atk}% công, +${lo.def} thủ (bậc 1) tới +${hi.atk}% công, +${hi.def} thủ (bậc 10).` }),
+    el('div', { text: `⚒ Rèn (C, thẻ ⚒ Rèn, hoặc bấm E ở lò): đứng cạnh lò đúng bậc. ${stations}. Nấu quặng thành thỏi ở Lò rèn. Đi khỏi lò, thoát game hoặc bấm Hủy giữa chừng thì được trả lại đủ nguyên liệu.` }),
+    el('div', { text: `🔨 Cấp thợ rèn (tối đa ${SMITH_MAX}) tăng khi rèn, nấu và sửa đồ. Cấp càng cao hơn yêu cầu của món thì chất lượng càng tốt: ${quality}.` }),
+    el('div', { text: `📐 Đồ từ bậc ${PLAN_MIN_TIER} cần bản vẽ (mỗi nhóm đồ và mỗi bậc một bản): ${EQ_TIER_IDS.filter((t) => PLAN_SOURCES[t]).map((t) => `bậc ${t}: ${PLAN_SOURCES[t]!.toLowerCase()}`).join('; ')}.` }),
+    el('div', { text: `💔 Độ bền: vũ khí mòn khi đánh trúng, giáp và khiên mòn khi bị đánh. Còn dưới ${pct(DUR_WARN)}% thì có cảnh báo trên màn hình. Về 0 là hỏng: không còn tác dụng nhưng không mất. Sửa ở thẻ ⬆️ Nâng cấp (nguyên liệu, cạnh lò) hoặc nhờ thợ rèn trong thị trấn (xu).` }),
+    el('div', { text: `👨‍🔧 Thợ rèn NPC (E): sửa đồ bằng xu, rèn thuê tới bậc ${NPC_SMITH_MAX_TIER} khi bạn mang nguyên liệu, và nâng cấp đồ.` }),
+    el('div', { text: `⬆️ Nâng cấp +1 đến +${ITEM_MAX_LEVEL}: mỗi cấp +${pct(GEAR_LEVEL_BONUS)}% chỉ số gốc. Giữ nguyên độ hiếm, chất lượng và chỉ số phụ.` }),
+    el('div', { text: '🤝 Giao dịch (P) giữ nguyên mọi thứ của món đồ; Chợ chỉ nhận đồ thường chưa nâng cấp. 💀 Chết là mất hết (chế độ chết vĩnh viễn, mặc định bật): cả đồ mang theo, kho, công trình và Lõi nhà; chỉ giữ tài khoản.' }),
   ]);
 }
 
@@ -157,15 +173,6 @@ function dungeonTips(): HTMLElement {
   const lord = MONSTERS.dungeon_lord;
   const first = dungeonBossReward(1, 0);
   const last = dungeonBossReward(DUNGEON_FLOORS, 0);
-  // Floor ranges per gear tier, read from dungeonBossReward.
-  const ranges: string[] = [];
-  for (let f = 1; f <= DUNGEON_FLOORS; f++) {
-    const r = dungeonBossReward(f, 0);
-    let to = f;
-    while (to < DUNGEON_FLOORS && dungeonBossReward(to + 1, 0).gearTier === r.gearTier) to++;
-    ranges.push(`tầng ${f === to ? f : `${f}–${to}`}: ${GEAR_TIERS[r.gearTier].name}`);
-    f = to;
-  }
   const chanceFrom = pct(dungeonBossReward(1, 0).gearChance);
   const chanceTo = pct(dungeonBossReward(DUNGEON_FLOORS - 1, 0).gearChance);
   return el('div', { class: 'tips tips-dungeon' }, [
@@ -184,10 +191,10 @@ function dungeonTips(): HTMLElement {
       text:
         `👑 ${lord.name}: ai góp từ ${pct(DUNGEON_LOOT_MIN_SHARE)}% sát thương được xu, ${ITEMS.relic.icon}, XP ` +
         `(tầng 1: ${first.coins} xu, ${first.relics} ${ITEMS.relic.icon}, ${first.xp} XP … tầng ${DUNGEON_FLOORS}: ${last.coins} xu, ${last.relics} ${ITEMS.relic.icon}, ${last.xp} XP), ` +
-        `và ${chanceFrom}–${chanceTo}% cơ hội rơi một món trang bị (${ranges.join(', ')}). ` +
-        `Boss tầng ${DUNGEON_FLOORS} chắc chắn rơi một món ${GEAR_TIERS[last.gearTier].name}. Ổ quái càng nguy hiểm, thưởng càng nhiều.`,
+        `và ${chanceFrom}–${chanceTo}% cơ hội rơi một món trang bị (bậc theo cấp của tầng và cấp của bạn). ` +
+        `Boss tầng ${DUNGEON_FLOORS} chắc chắn rơi một món trang bị bậc tốt nhất của tầng. Ổ quái càng nguy hiểm, thưởng càng nhiều.`,
     }),
-    el('div', { text: '🚪 Rời hầm ngục bất cứ lúc nào (E ở cổng ra hoặc nút trên màn hình): về lại chỗ cổng. Chết trong hầm thì hồi sinh ở nhà, không mất đồ.' }),
+    el('div', { text: '🚪 Rời hầm ngục bất cứ lúc nào (E ở cổng ra hoặc nút trên màn hình): về lại chỗ cổng. 💀 Chết trong hầm cũng mất hết như ở ngoài (chế độ chết vĩnh viễn).' }),
     el('div', {
       text: '🏚️ Trong hầm ngục: không thu thập, không uống nước, không xây, chỉ chế tạo đồ không cần trạm. Khi ở trong hầm bạn không canh nhà: quái đêm không đến phá căn cứ của bạn.',
     }),
@@ -209,7 +216,6 @@ export class HelpPanel extends Panel {
     super('❓ Hướng dẫn', 'panel-help', onClose);
     const table = el('div', { class: 'help-table' });
     for (const [key, desc] of CONTROLS) table.append(el('kbd', { text: key }), el('span', { text: desc }));
-    const bow = ITEMS.bow;
     this.body.append(
       table,
       el('div', { class: 'tips' }, [
@@ -223,14 +229,14 @@ export class HelpPanel extends Panel {
           text: `⚡ Thể lực hồi đầy sau khoảng ${Math.round(STAMINA_FULL_REGEN_SEC / 60)} phút; ăn hoặc uống nước để hồi nhanh: F khi cầm đồ ăn hoặc bình nước ${ITEMS.water.icon}, hoặc F khi đứng sát hồ.`,
         }),
         el('div', {
-          text: `🏠 Lõi nhà: nơi hồi sinh, kho đồ, ngủ. Quanh lõi ${HOME_CLAIM_RADIUS} ô là đất riêng của bạn (và thành của bạn): người khác không xây được ở đó. Ngoài ra bạn tự xây ở đâu cũng được (trừ trong làng, trại, cửa ổ quái và đất riêng của người khác), tối đa ${BUILD_LIMIT} công trình.`,
+          text: `🏠 Lõi nhà: kho đồ và chỗ ngủ (chỉ hồi sinh ở đây khi admin tắt chết vĩnh viễn). Quanh lõi ${HOME_CLAIM_RADIUS} ô là đất riêng của bạn (và thành của bạn): người khác không xây được ở đó. Ngoài ra bạn tự xây ở đâu cũng được (trừ trong làng, trại, cửa ổ quái và đất riêng của người khác), tối đa ${BUILD_LIMIT} công trình.`,
         }),
         el('div', { text: '🧱 Xây dựng (C → 🏗 Xây dựng): chọn công trình rồi bấm chuột để đặt. Tường và cửa chặn quái, cửa cho người đi qua. Đuốc chiếu sáng; bàn chế tạo, lửa trại là trạm chế tạo (phải đứng gần mới chế được đồ cần trạm). Đứng gần công trình của mình bấm R để sửa.' }),
         el('div', {
           text: `🌙 Ban đêm quái kéo tới căn cứ, càng về sau càng đông. Chúng đập tường, cửa của bạn: mỗi con đập khoảng ${RAID_BUILDING_HITS} đòn rồi bỏ đi. Sửa công trình bằng R. Mũi tên đỏ ⚔ ở mép màn hình chỉ hướng quái đang tới.`,
         }),
         el('div', {
-          text: `🏹 Cung ${bow.icon}: ${bow.damage ?? 0} sát thương mỗi phát, xa ${bow.ranged?.range ?? 0} ô, mỗi phát tốn 1 mũi tên ${ITEMS.arrow.icon} (chế tạo ở C). Đứng sau tường bắn ra để thủ nhà.`,
+          text: `🏹 Cung và nỏ bắn xa, mỗi phát tốn 1 mũi tên ${ITEMS.arrow.icon} (chế tạo ở C); trượng, đũa, ma thư bắn phép không cần đạn. Đứng sau tường bắn ra để thủ nhà.`,
         }),
         el('div', { text: '⚠ Biểu tượng cảnh báo hiện ở góc trên màn hình (quái đánh nhà, vùng nguy hiểm, đói, khát…): rê chuột hoặc chạm vào để xem chi tiết. Viền đỏ mờ quanh màn hình nghĩa là đang nguy hiểm.' }),
         el('div', { text: '🗺️ Bản đồ (M) chỉ hiện những chỗ bạn hoặc người cùng thành đã đi qua. Đi tới gần một địa điểm (làng, mỏ, tàn tích…) là khám phá nó. Quái khác nhau theo vùng: rừng, núi, sông, đồng cỏ, thành phố hoang, vùng hoang dã.' }),
@@ -249,8 +255,8 @@ export class HelpPanel extends Panel {
         el('div', {
           text: '🤝 Giao dịch (P): mời người đang online, ở đâu trên bản đồ cũng được. Mỗi bên chọn đồ đưa ra; giao dịch chỉ xong khi cả hai cùng bấm Sẵn sàng (đổi gì cũng phải bấm lại). Đồ đã nâng cấp giữ nguyên cấp.',
         }),
-        el('div', { text: '⚒ Nâng cấp công cụ, vũ khí trong bảng Chế tạo (C) khi đứng gần bàn chế tạo hoặc thợ rèn: tối đa +5, mỗi cấp mạnh thêm.' }),
-        el('div', { text: '🛠️ Công cụ, vũ khí mỗi loại chỉ chế tạo một lần: đã có (trong túi hoặc kho nhà) thì chỉ nâng cấp được.' }),
+        el('div', { text: '⬆️ Nâng cấp công cụ, vũ khí, trang bị trong bảng Chế tạo (C, thẻ ⬆️ Nâng cấp) khi đứng gần bàn chế tạo, lò rèn hoặc thợ rèn: tối đa +5, mỗi cấp mạnh thêm.' }),
+        el('div', { text: '🛠️ Rìu, cuốc và áo khoác mỗi loại chỉ chế tạo một lần: đã có thì chỉ nâng cấp được. Vũ khí, giáp, trang sức rèn bao nhiêu cũng được.' }),
         el('div', { text: '🧰 Rương báu giấu khắp bản đồ, chỉ hiện khi đến thật gần. Bấm E để mở.' }),
         el('div', { text: '🩸 Đêm trăng máu: quái kéo đến căn cứ 3 đợt, hãy cùng thành phòng thủ.' }),
         el('div', {

@@ -14,6 +14,8 @@ export interface TipContent {
   /** Small line under the title (rarity name, item kind). */
   sub?: string;
   lines?: TipLine[];
+  /** A ready body instead of title and sub (equipment card); `lines` follow it. */
+  node?: HTMLElement;
 }
 
 let tip: HTMLElement | null = null;
@@ -37,7 +39,11 @@ export function showTip(x: number, y: number, content: TipContent): void {
   const t = ensure();
   const title = el('div', { class: 'tip-title', text: content.title });
   if (content.color) title.style.color = content.color;
-  t.replaceChildren(title, content.sub ? el('div', { class: 'tip-sub', text: content.sub }) : '', ...(content.lines ?? []).map(lineEl));
+  t.classList.toggle('card', !!content.node);
+  if (content.node) {
+    if (content.node.parentElement !== t || t.dataset.n !== String(content.lines?.length ?? 0)) t.replaceChildren(content.node, ...(content.lines ?? []).map(lineEl));
+    t.dataset.n = String(content.lines?.length ?? 0);
+  } else t.replaceChildren(title, content.sub ? el('div', { class: 'tip-sub', text: content.sub }) : '', ...(content.lines ?? []).map(lineEl));
   t.style.borderColor = content.color ?? '';
   t.classList.remove('hidden');
   const w = t.offsetWidth;

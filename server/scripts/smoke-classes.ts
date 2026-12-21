@@ -1,26 +1,27 @@
 /**
- * Classes smoke steps (shared/classes.ts, server/src/classes.ts), called from smoke.ts after skillsMode with the
- * server still running, over real WebSockets:
- * - a new character has no class (SelfState.cls null, "Người sống sót") and still gathers / hits; the first C2S look
- *   sets SelfState.lookSet; pathScroll is refused before the story goal "Chọn con đường";
- * - using a class scroll (C2S use) unlocks the class, makes it active, learns its first skill (on the bar), gives its
- *   starter items (ranger: bow + arrows), uses the scroll up; a scroll of an unlocked class is refused (kept);
+ * Classes smoke steps (shared/classes.ts, awakening.ts, server/src/awaken.ts, classes.ts), called from smoke.ts after
+ * skillsMode with the server still running, over real WebSockets:
+ * - a new character is a Survivor (SelfState.cls null) and still gathers / hits; the first C2S look sets
+ *   SelfState.lookSet; C2S awaken is refused below level 5;
+ * - level 5 (admin setLevel): SelfState.awakenReady; an advanced class is refused, a basic one is taken; the one wheel
+ *   (S2C wheel) gives the class rank and a talent; first skill on the bar, starter items; a second awakening refused;
  * - attrAdd spends attribute points (SelfState.alloc), more than the free points is refused;
- * - one class skill per class: warrior Heavy Strike on a day-2 hunter (bleed on MonsterState.st), druid Nature
- *   Burst (fx burst), guardian Taunt (guard on SelfState.status), ranger Evasive Roll (server `correct`, moved);
- * - a second scroll unlocks a second class anywhere (after the combat lockout): its own empty alloc and bar, old
- *   class skills kept; C2S classSwitch back restores the old class's alloc and bar.
+ * - one skill per class: warrior Heavy Strike on a day-2 hunter (bleed on MonsterState.st), healer Purify, ranger
+ *   Evasive Roll (server `correct`, moved);
+ * - the warrior evolves into a guardian: refused with the reasons, then with scroll + materials + mastery (admin) it
+ *   works: line warrior → guardian, rank and mastery kept, scroll used up, old and new skills usable.
  * Skills beyond the free first one come from admin grantSkill (scroll learning is covered by S2's tests).
  * The pathScroll success path, numbers (power, damage pipeline, statuses, CC, rarity, save migration) are covered
  * headless in test-rules.ts.
  */
 import {
   CLASSES,
-  CLASS_SCROLLS,
+  EVO_SCROLLS,
   HIT_RANGE,
   MONSTERS,
   SKILLS,
   countItem,
+  evolutionTo,
   houseDist,
   SAFE_RADIUS,
   type BuildingState,
@@ -85,26 +86,20 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Setup
 
-  /** Gives one class scroll and uses it; resolves on the class change, or returns the refusal toast. */
-  async function useScroll(c: Client, name: string, cls: ClassId): Promise<string | null> {
-    const item = CLASS_SCROLLS[cls];
-    await give(c, name, item, 1);
-    const before = countItem(c.me!.inv, item);
+  /** C2S evolve; retried while the combat lockout runs. */
+  async function evolve(c: Client, name: string, to: ClassId): Promise<void> {
     for (let i = 0; i < 15; i++) {
       const mark = c.mark();
-      c.send({ t: 'use', slot: c.me!.inv.findIndex((x) => x?.item === item) });
-      const res = await c.waitMatch(
-        (m) => (m.t === 'snap' && m.me.cls === cls && countItem(m.me.inv, item) === before - 1) || (m.t === 'toast' && /giao chiến|Đã mở khóa lớp/.test(m.text)),
-        { since: mark },
-      );
-      if (res.t === 'snap') return null;
-      if (res.t === 'toast' && /Đã mở khóa lớp/.test(res.text)) return res.text;
-      await sleep(1000); // combat lockout (an earlier skill cast): retry
+      c.send({ t: 'evolve', to });
+      const res = await c.waitMatch((m) => (m.t === 'snap' && m.me.cls === to) || (m.t === 'toast' && m.level === 'error'), { since: mark });
+      if (res.t === 'snap') return;
+      if (res.t === 'toast' && !/giao chiến/.test(res.text)) throw new Error(`${name}: ${res.text}`);
+      await sleep(1000);
     }
-    throw new Error(`${name}: the ${cls} scroll was never accepted`);
+    throw new Error(`${name}: never evolved into ${to}`);
   }
 
-  await step('classes: a new character has no class but gathers; first look sets lookSet; pathScroll refused before the goal', async () => {
+  await step('classes: a new character has no class but gathers; first look sets lookSet; awaken refused below level 5', async () => {
     admin = track(await Client.open(await login('admin', ADMIN_PASSWORD), 'admin-classes'));
     const st = await admin.waitFor('status');
     if (!st.open) admin.send({ t: 'admin', cmd: 'open' });
@@ -116,13 +111,13 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     admin.send({ t: 'admin', cmd: 'setDay', day: 2 });
     await admin.waitFor('snap', (s) => s.time.day === 2 && s.time.t < wel.dayFraction * 0.5, { since: mark });
 
-    const classes: ClassId[] = ['warrior', 'druid', 'guardian', 'ranger'];
+    const classes: ClassId[] = ['warrior', 'healer', 'ranger'];
     for (const cls of classes) {
       const name = `cls_${cls}`.slice(0, 16);
       const c = track(await Client.open(await createAccount(admin, name, PASS), name));
       const w = await c.waitFor('welcome', () => true, { timeout: 10_000 });
       assert(w.me.cls === null, `${name}: cls ${w.me.cls}`);
-      assert(w.me.lookSet === false && w.me.pathReady === false, `${name}: lookSet ${w.me.lookSet} pathReady ${w.me.pathReady}`);
+      assert(w.me.lookSet === false && !w.me.awakenReady && w.me.rank === null, `${name}: lookSet ${w.me.lookSet} awakenReady ${w.me.awakenReady}`);
       const home = w.buildings.find((b) => b.id === w.me.coreId);
       assert(home, `${name}: no house`);
       players.set(cls, { c, name, home });
@@ -151,32 +146,53 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     }
     assert(!w.c.msgs.slice(mark).some((m) => m.t === 'toast' && /Chọn lớp/.test(m.text)), 'classless hit refused');
     await walkNear(w.c, w.home.x + 0.5, w.home.y + 0.5, 1.5);
-    const path = await expectToast(w.c, () => w.c.send({ t: 'pathScroll', cls: 'warrior' }), /Hoàn thành nhiệm vụ/);
-    assert(countItem(w.c.me!.inv, 'scroll_warrior') === 0, 'pathScroll gave a scroll too early');
+    const path = await expectToast(w.c, () => w.c.send({ t: 'awaken', cls: 'warrior' }), /Cần cấp 5/);
+    assert(w.c.me!.cls === null && w.c.me!.wheel === null, 'awakened below level 5');
     return `lookSet ${looked.lookSet}; ${plan.node.kind} → +${loot() - before}; "${path}"`;
   });
 
-  await step('classes: class scroll → class unlocked + first skill on the bar, starter items (ranger: bow + arrows), scroll used up, PlayerState.cls; same class refused', async () => {
+  await step('classes: level 5 → Class Awakening: advanced class refused, basic class, wheel tier = class rank, first skill, starter items; once only', async () => {
     const notes: string[] = [];
     for (const [cls, { c, name }] of players) {
-      const mark = c.mark();
-      const refused = await useScroll(c, name, cls);
-      assert(refused === null, `${name}: ${refused}`);
-      const me = c.me!;
-      for (const item of CLASSES[cls].starter) assert(countItem(me.inv, item) >= 1, `${name}: no starter ${item}`);
-      const arrows = countItem(me.inv, 'arrow');
-      if (CLASSES[cls].starterArrows) assert(arrows >= CLASSES[cls].starterArrows!, `${name}: ${arrows} arrows`);
-      assert(countItem(me.inv, CLASS_SCROLLS[cls]) === 0, `${name}: scroll not used up`);
+      let mark = c.mark();
+      admin.send({ t: 'admin', cmd: 'setLevel', name, level: 5 });
+      await c.waitMe((m) => m.level === 5 && m.awakenReady, { since: mark });
+      if (cls === 'warrior') {
+        await expectToast(c, () => c.send({ t: 'awaken', cls: 'guardian' }), /lớp cơ bản/);
+        assert(c.me!.cls === null, 'awakened as an advanced class');
+      }
+      mark = c.mark();
+      c.send({ t: 'awaken', cls });
+      // The player spins both wheels: rank, then talent.
+      await c.waitMe((m) => m.spin?.stage === 'rank' && m.rank === 'F', { since: mark });
+      const spinOnce = async (stage: 'rank' | 'talent') => {
+        const at = c.mark();
+        c.send({ t: 'spin', do: 'open' });
+        await sleep(150);
+        c.send({ t: 'spin', do: 'hold' });
+        await sleep(200);
+        c.send({ t: 'spin', do: 'release' });
+        return c.waitFor('wheel', (w) => w.stage === stage, { since: at, timeout: 8000 });
+      };
+      const rank = await spinOnce('rank');
+      const wheel = await spinOnce('talent');
+      assert(wheel.talent && wheel.tier === rank.tier, `${name}: ${JSON.stringify([rank, wheel])}`);
       const first = CLASSES[cls].skills[0];
-      const me1 = await c.waitMe((m) => (m.skills?.[first] ?? 0) === 1 && !!m.skillBar?.includes(first) && m.classes.includes(cls));
-      assert(me1.classes.length === 1 && me1.skills?.second_wind === 1, `${name}: classes ${JSON.stringify(me1.classes)} skills ${JSON.stringify(me1.skills)}`);
+      const me = await c.waitMe((m) => m.cls === cls && !!m.wheel, { since: mark });
+      assert(me.rank === wheel.tier && me.wheel?.tier === wheel.tier && me.wheel.talent === wheel.talent && !me.wheelSeen, `${name}: rank ${me.rank} wheel ${JSON.stringify(wheel)}`);
+      assert(me.talents[wheel.talent!] === wheel.tier && me.line.join() === cls && me.mastery.level === 1 && !me.awakenReady, `${name}: line ${me.line} mastery ${me.mastery.level}`);
+      assert(me.skills?.[first] === 1 && me.skillBar?.includes(first) && me.skills?.second_wind === 1, `${name}: skills ${JSON.stringify(me.skills)}`);
+      for (const item of CLASSES[cls].starter) assert(countItem(me.inv, item) >= 1, `${name}: no starter ${item}`);
+      if (CLASSES[cls].starterArrows) assert(countItem(me.inv, 'arrow') >= CLASSES[cls].starterArrows!, `${name}: arrows`);
       await c.waitFor('snap', (s) => s.players.some((p) => p.id === me.id && p.cls === cls), { since: mark });
-      notes.push(`${cls}: ${CLASSES[cls].starter.join('+')}${arrows ? ` +${arrows} arrows` : ''}`);
+      mark = c.mark();
+      c.send({ t: 'wheelSeen' });
+      await c.waitMe((m) => m.wheelSeen, { since: mark });
+      notes.push(`${cls} rank ${me.rank} (${wheel.talent})`);
     }
     const r = players.get('ranger')!;
-    const again = await useScroll(r.c, r.name, 'ranger');
-    assert(again && /Đã mở khóa lớp/.test(again), `same class: ${again}`);
-    assert(r.c.me!.cls === 'ranger' && countItem(r.c.me!.inv, 'scroll_ranger') === 1, 'same-class scroll was used');
+    const again = await expectToast(r.c, () => r.c.send({ t: 'awaken', cls: 'mage' }), /thức tỉnh rồi/);
+    assert(r.c.me!.cls === 'ranger', 'awakened twice');
     return `${notes.join('; ')}; "${again}"`;
   });
 
@@ -200,30 +216,19 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- One class skill per class
 
-  await step('classes: druid Nature Burst (fx burst, cooldown), guardian Taunt (guard status), ranger Evasive Roll (server correct)', async () => {
+  await step('classes: healer Purify (cooldown), ranger Evasive Roll (server correct)', async () => {
     const notes: string[] = [];
     {
-      const { c, name } = players.get('druid')!;
-      await prepareSkill(c, name, 'nature_burst', 'wood_staff');
+      const { c, name } = players.get('healer')!;
+      await prepareSkill(c, name, 'purify', 'eq_holy_staff_t1');
       const mark = c.mark();
-      c.send({ t: 'skill', slot: 0, x: c.pos.x + 3, y: c.pos.y });
-      const fx = await c.waitFor('fx', (f) => f.kind === 'burst', { since: mark });
-      const me = await c.waitMe((m) => (m.skillCd?.nature_burst ?? 0) > 0, { since: mark });
-      assert(Math.abs((fx.x ?? 0) - (c.pos.x + 3)) < 0.6, `burst at ${fx.x}`);
-      notes.push(`druid burst r ${fx.r}, cd ${me.skillCd?.nature_burst} s`);
-    }
-    {
-      const { c, name } = players.get('guardian')!;
-      await prepareSkill(c, name, 'taunt', 'spear');
-      const mark = c.mark();
-      c.send({ t: 'skill', slot: 0, x: c.pos.x, y: c.pos.y });
-      await c.waitFor('fx', (f) => f.kind === 'aura', { since: mark });
-      const me = await c.waitMe((m) => !!m.status?.some((s) => s.id === 'guard'), { since: mark });
-      notes.push(`guardian ${JSON.stringify(me.status)}`);
+      c.send({ t: 'skill', slot: 0, x: c.pos.x + 1, y: c.pos.y });
+      const me = await c.waitMe((m) => (m.skillCd?.purify ?? 0) > 0, { since: mark });
+      notes.push(`healer purify cd ${me.skillCd?.purify} s`);
     }
     {
       const { c, name, home } = players.get('ranger')!;
-      await prepareSkill(c, name, 'evasive_roll', 'bow');
+      await prepareSkill(c, name, 'evasive_roll', 'eq_bow_t1');
       // Roll towards the house centre (open ground) from 2 tiles away.
       await walkNear(c, home.x + 0.5 + 2.2, home.y + 0.5, 0.6);
       const from = { ...c.pos };
@@ -285,42 +290,34 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     return `${casts} cast(s), ${bled.kind} st ${JSON.stringify(bled.st)}${fxStatus ? ', fx status' : ''}`;
   });
 
-  // ---------------------------------------------------------------- Class change
+  // ---------------------------------------------------------------- Evolution
 
-  await step('classes: a druid scroll unlocks a 2nd class for the guardian (own alloc + bar, skills kept); classSwitch back restores them', async () => {
-    const { c, name } = players.get('guardian')!;
-    let mark = c.mark();
-    c.send({ t: 'attrAdd', attr: 'vit', n: 2 });
-    await c.waitMe((m) => m.alloc.vit === 2, { since: mark });
-    const guardBar = JSON.stringify(c.me!.skillBar);
-    // The taunt cast earlier counts as combat: useScroll retries until the lockout is over.
-    const refused = await useScroll(c, name, 'druid');
-    assert(refused === null, `refused: ${refused}`);
-    const me = await c.waitMe((m) => m.cls === 'druid' && !!m.skills?.nature_burst);
-    assert(me.alloc.vit === 0, `alloc ${JSON.stringify(me.alloc)}`);
-    assert(countItem(me.inv, 'wood_staff') >= 1, 'no druid starter staff');
-    assert(me.skills?.taunt === 1 && JSON.stringify(me.classes) === JSON.stringify(['guardian', 'druid']), `skills ${JSON.stringify(me.skills)} classes ${JSON.stringify(me.classes)}`);
-    assert(!me.skillBar?.includes('taunt') && me.skillBar?.includes('nature_burst'), `druid bar ${JSON.stringify(me.skillBar)}`);
-    mark = c.mark();
-    c.send({ t: 'classSwitch', cls: 'guardian' });
-    const back = await c.waitMe((m) => m.cls === 'guardian', { since: mark });
-    assert(back.alloc.vit === 2 && JSON.stringify(back.skillBar) === guardBar, `restored alloc ${JSON.stringify(back.alloc)} bar ${JSON.stringify(back.skillBar)} (want ${guardBar})`);
-    return `guardian → druid (staff, empty alloc, own bar), back: vit ${back.alloc.vit}, bar ${guardBar}`;
-  });
-
-  await step('classes (round B): a gatherer scroll unlocks a tier E class (Bổ củi free); Deep Dig puts gather_boost on SelfState.status', async () => {
+  await step('classes: the warrior evolves into a guardian (refused with reasons; then scroll + materials + mastery): line, rank and skills kept, Taunt works', async () => {
     const { c, name } = players.get('warrior')!;
-    // The heavy strike earlier counts as combat: useScroll retries until the lockout is over.
-    const refused = await useScroll(c, name, 'gatherer');
-    assert(refused === null, `refused: ${refused}`);
-    const me = await c.waitMe((m) => m.cls === 'gatherer' && (m.skills?.cleave_chop ?? 0) === 1 && m.classes.includes('warrior'));
-    assert(me.skillBar?.includes('cleave_chop'), `bar ${JSON.stringify(me.skillBar)}`);
-    await prepareSkill(c, name, 'deep_dig', 'stone_axe');
-    const mark = c.mark();
-    c.send({ t: 'skill', slot: 0, x: c.pos.x + 1, y: c.pos.y });
-    const boosted = await c.waitMe((m) => !!m.status?.some((s) => s.id === 'gather_boost'), { since: mark });
-    const st = boosted.status!.find((s) => s.id === 'gather_boost')!;
-    return `classes ${JSON.stringify(boosted.classes)}, gather_boost ${st.sec} s ×${1 + st.power}`;
+    const rank = c.me!.rank;
+    const why = await expectToast(c, () => c.send({ t: 'evolve', to: 'guardian' }), /Chưa đủ điều kiện/);
+    assert(/cấp nhân vật 20/.test(why) && /thông thạo/.test(why) && /Cuộn tiến hóa/.test(why), why);
+    await expectToast(c, () => c.send({ t: 'evolve', to: 'druid' }), /không tiến hóa/);
+    let mark = c.mark();
+    admin.send({ t: 'admin', cmd: 'setLevel', name, level: 20 });
+    admin.send({ t: 'admin', cmd: 'addMastery', name, xp: 80 + 110 + 140 + 170 });
+    await c.waitMe((m) => m.level === 20 && m.mastery.level >= 5, { since: mark });
+    const e = evolutionTo('guardian')!;
+    await give(c, name, EVO_SCROLLS.guardian, 1);
+    for (const [item, n] of Object.entries(e.materials ?? {}) as [ItemId, number][]) await give(c, name, item, n);
+    const ore = countItem(c.me!.inv, 'iron_ore');
+    const mastery = c.me!.mastery.level;
+    await evolve(c, name, 'guardian');
+    const me = await c.waitMe((m) => m.cls === 'guardian' && (m.skills?.shield_bash ?? 0) === 1);
+    assert(me.line.join() === 'warrior,guardian' && me.rank === rank && me.mastery.level === mastery, `line ${me.line} rank ${me.rank} mastery ${me.mastery.level}`);
+    assert(countItem(me.inv, EVO_SCROLLS.guardian) === 0 && me.skills?.heavy_strike === 1 && countItem(me.inv, 'eq_spear_t1') >= 1, `scroll / skills ${JSON.stringify(me.skills)}`);
+    const paid = ore - countItem(me.inv, 'iron_ore');
+    assert(paid === 0 || paid === e.materials!.iron_ore, `iron paid ${paid}`); // 0 with the rank B+ shortcut
+    await prepareSkill(c, name, 'taunt', 'eq_spear_t1');
+    mark = c.mark();
+    c.send({ t: 'skill', slot: 0, x: c.pos.x, y: c.pos.y });
+    await c.waitMe((m) => !!m.status?.some((s) => s.id === 'guard'), { since: mark });
+    return `"${why.slice(0, 80)}…" → ${me.line.join(' > ')}, rank ${me.rank}, iron −${paid}`;
   });
 
   // Leave the world on the day the earlier modes left it.

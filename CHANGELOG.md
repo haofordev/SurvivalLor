@@ -4,6 +4,31 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-21 · Thức tỉnh lớp, cấp 100, nghề rèn, NPC sống
+
+### Thức tỉnh và tiến hóa lớp
+- Nhân vật mới là **Người sống sót**. Tới **cấp 5** thì bấm nút thức tỉnh: chọn 1 trong 5 lớp cơ bản, rồi quay vòng quay để nhận **bậc lớp** từ F tới SSS (có thêm bậc **SS**).
+- Mỗi nhân vật đi một dòng lớp: tiến hóa ở cấp 20, 40 và 80. Lớp mới: **Pháp sư, Cuồng chiến binh, Tử linh sư**.
+- **🎡 Vòng quay tự tay quay:** nhấn giữ để lấy lực, thả ra để quay; dừng ở ô nào được ô đó. Ô rộng đúng bằng tỉ lệ. Quay bậc lớp trước, rồi quay thiên phú. Chưa muốn quay thì để sau.
+- **🛡️ Được bảo vệ** khi tạo nhân vật, chọn lớp thức tỉnh và quay vòng quay: không mất máu, quái không nhắm tới, thêm vài giây sau đó để chuẩn bị.
+- **Thông thạo lớp** tăng khi đánh quái và dùng kỹ năng, giữ nguyên khi tiến hóa.
+
+### Cấp 100
+- Cấp tối đa 30 → **100**. Mốc 5, 20, 40, 60, 80, 100 có danh hiệu, phần thưởng và mở khóa. Từ cấp 60 dùng được hai tuyệt kỹ.
+- Quái mạnh theo **nơi**: quanh nhà mạnh dần theo ngày như cũ; càng đi xa, vào ổ và hầm nguy hiểm cao thì cấp càng cao. Đồ rơi theo cấp nơi đó.
+
+### Trang bị và nghề rèn
+- **10 bậc đồ** từ Thô sơ tới Thần khí, **12 loại vũ khí** đánh khác nhau thật: đại kiếm và cung giữ để tích lực, búa làm choáng, dao đánh lén, thánh trượng hồi máu đồng đội...
+- Thêm **khiên, nhẫn, dây chuyền**. Độ hiếm, **chất lượng** (Kém tới Kiệt tác) và nâng cấp là ba thứ riêng.
+- **Nghề rèn** cấp 1–100: nấu quặng, dựng lò, tìm bản vẽ, rèn ở thẻ "⚒ Rèn". Không muốn làm thợ thì nhặt, mua, hoặc nhờ thợ rèn NPC.
+- Đồ có **độ bền**. Hỏng thì không mất, sửa lại là dùng tiếp.
+- Vũ khí và trang bị cũ tự đổi sang món tương đương.
+
+### NPC sống
+- NPC có lịch trong ngày, đi lại, làm việc, ngủ. Có thêm **lính gác, thợ săn, kỹ sư, nông dân, chủ quán**.
+- Quái tới thì chuông báo động: lính gác ra đánh, dân chạy trốn, thầy thuốc chữa thương, kỹ sư sửa rào.
+- Ban đêm **làng có thể bị tấn công**. Giúp giữ làng thì được thưởng. NPC gục thì đứng cạnh bấm E để cứu (tốn băng gạc hoặc thuốc).
+
 ## 2026-12-18 · Sửa 13 điểm lạ: chết là hết, thời gian dừng khi vắng, thương nhân, điện, sự kiện
 
 ### Sống và chết

@@ -149,3 +149,9 @@
   font-size: 14px;
   letter-spacing: 1px;
 }
+
+/* Over an open panel: solid, so its text does not run into the panel's. */
+.panel-open .raid-report {
+  background: #131826;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.8);
+}

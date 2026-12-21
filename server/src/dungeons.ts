@@ -17,10 +17,11 @@
  * snapshots, fx (sendNear zone) and broadcasts are per map. Nothing here is saved: a save stores a player inside
  * at their gate (playerToSave), and closing the world or restarting the server ends every dungeon.
  */
-import { DUNGEON_NORMAL_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
+import { dungeonLevel, lairLevel, levelScale, LAIR_BOSS_HP, rewardMult, xpGapMult, DUNGEON_NORMAL_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
 import { leashAllows, leashGiveUp, leashReturning } from './eliteDash'; // agent W (2026-12-18)
 import { randomInt } from 'node:crypto';
 import {
+  MASTERY_XP,
   LAIR_BOSS_DANGER,
   LAIR_EGGS,
   LAIR_EXIT_DELAY_SEC,
@@ -30,7 +31,6 @@ import {
   LAIR_TOTEM_SHIELD,
   lairGuards,
   lairPower,
-  monsterScale,
   type LairObjective,
   DUNGEON_BOSS,
   DUNGEON_BOSS_SLAM,
@@ -50,14 +50,10 @@ import {
   dungeonSpeed,
   moveCircle,
   type DungeonView,
-  type GearTier,
   type ItemId,
   type Landmark,
   type MonsterKind,
-  DROP_RARITY_WEIGHTS,
   RARITIES,
-  applyRoll,
-  monsterLevel,
   slotRarity,
   type Slot,
 } from '../../shared/index';
@@ -85,11 +81,14 @@ import type { LairSite } from './atlasTypes';
 import { DungeonFloorMap, generateFloor, generateLair, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import { giveBlueprintDrop } from './structures';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
+import { giveMastery } from './mastery';
+import { giveSlots, killXp, levelEquipment, levelExtras } from './worldLevel';
 import { rollMonsterDrops, talentCoins } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { WALL_RADIUS_MAX, monsterRadius, separateMonsters, type Monster } from './monsters';
 import { ensureValidPosition, zoneOf, type Player } from './players';
+import { untouchable } from './protection';
 import { isInt, round2 } from './util';
 import { giveXp } from './xp';
 
@@ -162,6 +161,8 @@ interface Floor {
   host: Host;
   /** "Floor" used for monster levels and tier rolls (a lair: its danger). */
   levelFloor: number;
+  /** Monster level of the floor (worldLevel.ts dungeonLevel / lairLevel). */
+  level: number;
   /** What the boss calls in (phase 2 summons). */
   summonKind: MonsterKind;
   /** The inside of an active lair. */
@@ -465,13 +466,14 @@ export class DungeonSystem {
       charge: null,
       nextCharge: 0,
       summoned: 0,
-      scale: dungeonScale(n, d.day, d.rank),
+      scale: dungeonScale(n, d.rank),
       fighting: false,
       fields: new Map(),
       day: d.day,
       pools: [],
       host: undefined as unknown as Host,
       levelFloor: n,
+      level: dungeonLevel(d.rank + 1, n),
       summonKind: 'skeleton',
     };
     f.host = this.floorHost(f);
@@ -496,13 +498,12 @@ export class DungeonSystem {
 
   /** A floor monster; `tiered` = may roll elite / champion (tierChance(day, floor)). */
   private spawn(f: Floor, kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number, tiered = false): Monster {
-    const m = this.game.mobs.create(kind, x, y, hpMult, dmgMult, f.levelFloor);
+    const m = this.game.mobs.create(kind, x, y, hpMult, dmgMult, f.level);
     const def = MONSTERS[kind];
     if (tiered && !def.dungeonBoss && !def.nestBoss && def.behavior !== 'static') {
       const tier = rollTier(f.day, f.levelFloor);
-      if (tier) applyTier(m, tier, f.day, f.levelFloor);
+      if (tier) applyTier(m, tier);
     }
-    if (!m.tier) m.lv = monsterLevel(f.day, f.levelFloor);
     m.zone = f.zone;
     m.noBurn = true;
     m.homeX = x;
@@ -570,7 +571,7 @@ export class DungeonSystem {
   /**
    * The one floor of an active lair: generateLair(site.seed) by theme, guards (lairGuards(danger), LAIR_THEMES.guards
    * weights), the objective targets deep inside, the boss (nest_lord) next to them from LAIR_BOSS_DANGER (always for
-   * objective 'boss'). HP / damage = monsterScale(day, night) × lairPower(danger).
+   * objective 'boss'). HP / damage by the lair's level (worldLevel.ts lairLevel, levelScale).
    */
   private ensureLairFloor(d: Dungeon, site: LairSite): Floor {
     const have = d.floors.get(1);
@@ -580,8 +581,7 @@ export class DungeonSystem {
     const layout = generateLair(site.seed, site.theme, want.count, lairGuards(site.danger));
     const map = new DungeonFloorMap(layout.w, layout.h, layout.terrain);
     const day = this.game.world.day;
-    const base = monsterScale(day, true);
-    const power = lairPower(site.danger);
+    const level = lairLevel(site.danger);
     const guardKinds = Object.entries(theme.guards).filter(([, w]) => (w ?? 0) > 0) as [MonsterKind, number][];
     guardKinds.sort((a, b) => b[1] - a[1]);
     const f: Floor = {
@@ -600,13 +600,14 @@ export class DungeonSystem {
       charge: null,
       nextCharge: 0,
       summoned: 0,
-      scale: { hp: base.hp * power, damage: base.damage * power },
+      scale: levelScale(level),
       fighting: false,
       fields: new Map(),
       day,
       pools: [],
       host: undefined as unknown as Host,
       levelFloor: Math.max(1, site.danger),
+      level,
       summonKind: guardKinds[0]?.[0] ?? 'zombie',
     };
     f.host = this.floorHost(f);
@@ -636,7 +637,7 @@ export class DungeonSystem {
       }
     }
     if (site.danger >= LAIR_BOSS_DANGER || site.objective === 'boss') {
-      const boss = this.spawn(f, 'nest_lord', layout.boss.x + 0.5, layout.boss.y + 0.5, f.scale.hp, f.scale.damage);
+      const boss = this.spawn(f, 'nest_lord', layout.boss.x + 0.5, layout.boss.y + 0.5, f.scale.hp * LAIR_BOSS_HP, f.scale.damage);
       f.bossId = boss.id;
     }
     run.total = run.targets.size + (f.bossId ? 1 : 0);
@@ -688,7 +689,7 @@ export class DungeonSystem {
           if (n < g.qty) overflow = true;
         }
       }
-      const xp = Math.round(def.xp * (m.minionOf ? 0.5 : 1) * (wasBoss ? lairPower(run.site.danger) : 1));
+      const xp = killXp(m, player.level, def.xp * (m.minionOf ? 0.5 : 1) * (wasBoss ? lairPower(run.site.danger) : 1));
       if (xp > 0) parts.push(`· +${xp} XP`);
       if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
       if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
@@ -999,7 +1000,7 @@ export class DungeonSystem {
       },
       los: (x0, y0, x1, y1) => sightClear(f.map, x0, y0, x1, y1),
       separated: () => false,
-      canHit: (_m, p) => !p.dead && zoneOf(p) === f.zone && !!game.sessionOf(p.key)?.inWorld,
+      canHit: (_m, p) => !untouchable(p) && zoneOf(p) === f.zone && !!game.sessionOf(p.key)?.inWorld,
       speed: (m) => this.speedOf(f, m),
       summon: (kind, x, y, by) => {
         for (let i = 0; i < 8; i++) {
@@ -1035,7 +1036,7 @@ export class DungeonSystem {
   private pickTarget(f: Floor, m: Monster, players: Player[], allowed?: (p: Player) => boolean): { p: Player; d: number } | null {
     const aggro = Math.min(MONSTERS[m.kind].aggroRange, AGGRO_MAX);
     if (m.targetKey) {
-      const p = players.find((q) => q.key === m.targetKey && !q.dead);
+      const p = players.find((q) => q.key === m.targetKey && !untouchable(q));
       if (p && (!allowed || allowed(p))) {
         const d = Math.hypot(p.x - m.x, p.y - m.y);
         const s = this.steps(f, m.x, m.y, p.x, p.y);
@@ -1046,7 +1047,7 @@ export class DungeonSystem {
     }
     let best: { p: Player; d: number } | null = null;
     for (const p of players) {
-      if (p.dead || (allowed && !allowed(p))) continue;
+      if (untouchable(p) || (allowed && !allowed(p))) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= aggro && (!best || d < best.d)) best = { p, d };
     }
@@ -1445,6 +1446,7 @@ export class DungeonSystem {
         got.push(...rollMonsterDrops(player, def.drops));
         if (bonus.coins > 0) got.push({ item: 'coin', qty: talentCoins(player, bonus.coins) });
         if (Math.random() < bonus.relicChance) got.push({ item: 'relic', qty: 1 });
+        got.push(...levelExtras(player, { from: 'kill', kind: m.kind, level: f.level, floor: f.n }, null));
       }
       const parts: string[] = [];
       let overflow = false;
@@ -1453,7 +1455,7 @@ export class DungeonSystem {
         if (n > 0) parts.push(`+${n} ${ITEMS[g.item].icon}`);
         if (n < g.qty) overflow = true;
       }
-      const xp = Math.round(def.xp * bonus.xpMult * (minion ? 0.5 : 1));
+      const xp = killXp(m, player.level, def.xp * bonus.xpMult * (minion ? 0.5 : 1));
       if (xp > 0) parts.push(`· +${xp} XP`);
       if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
       if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
@@ -1479,27 +1481,33 @@ export class DungeonSystem {
       const p = game.players.get(key);
       if (!p) continue;
       names.push(p.display);
-      const coins = talentCoins(p, reward.coins); // coin_finder talent
+      const k = rewardMult(p.level, f.level); // level bands (worldLevel.ts)
+      const coins = talentCoins(p, Math.round(reward.coins * k)); // coin_finder talent
+      const xp = Math.round(reward.xp * k * xpGapMult(p.level, f.level));
+      const extra: string[] = [];
+      const danger = d.rank + 1;
+      const lostExtra = giveSlots(p, levelExtras(p, { from: 'dungeon_boss', danger, floor: f.n }, { source: last ? 'dungeon_final' : 'dungeon_boss', danger, level: f.level }), extra);
       const lost =
-        addItem(p.inv, 'coin', coins) + addItem(p.inv, 'relic', reward.relics);
-      giveXp(game, p, reward.xp);
+        addItem(p.inv, 'coin', coins) + addItem(p.inv, 'relic', reward.relics) + (lostExtra ? 1 : 0);
+      giveXp(game, p, xp);
       giveBlueprintDrop(game, p, 'dungeon'); // survival 2026-12-18
       giveScrollDrop(game, p, 'dungeon_boss', f.n); // tiered progression 2026-12-18
       giveEssence(game, p, BOSS_ESSENCE.dungeon(f.n));
+      giveMastery(game, p, MASTERY_XP.boss);
       let gear: ItemId | null = null;
       let gearLost = false;
       let gearSlot: Slot | null = null;
       if (Math.random() < reward.gearChance) {
-        gear = randomGear(reward.gearTier, Math.random);
-        // Rarity and affixes (rarity.ts): dungeon boss weights, the final floor's boss better ones; biased to the class.
-        gearSlot = applyRoll({ item: gear, qty: 1 }, last ? DROP_RARITY_WEIGHTS.final_boss : DROP_RARITY_WEIGHTS.dungeon_boss, p.cls ?? null);
+        // Tier by the floor's level and the player's; rarity: dungeon boss weights, the final floor's boss better ones.
+        gearSlot = levelEquipment(p, f.level, last ? 'final_boss' : 'dungeon_boss', last);
+        gear = gearSlot!.item;
         const free = p.inv.findIndex((x) => !x);
         if (free >= 0) p.inv[free] = gearSlot;
         else gearLost = true;
       }
       const s = game.sessionOf(key);
       if (!s) continue;
-      const text = `+${coins} 🟡 +${reward.relics} 💎 +${reward.xp} XP`;
+      const text = `+${coins} 🟡 +${reward.relics} 💎 +${xp} XP${extra.length ? ` ${extra.join(' ')}` : ''}`;
       if (zoneOf(p) === f.zone) game.send(s, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text });
       game.toast(s, `Phần thưởng Chúa hầm ngục tầng ${f.n}: ${text}`);
       if (gear) {
@@ -1569,10 +1577,4 @@ export function sightClear(map: DungeonFloorMap, x0: number, y0: number, x1: num
     if (!map.isFloor(Math.floor(x0 + (x1 - x0) * k), Math.floor(y0 + (y1 - y0) * k))) return false;
   }
   return true;
-}
-
-/** A random gear piece (any part) of `tier`. */
-export function randomGear(tier: GearTier, rand: () => number): ItemId {
-  const list = (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].gear?.tier === tier && ITEMS[id].gear?.part !== 'cloak'); // cloaks (survival clothing) are not set gear
-  return list[Math.floor(rand() * list.length)] ?? list[0];
 }

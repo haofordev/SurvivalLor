@@ -1,7 +1,8 @@
 /**
- * NPCs of the atlas (2026-12-18, shared/atlas.ts "NPCs"; agent N). They stand still in friendly settlements and camps,
- * never take damage (they are not monsters) and are sent to a player once their location is known (welcome.npcs,
- * locationFound.npcs, S2C npcs with the per-player quest marks).
+ * NPCs of the atlas (2026-12-18, shared/atlas.ts "NPCs"; agent N): dialogs, services and the lists sent to a player once
+ * their location is known (welcome.npcs, locationFound.npcs, S2C npcs with the per-player quest marks). Their living
+ * bodies (position, hp, state, schedule, fights) are NpcAiSystem (npcAi.ts), here as `ai`; every range check uses the live
+ * position, and services close while the NPC cannot give them (ai.block).
  *
  * - C2S npcTalk within NPC_TALK_RANGE (+ NPC_RANGE_SLACK): S2C npcDialog with a role-flavored line (varied by NPC and
  *   by the quest state), the NPC's quests for the player (quests.ts) and its services.
@@ -27,6 +28,7 @@ import type { NpcSite } from './atlasTypes';
 import { atlasOf, directionText, lairsOf } from './explore';
 import type { Game, Session } from './game';
 import { log } from './log';
+import { NpcAiSystem } from './npcAi';
 import { zoneOf, type Player } from './players';
 import { cleanseStatus } from './status';
 import { round2 } from './util';
@@ -99,6 +101,35 @@ const LINES: Record<NpcRole, { idle: string[]; offer: string[]; ready: string[] 
     offer: ['Làng cần người giúp. Tôi già rồi, không tự làm được.', 'Con giúp làng một việc nhé?'],
     ready: ['Cả làng cảm ơn con. Đây là chút lòng thành.'],
   },
+  guard: {
+    idle: [
+      'Đêm nào chúng cũng mò tới. Ai cầm được vũ khí thì đứng cạnh chúng tôi.',
+      'Thấy rào chắn hư thì sửa giúp một tay, nó cứu mạng cả khu này.',
+      'Nghe chuông báo thì tránh vào nhà, hoặc ra cổng với chúng tôi.',
+    ],
+    offer: ['Tôi không bỏ gác được. Bạn đi giúp một việc nhé?'],
+    ready: ['Làm tốt lắm. Đây là phần của bạn.'],
+  },
+  hunter: {
+    idle: ['Sói đi theo bầy. Bắn con đầu đàn trước.', 'Đi săn thì đi ngược gió, và về trước khi trời tối.', 'Tối tôi lên canh cùng lính gác, cung tên vẫn hữu dụng hơn miệng lưỡi.'],
+    offer: ['Có con thú tôi theo dấu mãi chưa được. Bạn giúp nhé?'],
+    ready: ['Tay nghề khá đấy. Phần của bạn đây.'],
+  },
+  farmer: {
+    idle: ['Đất ở đây còn tốt, chỉ thiếu nước sạch với phân bón.', 'Trồng khoai lâu hơn cà rốt nhưng no bụng hơn.', 'Trời tối là tôi vào nhà khóa cửa, đừng gọi.'],
+    offer: ['Ruộng thiếu người quá. Giúp tôi một việc nhé?'],
+    ready: ['Nhờ bạn mà mùa này đỡ lo. Cầm lấy này.'],
+  },
+  engineer: {
+    idle: ['Quái vừa đi là tôi đi vá rào. Ngày nào cũng vậy.', 'Có gỗ, có đá thì cứ tự tay sửa rào chắn, không cần hỏi tôi.', 'Lò rèn với trạm xá mà sập thì cả khu này đứng hình.'],
+    offer: ['Tôi cần vật liệu và một đôi tay. Bạn giúp nhé?'],
+    ready: ['Chuẩn rồi, lắp vào là chạy. Công của bạn đây.'],
+  },
+  innkeeper: {
+    idle: ['Ngồi nghỉ chân đi, ngoài kia không có chỗ nào ấm như ở đây đâu.', 'Khách nào ghé cũng kể một chuyện ma. Tiếc là toàn chuyện thật.', 'Đêm xuống thì đừng ra đường, nghe tôi đi.'],
+    offer: ['Quán đang thiếu vài thứ, bạn giúp tôi nhé?'],
+    ready: ['Cảm ơn nhiều! Bữa sau ghé tôi đãi.'],
+  },
 };
 
 function hashStr(s: string): number {
@@ -113,7 +144,12 @@ export class NpcSystem {
   /** Dialog line rotation per NPC (each talk shows the next line). */
   private readonly talkN = new Map<string, number>();
 
-  constructor(private readonly game: Game) {}
+  /** The living bodies, settlements, fixtures and raids. */
+  readonly ai: NpcAiSystem;
+
+  constructor(private readonly game: Game) {
+    this.ai = new NpcAiSystem(game);
+  }
 
   private sites(): NpcSite[] {
     return atlasOf(this.game)?.npcs ?? [];
@@ -128,20 +164,31 @@ export class NpcSystem {
     return !!this.game.events?.npcHidden(n.loc);
   }
 
-  /** Within SMITH_RANGE of a smith NPC in the open world: item / gear upgrades allowed. */
+  /** Where NPC `n` stands now. */
+  at(n: NpcSite): { x: number; y: number; a: number } {
+    return this.ai.byId.get(n.id) ?? n;
+  }
+
+  private dist(p: Player, n: NpcSite): number {
+    const at = this.at(n);
+    return Math.hypot(p.x - at.x, p.y - at.y);
+  }
+
+  /** Within SMITH_RANGE of a smith NPC at work (awake, forge standing) in the open world: item / gear upgrades allowed. */
   nearSmith(p: Player): boolean {
     if (p.dungeon) return false;
-    return this.sites().some((n) => n.role === 'smith' && !this.hidden(n) && Math.hypot(p.x - n.x, p.y - n.y) <= SMITH_RANGE);
+    return this.sites().some((n) => n.role === 'smith' && !this.hidden(n) && this.dist(p, n) <= SMITH_RANGE && !this.ai.block(n.id, true));
   }
 
   /** In talking range of NPC `n` (open world). */
   inRange(p: Player, n: NpcSite): boolean {
-    return !p.dungeon && !this.hidden(n) && Math.hypot(p.x - n.x, p.y - n.y) <= NPC_TALK_RANGE + NPC_RANGE_SLACK;
+    return !p.dungeon && !this.hidden(n) && this.dist(p, n) <= NPC_TALK_RANGE + NPC_RANGE_SLACK;
   }
 
   state(n: NpcSite, p: Player): NpcState {
     const mark = this.game.quests.markFor(p, n.id);
-    return { id: n.id, name: n.name, role: n.role, x: n.x, y: n.y, a: n.a, loc: n.loc, look: n.look, ...(mark ? { mark } : {}) };
+    const at = this.at(n);
+    return { id: n.id, name: n.name, role: n.role, x: round2(at.x), y: round2(at.y), a: round2(at.a), loc: n.loc, look: n.look, ...(mark ? { mark } : {}) };
   }
 
   /** NPCs of locations known to p (with p's quest marks). */
@@ -151,14 +198,21 @@ export class NpcSystem {
       .map((n) => (this.hidden(n) ? { ...this.state(n, p), gone: true as const } : this.state(n, p)));
   }
 
+  /** The services of NPC `n`; `closed` = why it cannot give them now. */
   services(n: NpcSite, p: Player): Service[] {
+    const list = this.allServices(n, p);
+    const closed = list.length ? this.ai.block(n.id, true) : null;
+    return closed ? list.map((v) => ({ ...v, closed })) : list;
+  }
+
+  private allServices(n: NpcSite, p: Player): Service[] {
     switch (n.role) {
       case 'trader':
         return [{ id: 'shop', label: '🛒 Mua bán' }];
       case 'medic':
         return [{ id: 'heal', label: '⚕️ Chữa trị (đầy máu, hết bệnh)', cost: MEDIC_COST_PER_LEVEL * p.level }];
       case 'smith':
-        return [{ id: 'smith', label: '⚒️ Nâng cấp đồ' }];
+        return [{ id: 'smith', label: '⚒️ Sửa đồ, rèn thuê, nâng cấp' }];
       case 'scout':
         return [{ id: 'reveal', label: '🧭 Chỉ đường tới một nơi bí mật', cost: SCOUT_REVEAL_COST }];
       default:
@@ -199,9 +253,18 @@ export class NpcSystem {
       this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
       return;
     }
+    if (this.refused(s, n, false)) return;
+    this.ai.hold(n.id, p);
     this.game.quests.noteTalk(p, n.id);
     this.game.send(s, this.dialog(n, p));
     this.game.quests.sendList(s, p);
+  }
+
+  /** Toasts why NPC `n` cannot talk / serve now. */
+  private refused(s: Session, n: NpcSite, service: boolean): boolean {
+    const why = this.ai.block(n.id, service);
+    if (why) this.game.toast(s, why, 'error');
+    return !!why;
   }
 
   handleService(s: Session, p: Player, m: Record<string, unknown>): void {
@@ -215,6 +278,8 @@ export class NpcSystem {
       this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
       return;
     }
+    if (this.refused(s, n, true)) return;
+    this.ai.hold(n.id, p);
     if (m.service === 'heal' && n.role === 'medic') this.heal(s, p, n);
     else if (m.service === 'reveal' && n.role === 'scout') this.reveal(s, p, n);
   }
@@ -267,11 +332,12 @@ export class NpcSystem {
     }
     if (!this.pay(s, p, SCOUT_REVEAL_COST)) return;
     this.game.explore.reveal(p, loc.id, n.name);
-    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(n.x, n.y, loc.x, loc.y)}." (−${SCOUT_REVEAL_COST} 🟡)`);
+    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(this.at(n).x, this.at(n).y, loc.x, loc.y)}." (−${SCOUT_REVEAL_COST} 🟡)`);
   }
 
-  /** Re-sends S2C npcs to sessions whose marks changed. */
+  /** The living NPCs, then S2C npcs again to sessions whose marks changed. */
   tick(dt: number): void {
+    this.ai.update(dt);
     this.acc += dt;
     if (this.acc < MARK_TICK_SEC) return;
     this.acc = 0;

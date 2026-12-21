@@ -34,6 +34,7 @@
 
 .tier-card[data-tier='A'].learned,
 .tier-card[data-tier='S'].learned,
+.tier-card[data-tier='SS'].learned,
 .tier-card[data-tier='SSS'].learned {
   box-shadow: 0 0 10px var(--tier-glow);
 }
@@ -57,23 +58,11 @@
 
 /* ------------------------------------------------------------ skills panel */
 
-.sk-active-tag,
-.sk-inactive-tag {
+.sk-active-tag {
   margin-left: 8px;
   font-size: 11px;
   font-weight: 700;
-}
-
-.sk-active-tag {
   color: #8fe07a;
-}
-
-.sk-inactive-tag {
-  color: var(--muted);
-}
-
-.talent-col.sk-inactive .skill-card {
-  opacity: 0.78;
 }
 
 .skill-card .talent-top .tier-badge {
@@ -196,36 +185,35 @@
   position: relative;
   width: 300px;
   height: 300px;
-  padding-top: 6px;
+  margin: 22px 26px 26px;
+  touch-action: none;
+  user-select: none;
+}
+
+.wheel-wrap.can-spin {
+  cursor: grab;
+}
+
+.wheel-wrap.can-spin:active {
+  cursor: grabbing;
 }
 
 .wheel-pointer {
   position: absolute;
   left: 50%;
-  top: -14px;
+  top: -20px;
   transform: translateX(-50%);
   z-index: 2;
+  pointer-events: none;
   font-size: 28px;
   color: #fff3c4;
   text-shadow: 0 2px 0 #000, 0 0 10px rgba(255, 220, 120, 0.7);
 }
 
-.wheel-spinner {
-  width: 300px;
-  height: 300px;
-}
-
-.wheel-spinner.idle-spin {
-  animation: wheel-idle 0.5s linear infinite;
-}
-
-@keyframes wheel-idle {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .wheel-disc {
+  --wheel-label-y: -112px;
+  --wheel-out-y: -164px;
+  box-sizing: border-box;
   position: relative;
   width: 100%;
   height: 100%;
@@ -320,11 +308,9 @@
 }
 
 .wheel-reveal {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  grid-template-areas: 'icon name badge' 'desc desc desc';
-  align-items: center;
-  gap: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   box-sizing: border-box;
   min-width: 0;
   margin: 0 6px;
@@ -333,6 +319,37 @@
   border: 2px solid var(--tier-color);
   background: radial-gradient(120% 120% at 50% 0%, color-mix(in srgb, var(--tier-color) 22%, transparent), rgba(0, 0, 0, 0.5));
   animation: wheel-pop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.wheel-rank,
+.wheel-talent {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.wheel-talent {
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.wheel-talent .wheel-reveal-icon {
+  width: 66px;
+  text-align: center;
+  flex: none;
+}
+
+.wheel-rank-title {
+  font-size: 25px;
+  font-weight: 900;
+  color: var(--tier-color);
+  text-shadow: 0 2px 0 #000;
+}
+
+.wheel-rank-trait {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #ffe9b0;
 }
 
 .wheel-reveal.glow {
@@ -345,25 +362,19 @@
 }
 
 .wheel-reveal-icon {
-  grid-area: icon;
   font-family: var(--emoji);
-  font-size: 40px;
+  font-size: 34px;
 }
 
 .wheel-reveal-name {
-  grid-area: name;
-  font-size: 22px;
-  font-weight: 900;
-  color: var(--tier-color);
-  text-shadow: 0 2px 0 #000;
-}
-
-.wheel-reveal .tier-badge {
-  grid-area: badge;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 800;
 }
 
 .wheel-reveal-desc {
-  grid-area: desc;
   font-size: 13px;
   color: var(--text);
 }
@@ -401,78 +412,90 @@
     grid-template-columns: 1fr;
     justify-items: center;
   }
-  .wheel-wrap,
-  .wheel-spinner {
-    width: 260px;
-    height: 260px;
+  .wheel-wrap {
+    width: 240px;
+    height: 240px;
   }
-  .wheel-label {
-    font-size: 15px;
+  .wheel-disc {
+    --wheel-label-y: -88px;
+    --wheel-out-y: -134px;
   }
 }
 
-/* ------------------------------------------------------------ character panel: classes */
+/* The player spins (2026-12-21): labels of thin slices outside the rim, magnifier, power bar. */
 
-.ch-classes {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.ch-class-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid rgba(140, 110, 70, 0.35);
-  border-left: 3px solid var(--cls, #777);
-  font-size: 13px;
-}
-
-.ch-class-row.active {
-  background: rgba(70, 90, 40, 0.35);
-  border-color: rgba(143, 224, 122, 0.6);
-  border-left-color: var(--cls);
-}
-
-.ch-class-row.locked {
-  opacity: 0.5;
-}
-
-.ch-class-row .ch-class-name {
-  font-weight: 800;
-}
-
-.ch-class-row .spacer {
-  flex: 1;
-}
-
-.ch-class-active {
-  color: #8fe07a;
-  font-weight: 800;
+.wheel-label.out {
   font-size: 12px;
 }
 
-.ch-class-lock {
-  font-size: 11.5px;
-  color: var(--muted);
+.wheel-disc.talents {
+  --wheel-label-y: -130px;
 }
 
-/* Hidden classes (round B): "❔ ???" + tier + clue, a bit mysterious instead of greyed out. */
-.ch-class-row.ch-class-hidden {
-  opacity: 0.85;
-  flex-wrap: wrap;
-  border-left-color: #6a5a90;
-  background: linear-gradient(90deg, rgba(60, 40, 90, 0.35), rgba(0, 0, 0, 0.25));
+.wheel-disc.talents .wheel-label {
+  font-family: var(--emoji);
+  font-size: 13px;
+  line-height: 24px;
 }
 
-.ch-class-clue {
-  flex-basis: 100%;
-  font-size: 11.5px;
-  font-style: italic;
-  color: #c8b8e8;
+.wheel-lens {
+  width: 300px;
+  height: 40px;
+  border-radius: 8px;
+  border: 2px solid #6b5230;
+}
+
+.wheel-power {
+  width: 300px;
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid #6b5230;
+}
+
+.wheel-power i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #5fae4a, #e0b23c 60%, #d8482f);
+  background-size: 300px 100%;
+}
+
+.wheel-power.off {
+  visibility: hidden;
+}
+
+@media (max-width: 720px) {
+  .wheel-disc.talents {
+    --wheel-label-y: -103px;
+  }
+  .wheel-disc.talents .wheel-label {
+    font-size: 11px;
+  }
+}
+
+/* Big announcements do not cover the wheel or the class choice. */
+body:has(.class-picker:not(.hidden)) .banner {
+  visibility: hidden;
+}
+
+.wheel-spin {
+  touch-action: none;
+  user-select: none;
+}
+
+.wheel-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wheel-rank-now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
 }
 
 /* ------------------------------------------------------------ admin progression */
@@ -581,15 +604,4 @@
   .talent-tab-name {
     display: none;
   }
-}
-
-.skill-other-row.skill-other-secret {
-  flex-wrap: wrap;
-  opacity: 0.9;
-}
-
-.skill-other-clue {
-  font-size: 11.5px;
-  font-style: italic;
-  color: #c8b8e8;
 }

@@ -262,7 +262,7 @@ function testSeed(seed: number): void {
   // ---------------------------------------------------------------- combat helpers (combat.ts calls them)
 
   check(`${tag} crit_eye / boss_slayer / bloodlust helpers`, ['critBonus', 'bossDamageMult', 'killHeal'], () => {
-    reset(A.p, { crit_eye: 'SSS', boss_slayer: 'SSS', bloodlust: 'SSS' });
+    reset(A.p, { crit_eye: 'SS', boss_slayer: 'SS', bloodlust: 'SS' });
     reset(B.p);
     assert(near(hooks.talentCritBonus(A.p), 0.16) && hooks.talentCritBonus(B.p) === 0, `crit ${hooks.talentCritBonus(A.p)}`);
     const boss = (Object.keys(MONSTERS) as MonsterKind[]).find((k) => MONSTERS[k].boss)!;
@@ -280,7 +280,7 @@ function testSeed(seed: number): void {
   // ---------------------------------------------------------------- loot
 
   check(`${tag} scavenger / coin_finder: monster drops and coins; scroll_seeker value`, ['dropChanceMult', 'coinMult', 'scrollChanceMult'], () => {
-    reset(A.p, { scavenger: 'SSS', coin_finder: 'SSS', scroll_seeker: 'SSS' });
+    reset(A.p, { scavenger: 'SS', coin_finder: 'SS', scroll_seeker: 'SS' });
     reset(B.p);
     hooks.setTalentRandom(() => 0.6);
     const drops = [
@@ -300,10 +300,10 @@ function testSeed(seed: number): void {
   // ---------------------------------------------------------------- XP
 
   check(`${tag} scholar (+ wanderer class): every XP gain ×`, ['xpMult'], () => {
-    reset(A.p, { scholar: 'SSS' });
+    reset(A.p, { scholar: 'SS' });
     hooks.setTalentRandom(() => 0);
     assert(scaledXp(A.p, 100) === 132, `scaled ${scaledXp(A.p, 100)}`);
-    const wand = hooks.xpGainMult({ eff: A.p.eff, cls: 'wanderer' });
+    const wand = hooks.xpGainMult({ eff: A.p.eff, cls: 'wanderer', rank: null });
     assert(near(wand, 1.32 * (1 + CLASS_PASSIVES.wanderer.xp)), `wanderer ${wand}`);
     const lvl = A.p.level;
     const xp0 = A.p.xp;
@@ -463,7 +463,7 @@ function testSeed(seed: number): void {
   // ---------------------------------------------------------------- crafting, upgrades
 
   check(`${tag} thrifty: a free craft keeps the ingredients; artisan shifts the rarity weights`, ['craftRefund', 'craftRarity'], () => {
-    reset(A.p, { thrifty: 'SSS', artisan: 'SSS' });
+    reset(A.p, { thrifty: 'SS', artisan: 'SS' });
     standHome(A);
     give(A.p, [['fiber', 12]]);
     hooks.setTalentRandom(() => 0);
@@ -510,7 +510,7 @@ function testSeed(seed: number): void {
   });
 
   check(`${tag} green_thumb / irrigator / harvester / seed_saver: farming`, ['cropGrowMult', 'waterDurMult', 'harvestMult', 'seedReturn'], () => {
-    reset(A.p, { green_thumb: 'SSS', irrigator: 'SSS', harvester: 'SSS', seed_saver: 'SSS' });
+    reset(A.p, { green_thumb: 'SS', irrigator: 'SS', harvester: 'SS', seed_saver: 'SS' });
     standHome(A);
     clearStructures();
     learnBlueprint(A.p, 'farm_plot');

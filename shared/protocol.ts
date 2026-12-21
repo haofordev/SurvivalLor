@@ -57,7 +57,14 @@
  * sk_* item), C2S skillUpgrade / scrollCraft replace skillLearn / skillReset; SelfState.classes + C2S classSwitch
  * (several unlocked classes); AdminCommand grantClass / revokeClass / grantSkill / grantTalent / addEssence /
  * resetWheel / inspect (S2C adminInspect).
+ * Awakening round 2026-12-18 (awakening.ts): one class line per character. C2S awaken / evolve replace pathScroll,
+ * classSwitch and wheelSpin (the wheel spins inside awaken); SelfState.line / rank / mastery / awakenReady / feats
+ * replace classes / pathReady; class scrolls became evolution scrolls (evo_*); AdminCommand grantClass sets the class,
+ * revokeClass is gone, setRank / addMastery are new, resetWheel resets the whole awakening. computePower also needs
+ * line, rank and mastery (level) from SelfState.
  */
+import type { ProtectView } from './protection';
+import type { Feats } from './classes';
 import type {
   Attrs,
   BiomeId,
@@ -80,7 +87,11 @@ import type {
 } from './types';
 import type { SkillId, SkillRanks } from './skills';
 import type { Tier } from './tiers';
+import type { SpinStage } from './wheel';
 import type { BlueprintId, ProcState, StructOp, SurvivalCond, WeatherKind } from './survival';
+import type { EqPart } from './equipment';
+import type { PlanId } from './smithing';
+import type { FixtureState, NpcLive, SettlementAlert } from './npcAi';
 import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView, RegionId } from './atlas';
 import type { TraderStockEntry } from './traders';
 import type { AlertId } from './build';
@@ -197,6 +208,8 @@ export interface PlayerState {
   nick?: string;
   /** Worn armor piece (SelfState.equip.armor), so clients can draw it; missing = none. */
   armor?: ItemId;
+  /** Worn shield (SelfState.equip.offhand), drawn in the free hand or on the back; missing = none. */
+  offhand?: ItemId;
   /** Last skill this player cast (animation), with castN incremented on every cast; missing = none yet. */
   cast?: SkillId;
   castN?: number;
@@ -211,6 +224,8 @@ export interface PlayerState {
   sleep?: boolean;
   fish?: boolean;
   cloak?: ItemId;
+  /** Protected time (protection.ts): drawn as a bubble. */
+  guard?: true;
 }
 
 /** Private state of the receiving player. */
@@ -235,15 +250,17 @@ export interface SelfState {
   /** Talent Essence (Tinh hoa thiên phú): learn / raise talents (C2S talent). */
   essence: number;
   /**
-   * Result of the one starting Talent Wheel spin; null = not spun yet (the client shows the wheel after the look
-   * picker; C2S wheelSpin). wheelSeen false with a result = the reveal was not shown yet (reconnect mid-animation):
-   * the client shows the result again, then sends C2S wheelSeen.
+   * Final result of the two awakening spins (wheel.ts): talent and tier; null = not (fully) spun yet. Its tier is also
+   * `rank`. wheelSeen false with a result = the reveal was not shown yet (reconnect): the client shows it, then sends C2S
+   * wheelSeen.
    */
   wheel: { talent: TalentId; tier: Tier } | null;
   wheelSeen: boolean;
-  /** Owned skills: level 1..SKILL_MAX_LEVEL each, of common trees and every unlocked class (skills.ts); missing = none. */
+  /** A spin the player can still make (has a class): which wheel, and the tier the first wheel gave (null before it). */
+  spin?: { stage: SpinStage; tier: Tier | null };
+  /** Owned skills: level 1..SKILL_MAX_LEVEL each, of common trees and every class of the line (skills.ts); capped by rankSkillMaxLevel(rank); missing = none. */
   skills?: SkillRanks;
-  /** The SKILL_BAR_SIZE skill bar slots of the ACTIVE class (keys Q, Z, X, V); missing = all empty. */
+  /** The SKILL_BAR_SIZE skill bar slots (keys Q, Z, X, V); missing = all empty. */
   skillBar?: (SkillId | null)[];
   /** Seconds of cooldown left per skill (only skills still cooling down), counting the global cooldown. */
   skillCd?: Partial<Record<SkillId, number>>;
@@ -268,17 +285,25 @@ export interface SelfState {
   /** Worn gear (trang bị, gear.ts): one slot per part; missing (or a missing part) = nothing worn there. */
   equip?: Equipment;
   /**
-   * Class (classes.ts). null = no class yet ("Người sống sót"): plays normally with balanced attributes and the
-   * common skills. A class comes from a class scroll (C2S use).
+   * Current class (classes.ts): the last evolution. null = Survivor ("Người sống sót"): balanced attributes and the
+   * common skills, until the Class Awakening at AWAKEN_LEVEL (C2S awaken).
    */
   cls: ClassId | null;
-  /** Unlocked classes (classes.ts), CLASS_IDS order; includes cls when it is not null. C2S classSwitch picks among them. */
-  classes: ClassId[];
+  /** The class line: the basic class first … `cls` last ([] for a Survivor). Skills of every class in it are usable. */
+  line: ClassId[];
+  /** Class rank F..SSS rolled by the wheel at the awakening (awakening.ts RANK_EFFECTS); null before it. Not level, not stage. */
+  rank: Tier | null;
+  /** Class mastery (1..MASTERY_MAX, kept across evolutions; level 0 before the awakening); next = masteryNext(level), 0 at the max. */
+  mastery: { level: number; xp: number; next: number };
+  /** The Class Awakening can be done now: level ≥ AWAKEN_LEVEL and not awakened yet (C2S awaken). */
+  awakenReady: boolean;
+  /** Feat counters for evolution requirements (classes.ts FeatId; evolutionStatus). */
+  feats: Feats;
   look: Look;
   /** False until the first look is chosen: the client shows the look picker (C2S look). */
   lookSet: boolean;
-  /** The class scroll of the story goal "Chọn con đường" can be claimed now (C2S pathScroll). */
-  pathReady: boolean;
+  /** Protected time (protection.ts); missing = none. */
+  protect?: ProtectView;
   // ---- Survival 2026-12-18 (survival.ts)
   thirst: number;
   maxThirst: number;
@@ -311,6 +336,15 @@ export interface SelfState {
   found: number;
   /** Side quests: active ones with progress (QuestView details come in S2C quests). */
   quests: { id: string; progress: number; ready: boolean }[];
+  // ---- Blacksmithing 2026-12-21 (smithing.ts)
+  /** Blacksmith level (1..SMITH_MAX), XP inside it, smithNext(level) (0 at the max). Separate from the character level. */
+  smith: { level: number; xp: number; next: number };
+  /** Learned equipment plans (tiers below PLAN_MIN_TIER need none). */
+  plans: PlanId[];
+  /** The running craft: recipe id (SMITH_RECIPES or REFINE_RECIPES), seconds left and in total, quantity. Missing = none. */
+  smithJob?: { recipe: string; left: number; sec: number; qty: number };
+  /** Things waiting for room in the bag (finished crafts, refunds, moved old gear); given as soon as they fit. Missing = none. */
+  owed?: Slot[];
 }
 
 export interface TimeState {
@@ -525,6 +559,9 @@ export type AdminCommand =
   | { cmd: 'spawnBoss' } // (re)spawn the world boss now
   | { cmd: 'give'; name: string; item: ItemId; qty: number } // gift items to a player (events, testing)
   | { cmd: 'setDay'; day: number } // testing aid: set the day counter (1..999), keeps the time of day
+  // Blacksmithing (2026-12-21): set the smith level (1..SMITH_MAX, XP 0); teach one plan, or every plan ('all').
+  | { cmd: 'setSmith'; name: string; level: number }
+  | { cmd: 'givePlan'; name: string; plan: PlanId | 'all' }
   | { cmd: 'setLevel'; name: string; level: number } // testing aid: set an online player's level (1..MAX_LEVEL), XP 0, vitals full
   /** Create a player account (USERNAME_RE, PASSWORD_MIN, optional nickname). Reply: toast. */
   | { cmd: 'createAccount'; username: string; password: string; nick?: string }
@@ -543,17 +580,19 @@ export type AdminCommand =
   /** Testing aid: open a dungeon gate (rank 0) on the admin's tile in the open world, as if a nest had been destroyed there. */
   | { cmd: 'dungeonGate' }
   // Progression admin tools (2026-12-18), on an ONLINE player by username or nickname, like give / setLevel.
-  /** Unlock a class (no scroll), optionally making it active. */
-  | { cmd: 'grantClass'; name: string; cls: ClassId; activate?: boolean }
-  /** Remove an unlocked class (its skills and per-class data go; the active class falls back to another unlocked one or none). */
-  | { cmd: 'revokeClass'; name: string; cls: ClassId }
+  /** Set the class (no requirements): the line becomes lineTo(cls), or is extended when cls evolves from the current class. No rank yet → F, mastery level 1. */
+  | { cmd: 'grantClass'; name: string; cls: ClassId }
+  /** Set the class rank (awakened characters only). */
+  | { cmd: 'setRank'; name: string; rank: Tier }
+  /** Add class mastery XP (not multiplied by the rank; awakened characters only). */
+  | { cmd: 'addMastery'; name: string; xp: number }
   /** Set an owned skill's level (1..SKILL_MAX_LEVEL; 0 = remove). Ignores the class lock and the level requirement. */
   | { cmd: 'grantSkill'; name: string; skill: SkillId; level: number }
   /** Set a talent's tier, also as its free base tier (null = remove it). */
   | { cmd: 'grantTalent'; name: string; talent: TalentId; tier: Tier | null }
   /** Add (or with a negative n remove, not below 0) Talent Essence. */
   | { cmd: 'addEssence'; name: string; n: number }
-  /** Let the player spin the Talent Wheel again (the old wheel talent stays). */
+  /** Reset the awakening: back to Survivor (class, line, rank, mastery, class skills gone; the old wheel talent stays), so the player can awaken and spin again. */
   | { cmd: 'resetWheel'; name: string }
   /** S2C adminInspect with the player's classes, skills, talents, wheel, essence, fragments. */
   | { cmd: 'inspect'; name: string }
@@ -589,7 +628,28 @@ export type C2S =
    * each shot takes one ranged.ammo (no ammo: error toast) and the server sends fx 'shot' to nearby players.
    * Nodes are always hit in melee range (a bow gathers like bare hands).
    */
-  | { t: 'hit'; id: string }
+  /**
+   * charge (equipment rework 2026-12-21): 0..1, how far a 'charge' trait weapon (greatsword, bow) was drawn. The server
+   * caps it by the time since the weapon was ready again / trait.sec. Missing = 0; ignored for other weapons.
+   */
+  | { t: 'hit'; id: string; charge?: number }
+  // --- blacksmithing (smithing.ts, 2026-12-21; not in dungeons)
+  /**
+   * Start a job: an equipment recipe (SMITH_RECIPES id, qty 1) or a refining one (REFINE_RECIPES id, qty 1..REFINE_MAX_QTY).
+   * smithBlock / refineBlock must be empty. The materials are taken now; the result comes after `sec` (S2C smithDone).
+   * One job at a time: a second smithCraft is refused.
+   */
+  | { t: 'smithCraft'; recipe: string; qty?: number }
+  /** Stop the running job: every material comes back. */
+  | { t: 'smithCancel' }
+  /**
+   * Repair a bag slot or a worn piece to full. Without npc: at stationForTier(tier) or better (tools: workbench) with
+   * repairMats and smith level repairSmithLevel(tier); gives smith XP. With npc (a smith NPC in range and open):
+   * npcRepairCoins, no level, no XP.
+   */
+  | { t: 'repairItem'; where: 'bag' | 'worn'; slot?: number; part?: EqPart; npc?: string }
+  /** A smith NPC makes recipe `recipe` (tier ≤ NPC_SMITH_MAX_TIER) at once for its materials + npcFee coins; no level or plan needed. */
+  | { t: 'npcForge'; npc: string; recipe: string }
   | { t: 'craft'; recipe: string }
   /**
    * Upgrade the tool / weapon in inventory slot `slot` one level (shop.ts): needs isUpgradeable, slotLevel < ITEM_MAX_LEVEL,
@@ -613,8 +673,9 @@ export type C2S =
   | { t: 'demolish'; id: string }
   | { t: 'select'; slot: number }
   /**
-   * Eat / use the item in a slot: food, drinks (thirst, gives the bottle back), medicine (cures), class scrolls,
+   * Eat / use the item in a slot: food, drinks (thirst, gives the bottle back), medicine (cures), skill scrolls,
    * blueprint items (learn; refused if known), a tent (sleep here, C2S sleep semantics).
+   * An evolution scroll (evo_*) is NOT used up by this: the client opens the evolution panel (C2S evolve).
    */
   | { t: 'use'; slot: number }
   // --- survival 2026-12-18 (survival.ts)
@@ -683,10 +744,10 @@ export type C2S =
   | { t: 'treasureOpen'; id: string }
   /** Free, out of combat: every talent back to its base tier, all essence spent refunded (talentRefund). */
   | { t: 'talentReset' }
-  /** The one starting Talent Wheel spin (SelfState.wheel null). The server rolls, saves, then answers S2C wheel. */
-  | { t: 'wheelSpin' }
   /** The wheel reveal was shown (SelfState.wheelSeen). */
   | { t: 'wheelSeen' }
+  /** The awakening wheel (wheel.ts), when SelfState.spin is set: opened, pressed, released (answer: S2C wheel), put off. */
+  | { t: 'spin'; do: 'open' | 'hold' | 'release' | 'close' }
   /**
    * Cast the skill in skill bar `slot` (0..SKILL_BAR_SIZE-1) aimed at world point (x, y); `id` = targeted monster
    * (optional, for 'enemy' skills). The server validates everything (skills.ts) and answers with fx / a toast.
@@ -696,16 +757,21 @@ export type C2S =
   | { t: 'skillUpgrade'; id: SkillId }
   /** Craft the scroll of skill `id` from SCROLL_CRAFT_FRAGMENTS[tier] fragments (ownable, not hidden; needs a bag slot). */
   | { t: 'scrollCraft'; id: SkillId }
-  /** Switch the active class to another unlocked one (classes.ts; out of combat CLASS_CHANGE_COMBAT_SEC). */
-  | { t: 'classSwitch'; cls: ClassId }
-  /** Set the whole skill bar of the active class (owned, allowed skills or null, no duplicates, ≤ ULTIMATES_PER_BAR ultimate). */
+  /** Set the whole skill bar (owned, allowed skills or null, no duplicates, ≤ ULTIMATES_PER_BAR ultimate). */
   | { t: 'skillBar'; bar: (SkillId | null)[] }
   // --- classes, look, attributes (classes.ts; RPG overhaul 2026-12-18)
   /**
-   * Claim the class scroll of the story goal "Chọn con đường" (SelfState.pathReady): one CLASS_SCROLLS[cls] into the
-   * bag (needs room). Once per character. Using a scroll is C2S use on its slot (classes.ts).
+   * Class Awakening (awakening.ts; SelfState.awakenReady): become the basic class `cls` (BASIC_CLASSES), once per
+   * character. Rank F until the player spins the wheels (SelfState.spin, C2S spin).
    */
-  | { t: 'pathScroll'; cls: ClassId }
+  | { t: 'awaken'; cls: ClassId }
+  /** The Class Awakening choice opened / was closed without choosing: protected time while it is open (protection.ts). */
+  | { t: 'awakenOpen'; open: boolean }
+  /**
+   * Evolve the current class into `to` (awakening.ts EVOLUTIONS): evolutionStatus must be ok; alive, out of combat
+   * CLASS_CHANGE_COMBAT_SEC. Takes the scroll and materials; rank and mastery are kept.
+   */
+  | { t: 'evolve'; to: ClassId }
   /** Change the look (free, anywhere). The first one also sets SelfState.lookSet (first-login look picker). */
   | { t: 'look'; look: Look }
   /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */
@@ -791,6 +857,10 @@ export type C2S =
   | { t: 'npcTalk'; id: string }
   /** Use an NPC service from its dialog ('heal' medic, 'reveal' scout; 'shop' and 'smith' just open client panels). */
   | { t: 'npcService'; npc: string; service: 'heal' | 'reveal' }
+  /** Help an injured or fallen NPC within NPC_HELP_RANGE: uses the first NPC_HELP_ITEMS item in the bag (npcAi.ts). */
+  | { t: 'npcHelp'; id: string }
+  /** Repair a settlement fixture within FIXTURE_REPAIR_RANGE (FIXTURES repair cost, npcAi.ts). */
+  | { t: 'fixtureRepair'; id: string }
   /** Accept an offered side quest (at its giver), give one up, or turn in a finished one at its giver. */
   | { t: 'questAccept'; id: string }
   | { t: 'questAbandon'; id: string }
@@ -866,7 +936,12 @@ export type S2C =
    * ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE.
    * treasures: hidden chests within TREASURE_SEE_RANGE of this player (missing = none).
    */
-  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; treasures?: TreasureState[]; notes?: NoteState[] }
+  | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; treasures?: TreasureState[]; notes?: NoteState[]; npcs?: NpcLive[] } // npcs: living NPCs in view (npcAi.ts)
+  // --- living NPCs and settlement defense (2026-12-21, npcAi.ts)
+  /** Settlement fixtures of a known location: full list at welcome / discovery, then the changed ones. */
+  | { t: 'fixtures'; list: FixtureState[] }
+  /** Settlement alert started / changed for a player within NPC_FULL_RANGE; null = over (for `loc`). */
+  | { t: 'settlementAlert'; loc: string; alert: SettlementAlert | null }
   /** Node added or its hp changed. */
   | { t: 'node'; node: NodeState }
   | { t: 'nodeGone'; id: string }
@@ -892,8 +967,10 @@ export type S2C =
    * and the v3 story beats: dusk ("🌙 Đêm thứ N"), dawn ("☀️ Ngày N"), fence broken, leaving home on days 1–2.
    */
   | { t: 'banner'; kind: BannerKind; text: string; sub?: string }
-  /** Result of this player's Talent Wheel spin (already saved): the client animates the wheel onto it. */
-  | { t: 'wheel'; talent: TalentId; tier: Tier }
+  /** A released wheel (already saved): start angle and speed at the release; the disc stops on `tier` (rank) or `talent` (talent). */
+  | { t: 'wheel'; stage: SpinStage; start: number; speed: number; tier: Tier; talent?: TalentId }
+  /** A smithing job (or an NPC order, xp 0) is finished: the made slot, smith XP gained, levels gained. */
+  | { t: 'smithDone'; slot: Slot; xp: number; levels: number }
   /** Answer to AdminCommand inspect: a readable multi-line summary of a player's progression. */
   | { t: 'adminInspect'; name: string; text: string }
   /** Sent just before the server closes the socket with a CloseCode. */
@@ -952,7 +1029,7 @@ export type S2C =
       text: string;
       /** Quests of this NPC for the receiver: offers, active (progress), ready to turn in. */
       quests: QuestView[];
-      services: { id: 'heal' | 'reveal' | 'shop' | 'smith'; label: string; cost?: number }[];
+      services: { /** smith: upgrades, NPC repair (repairItem npc) and forging (npcForge). */ id: 'heal' | 'reveal' | 'shop' | 'smith'; label: string; cost?: number; /** Unavailable now, and why (npcAi.ts). */ closed?: string }[];
     }
   /** The receiver's side quests (offers they saw, active, ready, done), whenever they change. */
   | { t: 'quests'; list: QuestView[] }

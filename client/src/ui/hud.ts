@@ -22,13 +22,23 @@ import {
   countItem,
   rangedOf,
 } from '../../../shared/index';
-import type { AlertId, ClassId, Inventory, MonsterMod, MonsterTier, StatusId, SurvivalCond, WeatherKind } from '../../../shared/index';
+import type { AlertId, ClassId, Inventory, ItemId, MonsterMod, MonsterTier, StatusId, SurvivalCond, Tier, WeatherKind } from '../../../shared/index';
 import { el } from '../util/dom';
-import { itemTip, renderSlot } from './items';
+import { setItemIcon } from './itemCard';
+import { itemTip, renderSlot, slotExtraSig } from './items';
+import { rankEmblem } from './tier';
 import { bindTip, hideTip, showTip } from './tooltip';
 import './trade.css';
 import './survival.css';
 import './atlas.css';
+
+/** A held or worn piece with little or no durability left. */
+export interface GearWarning {
+  item: ItemId;
+  left: number;
+  max: number;
+  where: string;
+}
 
 export type MenuId = 'inventory' | 'character' | 'craft' | 'talents' | 'skills' | 'house' | 'town' | 'players' | 'market' | 'shop' | 'map' | 'quests' | 'journal' | 'changelog';
 
@@ -38,6 +48,8 @@ export interface HudHandlers {
   onHelp(): void;
   onRespawn(): void;
   onMenu(id: MenuId): void;
+  /** The "✨ Thức tỉnh" hint (SelfState.awakenReady). */
+  onAwaken(): void;
   /** Sleeping overlay "Dậy" button (C2S wake). */
   onWake(): void;
 }
@@ -72,6 +84,21 @@ const MENU: { id: MenuId; icon: string; label: string; key: string }[] = [
 ];
 
 /** Survival readout (SelfState + TimeState, survival 2026-12-18). */
+/** Settlement alert chip (Game.settlementView). */
+export interface SettlementView {
+  name: string;
+  raid: boolean;
+  left: number;
+  total: number;
+  dist: number;
+  /** Screen direction, radians (0 = right, clockwise). */
+  dir: number;
+  /** Standing in the settlement: no distance / arrow. */
+  inside: boolean;
+  /** Other alerted settlements. */
+  more: number;
+}
+
 export interface SurvivalView {
   thirst: number;
   maxThirst: number;
@@ -206,7 +233,19 @@ export class Hud {
   private readonly bloodBadge = el('div', { class: 'blood-badge hidden' });
   /** Build mode 2026-12-18: SelfState.alerts as icons (build.ts ALERTS) under the bars. */
   private readonly alertRow = el('div', { class: 'alert-row hidden' });
+  /** Worn-out gear and items the server keeps for a full bag. */
+  private readonly gearRow = el('div', { class: 'alert-row gear-row hidden' });
+  private gearSig = '';
+  private readonly smithJob = el('div', { class: 'sm-hud hidden' });
+  private smithSig = '';
   private alertSig = '';
+  /** Settlement alert chip (living NPCs, npcAi.ts): name, distance + direction, monsters left. */
+  private readonly settleArrow = el('span', { class: 'settle-arrow', text: '➤' });
+  private readonly settleText = el('span', { class: 'settle-text' });
+  private readonly settleLeft = el('span', { class: 'settle-left' });
+  private readonly settleChip = el('div', { class: 'settle-chip hidden' }, [el('span', { class: 'settle-bell', text: '🔔' }), this.settleText, this.settleArrow, this.settleLeft]);
+  private settle: SettlementView | null = null;
+  private settleSig = '';
   private readonly adminBtn: HTMLButtonElement;
   private readonly talentDot = el('span', { class: 'menu-dot hidden' });
   private readonly skillDot = el('span', { class: 'menu-dot hidden' });
@@ -218,7 +257,8 @@ export class Hud {
   private readonly attrDot = el('span', { class: 'menu-dot hidden' });
   private readonly classChip = el('span', { class: 'class-chip hidden' });
   private attrPts = -1;
-  private clsSig: string | null = '?';
+  private readonly awakenBtn: HTMLButtonElement;
+  private clsSig = '?';
   private readonly bossPhase = el('span', { class: 'boss-phase hidden' });
   private readonly statusRow = el('div', { class: 'status-chips' });
   private readonly combatDock = el('div', { class: 'combat-dock' });
@@ -279,7 +319,7 @@ export class Hud {
       this.slots.push({ root, icon, qty });
     }
 
-    bindTip(this.innateChip, () => (this.innate ? { title: '🎡 Thiên phú từ vòng quay', lines: [this.innate, 'Bậc gốc: không mất khi tẩy thiên phú'] } : null));
+    bindTip(this.innateChip, () => (this.innate ? { title: '🎡 Thiên phú từ vòng quay thức tỉnh', lines: [this.innate, 'Bậc gốc: không mất khi tẩy thiên phú'] } : null));
     bindTip(this.level, () => ({
       title: this.level.textContent ?? '',
       lines: [
@@ -321,6 +361,11 @@ export class Hud {
     ]);
     this.bossBar.append(el('div', { class: 'boss-head' }, [this.bossName, this.bossPhase]), el('div', { class: 'boss-track' }, [this.bossFill, this.bossText]));
     this.targetBar.append(this.targetName, el('div', { class: 'target-track' }, [this.targetFill, this.targetText]), this.targetTags);
+    this.awakenBtn = el('button', { class: 'awaken-hint hidden', type: 'button', onclick: () => h.onAwaken() }, [
+      el('span', { class: 'awaken-hint-icon', text: '✨' }),
+      el('span', {}, [el('b', { text: 'Thức tỉnh' }), el('small', { text: 'Chọn lớp của bạn' })]),
+    ]);
+    this.awakenBtn.addEventListener('mousedown', (e) => e.stopPropagation());
     this.classChip.classList.add('clickable');
     this.classChip.addEventListener('click', () => h.onMenu('character'));
     this.combatDock.append(this.statusRow);
@@ -364,7 +409,21 @@ export class Hud {
     const clBtn = el('button', { class: 'btn btn-small btn-changelog', text: '📰', title: 'Có gì mới', onclick: () => h.onMenu('changelog') }, [this.changelogDot]);
     this.topRight.querySelector('.top-buttons')?.prepend(clBtn);
 
+    const settleTip = () => ({
+      title: `🔔 ${this.settle?.name ?? ''} ${this.settle?.raid ? 'bị tấn công' : 'có quái lảng vảng'}`,
+      color: this.settle?.raid ? '#ff8a7a' : '#ffd27a',
+      lines: this.settle?.raid ? ['Hạ quái, băng bó người bị thương (E) và sửa công trình (R) để được thưởng khi làng giữ được.'] : ['Lính gác đang lo. Cẩn thận khi tới gần.'],
+    });
+    bindTip(this.settleChip, settleTip);
+    this.settleChip.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'mouse') return;
+      ev.stopPropagation();
+      const r = this.settleChip.getBoundingClientRect();
+      showTip(r.left, r.bottom, settleTip());
+      window.setTimeout(hideTip, 3500);
+    });
     this.root = el('div', { class: 'hud' }, [
+      this.smithJob,
       this.vignette,
       this.dangerVignette,
       el('div', { class: 'bars' }, [
@@ -375,7 +434,10 @@ export class Hud {
         this.rest.root,
         this.survRow,
         this.alertRow,
+        this.gearRow,
+        this.settleChip,
         el('div', { class: 'xp-row' }, [this.classChip, this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
+        this.awakenBtn,
         this.story,
         this.bossBar,
         this.targetBar,
@@ -471,16 +533,27 @@ export class Hud {
     this.attrDot.classList.toggle('hidden', n <= 0);
   }
 
-  /** Class icon next to the level badge (null = no class yet). */
-  setClass(cls: ClassId | null): void {
-    if (cls === this.clsSig) return;
-    this.clsSig = cls;
+  /** Class icon + class rank crest next to the level badge (null = Survivor); `evo`: an evolution can be done now. */
+  setClass(cls: ClassId | null, rank: Tier | null, evo: boolean): void {
+    const sig = `${cls}|${rank}|${evo}`;
+    if (sig === this.clsSig) return;
+    this.clsSig = sig;
     const c = cls ? CLASSES[cls] : null;
     this.classChip.classList.toggle('hidden', !c);
     if (!c) return;
-    this.classChip.textContent = c.icon;
-    this.classChip.title = `${c.name} · ${c.role} (O: bảng Nhân vật)`;
+    this.classChip.replaceChildren(el('span', { text: c.icon }), rank ? rankEmblem(rank, 'mini') : '');
+    this.classChip.classList.toggle('evo-ready', evo);
+    this.classChip.title = `${c.name}${rank ? ` · bậc lớp ${rank}` : ''}${evo ? ' · ✨ tiến hóa được!' : ''} (O: bảng Nhân vật)`;
     this.classChip.style.setProperty('--cls', c.color);
+  }
+
+  /** "✨ Thức tỉnh" call under the bars while SelfState.awakenReady. */
+  /** 'awaken' = the class choice is open to this player, 'spin' = a wheel is still to be spun. */
+  setAwaken(what: 'awaken' | 'spin' | null): void {
+    this.awakenBtn.classList.toggle('hidden', !what);
+    if (!what) return;
+    this.awakenBtn.querySelector('b')!.textContent = what === 'spin' ? 'Vòng quay' : 'Thức tỉnh';
+    this.awakenBtn.querySelector('small')!.textContent = what === 'spin' ? 'Bạn còn lượt quay' : 'Chọn lớp của bạn';
   }
 
   setSkillPoints(n: number): void {
@@ -575,7 +648,7 @@ export class Hud {
       // The druid's staff shoots magic bolts: no ammo, no counter.
       const a = ranged?.ammo ? { icon: ITEMS[ranged.ammo].icon, n: countItem(inv, ranged.ammo) } : null;
       ammo.push(a);
-      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${s.rar ?? 0}:${a ? a.n : ''}:${s.fresh !== undefined ? Math.round(s.fresh / 60) : ''},` : '-,'; // fresh: agent S
+      sig += s ? `${s.item}:${s.qty}:${s.lvl ?? 0}:${s.rar ?? 0}:${a ? a.n : ''}:${slotExtraSig(s)},` : '-,'; // fresh: agent S
     }
     if (sig === this.hotbarSig) return;
     this.hotbarSig = sig;
@@ -648,6 +721,75 @@ export class Hud {
     const danger = list.some((id) => ALERTS[id].danger);
     this.dangerVignette.classList.toggle('hidden', !danger);
     this.dangerVignette.classList.toggle('soft', danger);
+  }
+
+  /** Durability warnings: one icon per piece below DUR_WARN (broken = red, pulsing), and waiting items (SelfState.owed). */
+  setGearWarnings(list: GearWarning[], owed: number): void {
+    const sig = `${list.map((w) => `${w.item}${w.left}${w.where}`).join(',')}|${owed}`;
+    if (sig === this.gearSig) return;
+    this.gearSig = sig;
+    this.gearRow.classList.toggle('hidden', !list.length && !owed);
+    const chip = (cls: string, kids: (HTMLElement | string)[], title: string, text: string) => {
+      const e = el('span', { class: `alert-ico gear-warn ${cls}` }, kids);
+      const tip = () => ({ title, lines: [text] });
+      bindTip(e, tip);
+      e.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'mouse') return;
+        ev.stopPropagation();
+        const r = e.getBoundingClientRect();
+        showTip(r.right, r.top, tip());
+        window.setTimeout(hideTip, 2500);
+      });
+      return e;
+    };
+    this.gearRow.replaceChildren(
+      ...list.map((w) => {
+        const broken = w.left <= 0;
+        const ico = el('span', { class: 'gw-ico' });
+        setItemIcon(ico, w.item);
+        return chip(broken ? 'broken' : 'low', [ico, el('i', { text: broken ? '💔' : '🔧' })], `${ITEMS[w.item].name} · ${broken ? 'ĐÃ HỎNG' : `sắp hỏng (${w.left}/${w.max})`}`, `${w.where === 'đang cầm' ? 'Đang cầm' : 'Đang mặc'}. ${broken ? 'Không còn tác dụng. ' : ''}Sửa ở lò rèn (I hoặc C) hay nhờ thợ rèn ⚒️ trong làng.`);
+      }),
+      ...(owed ? [chip('owed', ['🎁', el('b', { text: String(owed) })], `${owed} món đang được giữ hộ`, 'Túi đồ đầy: dọn chỗ trống là nhận được ngay.')] : []),
+    );
+  }
+
+  /** The running smithing job while the forge tab is closed. */
+  setSmithJob(j: { item: ItemId | null; left: number; sec: number } | null): void {
+    const sig = j ? `${j.item}|${Math.ceil(j.left)}` : '';
+    if (sig === this.smithSig) return;
+    const fresh = !this.smithSig || !this.smithSig.startsWith(`${j?.item}|`);
+    this.smithSig = sig;
+    this.smithJob.classList.toggle('hidden', !j);
+    if (!j) return;
+    if (fresh || !this.smithJob.childNodes.length) {
+      const ico = el('span', { class: 'gw-ico' });
+      setItemIcon(ico, j.item);
+      this.smithJob.replaceChildren(ico, el('span'), el('div', { class: 'sm-hud-track' }, [el('div', { class: 'sm-job-fill' })]));
+    }
+    this.smithJob.children[1].textContent = `Đang rèn · ${Math.ceil(j.left)} giây`;
+    (this.smithJob.querySelector('.sm-job-fill') as HTMLElement).style.width = `${Math.round((1 - j.left / Math.max(0.1, j.sec)) * 100)}%`;
+  }
+
+  /** The alerted settlement (null = none): one compact chip under the alert icons; details in the tooltip. */
+  setSettlement(v: SettlementView | null): void {
+    this.settle = v;
+    const deg8 = v ? Math.round((v.dir * 180) / Math.PI / 5) * 5 : 0;
+    const sig = v ? `${v.name}|${v.raid}|${v.left}|${v.total}|${Math.round(v.dist)}|${deg8}|${v.inside}|${v.more}` : '';
+    if (sig === this.settleSig) return;
+    const fresh = !this.settleSig;
+    this.settleSig = sig;
+    this.settleChip.classList.toggle('hidden', !v);
+    if (!v) return;
+    this.settleChip.classList.toggle('raid', v.raid);
+    if (fresh) {
+      this.settleChip.classList.remove('new');
+      void this.settleChip.offsetWidth;
+      this.settleChip.classList.add('new');
+    }
+    this.settleText.textContent = v.name;
+    this.settleArrow.classList.toggle('hidden', v.inside);
+    this.settleArrow.style.transform = `rotate(${deg8}deg)`;
+    this.settleLeft.textContent = `${v.inside ? '' : `${Math.round(v.dist)} m · `}👹 ${v.raid && v.total ? `${v.left}/${v.total}` : v.left}${v.more ? ` · +${v.more}` : ''}`;
   }
 
   /** Story tracker card; flashes when the goal changes. */

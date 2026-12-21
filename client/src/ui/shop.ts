@@ -23,6 +23,7 @@ import {
 import type { C2S, Inventory, ItemId, NpcState, S2C, TalentEffects, TraderStockEntry } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip } from './items';
+import { setItemIcon } from './itemCard';
 import { Panel } from './panel';
 import { toast } from './toast';
 import { bindTip } from './tooltip';
@@ -187,7 +188,8 @@ export class ShopPanel extends Panel {
       const d = ITEMS[item];
       const buyLabel = el('span', { class: 'shop-price buy' });
       const sellLabel = el('span', { class: 'shop-price sell' });
-      const icon = el('div', { class: 'shop-icon', text: d.icon });
+      const icon = el('div', { class: 'shop-icon' });
+      setItemIcon(icon, item);
       bindTip(icon, () => itemTip({ item, qty: 1 }));
       const have = el('span', { class: 'shop-have' });
       const stock = el('span', { class: 'shop-stock' });

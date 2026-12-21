@@ -21,6 +21,7 @@ import {
   EXPLORE_CELL,
   NODE_CHUNK,
   NODE_STREAM_RADIUS,
+  NPC_STATES,
   REGION_CELL,
   decodeBits,
   getBit,
@@ -92,17 +93,36 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
     const mark = admin.mark();
     admin.send({ t: 'admin', cmd: 'teleport', x, y });
     await admin.waitFor('correct', () => true, { since: mark });
+    await sleep(40); // the server drops messages above 60 per second (net.ts MAX_MSGS_PER_SEC)
   }
   async function give(item: ItemId, qty: number): Promise<void> {
     const mark = admin.mark();
     admin.send({ t: 'admin', cmd: 'give', name: 'admin', item, qty });
     await admin.waitFor('toast', (m) => m.text.includes('Đã tặng') || m.level === 'error', { since: mark });
   }
-  async function talk(n: NpcState): Promise<Msg<'npcDialog'>> {
+  /** Next to NPC n where it is now: living NPCs walk (Snapshot.npcs), the welcome only has where they were. */
+  async function goTo(n: NpcState): Promise<void> {
     await teleport(n.x + 1, n.y);
-    const mark = admin.mark();
-    admin.send({ t: 'npcTalk', id: n.id });
-    return admin.waitFor('npcDialog', (d) => d.npc === n.id, { since: mark });
+    const snap = await admin.waitFor('snap', (m) => !!m.npcs?.some((x) => x.id === n.id), { since: admin.mark() });
+    const at = snap.npcs!.find((x) => x.id === n.id)!;
+    await teleport(at.x + 0.6, at.y);
+  }
+  async function talk(n: NpcState): Promise<Msg<'npcDialog'>> {
+    // A living NPC can walk off or be busy (hiding, fighting) when asked: up to 3 tries, and say why it refused.
+    const why: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      await goTo(n);
+      const mark = admin.mark();
+      admin.send({ t: 'npcTalk', id: n.id });
+      const r = await Promise.race([
+        admin.waitFor('npcDialog', (d) => d.npc === n.id, { since: mark, timeout: 4000 }).catch(() => null),
+        admin.waitFor('toast', (m) => m.level === 'error', { since: mark, timeout: 4000 }).catch(() => null),
+      ]);
+      if (r?.t === 'npcDialog') return r;
+      why.push(r ? r.text : 'no answer');
+      await sleep(1500);
+    }
+    throw new Error(`${n.name} (${n.role}) gave no dialog: ${why.join(' | ')}`);
   }
 
   await step('atlas: admin in the open world, atlas rebuilt from the seed', async () => {
@@ -188,6 +208,14 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
     return `${first.name} (${first.role}): "${first.text.slice(0, 60)}…"${visit ? `, visit quest at ${giverNpc!.name}` : ', no visit offer found'}`;
   });
 
+  await step('atlas: living NPCs: snapshots carry position, state and hp; fixtures arrive with the welcome', async () => {
+    const snap = await admin.waitFor('snap', (m) => !!m.npcs?.length, { since: admin.mark() });
+    for (const n of snap.npcs!) assert(n.st in NPC_STATES && n.hp >= 0 && n.maxHp > 0 && Number.isFinite(n.x), `bad NPC ${JSON.stringify(n)}`);
+    const fx = await admin.waitFor('fixtures', () => true, { since: 0 });
+    assert(fx.list.length && fx.list.every((f) => f.hp <= f.maxHp && Number.isInteger(f.x)), 'bad fixtures');
+    return `${snap.npcs!.length} NPCs in view (${[...new Set(snap.npcs!.map((n) => n.st))].join(', ')}), ${fx.list.length} fixtures known`;
+  });
+
   await step('atlas: accept, complete and turn in a visit quest', async () => {
     if (!visit || !giverNpc) {
       // Visit quests can all be chained behind another quest: accept / abandon / accept any offer instead.
@@ -216,7 +244,7 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
       .then((m) => m.list.find((x) => x.id === q.id)!);
     await teleport(target.tx!, target.ty!);
     await admin.waitMe((me) => me.quests.some((x) => x.id === q.id && x.ready), { timeout: 4000 });
-    await teleport(giverNpc.x + 1, giverNpc.y);
+    await goTo(giverNpc);
     mark = admin.mark();
     admin.send({ t: 'questTurnIn', id: q.id });
     const list = await admin.waitFor('quests', (m) => m.list.some((x) => x.id === q.id && x.status === 'done'), { since: mark });

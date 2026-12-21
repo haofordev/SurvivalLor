@@ -364,9 +364,9 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
       const empty = me.inv.filter((s) => !s).length;
       if (empty === 0) break;
       const mark = t2.mark();
-      const before = count(t2, 'spear');
-      admin.send({ t: 'admin', cmd: 'give', name: nameOf(t2), item: 'spear', qty: empty });
-      await t2.waitMe((x) => countItem(x.inv, 'spear') > before, { since: mark });
+      const before = count(t2, 'eq_spear_t1');
+      admin.send({ t: 'admin', cmd: 'give', name: nameOf(t2), item: 'eq_spear_t1', qty: empty });
+      await t2.waitMe((x) => countItem(x.inv, 'eq_spear_t1') > before, { since: mark });
       await sleep(150);
     }
     assert(t2.me!.inv.every((s) => !!s), 'trader2 bag not full');

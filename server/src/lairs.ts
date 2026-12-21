@@ -16,10 +16,10 @@
  *   never eats a lair reward. Claims are saved.
  */
 import {
-  CLASSES,
-  CLASS_SCROLLS,
-  CLASS_SCROLL_DROPS,
-  DROP_RARITY_WEIGHTS,
+  lairLevel,
+  rewardMult,
+  MASTERY_XP,
+  EVO_SCROLL_DROPS,
   DUNGEON_FLOORS,
   INTERACT_RANGE,
   ITEMS,
@@ -29,13 +29,13 @@ import {
   SKILLS,
   TIERS,
   addItem,
-  applyRoll,
   blueprintItem,
   blueprintsOfTiers,
   hasRarity,
   lairDungeonRank,
   lairReward,
-  pickDropClass,
+  evoScrollClass,
+  rollEvoScroll,
   pickScrollSkill,
   rollTier,
   skillOfScroll,
@@ -43,8 +43,6 @@ import {
   slotRarity,
   tierIndex,
   tileBlocked,
-  type ClassId,
-  type GearTier,
   type ItemId,
   type LairState,
   type LairStatus,
@@ -52,7 +50,7 @@ import {
   type Slot,
 } from '../../shared/index';
 import type { Atlas, LairSite } from './atlasTypes';
-import { randomGear, type LairRun } from './dungeons';
+import type { LairRun } from './dungeons';
 import type { Game, Session } from './game';
 import { log } from './log';
 import type { Monster } from './monsters';
@@ -61,6 +59,8 @@ import { ANNOUNCE_TIER, classesOf, giveEssence } from './scrollDrops';
 import { talentCoins } from './talentHooks';
 import { isInt, putSlot, round2 } from './util';
 import { giveXp } from './xp';
+import { giveMastery } from './mastery';
+import { levelEquipment, levelExtras } from './worldLevel';
 
 interface LairRec {
   status: LairStatus;
@@ -97,51 +97,50 @@ export interface LairClaimRoll {
   slots: Slot[];
 }
 
-/** Gear tier and rarity weights of a lair's gear piece by danger: 1–2 hunter, 3–4 crystal, 5 ancient. */
-export function lairGear(danger: number): { tier: GearTier; weights: number[] } {
-  if (danger <= 2) return { tier: 1, weights: DROP_RARITY_WEIGHTS.dungeon_boss };
-  if (danger <= 4) return { tier: 2, weights: DROP_RARITY_WEIGHTS.boss };
-  return { tier: 3, weights: DROP_RARITY_WEIGHTS.final_boss };
+/** Rarity weights of a lair's equipment piece by danger; its tier follows the lair's level and the player's (worldLevel.ts). */
+export function lairGear(danger: number): 'dungeon_boss' | 'boss' | 'final_boss' {
+  return danger <= 2 ? 'dungeon_boss' : danger <= 4 ? 'boss' : 'final_boss';
 }
 
 /**
  * Rolls one claim: lairReward(danger) (coins with the coin_finder talent, XP, essence, relics, a skill scroll
- * (scrollTiers, chance × scroll_seeker), a class scroll (CLASS_SCROLL_DROPS.nest_boss tiers), a blueprint
- * (blueprintTiers), a gear piece (lairGear)) + LAIR_THEMES.extra, and the story lair's lab_keycard unless `hasKeycard`.
+ * (scrollTiers, chance × scroll_seeker), an evolution scroll (EVO_SCROLL_DROPS.nest_boss tiers), a blueprint
+ * (blueprintTiers), an equipment piece (lairGear), a smithing plan and rare materials (worldLevel.ts); coins and XP × rewardMult) + LAIR_THEMES.extra, and the story lair's lab_keycard unless `hasKeycard`.
  */
 export function rollLairClaim(site: LairSite, p: Player, hasKeycard: boolean, rand: () => number = Math.random): LairClaimRoll {
   const r = lairReward(site.danger);
+  const level = lairLevel(site.danger);
+  const k = rewardMult(p.level, level);
   const slots: Slot[] = [];
   const add = (item: ItemId, qty: number) => {
     if (qty > 0) slots.push({ item, qty });
   };
-  const coins = talentCoins(p, r.coins);
+  const coins = talentCoins(p, Math.round(r.coins * k));
   add('coin', coins);
   add('relic', r.relics);
-  const classes: ClassId[] = classesOf(p);
+  const classes = classesOf(p);
   if (rand() < r.scrollChance * (p.eff.scrollChanceMult ?? 1)) {
     const skill = pickScrollSkill(rollTier(r.scrollTiers, rand), classes, rand);
     if (skill) add(skillScrollItem(skill), 1);
   }
-  if (rand() < r.classScrollChance) {
-    const cls = pickDropClass(rollTier(CLASS_SCROLL_DROPS.nest_boss.tiers, rand), rand);
-    if (cls) add(CLASS_SCROLLS[cls], 1);
+  if (rand() < r.evoScrollChance) {
+    const evo = rollEvoScroll(EVO_SCROLL_DROPS.nest_boss.tiers, p.cls, rand);
+    if (evo) add(evo, 1);
   }
   if (rand() < r.blueprintChance) {
     const ids = blueprintsOfTiers(r.blueprintTiers);
     if (ids.length) add(blueprintItem(ids[Math.min(ids.length - 1, Math.floor(rand() * ids.length))]), 1);
   }
   if (rand() < r.gearChance) {
-    const g = lairGear(site.danger);
-    const item = randomGear(g.tier, rand);
-    slots.push(applyRoll({ item, qty: 1 }, g.weights, p.cls ?? null, rand));
+    slots.push(levelEquipment(p, level, lairGear(site.danger), false, rand));
   }
+  slots.push(...levelExtras(p, { from: 'lair', danger: site.danger }, { source: 'lair', danger: site.danger, level }, rand));
   for (const e of LAIR_THEMES[site.theme].extra) {
     if (e.chance !== undefined && !(rand() < e.chance)) continue;
     add(e.item, e.min + Math.floor(rand() * (e.max - e.min + 1)));
   }
   if (site.story && !hasKeycard) add('lab_keycard', 1);
-  return { coins, xp: r.xp, essence: r.essence, slots };
+  return { coins, xp: Math.round(r.xp * k), essence: r.essence, slots };
 }
 
 /** Puts a rolled slot into an inventory; leftover count (0 = all in). */
@@ -402,7 +401,11 @@ export class LairSystem {
     if (total > 0) for (const [key, dealt] of run.damage) if (dealt >= LAIR_REWARD_MIN_SHARE * total) eligible.add(key);
     for (const key of inside) if (run.hitters.has(key)) eligible.add(key);
     if (extraEligible) eligible.add(extraEligible);
-    for (const k of eligible) r.eligible.add(k);
+    for (const k of eligible) {
+      r.eligible.add(k);
+      const q = game.players.get(k);
+      if (q) giveMastery(game, q, MASTERY_XP.boss); // class mastery: lair contribution (awakening.ts)
+    }
     const theme = LAIR_THEMES[site.theme];
     for (const key of inside) {
       const s = game.sessionOf(key);
@@ -517,8 +520,7 @@ export class LairSystem {
     for (const sl of roll.slots) {
       const skill = skillOfScroll(sl.item);
       if (skill && tierIndex(SKILLS[skill].tier) >= tierIndex(ANNOUNCE_TIER)) game.systemChat(`📃 ${p.display} nhận được ${ITEMS[sl.item].name} (${TIERS[SKILLS[skill].tier].name})!`);
-      const cls = (Object.keys(CLASS_SCROLLS) as ClassId[]).find((c) => CLASS_SCROLLS[c] === sl.item);
-      if (cls) game.systemChat(`📜 ${p.display} nhận được ${ITEMS[sl.item].name} (${TIERS[CLASSES[cls].tier].name})!`);
+      if (evoScrollClass(sl.item)) game.systemChat(`📜 ${p.display} nhận được ${ITEMS[sl.item].name}!`);
     }
     log(`${p.name} claimed lair ${site.id}: ${roll.slots.map((sl) => `${sl.qty} ${sl.item}`).join(', ')}, ${roll.xp} XP, ${roll.essence} essence`);
     const v = this.view(site.id, p);

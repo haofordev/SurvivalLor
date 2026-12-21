@@ -32,7 +32,11 @@ import {
   circleBlocked,
   inDangerZone,
   isNight,
-  monsterScale,
+  GUARDIAN_LEVEL,
+  LAIR_BOSS_HP,
+  eliteDay,
+  guardianScale,
+  worldMonster,
   monsterWindup,
   moveCircle,
   raidBuildingDamage,
@@ -43,6 +47,7 @@ import {
   type MonsterState,
 } from '../../shared/index';
 import { pickWildKind } from './ecology';
+import { placeLevelAt } from './worldLevel';
 import { OPEN_WORLD_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
 import type { CcMemory, MonsterMod, MonsterTier, StatusId, StatusInst } from '../../shared/index';
 import { bossRage, isEnraged } from './bossSkills';
@@ -71,6 +76,7 @@ import { damageMonster, isBossKind, monsterHitsPlayer } from './combat';
 import type { Game } from './game';
 import { raidCoreHit, raidDamage } from './lifecycle';
 import { zoneOf, type Player } from './players';
+import { untouchable } from './protection';
 import { round1, round2 } from './util';
 import type { Building } from './world';
 
@@ -138,6 +144,8 @@ export interface Monster {
   /** Elite / champion (MONSTER_TIERS) and its modifiers. */
   tier?: MonsterTier;
   mods?: MonsterMod[];
+  /** Level of its place (worldLevel.ts), without the tier bonus: scaling, XP, loot. */
+  baseLv?: number;
   /** Level shown to clients (monsterLevel). */
   lv?: number;
   /** Armor points (MonsterDef.armor + 'armored' mod), used by armorMult. */
@@ -180,6 +188,18 @@ export interface Monster {
   minionVanish?: boolean;
   /** Flyer weave phase. */
   weave?: number;
+  // ---- living NPCs (npcAi.ts, settlementRaids.ts, 2026-12-21)
+  /** Raider of a settlement raid (location id): goes for its fixtures and people; never despawns, hunts or stalks. */
+  settleId?: string;
+  /** The barricade (fixture id) it must break first ('' = none), and: it got inside. */
+  settleGate?: string;
+  settleIn?: boolean;
+  /** simTime of its last hit on them (or of its start). */
+  settleAt?: number;
+  /** NPC it is after this tick. */
+  npcTarget?: string;
+  /** Damage by players (account key): kill credit when an NPC finishes it. */
+  hurtBy?: Map<string, number>;
 }
 
 export interface SpawnOptions {
@@ -189,7 +209,9 @@ export interface SpawnOptions {
   stalker?: boolean;
   /** Spawn tile at least this far from every in-world player. */
   minPlayerDist?: number;
-  /** Extra HP and damage multiplier on top of monsterScale (e.g. a dungeon's power). */
+  /** Fixed level instead of the place's (minions: their master's, traveling boss): levelScale(level), never below the day curve. */
+  level?: number;
+  /** Extra HP and damage multiplier on top of the scaling. */
   power?: number;
   /** spawnAround: called with each monster it spawned (boss summons send fx 'summon'). */
   onSpawn?: (m: Monster) => void;
@@ -366,7 +388,7 @@ export class MonsterSystem {
    */
   recruitHunters(p: Player): void {
     for (const m of this.game.monsters.values()) {
-      if (m.huntKey || m.raidCoreId || m.leaving) continue;
+      if (m.huntKey || m.raidCoreId || m.settleId || m.leaving) continue;
       const def = MONSTERS[m.kind];
       if (def.boss || def.nestBoss || def.behavior === 'passive') continue;
       if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) m.huntKey = p.key;
@@ -379,7 +401,7 @@ export class MonsterSystem {
    */
   recruitStalkers(p: Player): void {
     for (const m of this.game.monsters.values()) {
-      if (m.huntKey || m.raidCoreId || m.leaving) continue;
+      if (m.huntKey || m.raidCoreId || m.settleId || m.leaving) continue;
       const def = MONSTERS[m.kind];
       if (def.boss || def.nestBoss || def.behavior === 'passive') continue;
       if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) {
@@ -400,7 +422,7 @@ export class MonsterSystem {
    * A new monster object with a game-wide unique id ("m<n>"), NOT added anywhere: HP = def.maxHp × hpMult,
    * damage × dmgMult. Open-world monsters go through add(); dungeons.ts keeps its own per-floor maps.
    */
-  create(kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number, floor = 0): Monster {
+  create(kind: MonsterKind, x: number, y: number, hpMult: number, dmgMult: number, level = 1): Monster {
     const maxHp = Math.max(1, Math.round(MONSTERS[kind].maxHp * hpMult));
     const m: Monster = {
       id: `m${this.nextId++}`,
@@ -421,17 +443,23 @@ export class MonsterSystem {
       fxAcc: 0,
       weave: (this.nextId * 2.399963) % (Math.PI * 2), // no Math.random here: keeps other rolls' sequences
     };
-    initRpg(m, this.game.world.day, floor);
+    initRpg(m, level);
     return m;
   }
 
-  /** Adds a monster; non-boss monsters are scaled by monsterScale(day, night) now. */
+  /**
+   * Adds a monster, scaled by the level of its place (worldLevel.ts worldMonster): the day curve around homes and for everything
+   * sent after a player or a home, the place's level in the wilds. The world boss has its own fixed level.
+   */
   add(kind: MonsterKind, x: number, y: number, opts: SpawnOptions = {}): Monster {
     const def = MONSTERS[kind];
     const world = this.game.world;
-    const scale = def.boss ? { hp: 1, damage: 1 } : monsterScale(world.day, isNight(world.t, this.game.dayFraction));
+    const forHome = !!(opts.raidCoreId || opts.huntKey || opts.stalker || def.behavior === 'passive');
+    const place = opts.level ?? (forHome || def.boss ? 0 : placeLevelAt(this.game, x, y));
+    const scale = def.boss ? { level: GUARDIAN_LEVEL, ...guardianScale() } : worldMonster(place, world.day, isNight(world.t, this.game.dayFraction));
+    const bossHp = def.nestBoss ? LAIR_BOSS_HP : 1;
     const power = opts.power && opts.power > 0 ? opts.power : 1;
-    const m = this.create(kind, x, y, scale.hp * power, scale.damage * power);
+    const m = this.create(kind, x, y, scale.hp * power * bossHp, scale.damage * power, scale.level);
     if (opts.raidCoreId) m.raidCoreId = opts.raidCoreId;
     if (opts.noBurn) m.noBurn = true;
     if (opts.huntKey) m.huntKey = opts.huntKey;
@@ -440,8 +468,8 @@ export class MonsterSystem {
     // Tiers (elite / champion): never bosses, minions, scripted spawns, or raiders / hunters / stalkers on days 1–2.
     const early = world.day <= EARLY_DAYS && !!(opts.raidCoreId || opts.huntKey || opts.stalker);
     if (!def.boss && !def.nestBoss && !def.dungeonBoss && !opts.minionOf && !opts.noTier && !early) {
-      const tier = rollTier(world.day, 0);
-      if (tier) applyTier(m, tier, world.day);
+      const tier = rollTier(place > 0 ? eliteDay(world.day, scale.level) : world.day, 0);
+      if (tier) applyTier(m, tier);
     }
     this.game.monsters.set(m.id, m);
     return m;
@@ -449,7 +477,7 @@ export class MonsterSystem {
 
   private spawn(dt: number, players: Player[]): void {
     const world = this.game.world;
-    const alive = players.filter((p) => !p.dead);
+    const alive = players.filter((p) => !untouchable(p));
     const monsters = this.game.monsters;
 
     this.zombieTimer += dt;
@@ -476,7 +504,7 @@ export class MonsterSystem {
       // Ambient non-zombie monsters (wolves and the biome kinds of MONSTER_ECOLOGY's day table).
       let wild = 0;
       for (const m of monsters.values()) {
-        if (!MONSTERS[m.kind].nightOnly && !m.huntKey && !m.raidCoreId && !m.minionOf && !isBossKind(m.kind) && !isPassive(m)) wild++;
+        if (!MONSTERS[m.kind].nightOnly && !m.huntKey && !m.raidCoreId && !m.settleId && !m.minionOf && !isBossKind(m.kind) && !isPassive(m)) wild++;
       }
       const limit = Math.max(1, Math.ceil(players.length * WILD_PER_PLAYER));
       if (alive.length && wild < limit && monsters.size < this.cap) this.trySpawnWild(alive, players);
@@ -747,7 +775,7 @@ export class MonsterSystem {
     // Despawn when far from everyone (raiders stay until they die or burn at dawn).
     let nearest = Infinity;
     for (const p of players) nearest = Math.min(nearest, Math.hypot(p.x - m.x, p.y - m.y));
-    if (!core && nearest > DESPAWN_DIST) {
+    if (!core && !m.settleId && nearest > DESPAWN_DIST) {
       game.monsters.delete(m.id);
       return;
     }
@@ -779,7 +807,7 @@ export class MonsterSystem {
       const shelter = !!prey && this.sheltered.has(prey);
       const fenced = !!prey && m.stalker ? this.houseAt(prey.x, prey.y) : undefined;
       const safe = shelter || !!fenced;
-      if (prey && !prey.dead && !safe && !prey.dungeon && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
+      if (prey && !untouchable(prey) && !safe && !prey.dungeon && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
         this.engage(m, prey, d, dt);
         return;
       }
@@ -805,12 +833,12 @@ export class MonsterSystem {
     }
 
 
-    const aggro = core ? RAID_AGGRO : def.aggroRange;
+    const aggro = core || m.settleId ? RAID_AGGRO : def.aggroRange;
     const hadTarget = m.ai === 'chase' || m.ai === 'attack' || m.ai === 'skill' || m.ai === 'retreat';
     let target: Player | null = null;
     let targetDist = Infinity;
     for (const p of players) {
-      if (p.dead || (!core && this.sheltered.has(p))) continue;
+      if (untouchable(p) || (!core && this.sheltered.has(p))) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= aggro && d < targetDist) {
         target = p;
@@ -820,7 +848,7 @@ export class MonsterSystem {
     // Wolf pack alert: a pack member went for this player.
     if (!target && !core && m.packKey && (m.packUntil ?? 0) > now) {
       const p = game.players.get(m.packKey);
-      if (p && !p.dead && !p.dungeon && !this.sheltered.has(p) && Math.hypot(p.x - m.x, p.y - m.y) <= def.aggroRange * 3) {
+      if (p && !untouchable(p) && !p.dungeon && !this.sheltered.has(p) && Math.hypot(p.x - m.x, p.y - m.y) <= def.aggroRange * 3) {
         target = p;
         targetDist = Math.hypot(p.x - m.x, p.y - m.y);
       }
@@ -837,7 +865,7 @@ export class MonsterSystem {
       // The owner near home (HOME_CLAIM_RADIUS + RAID_OWNER_MARGIN): straight for them, breaking what is in the way.
       const owner = game.players.get(core.ownerKey);
       const od = owner ? Math.hypot(owner.x - m.x, owner.y - m.y) : Infinity;
-      const ownerHome = !!owner && !owner.dead && !owner.dungeon && !!game.sessionOf(owner.key)?.inWorld && Math.hypot(owner.x - core.x - 0.5, owner.y - core.y - 0.5) <= HOME_CLAIM_RADIUS + RAID_OWNER_MARGIN;
+      const ownerHome = !!owner && !untouchable(owner) && !owner.dungeon && !!game.sessionOf(owner.key)?.inWorld && Math.hypot(owner.x - core.x - 0.5, owner.y - core.y - 0.5) <= HOME_CLAIM_RADIUS + RAID_OWNER_MARGIN;
       if (owner && ownerHome && od <= RAID_OWNER_CHASE && od > 1e-6) {
         this.chase(m, (owner.x - m.x) / od, (owner.y - m.y) / od, this.speedOf(m) * dt, owner.x, owner.y);
         return;
@@ -845,6 +873,8 @@ export class MonsterSystem {
       this.walkToHouse(m, core, this.speedOf(m) * dt);
       return;
     }
+    // Nobody to fight and no home to raid: settlement raiders and monsters near an NPC (npcAi.ts).
+    if (game.npcs.ai.monsterTick(m, dt)) return;
     m.ai = 'patrol';
     this.wander(m, dt);
   }
@@ -1016,8 +1046,9 @@ export class MonsterSystem {
   /**
    * Starts a melee wind-up against `target` (open world or a dungeon floor): the hit (`dmg`) lands
    * monsterWindup(kind) / rate seconds later if the target is still in reach (tickWindup), then `cooldown` / rate.
+   * `target` is a player, or an NPC / fixture with the key "npc:<id>" / "fx:<id>" (npcAi.ts).
    */
-  startWindup(m: Monster, target: Player, reach: number, dmg: number, cooldown: number, rate = 1): void {
+  startWindup(m: Monster, target: { key: string; x: number; y: number }, reach: number, dmg: number, cooldown: number, rate = 1): void {
     const now = this.game.world.simTime;
     m.windUntil = now + monsterWindup(m.kind) / rate;
     m.windKey = target.key;
@@ -1044,7 +1075,8 @@ export class MonsterSystem {
     if (m.windUntil === undefined) return false;
     const game = this.game;
     const now = game.world.simTime;
-    const target = m.windKey ? game.players.get(m.windKey) : undefined;
+    const key = m.windKey;
+    const target = key ? game.players.get(key) : undefined;
     if (now < m.windUntil) {
       if (target) m.a = Math.atan2(target.y - m.y, target.x - m.x);
       return true;
@@ -1053,7 +1085,8 @@ export class MonsterSystem {
     const dmg = m.windDmg ?? 0;
     m.nextAttack = now + (m.windCd ?? 0);
     m.windUntil = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
-    if (!target || target.dead || zoneOf(target) !== m.zone || !game.sessionOf(target.key)?.inWorld) return true;
+    if (key && !m.zone && game.npcs.ai.windupLands(m, key, reach, dmg)) return true;
+    if (!target || untouchable(target) || zoneOf(target) !== m.zone || !game.sessionOf(target.key)?.inWorld) return true;
     if (Math.hypot(target.x - m.x, target.y - m.y) > reach) return true; // stepped out: the swing misses
     if (!m.zone && !m.raidCoreId && this.sheltered.has(target)) return true;
     monsterHitsPlayer(game, m, target, dmg);

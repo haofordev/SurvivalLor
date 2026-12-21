@@ -15,6 +15,7 @@
  */
 import {
   DUNGEON_FLOORS,
+  lairLevel,
   EARLY_DAYS,
   EXPLORE_CELL,
   HOME_CLAIM_RADIUS,
@@ -34,6 +35,7 @@ import { emojiSprite } from '../game/sprites';
 import { TIER_COLOR, type Treasures } from '../game/treasures';
 import { nameColor, tileHash } from '../util/color';
 import { el } from '../util/dom';
+import type { LiveNpcs } from '../game/npcs';
 import type { ClientAtlas } from './atlasUi';
 import { clockText, lairObjectiveText, powerText } from './dungeon';
 import { Panel } from './panel';
@@ -44,7 +46,7 @@ import './atlas.css';
 export type MapScene = Pick<
   Scene,
   'world' | 'self' | 'players' | 'landmarks' | 'time' | 'username' | 'townId' | 'home' | 'nameOf' | 'dungeon' | 'landmarkAt'
-> & { readonly atlas?: ClientAtlas | null };
+> & { readonly atlas?: ClientAtlas | null; readonly live?: LiveNpcs };
 
 type RGB = [number, number, number];
 type G = CanvasRenderingContext2D;
@@ -494,6 +496,33 @@ export class Minimap {
           g.arc(lx, ly, (full ? 10 : 5) * u + p * (full ? 12 : 6) * u, 0, Math.PI * 2);
           g.stroke();
         }
+      }
+      // Settlements under attack: a red (threat: orange) pulsing bell, kept on the edge of the corner minimap.
+      for (const al of sc.live?.alerts.values() ?? []) {
+        let ax = X(al.x, al.y);
+        let ay = Y(al.x, al.y);
+        const m = 9 * u;
+        const off = !onCanvas(cam, ax, ay, -m);
+        if (off) {
+          if (full) continue;
+          const k = Math.min((cam.W / 2 - m) / Math.max(1, Math.abs(ax - cam.W / 2)), (cam.H / 2 - m) / Math.max(1, Math.abs(ay - cam.H / 2)));
+          ax = cam.W / 2 + (ax - cam.W / 2) * k;
+          ay = cam.H / 2 + (ay - cam.H / 2) * k;
+        }
+        const rgb = al.kind === 'raid' ? '255,74,58' : '255,176,74';
+        const p = (now % 1100) / 1100;
+        const r = (full ? 12 : 7) * u;
+        g.strokeStyle = `rgba(${rgb},${(1 - p).toFixed(3)})`;
+        g.lineWidth = 2 * u;
+        g.beginPath();
+        g.arc(ax, ay, r + p * r * 1.2, 0, Math.PI * 2);
+        g.stroke();
+        g.fillStyle = `rgba(${rgb},0.95)`;
+        g.beginPath();
+        g.arc(ax, ay, r, 0, Math.PI * 2);
+        g.fill();
+        emoji(g, '🔔', ax, ay, r * 1.25);
+        if (full) text(g, `${al.name}: 👹 ${al.left}${al.kind === 'raid' && al.total ? `/${al.total}` : ''}`, ax, ay - r - 6 * u, '#ffd0c0', 11 * u, 800);
       }
       for (const t of this.treasures.known.values()) {
         const cx = X(t.x + 0.5, t.y + 0.5);
@@ -986,6 +1015,7 @@ function lairCard(lr: LairState, a: ClientAtlas, s: MapScene): HTMLElement[] {
   const out: HTMLElement[] = [
     cardHead(cleared ? '⛓' : (th?.icon ?? '☠️'), cleared ? (lr.dungeonName ?? th?.dungeon ?? lr.name) : lr.name, `${cleared ? 'Hầm ngục (ổ quái đã phá)' : 'Ổ quái'}${loc ? ` · ${loc.name}` : ''}${rg ? ` · ${rg.icon} ${rg.name}` : ''}`),
     row('Mức nguy hiểm', dangerText(lr.danger), lr.danger >= 3 ? 'bad' : ''),
+    row('Cấp quái', `khoảng cấp ${lairLevel(lr.danger)}`),
   ];
   if (cleared) {
     out.push(row('Trạng thái', '✔ Đã phá · cổng hầm ngục mở mãi mãi', 'good'));

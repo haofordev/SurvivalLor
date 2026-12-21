@@ -95,7 +95,6 @@ import {
   applyRoll,
   armorMult,
   attrPointsForLevel,
-  CLASS_SCROLLS,
   STORY,
   computePower,
   isPlainSlot,
@@ -144,10 +143,13 @@ const { Accounts } = await import('../src/auth');
 const { damageBuilding, damageMonster, damagePlayer, monsterHitsPlayer, setCritRandom, VAMPIRIC_HEAL } = await import('../src/combat');
 const { applyStatus, monsterDisabled, monsterMoveMult, PLAYER_CC_AS_SLOW, tauntTarget, tickMonsterStatus, tickPlayerStatus } = await import('../src/status');
 const { sanitizeSlots } = await import('../src/util');
+const { traitState } = await import('../src/weaponTraits');
+const SWORD = ITEMS.eq_sword_t1.damage!;
+const BOW = ITEMS.eq_bow_t1.damage!;
 // No random crits unless a test asks for them (exact damage numbers).
 setCritRandom(() => 1);
 (await import('../src/monsterai')).setTierRandom(() => 1);
-const { PATH_GOAL, createPlayer, findFreeSpot, playerFromSave, playerToSave, refreshEffects, refreshPower, spotFree, updateVitals } = await import('../src/players');
+const { createPlayer, findFreeSpot, playerFromSave, playerToSave, refreshEffects, refreshPower, spotFree, updateVitals } = await import('../src/players');
 const refreshPowerT = refreshPower;
 const { giveStarterTools } = await import('../src/starter');
 const { bossRage, resetBossSkills, startBossSkill, tickBossSkills } = await import('../src/bossSkills');
@@ -193,6 +195,8 @@ interface WantOpts {
   rarity?: 0 | 1 | 2 | 3 | 4 | 5;
   armor?: number;
   statusMult?: number;
+  /** Weapon trait factor (an uncharged bow: 0.8). */
+  trait?: number;
 }
 
 /** Sets the class of a test player and refreshes its power (keeps its skills; tests set those themselves). */
@@ -215,6 +219,7 @@ function wantHit(p: Player, base: number, skillMult = 1, o: WantOpts = {}): numb
     armor: o.armor ?? 0,
     pen: p.power.pen,
     crit: !!o.crit,
+    traitMult: o.trait ?? 1,
     critMult: p.power.critMult,
   });
 }
@@ -288,6 +293,7 @@ function hold(p: Player, item: ItemId, extra: [ItemId, number][] = []): void {
 /** Sends a hit as if the cooldown and stamina allowed it. */
 function hit(game: Game, c: Client, id: string): void {
   c.p.lastHitAt = -1e9;
+  traitState(c.p).combo = 0; // every test hit is a first hit (the sword's third one is stronger)
   c.p.stamina = c.p.eff.maxStamina;
   game.handleMessage(c.s, { t: 'hit', id });
 }
@@ -328,6 +334,11 @@ function testSeed(seed: number): void {
   game.openWorld('test-rules');
   A.p = A.s.player!;
   B.p = B.s.player!;
+  // Past the look picker: a character still choosing is in protected time (shared/protection.ts).
+  for (const c of [A, B]) {
+    c.p.lookSet = true;
+    c.p.guard = null;
+  }
   // RPG overhaul 2026-12-18: hits need a class; the older tests play a warrior (want() applies its power).
   for (const c of [A, B]) {
     c.p.cls = 'warrior';
@@ -465,8 +476,8 @@ function testSeed(seed: number): void {
     reset();
     setNight(game, false);
     assert(gatherPower(null, 'tree') === 0 && gatherPower(null, 'rock') === 0 && gatherPower(null, 'bush') === 1, 'bare hands');
-    assert(gatherPower('stone_sword', 'tree') === 0 && gatherPower('stone_axe', 'rock') === 0 && gatherPower('stone_pickaxe', 'tree') === 0, 'wrong tools gather');
-    assert(gatherPower('stone_axe', 'tree') === 3 && gatherPower('stone_pickaxe', 'rock') === 3 && gatherPower('spear', 'bush') === 1, 'right tools');
+    assert(gatherPower('eq_sword_t1', 'tree') === 0 && gatherPower('stone_axe', 'rock') === 0 && gatherPower('stone_pickaxe', 'tree') === 0, 'wrong tools gather');
+    assert(gatherPower('stone_axe', 'tree') === 3 && gatherPower('stone_pickaxe', 'rock') === 3 && gatherPower('eq_spear_t1', 'bush') === 1, 'right tools');
     const lumber = talentEffects({ lumberjack: 'D' }, 5);
     assert(gatherPowerWith(null, 'tree', lumber) === 0, 'the lumberjack talent let bare hands chop');
     assert(gatherPowerWith('stone_axe', 'tree', lumber, 2) === 3 + 2 + 3, `axe +2 with lumberjack 3: ${gatherPowerWith('stone_axe', 'tree', lumber, 2)}`);
@@ -477,7 +488,7 @@ function testSeed(seed: number): void {
     A.p.x = spot.x;
     A.p.y = spot.y;
     const notes: string[] = [];
-    for (const item of [null, 'stone_sword', 'stone_pickaxe'] as (ItemId | null)[]) {
+    for (const item of [null, 'eq_sword_t1', 'stone_pickaxe'] as (ItemId | null)[]) {
       if (item) hold(A.p, item);
       else A.p.inv = emptyInventory(INV_SIZE);
       A.p.lastHitToastAt = -1e9;
@@ -712,11 +723,11 @@ function testSeed(seed: number): void {
     A.p.cc = {};
     A.p.lastHitAt = -1e9;
     A.p.equip = {};
-    A.p.gear = { atk: 0, def: 0, set: null };
+    A.p.gear = { atk: 0, def: 0, hp: 0, set: null };
     A.p.cls = 'warrior';
-    A.p.classes = ['warrior', 'ranger', 'guardian', 'druid'];
-    A.p.classAlloc = {};
-    A.p.classBars = {};
+    A.p.line = ['warrior', 'ranger', 'guardian', 'druid']; // test only: skills of all four usable
+    A.p.rank = null;
+    A.p.mastery = { level: 1, xp: 0 };
     A.p.alloc = { str: 0, agi: 0, vit: 0, int: 0, end: 0 };
     refreshPower(A.p);
     A.p.stamina = A.p.eff.maxStamina;
@@ -724,7 +735,7 @@ function testSeed(seed: number): void {
   const levelSaved = { level: A.p.level, xp: A.p.xp };
 
   // ---- Bow (build mode: no fence, the bow just shoots 8 tiles)
-  check(`${tag} bow: ${ITEMS.bow.damage} damage per arrow, the arrow flies before it lands; one arrow per shot`, () => {
+  check(`${tag} bow: ${ITEMS.eq_bow_t1.damage} damage per arrow, the arrow flies before it lands; one arrow per shot`, () => {
     reset();
     world.day = 3;
     setNight(game, false);
@@ -734,15 +745,14 @@ function testSeed(seed: number): void {
     const z = game.mobs.add('wolf', spot.x + 4, spot.y);
     z.x = spot.x + 4;
     z.y = spot.y;
-    assert(Math.hypot(z.x - A.p.x, z.y - A.p.y) <= ITEMS.bow.ranged!.range, 'wolf out of bow range');
-    hold(A.p, 'bow', [['arrow', 5]]);
+    assert(Math.hypot(z.x - A.p.x, z.y - A.p.y) <= ITEMS.eq_bow_t1.ranged!.range, 'wolf out of bow range');
+    hold(A.p, 'eq_bow_t1', [['arrow', 5]]);
     const hp0 = z.hp;
     hit(game, A, z.id);
-    assert(ITEMS.bow.damage === 6, `bow damage ${ITEMS.bow.damage}`);
     assert(z.hp === hp0 && game.projectiles.size === 1, `damage before the arrow arrived (${hp0} -> ${z.hp})`);
     world.simTime += 1;
     game.projectiles.update();
-    const want = wantHit(A.p, ITEMS.bow.damage!, 1, { type: 'ranged' });
+    const want = wantHit(A.p, ITEMS.eq_bow_t1.damage!, 1, { type: 'ranged', trait: 0.8 });
     assert(Math.abs(hp0 - z.hp - want) < 1e-6, `wolf hp ${hp0} -> ${z.hp}, want −${want}`);
     assert(countItem(A.p.inv, 'arrow') === 4, 'no arrow used');
     return `−${want}`;
@@ -753,7 +763,7 @@ function testSeed(seed: number): void {
     reset();
     world.day = 3;
     const outside = spotAround(game, ha, HOME_CLAIM_RADIUS + 3, HOME_CLAIM_RADIUS + 8);
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     const results: string[] = [];
     for (const night of [false, true]) {
       setNight(game, night);
@@ -765,7 +775,7 @@ function testSeed(seed: number): void {
       const hp0 = w.hp;
       hit(game, A, w.id);
       const dealt = hp0 - w.hp;
-      const want = wantHit(A.p, ITEMS.stone_sword.damage!);
+      const want = wantHit(A.p, ITEMS.eq_sword_t1.damage!);
       assert(Math.abs(dealt - want) < 1e-6, `night=${night}: dealt ${dealt}, want ${want}`);
       game.monsters.delete(w.id);
       heal(A.p);
@@ -796,7 +806,7 @@ function testSeed(seed: number): void {
     assert(gathered >= power, `night gathering gave ${gathered}, power ${power}`);
     // Where a level-1 fence stood (radius 3): player at 2.6 from the core, wolf at 3.5 on the same ray.
     setNight(game, false);
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     let across = 'no spot';
     for (let k = 0; k < 24; k++) {
       const ang = (k / 24) * Math.PI * 2;
@@ -1267,18 +1277,18 @@ function testSeed(seed: number): void {
     A.p.x = spot.x;
     A.p.y = spot.y;
     A.p.inv = emptyInventory(INV_SIZE);
-    addItem(A.p.inv, 'wood', 5);
-    addItem(A.p.inv, 'stone', 12);
-    addItem(A.p.inv, 'fiber', 4);
-    game.handleMessage(A.s, { t: 'craft', recipe: 'stone_sword' });
-    assert(countItem(A.p.inv, 'stone_sword') === 0, 'crafted without a workbench');
+    addItem(A.p.inv, 'wood', 10);
+    addItem(A.p.inv, 'iron_ore', 12);
+    addItem(A.p.inv, 'copper_ore', 4);
+    game.handleMessage(A.s, { t: 'craft', recipe: 'iron_axe' });
+    assert(countItem(A.p.inv, 'iron_axe') === 0, 'crafted without a workbench');
     assert(alertsFor(game, A.p).includes('no_station'), `alerts ${alertsFor(game, A.p)}`);
     world.simTime += 4;
     assert(!alertsFor(game, A.p).includes('no_station'), 'no_station did not expire');
     const t = buildTile(A.p, 1, 2.5);
     world.addBuilding('workbench', t.x, t.y, A.p.name);
-    game.handleMessage(A.s, { t: 'craft', recipe: 'stone_sword' });
-    assert(countItem(A.p.inv, 'stone_sword') === 1, 'not crafted next to the workbench');
+    game.handleMessage(A.s, { t: 'craft', recipe: 'iron_axe' });
+    assert(countItem(A.p.inv, 'iron_axe') === 1, 'not crafted next to the workbench');
     const boss = addMonster(game, 'nest_lord', spot.x + 6, spot.y);
     assert(!alertsFor(game, A.p).includes('boss'), 'boss alert before it noticed anyone');
     boss.hp = boss.maxHp - 1;
@@ -1292,10 +1302,10 @@ function testSeed(seed: number): void {
     const spot = openStrip(2);
     A.p.x = spot.x;
     A.p.y = spot.y;
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     A.p.inv[0]!.lvl = 2;
-    A.p.gear = { atk: 10, def: 0, set: null };
     refreshPower(A.p);
+    A.p.power = { ...A.p.power, atk: 10 };
     const w = monAt('brute', spot.x + 1.2, spot.y);
     w.hp = w.maxHp = 1e4; // a strong innate talent + warrior must not kill it in four hits
     const notes: string[] = [];
@@ -1306,8 +1316,8 @@ function testSeed(seed: number): void {
       const hp0 = w.hp;
       hit(game, A, w.id);
       const dealt = hp0 - w.hp;
-      const exp = want(16, 1, { upgrade: 2, crit });
-      const manual = Math.max(1, Math.round(16 * 1.4 * A.p.eff.damageMult * A.p.power.meleeMult * 1.1 * (crit ? A.p.power.critMult : 1)));
+      const exp = want(SWORD, 1, { upgrade: 2, crit });
+      const manual = Math.max(1, Math.round(SWORD * 1.4 * A.p.eff.damageMult * A.p.power.meleeMult * 1.1 * (crit ? A.p.power.critMult : 1)));
       assert(exp === manual && dealt === exp, `night=${night} crit=${crit}: dealt ${dealt}, pipeline ${exp}, by hand ${manual}`);
       const fx = A.msgs.slice(mark).filter((m) => m.t === 'fx' && (m.kind === 'crit' || m.kind === 'dmg'));
       assert(fx.length === 1 && fx[0].t === 'fx' && fx[0].kind === (crit ? 'crit' : 'dmg'), `fx ${JSON.stringify(fx)}`);
@@ -1315,8 +1325,8 @@ function testSeed(seed: number): void {
     }
     // A tiny hit (×0.1) still does at least minDamage.
     assert(playerHitDamage({ base: 5, upgrade: 0, strengthMult: 1, gearAtk: 0, skillMult: 0.1, crit: false }) === COMBAT.minDamage, 'min damage');
-    assert(critChance(weaponStats('stone_sword'), 0) === ITEMS.stone_sword.crit && critChance(weaponStats(null), 0) === COMBAT.baseCritChance, 'crit chances');
-    assert(critChance(weaponStats('guardian_sword'), 5) === COMBAT.maxCritChance, 'crit cap');
+    assert(critChance(weaponStats('eq_sword_t1'), 0) === ITEMS.eq_sword_t1.crit && critChance(weaponStats(null), 0) === COMBAT.baseCritChance, 'crit chances');
+    assert(critChance(weaponStats('eq_sword_t4'), 5) === COMBAT.maxCritChance, 'crit cap');
     setNight(game, false);
     game.monsters.clear();
     return notes.join(', ');
@@ -1364,7 +1374,7 @@ function testSeed(seed: number): void {
     combatSetup();
     world.day = 10;
     setNight(game, true);
-    const z = game.mobs.add('zombie', A.p.x + 30, A.p.y);
+    const z = game.mobs.add('zombie', ha.x + 6, ha.y); // the home zone: the day curve (the wilds: worldLevel.ts, test-balance)
     const sc = monsterScale(10, true);
     assert(z.maxHp === Math.round(MONSTERS.zombie.maxHp * sc.hp) && Math.abs(z.dmgMult - sc.damage) < 1e-9, `spawned zombie ${z.maxHp} hp ×${z.dmgMult}`);
     game.monsters.delete(z.id);
@@ -1372,34 +1382,34 @@ function testSeed(seed: number): void {
     return rows.join(', ');
   });
 
-  check(`${tag} combat: weapons differ (spear reach + knockback, guardian sword best dps, bow range ${ITEMS.bow.ranged!.range} and arrows)`, () => {
-    const sp = weaponStats('spear');
-    const sw = weaponStats('stone_sword');
-    const gs = weaponStats('guardian_sword');
-    const bow = weaponStats('bow');
+  check(`${tag} combat: weapons differ (spear reach + knockback, greatsword slow and heavy, bow range ${ITEMS.eq_bow_t1.ranged!.range} and arrows)`, () => {
+    const sp = weaponStats('eq_spear_t1');
+    const sw = weaponStats('eq_sword_t1');
+    const gs = weaponStats('eq_greatsword_t1');
+    const bow = weaponStats('eq_bow_t1');
     const fist = weaponStats(null);
     const dps = (w: ReturnType<typeof weaponStats>) => w.damage / w.cooldown;
-    assert(sp.range > sw.range && sp.range > gs.range && sw.range === HIT_RANGE, `reach spear ${sp.range} sword ${sw.range} guardian ${gs.range}`);
+    assert(sp.range > sw.range && sp.range > gs.range && gs.range > sw.range, `reach spear ${sp.range} sword ${sw.range} greatsword ${gs.range}`);
     assert(sp.knockback > 0 && sw.knockback === 0, 'knockback');
-    assert(dps(gs) > dps(sw) && dps(sw) > dps(sp) && dps(sw) > dps(fist) && dps(gs) > dps(bow), `dps ${fmt(dps(fist))} ${fmt(dps(sp))} ${fmt(dps(sw))} ${fmt(dps(gs))} ${fmt(dps(bow))}`);
+    assert(dps(sw) > dps(sp) && dps(sp) > dps(fist) && gs.damage > sw.damage && gs.cooldown > sw.cooldown, `dps ${fmt(dps(fist))} ${fmt(dps(sp))} ${fmt(dps(sw))} ${fmt(dps(gs))} ${fmt(dps(bow))}`);
     assert(gs.stamina === 2 && sw.stamina === HIT_STAMINA_COST, 'stamina per hit');
-    assert(bow.ranged && bow.ranged.range === 8 && bow.range === 8 && bow.ranged.ammo === 'arrow' && bow.ranged.speed === 14 && bow.damage === 6, `bow ${JSON.stringify(bow)}`);
+    assert(bow.ranged && bow.ranged.range === 8 && bow.range === 8 && bow.ranged.ammo === 'arrow' && bow.ranged.speed === 14 && bow.damage === BOW, `bow ${JSON.stringify(bow)}`);
     assert(!sp.ranged && !sw.ranged && fist.damage === 5, 'melee');
-    return `dps fist ${fmt(dps(fist))}, spear ${fmt(dps(sp))}, sword ${fmt(dps(sw))}, guardian ${fmt(dps(gs))}, bow ${fmt(dps(bow))}`;
+    return `dps fist ${fmt(dps(fist))}, spear ${fmt(dps(sp))}, sword ${fmt(dps(sw))}, greatsword ${fmt(dps(gs))}, bow ${fmt(dps(bow))}`;
   });
 
-  check(`${tag} combat: spear knockback pushes a monster ${ITEMS.spear.knockback} tiles away (not into walls); bosses stand`, () => {
+  check(`${tag} combat: spear knockback pushes a monster ${ITEMS.eq_spear_t1.knockback} tiles away (not into walls); bosses stand`, () => {
     combatSetup();
     const spot = openStrip(4);
     A.p.x = spot.x;
     A.p.y = spot.y;
-    hold(A.p, 'spear');
+    hold(A.p, 'eq_spear_t1');
     const w = monAt('brute', spot.x + 1.5, spot.y);
     const x0 = w.x;
     hit(game, A, w.id);
     assert(w.hp < w.maxHp, 'no damage');
     const pushed = w.x - x0;
-    assert(Math.abs(pushed - ITEMS.spear.knockback!) < 0.05 && Math.abs(w.y - spot.y) < 1e-6, `pushed ${fmt(pushed, 2)}`);
+    assert(Math.abs(pushed - ITEMS.eq_spear_t1.knockback!) < 0.05 && Math.abs(w.y - spot.y) < 1e-6, `pushed ${fmt(pushed, 2)}`);
     game.monsters.clear();
     // Toward a solid tile: it stops before it, never inside.
     let wall: { x: number; y: number } | null = null;
@@ -1430,17 +1440,17 @@ function testSeed(seed: number): void {
     return `pushed ${fmt(pushed, 2)}${wall ? ', stopped by a wall' : ''}`;
   });
 
-  check(`${tag} combat: a bow arrow flies (dist / ${ITEMS.bow.ranged!.speed}) before its damage lands, exactly once; a dead target takes nothing`, () => {
+  check(`${tag} combat: a bow arrow flies (dist / ${ITEMS.eq_bow_t1.ranged!.speed}) before its damage lands, exactly once; a dead target takes nothing`, () => {
     combatSetup();
     const spot = openStrip(7);
     A.p.x = spot.x;
     A.p.y = spot.y;
-    hold(A.p, 'bow', [['arrow', 10]]);
+    hold(A.p, 'eq_bow_t1', [['arrow', 10]]);
     const w = monAt('brute', spot.x + 7, spot.y);
     const mark = A.msgs.length;
     hit(game, A, w.id);
     const fx = fxSince(A, mark, 'arrow');
-    const dur = 7 / ITEMS.bow.ranged!.speed!;
+    const dur = 7 / ITEMS.eq_bow_t1.ranged!.speed!;
     assert(fx.length === 1 && Math.abs((fx[0].dur ?? 0) - dur) < 0.02 && fx[0].x2 === Math.round(w.x * 100) / 100, `arrow fx ${JSON.stringify(fx)}`);
     assert(countItem(A.p.inv, 'arrow') === 9, 'no arrow used');
     world.simTime += dur - 0.1;
@@ -1448,10 +1458,10 @@ function testSeed(seed: number): void {
     assert(w.hp === w.maxHp, 'damage before arrival');
     world.simTime += 0.15;
     game.projectiles.update();
-    assert(w.maxHp - w.hp === want(6, 1, { type: 'ranged' }), `arrival: −${w.maxHp - w.hp}, want ${want(6, 1, { type: 'ranged' })}`);
+    assert(w.maxHp - w.hp === want(BOW, 1, { type: 'ranged', trait: 0.8 }), `arrival: −${w.maxHp - w.hp}, want ${want(BOW, 1, { type: 'ranged', trait: 0.8 })}`);
     world.simTime += 5;
     game.projectiles.update();
-    assert(w.maxHp - w.hp === want(6, 1, { type: 'ranged' }) && game.projectiles.size === 0, 'damage twice');
+    assert(w.maxHp - w.hp === want(BOW, 1, { type: 'ranged', trait: 0.8 }) && game.projectiles.size === 0, 'damage twice');
     // The target dies before the arrow lands: nothing happens (no error).
     hit(game, A, w.id);
     damageMonster(game, w, 1e6);
@@ -1544,7 +1554,7 @@ function testSeed(seed: number): void {
     const spot = openStrip(3);
     A.p.x = spot.x;
     A.p.y = spot.y;
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     game.handleMessage(A.s, { t: 'skillBar', bar: ['heavy_strike', 'second_wind', 'whirlwind', null] });
     assert(A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind,', `bar ${A.p.skillBar}`);
     const self = game.selfStateFor(A.p);
@@ -1579,7 +1589,7 @@ function testSeed(seed: number): void {
     const st0 = A.p.stamina;
     const n0 = A.p.castN;
     skillCast(A, 0, w.x, w.y, w.id);
-    assert(hp0 - w.hp === want(16, SKILLS.heavy_strike.mult[0]) && A.p.stamina === st0 - SKILLS.heavy_strike.stamina[0], `heavy strike −${hp0 - w.hp}, want ${want(16, SKILLS.heavy_strike.mult[0])}`);
+    assert(hp0 - w.hp === want(SWORD, SKILLS.heavy_strike.mult[0]) && A.p.stamina === st0 - SKILLS.heavy_strike.stamina[0], `heavy strike −${hp0 - w.hp}, want ${want(SWORD, SKILLS.heavy_strike.mult[0])}`);
     assert(A.p.castN === n0 + 1 && A.p.cast === 'heavy_strike' && performance.now() - A.p.lastHitAt < 1000, 'cast counters / hit cooldown');
     const pub = game.selfStateFor(A.p);
     assert(pub.skillCd?.heavy_strike && Math.abs(pub.skillCd.heavy_strike - SKILLS.heavy_strike.cooldown[0]) < 0.11 && pub.skillCd.second_wind === SKILL_GCD_SEC, `skillCd ${JSON.stringify(pub.skillCd)}`);
@@ -1592,7 +1602,7 @@ function testSeed(seed: number): void {
     refused('stamina', () => skillCast(A, 0, w.x, w.y), 'thể lực');
     A.p.stamina = A.p.eff.maxStamina;
     // Wrong weapon both ways, ammo.
-    hold(A.p, 'bow');
+    hold(A.p, 'eq_bow_t1');
     refused('melee skill with a bow', () => skillCast(A, 0, w.x, w.y), 'cận chiến');
     A.p.level = 30;
     refreshEffects(A.p);
@@ -1601,7 +1611,7 @@ function testSeed(seed: number): void {
     A.p.skills = { piercing_arrow: 1, heavy_strike: 1 };
     A.p.skillBar = ['piercing_arrow', 'heavy_strike', null];
     refused('no arrows', () => skillCast(A, 0, w.x, w.y), 'mũi tên');
-    hold(A.p, 'stone_sword', [['arrow', 5]]);
+    hold(A.p, 'eq_sword_t1', [['arrow', 5]]);
     refused('bow skill with a sword', () => skillCast(A, 0, w.x, w.y), 'cung');
     refused(
       'no monster in reach',
@@ -1639,13 +1649,13 @@ function testSeed(seed: number): void {
     };
     const notes: string[] = [];
     // Whirlwind: three brutes around within the radius, one outside.
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     const r = SKILLS.whirlwind.radius![0];
     const around = [monAt('brute', spot.x + 1.3, spot.y), monAt('brute', spot.x - 1.3, spot.y), monAt('brute', spot.x, spot.y + 1.3)];
     const far = monAt('brute', spot.x + r + 2, spot.y);
     let mark = A.msgs.length;
     skillCast(A, 0, spot.x + 1, spot.y);
-    const ww = want(16, SKILLS.whirlwind.mult[0], { near: 3 }); // warrior passive: 3 monsters around
+    const ww = want(SWORD, SKILLS.whirlwind.mult[0], { near: 3 }); // warrior passive: 3 monsters around
     assert(around.every((m) => m.maxHp - m.hp === ww) && far.hp === far.maxHp, `whirlwind ${around.map((m) => m.maxHp - m.hp)} far ${far.maxHp - far.hp}, want ${ww}`);
     assert(fxSince(A, mark, 'burst').some((f) => f.r === r), 'no burst fx');
     notes.push(`whirlwind 3 × ${ww}`);
@@ -1654,7 +1664,7 @@ function testSeed(seed: number): void {
     // Piercing arrow: three brutes on a line; damage on arrival, × falloff^i. Bow skills are the ranger's.
     setCls(A.p, 'ranger');
     ready();
-    hold(A.p, 'bow', [['arrow', 20]]);
+    hold(A.p, 'eq_bow_t1', [['arrow', 20]]);
     const line = [2, 4, 6].map((d) => monAt('brute', spot.x + d, spot.y));
     const offLine = monAt('brute', spot.x + 3, spot.y + 2);
     mark = A.msgs.length;
@@ -1666,7 +1676,7 @@ function testSeed(seed: number): void {
     const pf = SKILLS.piercing_arrow.pierceFalloff!;
     const pm = SKILLS.piercing_arrow.mult[0];
     const got = line.map((m) => m.maxHp - m.hp);
-    assert(got.every((g, i) => g === want(6, pm * pf ** i, { type: 'ranged' })) && offLine.hp === offLine.maxHp, `piercing ${got}, want ${[0, 1, 2].map((i) => want(6, pm * pf ** i, { type: 'ranged' }))}`);
+    assert(got.every((g, i) => g === want(BOW, pm * pf ** i, { type: 'ranged' })) && offLine.hp === offLine.maxHp, `piercing ${got}, want ${[0, 1, 2].map((i) => want(BOW, pm * pf ** i, { type: 'ranged' }))}`);
     notes.push(`piercing ${got.join('/')}`);
     game.monsters.clear();
 
@@ -1695,7 +1705,7 @@ function testSeed(seed: number): void {
     assert(e1.hp === e1.maxHp, 'explosion before arrival');
     world.simTime += 1;
     game.projectiles.update();
-    const ex = want(6, SKILLS.explosive_arrow.mult[0], { type: 'ranged' });
+    const ex = want(BOW, SKILLS.explosive_arrow.mult[0], { type: 'ranged' });
     assert(e1.maxHp - e1.hp === ex && e2.maxHp - e2.hp === ex && e3.hp === e3.maxHp, `explosion ${e1.maxHp - e1.hp}/${e2.maxHp - e2.hp}/${e3.maxHp - e3.hp}, want ${ex}`);
     assert(fxSince(A, mark, 'burst').some((f) => f.r === SKILLS.explosive_arrow.radius![0]), 'no explosion burst');
     game.monsters.clear();
@@ -1716,17 +1726,17 @@ function testSeed(seed: number): void {
     // Battle Focus: a roll of 0.15 is no crit for a warrior's sword (8% + AGI), but is with +20%; it ends on death.
     setCls(A.p, 'warrior');
     ready();
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     setCritRandom(() => 0.15);
     const t = monAt('brute', spot.x + 1.2, spot.y);
     hit(game, A, t.id);
-    assert(t.maxHp - t.hp === want(16), `no focus: −${t.maxHp - t.hp}`);
+    assert(t.maxHp - t.hp === want(SWORD), `no focus: −${t.maxHp - t.hp}`);
     skillCast(A, 2, A.p.x, A.p.y);
     assert(game.selfStateFor(A.p).focus === SKILLS.battle_focus.selfStatus!.dur[0], `focus ${game.selfStateFor(A.p).focus}`);
     mark = A.msgs.length;
     const hpT = t.hp;
     hit(game, A, t.id);
-    assert(hpT - t.hp === want(16, 1, { crit: true }) && fxSince(A, mark, 'crit').length === 1, `focus crit −${hpT - t.hp}, want ${want(16, 1, { crit: true })}`);
+    assert(hpT - t.hp === want(SWORD, 1, { crit: true }) && fxSince(A, mark, 'crit').length === 1, `focus crit −${hpT - t.hp}, want ${want(SWORD, 1, { crit: true })}`);
     world.simTime += SKILLS.battle_focus.selfStatus!.dur[0] + 0.1;
     assert(game.selfStateFor(A.p).focus === undefined, 'focus did not end');
     A.p.status.push({ id: 'focus', until: world.simTime + 5, power: 0.2, src: A.p.key });
@@ -1743,10 +1753,10 @@ function testSeed(seed: number): void {
     const spot = openStrip(3);
     A.p.x = spot.x;
     A.p.y = spot.y;
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     const lord = monAt('nest_lord', spot.x + 1.4, spot.y);
     skillCast(A, 0, lord.x, lord.y, lord.id);
-    const sb = want(16, SKILLS.shield_breaker.mult[1] * SKILLS.shield_breaker.bossMult!);
+    const sb = want(SWORD, SKILLS.shield_breaker.mult[1] * SKILLS.shield_breaker.bossMult!);
     assert(lord.maxHp - lord.hp === sb, `shield breaker on a boss −${lord.maxHp - lord.hp}, want ${sb}`);
     game.monsters.clear();
     // Save / load.
@@ -1761,7 +1771,7 @@ function testSeed(seed: number): void {
     assert(Object.keys(o.skills).length === 0 && o.skillBar.length === 4 && o.skillBar.every((x) => x === null), `old save ${JSON.stringify(o.skills)}`);
     // Unknown ids dropped, levels clamped to SKILL_MAX_LEVEL, skills of a class not unlocked dropped.
     const bad = playerFromSave('alice', { ...JSON.parse(JSON.stringify(save)), cls: 'warrior', classes: ['warrior'], level: 1, skills: { heavy_strike: 9, taunt: 2, nope: 2 }, skillBar: ['taunt', 'nope', 'heavy_strike'] }, world);
-    assert(JSON.stringify(bad.skills) === JSON.stringify({ heavy_strike: 5 }) && bad.skillBar.join() === ',,heavy_strike,', `corrupt ${JSON.stringify(bad.skills)} ${bad.skillBar}`);
+    assert(JSON.stringify(bad.skills) === JSON.stringify({ heavy_strike: 8 }) && bad.skillBar.join() === ',,heavy_strike,', `corrupt ${JSON.stringify(bad.skills)} ${bad.skillBar}`);
     return `−${sb} on the lord`;
   });
 
@@ -1779,7 +1789,7 @@ function testSeed(seed: number): void {
     assert(d.magicMult > w.magicMult && d.healMult >= CLASS_PASSIVES.druid.heal && d.skillStaminaMult === CLASS_PASSIVES.druid.skillStamina && d.magicCdMult < 1, `druid ${d.magicMult} ${d.healMult}`);
     assert(n.attrPoints === attrPointsForLevel(10) && w.attrPoints === 18, `points ${n.attrPoints} ${w.attrPoints}`);
     // Allocated points count, and a held weapon's affixes too.
-    const str = computePower({ cls: 'warrior', level: 10, alloc: { str: 10 }, equip: {}, held: { item: 'stone_sword', qty: 1, rar: 2, aff: [{ id: 'str', v: 5 }, { id: 'pen', v: 7 }] }, gearAtk: 0, gearDef: 0 });
+    const str = computePower({ cls: 'warrior', level: 10, alloc: { str: 10 }, equip: {}, held: { item: 'eq_sword_t1', qty: 1, rar: 2, aff: [{ id: 'str', v: 5 }, { id: 'pen', v: 7 }] }, gearAtk: 0, gearDef: 0 });
     assert(str.attrs.str === w.attrs.str + 15 && str.pen === 7 && str.attrPoints === 8, `alloc + affix: str ${str.attrs.str}, pen ${str.pen}, points ${str.attrPoints}`);
     return `melee W ${fmt(w.meleeMult, 2)}, ranged R ${fmt(r.rangedMult, 2)}, def G ${fmt(g.def)}, magic D ${fmt(d.magicMult, 2)}`;
   });
@@ -1789,10 +1799,10 @@ function testSeed(seed: number): void {
     const spot = openStrip(2);
     A.p.x = spot.x;
     A.p.y = spot.y;
-    hold(A.p, 'stone_sword');
-    A.p.inv[0] = { item: 'stone_sword', qty: 1, lvl: 1, rar: 2, aff: [{ id: 'pen', v: 10 }] };
-    A.p.gear = { atk: 20, def: 0, set: null };
+    hold(A.p, 'eq_sword_t1');
+    A.p.inv[0] = { item: 'eq_sword_t1', qty: 1, lvl: 1, rar: 2, aff: [{ id: 'pen', v: 10 }] };
     refreshPower(A.p);
+    A.p.power = { ...A.p.power, atk: 20 };
     setCritRandom(() => 0);
     const w = monAt('brute', spot.x + 1.2, spot.y);
     w.hp = w.maxHp = 1e5;
@@ -1800,9 +1810,9 @@ function testSeed(seed: number): void {
     hit(game, A, w.id);
     const dealt = 1e5 - w.hp;
     const pw = A.p.power;
-    const manual = Math.round(16 * RARITIES[2].mult * 1.2 * A.p.eff.damageMult * pw.meleeMult * (1 + pw.atk / 100) * (100 / (100 + 40 - 10)) * pw.critMult);
+    const manual = Math.round(SWORD * RARITIES[2].mult * 1.2 * A.p.eff.damageMult * pw.meleeMult * (1 + pw.atk / 100) * (100 / (100 + 40 - 10)) * pw.critMult);
     setCritRandom(() => 1);
-    assert(pw.pen === 10 && pw.atk === 20 && dealt === manual && dealt === want(16, 1, { rarity: 2, upgrade: 1, armor: 40, crit: true }), `dealt ${dealt}, by hand ${manual}`);
+    assert(pw.pen === 10 && pw.atk === 20 && dealt === manual && dealt === want(SWORD, 1, { rarity: 2, upgrade: 1, armor: 40, crit: true }), `dealt ${dealt}, by hand ${manual}`);
     assert(armorMult(40, 10) === 100 / 130 && armorMult(10, 40) === 1, 'armorMult');
     game.monsters.clear();
     return `−${dealt}`;
@@ -1920,13 +1930,12 @@ function testSeed(seed: number): void {
     return `plain ${fmt(plain, 2)}, guarded ${fmt(guarded, 2)}`;
   });
 
-  check(`${tag} rpg: classless hits; class scrolls unlock (out of combat ${CLASS_CHANGE_COMBAT_SEC} s, first skill, starter items, unlocked refused, own alloc per class); classSwitch; pathScroll once at the goal`, () => {
+  check(`${tag} rpg: classless hits; attribute points; look; class save round trip and story migration (awakening: test-awaken.ts)`, () => {
     combatSetup();
     const notes: string[] = [];
     const toastTexts = (from: number) => A.msgs.slice(from).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
-    const scrollSlot = (cls: ClassId) => A.p.inv.findIndex((x) => x?.item === CLASS_SCROLLS[cls]);
     A.p.cls = null;
-    A.p.classes = [];
+    A.p.line = [];
     A.p.level = 5;
     refreshEffects(A.p);
     A.p.inv = emptyInventory(INV_SIZE);
@@ -1937,24 +1946,12 @@ function testSeed(seed: number): void {
     let mark = A.msgs.length;
     A.p.lastHitToastAt = -1e9;
     hit(game, A, w.id);
-    assert(w.hp < w.maxHp && !toastTexts(mark).some((t) => t.includes('Chọn lớp')), `a classless hit was refused: ${toastTexts(mark)}`);
+    assert(w.hp < w.maxHp, `a classless hit was refused: ${toastTexts(mark)}`);
     game.monsters.clear();
-    // First scroll (anywhere, out of combat): class unlocked + active, first skill learned onto the (new) bar,
-    // starter items, scroll used up; the classless bar is kept under 'none'.
-    A.p.lastCombatSim = -1e9;
-    A.p.skills = { second_wind: 1 };
-    A.p.skillBar = ['second_wind', null, null, null];
-    addItem(A.p.inv, CLASS_SCROLLS.druid, 1);
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('druid') });
-    assert(A.p.cls === 'druid' && A.p.classes.join() === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 0, `scroll: ${A.p.cls}, ${countItem(A.p.inv, CLASS_SCROLLS.druid)} left`);
-    assert(countItem(A.p.inv, 'wood_staff') === 1 && A.p.skills.second_wind === 1 && A.p.skills.nature_burst === 1, `starter / skills ${JSON.stringify(A.p.skills)}`);
-    assert(A.p.skillBar.join() === 'nature_burst,,,' && A.p.classBars.none?.[0] === 'second_wind', `bars ${A.p.skillBar} / ${JSON.stringify(A.p.classBars)}`);
-    // An unlocked class refused (scroll kept).
-    addItem(A.p.inv, CLASS_SCROLLS.druid, 1);
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('druid') });
-    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.druid) === 1 && toastTexts(mark).some((t) => t.includes('Đã mở khóa lớp này')), `same class: ${toastTexts(mark)}`);
-    A.p.inv[scrollSlot('druid')] = null;
+    A.p.cls = 'mage';
+    A.p.line = ['mage'];
+    A.p.skills = { second_wind: 1, nature_burst: 1 };
+    refreshPower(A.p);
     // Attribute points: level 5 = 8 points.
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'attrAdd', attr: 'int', n: 9 });
@@ -1967,67 +1964,13 @@ function testSeed(seed: number): void {
     A.p.lastCombatSim = world.simTime;
     game.handleMessage(A.s, { t: 'attrReset' });
     assert(Number(A.p.alloc.int) === 8, 'reset in combat');
-    // A second class by scroll: refused in combat, then anywhere (far from the house) once the lockout is over.
-    addItem(A.p.inv, CLASS_SCROLLS.guardian, 1);
-    A.p.lastCombatSim = world.simTime - 2;
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('guardian') });
-    assert(A.p.cls === 'druid' && countItem(A.p.inv, CLASS_SCROLLS.guardian) === 1 && toastTexts(mark).some((t) => t.includes('giao chiến')), `in combat: ${toastTexts(mark)}`);
     world.simTime += CLASS_CHANGE_COMBAT_SEC;
-    const coins = countItem(A.p.inv, 'coin');
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('guardian') });
-    assert(A.p.cls === 'guardian' && A.p.classes.join() === 'guardian,druid' && countItem(A.p.inv, CLASS_SCROLLS.guardian) === 0 && A.p.alloc.int === 0, `changed ${A.p.cls} ${JSON.stringify(A.p.alloc)}`);
-    assert(A.p.skills.second_wind === 1 && A.p.skills.nature_burst === 1 && A.p.skills.shield_bash === 1 && A.p.skillBar.join() === 'shield_bash,,,', `skills ${JSON.stringify(A.p.skills)} bar ${A.p.skillBar}`);
-    assert(A.p.classAlloc.druid?.int === 8 && A.p.classBars.druid?.[0] === 'nature_burst', `stored druid ${JSON.stringify(A.p.classAlloc)} ${JSON.stringify(A.p.classBars)}`);
-    assert(countItem(A.p.inv, 'coin') === coins, 'the class change cost coins');
-    assert(countItem(A.p.inv, 'spear') === 1 && countItem(A.p.inv, 'wood_staff') === 1, 'guardian starter spear');
-    // classSwitch: locked / active refused; in combat refused; then free, anywhere, restores the druid's alloc and bar.
-    for (const [cls, text] of [['warrior', 'Chưa mở khóa'], ['guardian', 'Bạn đang là']] as const) {
-      mark = A.msgs.length;
-      game.handleMessage(A.s, { t: 'classSwitch', cls });
-      assert(A.p.cls === 'guardian' && toastTexts(mark).some((t) => t.includes(text)), `switch ${cls}: ${toastTexts(mark)}`);
-    }
-    A.p.alloc = { ...A.p.alloc, vit: 2 };
-    A.p.lastCombatSim = world.simTime - 1;
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'druid' });
-    assert(A.p.cls === 'guardian' && toastTexts(mark).some((t) => t.includes('giao chiến')), 'switch in combat');
-    world.simTime += CLASS_CHANGE_COMBAT_SEC;
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'druid' });
-    assert(A.p.cls === 'druid' && A.p.alloc.int === 8 && A.p.alloc.vit === 0 && A.p.skillBar.join() === 'nature_burst,,,' && A.p.power.magicMult > magic0, `switched ${JSON.stringify(A.p.alloc)} ${A.p.skillBar}`);
-    assert(A.p.classAlloc.guardian?.vit === 2 && A.p.classBars.guardian?.[0] === 'shield_bash' && countItem(A.p.inv, 'coin') === coins, `stored guardian ${JSON.stringify(A.p.classAlloc)}`);
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'guardian' });
-    assert(A.p.cls === 'guardian' && Number(A.p.alloc.vit) === 2 && A.p.skillBar[0] === 'shield_bash', 'switch back');
-    notes.push('switch keeps alloc + bar per class');
-    // Ranger after a class: no starter arrows (arrows only on the first class).
-    A.p.inv = emptyInventory(INV_SIZE);
-    addItem(A.p.inv, CLASS_SCROLLS.ranger, 1);
-    game.handleMessage(A.s, { t: 'use', slot: scrollSlot('ranger') });
-    assert(A.p.cls === 'ranger' && countItem(A.p.inv, 'bow') === 1 && countItem(A.p.inv, 'arrow') === 0, `ranger: bow ${countItem(A.p.inv, 'bow')}, arrows ${countItem(A.p.inv, 'arrow')}`);
-    game.handleMessage(A.s, { t: 'classSwitch', cls: 'guardian' });
-    assert(A.p.cls === 'guardian' && Number(A.p.alloc.vit) === 2, 'back to guardian');
-    // pathScroll: refused before the goal, one scroll at the goal, refused a second time.
-    assert(PATH_GOAL >= 0 && STORY[PATH_GOAL].id === 'path' && STORY[PATH_GOAL - 1]?.id === 'night1', `PATH_GOAL ${PATH_GOAL}`);
-    const goal0 = A.p.goal;
-    const claimed0 = A.p.pathClaimed;
-    A.p.inv = emptyInventory(INV_SIZE);
-    A.p.pathClaimed = false;
-    A.p.goal = PATH_GOAL - 1;
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'ranger' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.ranger) === 0 && !A.p.pathClaimed && toastTexts(mark).some((t) => t.includes('Hoàn thành nhiệm vụ')), `early path: ${toastTexts(mark)}`);
-    A.p.goal = PATH_GOAL;
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'nobody' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.ranger) === 0 && !A.p.pathClaimed, 'pathScroll with a bad class');
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'ranger' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.ranger) === 1 && A.p.pathClaimed && A.p.goal === PATH_GOAL + 1, `path: scroll ${countItem(A.p.inv, CLASS_SCROLLS.ranger)}, claimed ${A.p.pathClaimed}, goal ${A.p.goal}`);
-    mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'pathScroll', cls: 'druid' });
-    assert(countItem(A.p.inv, CLASS_SCROLLS.druid) === 0 && toastTexts(mark).some((t) => t.includes('rồi')), `second path: ${toastTexts(mark)}`);
-    A.p.goal = goal0;
-    A.p.pathClaimed = claimed0;
-    A.p.inv = emptyInventory(INV_SIZE);
-    notes.push(`path goal #${PATH_GOAL}`);
+    game.handleMessage(A.s, { t: 'attrReset' });
+    assert(Number(A.p.alloc.int) === 0, 'no reset out of combat');
+    A.p.cls = 'guardian';
+    A.p.line = ['warrior', 'guardian'];
+    A.p.skills = { second_wind: 1, shield_bash: 1 };
+    refreshPower(A.p);
     // Look: the first one sets lookSet.
     A.p.lookSet = false;
     game.handleMessage(A.s, { t: 'look', look: { body: 'f', skin: 2, hair: 9, hairColor: 3 } });
@@ -2037,11 +1980,11 @@ function testSeed(seed: number): void {
     const save = JSON.parse(JSON.stringify(playerToSave(A.p)));
     const back = playerFromSave('alice', save, world);
     assert(back.cls === 'guardian' && back.alloc.vit === 3 && back.alloc.end === 1 && back.look.body === 'f', `loaded ${back.cls} ${JSON.stringify(back.alloc)}`);
-    assert(back.classes.join() === 'ranger,guardian,druid' && back.classAlloc.druid?.int === 8 && back.classBars.druid?.[0] === 'nature_burst' && back.skills.shield_bash === 1, `loaded classes ${back.classes} ${JSON.stringify(back.classAlloc)}`);
+    assert(back.line.join() === 'warrior,guardian' && back.skills.shield_bash === 1, `loaded line ${back.line}`);
     delete save.cls;
-    delete save.classes;
-    delete save.classAlloc;
-    delete save.classBars;
+    delete save.line;
+    delete save.rank;
+    delete save.mastery;
     delete save.look;
     delete save.lookSet;
     delete save.alloc;
@@ -2058,12 +2001,12 @@ function testSeed(seed: number): void {
     delete saved.lookSet;
     saved.goal = 5; // v1 list: 'repair' (the goal right after night1)
     const migrated = playerFromSave('alice', saved, world);
-    assert(STORY[migrated.goal]?.id === 'repair' && migrated.lookSet && !migrated.pathClaimed, `migrated goal ${STORY[migrated.goal]?.id}, lookSet ${migrated.lookSet}`);
+    assert(STORY[migrated.goal]?.id === 'repair' && migrated.lookSet, `migrated goal ${STORY[migrated.goal]?.id}, lookSet ${migrated.lookSet}`);
     saved.goal = 4;
     assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'night1', 'a v1 night1 save');
     saved.goal = 5;
     saved.storyV = 2;
-    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'path', 'a v2 path save');
+    assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'awaken', 'a v2 path save');
     saved.goalId = 'fish';
     assert(STORY[playerFromSave('alice', saved, world).goal]?.id === 'fish', 'goalId wins');
     saved.goalId = 'done';
@@ -2084,27 +2027,27 @@ function testSeed(seed: number): void {
       return () => vals[i++ % vals.length];
     };
     // A roll of 0.99 on the craft weights is rarity 2 (Hiếm): 2 affixes.
-    const sl = applyRoll({ item: 'stone_sword', qty: 1 }, CRAFT_RARITY_WEIGHTS, 'warrior', seq([0.99, 0.1, 0.5, 0.3, 0.5]));
+    const sl = applyRoll({ item: 'eq_sword_t1', qty: 1 }, CRAFT_RARITY_WEIGHTS, 'warrior', seq([0.99, 0.1, 0.5, 0.3, 0.5]));
     assert(sl.rar === 2 && sl.aff?.length === RARITIES[2].affixes, `roll ${JSON.stringify(sl)}`);
     const tool = applyRoll({ item: 'stone_axe', qty: 1 }, [0, 0, 0, 0, 0, 1], 'warrior');
     assert(!tool.rar && !tool.aff, 'a tool got a rarity');
-    const dirty = sanitizeRarity({ item: 'stone_sword', qty: 1, rar: 1, aff: [{ id: 'str', v: 3 }, { id: 'agi', v: 2 }, { id: 'nope' as 'str', v: 1 }] });
+    const dirty = sanitizeRarity({ item: 'eq_sword_t1', qty: 1, rar: 1, aff: [{ id: 'str', v: 3 }, { id: 'agi', v: 2 }, { id: 'nope' as 'str', v: 1 }] });
     assert(dirty.rar === 1 && dirty.aff?.length === 1, `sanitized ${JSON.stringify(dirty)}`);
-    const slots = sanitizeSlots([{ item: 'stone_sword', qty: 1, rar: 3, aff: [{ id: 'crit', v: 4 }] }, { item: 'wood', qty: 5, rar: 3 }], 4);
+    const slots = sanitizeSlots([{ item: 'eq_sword_t1', qty: 1, rar: 3, aff: [{ id: 'crit', v: 4 }] }, { item: 'wood', qty: 5, rar: 3 }], 4);
     assert(slots[0]?.rar === 3 && slots[0]?.aff?.[0].id === 'crit' && slots[1]?.rar === undefined, `sanitizeSlots ${JSON.stringify(slots)}`);
     // Trade: two swords of different rarity are two entries; the variant moves with its affixes.
-    const rare: Slot = { item: 'stone_sword', qty: 1, rar: 3, aff: [{ id: 'crit', v: 4 }] };
-    const merged = mergeOffer([rare, { item: 'stone_sword', qty: 1 }]);
+    const rare: Slot = { item: 'eq_sword_t1', qty: 1, rar: 3, aff: [{ id: 'crit', v: 4 }] };
+    const merged = mergeOffer([rare, { item: 'eq_sword_t1', qty: 1 }]);
     assert(merged.length === 2 && merged[0].rar === 3, `merge ${JSON.stringify(merged)}`);
     const a = emptyInventory(INV_SIZE);
     a[0] = { ...rare };
-    a[1] = { item: 'stone_sword', qty: 1 };
+    a[1] = { item: 'eq_sword_t1', qty: 1 };
     const b = emptyInventory(INV_SIZE);
     const r = applyTrade(a, [rare], b, []);
-    assert(r.ok && r.b[0]?.rar === 3 && r.b[0]?.aff?.[0].v === 4 && r.a[1]?.item === 'stone_sword' && !r.a[0], `trade ${JSON.stringify(r)}`);
+    assert(r.ok && r.b[0]?.rar === 3 && r.b[0]?.aff?.[0].v === 4 && r.a[1]?.item === 'eq_sword_t1' && !r.a[0], `trade ${JSON.stringify(r)}`);
     assert(!holdsOffer(b, [rare]), 'holds a variant it does not have');
     // Same rarity, other affixes: still two entries, and only the offered copy moves.
-    const other: Slot = { item: 'stone_sword', qty: 1, rar: 3, aff: [{ id: 'str', v: 2 }] };
+    const other: Slot = { item: 'eq_sword_t1', qty: 1, rar: 3, aff: [{ id: 'str', v: 2 }] };
     assert(mergeOffer([rare, other]).length === 2 && mergeOffer([rare, { ...rare }]).length === 1, 'merge by affixes');
     const a2 = emptyInventory(INV_SIZE);
     a2[0] = { ...rare };
@@ -2116,12 +2059,12 @@ function testSeed(seed: number): void {
     A.p.inv[0] = { ...rare };
     const toastTexts = (from: number) => A.msgs.slice(from).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
     const mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'marketPost', give: { item: 'stone_sword', qty: 1 }, want: { item: 'coin', qty: 10 } });
+    game.handleMessage(A.s, { t: 'marketPost', give: { item: 'eq_sword_t1', qty: 1 }, want: { item: 'coin', qty: 10 } });
     assert(A.p.inv[0]?.rar === 3 && toastTexts(mark).some((t) => t.includes('đồ thường')), `market: ${toastTexts(mark)}`);
-    assert(!isPlainSlot(rare) && isPlainSlot({ item: 'stone_sword', qty: 1 }), 'isPlainSlot');
+    assert(!isPlainSlot(rare) && isPlainSlot({ item: 'eq_sword_t1', qty: 1 }), 'isPlainSlot');
     // Crafting a weapon rolls a rarity (or not) and keeps it in the bag; reforge needs a stone and an own workbench.
     A.p.inv = emptyInventory(INV_SIZE);
-    A.p.inv[0] = { item: 'stone_sword', qty: 1, rar: 2, aff: [{ id: 'str', v: 3 }, { id: 'agi', v: 3 }] };
+    A.p.inv[0] = { item: 'eq_sword_t1', qty: 1, rar: 2, aff: [{ id: 'str', v: 3 }, { id: 'agi', v: 3 }] };
     const benchSpot = spotAround(game, ha, 1.5, 4);
     A.p.x = benchSpot.x;
     A.p.y = benchSpot.y;
@@ -2146,12 +2089,12 @@ function testSeed(seed: number): void {
       A.p.gcdUntil = -1e9;
       A.p.stamina = A.p.eff.maxStamina;
     };
-    hold(A.p, 'stone_sword');
+    hold(A.p, 'eq_sword_t1');
     refreshPower(A.p);
     const z = monAt('brute', spot.x + 1.2, spot.y);
     z.hp = z.maxHp = 1e4;
     skillCast(A, 0, z.x, z.y, z.id);
-    const hs = want(16, SKILLS.heavy_strike.mult[0]);
+    const hs = want(SWORD, SKILLS.heavy_strike.mult[0]);
     const bleed = z.status?.find((x) => x.id === 'bleed');
     assert(1e4 - z.hp === hs && bleed && Math.abs(bleed.power - SKILLS.heavy_strike.status!.power[0] * hs) < 1e-6, `heavy strike −${1e4 - z.hp} (want ${hs}), bleed ${JSON.stringify(bleed)}`);
     game.monsters.clear();
@@ -2229,15 +2172,15 @@ function testTradeHelpers(): void {
   const tag = '[trade]';
   const json = (v: unknown) => JSON.stringify(v);
 
-  check(`${tag} craftOnce: tools and weapons only; ownsItem looks in the bag and the stored list; craftOnceItems`, () => {
-    for (const it of ['stone_axe', 'stone_pickaxe', 'spear', 'stone_sword', 'guardian_sword', 'bow'] as ItemId[]) assert(craftOnce(it), `${it} not craftOnce`);
-    for (const it of ['arrow', 'bandage', 'cooked_meat', 'wood', 'coin', 'water'] as ItemId[]) assert(!craftOnce(it), `${it} is craftOnce`);
+  check(`${tag} craftOnce: tools only, equipment as often as you like; ownsItem looks in the bag and the stored list; craftOnceItems`, () => {
+    for (const it of ['stone_axe', 'stone_pickaxe', 'iron_axe', 'iron_pickaxe'] as ItemId[]) assert(craftOnce(it), `${it} not craftOnce`);
+    for (const it of ['eq_bow_t1', 'eq_sword_t10', 'eq_armor_t3', 'arrow', 'bandage', 'cooked_meat', 'wood', 'coin', 'water'] as ItemId[]) assert(!craftOnce(it), `${it} is craftOnce`);
     const inv = bag({ item: 'stone_axe', qty: 1, lvl: 2 }, { item: 'wood', qty: 3 });
     assert(ownsItem(inv, null, 'stone_axe'), 'upgraded axe in the bag not owned');
-    assert(!ownsItem(inv, null, 'bow') && !ownsItem(inv, [], 'bow'), 'bow owned from nowhere');
-    assert(ownsItem(inv, ['bow'], 'bow'), 'stored bow not owned');
-    const stored = craftOnceItems([{ item: 'bow', qty: 1 }, { item: 'wood', qty: 5 }, null, { item: 'bow', qty: 1, lvl: 3 }, { item: 'spear', qty: 1 }, { item: 'arrow', qty: 9 }]);
-    assert(json(stored) === '["bow","spear"]', `craftOnceItems ${json(stored)}`);
+    assert(!ownsItem(inv, null, 'eq_bow_t1') && !ownsItem(inv, [], 'eq_bow_t1'), 'bow owned from nowhere');
+    assert(ownsItem(inv, ['eq_bow_t1'], 'eq_bow_t1'), 'stored bow not owned');
+    const stored = craftOnceItems([{ item: 'iron_axe', qty: 1 }, { item: 'wood', qty: 5 }, null, { item: 'iron_axe', qty: 1, lvl: 3 }, { item: 'stone_axe', qty: 1 }, { item: 'eq_bow_t1', qty: 1 }, { item: 'arrow', qty: 9 }]);
+    assert(json(stored) === '["iron_axe","stone_axe","eq_bow_t1"]', `craftOnceItems ${json(stored)}`);
     assert(craftOnceItems(undefined).length === 0, 'craftOnceItems(undefined)');
     return json(stored);
   });
@@ -2277,7 +2220,7 @@ function testTradeHelpers(): void {
 
   check(`${tag} applyTrade: coins + an upgraded tool + wood swap; the level is kept; the inputs are not changed`, () => {
     const a = bag({ item: 'stone_axe', qty: 1, lvl: 3 }, { item: 'wood', qty: 20 }, { item: 'coin', qty: 5 });
-    const b = bag({ item: 'coin', qty: 100 }, { item: 'bow', qty: 1 });
+    const b = bag({ item: 'coin', qty: 100 }, { item: 'eq_bow_t1', qty: 1 });
     const before = json([a, b]);
     const giveA = mergeOffer([{ item: 'stone_axe', qty: 1, lvl: 3 }, { item: 'wood', qty: 10 }]);
     const giveB = mergeOffer([{ item: 'coin', qty: 50 }]);
@@ -2286,7 +2229,7 @@ function testTradeHelpers(): void {
     assert(json([a, b]) === before, 'applyTrade changed its inputs');
     assert(countItem(r.a, 'stone_axe') === 0 && countItem(r.a, 'wood') === 10 && countItem(r.a, 'coin') === 55, `a: ${json(r.a.filter(Boolean))}`);
     assert(countAtLevel(r.b, 'stone_axe', 3) === 1 && countItem(r.b, 'wood') === 10, `b: ${json(r.b.filter(Boolean))}`);
-    assert(countItem(r.b, 'coin') === 50 && countItem(r.b, 'bow') === 1, `b: ${json(r.b.filter(Boolean))}`);
+    assert(countItem(r.b, 'coin') === 50 && countItem(r.b, 'eq_bow_t1') === 1, `b: ${json(r.b.filter(Boolean))}`);
     return `b now ${json(r.b.filter(Boolean))}`;
   });
 
@@ -2299,27 +2242,27 @@ function testTradeHelpers(): void {
     const m2 = applyTrade(a, [], b, [{ item: 'coin', qty: 11 }]);
     assert(!m2.ok && m2.error === 'missing' && m2.side === 'b', json(m2));
     // A bag full of plain swords has no room for wood, unless the swap takes a sword out of it.
-    const full: Inventory = Array.from({ length: INV_SIZE }, () => ({ item: 'stone_sword' as ItemId, qty: 1 }));
+    const full: Inventory = Array.from({ length: INV_SIZE }, () => ({ item: 'eq_sword_t1' as ItemId, qty: 1 }));
     const fullBefore = json(full);
     const f1 = applyTrade(a, [{ item: 'wood', qty: 5 }], full, []);
     assert(!f1.ok && f1.error === 'full' && f1.side === 'b', json(f1));
     const f2 = applyTrade(full, [], a, [{ item: 'wood', qty: 5 }]);
     assert(!f2.ok && f2.error === 'full' && f2.side === 'a', json(f2));
     assert(json([a, b]) === before && json(full) === fullBefore, 'a failed trade changed its inputs');
-    const ok = applyTrade(a, [{ item: 'wood', qty: 5 }], full, [{ item: 'stone_sword', qty: 1 }]);
-    assert(ok.ok && countItem(ok.b, 'wood') === 5 && countItem(ok.b, 'stone_sword') === INV_SIZE - 1 && countItem(ok.a, 'stone_sword') === 1, json(ok));
+    const ok = applyTrade(a, [{ item: 'wood', qty: 5 }], full, [{ item: 'eq_sword_t1', qty: 1 }]);
+    assert(ok.ok && countItem(ok.b, 'wood') === 5 && countItem(ok.b, 'eq_sword_t1') === INV_SIZE - 1 && countItem(ok.a, 'eq_sword_t1') === 1, json(ok));
   });
 
   check(`${tag} addSlot: upgraded copies take one empty slot each and keep lvl; plain items stack; returns what did not fit`, () => {
     const inv = emptyInventory(3);
     assert(addSlot(inv, { item: 'stone_axe', qty: 2, lvl: 2 }) === 0, 'two axes did not fit in 3 slots');
     assert(json(inv.slice(0, 2)) === json([{ item: 'stone_axe', qty: 1, lvl: 2 }, { item: 'stone_axe', qty: 1, lvl: 2 }]), json(inv));
-    assert(addSlot(inv, { item: 'bow', qty: 2, lvl: 1 }) === 1, 'second bow fitted into a full bag');
+    assert(addSlot(inv, { item: 'eq_bow_t1', qty: 2, lvl: 1 }) === 1, 'second bow fitted into a full bag');
     assert(addSlot(inv, { item: 'wood', qty: 5 }) === 5, 'wood fitted into a full bag');
     const woods = bag({ item: 'wood', qty: 9990 });
     assert(addSlot(woods, { item: 'wood', qty: 20 }) === 0 && woods[0]!.qty === 9999 && woods[1]!.qty === 11, json(woods.slice(0, 2)));
     const plainTools = emptyInventory(3);
-    assert(addSlot(plainTools, { item: 'spear', qty: 2 }) === 0 && plainTools[0]?.item === 'spear' && plainTools[1]?.item === 'spear' && !plainTools[0]!.lvl, json(plainTools));
+    assert(addSlot(plainTools, { item: 'eq_spear_t1', qty: 2 }) === 0 && plainTools[0]?.item === 'eq_spear_t1' && plainTools[1]?.item === 'eq_spear_t1' && !plainTools[0]!.lvl, json(plainTools));
   });
 }
 

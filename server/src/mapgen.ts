@@ -367,6 +367,13 @@ const NAMES = {
     'Bà Lan', 'Chú Tư', 'Cô Hạnh', 'Ông Sáu', 'Anh Minh', 'Chị Thu', 'Bác Hùng', 'Cô Mai', 'Anh Tuấn', 'Ông Ba', 'Chị Hoa', 'Chú Bảy',
     'Bà Năm', 'Anh Khoa', 'Cô Linh', 'Bác Tâm', 'Ông Lực', 'Chị Ngọc', 'Anh Dũng', 'Cô Vy', 'Chú Phát', 'Bà Út',
   ],
+  // Living NPCs 2026-12-21 (settlersPlace): own pools, so the names of the older NPCs of a seed never change.
+  settler: [
+    'Cô Thắm', 'Chú Lâm', 'Bác Quý', 'Anh Toàn', 'Chị Xuân', 'Ông Kha', 'Cô Diệp', 'Anh Lộc', 'Bà Thơm', 'Chú Nghĩa', 'Chị Loan', 'Anh Phong',
+  ],
+  guardsman: [
+    'Anh Cường', 'Anh Sơn', 'Chị Trinh', 'Anh Hải', 'Anh Long', 'Chị Yến', 'Anh Vũ', 'Anh Thắng', 'Chị Quyên', 'Anh Đạt', 'Anh Bình', 'Anh Trung',
+  ],
 };
 
 const DESC: Record<LocationKind, string> = {
@@ -2404,6 +2411,66 @@ class Gen {
     }
   }
 
+  /**
+   * The professions added by the living NPC round (2026-12-21, shared/npcAi.ts): guards, hunter, engineer, farmer,
+   * innkeeper. Runs LAST, after every other placement, with its own random stream and name pools: the ids, spots and
+   * names of the older NPCs (quests refer to them) and the nodes, chests and notes of a seed stay as they were.
+   */
+  settlersPlace(): void {
+    const rng = this.rng(16);
+    const reach = this.reach([this.idx(this.spawn.x, this.spawn.y)]);
+    const taken = new Set<number>(this.npcs.map((n) => this.idx(Math.floor(n.x), Math.floor(n.y))));
+    for (const list of Object.values(this.chestSpots)) for (const c of list) taken.add(this.idx(c.x, c.y));
+    for (const n of this.notes) taken.add(this.idx(n.x, n.y));
+    const spots = [...taken];
+    for (const L of this.locs) {
+      if (!L.loc.friendly) continue;
+      const k = L.loc.kind;
+      const roles: NpcRole[] =
+        k === 'town'
+          ? ['guard', 'guard', 'guard', 'guard', 'hunter', 'engineer', 'farmer', 'innkeeper']
+          : k === 'village'
+            ? ['guard', 'guard', 'farmer', 'engineer', 'innkeeper']
+            : k === 'camp'
+              ? ['guard']
+              : [];
+      const { x: cx, y: cy, r } = L.loc;
+      for (const role of roles) {
+        // Guards near the edge, farmers and hunters halfway out, the others around the square.
+        const want = role === 'guard' ? 0.75 * r : role === 'farmer' || role === 'hunter' ? 0.6 * r : 0.4 * r;
+        let best: Tile | null = null;
+        let bestScore = Infinity;
+        for (const o of L.open) {
+          const i = this.idx(o.x, o.y);
+          const d = tileDist(o.x, o.y, cx, cy);
+          if (d < 1.5 || d > r - 1 || !reach[i] || taken.has(i) || this.nodes[i] || this.occ[i] & OCC_BLD) continue;
+          if (!walkableTerrain(this.ter[i] as Terrain) || this.lairs.some((l) => Math.abs(l.x - o.x) + Math.abs(l.y - o.y) <= 2)) continue;
+          let near = Infinity;
+          for (const t of spots) near = Math.min(near, Math.abs((t % this.w) - o.x) + Math.abs(Math.floor(t / this.w) - o.y));
+          const score = Math.abs(d - want) + (near < 3 ? 6 : 0) - Math.min(near, 8) * 0.4 + rng() * 0.5;
+          if (score < bestScore) {
+            bestScore = score;
+            best = o;
+          }
+        }
+        if (!best) continue;
+        const i = this.idx(best.x, best.y);
+        taken.add(i);
+        spots.push(i);
+        this.npcs.push({
+          id: `np${this.npcs.length + 1}`,
+          loc: L.loc.id,
+          name: this.name(role === 'guard' ? 'guardsman' : 'settler', rng),
+          role,
+          x: best.x + 0.5,
+          y: best.y + 0.5,
+          a: Math.atan2(cy - best.y, cx - best.x),
+          look: Math.floor(rng() * 8),
+        });
+      }
+    }
+  }
+
   chests(): void {
     const rng = this.rng(12);
     const pools = this.chestSpots;
@@ -2800,6 +2867,7 @@ class Gen {
     this.notesPlace();
     this.connect();
     this.breakBridges();
+    this.settlersPlace(); // living NPCs 2026-12-21: last, so nothing generated before it moves
     return this.assemble();
   }
 

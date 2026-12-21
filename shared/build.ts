@@ -72,7 +72,7 @@ export const NO_BUILD_NEAR_ENTRANCE = 3;
 export function raidBuildingDamage(damage: number, buildingMult = 1): number {
   return Math.max(1, Math.round(damage * buildingMult * 1.5));
 }
-/** Build cost multiplier of the carpenter talent rank (rank = talentRank, F 1 … SSS 8). */
+/** Build cost multiplier of the carpenter talent rank (rank = talentRank, F 1 … SSS 9). */
 export function buildCostMult(carpenterRank: number): number {
   return Math.max(0.4, 1 - 0.08 * carpenterRank);
 }
@@ -85,7 +85,10 @@ export function repairCostMult(repairmanRank: number): number {
  * The build menu (Crafting panel C, tab "🏗 Xây dựng"), in order. Survival structures with `place` keep their tab
  * "🏗 Công trình"; both are placed with the same ghost preview.
  */
-export const BUILD_MENU: BuildingType[] = ['wall_wood', 'door_wood', 'wall_stone', 'floor_wood', 'torch', 'workbench', 'chest', 'bed', 'campfire', 'spikes', 'tower'];
+export const BUILD_MENU: BuildingType[] = ['wall_wood', 'door_wood', 'wall_stone', 'floor_wood', 'torch', 'workbench', 'chest', 'bed', 'campfire', 'spikes', 'tower',
+  // Blacksmithing (2026-12-21): need BuildingDef.smith.
+  'forge', 'advanced_forge', 'enchanted_forge', 'ancient_forge', 'legendary_forge',
+];
 
 export type AlertId =
   /** Days 1–2 outside the safe zone: hunters come. */

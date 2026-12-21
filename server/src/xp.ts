@@ -9,12 +9,16 @@ import {
   talentNextCost,
   talentRefund,
   tierStep,
+  ITEMS,
+  MILESTONES,
+  addItem,
   xpToNext,
+  type ItemId,
   type TalentId,
 } from '../../shared/index';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { refreshEffects, setTalents, type Player } from './players';
+import { awakenReady, refreshEffects, setTalents, type Player } from './players';
 import { randomRound, xpGainMult } from './talentHooks';
 import { hasKey, round2 } from './util';
 
@@ -36,6 +40,35 @@ export function giveXp(game: Game, p: Player, amount: number): void {
   addXp(game, p, scaledXp(p, amount));
 }
 
+/**
+ * Pays every milestone reward (milestones.ts) up to the player's level that was not paid yet, once per character (Player.ms =
+ * highest milestone level paid, saved). Called on level-ups, on joining (characters from before the level-100 round) and by the
+ * admin's setLevel. Coins and relics that do not fit wait: that milestone is tried again next time.
+ */
+export function payMilestones(game: Game, p: Player): void {
+  for (const m of MILESTONES) {
+    if (m.level > p.level) break;
+    if (m.level <= p.ms) continue;
+    const items: [ItemId, number][] = [];
+    if (m.reward.coins) items.push(['coin', m.reward.coins]);
+    if (m.reward.relics) items.push(['relic', m.reward.relics]);
+    const copy = p.inv.map((x) => (x ? { ...x } : null));
+    const s = game.sessionOf(p.key);
+    if (items.some(([item, n]) => addItem(copy, item, n) > 0)) {
+      if (s) game.toast(s, `Túi đồ đã đầy: dọn chỗ để nhận thưởng cột mốc cấp ${m.level}`, 'error');
+      return;
+    }
+    for (const [item, n] of items) addItem(p.inv, item, n);
+    p.essence += m.reward.essence ?? 0;
+    p.ms = m.level;
+    if (m.level <= 1) continue;
+    log(`${p.name} reached the level ${m.level} milestone`);
+    const got = [m.reward.essence ? `+${m.reward.essence} ✨` : '', ...items.map(([item, n]) => `+${n} ${ITEMS[item].icon}`)].filter(Boolean).join(' ');
+    if (s) game.toast(s, `${m.icon} Cột mốc cấp ${m.level}: ${m.title}${got ? ` (${got})` : ''}. ${m.perk}`);
+    if (m.level >= 40) game.systemChat(`${m.icon} ${p.display} đã đạt cấp ${m.level}: ${m.title}!`);
+  }
+}
+
 /** Adds already-scaled XP. */
 function addXp(game: Game, p: Player, gainedXp: number): void {
   if (!(gainedXp > 0) || p.level >= MAX_LEVEL) return;
@@ -48,12 +81,14 @@ function addXp(game: Game, p: Player, gainedXp: number): void {
   }
   if (p.level >= MAX_LEVEL) p.xp = 0;
   if (!gained) return;
+  payMilestones(game, p);
   p.essence += gained * ESSENCE_PER_LEVEL;
   // Max hp (+HP_PER_LEVEL) and stamina (+STAMINA_PER_LEVEL) grow per level; the current values rise by as much.
   refreshEffects(p);
   log(`${p.name} reached level ${p.level}`);
   const s = game.sessionOf(p.key);
-  if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained * ESSENCE_PER_LEVEL} ✨ tinh hoa thiên phú · ❤ ${p.eff.maxHp} · ⚡ ${p.eff.maxStamina}`);
+  const awaken = awakenReady(p) ? ' · ✨ Đã có thể Thức tỉnh: mở bảng Nhân vật (O)' : '';
+  if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained * ESSENCE_PER_LEVEL} ✨ tinh hoa thiên phú · ❤ ${p.eff.maxHp} · ⚡ ${p.eff.maxStamina}${awaken}`);
 }
 
 /** XP with a floating "+N XP" over the player (when online). */

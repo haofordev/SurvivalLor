@@ -171,6 +171,15 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Sự kiện thế giới lặp lại (ổ dịch, tinh anh lang thang, boss du hành, làng bị nhiễm; `server/src/events.ts`, không lưu khi khởi động lại). Luật cấm xây trên đường, cầu, chỗ lội, đèo, cạnh NPC / cửa ổ / ghi chép / rương, không chặn kín đường (`shared/buildRules.ts`). Chạy nhanh Shift, quái thường trong hầm chậm hơn người đi bộ, bỏ đuổi sau 10 giây, tinh anh có cú lao báo trước.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số của đợt này.
 
+- Thức tỉnh lớp + bậc lớp F → SSS, người dùng yêu cầu ngày 2026-12-18 (bản "Survivor Awakening + F–SSS Class Ranking"; luật ở đầu `shared/awakening.ts`, `docs/GAME_RULES.md` §24):
+  - Người dùng chọn: thêm bậc **SS** (9 bậc); dời vòng quay sang lúc thức tỉnh ở cấp 5; **một dòng lớp duy nhất** mỗi nhân vật (thay quyết định cũ "mở nhiều lớp, đổi qua lại"; bỏ cuộn lớp tự chọn và lớp ẩn).
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: tỉ lệ vòng quay mới, tác dụng từng bậc, nét riêng S / SS / SSS, điều kiện tiến hóa, thông thạo, 15 kỹ năng của 3 lớp mới.
+- Trang bị, nghề rèn, cấp 100, NPC, người dùng yêu cầu ngày 2026-12-21 (bản "Equipment, Blacksmithing, Level 100 and NPC AI Rework", 20 mục; luật ở đầu `shared/equipment.ts`, `smithing.ts`, `worldLevel.ts`, `milestones.ts`, `npcAi.ts`; `docs/GAME_RULES.md` §3, §7, §29, §32):
+  - Người dùng quy định: cấp 100 với mốc 5 / 20 / 40 / 60 / 80 / 100; 10 bậc đồ với cấp dùng và cấp thợ rèn cho sẵn; cấp thợ rèn tách khỏi cấp nhân vật, không ai phải làm thợ; 12 loại vũ khí; bậc, độ hiếm, chất lượng, nâng cấp tách riêng; không cân bằng bằng một hệ số chung; được phép reset tiến trình nếu xung đột.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số còn lại; tên bậc 8–10 (Anh hùng, Truyền kỳ, Thần khí, để không trùng tên độ hiếm); đồ hỏng không mất; NPC chỉ gục ngã, không chết hẳn; quái quanh nhà vẫn theo ngày, quái nơi xa theo khoảng cách; mốc tiến hóa dời thành 20 / 40 / 80; đồ rơi tối đa cấp mình + 10; NPC rèn tới bậc 4.
+- Thời gian được bảo vệ khi tạo nhân vật và quay thiên phú, người dùng yêu cầu ngày 2026-12-21 ("there's should be protected time when create characters and rolling talents"; `shared/protection.ts`, `server/src/protection.ts`, GAME_RULES §3). Do tôi (Claude) tự chọn, người dùng chưa duyệt: bảng chọn lớp thức tỉnh cũng được bảo vệ, các mốc 60 / 60 / 10 / 5 giây, 2 phút một lần, mất khi hành động. Test tạo nhân vật bằng `connect` phải đặt `lookSet = true`, `guard = null` thì mới bị đánh được.
+- Vòng quay làm lại, người dùng yêu cầu ngày 2026-12-21 ("the visual chart should be distributed the same as its percent figure and user should be the one to rolls themselves by interact with the spin … visual based instead of random rng"; `shared/wheel.ts`, `server/src/spin.ts`, `client/src/ui/wheel.ts`, GAME_RULES §26): ô rộng đúng bằng tỉ lệ, người chơi nhấn giữ rồi thả, kết quả là ô dưới kim khi dừng, không dùng `Math.random`. Do tôi (Claude) tự chọn, người dùng chưa duyệt: tách thành hai vòng (bậc, rồi thiên phú 42 ô bằng nhau), vẫn một lượt mỗi nhân vật, số liệu vật lý, server đo thời gian bằng đồng hồ của nó để không gian lận được, "Để sau" giữ lượt quay, bậc F trong lúc chưa quay.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -282,7 +291,11 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - test `server/scripts/test-dungeon.ts` và `smoke-dungeon.ts` (smoke gọi nó sau phần giao dịch).
 - Kiểm tra trên working tree lúc chỉ có phần này và SAFE_SCALE (trước khi phiên "Cân bằng boss và công cụ" bắt đầu sửa chung file):
   - `npm run typecheck` sạch; test-world 178/178; test-rules 51/51; smoke 80/80 (cổng 3981);
-  - `npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không lỗi. Mỗi lần chạy bản đồ tầng khác nhau (seed crypto), nên test tự chọn tầng có tường để thử đuổi vòng.
+  - `npm run balance -w server       # in bảng cân bằng theo cấp (thời gian hạ quái, boss, XP)
+npm run test-balance -w server  # kiểm tra bảng đó nằm trong mốc
+npm run test-equipment -w server; npm run test-npcs -w server; npm run test-awaken -w server
+# smoke từng phần: SMOKE_ONLY=house,trade,shop,classes,skills,smith,dungeon,lairs,atlas,lifecycle,reset; cổng: SMOKE_PORT
+npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không lỗi. Mỗi lần chạy bản đồ tầng khác nhau (seed crypto), nên test tự chọn tầng có tường để thử đuổi vòng.
   - E2E Chrome headless (cổng 3971) 26/26: mặc đồ bằng chuột phải, tổng công thủ, tháo đồ, công thức trang bị, nút admin mở cổng, E vào tầng 1, HUD hầm ngục, bot dọn tầng 1, cầu thang mở, nút Rời hầm ngục, bảng chọn tầng, HUD ở 1366 × 657, E 2 lần ở lối ra; không lỗi console.
 - Sửa sau E2E: thanh máu boss chuyển từ giữa trên xuống dưới ô nhiệm vụ (trước đè thanh Đói, cả với Hộ vệ cổ đại ngoài thế giới); thông báo lớn co theo khung vuông, chữ thông báo hầm ngục ngắn lại.
 - AI quái trong hầm tính đường đi bộ (BFS), không tính đường chim bay: trước đó quái hay bỏ cuộc giữa đường khi phải đi vòng tường.
@@ -370,6 +383,13 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Làm bằng 4 agent song song (T: thời gian, quái phá nhà khi vắng, chết vĩnh viễn, đăng ký; S: chỉ số %, hạn dùng, bảo quản, điện; E: Di vật, thương nhân; W: sự kiện, luật xây, chạy nhanh, quái hầm) rồi agent X dọn code cũ và viết lại `docs/GAME_RULES.md` từ code.
 - `npm run typecheck` sạch; mọi test-* qua (thêm test-lifecycle 16, test-traders 15, test-events 28); check-emoji OK. Smoke đầy đủ qua 108 bước (cổng 3936); các lượt trước hỏng một bước chập chờn khác nhau (bot bị giết, chờ thông báo đêm 2); bước giao dịch hỏng vì test so cả `fresh` đã sửa.
 - Khi đưa lên: thế giới vẫn bản 4 nên server thật (đang chạy bản cũ) sẽ tạo thế giới mới; bật chết vĩnh viễn mặc định.
+
+**Thức tỉnh lớp, trang bị + nghề rèn, cấp 100, NPC sống: xong ngày 2026-12-21; đã commit và push lên `ether`; CHƯA lên server thật.**
+- Làm bằng nhiều agent song song sau khi viết hợp đồng `shared/`: server thức tỉnh (`awaken.ts`, `mastery.ts`), giao diện thức tỉnh, server NPC (`npcAi.ts`, `settlements.ts`, `settlementRaids.ts`), giao diện NPC, server trang bị (`smithing.ts`, `durability.ts`, `weaponTraits.ts`, `shared/eqslot.ts`), cấp 100 (`worldLevel.ts`), giao diện trang bị.
+- Kiểm tra trên bản ghép: `npm run typecheck` sạch; 19 bộ test-* qua (mới: test-awaken 20, test-equipment 33, test-npcs 53, test-balance 22); check-emoji OK; smoke đầy đủ qua 110 bước (các lượt trước từng hỏng một bước chập chờn: bot cửa hàng kẹt đường, chờ npcDialog, rương ẩn). E2E Chrome headless từng phần: thức tỉnh 33/33, NPC và trận tấn công làng, giao diện rèn, thông báo lớn ở 3 cỡ màn hình; chưa có một kịch bản E2E chạy trọn sau lần sửa cuối.
+- Cân bằng lấy từ mô phỏng (`npm run balance -w server`), chưa có người chơi thật. Nhân vật tối đa mọi thứ (bậc A, thông thạo 20, đồ +5, kỹ năng) hạ Chúa ổ cùng cấp trong 18–34 giây, nhanh hơn mốc 60–150 giây nhiều.
+- Hạn chế: chưa thử điện thoại thật; ở bề ngang 390 px HUD chật (đồng hồ che thanh chỉ số, ô nhiệm vụ che nhân vật); quái phá nhà ngày cao vẫn quá dễ với người cấp cao, và vẫn khó với người mới vào muộn.
+- Khi đưa lên server thật: save cũ tự chuyển (đồ cũ thành đồ mới, lớp giữ nếu còn trong dòng hợp lệ, cuộn lớp cũ mất); cần khởi động lại server và mọi người F5.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

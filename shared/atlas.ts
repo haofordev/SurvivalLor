@@ -65,7 +65,7 @@
  *   houses, storage) plus building caches by purpose: 'medical', 'food', 'tools', 'industrial', 'police', 'water'.
  *   They stand at spots chosen by mapgen (never deep water, cliffs, inside walls, inside lairs); after one is opened a
  *   new one of the same kind appears after TREASURE_RESPAWN_SEC at a RANDOM free spot of that kind's pool (no camping).
- * - Loot is capped: skill / class scrolls at most RANDOM_CHEST_MAX_TIER (D), blueprints tier 1 only, gear rarity at
+ * - Loot is capped: skill / evolution scrolls at most RANDOM_CHEST_MAX_TIER (D), blueprints tier 1 only, gear rarity at
  *   most RANDOM_CHEST_MAX_RARITY, never relics, guardian swords or key items.
  *
  * NPCs (NpcState, ids "np<n>") in friendly settlements and camps. Static (stand at a spot, may turn). E within
@@ -258,12 +258,12 @@ export const PURPOSES: Record<BuildingPurpose, { name: string; caches: TreasureK
 
 /** TreasureTier in types.ts = TreasureKind. */
 export type TreasureKind = 'common' | 'supply' | 'cache' | 'medical' | 'food' | 'tools' | 'industrial' | 'police' | 'water';
-/** Highest skill / class scroll tier a random chest may give. */
+/** Highest skill / evolution scroll tier a random chest may give. */
 export const RANDOM_CHEST_MAX_TIER: Tier = 'D';
 /** Highest gear rarity a random chest may give. */
 export const RANDOM_CHEST_MAX_RARITY: Rarity = 2; // Hiếm (blue)
 /** Never in a random chest. */
-export const RANDOM_CHEST_BANNED: ItemId[] = ['relic', 'guardian_sword', 'lab_keycard'];
+export const RANDOM_CHEST_BANNED: ItemId[] = ['relic', 'lab_keycard'];
 
 // ---------------------------------------------------------------- Lairs
 
@@ -395,7 +395,7 @@ export function lairReward(danger: number): {
   relics: number;
   scrollChance: number;
   scrollTiers: TierWeights;
-  classScrollChance: number;
+  evoScrollChance: number;
   blueprintChance: number;
   blueprintTiers: (1 | 2 | 3)[];
   gearChance: number;
@@ -408,7 +408,7 @@ export function lairReward(danger: number): {
     relics: d + (d >= 3 ? d - 2 : 0),
     scrollChance: 0.4 + 0.1 * d,
     scrollTiers: d <= 2 ? { D: 50, C: 40, B: 10 } : d <= 4 ? { C: 45, B: 40, A: 15 } : { B: 50, A: 45, S: 5 },
-    classScrollChance: 0.05 + 0.03 * d,
+    evoScrollChance: 0.05 + 0.03 * d,
     blueprintChance: 0.35 + 0.1 * d,
     blueprintTiers: d <= 2 ? [2] : [2, 3],
     gearChance: 0.3 + 0.12 * d,
@@ -434,7 +434,7 @@ export const BOAT_ITEM: ItemId = 'boat';
 
 // ---------------------------------------------------------------- NPCs, quests, lore
 
-export type NpcRole = 'trader' | 'quest' | 'medic' | 'smith' | 'scout' | 'radio' | 'elder';
+export type NpcRole = 'trader' | 'quest' | 'medic' | 'smith' | 'scout' | 'radio' | 'elder' | 'guard' | 'hunter' | 'farmer' | 'engineer' | 'innkeeper'; // last five: living NPCs 2026-12-21, npcAi.ts
 export const NPC_ROLES: Record<NpcRole, { name: string; icon: string }> = {
   trader: { name: 'Thương nhân', icon: '💰' },
   quest: { name: 'Người nhờ việc', icon: '❗' },
@@ -443,6 +443,11 @@ export const NPC_ROLES: Record<NpcRole, { name: string; icon: string }> = {
   scout: { name: 'Trinh sát', icon: '🧭' },
   radio: { name: 'Người giữ trạm', icon: '📻' },
   elder: { name: 'Trưởng làng', icon: '👴' },
+  guard: { name: 'Lính gác', icon: '🛡️' },
+  hunter: { name: 'Thợ săn', icon: '🏹' },
+  farmer: { name: 'Nông dân', icon: '🌾' },
+  engineer: { name: 'Thợ máy', icon: '🔧' },
+  innkeeper: { name: 'Chủ quán trọ', icon: '🍲' },
 };
 export interface NpcState {
   id: string;

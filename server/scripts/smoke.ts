@@ -46,6 +46,7 @@ import { lifecycleMode } from './smoke-lifecycle';
 import { resetMode } from './smoke-reset';
 import { shopMode } from './smoke-shop';
 import { skillsMode } from './smoke-skills';
+import { smithMode } from './smoke-smith';
 import { tradeMode } from './smoke-trade';
 import { houseMode } from './smoke-v3';
 
@@ -241,7 +242,7 @@ async function main(): Promise<void> {
 
     await step('craft without materials gives an error toast', async () => {
       const mark = tester.mark();
-      tester.send({ t: 'craft', recipe: 'spear' });
+      tester.send({ t: 'craft', recipe: 'iron_axe' });
       const toast = await tester.waitFor('toast', (m) => m.level === 'error', { since: mark });
       return toast.text;
     });
@@ -315,6 +316,8 @@ async function main(): Promise<void> {
     if (want('dungeon')) await dungeonMode({ clients });
     // Active skills (smoke-skills.ts): learn, bar, cast, cooldown refusals, kept across a server restart.
     if (want('skills')) await skillsMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
+    // Blacksmithing and equipment (2026-12-21)
+    if (want('smith')) await smithMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
     // Classes (smoke-classes.ts): classless gathering, look, pathScroll refusal, class scrolls (starter items, same class refused), attributes, a skill per class, change.
     if (want('classes')) await classesMode({ clients });
     // Atlas exploration and people (smoke-atlas.ts, agent N): welcome atlas fields, chunks, discovery, NPC, quest, note, bridge.

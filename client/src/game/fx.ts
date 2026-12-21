@@ -31,7 +31,17 @@ export interface FxHint {
   boss?: boolean;
   /** The number is damage the own player took (red) rather than damage dealt (warm white). */
   self?: boolean;
+  /** Element of a staff bolt (color). */
+  bolt?: BoltTint;
 }
+
+export type BoltTint = 'fire' | 'ice' | 'spark';
+/** core, middle, trail (r,g,b). */
+const BOLT_RGB: Record<BoltTint, [string, string, string]> = {
+  fire: ['255,236,170', '255,130,40', '200,50,20'],
+  ice: ['240,252,255', '110,205,255', '60,110,230'],
+  spark: ['255,255,220', '255,232,80', '170,130,255'],
+};
 
 const FONT = '"Segoe UI", system-ui, sans-serif';
 const TEXT_LIFE_MS = 1000;
@@ -91,6 +101,7 @@ interface Proj {
   h0: number;
   h1: number;
   spin: number;
+  tint: BoltTint | null;
 }
 
 /** Lasting area effects (roots, poison cloud, heal circle, aura ring, phase shockwave, dash streak, status pop). */
@@ -164,7 +175,7 @@ export class FxLayer {
   private readonly texts = new Pool<FloatText>(() => ({ x: 0, y: 0, text: '', color: '', size: 15, crit: false, drift: 0, t0: 0, life: 0 }), MAX_TEXT);
   private readonly telegraphs = new Pool<Telegraph>(() => ({ x: 0, y: 0, r: 0, t0: 0, dur: 0 }), 24);
   private readonly ground = new Pool<Ground>(() => ({ kind: 'burst', x: 0, y: 0, r: 0, a: 0, t0: 0, dur: 0 }), MAX_GROUND);
-  private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0 }), MAX_PROJ);
+  private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0, tint: null }), MAX_PROJ);
   private readonly areas = new Pool<Area>(() => ({ kind: 'aura', x: 0, y: 0, x2: 0, y2: 0, r: 0, t0: 0, dur: 0, seed: 0, text: '' }), 48);
   private readonly parts = new Pool<Part>(() => ({ x: 0, y: 0, h: 0, vx: 0, vy: 0, vh: 0, g: 0, t0: 0, life: 0, size: 0, grow: 0, color: '' }), MAX_PARTS);
   /** Last number position: numbers landing on the same spot within a moment stack upward. */
@@ -216,7 +227,7 @@ export class FxLayer {
       case 'bolt':
       case 'bone':
       case 'spirit':
-        this.addProj(m, now);
+        this.addProj(m, now, hint.bolt);
         return;
       case 'dash':
         this.addArea('dash', m, now, 0, 380);
@@ -280,12 +291,13 @@ export class FxLayer {
     }
   }
 
-  private addProj(m: FxMsg, now: number): void {
+  private addProj(m: FxMsg, now: number, tint: BoltTint | null = null): void {
     const x2 = m.x2 ?? m.x;
     const y2 = m.y2 ?? m.y;
     const dist = Math.hypot(x2 - m.x, y2 - m.y);
     const p = this.projs.get();
     p.kind = m.kind === 'bone' && m.text === 'dark' ? 'dark' : (m.kind as ProjKind);
+    p.tint = tint;
     p.x = m.x;
     p.y = m.y;
     p.x2 = x2;
@@ -364,6 +376,33 @@ export class FxLayer {
     f.drift = (L.n % 2 ? 1 : -1) * L.n * 0.18 + (Math.random() - 0.5) * 0.15;
     f.t0 = now - L.n * 90; // stacked numbers start a little higher
     f.life = life + L.n * 90;
+  }
+
+  /** Impact sparks for callers outside S2C fx (NPC work, fixtures). */
+  sparkle(x: number, y: number, h: number, n: number, color: string, speed: number): void {
+    this.sparks(x, y, h, n, color, speed, performance.now());
+  }
+
+  /** Motes floating up around a person or structure being healed / repaired. */
+  rise(x: number, y: number, n: number, color: string): void {
+    const now = performance.now();
+    for (let i = 0; i < n; i++) {
+      const p = this.parts.get();
+      const a = Math.random() * Math.PI * 2;
+      const r = 0.1 + Math.random() * 0.3;
+      p.x = x + Math.cos(a) * r;
+      p.y = y + Math.sin(a) * r;
+      p.h = Math.random() * 0.6;
+      p.vx = 0;
+      p.vy = 0;
+      p.vh = 0.7 + Math.random() * 0.7;
+      p.g = 0;
+      p.t0 = now;
+      p.life = 550 + Math.random() * 450;
+      p.size = 1.8 + Math.random() * 1.4;
+      p.grow = 0;
+      p.color = color;
+    }
   }
 
   private sparks(x: number, y: number, h: number, n: number, color: string, speed: number, now: number): void {
@@ -840,9 +879,10 @@ export class FxLayer {
 
   /** Magic bolt (green core, purple trail), dark bolt (necromancer) or spirit dart, with a pixel trail. */
   private drawBolt(ctx: CanvasRenderingContext2D, project: Project, p: Proj, e: number, sx: number, sy: number, tilePx: number, now: number): void {
-    const core = p.kind === 'bolt' ? '200,255,170' : p.kind === 'dark' ? '230,180,255' : '230,255,250';
-    const mid = p.kind === 'bolt' ? '110,230,90' : p.kind === 'dark' ? '150,60,230' : '140,240,220';
-    const trail = p.kind === 'bolt' ? '170,90,255' : p.kind === 'dark' ? '70,20,120' : '120,200,255';
+    const t = p.tint ? BOLT_RGB[p.tint] : null;
+    const core = t ? t[0] : p.kind === 'bolt' ? '200,255,170' : p.kind === 'dark' ? '230,180,255' : '230,255,250';
+    const mid = t ? t[1] : p.kind === 'bolt' ? '110,230,90' : p.kind === 'dark' ? '150,60,230' : '140,240,220';
+    const trail = t ? t[2] : p.kind === 'bolt' ? '170,90,255' : p.kind === 'dark' ? '70,20,120' : '120,200,255';
     const px = Math.max(2, Math.round(tilePx * 0.05));
     ctx.globalCompositeOperation = 'lighter';
     // trail: pixel squares behind along the path

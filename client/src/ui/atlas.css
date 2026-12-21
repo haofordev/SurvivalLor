@@ -38,6 +38,73 @@
   animation: alertpop 0.35s ease-out;
 }
 
+/* settlement under attack (npcAi.ts SettlementAlert): one compact chip under the alert icons */
+.settle-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  box-sizing: border-box;
+  align-self: flex-start;
+  padding: 3px 9px 3px 5px;
+  border-radius: 15px;
+  background: rgba(66, 46, 14, 0.88);
+  border: 2px solid #ffb04a;
+  color: #fff0d8;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: help;
+}
+.settle-chip.hidden {
+  display: none;
+}
+.settle-chip.raid {
+  background: rgba(96, 14, 10, 0.88);
+  border-color: #ff5a46;
+}
+.settle-chip.new {
+  animation: alertpop 0.35s ease-out;
+}
+.settle-bell,
+.settle-left {
+  font-family: "Segoe UI", system-ui, var(--emoji);
+  flex: none;
+}
+.settle-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.settle-arrow {
+  flex: none;
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+  color: #ffd27a;
+}
+.settle-arrow.hidden {
+  display: none;
+}
+/* Narrow view: the name on its own line, so it stays readable. */
+@container view (max-width: 760px) {
+  .settle-chip {
+    flex-wrap: wrap;
+    row-gap: 0;
+    line-height: 16px;
+  }
+  .settle-text {
+    flex: 1 0 calc(100% - 28px);
+    width: 0;
+    white-space: nowrap;
+  }
+  .settle-arrow {
+    margin-left: 4px;
+  }
+}
+
 @keyframes alertpop {
   from {
     transform: scale(1.8);
@@ -442,6 +509,33 @@
   color: #f7e9c8;
 }
 
+/* hp, activity and first aid of the NPC (npcAi.ts) */
+.npc-vital {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 12px;
+}
+.npc-hp {
+  width: 120px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.npc-hp > div {
+  height: 100%;
+  background: #5fd35f;
+}
+.npc-hp.low > div {
+  background: #e85040;
+}
+.npc-closed {
+  font-size: 12px;
+  color: #ffb0a0;
+}
+
 .npc-say {
   padding: 10px 12px;
   border-radius: 10px;
@@ -495,6 +589,10 @@
 
 .npc-svc {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
   align-items: center;
   gap: 8px;
 }

@@ -5,8 +5,8 @@
  * - the Talent Wheel: one spin, saved to world.json BEFORE the S2C wheel goes out, a second spin refused;
  * - talents with essence: learn at F, raise one tier, level and cap refusals, reset refunds to the base tiers (out of
  *   combat only); level-ups give ESSENCE_PER_LEVEL;
- * - classes: scroll unlock (first skill free, unlocked refused), classSwitch keeps alloc + bar per class;
- * - admin progression commands (grantClass / revokeClass / grantSkill / grantTalent / addEssence / resetWheel / inspect).
+ * - (class awakening and evolutions: test-awaken.ts);
+ * - admin progression commands (grantClass / setRank / addMastery / grantSkill / grantTalent / addEssence / resetWheel / inspect).
  * No network, no ports (fake sockets, like test-rules.ts).
  *
  *   npx tsx scripts/test-progression.ts      (from server/; or: npm run test-progression -w server)
@@ -17,7 +17,6 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
   CLASS_CHANGE_COMBAT_SEC,
-  CLASS_SCROLLS,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
   ESSENCE_PER_LEVEL,
@@ -26,6 +25,7 @@ import {
   STARTER_SKILLS,
   TALENT_LEARN_ESSENCE,
   TALENT_ORDER,
+  type TalentId,
   TALENT_UPGRADE_ESSENCE,
   TIER_IDS,
   addItem,
@@ -35,7 +35,6 @@ import {
   talentRank,
   withPower,
   xpToNext,
-  type ClassId,
   type S2C,
 } from '../../shared/index';
 import type { Account } from '../src/auth';
@@ -65,7 +64,9 @@ const { PATHS } = await import('../src/config');
 const { generateMap } = await import('../src/mapgen');
 const { playerFromSave, playerToSave } = await import('../src/players');
 const { giveXp } = await import('../src/xp');
-const { applyWheel, handleWheelSpin } = await import('../src/progression');
+const { applyWheel } = await import('../src/progression');
+const { handleAwaken } = await import('../src/awaken');
+const { handleSpin } = await import('../src/spin');
 
 let passed = 0;
 let failed = 0;
@@ -146,9 +147,9 @@ await check('new character: no talents, no wheel, 0 essence, STARTER_SKILLS at l
   const p = A.p;
   assert(Object.keys(p.talents).length === 0 && p.wheel === null && !p.wheelSeen && p.essence === 0, `talents ${JSON.stringify(p.talents)} wheel ${JSON.stringify(p.wheel)}`);
   assert(STARTER_SKILLS.every((id) => p.skills[id] === 1) && Object.keys(p.skills).length === STARTER_SKILLS.length, `skills ${JSON.stringify(p.skills)}`);
-  assert(p.cls === null && p.classes.length === 0, 'classes');
+  assert(p.cls === null && p.line.length === 0 && p.rank === null && p.mastery.level === 0, 'class state');
   const self = game.selfStateFor(p);
-  assert(self.wheel === null && self.essence === 0 && Array.isArray(self.classes) && !('innate' in self) && !('talentPoints' in self), 'SelfState fields');
+  assert(self.wheel === null && self.essence === 0 && Array.isArray(self.line) && self.rank === null && self.awakenReady === false && self.mastery.level === 0 && !('innate' in self) && !('talentPoints' in self), 'SelfState fields');
 });
 
 await check('migration: old ranks + innate (+5) → tiers (rank r → TIER_IDS[r − 1]), all base; innate = wheel; unspent points → essence; classes from cls', () => {
@@ -167,16 +168,16 @@ await check('migration: old ranks + innate (+5) → tiers (rank r → TIER_IDS[r
   assert(JSON.stringify(p.talentBase) === JSON.stringify(p.talents), `base ${JSON.stringify(p.talentBase)}`);
   assert(p.wheel?.talent === 'vitality' && p.wheel.tier === p.talents.vitality && p.wheelSeen, `wheel ${JSON.stringify(p.wheel)}`);
   assert(p.essence === 2 * ESSENCE_PER_LEVEL, `essence ${p.essence}`);
-  assert(p.cls === 'warrior' && p.classes.join() === 'warrior', `classes ${p.classes}`);
+  assert(p.cls === 'warrior' && p.line.join() === 'warrior' && p.rank === p.talents.vitality && p.mastery.level === 1, `line ${p.line} rank ${p.rank}`);
   assert(p.skills.heavy_strike === 3 && !p.skills.taunt && p.skills.second_wind === 1, `skills ${JSON.stringify(p.skills)}`);
   assert(p.skillBar.join() === 'heavy_strike,,,', `bar ${p.skillBar}`);
   const e = talentEffects(p.talents, p.level);
   assert(e.maxHp > talentEffects({}, p.level).maxHp, 'vitality tier has no effect');
-  // A huge rank is capped at SSS; no innate = no wheel (spin later); overspent = no essence.
+  // Rank 3 + 5 = 8 is SS (rank 9 = SSS since the awakening round); no innate = no wheel (spin later); overspent = no essence.
   const q = playerFromSave('q', { name: 'q', level: 2, talents: { miner: 3 }, innate: 'miner', goal: 0 } as never, world);
-  assert(q.talents.miner === 'SSS' && q.essence === 0 && q.wheel?.tier === 'SSS', `capped ${JSON.stringify(q.talents)} ${q.essence}`);
+  assert(q.talents.miner === 'SS' && q.essence === 0 && q.wheel?.tier === 'SS', `capped ${JSON.stringify(q.talents)} ${q.essence}`);
   const r = playerFromSave('r', { name: 'r', level: 4, goal: 0 } as never, world);
-  assert(r.wheel === null && r.essence === 3 * ESSENCE_PER_LEVEL && r.classes.length === 0, `no innate ${JSON.stringify(r.wheel)} ${r.essence}`);
+  assert(r.wheel === null && r.essence === 3 * ESSENCE_PER_LEVEL && r.line.length === 0 && r.rank === null, `no innate ${JSON.stringify(r.wheel)} ${r.essence}`);
   // Round trip with talentV 2: nothing migrates twice.
   const save = JSON.parse(JSON.stringify(playerToSave(p)));
   assert(save.talentV === 2 && !('innate' in save) && save.essence === p.essence, `save ${JSON.stringify(save).slice(0, 120)}`);
@@ -187,36 +188,31 @@ await check('migration: old ranks + innate (+5) → tiers (rank r → TIER_IDS[r
 
 // ---------------------------------------------------------------- Wheel
 
-await check('wheel: one spin; saved to world.json before S2C wheel; tier owned + base; second spin refused; wheelSeen', async () => {
+await check('wheels: spun by the player after the awakening, once; saved to world.json before S2C wheel; tier owned + base; second spin refused; wheelSeen', async () => {
   const mark = A.msgs.length;
-  await handleWheelSpin(game, A.s, A.p);
-  const w = A.msgs.slice(mark).find((m): m is Extract<S2C, { t: 'wheel' }> => m.t === 'wheel');
+  A.p.level = 5;
+  await handleAwaken(game, A.s, A.p, { cls: 'warrior' });
+  for (const at of [0, 5000]) {
+    await handleSpin(game, A.s, A.p, 'open', at);
+    await handleSpin(game, A.s, A.p, 'hold', at + 800);
+    await handleSpin(game, A.s, A.p, 'release', at + 1300);
+  }
+  const w = A.msgs.slice(mark).find((m): m is Extract<S2C, { t: 'wheel' }> & { talent: TalentId } => m.t === 'wheel' && m.stage === 'talent');
   assert(w, 'no S2C wheel');
   assert(JSON.stringify(wheelOnDisk) === JSON.stringify({ talent: w.talent, tier: w.tier }), `world.json at send time: ${JSON.stringify(wheelOnDisk)}`);
   assert(A.p.wheel?.talent === w.talent && A.p.talents[w.talent] === w.tier && A.p.talentBase[w.talent] === w.tier && !A.p.wheelSeen, 'state');
   const m2 = A.msgs.length;
-  await handleWheelSpin(game, A.s, A.p);
-  assert(!A.msgs.slice(m2).some((m) => m.t === 'wheel') && toasts(A, m2).some((t) => t.includes('đã quay')), 'second spin');
+  await handleAwaken(game, A.s, A.p, { cls: 'ranger' });
+  assert(!A.msgs.slice(m2).some((m) => m.t === 'wheel') && toasts(A, m2).some((t) => t.includes('đã thức tỉnh')) && A.p.cls === 'warrior', 'second awakening');
   game.handleMessage(A.s, { t: 'wheelSeen' });
   assert(A.p.wheelSeen, 'wheelSeen');
   return `${w.talent} ${w.tier}`;
 });
 
-await check('wheel: rolled tier never lowers an owned / base tier (maxTier); odds roughly WHEEL_ODDS', () => {
+await check('wheel: the spun tier never lowers an owned / base tier (maxTier)', () => {
   const p = playerFromSave('w', { name: 'w', level: 1, goal: 0, talentV: 2, talents: { strength: 'S' }, talentBase: { strength: 'S' } } as never, world);
-  // rand: first call picks the tier (0 → F), second the talent (strength's index in TALENT_ORDER; round B: 42 talents).
-  let k = 0;
-  const seq = [0, (TALENT_ORDER.indexOf('strength') + 0.5) / TALENT_ORDER.length];
-  const r = applyWheel(p, () => seq[k++ % 2]);
-  assert(r.tier === 'F' && r.talent === 'strength' && p.talents.strength === 'S' && p.talentBase.strength === 'S', `${JSON.stringify(r)} ${JSON.stringify(p.talents)}`);
-  const counts: Record<string, number> = {};
-  for (let i = 0; i < 20000; i++) {
-    const q = playerFromSave('x', { name: 'x', level: 1, goal: 0, talentV: 2 } as never, world);
-    const t = applyWheel(q).tier;
-    counts[t] = (counts[t] ?? 0) + 1;
-  }
-  assert(Math.abs(counts.F / 20000 - 0.4) < 0.03 && Math.abs((counts.E ?? 0) / 20000 - 0.25) < 0.03, `odds ${JSON.stringify(counts)}`);
-  return JSON.stringify(counts);
+  applyWheel(p, { talent: 'strength', tier: 'F' });
+  assert(p.talents.strength === 'S' && p.talentBase.strength === 'S', JSON.stringify(p.talents));
 });
 
 // ---------------------------------------------------------------- Talents
@@ -270,52 +266,9 @@ await check('talents: level-up gives essence; learn at F, raise one tier, refusa
   return `refund ${refundWant}`;
 });
 
-// ---------------------------------------------------------------- Classes
-
-await check('classes: scroll unlock (first skill free + on bar, unlocked refused, kept); classSwitch keeps alloc + bar per class; save round trip', () => {
-  const p = A.p;
-  p.level = 10;
-  p.cls = null;
-  p.classes = [];
-  p.classAlloc = {};
-  p.classBars = {};
-  p.alloc = { str: 0, agi: 0, vit: 0, int: 0, end: 0 };
-  p.skills = { second_wind: 1 };
-  p.skillBar = ['second_wind', null, null, null];
-  p.inv = emptyInventory(INV_SIZE);
-  p.lastCombatSim = -1e9;
-  const use = (cls: ClassId) => {
-    addItem(p.inv, CLASS_SCROLLS[cls], 1);
-    game.handleMessage(A.s, { t: 'use', slot: p.inv.findIndex((x) => x?.item === CLASS_SCROLLS[cls]) });
-  };
-  use('warrior');
-  assert(p.cls === 'warrior' && p.classes.join() === 'warrior' && p.skills.heavy_strike === 1 && p.skillBar[0] === 'heavy_strike', `warrior ${JSON.stringify(p.skills)} ${p.skillBar}`);
-  p.alloc = { ...p.alloc, str: 6 };
-  p.skillBar = ['heavy_strike', 'second_wind', null, null];
-  const mark = A.msgs.length;
-  use('warrior');
-  assert(countItem(p.inv, CLASS_SCROLLS.warrior) === 1 && toasts(A, mark).some((t) => t.includes('Đã mở khóa lớp này')), 'unlocked refused');
-  p.inv = emptyInventory(INV_SIZE);
-  use('ranger');
-  assert(p.cls === 'ranger' && p.classes.join() === 'warrior,ranger' && p.alloc.str === 0 && p.skillBar.join() === 'piercing_arrow,,,', `ranger ${JSON.stringify(p.alloc)} ${p.skillBar}`);
-  assert(countItem(p.inv, 'arrow') === 0, 'arrows on a second class');
-  p.alloc = { ...p.alloc, agi: 4 };
-  game.handleMessage(A.s, { t: 'classSwitch', cls: 'warrior' });
-  assert(p.cls === 'warrior' && p.alloc.str === 6 && p.alloc.agi === 0 && p.skillBar.join() === 'heavy_strike,second_wind,,', `switch ${JSON.stringify(p.alloc)} ${p.skillBar}`);
-  assert(p.classAlloc.ranger?.agi === 4 && p.classBars.ranger?.[0] === 'piercing_arrow', 'ranger stored');
-  // A bar with a skill of another class or two ultimates is cleaned for the active class.
-  p.skills = { ...p.skills, earthshatter: 1, piercing_arrow: 1 };
-  const save = JSON.parse(JSON.stringify(playerToSave(p)));
-  save.skillBar = ['piercing_arrow', 'earthshatter', 'heavy_strike', null];
-  const back = playerFromSave('alice', save, world);
-  assert(back.cls === 'warrior' && back.classes.join() === 'warrior,ranger' && back.classAlloc.ranger?.agi === 4 && back.classBars.ranger?.[0] === 'piercing_arrow', `loaded ${JSON.stringify(back.classAlloc)}`);
-  assert(back.skillBar.join() === ',earthshatter,heavy_strike,' && back.alloc.str === 6, `loaded bar ${back.skillBar}`);
-  return `classes ${p.classes}`;
-});
-
 // ---------------------------------------------------------------- Admin
 
-await check('admin: grantClass / revokeClass / grantSkill / grantTalent / addEssence / resetWheel / inspect (by username or nickname)', () => {
+await check('admin: grantClass / setRank / addMastery / grantSkill / grantTalent / addEssence / resetWheel / inspect (by username or nickname)', () => {
   const p = A.p;
   const cmd = (m: Record<string, unknown>) => {
     const mark = ADM.msgs.length;
@@ -333,12 +286,16 @@ await check('admin: grantClass / revokeClass / grantSkill / grantTalent / addEss
   cmd({ cmd: 'addEssence', name: 'ali nick', n: -1e5 });
   assert(p.essence === 0, 'addEssence by nickname, floor 0');
   assert(cmd({ cmd: 'addEssence', name: 'nobody', n: 1 }).some((t) => t.includes('Không tìm thấy')), 'unknown player');
+  cmd({ cmd: 'grantClass', name: 'alice', cls: 'guardian' });
+  assert(p.cls === 'guardian' && p.line.join() === 'warrior,guardian' && p.skills.shield_bash === 1 && p.skills.heavy_strike === 1, `grantClass extends ${p.line}`);
   cmd({ cmd: 'grantClass', name: 'alice', cls: 'druid' });
-  assert(p.classes.includes('druid') && p.cls === 'warrior' && p.skills.nature_burst === 1, `grantClass ${p.cls} ${p.classes}`);
-  cmd({ cmd: 'grantClass', name: 'alice', cls: 'guardian', activate: true });
-  assert(String(p.cls) === 'guardian' && p.skills.shield_bash === 1, 'grantClass activate');
-  cmd({ cmd: 'revokeClass', name: 'alice', cls: 'guardian' });
-  assert(!p.classes.includes('guardian') && p.cls === p.classes[0] && !p.skills.shield_bash, `revoke active → ${p.cls}`);
+  assert(String(p.cls) === 'druid' && p.line.join() === 'healer,druid' && p.skills.nature_burst === 1 && !p.skills.shield_bash, `grantClass replaces ${p.line}`);
+  cmd({ cmd: 'setRank', name: 'alice', rank: 'SS' });
+  assert(p.rank === 'SS', 'setRank');
+  assert(cmd({ cmd: 'setRank', name: 'alice', rank: 'Z' }).some((t) => t.includes('không hợp lệ')) && p.rank === 'SS', 'setRank bad');
+  const ap = p.power.attrPoints;
+  cmd({ cmd: 'addMastery', name: 'alice', xp: 80 + 110 + 140 });
+  assert(p.mastery.level === 4 && p.power.attrPoints === ap + 2, `addMastery ${p.mastery.level} points ${ap} → ${p.power.attrPoints}`);
   cmd({ cmd: 'grantSkill', name: 'alice', skill: 'battle_focus', level: 4 });
   assert(p.skills.battle_focus === 4, 'grantSkill');
   cmd({ cmd: 'grantSkill', name: 'alice', skill: 'battle_focus', level: 0 });
@@ -349,7 +306,8 @@ await check('admin: grantClass / revokeClass / grantSkill / grantTalent / addEss
   cmd({ cmd: 'grantTalent', name: 'alice', talent: 'forager', tier: null });
   assert(!p.talents.forager && !p.talentBase.forager, 'grantTalent null');
   cmd({ cmd: 'resetWheel', name: 'alice' });
-  assert(p.wheel === null && !p.wheelSeen, 'resetWheel');
+  assert(p.wheel === null && !p.wheelSeen && p.cls === null && p.line.length === 0 && p.rank === null && Number(p.mastery.level) === 0 && !p.skills.nature_burst, 'resetWheel');
+  assert(cmd({ cmd: 'addMastery', name: 'alice', xp: 10 }).some((t) => t.includes('chưa thức tỉnh')), 'addMastery on a Survivor');
   const text = cmd({ cmd: 'inspect', name: 'alice' }).find((t) => t.includes('Tinh hoa'));
   assert(text && text.includes('Lớp:') && text.includes('Vòng quay: chưa quay'), `inspect ${text}`);
   return text.split('\n')[1];

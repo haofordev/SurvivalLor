@@ -1,6 +1,6 @@
 /** In-game admin panel. */
-import { CLASSES, CLASS_IDS, ITEMS, SKILLS, SKILL_IDS, SKILL_MAX_LEVEL, STACK_MAX, TALENTS, TALENT_ORDER, TIERS, TIER_IDS } from '../../../shared/index';
-import type { AdminCommand, ClassId, ItemId, LairState, S2C, SkillId, TalentId, Tier } from '../../../shared/index';
+import { EQ_FAMILIES, EQ_TIERS, PLAN_FAMILIES, PLAN_TIERS, SMITH_MAX, planId, CLASSES, CLASS_IDS, ITEMS, SKILLS, SKILL_IDS, SKILL_MAX_LEVEL, STACK_MAX, STAGE_NAMES, CLASS_STAGE, TALENTS, TALENT_ORDER, TIERS, TIER_IDS } from '../../../shared/index';
+import type { PlanId, AdminCommand, ClassId, ItemId, LairState, S2C, SkillId, TalentId, Tier } from '../../../shared/index';
 import { el } from '../util/dom';
 import { accountTools } from './accounts';
 import { RegistrationTools } from './registration';
@@ -217,18 +217,24 @@ export class AdminPanel extends Panel {
 
   /**
    * Progression tools (2026-12-18, tiered classes / skills / talents) on an ONLINE player by username or nickname:
-   * grant / revoke a class, set a skill level (0 removes), set a talent tier (also its base tier), add essence, let
-   * the player spin the Talent Wheel again, inspect (S2C adminInspect shows here).
+   * set the class (line), the class rank, add mastery XP, set a skill level (0 removes), set a talent tier (also its base tier), add essence, reset
+   * the awakening (class, rank, wheel), inspect (S2C adminInspect shows here).
    */
   private progressionTools(): HTMLElement {
     const name = el('input', { type: 'text', placeholder: 'Tên người chơi', maxLength: 32, autocomplete: 'off' });
-    const cls = el('select', {}, CLASS_IDS.map((id) => el('option', { value: id, text: `${CLASSES[id].icon} ${CLASSES[id].name} (${CLASSES[id].tier}${CLASSES[id].hidden ? ' · bí ẩn' : ''})` })));
-    const activate = el('input', { type: 'checkbox', checked: true });
+    const cls = el('select', {}, CLASS_IDS.map((id) => el('option', { value: id, text: `${CLASSES[id].icon} ${CLASSES[id].name} (giai đoạn ${CLASS_STAGE[id]} · ${STAGE_NAMES[CLASS_STAGE[id]]})` })));
+    const rank = el('select', {}, TIER_IDS.map((t) => el('option', { value: t, text: `Bậc lớp ${t}` })));
+    const mastery = el('input', { type: 'number', min: 1, value: 1000, class: 'qty-input', title: 'XP thông thạo' });
     const skill = el('select', {}, SKILL_IDS.map((id) => el('option', { value: id, text: `${SKILLS[id].icon} ${SKILLS[id].name} (${SKILLS[id].tier}${SKILLS[id].tree === 'common' ? '' : ` · ${CLASSES[SKILLS[id].tree as ClassId].name}`})` })));
     const skillLv = el('input', { type: 'number', min: 0, max: SKILL_MAX_LEVEL, value: 1, class: 'qty-input', title: `Cấp 1–${SKILL_MAX_LEVEL}, 0 = xóa` });
     const talent = el('select', {}, TALENT_ORDER.map((id) => el('option', { value: id, text: `${TALENTS[id].icon} ${TALENTS[id].name}` })));
     const tier = el('select', {}, [...TIER_IDS.map((t) => el('option', { value: t, text: TIERS[t].name })), el('option', { value: '', text: '— Xóa' })]);
     const essence = el('input', { type: 'number', value: 10, class: 'qty-input', title: 'Số âm để bớt' });
+    const smithLv = el('input', { type: 'number', min: 1, max: SMITH_MAX, value: 20, class: 'qty-input', title: `Cấp thợ rèn 1–${SMITH_MAX}` });
+    const plan = el('select', {}, [
+      el('option', { value: 'all', text: 'Mọi bản vẽ' }),
+      ...EQ_FAMILIES.flatMap((f) => PLAN_TIERS.map((t) => el('option', { value: planId(f, t), text: `Bản vẽ ${PLAN_FAMILIES[f].name} · bậc ${t} ${EQ_TIERS[t].name}` }))),
+    ]);
     const who = (): string | null => {
       const n = name.value.trim();
       if (!n) toast('Nhập tên người chơi', 'error');
@@ -240,26 +246,37 @@ export class AdminPanel extends Panel {
       const cmd = f(n);
       if (cmd) this.send(cmd);
     };
-    for (const input of [name, skillLv, essence] as HTMLElement[]) {
+    for (const input of [name, skillLv, essence, mastery, smithLv] as HTMLElement[]) {
       input.addEventListener('keydown', (e) => {
         e.stopPropagation();
         if (e.key === 'Escape') input.blur();
       });
     }
-    for (const sel of [cls, skill, talent, tier]) sel.addEventListener('change', () => sel.blur());
+    for (const sel of [cls, rank, skill, talent, tier, plan]) sel.addEventListener('change', () => sel.blur());
     const btn = (text: string, onclick: () => void, extra = '') => el('button', { class: `btn btn-small ${extra}`, text, onclick });
     return el('div', { class: 'admin-prog' }, [
-      el('div', { class: 'section-title', text: 'Lớp, kỹ năng, thiên phú (người đang online)' }),
+      el('div', { class: 'section-title', text: 'Lớp, kỹ năng, thiên phú, thợ rèn (người đang online)' }),
       el('div', { class: 'row' }, [
         name,
         btn('🔎 Xem', run((n) => ({ cmd: 'inspect', name: n }))),
-        btn('🎡 Cho quay lại', run((n) => ({ cmd: 'resetWheel', name: n }))),
+        btn('✨ Cho thức tỉnh lại', run((n) => ({ cmd: 'resetWheel', name: n }))),
       ]),
       el('div', { class: 'row' }, [
         cls,
-        el('label', { class: 'check' }, [activate, el('span', { text: 'Dùng luôn' })]),
-        btn('➕ Mở lớp', run((n) => ({ cmd: 'grantClass', name: n, cls: cls.value as ClassId, activate: activate.checked })), 'btn-primary'),
-        btn('➖ Bỏ lớp', run((n) => ({ cmd: 'revokeClass', name: n, cls: cls.value as ClassId })), 'btn-danger'),
+        btn('🧬 Đặt lớp', run((n) => ({ cmd: 'grantClass', name: n, cls: cls.value as ClassId })), 'btn-primary'),
+      ]),
+      el('div', { class: 'row' }, [
+        rank,
+        btn('🏅 Đặt bậc lớp', run((n) => ({ cmd: 'setRank', name: n, rank: rank.value as Tier }))),
+        mastery,
+        btn('📖 Thêm XP thông thạo', run((n) => {
+          const xp = Math.floor(Number(mastery.value));
+          if (!(xp > 0)) {
+            toast('Nhập số XP lớn hơn 0', 'error');
+            return null;
+          }
+          return { cmd: 'addMastery', name: n, xp };
+        })),
       ]),
       el('div', { class: 'row' }, [
         skill,
@@ -289,7 +306,20 @@ export class AdminPanel extends Panel {
           return { cmd: 'addEssence', name: n, n: k };
         })),
       ]),
-      el('div', { class: 'hint', text: 'Cuộn kỹ năng 📃 và Mảnh kỹ năng 🧩 tặng ở mục "Tặng vật phẩm". Đặt cấp kỹ năng bỏ qua yêu cầu lớp và cấp; bậc thiên phú đặt cũng là bậc gốc.' }),
+      el('div', { class: 'row' }, [
+        smithLv,
+        btn('⚒ Đặt cấp thợ rèn', run((n) => {
+          const level = Math.floor(Number(smithLv.value));
+          if (!(level >= 1 && level <= SMITH_MAX)) {
+            toast(`Cấp thợ rèn từ 1 đến ${SMITH_MAX}`, 'error');
+            return null;
+          }
+          return { cmd: 'setSmith', name: n, level };
+        })),
+        plan,
+        btn('📐 Dạy bản vẽ', run((n) => ({ cmd: 'givePlan', name: n, plan: plan.value as PlanId | 'all' }))),
+      ]),
+      el('div', { class: 'hint', text: 'Đặt lớp bỏ qua mọi điều kiện (chưa có bậc thì thành bậc F). Thức tỉnh lại: về Người sống sót, mất lớp, bậc, thông thạo. Cuộn tiến hóa 📜, Cuộn kỹ năng 📃 và Mảnh kỹ năng 🧩 tặng ở mục "Tặng vật phẩm". Đặt cấp kỹ năng bỏ qua yêu cầu lớp và cấp; bậc thiên phú đặt cũng là bậc gốc.' }),
       this.inspectOut,
     ]);
   }

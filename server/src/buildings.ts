@@ -15,6 +15,7 @@ import {
   REPAIR_COST_FRACTION,
   REPAIR_RANGE,
   STATION_RANGE,
+  STATION_RANK,
   XP_REWARDS,
   addItem,
   adjustedBuildCost,
@@ -76,13 +77,19 @@ export function stationNear(game: Game, p: Player, station: StationType): boolea
   return !!stationBuildingNear(game, p, station);
 }
 
+/** Building type `t` does the job of `station`: the same one, or a better smithing station (STATION_RANK, 2026-12-21). */
+function servesAs(t: StationType | undefined, station: StationType): boolean {
+  if (!t || t === station) return t === station;
+  return hasKey(STATION_RANK, t) && hasKey(STATION_RANK, station) && STATION_RANK[t] >= STATION_RANK[station];
+}
+
 /** The nearest building giving `station` within STATION_RANGE, optionally only own / town ones. */
 export function stationBuildingNear(game: Game, p: Player, station: StationType, ownOnly = false): Building | undefined {
   const range = STATION_RANGE;
   let best: Building | undefined;
   let bestD = Infinity;
   for (const b of game.world.buildingsNear(p.x, p.y, range + 1)) {
-    if (BUILDINGS[b.type].station !== station) continue;
+    if (!servesAs(BUILDINGS[b.type].station, station)) continue;
     if (ownOnly && !sharedWith(game, b, p.key)) continue;
     const d = Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y);
     if (d <= range && d < bestD) {
@@ -165,6 +172,11 @@ export function handleBuild(game: Game, s: Session, p: Player, m: Msg): Building
     return null;
   }
   const def = BUILDINGS[type];
+  // The forges (smithing.ts SMITH_STATIONS) need a blacksmith level; everyone in the town may use them then.
+  if (def.smith && p.smith.level < def.smith) {
+    game.toast(s, `Cần cấp thợ rèn ${def.smith} để xây ${def.name} (bạn đang cấp ${p.smith.level})`, 'error');
+    return null;
+  }
   const cost = adjustedBuildCost(def.cost, p.eff);
   if (!canAfford(p.inv, cost)) {
     game.toast(s, `Thiếu nguyên liệu: cần ${costText(cost)}`, 'error');

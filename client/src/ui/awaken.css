@@ -1,0 +1,715 @@
+/*
+ * Survivor awakening, class rank, mastery, evolution path (2026-12-18). Four properties that must never look alike:
+ * rank = crest in the rank color (.rank-emblem), stage = diamonds in the class color (.stage-mark), character level =
+ * round gold orb (.ch-level-orb), mastery = blue-violet bar (.ch-mastery).
+ */
+
+.hidden.ch-h,
+.ch-rank-info.hidden,
+.ch-mastery.hidden {
+  display: none;
+}
+
+/* ------------------------------------------------------------ class rank crest */
+
+.rank-emblem {
+  --s: 34px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--s);
+  height: calc(var(--s) * 1.14);
+  filter: drop-shadow(0 0 calc(var(--s) / 7) var(--tier-glow, transparent));
+}
+
+.rank-emblem::before,
+.rank-emblem::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(50% 0, 100% 14%, 100% 62%, 50% 100%, 0 62%, 0 14%);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tier-color, #777) 60%, #fff), var(--tier-color, #777) 45%, color-mix(in srgb, var(--tier-color, #777) 55%, #000));
+}
+
+.rank-emblem::after {
+  inset: calc(var(--s) * 0.075);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tier-color, #777) 32%, #17120c), #17120c 85%);
+}
+
+.rank-emblem b {
+  position: relative;
+  z-index: 1;
+  margin-top: calc(var(--s) * -0.1);
+  font-size: calc(var(--s) * 0.5);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.5px;
+  color: color-mix(in srgb, var(--tier-color, #999) 75%, #fff);
+  text-shadow: 0 1px 0 #000;
+}
+
+.rank-emblem[data-len='2'] b {
+  font-size: calc(var(--s) * 0.42);
+}
+
+.rank-emblem[data-len='3'] b {
+  font-size: calc(var(--s) * 0.33);
+}
+
+.rank-emblem.big {
+  --s: 66px;
+}
+
+.rank-emblem.mini {
+  --s: 19px;
+}
+
+.rank-emblem.mini b {
+  font-size: 11px;
+}
+
+.rank-emblem.mini[data-len='2'] b {
+  font-size: 9px;
+}
+
+.rank-emblem.mini[data-len='3'] b {
+  font-size: 7px;
+}
+
+/* ------------------------------------------------------------ class stage */
+
+.stage-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #d6c8a8;
+  white-space: nowrap;
+}
+
+.stage-gems {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.stage-gems i {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: 1px solid color-mix(in srgb, var(--cls, #999) 70%, #fff);
+}
+
+.stage-gems i.on {
+  background: var(--cls, #bbb);
+}
+
+/* ------------------------------------------------------------ identity card (panel O) */
+
+.ch-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.ch-nostage {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ch-id {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ch-rank,
+.ch-level {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 7px 4px 5px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ch-id small {
+  font-size: 10.5px;
+  color: #c9b78f;
+}
+
+.ch-level-orb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  margin: auto;
+  border-radius: 50%;
+  font-size: 20px;
+  font-weight: 800;
+  color: #2a1d08;
+  background: radial-gradient(circle at 35% 28%, #fff0c0, #e8c060 45%, #8a6420);
+  box-shadow: 0 0 0 2px #2a1d0d, 0 0 0 3px #a8843c;
+}
+
+.ch-xp {
+  width: 80%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.ch-xp i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+}
+
+.ch-mastery {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(90, 100, 200, 0.14);
+  border: 1px solid rgba(140, 150, 240, 0.35);
+}
+
+.ch-mastery-h {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #c8ccf4;
+}
+
+.ch-mastery-bar {
+  position: relative;
+  display: block;
+  height: 13px;
+  margin-top: 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.ch-mastery-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(180deg, #8d96f0, #5a62c0);
+}
+
+.ch-mastery-bar small {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  font-size: 10px;
+  line-height: 13px;
+  color: #fff;
+  text-shadow: 0 1px 1px #000;
+}
+
+.ch-rank-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.ch-rank-lines {
+  display: grid;
+  gap: 2px;
+}
+
+.rank-trait {
+  display: flex;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.22);
+  opacity: 0.6;
+}
+
+.rank-trait.on {
+  opacity: 1;
+  background: rgba(255, 216, 74, 0.1);
+}
+
+.rank-trait small {
+  color: var(--muted);
+}
+
+.rank-trait-icon {
+  font-family: var(--emoji);
+}
+
+/* ------------------------------------------------------------ class path (panel O, full width) */
+
+.ch-path-h {
+  margin-top: 14px;
+}
+
+.cpath {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.cpath-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.cpath-step {
+  color: #c9b78f;
+}
+
+.cpath-step.now {
+  font-weight: 800;
+  color: color-mix(in srgb, var(--cls) 60%, #fff);
+}
+
+.cpath-arrow {
+  color: var(--gold-dim);
+}
+
+.cpath-tree {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cpath-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cpath-col-h {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-bottom: 4px;
+  font-size: 11.5px;
+  color: #c9b78f;
+  border-bottom: 1px solid rgba(232, 192, 96, 0.18);
+}
+
+.cpath-basics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cpath-node {
+  --cls: #888;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid color-mix(in srgb, var(--cls) 40%, #2a2118);
+}
+
+.cpath-node-icon {
+  font-family: var(--emoji);
+  font-size: 20px;
+  flex: none;
+}
+
+.cpath-node-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.cpath-node b {
+  font-size: 13px;
+  color: color-mix(in srgb, var(--cls) 50%, #fff);
+}
+
+.cpath-node small {
+  font-size: 11px;
+  color: #b8ab8c;
+}
+
+.cpath-node:hover {
+  border-color: var(--cls);
+}
+
+.cpath-node.sel {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.cpath-node.now {
+  background: color-mix(in srgb, var(--cls) 26%, rgba(0, 0, 0, 0.4));
+  border-color: var(--cls);
+}
+
+.cpath-node.now small,
+.cpath-node.done small {
+  color: #8fe07a;
+}
+
+.cpath-node.next.ok {
+  border-color: var(--gold);
+  box-shadow: 0 0 14px rgba(232, 192, 96, 0.4);
+}
+
+.cpath-node.next.ok small {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.cpath-basics .cpath-node.later {
+  opacity: 1;
+}
+
+.cpath-node.later {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+.cpath-basics .cpath-node.later {
+  border-style: solid;
+}
+
+.cpath-node.closed {
+  opacity: 0.38;
+}
+
+.cpath-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 12px;
+}
+
+.cpath-sub {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--gold);
+}
+
+.cpath-need,
+.cpath-about {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.26);
+  font-size: 12.5px;
+}
+
+.cpath-about {
+  border: 1px solid color-mix(in srgb, var(--cls) 30%, transparent);
+}
+
+.cpath-about-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.cpath-about-h b {
+  color: color-mix(in srgb, var(--cls) 55%, #fff);
+}
+
+.need-row {
+  display: grid;
+  grid-template-columns: 16px 20px minmax(0, 1fr);
+  gap: 5px;
+  align-items: baseline;
+}
+
+.need-row.ok .need-mark {
+  color: var(--ok);
+}
+
+.need-row.bad {
+  color: #ffb0a4;
+}
+
+.need-row.bad .need-mark {
+  color: var(--bad);
+}
+
+.need-row.skipped {
+  color: var(--muted);
+}
+
+.need-icon {
+  font-family: var(--emoji);
+}
+
+.cpath-desc {
+  margin-top: 4px;
+}
+
+.cpath-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+}
+
+.cpath-shortcut.on {
+  color: #ffe9b0;
+}
+
+.cpath-evolve {
+  margin-top: 4px;
+  min-height: 40px;
+}
+
+.cpath-evolve.confirm,
+.cp-start.confirm {
+  color: #fff;
+  background: linear-gradient(180deg, #c8622a, #8a3a14);
+  border-color: #ffb070;
+}
+
+.cpath-awaken {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(232, 192, 96, 0.2);
+}
+
+.cpath-awaken > div:first-child {
+  flex: 1 1 260px;
+}
+
+.cpath-awaken.ready {
+  border-color: var(--gold);
+  background: linear-gradient(90deg, rgba(232, 192, 96, 0.2), rgba(0, 0, 0, 0.28));
+}
+
+.ch-awaken-btn {
+  min-height: 42px;
+  padding: 0 22px;
+  font-size: 15px;
+}
+
+.cpath-goal {
+  position: relative;
+  flex: 0 1 220px;
+  min-width: 160px;
+  height: 18px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.cpath-goal-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(180deg, #e8c060, #a8843c);
+}
+
+.cpath-goal span {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 18px;
+  text-shadow: 0 1px 1px #000;
+}
+
+@media (max-width: 760px) {
+  .cpath-tree {
+    grid-template-columns: 1fr;
+  }
+  .cpath-basics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cpath-detail {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ------------------------------------------------------------ awakening screen */
+
+.cc-main b,
+.cp-card-next b {
+  color: var(--gold);
+}
+
+.cp-card-next {
+  font-size: 12px;
+  color: #d6c8a8;
+}
+
+.class-picker.mode-awaken .cp-cards {
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+}
+
+.class-picker.mode-awaken .cp-body {
+  min-height: auto;
+}
+
+@media (max-width: 1000px) {
+  /* The cards first, then the preview and a button that stays in reach while scrolling. */
+  .class-picker.mode-awaken .cp-side {
+    order: 1;
+    position: sticky;
+    bottom: -20px;
+    z-index: 2;
+    background: #1d1711;
+    border-color: rgba(232, 192, 96, 0.4);
+  }
+  .class-picker.mode-awaken .cp-stage,
+  .class-picker.mode-awaken .cp-role {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------ HUD */
+
+.awaken-hint {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  margin: 3px 0;
+  padding: 5px 16px 5px 11px;
+  border-radius: 10px;
+  font: inherit;
+  text-align: left;
+  color: #fff3d0;
+  cursor: pointer;
+  pointer-events: auto;
+  background: linear-gradient(180deg, rgba(122, 88, 28, 0.95), rgba(60, 42, 14, 0.95));
+  border: 1px solid var(--gold);
+  animation: awaken-pulse 1.6s ease-in-out infinite alternate;
+}
+
+.awaken-hint.hidden {
+  display: none;
+}
+
+.awaken-hint-icon {
+  font-family: var(--emoji);
+  font-size: 22px;
+}
+
+.awaken-hint b,
+.awaken-hint small {
+  display: block;
+  line-height: 1.2;
+}
+
+.awaken-hint small {
+  font-size: 11.5px;
+  color: #e6d3a4;
+}
+
+@keyframes awaken-pulse {
+  to {
+    box-shadow: 0 0 20px rgba(232, 192, 96, 0.75);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .awaken-hint {
+    animation: none;
+  }
+}
+
+/* Class icon + rank crest: a pill instead of the 22 px disc. */
+.class-chip {
+  gap: 4px;
+  width: auto;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 12px;
+}
+
+.class-chip.evo-ready {
+  box-shadow: 0 0 0 2px var(--gold), 0 0 12px rgba(232, 192, 96, 0.8);
+}
+
+.sk-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 12px;
+}
+
+@media (max-width: 720px) {
+  .sk-cap {
+    margin-left: 6px;
+  }
+}
+
+/* Wide screens: the preview and the confirm button follow the scroll of the class cards. */
+@media (min-width: 1001px) {
+  .class-picker.mode-awaken .cp-side {
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+}
+
+/* Protected time (shared/protection.ts): over the look picker, the awakening, the wheel and the HUD. */
+.protect-chip {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 5px 14px;
+  border: 1px solid #8fd0ff;
+  border-radius: 999px;
+  background: rgba(16, 40, 62, 0.94);
+  color: #dff2ff;
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.protect-chip.hidden {
+  display: none;
+}
+
+/* The chip owns the top centre: toasts start below it while it shows. */
+body:has(.protect-chip:not(.hidden)) .toasts {
+  top: 46px;
+}
+
+@media (max-width: 720px) {
+  body:has(.protect-chip:not(.hidden)) .class-picker {
+    box-sizing: border-box;
+    padding-top: 46px;
+  }
+}

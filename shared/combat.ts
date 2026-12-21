@@ -4,12 +4,14 @@
  * Outgoing (player → monster), every modifier applied exactly once, in this order (playerHitDamage):
  *   base weapon damage (ItemDef.damage, FIST)
  *   × weapon rarity (RARITIES[rar].mult, rarity.ts)
+ *   × weapon quality (QUALITIES[q].mult, equipment.ts)
  *   × weapon upgrade (1 + ITEM_LEVEL_DAMAGE · lvl, shop.ts)
  *   × Strength talent (TalentEffects.damageMult)
  *   × class + attributes for the damage type (power.ts typeMult: melee STR, ranged AGI, magic INT, class passives)
  *     × (1 + warrior crowd bonus)
  *   × gear Attack (gearAtkMult(PowerStats.atk) = 1 + atk / 100, gear.ts; atk affixes included)
  *   × skill multiplier (skills.ts, 1 for a normal hit)
+ *   × weapon trait (combo, charge, backstab: weaponTraits.ts on the server; 1 = none)
  *   × statuses (attacker's rage, target's mark + the ranger's mark bonus; status.ts)
  *   × target armor (armorMult(monster armor, PowerStats.pen))
  *   × critical (PowerStats.critMult on a crit, 1 otherwise)
@@ -25,6 +27,7 @@
  * The server is authoritative: it rolls crits and computes every number here; the client only shows fx.
  */
 import { FIST, ITEMS, MONSTERS } from './data';
+import { EQ_BASES, eqOf, type WeaponCat, type WeaponTrait } from './equipment';
 import { gearAtkMult, gearDefMult } from './gear';
 import { ITEM_LEVEL_DAMAGE } from './shop';
 import { RARITIES } from './rarity';
@@ -71,9 +74,15 @@ export interface WeaponStats {
   knockback: number;
   /** Bow / staff: ammo item (null = none needed: the druid staff), projectile speed, magic (staff bolt: magic damage). */
   ranged: { range: number; ammo: ItemId | null; speed: number; magic: boolean } | null;
+  /** Weapon category and its special behavior (equipment.ts); null for tools and bare hands. */
+  cat: WeaponCat | null;
+  trait: WeaponTrait | null;
 }
 
+/** `held`: pass the item of usableSlot (eqslot.ts): a broken or too-high-level weapon is bare hands (null). */
 export function weaponStats(held: ItemId | null): WeaponStats {
+  const eq = eqOf(held);
+  const w = eq ? EQ_BASES[eq.base].weapon : undefined;
   const d = held ? ITEMS[held] : null;
   const ranged = d?.ranged ? { range: d.ranged.range, ammo: d.ranged.ammo ?? null, speed: d.ranged.speed ?? COMBAT.arrowSpeed, magic: !!d.ranged.magic } : null;
   const isWeapon = !!d?.damage;
@@ -86,6 +95,8 @@ export function weaponStats(held: ItemId | null): WeaponStats {
     animMs: (isWeapon && d!.animMs) || 220,
     knockback: (isWeapon && d!.knockback) || 0,
     ranged,
+    cat: eq && w ? (eq.base as WeaponCat) : null,
+    trait: w?.trait ?? null,
   };
 }
 
@@ -95,6 +106,8 @@ export interface HitInputs {
   base: number;
   /** Rarity of the held weapon (0 = common; missing = 0). */
   rarity?: Rarity;
+  /** Quality multiplier of the held weapon (qualityMult); missing = 1. */
+  quality?: number;
   /** Upgrade level of the held weapon (0..5). */
   upgrade: number;
   /** TalentEffects.damageMult. */
@@ -105,6 +118,8 @@ export interface HitInputs {
   gearAtk: number;
   /** Skill damage multiplier, 1 for a normal hit. */
   skillMult: number;
+  /** Weapon trait multiplier (combo finisher, charge, backstab); missing = 1. */
+  traitMult?: number;
   /** Statuses: attacker's rage (1 + power) × target's mark (statusVulnMult, + ranger markBonus); missing = 1. */
   statusMult?: number;
   /** Target monster armor and the attacker's penetration (armorMult); missing = 0. */
@@ -120,11 +135,13 @@ export function playerHitDamage(h: HitInputs): number {
   const raw =
     h.base *
     (RARITIES[h.rarity ?? 0]?.mult ?? 1) *
+    (h.quality ?? 1) *
     (1 + ITEM_LEVEL_DAMAGE * Math.max(0, h.upgrade)) *
     h.strengthMult *
     (h.classMult ?? 1) *
     gearAtkMult(h.gearAtk) *
     h.skillMult *
+    (h.traitMult ?? 1) *
     (h.statusMult ?? 1) *
     armorMult(h.armor ?? 0, h.pen ?? 0) *
     (h.crit ? (h.critMult ?? COMBAT.critMult) : 1);

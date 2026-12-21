@@ -18,7 +18,6 @@ import {
   addItem,
   craftOnceItems,
   isNight,
-  sanitizeAttrAlloc,
   type BannerKind,
   type ChatChannel,
   type ItemId,
@@ -33,11 +32,15 @@ import { BossSystem, clearLair } from './boss';
 import { builtCount, handleBuild, handleBuildRepair, handleDemolish } from './buildings';
 import { alertsFor } from './alerts';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
-import { handleAttrAdd, handleAttrReset, handleClassSwitch, handlePathScroll, handleLook, handleReforge } from './classes';
-import { clampClassAllocs, handleProgressionAdmin, handleWheelSeen, handleWheelSpin } from './progression';
+import { handleAttrAdd, handleAttrReset, handleLook, handleReforge } from './classes';
+import { handleAwaken, handleEvolve } from './awaken';
+import { handleProgressionAdmin } from './progression';
+import { handleSpin, handleWheelSeen } from './spin';
+import { ENDS_PROTECTION, endProtection, handleAwakenOpen, protectOnEnter } from './protection';
 import { PATHS, type GameConfig } from './config';
 import { DungeonSystem } from './dungeons';
 import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
+import { cancelJob, handleNpcForge, handleRepairItem, handleSmithCancel, handleSmithCraft, updateSmithing } from './smithing';
 import { HouseSystem } from './houses';
 import { log, logError } from './log';
 import type { GeneratedMap } from './mapgen';
@@ -61,6 +64,7 @@ import {
   handleDiscard,
   handleUse,
   loadSkills,
+  cleanAlloc,
   publicState,
   refreshEffects,
   selfState,
@@ -95,7 +99,7 @@ import { clockMult, giveSurvivalKit, handleFish, handleSleep, handleWake, nightS
 import { isInt, isItemId, itemLabel } from './util';
 import { clockPaused, deliverRaidReports, handleLifecycleAdmin, onEnterWorld } from './lifecycle';
 import { buildingState, type Building, type World } from './world';
-import { handleTalent, handleTalentReset } from './xp';
+import { handleTalent, handleTalentReset, payMilestones } from './xp';
 
 export interface Session {
   readonly ws: WebSocket;
@@ -142,11 +146,14 @@ const DUNGEON_BLOCKED = new Set([
   'drink',
   'itemUpgrade',
   'gearUpgrade',
+  'smithCraft',
+  'repairItem',
+  'npcForge',
   'sleep',
   'fish',
 ]);
 /** C2S messages that wake a sleeping player (survival.ts) and stop fishing. */
-const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter']);
+const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'repairItem', 'npcForge']);
 const STOP_FISHING = new Set([...WAKING, 'select', 'swap', 'sleep']);
 
 export interface GameOptions {
@@ -258,6 +265,7 @@ export class Game {
     loadPart('bridges', () => this.bridges.load(ex.bridges)); // atlas (agent N)
     loadPart('quests', () => this.quests.load(ex.quests)); // atlas (agent N)
     loadPart('traders', () => this.traders.load(ex.traders)); // economy round (agent E)
+    loadPart('settlement NPCs', () => this.npcs.ai.load(ex.npcs));
     this.boss.setup();
     if (opts.generated) {
       this.sites.init(opts.generated.sites);
@@ -497,6 +505,7 @@ export class Game {
     if (this.sessions.get(s.key) !== s) return; // already replaced or kicked
     this.sessions.delete(s.key);
     if (s.player) this.dungeons.onLeaveGame(s.player);
+    if (s.player) cancelJob(this, s.player); // materials back; the job never runs on without its smith
     s.inWorld = false;
     s.openChest = null;
     this.trades.onLeave(s.key);
@@ -537,6 +546,7 @@ export class Game {
     const p = this.getOrCreatePlayer(s);
     // Reconnecting (or replacing an old tab) while on a dungeon floor: back out at the gate first.
     if (p.dungeon) this.dungeons.onLeaveGame(p);
+    cancelJob(this, p); // a job left over from a replaced tab
     let newHouse = false;
     try {
       newHouse = this.houses.ensureHouse(p);
@@ -555,7 +565,9 @@ export class Game {
     s.player = p;
     s.inWorld = true;
     s.openChest = null;
+    protectOnEnter(this, p);
     this.sendWelcome(s, p);
+    payMilestones(this, p); // milestones.ts: rewards not paid yet (old characters, a bag that was full)
     onEnterWorld(this, s, p); // lifecycle.ts (agent T): pending raid reports, the death screen, birth day
     if (newHouse) {
       this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Đây là Lõi nhà: hồi sinh, cất đồ, ngủ. Thu gỗ, đá rồi xây tường quanh nhà trước khi trời tối.');
@@ -604,6 +616,7 @@ export class Game {
       landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks(), ...this.events.landmarks()],
       ...this.explore.welcomeFields(s, p), // atlas fields (agent N)
     });
+    this.npcs.ai.sendFixtures(s, p); // living NPCs 2026-12-21
   }
 
   // ---------------------------------------------------------------- Open / close
@@ -625,6 +638,7 @@ export class Game {
     this.trades.closeAll();
     // Everyone comes back out of the dungeons (at their gate) and every dungeon and gate ends: they are never saved.
     this.dungeons.closeAll();
+    for (const p of this.players.values()) cancelJob(this, p);
     this.open = false;
     for (const s of this.sessions.values()) {
       s.inWorld = false;
@@ -670,6 +684,7 @@ export class Game {
       this.toast(s, 'Không làm được trong hầm ngục', 'error');
       return;
     }
+    if (p.guard && ENDS_PROTECTION.has(m.t as string)) endProtection(p); // protected time ends when they act
     // Survival: acting wakes a sleeper; acting or switching items stops fishing.
     if (typeof m.t === 'string') {
       if (p.surv.sleeping && WAKING.has(m.t)) wake(this, p, 'Bạn đã thức dậy');
@@ -691,6 +706,15 @@ export class Game {
         return handleUnequip(this, s, p, m);
       case 'gearUpgrade':
         return handleGearUpgrade(this, s, p, m);
+      // Blacksmithing (smithing.ts, 2026-12-21)
+      case 'smithCraft':
+        return handleSmithCraft(this, s, p, m);
+      case 'smithCancel':
+        return handleSmithCancel(this, p);
+      case 'repairItem':
+        return handleRepairItem(this, s, p, m);
+      case 'npcForge':
+        return handleNpcForge(this, s, p, m);
       // Dungeons (hầm ngục)
       case 'dungeonEnter':
         return this.dungeons.handleEnter(s, p, m);
@@ -759,17 +783,20 @@ export class Game {
         return handleSkillUpgrade(this, s, p, m);
       case 'scrollCraft':
         return handleScrollCraft(this, s, p, m);
-      // Tiered progression 2026-12-18 (progression.ts): Talent Wheel, class switch
-      case 'wheelSpin':
-        void handleWheelSpin(this, s, p).catch((err: unknown) => logError('wheelSpin failed:', err));
+      // Awakening round 2026-12-18 (awaken.ts): Class Awakening, the wheels (spin.ts), evolutions
+      case 'awaken':
+        void handleAwaken(this, s, p, m).catch((err: unknown) => logError('awaken failed:', err));
         return;
+      case 'evolve':
+        return handleEvolve(this, s, p, m);
       case 'wheelSeen':
-        return handleWheelSeen(p);
-      case 'classSwitch':
-        return handleClassSwitch(this, s, p, m);
+        return handleWheelSeen(this, p);
+      case 'spin':
+        void handleSpin(this, s, p, m.do).catch((err: unknown) => logError('spin failed:', err));
+        return;
+      case 'awakenOpen':
+        return handleAwakenOpen(this, s, p, m.open);
       // Classes, look, attributes, reforge (RPG overhaul 2026-12-18)
-      case 'pathScroll':
-        return handlePathScroll(this, s, p, m);
       case 'look':
         return handleLook(this, s, p, m);
       case 'attrAdd':
@@ -829,6 +856,10 @@ export class Game {
         return this.npcs.handleTalk(s, p, m);
       case 'npcService':
         return this.npcs.handleService(s, p, m);
+      case 'npcHelp': // living NPCs 2026-12-21 (npcAi.ts)
+        return this.npcs.ai.handleHelp(s, p, m);
+      case 'fixtureRepair':
+        return this.npcs.ai.handleRepair(s, p, m);
       case 'questAccept':
         return this.quests.handleAccept(s, p, m);
       case 'questAbandon':
@@ -965,8 +996,7 @@ export class Game {
         p.level = m.level;
         p.xp = 0;
         loadSkills(p, p.skills, p.skillBar);
-        p.alloc = sanitizeAttrAlloc(p.alloc, p.level); // a lower level: attribute points that no longer fit are refunded
-        clampClassAllocs(p, (v) => sanitizeAttrAlloc(v, p.level));
+        p.alloc = cleanAlloc(p, p.alloc); // a lower level: attribute points that no longer fit are refunded
         refreshEffects(p);
         if (!p.dead) {
           p.hp = p.eff.maxHp;
@@ -974,6 +1004,7 @@ export class Game {
           p.stamina = p.eff.maxStamina;
         }
         log(`Admin ${s.name} set ${target.name} to level ${m.level}`);
+        payMilestones(this, p);
         this.toast(s, `Đã đặt ${target.name} lên cấp ${m.level}`);
         return;
       }
@@ -1151,6 +1182,7 @@ export class Game {
     updateNodeRegrowth(this, dt);
     this.treasures.update(dt);
     this.trades.update();
+    updateSmithing(this, dt);
     // Atlas (agent N)
     this.explore.tick(dt);
     this.nodeStream.tick(dt);
@@ -1208,7 +1240,8 @@ export class Game {
         .map((o) => o.st);
       const treasures = e.zone === undefined ? this.treasures.visibleTo(e.p) : [];
       const notes = e.zone === undefined ? this.notes.visibleTo(e.p) : []; // atlas (agent N)
-      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}), ...(notes.length ? { notes } : {}) });
+      const npcs = e.zone === undefined ? this.npcs.ai.liveFor(e.p) : [];
+      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}), ...(notes.length ? { notes } : {}), ...(npcs.length ? { npcs } : {}) });
     }
   }
 

@@ -3,7 +3,7 @@
  * Completing a goal pays its reward (XP + coins) and starts the next one; goals that are
  * already met when they start complete at once.
  */
-import { BLUEPRINTS, ITEMS, STORY, addItem, countItem, ownsItem, type BuildingType, type ItemId, type StoryGoal } from '../../shared/index';
+import { BLUEPRINTS, EQ_BASES, ITEMS, STORY, addItem, countItem, eqOf, ownsItem, type BuildingType, type ItemId, type StoryGoal } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
 import type { Player } from './players';
@@ -12,11 +12,18 @@ import { giveXp } from './xp';
 
 type StoryEvent =
   | { kind: 'craft'; item: ItemId }
-  | { kind: 'repair' | 'treasure' | 'trade' | 'night' | 'bloodMoon' | 'boss' | 'sleep' | 'harvest' };
+  | { kind: 'repair' | 'treasure' | 'trade' | 'night' | 'bloodMoon' | 'boss' | 'sleep' | 'harvest' | 'mend' | 'defend' };
 
 /** Places discovered so far (atlas exploration, N's Player.found; 0 until that field exists). */
 function foundOf(p: Player): number {
   return (p as unknown as { found?: number }).found ?? 0;
+}
+
+/** A ranged or magic weapon (equipment.ts). */
+function isRanged(item: ItemId): boolean {
+  const e = eqOf(item);
+  const w = e ? EQ_BASES[e.base].weapon : undefined;
+  return !!w && w.type !== 'melee';
 }
 
 export class StorySystem {
@@ -34,6 +41,7 @@ export class StorySystem {
     if (c.kind === 'kill') return Math.min(p.goalKills, c.qty);
     if (c.kind === 'place') return Math.min(this.ownCount(p, c.building), c.qty ?? 1);
     if (c.kind === 'explore') return Math.min(foundOf(p), c.qty);
+    if (c.kind === 'level') return Math.min(p.level, c.level);
     return 0;
   }
 
@@ -47,6 +55,23 @@ export class StorySystem {
   /** Re-checks state goals ('have', 'place', 'explore', 'lair'); called periodically and after relevant actions. */
   check(p: Player): void {
     this.advance(p, null);
+  }
+
+  /** Restored durability of an item: at a station or by a smith NPC (smithing.ts). */
+  onMend(p: Player): void {
+    this.advance(p, { kind: 'mend' });
+  }
+
+  /** Rewarded for a settlement raid (settlementRaids.ts). */
+  onDefend(p: Player): void {
+    this.advance(p, { kind: 'defend' });
+  }
+
+  /** Every item the player owns: bag, worn, home storage. */
+  private owned(p: Player): ItemId[] {
+    const out: ItemId[] = [];
+    for (const s of [...p.inv, ...Object.values(p.equip)]) if (s) out.push(s.item);
+    return [...out, ...this.game.storedTools(p.key)];
   }
 
   /** Slept (woken after a while or rested; survival.ts wake). */
@@ -76,11 +101,6 @@ export class StorySystem {
     this.advance(p, { kind: 'trade' });
   }
 
-  /** Claimed the class scroll (C2S pathScroll). */
-  onPath(p: Player): void {
-    this.advance(p, null);
-  }
-
   onBossShare(p: Player): void {
     this.advance(p, { kind: 'boss' });
   }
@@ -108,8 +128,8 @@ export class StorySystem {
         return countItem(p.inv, c.item) >= c.qty;
       case 'kill':
         return p.goalKills >= c.qty;
-      case 'path':
-        return p.pathClaimed;
+      case 'awaken':
+        return p.cls !== null;
       case 'place':
         // Owning qty (default 1) placed buildings of that type counts (built earlier too).
         return this.ownCount(p, c.building) >= (c.qty ?? 1);
@@ -124,8 +144,12 @@ export class StorySystem {
         // Owning one counts at any check: tools are crafted only while you own none (craftOnce), so a player
         // whose bow sits in the house storage could otherwise never finish the goal.
         if ((ev?.kind === 'craft' && ev.item === c.item) || ownsItem(p.inv, this.game.storedTools(p.key), c.item)) return true;
-        // RPG overhaul 2026-12-18: the "Cung tên" goal (a ranged weapon) also accepts the druid staff.
-        return c.item === 'bow' && ownsItem(p.inv, this.game.storedTools(p.key), 'wood_staff');
+        // An equipment weapon stands for its kind: any ranged or magic weapon counts for a bow, any tier.
+        return isRanged(c.item) && this.owned(p).some(isRanged);
+      case 'equip':
+        return this.owned(p).some((i) => (eqOf(i)?.tier ?? 0) >= c.tier);
+      case 'level':
+        return p.level >= c.level;
       default:
         return ev?.kind === c.kind;
     }

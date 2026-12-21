@@ -271,6 +271,11 @@ function testSeed(seed: number): void {
   game.openWorld('test-events');
   A.p = A.s.player!;
   B.p = B.s.player!;
+  // Past the look picker: a character still choosing is in protected time (shared/protection.ts).
+  for (const c of [A, B]) {
+    c.p.lookSet = true;
+    c.p.guard = null;
+  }
   world.day = 5;
   game.events.auto = false;
   (game.mobs as unknown as { spawn: () => void }).spawn = () => {};
@@ -368,7 +373,7 @@ function testSeed(seed: number): void {
     for (const kind of Object.keys(MONSTERS) as MonsterKind[]) {
       if (isBossKind(kind) || MONSTERS[kind].behavior === 'passive') continue;
       const m = game.mobs.create(kind, arena.x, arena.y, 1, 1);
-      AI.applyTier(m, 'champion', 5, 0, () => 0); // index 0 = swift
+      AI.applyTier(m, 'champion', () => 0); // index 0 = swift
       const v = game.mobs.speedOf(m);
       if (v > worst) {
         worst = v;
@@ -408,7 +413,7 @@ function testSeed(seed: number): void {
     A.p.y = arena.y;
     assert(spotFree(world, A.p.x, A.p.y), 'A spot');
     const m = game.mobs.create('wolf', arena.x, arena.y, 1, 1);
-    AI.applyTier(m, 'elite', 5, 0, () => 0.99);
+    AI.applyTier(m, 'elite', () => 0.99);
     m.noBurn = true;
     game.monsters.set(m.id, m);
     const from = A.msgs.length;

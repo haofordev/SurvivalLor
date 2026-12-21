@@ -14,10 +14,7 @@ import {
   CLASSES,
   AFFIXES,
   GEAR_PART_INFO,
-  GEAR_SET_BONUS,
-  GEAR_TIERS,
   ITEMS,
-  ITEM_LEVEL_DAMAGE,
   ITEM_MAX_LEVEL,
   RARITIES,
   affixLabel,
@@ -37,14 +34,29 @@ import {
   cropOf,
   DUPLICATE_FRAGMENTS,
   SKILLS,
-  SKILL_MAX_LEVEL,
+  CLASS_STAGE,
+  STAGE_NAMES,
+  evolutionTo,
   TIERS,
   skillLearnBlock,
   skillOfScroll,
   CURRENCY_USES,
+  DUR_WARN,
+  EQ_BASES,
+  EQ_TIERS,
+  PLAN_FAMILIES,
+  PLAN_SOURCES,
+  QUALITIES,
+  SMITH_MATERIALS,
+  eqOf,
+  slotDur,
+  slotMaxDur,
+  slotQuality,
 } from '../../../shared/index';
-import type { AffixId, ClassId, Cost, Equipment, Inventory, ItemId, NodeKind, Slot, SkillRanks } from '../../../shared/index';
+import type { AffixId, ClassId, Cost, EqFamily, EqTier, Equipment, Inventory, ItemId, NodeKind, Slot, SkillRanks } from '../../../shared/index';
 import { el } from '../util/dom';
+import { durColor, inlineIcon, itemCard, pieceDamage, setItemIcon } from './itemCard';
+import { needRows, type EvolutionCtx } from './classPath';
 import { paintTier } from './tier';
 import type { TipContent, TipLine } from './tooltip';
 import './shop.css';
@@ -55,6 +67,8 @@ import './fresh.css';
 export const GATHER_LABEL: Record<string, string> = {
   tree: '🌲 Chặt cây',
   rock: '⛏️ Đập đá',
+  iron_vein: '⛏️ Đào quặng sắt',
+  copper_vein: '⛏️ Đào quặng đồng',
   bush: '🌿 Hái bụi cây',
   herb: '🌱 Hái thảo dược',
   mushroom: '🍄 Hái nấm',
@@ -77,6 +91,11 @@ export interface ItemContext {
   getEquip(): Equipment | undefined;
   /** The held hotbar slot. */
   getHeld(): Slot | null | undefined;
+  /** Character level and class (equipment level requirement, class use). */
+  getLevel(): number;
+  getClass(): ClassId | null;
+  /** Learned equipment plans (SelfState.plans). */
+  getPlans(): readonly string[];
 }
 
 let ctx: ItemContext | null = null;
@@ -131,15 +150,40 @@ function survivalLines(d: (typeof ITEMS)[keyof typeof ITEMS]): TipLine[] {
 
 export interface ProgressContext {
   level: number;
+  /** The class line (skills of every class in it can be learned). */
   classes: readonly ClassId[];
   skills: SkillRanks;
+  /** Highest skill level of the own class rank (awakening.ts rankSkillMaxLevel). */
+  skillMax: number;
+  /** For the evolution scroll requirements. */
+  evo: EvolutionCtx;
 }
 
-/** The own level, unlocked classes and owned skills, for the skill scroll tooltips ("Đã học", "Cần lớp"…). */
+/** The own level, class line and owned skills, for the skill scroll tooltips ("Đã học", "Cần lớp"…). */
 let progress: () => ProgressContext | null = () => null;
 
 export function setProgressContext(get: (() => ProgressContext) | null): void {
   progress = get ?? (() => null);
+}
+
+/** Tooltip lines of an evolution scroll: the class it leads to and every requirement (met / missing). */
+function evoLines(cls: ClassId): TipLine[] {
+  const c = CLASSES[cls];
+  const stage = CLASS_STAGE[cls];
+  const e = evolutionTo(cls);
+  const out: TipLine[] = [
+    { text: `${c.icon} Tiến hóa thành ${c.name} · giai đoạn ${stage} (${STAGE_NAMES[stage]})`, color: c.color },
+    `${c.role}. ${c.desc}`,
+    `✦ ${c.passive}`,
+  ];
+  const p = progress();
+  if (e && p) {
+    out.push({ text: 'Điều kiện', cls: 'head' });
+    if (p.evo.line.includes(cls)) out.push({ text: '✔ Bạn đã qua lớp này', cls: 'good' });
+    else for (const r of needRows(e, p.evo)) out.push({ text: `${r.ok ? '✔' : '✘'} ${r.icon} ${r.text}`, cls: r.ok ? 'good' : 'bad' });
+  } else if (e) out.push(`Cần: ${e.from.map((x) => CLASSES[x].name).join(' / ')}, cấp ${e.level}, thông thạo ${e.mastery}`);
+  out.push({ text: 'F / chuột phải: mở Con đường lớp (cuộn chỉ mất khi tiến hóa)', cls: 'muted' });
+  return out;
 }
 
 /** Tooltip lines of a skill scroll item. */
@@ -157,9 +201,9 @@ function scrollLines(item: ItemId): TipLine[] {
     const lv = p.skills[id] ?? 0;
     const block = skillLearnBlock(id, p.level, p.classes, p.skills);
     if (block === 'owned') {
-      out.push({ text: `✔ Đã học (cấp ${lv}/${SKILL_MAX_LEVEL})`, cls: 'good' });
+      out.push({ text: `✔ Đã học (cấp ${lv}/${p.skillMax})`, cls: 'good' });
       out.push(`♻ Trùng: dùng để đổi thành ${DUPLICATE_FRAGMENTS[d.tier]} ${ITEMS.skill_fragment.icon} ${ITEMS.skill_fragment.name}`);
-    } else if (block === 'class') out.push({ text: `🔒 Cần lớp ${d.tree === 'common' ? '' : CLASSES[d.tree].name} (mở khóa bằng Cuộn lớp)`, cls: 'bad' });
+    } else if (block === 'class') out.push({ text: `🔒 Cần lớp ${d.tree === 'common' ? '' : CLASSES[d.tree].name} trong con đường lớp của bạn`, cls: 'bad' });
     else if (block === 'level') out.push({ text: `🔒 Cần cấp ${d.unlockLevel}`, cls: 'bad' });
     else if (block === 'disabled') out.push({ text: '⛔ Kỹ năng đang tắt', cls: 'bad' });
     else out.push({ text: 'F / chuột phải: học kỹ năng (cấp 1)', cls: 'good' });
@@ -175,7 +219,6 @@ export function setScrollTier(root: HTMLElement | null, slot: Slot | null | unde
   root.classList.toggle('sk-tier', !!id);
   if (id) paintTier(root, SKILLS[id].tier);
   else {
-    // Only the variables: data-tier may belong to setGearTier (gear tier 1..3).
     root.style.removeProperty('--tier-color');
     root.style.removeProperty('--tier-glow');
   }
@@ -208,11 +251,9 @@ export function slotNameEl(slot: Slot, cls = 'item-name'): HTMLElement {
   return e;
 }
 
-/** Weapon damage of a slot: base × rarity × upgrade (talents, class and attributes not included). */
+/** Weapon damage of a slot: base × rarity × quality × upgrade (talents, class and attributes not included). */
 export function slotDamage(slot: Slot): number {
-  const d = ITEMS[slot.item];
-  if (!d.damage) return 0;
-  return Math.round(d.damage * RARITIES[slotRarity(slot)].mult * (1 + ITEM_LEVEL_DAMAGE * slotLevel(slot)));
+  return ITEMS[slot.item].damage ? pieceDamage(slot) : 0;
 }
 
 function sumAff(slot: Slot | null | undefined): Partial<Record<AffixId, number>> {
@@ -270,8 +311,57 @@ export interface ItemTipOpts {
   noCompare?: boolean;
 }
 
+let cardKey = '';
+let cardEl: HTMLElement | null = null;
+/** Card tooltip of an equipment piece, compared with the held weapon / the worn piece of its slot. */
+function cardTip(slot: Slot, extra: string | undefined, opts: ItemTipOpts): TipContent {
+  const d = ITEMS[slot.item];
+  let other: Slot | null | undefined;
+  let what = '';
+  if (ctx && !opts.noCompare) {
+    if (d.gear) {
+      other = ctx.getEquip()?.[d.gear.part] ?? null;
+      what = other ? 'So với đang mặc' : `Ô ${GEAR_PART_INFO[d.gear.part].name} đang trống`;
+    } else {
+      const held = ctx.getHeld();
+      other = held && held !== slot && ITEMS[held.item].kind === 'weapon' ? held : undefined;
+      what = 'So với đang cầm';
+    }
+    if (other === slot) other = undefined;
+  }
+  const level = ctx?.getLevel();
+  const cls = ctx?.getClass() ?? null;
+  const key = JSON.stringify([slot, other === undefined ? 0 : other, level, cls]);
+  if (key !== cardKey || !cardEl) {
+    cardKey = key;
+    cardEl = itemCard(slot, { level, cls, other, otherWhat: what });
+  }
+  const lines: TipLine[] = [];
+  if (extra) lines.push(extra);
+  else if (d.gear) lines.push({ text: 'Mặc: chuột phải trong Túi đồ (I)', cls: 'muted' });
+  return { title: '', color: slotRarity(slot) > 0 ? rarityColor(slot) : undefined, node: cardEl, lines };
+}
+
+/** Smithing materials (where they come from) and equipment plans. */
+function smithLines(item: ItemId): TipLine[] {
+  const m = (SMITH_MATERIALS as Record<string, { from: string }>)[item];
+  if (m) return [{ text: '⚒ Nguyên liệu rèn trang bị', cls: 'head' }, `Có từ: ${m.from}`];
+  const plan = ITEMS[item].plan;
+  if (!plan) return [];
+  const [fam, t] = plan.split('_t') as [EqFamily, string];
+  const tier = Number(t) as EqTier;
+  const known = ctx?.getPlans().includes(plan);
+  return [
+    { text: `Dạy rèn bậc ${tier} · ${EQ_TIERS[tier].name}: ${Object.values(EQ_BASES).filter((b) => b.family === fam).map((b) => b.name).join(', ')}`, color: EQ_TIERS[tier].color },
+    `Nhóm ${PLAN_FAMILIES[fam].name} · cần thợ rèn cấp ${EQ_TIERS[tier].smith} để rèn`,
+    { text: `Có từ: ${PLAN_SOURCES[tier] ?? '—'}`, cls: 'muted' },
+    known ? { text: '✔ Đã biết: giữ lại để bán, giao dịch', cls: 'good' } : { text: 'F / chuột phải: học (mất bản vẽ)', cls: 'good' },
+  ];
+}
+
 export function itemTip(slot: Slot | null | undefined, extra?: string, opts: ItemTipOpts = {}): TipContent | null {
   if (!slot) return null;
+  if (eqOf(slot.item)) return cardTip(slot, extra, opts);
   const d = ITEMS[slot.item];
   const lvl = slotLevel(slot);
   const rar = slotRarity(slot);
@@ -289,17 +379,14 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (d.stamina) lines.push(`⚡ +${d.stamina}% thể lực`);
   lines.push(...survivalLines(d));
   if (d.cleanse) lines.push('🧴 Giải độc, cầm máu, dập lửa (hết Trúng độc, Chảy máu, Bỏng)');
-  if (d.classScroll) {
-    const c = CLASSES[d.classScroll];
-    lines.push({ text: `${c.icon} Lớp ${c.name} · bậc ${c.tier} (${TIERS[c.tier].name}) · ${c.role}`, color: TIERS[c.tier].color });
-    lines.push(`📜 Dùng (F khi cầm, chuột phải) để mở khóa ${c.icon} ${c.name} và chuyển sang lớp này (cần 10 giây không chiến đấu). Cuộn mất đi. Lần đầu mở khóa được tặng kỹ năng đầu tiên của lớp`);
-    lines.push(`✦ ${c.passive}`);
-    const p = progress();
-    if (p?.classes.includes(d.classScroll)) lines.push({ text: '✔ Đã mở khóa lớp này: đổi lớp ở bảng Nhân vật (O)', cls: 'good' });
-    if (c.hidden) lines.push({ text: '❔ Lớp bí ẩn', cls: 'muted' });
-    if (d.bound) lines.push({ text: '🔒 Khóa với nhân vật: không giao dịch, không bán', cls: 'bad' });
-  }
+  if (d.evoScroll) lines.push(...evoLines(d.evoScroll));
   if (d.skillScroll) lines.push(...scrollLines(slot.item));
+  lines.push(...smithLines(slot.item));
+  const maxDur = slotMaxDur(slot);
+  if (maxDur) {
+    const left = slotDur(slot);
+    lines.push({ text: left <= 0 ? `💔 HỎNG (0/${maxDur}): như tay không. Sửa ở bàn chế tạo hoặc nhờ thợ rèn` : `🔧 Độ bền ${left}/${maxDur}`, cls: left / maxDur < DUR_WARN ? 'bad' : undefined });
+  }
   // Economy round (agent E): what each currency-like item is for (shared/traders.ts CURRENCY_USES).
   const uses = CURRENCY_USES[slot.item];
   if (uses) lines.push(uses);
@@ -351,36 +438,32 @@ export function gearStatText(st: { atk: number; def: number }): string {
 export function gearTipLines(slot: Slot): string[] {
   const g = ITEMS[slot.item].gear;
   if (!g) return [];
-  const lvl = slotLevel(slot);
-  // Clothing (cloak): no set, warmth / rain lines come from survivalLines.
-  if (g.part === 'cloak') {
-    const lines = [`◆ Quần áo · ô ${GEAR_PART_INFO.cloak.name}`, gearStatText(gearPieceStats(slot))];
-    lines.push('Mặc / tháo: chuột phải trong Túi đồ (I)');
-    return lines;
-  }
-  const lines = [`◆ ${GEAR_TIERS[g.tier].name} · ô ${GEAR_PART_INFO[g.part].name}`, gearStatText(gearPieceStats(slot))];
-  if (lvl < ITEM_MAX_LEVEL) lines.push(`Lên +${lvl + 1}: ${gearStatText(gearPieceStats({ ...slot, lvl: lvl + 1 }))}`);
-  const set = GEAR_SET_BONUS[g.tier];
-  lines.push(`✨ Đủ bộ 4 món ${GEAR_TIERS[g.tier].name}: +${set.atk} công, +${set.def} thủ`);
-  lines.push('Mặc / tháo: chuột phải trong Túi đồ (I) · cầm trên tay thì không có tác dụng');
-  return lines;
+  // Clothing (cloak); equipment pieces have their own card (itemCard.ts). Warmth / rain lines come from survivalLines.
+  return [`◆ Quần áo · ô ${GEAR_PART_INFO[g.part].name}`, gearStatText(gearPieceStats(slot)), 'Mặc / tháo: chuột phải trong Túi đồ (I)'];
 }
 
 /**
- * Colors a slot-like element by the gear tier of its item (`gear` class + --gear-color), or clears it
- * (tier 0 = not a gear piece). Used for every slot drawn by renderSlot and for craft icons.
+ * Equipment tier on a slot-like element: a small "T4" badge in the tier color, with a colored quality mark (◆) when the
+ * piece is not of normal quality. The border stays the rarity's. null clears it.
  */
-export function setGearTier(root: HTMLElement | null, tier: number): void {
+export function setTierBadge(root: HTMLElement | null, slot: Slot | null | undefined): void {
   if (!root) return;
-  const def = tier > 0 ? GEAR_TIERS[tier as 1 | 2 | 3] : undefined;
-  root.classList.toggle('gear', !!def);
-  if (def) {
-    root.style.setProperty('--gear-color', def.color);
-    root.dataset.tier = String(tier);
-  } else {
-    root.style.removeProperty('--gear-color');
-    delete root.dataset.tier;
+  const e = slot ? eqOf(slot.item) : null;
+  let b = root.querySelector<HTMLElement>(':scope > .slot-tier');
+  if (!slot || !e) {
+    b?.remove();
+    return;
   }
+  if (!b) {
+    b = el('span', { class: 'slot-tier' });
+    root.append(b);
+  }
+  const q = slotQuality(slot);
+  const sig = `${e.tier}|${q}`;
+  if (b.dataset.sig === sig) return;
+  b.dataset.sig = sig;
+  b.style.setProperty('--c', EQ_TIERS[e.tier].color);
+  b.replaceChildren(`T${e.tier}`, q !== 1 ? el('i', { text: q === 0 ? '▾' : '◆', style: `color:${QUALITIES[q].color}` }) : '');
 }
 
 /** Colors a slot-like element by item rarity (`rar` class + --rar-color + data-rar), or clears it (0). */
@@ -397,11 +480,6 @@ export function setRarity(root: HTMLElement | null, rarity: number): void {
   }
 }
 
-/** Gear tier of a slot's item (0 when it is not gear). */
-export function slotGearTier(slot: Slot | null | undefined): number {
-  return slot ? (ITEMS[slot.item].gear?.tier ?? 0) : 0;
-}
-
 /** Ingredient chips "🌳 3/6", green when enough, red otherwise. */
 export function costChips(cost: Cost, inv: Inventory): HTMLElement {
   const wrap = el('span', { class: 'cost' });
@@ -411,8 +489,7 @@ export function costChips(cost: Cost, inv: Inventory): HTMLElement {
       el('span', {
         class: `chip ${have >= need ? 'ok' : 'bad'}`,
         title: ITEMS[item].name,
-        text: `${ITEMS[item].icon} ${have}/${need}`,
-      }),
+      }, [inlineIcon(item), ` ${have}/${need}`]),
     );
   }
   return wrap;
@@ -423,12 +500,12 @@ export function costText(cost: Cost): string {
   return (Object.entries(cost) as [ItemId, number][]).map(([item, n]) => `${ITEMS[item].icon}${n}`).join(' ');
 }
 
-/** Signature of a slot's identity beyond item and count (level, rarity, affixes). */
+/** Signature of a slot's identity beyond item and count (level, rarity, affixes, quality, durability). */
 export function slotExtraSig(s: Slot | null | undefined): string {
   if (!s) return '';
   // Freshness bucket (agent S): re-render the fresh bar about every 2 %.
   const f = perishable(s.item) ? `f${Math.round(freshFrac(s) * 50)}` : '';
-  return `${s.lvl ?? 0}${s.rar ? `r${s.rar}` : ''}${s.aff ? `a${s.aff.map((a) => `${a.id}${a.v}`).join('')}` : ''}${f}`;
+  return `${s.lvl ?? 0}${s.q !== undefined ? `q${s.q}` : ''}${s.dur !== undefined ? `d${s.dur}` : ''}${s.rar ? `r${s.rar}` : ''}${s.aff ? `a${s.aff.map((a) => `${a.id}${a.v}`).join('')}` : ''}${f}`;
 }
 
 /** Signature of item counts, upgrade levels and rarities, used to skip redundant re-renders. */
@@ -462,15 +539,38 @@ export function setLevelBadge(root: HTMLElement | null, lvl: number): void {
 
 /** Fills a slot element (expects .slot-icon and .slot-qty children of the same .slot). */
 export function renderSlot(icon: HTMLElement, qty: HTMLElement, slot: Slot | null | undefined): void {
-  icon.textContent = slot ? ITEMS[slot.item].icon : '';
+  setItemIcon(icon, slot?.item);
   const n = slot && slot.qty > 1 ? slot.qty : 0;
   qty.textContent = n ? String(n) : '';
   qty.classList.toggle('big', n >= 1000);
   setLevelBadge(icon.parentElement, slotLevel(slot));
-  setGearTier(icon.parentElement, slotGearTier(slot));
+  setTierBadge(icon.parentElement, slot);
   setRarity(icon.parentElement, slotRarity(slot));
   setScrollTier(icon.parentElement, slot);
   setFreshBar(icon.parentElement, slot);
+  setDurBar(icon.parentElement, slot);
+}
+
+/** Durability bar of a tool, weapon or armor piece: only drawn when it is worn down; a broken one is marked. */
+export function setDurBar(root: HTMLElement | null, slot: Slot | null | undefined): void {
+  if (!root) return;
+  let bar = root.querySelector<HTMLElement>(':scope > .slot-dur');
+  const max = slotMaxDur(slot);
+  const d = max ? slotDur(slot) : 0;
+  const broken = max > 0 && d <= 0;
+  root.classList.toggle('broken', broken);
+  root.classList.toggle('dur-low', max > 0 && !broken && d / max < DUR_WARN);
+  if (!max || d >= max) {
+    bar?.remove();
+    return;
+  }
+  if (!bar) {
+    bar = el('div', { class: 'slot-dur' }, [el('div', { class: 'slot-dur-fill' })]);
+    root.append(bar);
+  }
+  const fill = bar.firstElementChild as HTMLElement;
+  fill.style.width = `${Math.max(broken ? 0 : 6, Math.round((d / max) * 100))}%`;
+  fill.style.background = durColor(d / max);
 }
 
 /** A thin bar at the bottom of a slot holding perishable food: green when fresh, red near spoiling (agent S). */

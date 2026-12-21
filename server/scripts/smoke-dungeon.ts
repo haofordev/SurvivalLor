@@ -29,7 +29,7 @@ export interface DungeonModeContext {
 }
 
 const PASS = 'pass1234';
-const SET: ItemId[] = ['royal_scepter', 'royal_armor', 'royal_gloves', 'royal_boots'];
+const SET: ItemId[] = ['eq_ring_t5', 'eq_armor_t5', 'eq_hands_t5', 'eq_feet_t5'];
 const FLOOR_KINDS = new Set(['skeleton', 'bat', 'dungeon_lord']);
 
 export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
@@ -74,6 +74,12 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
     if (!st.open) admin.send({ t: 'admin', cmd: 'open' });
     const wel = await admin.waitFor('welcome', (w) => !w.dungeon, { timeout: 10_000 });
     dayBefore = wel.time.day;
+    // The idle admin may have been killed on an earlier night of a full run: equip is ignored while dead.
+    if (wel.me.dead) {
+      const dm = admin.mark();
+      admin.send({ t: 'respawn' });
+      await admin.waitMe((me) => !me.dead, { since: dm, timeout: 10_000 });
+    }
     // Day 3, daytime: no days 1–2 hunters around the admin, nothing burns, and the dungeon's strength is fixed now.
     let mark = admin.mark();
     admin.send({ t: 'admin', cmd: 'setTime', value: 'day' }); // first: from night, dawn moves the day on
@@ -86,10 +92,10 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
     const free = admin.me!.inv.filter((s) => !s).length;
     assert(free >= SET.length + 2, `admin bag has only ${free} free slots`);
     for (const id of SET) await give(admin, 'admin', id, 1);
-    await give(admin, 'admin', 'guardian_sword', 1);
+    await give(admin, 'admin', 'eq_sword_t5', 1);
     await give(admin, 'admin', 'bandage', 5);
-    // Dungeon monsters hit hard (×DUNGEON_POWER): a level-1 test character (10 HP) dies to one bat.
-    await expectToast(admin, () => admin.send({ t: 'admin', cmd: 'setLevel', name: 'admin', level: 15 }), /lên cấp 15/);
+    // Dungeon monsters hit hard (×DUNGEON_POWER): a level-1 test character (10 HP) dies to one bat; tier-5 gear needs level 30.
+    await expectToast(admin, () => admin.send({ t: 'admin', cmd: 'setLevel', name: 'admin', level: 30 }), /lên cấp 30/);
     mark = admin.mark();
     for (const id of SET) {
       const slot = admin.me!.inv.findIndex((s) => s?.item === id);
@@ -102,10 +108,10 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
     const equipToasts = admin.msgs.slice(mark).filter((m) => m.t === 'toast' && m.text.startsWith('Đã trang bị')).length;
     assert(equipToasts === SET.length, `${equipToasts} equip toasts`);
     // The sword into hotbar slot 0, held.
-    const sword = admin.me!.inv.findIndex((s) => s?.item === 'guardian_sword');
+    const sword = admin.me!.inv.findIndex((s) => s?.item === 'eq_sword_t5');
     if (sword !== 0) admin.send({ t: 'swap', from: sword, to: 0 });
     admin.send({ t: 'select', slot: 0 });
-    await admin.waitMe((m) => m.inv[0]?.item === 'guardian_sword');
+    await admin.waitMe((m) => m.inv[0]?.item === 'eq_sword_t5');
 
     const mw = watcher.mark();
     const toast = await expectToast(admin, () => admin.send({ t: 'admin', cmd: 'dungeonGate' }), /cổng hầm ngục/);
@@ -206,7 +212,7 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
     assert(freeBefore > 0 && wel.me.inv.length === INV_SIZE, 'no free slot');
     admin.send({ t: 'unequip', part: 'feet' });
     const me = await admin.waitMe((m) => !m.equip?.feet);
-    assert(countItem(me.inv, 'royal_boots') === 1, 'boots not in the bag');
+    assert(countItem(me.inv, 'eq_feet_t5') === 1, 'boots not in the bag');
     admin.send({ t: 'admin', cmd: 'setDay', day: Math.max(1, dayBefore) });
     return `${Object.keys(wel.me.equip ?? {}).length} pieces kept`;
   });

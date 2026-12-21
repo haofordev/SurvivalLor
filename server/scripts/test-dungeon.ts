@@ -20,11 +20,11 @@ import {
   playerHitDamage,
   DUNGEON_BOSS,
   DUNGEON_FINAL_BOSS,
-  DUNGEON_POWER,
   DUNGEON_FLOORS,
   DUNGEON_GATE_SEC,
   DUNGEON_MAP_SIZE,
-  GEAR_SET_BONUS,
+  eqSetBonus,
+  eqStats,
   INV_SIZE,
   ITEMS,
   MONSTERS,
@@ -33,7 +33,14 @@ import {
   addItem,
   countItem,
   dungeonBossReward,
+  dropEqTier,
   dungeonKillBonus,
+  rewardMult,
+  xpGapMult,
+  dungeonLevel,
+  eqOf,
+  levelScale,
+  lootLevel,
   dungeonScale,
   emptyInventory,
   floorMonsterCount,
@@ -83,10 +90,10 @@ const { damageMonster, damagePlayer, setCritRandom } = await import('../src/comb
 setCritRandom(() => 1);
 // No elite / champion rolls (exact floor numbers); test-monsters.ts covers tiers.
 (await import('../src/monsterai')).setTierRandom(() => 1);
-const { findFreeSpot, playerFromSave, playerToSave, publicState, refreshPower } = await import('../src/players');
+const { findFreeSpot, playerFromSave, playerToSave, publicState, refreshEffects, refreshPower } = await import('../src/players');
 const { generateMap, mulberry32: worldRng } = await import('../src/mapgen');
 const { BIG_RADIUS, SPOT_MIN_EXIT_DIST, SPOT_RADIUS, bfsSteps, circleReach, DungeonFloorMap, generateFloor, mulberry32 } = await import('../src/dungeonmap');
-const { AGGRO_MAX, BOSS_LEASH_STEPS, randomGear } = await import('../src/dungeons');
+const { AGGRO_MAX, BOSS_LEASH_STEPS } = await import('../src/dungeons');
 
 // ---------------------------------------------------------------- Reporting
 
@@ -176,28 +183,21 @@ function testMaps(): void {
     return `${floors} floors, ${fmt(rooms / floors)} rooms avg, boss ≥ ${minBossSteps} steps, ${fmt(ms / floors, 2)} ms/floor`;
   });
 
-  check('tables: dungeonScale / kill bonus / boss reward grow with floor and rank; last floor: tier 3 gear for sure, ×2 coins, more relics', () => {
-    const s1 = dungeonScale(1, 1, 0);
-    const K = DUNGEON_POWER;
-    assert(s1.hp === K && s1.damage === K, json(s1));
-    const s10 = dungeonScale(10, 1, 0);
-    assert(Math.abs(s10.hp - 3.25 * K) < 1e-9 && Math.abs(s10.damage - 2.08 * K) < 1e-9, json(s10));
-    assert(Math.abs(dungeonScale(1, 1, 2).hp - nestPower(2) * K) < 1e-9, 'rank power');
+  check('tables: dungeonScale / kill bonus / boss reward grow with floor and rank; last floor: equipment for sure, ×2 coins, more relics', () => {
+    // Level 100 round 2026-12-21: a floor's strength is its level's (worldLevel.ts), whatever the day.
+    const s1 = dungeonScale(1, 0);
+    const s10 = dungeonScale(10, 0);
+    for (let r = 0; r < 5; r++) for (let f = 1; f <= 10; f++) assert(json(dungeonScale(f, r)) === json(levelScale(dungeonLevel(r + 1, f))), `rank ${r} floor ${f}`);
+    assert(s10.hp > s1.hp && s10.damage > s1.damage && dungeonScale(1, 2).hp > dungeonScale(1, 1).hp, `${json(s1)} ${json(s10)}`);
     const r1 = dungeonBossReward(1, 0);
     const r5 = dungeonBossReward(5, 0);
     const r10 = dungeonBossReward(10, 1);
-    assert(r1.gearTier === 1 && r1.relics === 1 && r1.gearChance < 1, json(r1));
-    assert(r5.gearTier === 2 && r5.relics === 3, json(r5));
-    assert(r10.gearTier === 3 && r10.gearChance === 1 && r10.relics === 8 && r10.coins === Math.round(120 * nestPower(1) * 2), json(r10));
+    assert(r1.relics === 1 && r1.gearChance < 1, json(r1));
+    assert(r5.relics === 3, json(r5));
+    assert(r10.gearChance === 1 && r10.relics === 8 && r10.coins === Math.round(120 * nestPower(1) * 2), json(r10));
     const k1 = dungeonKillBonus(1);
     const k10 = dungeonKillBonus(10);
     assert(k1.xpMult === 1 && k10.xpMult > k1.xpMult && k10.coins > k1.coins && k10.relicChance <= 0.2 && k1.relicChance > 0, `${json(k1)} ${json(k10)}`);
-    for (const tier of [1, 2, 3] as const) {
-      const rng = mulberry32(tier);
-      const got = new Set<ItemId>();
-      for (let i = 0; i < 200; i++) got.add(randomGear(tier, rng));
-      assert(got.size === 4 && [...got].every((id) => ITEMS[id].gear?.tier === tier), `tier ${tier}: ${[...got].join(', ')}`);
-    }
     return `floor 10 ×${s10.hp} hp ×${s10.damage} dmg; boss 10: ${r10.coins} 🟡 ${r10.relics} 💎 ${r10.xp} XP`;
   });
 }
@@ -459,16 +459,18 @@ function testGame(seed: number): void {
 
   check(`${tag} inside: house actions, drinking, stations and gathering are refused; crafting without a station works`, () => {
     let mark = A.msgs.length;
-    for (const t of ['drink', 'treasureOpen', 'gearUpgrade', 'fish']) game.handleMessage(A.s, { t, part: 'armor', id: 'x' });
+    for (const t of ['drink', 'treasureOpen', 'gearUpgrade', 'fish', 'smithCraft', 'repairItem', 'npcForge']) game.handleMessage(A.s, { t, part: 'armor', id: 'x' });
     const refused = toasts(A, mark).filter((t) => t === 'Không làm được trong hầm ngục').length;
-    assert(refused === 4, `refused ${refused}/4: ${toasts(A, mark)}`);
+    assert(refused === 7, `refused ${refused}/7: ${toasts(A, mark)}`);
     A.p.inv = emptyInventory(INV_SIZE);
     addItem(A.p.inv, 'wood', 50);
     addItem(A.p.inv, 'stone', 50);
     addItem(A.p.inv, 'fiber', 50);
     mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'craft', recipe: 'stone_sword' });
-    assert(toasts(A, mark).some((t) => /^Không có .+ trong hầm ngục$/.test(t)) && !countItem(A.p.inv, 'stone_sword'), `sword: ${toasts(A, mark)}`);
+    addItem(A.p.inv, 'iron_ore', 50);
+    addItem(A.p.inv, 'copper_ore', 50);
+    game.handleMessage(A.s, { t: 'craft', recipe: 'iron_axe' });
+    assert(toasts(A, mark).some((t) => /^Không có .+ trong hầm ngục$/.test(t)) && !countItem(A.p.inv, 'iron_axe'), `iron axe: ${toasts(A, mark)}`);
     game.handleMessage(A.s, { t: 'craft', recipe: 'arrow' });
     assert(countItem(A.p.inv, 'arrow') >= 10, `arrows ${countItem(A.p.inv, 'arrow')}`);
     const node = [...world.nodes.values()][0];
@@ -501,7 +503,11 @@ function testGame(seed: number): void {
     heal(A.p);
     A.p.inv = emptyInventory(INV_SIZE);
     A.p.equip = {};
-    for (const id of ['royal_scepter', 'royal_armor', 'royal_gloves', 'royal_boots'] as ItemId[]) addItem(A.p.inv, id, 1);
+    const levelWas = A.p.level;
+    A.p.level = 30; // tier 5 needs it
+    refreshEffects(A.p);
+    heal(A.p);
+    for (const id of ['eq_ring_t5', 'eq_armor_t5', 'eq_hands_t5', 'eq_feet_t5'] as ItemId[]) addItem(A.p.inv, id, 1);
     // A dummy monster next to A, far from the others' minds (the floor does not tick here).
     const mk = () => {
       const m = game.mobs.create('skeleton', A.p.x + 1, A.p.y, 100, 1);
@@ -528,7 +534,7 @@ function testGame(seed: number): void {
     })();
     for (let i = 0; i < 4; i++) game.handleMessage(A.s, { t: 'equip', slot: i });
     const st = gearStats(A.p.equip);
-    assert(st.set === 3 && A.p.gear.atk === st.atk && A.p.gear.def === st.def && st.atk === 45 + 18 + GEAR_SET_BONUS[3].atk, `gear ${json(A.p.gear)}`);
+    assert(st.set === 5 && A.p.gear.atk === st.atk && A.p.gear.def === st.def && st.atk === eqStats('ring', 5).atk + eqStats('hands', 5).atk + eqSetBonus(5).atk, `gear ${json(A.p.gear)}`);
     const geared = hitOnce(m);
     // One pipeline (shared/combat.ts playerHitDamage), rounded once at the end. Since the RPG overhaul the class,
     // attributes and the monster's armor multiply too, so only the ratio is checked (within the rounding).
@@ -541,6 +547,9 @@ function testGame(seed: number): void {
     const defRatio = gearDefMult(A.p.power.def) / gearDefMult(def0);
     assert(A.p.power.def - def0 >= st.def && Math.abs(taken1 / taken0 - defRatio) < 1e-6, `taken ${fmt(taken0, 2)} → ${fmt(taken1, 2)} (want ×${fmt(defRatio, 3)})`);
     f.monsters.delete(m.id);
+    A.p.equip = {};
+    A.p.level = levelWas;
+    refreshEffects(A.p);
     heal(A.p);
     return `atk ${st.atk} ×${fmt(gearAtkMult(st.atk), 2)}, def ${st.def} ×${fmt(gearDefMult(st.def), 2)}`;
   });
@@ -797,9 +806,12 @@ function testGame(seed: number): void {
     assert(lastWelcome(B, mb)?.dungeon?.floor === 1 && B.p.dungeon?.floor === 1, 'B not on floor 1');
     const f = floorOf(game, A.p);
     const boss = f.monsters.get(f.bossId!)!;
-    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(1, 3, gate.rank ?? 0).hp * DUNGEON_BOSS.hpMult);
+    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(1, gate.rank ?? 0).hp * DUNGEON_BOSS.hpMult);
     assert(boss.maxHp === want, `boss hp ${boss.maxHp}, want ${want}`);
-    const reward = dungeonBossReward(1, gate.rank ?? 0);
+    const base = dungeonBossReward(1, gate.rank ?? 0);
+    const lv = dungeonLevel((gate.rank ?? 0) + 1, 1);
+    const k = rewardMult(A.p.level, lv); // level bands (worldLevel.ts)
+    const reward = { ...base, coins: Math.round(base.coins * k), xp: Math.round(base.xp * k * xpGapMult(A.p.level, lv)) };
     const a0 = { coin: countItem(A.p.inv, 'coin'), relic: countItem(A.p.inv, 'relic'), xp: totalXp(A.p) };
     const b0 = { coin: countItem(B.p.inv, 'coin'), relic: countItem(B.p.inv, 'relic') };
     const ma = A.msgs.length;
@@ -833,7 +845,7 @@ function testGame(seed: number): void {
     assert(wel?.dungeon?.floor === 2 && dg(A.p)?.floor === 2 && wel.dungeon.reached === 2 && !wel.dungeon.cleared, `welcome ${json(wel?.dungeon)}`);
     assert(banners(A, mark).includes(`⛓ HẦM NGỤC · TẦNG 2/${DUNGEON_FLOORS}`), `banners ${banners(A, mark)}`);
     const f2 = floorOf(game, A.p);
-    const s2 = dungeonScale(2, 3, gate.rank ?? 0);
+    const s2 = dungeonScale(2, gate.rank ?? 0);
     const sk = [...f2.monsters.values()].find((m) => m.kind === 'skeleton');
     assert(sk && sk.maxHp === Math.round(MONSTERS.skeleton.maxHp * s2.hp) && Math.abs(sk.dmgMult - s2.damage) < 1e-9, `floor 2 skeleton ${sk?.maxHp} ×${sk?.dmgMult}`);
     mark = A.msgs.length;
@@ -905,14 +917,16 @@ function testGame(seed: number): void {
     assert(toasts(A, mark).includes('Đây là tầng cuối của hầm ngục'), 'down on the last floor');
     const f = floorOf(game, A.p);
     const boss = f.monsters.get(f.bossId!)!;
-    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(DUNGEON_FLOORS, 3, gate.rank ?? 0).hp * DUNGEON_BOSS.hpMult * DUNGEON_FINAL_BOSS.hp);
+    const want = Math.round(MONSTERS.dungeon_lord.maxHp * dungeonScale(DUNGEON_FLOORS, gate.rank ?? 0).hp * DUNGEON_BOSS.hpMult * DUNGEON_FINAL_BOSS.hp);
     assert(boss.maxHp === want, `final boss ${boss.maxHp}, want ${want}`);
     A.p.inv = emptyInventory(INV_SIZE);
     const ma = A.msgs.length;
     const mb = B.msgs.length;
     damageMonster(game, boss, boss.maxHp, { player: A.p, session: A.s });
-    const gear = A.p.inv.filter((s) => s && ITEMS[s.item].gear);
-    assert(gear.length === 1 && ITEMS[gear[0]!.item].gear!.tier === 3, `gear ${json(gear)}`);
+    // One equipment piece of the best tier its level (and the player's) allows.
+    const wantTier = dropEqTier(lootLevel(dungeonLevel((gate.rank ?? 0) + 1, DUNGEON_FLOORS), A.p.level), true);
+    const gear = A.p.inv.filter((s) => s && eqOf(s.item));
+    assert(gear.length === 1 && eqOf(gear[0]!.item)!.tier === wantTier, `gear ${json(gear)}, want tier ${wantTier}`);
     assert(toasts(A, ma).some((t) => t.startsWith('🎁 Rơi trang bị')), 'no gear toast');
     assert(countItem(A.p.inv, 'relic') === dungeonBossReward(DUNGEON_FLOORS, gate.rank ?? 0).relics, `relics ${countItem(A.p.inv, 'relic')}`);
     for (const [c, m] of [[A, ma], [B, mb]] as const) assert(banners(c, m).includes('🏆 Chinh phục hầm ngục!'), `${c.p.name}: no victory banner`);
@@ -961,15 +975,17 @@ function testGame(seed: number): void {
     const p = A.p;
     p.inv = emptyInventory(INV_SIZE);
     p.equip = {};
-    for (const id of ['hunter_knife', 'hunter_vest', 'hunter_gloves', 'hunter_boots', 'crystal_armor', 'wood'] as ItemId[]) addItem(p.inv, id, id === 'wood' ? 5 : 1);
+    p.level = Math.max(p.level, 30);
+    p.inv[0] = p.inv[1] = null;
+    for (const id of ['eq_shield_t2', 'eq_armor_t2', 'eq_hands_t2', 'eq_feet_t2', 'eq_armor_t4', 'wood'] as ItemId[]) addItem(p.inv, id, id === 'wood' ? 5 : 1);
     let mark = A.msgs.length;
     for (let i = 0; i < 4; i++) game.handleMessage(A.s, { t: 'equip', slot: i });
-    assert(p.gear.set === 1 && p.gear.atk === 10 + 4 + GEAR_SET_BONUS[1].atk && p.gear.def === 10 + 4 + 6 + GEAR_SET_BONUS[1].def, `T1 set ${json(p.gear)}`);
+    assert(p.gear.set === 2 && p.gear.atk === eqStats('hands', 2).atk + eqSetBonus(2).atk && p.gear.def === eqStats('shield', 2).def + eqStats('armor', 2).def + eqStats('hands', 2).def + eqStats('feet', 2).def + eqSetBonus(2).def, `T2 set ${json(p.gear)}`);
     assert(toasts(A, mark).filter((t) => t.startsWith('Đã trang bị')).length === 4, `toasts ${toasts(A, mark)}`);
-    const armorSlot = p.inv.findIndex((s) => s?.item === 'crystal_armor');
+    const armorSlot = p.inv.findIndex((s) => s?.item === 'eq_armor_t4');
     game.handleMessage(A.s, { t: 'equip', slot: armorSlot });
-    assert(p.equip.armor?.item === 'crystal_armor' && p.inv[armorSlot]?.item === 'hunter_vest' && p.gear.set === null, `swap ${json(p.equip.armor)} / ${json(p.inv[armorSlot])}`);
-    assert(publicState(p, null).armor === 'crystal_armor', 'PlayerState.armor');
+    assert(p.equip.armor?.item === 'eq_armor_t4' && p.inv[armorSlot]?.item === 'eq_armor_t2' && p.gear.set === null, `swap ${json(p.equip.armor)} / ${json(p.inv[armorSlot])}`);
+    assert(publicState(p, null).armor === 'eq_armor_t4' && publicState(p, null).offhand === 'eq_shield_t2', 'PlayerState.armor');
     mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'equip', slot: p.inv.findIndex((s) => s?.item === 'wood') });
     assert(toasts(A, mark).includes('Không phải trang bị'), 'wood equipped');
@@ -979,40 +995,40 @@ function testGame(seed: number): void {
     assert(toasts(A, mark).includes('Túi đồ đã đầy') && p.equip.feet, 'unequipped into a full bag');
     p.inv[INV_SIZE - 1] = null;
     game.handleMessage(A.s, { t: 'unequip', part: 'feet' });
-    assert(!p.equip.feet && p.inv[INV_SIZE - 1]?.item === 'hunter_boots', 'unequip');
-    // Crafted once: the worn knife blocks a second one.
+    assert(!p.equip.feet && p.inv[INV_SIZE - 1]?.item === 'eq_feet_t2', 'unequip');
+    // Equipment is not a craft recipe any more: it is smithed (test-equipment.ts).
     p.inv = emptyInventory(INV_SIZE);
     for (const [id, q] of Object.entries({ wood: 20, stone: 20, fiber: 20, coin: 20 }) as [ItemId, number][]) addItem(p.inv, id, q);
     mark = A.msgs.length;
-    game.handleMessage(A.s, { t: 'craft', recipe: 'hunter_knife' });
-    assert(toasts(A, mark).some((t) => t.startsWith('Bạn đã có')) && !countItem(p.inv, 'hunter_knife'), `craft: ${toasts(A, mark)}`);
-    return `T1 set atk ${10 + 4 + 5} def ${10 + 4 + 6 + 5}`;
+    game.handleMessage(A.s, { t: 'craft', recipe: 'eq_dagger_t2' });
+    assert(!countItem(p.inv, 'eq_dagger_t2') && countItem(p.inv, 'wood') === 20, `craft: ${toasts(A, mark)}`);
+    return `T2 set atk ${eqStats('hands', 2).atk + eqSetBonus(2).atk}`;
   });
 
-  check(`${tag} gear: a worn piece is upgraded near a smith (tier ≥ 2 costs relics too); saves keep it, bad saves are cleaned`, () => {
+  check(`${tag} gear: a worn piece is upgraded near a smith (tier ≥ 2 costs its metal too); saves keep it, bad saves are cleaned`, () => {
     const p = A.p;
     // Upgrades need a workbench or a smith nearby (build mode): a smith stand-in.
     const gn = game as unknown as { npcs?: { nearSmith?: (p: Player) => boolean } };
     gn.npcs ??= {};
     gn.npcs.nearSmith = () => true;
-    p.equip = { armor: { item: 'crystal_armor', qty: 1 } };
+    p.equip = { armor: { item: 'eq_armor_t4', qty: 1 } };
     p.gear = gearStats(p.equip);
     p.inv = emptyInventory(INV_SIZE);
-    const cost = itemUpgradeCost(1, 'crystal_armor');
-    assert(cost.relic === 1, `cost ${json(cost)}`);
+    const cost = itemUpgradeCost(1, 'eq_armor_t4');
+    assert(!cost.relic && cost.steel_ingot === 1, `cost ${json(cost)}`);
     for (const [id, q] of Object.entries(cost) as [ItemId, number][]) addItem(p.inv, id, q + 1);
     const mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'gearUpgrade', part: 'armor' as GearPart });
     assert(p.equip.armor?.lvl === 1, `lvl ${p.equip.armor?.lvl}: ${toasts(A, mark)}`);
-    assert(countItem(p.inv, 'relic') === 1, `relics left ${countItem(p.inv, 'relic')}`);
-    assert(p.gear.def === Math.round(25 * 1.2), `def ${p.gear.def}`);
+    assert(countItem(p.inv, 'steel_ingot') === 1, `ingots left ${countItem(p.inv, 'steel_ingot')}`);
+    assert(p.gear.def === Math.round(eqStats('armor', 4).def * 1.2), `def ${p.gear.def}`);
     const raw = JSON.parse(JSON.stringify(playerToSave(p)));
     const back = playerFromSave(p.key, raw, world);
     assert(json(back.equip) === json(p.equip) && back.gear.def === p.gear.def, `reload ${json(back.equip)}`);
-    raw.equip = { armor: { item: 'hunter_knife', qty: 1 }, weapon: { item: 'nope', qty: 1 }, feet: { item: 'royal_boots', qty: 3, lvl: 99 } };
+    raw.equip = { armor: { item: 'eq_feet_t2', qty: 1 }, weapon: { item: 'nope', qty: 1 }, feet: { item: 'royal_boots', qty: 3, lvl: 99 } };
     const bad = playerFromSave(p.key, raw, world);
-    assert(!bad.equip.armor && !bad.equip.weapon && bad.equip.feet?.qty === 1 && (bad.equip.feet.lvl ?? 0) <= 5, `sanitized ${json(bad.equip)}`);
-    return `crystal armor +1: def ${p.gear.def}`;
+    assert(!bad.equip.armor && !('weapon' in bad.equip) && bad.equip.feet?.item === 'eq_feet_t5' && bad.equip.feet?.qty === 1 && (bad.equip.feet.lvl ?? 0) <= 5, `sanitized ${json(bad.equip)}`);
+    return `steel armor +1: def ${p.gear.def}`;
   });
 
   const errs = serverErrors.slice(errorsBefore);

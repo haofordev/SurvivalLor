@@ -1,17 +1,21 @@
 /**
- * Equipment section of the inventory panel (trang bị, shared/gear.ts): the worn slots in GEAR_PARTS order (4 set parts + the cloak),
- * the total công / thủ with the set bonus, and a hint when one part is missing for a full set.
+ * Equipment section of the inventory panel (trang bị, shared/gear.ts): the 7 worn slots in EQ_PARTS order, which pieces do
+ * not count right now (broken, level too low, shield with a two-handed weapon), the total công / thủ / máu with the set
+ * bonus, and a hint when one part is missing for a full set.
  * The inventory panel owns the interactions (pick a bag piece, click a slot); this view only draws and reports clicks.
  */
-import { GEAR_PARTS, GEAR_PART_INFO, GEAR_SET_BONUS, GEAR_TIERS, ITEMS, SET_PARTS, gearDefMult, gearStats, slotLevel } from '../../../shared/index';
-import type { Equipment, GearPart, GearTier, Slot } from '../../../shared/index';
+import { EQ_SET_PARTS, EQ_TIERS, GEAR_PARTS, GEAR_PART_INFO, ITEMS, eqSetBonus, gearDefMult, gearStats, isTwoHanded, itemLevelReq, slotBlock, usableSlot } from '../../../shared/index';
+import type { EqTier, Equipment, GearPart, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
-import { itemTip, renderSlot } from './items';
+import { itemTip, renderSlot, slotExtraSig } from './items';
 import { bindTip, type TipContent } from './tooltip';
 import './gear.css';
 
 export interface EquipViewDeps {
   getEquip(): Equipment | undefined;
+  /** Character level and the held slot: they decide which worn pieces count. */
+  getLevel(): number;
+  getHeld(): Slot | null | undefined;
   /** Left click on a worn slot (equip the picked bag piece, or take the worn one off). */
   onClick(part: GearPart): void;
   /** Right click on a worn slot (take it off). */
@@ -24,12 +28,21 @@ interface GearCell {
   qty: HTMLElement;
 }
 
-/** Signature of the worn gear (item + level per part), to skip redundant renders. */
+/** Signature of the worn gear (item, level, rarity, quality, durability per part), to skip redundant renders. */
 export function equipSig(equip: Equipment | undefined): string {
   return GEAR_PARTS.map((p) => {
     const s = equip?.[p];
-    return s ? `${s.item}+${slotLevel(s)}r${s.rar ?? 0}${(s.aff ?? []).map((x) => x.id + x.v).join('')}` : '-';
+    return s ? `${s.item}+${slotExtraSig(s)}` : '-';
   }).join(',');
+}
+
+/** Why a worn piece gives nothing right now, or null. */
+export function wornOff(part: GearPart, s: Slot | undefined, level: number, held: Slot | null | undefined): string | null {
+  if (!s) return null;
+  const b = slotBlock(s, level);
+  if (b === 'broken') return '💔 Hỏng: không cho chỉ số. Sửa ở lò rèn hoặc nhờ thợ rèn';
+  if (b === 'level') return `🔒 Cần cấp ${itemLevelReq(s.item)}`;
+  return part === 'offhand' && isTwoHanded(usableSlot(held, level)) ? '✋ Đang cầm vũ khí hai tay: khiên không có tác dụng' : null;
 }
 
 /** Percent of monster damage blocked by `def` thủ points (gearDefMult), rounded. */
@@ -37,25 +50,15 @@ export function defPercent(def: number): number {
   return Math.round((1 - gearDefMult(def)) * 100);
 }
 
-/**
- * "Thiếu Giày để đủ Bộ Tinh thạch (+10 công, +10 thủ)" when three worn parts share a tier and the fourth
- * does not; null otherwise.
- */
+/** "Thiếu Giày để đủ bộ Thép (+6 công, +6 thủ)" when two of armor, gloves and boots share a tier; null otherwise. */
 export function setHint(equip: Equipment | undefined): string | null {
-  const counts = new Map<GearTier, number>();
-  for (const part of SET_PARTS) {
-    const g = equip?.[part] ? ITEMS[equip[part]!.item].gear : undefined;
-    if (g && g.part === part) counts.set(g.tier, (counts.get(g.tier) ?? 0) + 1);
-  }
-  for (const [tier, n] of counts) {
-    if (n !== 3) continue;
-    const missing = SET_PARTS.find((part) => {
-      const g = equip?.[part] ? ITEMS[equip[part]!.item].gear : undefined;
-      return !g || g.tier !== tier;
-    });
-    if (!missing) continue;
-    const b = GEAR_SET_BONUS[tier];
-    return `Thiếu ${GEAR_PART_INFO[missing].name} để đủ ${GEAR_TIERS[tier].name} (+${b.atk} công, +${b.def} thủ)`;
+  const tierOf = (part: GearPart) => (equip?.[part] ? ITEMS[equip[part]!.item].gear?.tier : undefined);
+  for (const missing of EQ_SET_PARTS) {
+    const rest = EQ_SET_PARTS.filter((p) => p !== missing).map(tierOf);
+    const t = rest[0];
+    if (!t || rest.some((x) => x !== t) || tierOf(missing) === t) continue;
+    const b = eqSetBonus(t as EqTier);
+    return `Thiếu ${GEAR_PART_INFO[missing].name} để đủ bộ ${EQ_TIERS[t as EqTier].name} (+${b.atk} công, +${b.def} thủ)`;
   }
   return null;
 }
@@ -65,6 +68,7 @@ export class EquipView {
   private readonly cells = new Map<GearPart, GearCell>();
   private readonly atk = el('span', { class: 'gear-atk' });
   private readonly def = el('span', { class: 'gear-def' });
+  private readonly hp = el('span', { class: 'gear-hp' });
   private readonly set = el('div', { class: 'gear-set hidden' });
 
   constructor(private readonly deps: EquipViewDeps) {
@@ -86,14 +90,14 @@ export class EquipView {
     this.root = el('div', { class: 'gear-box' }, [
       el('div', { class: 'gear-head' }, [el('span', { text: '🛡️ Trang bị' }), el('span', { class: 'muted', text: 'chuột phải để tháo' })]),
       slots,
-      el('div', { class: 'gear-stats' }, [this.atk, this.def]),
+      el('div', { class: 'gear-stats' }, [this.atk, this.def, this.hp]),
       this.set,
     ]);
   }
 
   private tip(part: GearPart): TipContent | null {
     const s = this.deps.getEquip()?.[part];
-    if (s) return itemTip(s, 'Đang mặc · bấm hoặc chuột phải để tháo ra túi đồ');
+    if (s) return itemTip(s, wornOff(part, s, this.deps.getLevel(), this.deps.getHeld()) ?? 'Đang mặc · bấm hoặc chuột phải để tháo ra túi đồ', { noCompare: true });
     return {
       title: `${GEAR_PART_INFO[part].icon} ${GEAR_PART_INFO[part].name}: trống`,
       lines: ['Chuột phải một món trang bị trong túi để mặc,', 'hoặc bấm món đó rồi bấm ô này.'],
@@ -110,19 +114,22 @@ export class EquipView {
       else {
         renderSlot(c.icon, c.qty, null);
         c.icon.textContent = GEAR_PART_INFO[part].icon;
+        delete c.icon.dataset.ico;
       }
       c.root.classList.toggle('empty', !s);
+      c.root.classList.toggle('off', !!wornOff(part, s, this.deps.getLevel(), this.deps.getHeld()));
       c.root.classList.toggle('target', !!picked && pickedPart === part);
       c.root.classList.toggle('dim', !!picked && pickedPart !== part);
     }
-    const st = gearStats(equip);
+    const st = gearStats(equip, { level: this.deps.getLevel(), held: this.deps.getHeld() });
     this.atk.textContent = `⚔ Công +${st.atk}%`;
     this.def.replaceChildren(`🛡 Thủ ${st.def} `, el('span', { class: 'gear-def-pct', text: `(−${defPercent(st.def)}% sát thương nhận)` }));
+    this.hp.textContent = st.hp ? `❤️ Máu +${st.hp}` : '';
     if (st.set) {
-      const b = GEAR_SET_BONUS[st.set];
-      this.set.textContent = `✨ Đủ ${GEAR_TIERS[st.set].name}: +${b.atk} công, +${b.def} thủ`;
+      const b = eqSetBonus(st.set);
+      this.set.textContent = `✨ Đủ bộ ${EQ_TIERS[st.set].name}: +${b.atk} công, +${b.def} thủ`;
       this.set.className = 'gear-set';
-      this.set.style.color = GEAR_TIERS[st.set].color;
+      this.set.style.color = EQ_TIERS[st.set].color;
     } else {
       const hint = setHint(equip);
       this.set.textContent = hint ?? '';

@@ -19,6 +19,7 @@ import {
   REPAIR_RANGE,
   SAFE_RADIUS,
   STORY,
+  MILESTONES,
   TALENT_ORDER,
   Terrain,
   TREASURE_OPEN_SEC,
@@ -191,20 +192,11 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(me.maxHunger === SURVIVAL_MAX && me.hunger === me.maxHunger && me.hp === me.maxHp, `${name}: level 1 vitals ${me.hp}/${me.maxHp} ${me.hunger}/${me.maxHunger}`);
       const b1 = await c.waitFor('banner', (b) => b.text === '🏠 NHÀ CỦA BẠN');
       assert(b1.kind === 'info', `${name}: banner kind`);
-      // The Talent Wheel: one spin; the result arrives after the server saved; a second spin is refused.
-      const wm = c.mark();
-      c.send({ t: 'wheelSpin' });
-      const w = await c.waitFor('wheel', undefined, { since: wm, timeout: 8000 });
-      assert(TALENT_ORDER.includes(w.talent), `${name}: wheel talent ${w.talent}`);
-      const me2 = await c.waitMe((m) => m.wheel?.talent === w.talent, { since: wm });
-      assert(me2.wheel!.tier === w.tier && !me2.wheelSeen && me2.talents[w.talent] === w.tier && me2.talentBase[w.talent] === w.tier, `${name}: wheel state ${JSON.stringify(me2.wheel)}`);
-      assert(me2.maxHp === selfEffects(me2).maxHp && me2.maxStamina === selfEffects(me2).maxStamina, `${name}: wheel talent effect`);
-      await expectError(c, () => c.send({ t: 'wheelSpin' }), /đã quay/);
-      const sm = c.mark();
-      c.send({ t: 'wheelSeen' });
-      await c.waitMe((m) => m.wheelSeen, { since: sm });
+      // A Survivor: no class, no rank; the Class Awakening (with the Talent Wheel) needs level 5 (smoke-classes.ts).
+      assert(me.cls === null && me.line.length === 0 && me.rank === null && me.mastery.level === 0 && !me.awakenReady, `${name}: class state ${me.cls} ${me.rank}`);
+      await expectError(c, () => c.send({ t: 'awaken', cls: 'warrior' }), /Cần cấp 5/);
       houses.set(name, h);
-      notes.push(`${name} ${h.x},${h.y} ${h.biome} ${w.talent} ${w.tier}`);
+      notes.push(`${name} ${h.x},${h.y} ${h.biome}`);
       made.push(c);
     }
     [mayor, member, outsider] = made;
@@ -335,7 +327,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       mayor.send({ t: 'build', type: 'door_wood', x: t.x, y: t.y });
       await mayor.waitFor('building', (m) => m.b.x === t.x && m.b.y === t.y, { since: mark });
     }
-    const me = await mayor.waitMe((m) => m.goal >= goalIdx('bow'));
+    const me = await mayor.waitMe((m) => m.goal >= goalIdx('workbench'));
     assert(me.built >= walls + 1, `SelfState.built ${me.built}`);
     // Demolish one extra wall (outside the ring) for half its cost back.
     const extra = tiles.map((x) => ({ x: x.x, y: x.y - 1 })).find((x) => x.y === h.y - 3 && canPlaceOnTile(cw, x.x, x.y));
@@ -508,20 +500,20 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const ids = new Set(ring.map((r) => r.id));
     const mark = mayor.mark();
     admin.send({ t: 'admin', cmd: 'setTime', value: 'night' });
-    const dusk = await mayor.waitFor('banner', (b) => b.text === '🌙 Đêm thứ 2', { since: mark, timeout: 8000 });
+    const dusk = await mayor.waitFor('banner', (b) => b.text === '🌙 Đêm thứ 2', { since: mark, timeout: 25_000 }); // banners are queued 3 s apart
     assert(dusk.sub?.includes('phá tường'), `dusk sub "${dusk.sub}"`);
     const hitMsg = await mayor.waitFor('building', (m) => ids.has(m.b.id) && m.b.hp < m.b.maxHp, { since: mark, timeout: 75_000 });
     const me = await mayor.waitMe((x) => x.alerts.includes('raid'), { since: mark, timeout: 5000 });
     const raider = mayor.lastSnap!.monsters.find((m) => m.raid === h.id && Math.hypot(m.x - center.x, m.y - center.y) <= 8);
     let bow = 'no raider in sight';
     if (raider) {
-      await give(mayor, 'mayor', 'bow', 1);
+      await give(mayor, 'mayor', 'eq_bow_t1', 1);
       await give(mayor, 'mayor', 'arrow', 5);
-      let slot = mayor.me!.inv.findIndex((x) => x?.item === 'bow');
+      let slot = mayor.me!.inv.findIndex((x) => x?.item === 'eq_bow_t1');
       if (slot >= HOTBAR_SIZE) {
         const m0 = mayor.mark();
         mayor.send({ t: 'swap', from: slot, to: 0 });
-        await mayor.waitMe((x) => x.inv[0]?.item === 'bow', { since: m0 });
+        await mayor.waitMe((x) => x.inv[0]?.item === 'eq_bow_t1', { since: m0 });
         slot = 0;
       }
       const m1 = mayor.mark();
@@ -775,12 +767,14 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const near = snap.monsters.filter((m) => Math.hypot(m.x - h.x, m.y - h.y) <= 30).length;
     const coins0 = countItem(mayor.me!.inv, 'coin');
     const goal0 = mayor.me!.goal;
+    const level0 = mayor.me!.level;
     const m2 = mayor.mark();
     admin.send({ t: 'admin', cmd: 'setTime', value: 'day' });
     const v = await mayor.waitFor('banner', (b) => b.kind === 'victory' && b.text.startsWith('Đã sống sót qua Đêm trăng máu'), { since: m2, timeout: 15_000 });
     const me = await mayor.waitMe((me) => countItem(me.inv, 'coin') > coins0, { since: m2 });
     let storyCoins = 0;
     for (let g = goal0; g < me.goal; g++) storyCoins += STORY[g].reward.coin ?? 0;
+    for (const ms of MILESTONES) if (ms.level > level0 && ms.level <= me.level) storyCoins += ms.reward.coins ?? 0; // level milestones
     const got = countItem(me.inv, 'coin') - coins0 - storyCoins;
     assert(got === BLOOD_MOON_COINS, `blood moon coins +${got}, want ${BLOOD_MOON_COINS}`);
     await member.waitFor('banner', (b) => b.text.startsWith('Đã sống sót qua Đêm trăng máu'), { since: 0, timeout: 10_000 });
