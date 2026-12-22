@@ -5,6 +5,7 @@
  *   restocks keep fractions); clients see whole units. Saved as WorldExtras.traders ({ [npcId]: { [item]: stock } }).
  * - tick(dt) runs inside Game.step, so restocking only happens in active world time.
  * - C2S traderOpen / shopBuy / shopSell need the player within NPC_TALK_RANGE (+ slack) of the trader.
+ * - Buying: shopBuyMult talent × (1 − relDiscount(points with this trader)); the client computes the same (S2C social).
  * - Sessions with an open trader panel get S2C trader again after any trade there, and after restocks (at most every
  *   TRADER_REFRESH_SEC when the whole-unit stock changed). Out of range = no more updates.
  */
@@ -23,6 +24,7 @@ import {
   traderBuyTotal,
   traderGoods,
   outpostGoods,
+  relDiscount,
   zoneAt,
   traderRestock,
   traderSellTotal,
@@ -230,7 +232,7 @@ export class TraderSystem {
       this.sendView(s, info);
       return;
     }
-    const cost = traderBuyTotal(t.base, stock.get(t.item)!, t.good.max, t.qty, p.eff.shopBuyMult ?? 1);
+    const cost = traderBuyTotal(t.base, stock.get(t.item)!, t.good.max, t.qty, (p.eff.shopBuyMult ?? 1) * (1 - relDiscount(this.game.social.points(p, info.site.id))));
     const coins = countItem(p.inv, 'coin');
     if (coins < cost) {
       this.game.toast(s, `Không đủ xu: cần ${cost} 🟡, bạn có ${coins} 🟡`, 'error');

@@ -4,22 +4,28 @@
  * bodies (position, hp, state, schedule, fights) are NpcAiSystem (npcAi.ts), here as `ai`; every range check uses the live
  * position, and services close while the NPC cannot give them (ai.block).
  *
- * - C2S npcTalk within NPC_TALK_RANGE (+ NPC_RANGE_SLACK): S2C npcDialog with a role-flavored line (varied by NPC and
- *   by the quest state), the NPC's quests for the player (quests.ts) and its services.
+ * - C2S npcTalk within NPC_TALK_RANGE (+ NPC_RANGE_SLACK): S2C npcDialog with a line of npcLines.ts, the relationship and
+ *   what it offers (social.ts), the NPC's quests for the player (quests.ts) and its services.
  * - Services: medic 'heal' (MEDIC_COST_PER_LEVEL × level coins: full hp, cures sick / infected / poison / bleed / burn),
- *   scout 'reveal' (SCOUT_REVEAL_COST coins: one undiscovered hidden location, preferring one with an active lair, then
+ *   scout / explorer 'reveal' (SCOUT_REVEAL_COST coins: one undiscovered hidden location, preferring one with an active lair, then
  *   the nearest), trader 'shop' (the client sends traderOpen: traders.ts), smith 'smith' (the client opens the upgrade tab;
- *   nearSmith(p) allows item / gear upgrades within SMITH_RANGE).
+ *   nearSmith(p) allows item / gear upgrades within SMITH_RANGE), 'workshop', 'train' and the captain's ferry (social.ts),
+ *   'classes' (client only). Every price is cut by the friendship with that NPC (relPrice).
  * - S2C npcs is re-sent when a player's marks change (checked once a second).
  */
 import {
   MEDIC_COST_PER_LEVEL,
   NPC_TALK_RANGE,
+  NPC_WORKSHOPS,
   SCOUT_REVEAL_COST,
   SMITH_RANGE,
+  STATIONS,
   countItem,
+  relPrice,
   removeItem,
-  type NpcRole,
+  workshopCost,
+  workshopLevel,
+  type FerryStop,
   type NpcState,
   type S2C,
   type StatusId,
@@ -30,6 +36,7 @@ import type { Game, Session } from './game';
 import { log } from './log';
 import { NpcAiSystem } from './npcAi';
 import { zoneOf, type Player } from './players';
+import type { Reply } from './social';
 import { cleanseStatus } from './status';
 import { round2 } from './util';
 
@@ -40,109 +47,9 @@ const MARK_TICK_SEC = 1;
 
 type Service = Extract<S2C, { t: 'npcDialog' }>['services'][number];
 
-/** Dialog lines per role: idle (nothing to do), offer (has quests to give), ready (a quest to turn in). */
-const LINES: Record<NpcRole, { idle: string[]; offer: string[]; ready: string[] }> = {
-  trader: {
-    idle: [
-      'Hàng nào cũng có, miễn là bạn có xu. Thời buổi này đừng mặc cả nhiều.',
-      'Tôi đi khắp các trại mua bán. Nghe nói ai sửa được cầu hay ra được đảo thì sẽ được chỉ cách đóng thuyền, nhưng bản vẽ đó tôi không bán.',
-      'Gỗ, đá, đồ ăn, nước sạch... cứ xem đi. Bản vẽ thuyền thì phải giúp người ta mới có, tiền không mua được.',
-    ],
-    offer: ['Tôi đang cần người giúp một việc, trả công hậu.', 'Có việc cho bạn đây, làm xong tôi trả công.'],
-    ready: ['Xong rồi à? Lại đây nhận công.', 'Bạn làm nhanh thật. Đây là phần của bạn.'],
-  },
-  quest: {
-    idle: ['Cảm ơn đã ghé qua. Hiện tôi chưa có việc gì cần nhờ.', 'Ngoài kia ngày càng nguy hiểm. Cẩn thận nhé.', 'Nếu thấy ai cần giúp, hãy chỉ họ tới đây.'],
-    offer: ['Bạn trông đáng tin. Tôi có việc muốn nhờ.', 'Chúng tôi đang gặp khó, bạn giúp được không?', 'Có vài việc ở quanh đây chưa ai dám làm.'],
-    ready: ['Bạn đã làm được rồi! Cả trại nợ bạn một lần.', 'Tin tốt đấy. Đây, phần thưởng của bạn.'],
-  },
-  medic: {
-    idle: [
-      'Bị thương, sốt hay trúng độc thì tới đây. Tôi lấy ít xu để mua thuốc thôi.',
-      'Nhớ lọc nước trước khi uống. Nửa số bệnh nhân của tôi là do nước bẩn.',
-      'Vết cắn mà để lâu sẽ nhiễm trùng. Đừng chủ quan.',
-    ],
-    offer: ['Thuốc men sắp cạn rồi. Bạn giúp tôi một việc được không?'],
-    ready: ['Cảm ơn, có cái này tôi cứu thêm được vài người.'],
-  },
-  smith: {
-    idle: [
-      'Đồ của bạn cần rèn lại à? Đứng gần lò, tôi chỉ cho.',
-      'Quặng sắt trên núi tốt lắm, có thì mang tới đây mà rèn.',
-      'Một món đồ tốt cứu mạng bạn nhiều hơn mười lọ thuốc.',
-    ],
-    offer: ['Lò rèn thiếu nguyên liệu. Giúp tôi nhé?'],
-    ready: ['Tốt lắm. Lò lại đỏ lửa rồi, đây là công của bạn.'],
-  },
-  scout: {
-    idle: [
-      'Tôi biết vài chỗ không có trên bản đồ của bạn. Trả ít xu, tôi chỉ cho.',
-      'Đi đường lớn thì an toàn hơn. Đường tắt qua núi toàn ổ quái.',
-      'Sông sâu không lội được, phải tìm chỗ nước nông hoặc cầu.',
-    ],
-    offer: ['Tôi phát hiện vài thứ đáng ngờ, cần người đi kiểm tra.'],
-    ready: ['Đúng như tôi nghĩ. Cảm ơn, đây là phần của bạn.'],
-  },
-  radio: {
-    idle: [
-      'Máy phát vẫn chạy mỗi giờ. Chỉ cần còn một người nghe thấy là đủ.',
-      'Đêm qua tín hiệu lạ lại vang lên, đều đặn như nhịp tim.',
-      'Tôi đã nghe đủ chuyện qua cái loa này để biết mọi thứ bắt đầu từ phòng thí nghiệm.',
-    ],
-    offer: ['Có một tín hiệu tôi không giải mã được. Tôi cần người đi tìm nguồn của nó.', 'Bạn có muốn biết chuyện gì đã thật sự xảy ra không?'],
-    ready: ['Bạn tìm được gì rồi? Kể tôi nghe đi.', 'Vậy là tín hiệu không nói dối. Đây, cầm lấy.'],
-  },
-  elder: {
-    idle: [
-      'Hồi trước làng này đông vui lắm. Giờ chỉ còn ít người giữ lửa.',
-      'Người ta bảo mọi chuyện bắt đầu từ nước. Tôi thì tin là từ lòng tham.',
-      'Ai đi qua đây cũng là khách. Nghỉ chân một lát đi.',
-    ],
-    offer: ['Làng cần người giúp. Tôi già rồi, không tự làm được.', 'Con giúp làng một việc nhé?'],
-    ready: ['Cả làng cảm ơn con. Đây là chút lòng thành.'],
-  },
-  guard: {
-    idle: [
-      'Đêm nào chúng cũng mò tới. Ai cầm được vũ khí thì đứng cạnh chúng tôi.',
-      'Thấy rào chắn hư thì sửa giúp một tay, nó cứu mạng cả khu này.',
-      'Nghe chuông báo thì tránh vào nhà, hoặc ra cổng với chúng tôi.',
-    ],
-    offer: ['Tôi không bỏ gác được. Bạn đi giúp một việc nhé?'],
-    ready: ['Làm tốt lắm. Đây là phần của bạn.'],
-  },
-  hunter: {
-    idle: ['Sói đi theo bầy. Bắn con đầu đàn trước.', 'Đi săn thì đi ngược gió, và về trước khi trời tối.', 'Tối tôi lên canh cùng lính gác, cung tên vẫn hữu dụng hơn miệng lưỡi.'],
-    offer: ['Có con thú tôi theo dấu mãi chưa được. Bạn giúp nhé?'],
-    ready: ['Tay nghề khá đấy. Phần của bạn đây.'],
-  },
-  farmer: {
-    idle: ['Đất ở đây còn tốt, chỉ thiếu nước sạch với phân bón.', 'Trồng khoai lâu hơn cà rốt nhưng no bụng hơn.', 'Trời tối là tôi vào nhà khóa cửa, đừng gọi.'],
-    offer: ['Ruộng thiếu người quá. Giúp tôi một việc nhé?'],
-    ready: ['Nhờ bạn mà mùa này đỡ lo. Cầm lấy này.'],
-  },
-  engineer: {
-    idle: ['Quái vừa đi là tôi đi vá rào. Ngày nào cũng vậy.', 'Có gỗ, có đá thì cứ tự tay sửa rào chắn, không cần hỏi tôi.', 'Lò rèn với trạm xá mà sập thì cả khu này đứng hình.'],
-    offer: ['Tôi cần vật liệu và một đôi tay. Bạn giúp nhé?'],
-    ready: ['Chuẩn rồi, lắp vào là chạy. Công của bạn đây.'],
-  },
-  innkeeper: {
-    idle: ['Ngồi nghỉ chân đi, ngoài kia không có chỗ nào ấm như ở đây đâu.', 'Khách nào ghé cũng kể một chuyện ma. Tiếc là toàn chuyện thật.', 'Đêm xuống thì đừng ra đường, nghe tôi đi.'],
-    offer: ['Quán đang thiếu vài thứ, bạn giúp tôi nhé?'],
-    ready: ['Cảm ơn nhiều! Bữa sau ghé tôi đãi.'],
-  },
-};
-
-function hashStr(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
 export class NpcSystem {
   private acc = 0;
   private readonly marks = new WeakMap<Session, string>();
-  /** Dialog line rotation per NPC (each talk shows the next line). */
-  private readonly talkN = new Map<string, number>();
 
   /** The living bodies, settlements, fixtures and raids. */
   readonly ai: NpcAiSystem;
@@ -216,86 +123,109 @@ export class NpcSystem {
     return closed ? list.map((v) => ({ ...v, closed })) : list;
   }
 
+  /** `cost` at NPC `n` for `p` (friendship discount). */
+  price(p: Player, n: NpcSite, cost: number): number {
+    return relPrice(cost, this.game.social.points(p, n.id));
+  }
+
   private allServices(n: NpcSite, p: Player): Service[] {
+    const out = this.roleServices(n, p);
+    const shop = NPC_WORKSHOPS[n.role];
+    if (shop) {
+      const pts = this.game.social.points(p, n.id);
+      const st = STATIONS[shop.station];
+      const cost = workshopCost(p.level, pts);
+      out.push({ id: 'workshop', label: `${st.icon} Mượn ${st.name} (cấp ${workshopLevel(n.role, pts)}, 10 phút)`, ...(cost ? { cost } : {}) });
+    }
+    if (n.role === 'instructor' || n.role === 'summoner') {
+      const closed = this.game.social.trainWhy(p, n);
+      out.push({ id: 'train', label: '🎓 Luyện tập (XP thông thạo lớp)', cost: this.game.social.trainPrice(p, n), ...(closed ? { closed } : {}) }, { id: 'classes', label: '📖 Xem các nhánh lớp' });
+    }
+    return out;
+  }
+
+  private roleServices(n: NpcSite, p: Player): Service[] {
     switch (n.role) {
       case 'trader':
         return [{ id: 'shop', label: '🛒 Mua bán' }];
       case 'medic':
-        return [{ id: 'heal', label: '⚕️ Chữa trị (đầy máu, hết bệnh)', cost: MEDIC_COST_PER_LEVEL * p.level }];
+        return [{ id: 'heal', label: '⚕️ Chữa trị (đầy máu, hết bệnh)', cost: this.price(p, n, MEDIC_COST_PER_LEVEL * p.level) }];
       case 'smith':
         return [{ id: 'smith', label: '⚒️ Sửa đồ, rèn thuê, nâng cấp' }];
       case 'scout':
-        return [{ id: 'reveal', label: '🧭 Chỉ đường tới một nơi bí mật', cost: SCOUT_REVEAL_COST }];
+      case 'explorer':
+        return [{ id: 'reveal', label: '🧭 Chỉ đường tới một nơi bí mật', cost: this.price(p, n, SCOUT_REVEAL_COST) }];
       default:
         return [];
     }
   }
 
-  private line(n: NpcSite, p: Player): string {
-    const qs = this.game.quests.forNpc(p, n.id);
-    const set = LINES[n.role] ?? LINES.quest;
-    const pool = qs.some((q) => q.status === 'ready') ? set.ready : qs.some((q) => q.status === 'offer') ? set.offer : set.idle;
-    const k = this.talkN.get(n.id) ?? 0;
-    this.talkN.set(n.id, k + 1);
-    const text = pool[(hashStr(n.id) + k) % pool.length]!;
-    const locName = atlasOf(this.game)?.locationById.get(n.loc)?.name;
-    return k === 0 && locName ? `Chào ${p.display}, đây là ${locName}. ${text}` : text;
+  /** S2C npcDialog for p at NPC n; an open date with them shows its scene. */
+  dialog(n: NpcSite, p: Player, r?: Reply): S2C {
+    const { social } = this.game;
+    const date = social.dateView(p, n.id);
+    const line = date?.line ?? r?.line ?? social.greeting(p, n);
+    return {
+      t: 'npcDialog', npc: n.id, name: n.name, role: n.role, look: n.look, text: line.text, mood: line.mood,
+      quests: this.game.quests.forNpc(p, n.id), services: this.services(n, p),
+      social: social.entry(p, n), actions: social.actions(p, n),
+      ...(r?.gain ? { gain: r.gain } : {}), ...(date ? { date: date.date } : {}),
+      ...(n.role === 'captain' ? { ferry: this.ferry(n, p) } : {}),
+    };
   }
 
-  /** S2C npcDialog for p at NPC n. */
-  dialog(n: NpcSite, p: Player): S2C {
-    return { t: 'npcDialog', npc: n.id, name: n.name, role: n.role, text: this.line(n, p), quests: this.game.quests.forNpc(p, n.id), services: this.services(n, p) };
+  private ferry(n: NpcSite, p: Player): FerryStop[] {
+    const closed = this.ai.block(n.id, true);
+    const stops = this.game.social.ferry(p, n);
+    return closed ? stops.map((f) => ({ ...f, why: f.why ?? closed })) : stops;
   }
 
-  /** Re-sends the dialog of NPC `id` (after a quest action there). */
-  refresh(s: Session, p: Player, id: string): void {
+  /** Re-sends the dialog of NPC `id` (after a quest action there; `gain` = relationship points it gave). */
+  refresh(s: Session, p: Player, id: string, gain?: number): void {
     const n = this.site(id);
-    if (n && this.inRange(p, n)) this.game.send(s, this.dialog(n, p));
+    if (n && this.inRange(p, n)) this.game.send(s, this.dialog(n, p, { line: this.game.social.greeting(p, n), ...(gain ? { gain } : {}) }));
+  }
+
+  /** The NPC a message names when it is there, in range and free (`service`: at work); toasts why not. It stops for `p`. */
+  approach(s: Session, p: Player, id: unknown, service: boolean): NpcSite | null {
+    const n = typeof id === 'string' ? this.site(id) : undefined;
+    if (!n || p.dead) return null;
+    if (this.hidden(n)) {
+      this.game.toast(s, 'Người dân đã trốn đi: dẹp quái ở đây trước', 'error');
+      return null;
+    }
+    if (!this.inRange(p, n)) {
+      this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
+      return null;
+    }
+    const why = this.ai.block(n.id, service);
+    if (why) {
+      this.game.toast(s, why, 'error');
+      return null;
+    }
+    this.ai.hold(n.id, p);
+    return n;
   }
 
   handleTalk(s: Session, p: Player, m: Record<string, unknown>): void {
-    const n = typeof m.id === 'string' ? this.site(m.id) : undefined;
-    if (!n || p.dead) return;
-    if (this.hidden(n)) {
-      this.game.toast(s, 'Người dân đã trốn đi: dẹp quái ở đây trước', 'error');
-      return;
-    }
-    if (!this.inRange(p, n)) {
-      this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
-      return;
-    }
-    if (this.refused(s, n, false)) return;
-    this.ai.hold(n.id, p);
+    const n = this.approach(s, p, m.id, false);
+    if (!n) return;
     this.game.quests.noteTalk(p, n.id);
-    this.game.send(s, this.dialog(n, p));
+    this.game.send(s, this.dialog(n, p, this.game.social.onTalk(p, n)));
+    this.game.social.flush(p);
     this.game.quests.sendList(s, p);
   }
 
-  /** Toasts why NPC `n` cannot talk / serve now. */
-  private refused(s: Session, n: NpcSite, service: boolean): boolean {
-    const why = this.ai.block(n.id, service);
-    if (why) this.game.toast(s, why, 'error');
-    return !!why;
-  }
-
   handleService(s: Session, p: Player, m: Record<string, unknown>): void {
-    const n = typeof m.npc === 'string' ? this.site(m.npc) : undefined;
-    if (!n || p.dead) return;
-    if (this.hidden(n)) {
-      this.game.toast(s, 'Người dân đã trốn đi: dẹp quái ở đây trước', 'error');
-      return;
-    }
-    if (!this.inRange(p, n)) {
-      this.game.toast(s, 'Lại gần hơn để nói chuyện', 'error');
-      return;
-    }
-    if (this.refused(s, n, true)) return;
-    this.ai.hold(n.id, p);
+    const n = this.approach(s, p, m.npc, true);
+    if (!n) return;
     if (m.service === 'heal' && n.role === 'medic') this.heal(s, p, n);
-    else if (m.service === 'reveal' && n.role === 'scout') this.reveal(s, p, n);
+    else if (m.service === 'reveal' && (n.role === 'scout' || n.role === 'explorer')) this.reveal(s, p, n);
+    else if (m.service === 'workshop') this.game.social.rent(s, p, n);
+    else if (m.service === 'train' && (n.role === 'instructor' || n.role === 'summoner')) this.game.social.train(s, p, n);
   }
 
-  private pay(s: Session, p: Player, cost: number): boolean {
+  pay(s: Session, p: Player, cost: number): boolean {
     if (countItem(p.inv, 'coin') < cost) {
       this.game.toast(s, `Cần ${cost} 🟡`, 'error');
       return false;
@@ -311,7 +241,7 @@ export class NpcSystem {
       this.game.toast(s, 'Bạn đang khỏe, không cần chữa');
       return;
     }
-    const cost = MEDIC_COST_PER_LEVEL * p.level;
+    const cost = this.price(p, n, MEDIC_COST_PER_LEVEL * p.level);
     if (!this.pay(s, p, cost)) return;
     const healed = p.eff.maxHp - p.hp;
     p.hp = p.eff.maxHp;
@@ -341,9 +271,10 @@ export class NpcSystem {
       this.game.toast(s, 'Tôi không còn biết nơi nào mà bạn chưa biết', 'error');
       return;
     }
-    if (!this.pay(s, p, SCOUT_REVEAL_COST)) return;
+    const cost = this.price(p, n, SCOUT_REVEAL_COST);
+    if (!this.pay(s, p, cost)) return;
     this.game.explore.reveal(p, loc.id, n.name);
-    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(this.at(n).x, this.at(n).y, loc.x, loc.y)}." (−${SCOUT_REVEAL_COST} 🟡)`);
+    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(this.at(n).x, this.at(n).y, loc.x, loc.y)}." (−${cost} 🟡)`);
   }
 
   /** The living NPCs, then S2C npcs again to sessions whose marks changed. */

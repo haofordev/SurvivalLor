@@ -4,6 +4,7 @@
  */
 import { NO_BUILD_KINDS, NO_BUILD_MARGIN, SPRINT_MULT, SPRINT_STAMINA_FRAC, buildRestriction, type BuildSpots } from '../../../shared/index'; // agent W (2026-12-18)
 import { Sprint } from './sprint'; // agent W (2026-12-18)
+import { WORKSHOP_RANGE, type SocialEntry, type WorkshopPass } from '../../../shared/index'; // rework phase 7
 import { WAYSTONE_RANGE, ZONES, gateLevelAt, zoneAt, type ZoneId } from '../../../shared/index'; // rework phase 5
 import { NPC_ROLES as HUD_NPC_ROLES, TREASURES as HUD_TREASURES } from '../../../shared/index'; // HUD redesign: interaction prompt
 import type { BuildView, PromptLine } from '../ui/hud';
@@ -183,6 +184,8 @@ import { ChatOverlay, type ChatStore } from '../ui/chat';
 import { ChestPanel } from '../ui/chest';
 import { BuildPanel } from '../ui/build';
 import { StationPanel } from '../ui/station';
+import { NpcPanel } from '../ui/npc';
+import { SocialPanel } from '../ui/social';
 import { DungeonHud, GatePanel } from '../ui/dungeon';
 import { HelpPanel } from '../ui/help';
 import { HousePanel } from '../ui/house';
@@ -249,6 +252,7 @@ export type GameMsg = Extract<
       | 'lair'
       | 'bridge'
       | 'npcDialog'
+      | 'social' // rework phase 7
       | 'quests'
       | 'lore'
       | 'npcs'
@@ -298,7 +302,8 @@ type PanelName =
   | 'quests'
   | 'lore'
   | 'waystone'
-  | 'bestiary';
+  | 'bestiary'
+  | 'social';
 
 /**
  * Isometric camera (2.5D update, 2026-12-17): the game view stays a square (viewSquare, black around it, HUD inside);
@@ -459,6 +464,10 @@ export class Game implements Scene {
   private readonly panels: Record<PanelName, Panel>;
   private readonly smithPanel: SmithNpcPanel;
   private readonly stationPanel: StationPanel;
+  /** Relationships by NPC id (S2C social, npcSocial.ts). */
+  private readonly social = new Map<string, SocialEntry>();
+  /** The workshop of this NPC was just asked for: its panel opens when SelfState.workshop arrives. */
+  private wantWorkshop: { npc: string; at: number } | null = null;
   private readonly meter: CombatMeter;
   private readonly adminPanel: AdminPanel;
   private readonly chestPanel: ChestPanel;
@@ -759,6 +768,7 @@ export class Game implements Scene {
         usable: (b) => this.sharedBuilding(b),
         dist: (b) => this.distToTile(b.x, b.y),
         nameOf: (u) => this.nameOf(u),
+        pass: () => this.workshopPass(),
       },
       close,
     );
@@ -858,6 +868,7 @@ export class Game implements Scene {
           getInv,
           send,
           getEffects: () => this.talents,
+          relPoints: (npc) => this.social.get(npc)?.points ?? 0,
           npcs: () => this.atlas.npcs.values(),
           pos: () => ({ x: this.px, y: this.py }),
           open: () => {
@@ -874,6 +885,14 @@ export class Game implements Scene {
       structure: this.structPanel,
       journal: new JournalPanel(getMe, close),
       bestiary: new BestiaryPanel(this.status.username, () => this.zone.zone, close),
+      social: new SocialPanel(
+        {
+          list: () => this.social.values(),
+          place: (e) => this.atlas.npcs.get(e.npc) ?? this.atlas.locations.get(e.loc) ?? null,
+          showOnMap: (x, y) => openMap(this, { x, y }),
+        },
+        close,
+      ),
       changelog: new ChangelogPanel(close, () => this.hud.setChangelogNew(false)),
       ...this.makeAtlasPanels(send),
     };
@@ -1132,7 +1151,13 @@ export class Game implements Scene {
         this.live.onAlert(m.loc, m.alert);
         return;
       case 'npcDialog':
+        this.social.set(m.social.npc, m.social);
         onNpcDialog(this, m);
+        break;
+      case 'social':
+        if (m.full) this.social.clear();
+        for (const e of m.list) this.social.set(e.npc, e);
+        this.panels.social.refresh();
         break;
       case 'quests':
         this.atlas.quests = m.list;
@@ -1170,6 +1195,12 @@ export class Game implements Scene {
         this.closePanels();
         this.smithPanel.setNpc(npc, name);
         this.togglePanel('smith');
+      },
+      night: () => isNight(this.localT(performance.now()), this.dayFraction),
+      openTree: (id) => this.openTree(undefined, id),
+      openWorkshop: (soon) => {
+        if (soon) this.wantWorkshop = { npc: soon, at: performance.now() };
+        else this.openWorkshop();
       },
       openPanel: (name) => {
         if (name === 'map') {
@@ -1217,7 +1248,21 @@ export class Game implements Scene {
     qualityBonus: () => Math.min(0.2, 0.02 * this.talents.craftRarity), // server/src/smithing.ts ARTISAN_QUALITY
     send: (m) => this.deps.send(m),
     underground: () => !!this.dungeon,
+    relPoints: (npc) => this.social.get(npc)?.points ?? 0,
   };
+
+  /** The rented NPC workshop: whose it is and how far they are (their live position); null = none, or the NPC is gone. */
+  private workshopPass(): { pass: WorkshopPass; name: string; dist: number } | null {
+    const pass = this.me.workshop;
+    const n = pass && this.atlas.npcs.get(pass.npc);
+    return n ? { pass, name: n.name, dist: Math.hypot(n.x - this.px, n.y - this.py) } : null;
+  }
+
+  private openWorkshop(): void {
+    if (!this.workshopPass() || this.tradeBusy()) return;
+    this.closePanels();
+    this.stationPanel.openPass();
+  }
 
   /** Own building or a town member's (the server's sharedWith). */
   private sharedBuilding(b: BuildingState): boolean {
@@ -1230,7 +1275,8 @@ export class Game implements Scene {
     const r = Math.ceil(STATION_RANGE);
     const cx = Math.floor(this.px);
     const cy = Math.floor(this.py);
-    let best = 0;
+    const rent = this.workshopPass();
+    let best = rent && rent.pass.station === st && rent.dist <= WORKSHOP_RANGE ? rent.pass.level : 0;
     for (let ty = cy - r; ty <= cy + r; ty++) {
       for (let tx = cx - r; tx <= cx + r; tx++) {
         const b = this.world.buildingOnTile(tx, ty);
@@ -1360,6 +1406,13 @@ export class Game implements Scene {
     this.trackSkillCds(s.me, now);
     this.me = { ...s.me, inv: normalizeInv(s.me.inv), sel };
     this.refreshMover();
+    if (this.wantWorkshop) {
+      const w = this.wantWorkshop;
+      if (this.me.workshop?.npc === w.npc) {
+        this.wantWorkshop = null;
+        this.openWorkshop();
+      } else if (now - w.at > 3000) this.wantWorkshop = null;
+    }
     this.zone.onSelf(this.me, now);
     const lore = this.me.lore ?? [];
     if (lore.length !== this.loreSig) {
@@ -2015,6 +2068,16 @@ export class Game implements Scene {
       if (gateId) {
         const lm = this.landmarks.get(gateId);
         if (!lm || this.distToTile(lm.x, lm.y) > INTERACT_RANGE + 1.2) this.gatePanel.hide();
+      }
+      // Walked away from the person: the talk is over (a date too, on the server).
+      const talkTo = this.panels.npc instanceof NpcPanel ? this.panels.npc.npcId : null;
+      if (talkTo) {
+        const n = this.atlas.npcs.get(talkTo);
+        if (!n || Math.hypot(n.x - this.px, n.y - this.py) > NPC_TALK_RANGE + 2) {
+          // Mostly the NPC running to a fight or to shelter: say why the talk ended.
+          this.closePanels();
+          toast(n ? `${n.name} ở xa quá, câu chuyện dừng lại` : 'Câu chuyện dừng lại', 'info');
+        }
       }
       for (const p of Object.values(this.panels)) if (p.isOpen) p.refresh();
     }
@@ -3567,11 +3630,11 @@ export class Game implements Scene {
   }
 
   /** The class tree, on the next step (of `stage`, for an evolution scroll) or the own place. */
-  private openTree(stage?: ClassStage): void {
+  private openTree(stage?: ClassStage, focus?: string): void {
     if (this.tradeBusy()) return;
     this.cancelPlace();
     this.closePanels();
-    this.classTree.open(stage);
+    this.classTree.open(stage, focus);
   }
 
   private togglePanel(name: PanelName): void {
@@ -3587,7 +3650,7 @@ export class Game implements Scene {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
       return;
     }
-    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'bestiary' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && name !== 'smith' && !this.canAct) return;
+    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'bestiary' && name !== 'social' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && name !== 'smith' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -3695,7 +3758,12 @@ export class Game implements Scene {
       case 'KeyL':
         this.toggleQuests();
         return;
+      case 'KeyU':
+        this.togglePanel('social');
+        return;
     }
+    // A date scene waits for a reply: 1–3 answer it (only then).
+    if (code.startsWith('Digit') && this.panels.npc instanceof NpcPanel && this.panels.npc.replyKey(Number(code.slice(5)))) return;
     if (!this.canAct) return;
 
     const skillSlot = (SKILL_KEYS as readonly string[]).indexOf(code);

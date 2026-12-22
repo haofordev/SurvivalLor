@@ -46,6 +46,7 @@ import {
 } from '../../../shared/index';
 import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_HIGH_LEVEL, ATTR_POINTS_PER_LEVEL, ATTR_SOFT_LEVEL, AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, ESSENCE_PER_LEVEL, TALENT_ESSENCE_CAP, TIER_IDS, weaponStats } from '../../../shared/index';
 import type { EqBase, HazardKind, Quality } from '../../../shared/index';
+import { CONFESS_ITEM, DATE_EVERY_DAYS, GIFT_POINTS, PROMISE_DATES, PROMISE_ITEM, REL_GAIN, REL_LEVELS } from '../../../shared/index'; // rework phase 7
 import { HAZARDS, WARD_SEC, WAYSTONE_RANGE, ZONES, ZONE_ORDER, waystoneCost } from '../../../shared/index';
 
 const DUAL_TRAIT = EQ_BASES.dual.weapon?.trait;
@@ -80,6 +81,7 @@ const CONTROLS: [string, string][] = [
   ['J', 'Kỹ năng của mọi lớp bạn đã qua: xem số liệu, nâng bằng 🧩 Mảnh kỹ năng, gắn vào ô Q / Z / X / V'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
   ['P', 'Danh sách người chơi, mời giao dịch'],
+  ['U', 'Quan hệ: những người đã gặp, mức thân, sở thích đã biết, xem họ ở đâu'],
   ['K', 'Chợ (đổi đồ với người chơi khác)'],
   ['B', 'Mua bán với 💰 thương nhân đứng gần (làng, trại, thị trấn): giá theo hàng còn trong kho'],
   ['Enter', 'Trò chuyện (Tab: đổi kênh Tất cả / Chợ / Thành)'],
@@ -290,6 +292,12 @@ export class HelpPanel extends Panel {
         el('div', { text: '🗺️ Bản đồ (M) chỉ hiện những chỗ bạn hoặc người cùng thành đã đi qua. Đi tới gần một địa điểm (làng, mỏ, tàn tích…) là khám phá nó. Quái khác nhau theo vùng: rừng, núi, sông, đồng cỏ, thành phố hoang, vùng hoang dã.' }),
         el('div', {
           text: `👨‍🌾 NPC ở các khu định cư: bấm E để nói chuyện, nhận nhiệm vụ phụ (tối đa ${QUEST_MAX_ACTIVE} cùng lúc), trả nhiệm vụ, chữa thương, mua bản đồ vùng, rèn đồ. ❗ trên đầu là có nhiệm vụ mới, ❓ là có nhiệm vụ để trả.`,
+        }),
+        el('div', {
+          text: `💞 Quan hệ (U): trò chuyện mỗi ngày (+${REL_GAIN.talk}), hỏi chuyện mới (+${REL_GAIN.topic}), tặng mỗi ngày một món (món rất thích +${GIFT_POINTS.love}, không thích −${-GIFT_POINTS.dislike}), làm nhiệm vụ cho họ (+${REL_GAIN.quest}), băng bó khi họ bị thương (+${REL_GAIN.help}). Các mức: ${REL_LEVELS.map((l) => `${l.icon} ${l.name}${l.at ? ` ${l.at}` : ''}`).join(' → ')}. Càng thân càng được giảm giá (tới ${Math.round(REL_LEVELS[REL_LEVELS.length - 1].discount * 100)}%), được mượn xưởng miễn phí, nghe tin về chỗ ẩn và nhận quà nhỏ.`,
+        }),
+        el('div', {
+          text: `💗 Hẹn hò: từ ${REL_LEVELS[3].name}, trao ${ITEMS[CONFESS_ITEM].icon} ${ITEMS[CONFESS_ITEM].name} để thổ lộ (chỉ với một người; có người không tìm người yêu). Cứ ${DATE_EVERY_DAYS} ngày hẹn hò một lần: mỗi cảnh chọn một câu trả lời (phím 1–3), hợp tính cách của họ thì thân nhanh hơn. ${REL_LEVELS[4].name} và đã ${PROMISE_DATES} buổi hẹn thì trao ${ITEMS[PROMISE_ITEM].icon} ${ITEMS[PROMISE_ITEM].name}.`,
         }),
         el('div', {
           text: `🌉 Cầu gãy (dấu X đỏ trên bản đồ): đứng sát bấm E để sửa (${Object.entries(BRIDGE_REPAIR_COST).map(([k, n]) => `${n} ${ITEMS[k as keyof typeof ITEMS]?.name.toLowerCase() ?? k}`).join(', ')}). ⛵ Thuyền (đóng ở 🪑 Xưởng mộc khi có bản thiết kế) để qua sông, ra đảo. 🗝️ Thẻ từ mở cửa phòng thí nghiệm.`,

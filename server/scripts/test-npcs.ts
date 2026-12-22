@@ -19,6 +19,12 @@ import {
   NPC_RECOVER_HP,
   NPC_RECOVER_SEC,
   NPC_ROLE_DEFS,
+  ITEMS,
+  ZONES,
+  npcPersona,
+  relLevel,
+  REL_MAX,
+  zoneAt,
   RAID_BUILDING_HITS,
   SETTLEMENT_RAID,
   addItem,
@@ -65,6 +71,8 @@ setCritRandom(() => 1);
 const { generateMap } = await import('../src/mapgen');
 const { buildSpotsOf } = await import('../src/buildSpots');
 const { planSettlements } = await import('../src/settlements');
+const { generateQuests } = await import('../src/quests');
+const { PERSONAL_MATERIAL } = await import('../src/personalQuests');
 const AI = await import('../src/monsterai');
 AI.setTierRandom(() => 1);
 
@@ -206,6 +214,75 @@ function placement(seed: number): void {
     const missing = (Object.keys(NPC_ROLE_DEFS) as NpcRole[]).filter((r) => !roles.has(r));
     assert(!missing.length, `no ${missing.join(', ')} on this map`);
     return `${a.npcs.ai.settlements.length} settlements, ${a.npcs.ai.byId.size} NPCs, ${fxIds.size} fixtures`;
+  });
+}
+
+/** Who must live where (rework phase 7); other people may be there too. */
+const ROLES_AT: Record<string, NpcRole[]> = {
+  town: ['guard', 'hunter', 'engineer', 'farmer', 'innkeeper', 'trader', 'medic', 'smith', 'elder', 'scout', 'quest', 'carpenter', 'alchemist', 'cook', 'instructor', 'enchanter', 'summoner', 'explorer'],
+  village: ['guard', 'farmer', 'trader', 'medic', 'elder', 'quest', 'carpenter', 'cook', 'instructor'],
+  outpost: ['guard', 'trader', 'medic', 'smith', 'quest'],
+  dock: ['captain'],
+};
+
+const NEW_ROLES: NpcRole[] = ['carpenter', 'alchemist', 'cook', 'instructor', 'explorer', 'captain', 'enchanter', 'summoner'];
+
+function people(seeds: number[]): void {
+  check(`${seeds.length} seeds: unique names, only elders are old, women and men balanced, roles per settlement, personal requests`, () => {
+    let min = Infinity;
+    let max = 0;
+    let requests = 0;
+    for (const seed of seeds) {
+      const g = generateMap(seed);
+      const { atlas, w, h } = g;
+      const npcs = atlas.npcs;
+      const tag = `seed ${seed}`;
+      [min, max] = [Math.min(min, npcs.length), Math.max(max, npcs.length)];
+      const given = npcs.map((n) => n.name.replace(/^\S+ /, ''));
+      assert(new Set(given).size === npcs.length, `${tag}: ${given.filter((x, i) => given.indexOf(x) !== i)} twice`);
+      const ps = npcs.map((n) => ({ n, p: npcPersona(n) }));
+      for (const { n, p } of ps) {
+        assert(/^(Ông|Bà|Bác|Chú|Cô|Anh|Chị) [^\d]+$/.test(n.name), `${tag}: name ${n.name}`);
+        assert((p.ageGroup === 'old') === (n.role === 'elder'), `${tag}: ${n.role} ${n.name}`);
+        assert(n.look >= 0 && n.look <= 7 && (n.look % 2 === 1) === (p.gender === 'f'), `${tag}: ${n.name} look ${n.look}`);
+      }
+      const women = ps.filter((x) => x.p.gender === 'f').length / ps.length;
+      assert(women > 0.4 && women < 0.6, `${tag}: ${fmt(women)} women`);
+      for (const role of new Set(npcs.map((n) => n.role))) {
+        const l = ps.filter((x) => x.n.role === role);
+        if (l.length >= 2) assert(new Set(l.map((x) => x.p.gender)).size === 2, `${tag}: every ${role} is ${l[0]!.p.gender}`);
+        if (role !== 'elder' && l.length >= (NEW_ROLES.includes(role) ? 2 : 6)) for (const gender of ['f', 'm']) assert(l.some((x) => x.p.gender === gender && x.p.datable), `${tag}: no datable ${gender} ${role}`);
+      }
+      for (const l of atlas.locations.filter((x) => x.friendly)) {
+        const here = npcs.filter((n) => n.loc === l.id).map((n) => n.role);
+        for (const r of ROLES_AT[l.kind] ?? []) assert(here.includes(r), `${tag}: ${l.kind} ${l.name} without ${r}`);
+        if (l.kind === 'outpost') assert(here.length >= 8 && here.length <= 10, `${tag}: ${l.name} has ${here.length}`);
+      }
+      for (const r of NEW_ROLES) {
+        const zones = new Set(npcs.filter((n) => n.role === r).map((n) => zoneAt(n.x, n.y, w, h)));
+        assert(zones.size >= 2, `${tag}: ${r} only in ${[...zones]}`);
+      }
+      const defs = generateQuests(atlas, seed, w, h);
+      assert(new Set(defs.map((q) => q.id)).size === defs.length, `${tag}: quest id twice`);
+      const own = defs.filter((q) => q.minRel);
+      requests += own.length;
+      for (const n of npcs) {
+        const mine = own.filter((q) => q.giver === n.id);
+        assert(mine.length >= 1 && mine.length <= 2, `${tag}: ${n.name} has ${mine.length} requests`);
+        for (const q of mine) {
+          assert(q.minRel! >= 1 && q.minRel! <= 3 && q.minRel! <= relLevel(REL_MAX), `${q.id} minRel ${q.minRel}`);
+          assert(q.text.length > 30 && !/[{}]|undefined/.test(q.text + q.title), `${q.id}: ${q.text}`);
+          assert(q.reward.xp > 0 && q.reward.coins > 0 && Object.keys(q.reward.items ?? {}).every((i) => ITEMS[i as keyof typeof ITEMS]), `${q.id} reward`);
+          const zone = zoneAt(n.x, n.y, w, h);
+          if (q.kind === 'bring' && ZONES[zone].material) assert(q.item === ZONES[zone].material && q.count === PERSONAL_MATERIAL, `${q.id} ${q.item}`);
+          if (q.kind === 'visit') {
+            const t = atlas.locationById.get(q.target!)!;
+            assert(zoneAt(t.x + 0.5, t.y + 0.5, w, h) === zone && !['island', 'lab', 'zone_boss'].includes(t.kind), `${q.id} to ${t.name}`);
+          }
+        }
+      }
+    }
+    return `${min}–${max} NPCs, ${Math.round(requests / seeds.length)} requests a map`;
   });
 }
 
@@ -867,6 +944,7 @@ function testSeed(seed: number): void {
 }
 
 const args = process.argv.slice(2).map(Number).filter(Number.isFinite);
+people(args.length ? args : Array.from({ length: 24 }, (_, i) => i * 37 + 1));
 for (const seed of args.length ? args : [1, 7, 11, 99, 4242, 31337]) placement(seed);
 for (const seed of args.length ? args : [11, 4242]) testSeed(seed);
 

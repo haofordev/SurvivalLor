@@ -55,6 +55,12 @@ export interface AtlasHost {
    * 'map' (the big map, Minimap.panel). Must open, not toggle off, an open panel.
    */
   openPanel(name: 'shop' | 'map'): void;
+  /** World night now (dates under the stars). */
+  night(): boolean;
+  /** The class tree, on one class or ascension. */
+  openTree(id?: string): void;
+  /** The rented NPC workshop's crafting panel (SelfState.workshop); `soon` = opens once the server confirms. */
+  openWorkshop(soon?: string): void;
   /** The smith NPC's window: repair, forge, upgrade (ui/smith.ts). */
   openSmith(npc: string, name: string): void;
 }
@@ -106,8 +112,15 @@ export function atlasPanels(game: AtlasGame, host: AtlasHost): { npc: Panel; que
         if (id === 'shop') host.openPanel('shop');
         else if (id === 'smith') {
           host.openSmith(npc, game.atlas?.npcs.get(npc)?.name ?? 'Thợ rèn');
-        } else host.send({ t: 'npcService', npc, service: id });
+        } else {
+          if (id === 'workshop') host.openWorkshop(npc);
+          host.send({ t: 'npcService', npc, service: id });
+        }
       },
+      send: (m) => host.send(m),
+      night: () => host.night(),
+      openTree: (id) => host.openTree(id),
+      openWorkshop: () => host.openWorkshop(),
     },
     close,
   );

@@ -267,7 +267,7 @@ check('no instant recipe works without its building; the wrong building and a le
   for (const r of RECIPES) {
     const tries: [BuildingType | null, number, boolean][] = [
       [null, 0, false],
-      ['jewel_bench', 10, false], // makes no instant recipe
+      ['jewel_bench', 10, r.station === 'jewel_bench'],
       ['campfire', 1, false],
       ['workbench', 1, r.station === 'workbench' ? r.lv === 1 : !!r.bench],
       ...(r.lv > 1 ? [[r.station, r.lv - 1, false] as [BuildingType, number, boolean]] : []),

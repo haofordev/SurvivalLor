@@ -63,14 +63,19 @@ import {
   type NpcRole,
   type RegionId,
   type TreasureTier,
+  type ZoneId,
+  npcPersona,
+  zoneAt,
+  zonedMap,
 } from '../../shared/index';
 import { generateZoneWorld } from './mapgenZones';
+import { npcNames } from './npcNames';
 import type { Atlas, AtlasBuilding, BridgeSite, DoorSite, LairSite, NoteSite, NpcSite, Tile } from './atlasTypes';
 
 export type { Tile } from './atlasTypes';
 
 /** Bump when generation changes in a way that moves things (saved with the world; a mismatch is logged on load). */
-export const MAPGEN_VERSION = 2;
+export const MAPGEN_VERSION = 3;
 
 /** Deterministic PRNG in [0, 1). */
 export function mulberry32(seed: number): () => number {
@@ -373,13 +378,35 @@ const NAMES = {
     'Bà Lan', 'Chú Tư', 'Cô Hạnh', 'Ông Sáu', 'Anh Minh', 'Chị Thu', 'Bác Hùng', 'Cô Mai', 'Anh Tuấn', 'Ông Ba', 'Chị Hoa', 'Chú Bảy',
     'Bà Năm', 'Anh Khoa', 'Cô Linh', 'Bác Tâm', 'Ông Lực', 'Chị Ngọc', 'Anh Dũng', 'Cô Vy', 'Chú Phát', 'Bà Út',
   ],
-  // Living NPCs 2026-12-21 (settlersPlace): own pools, so the names of the older NPCs of a seed never change.
+  // The three NPC pools only keep the random streams of older versions in step (a repeat takes a number from the
+  // stream): every NPC gets its real, unique name at the end (namePeople, npcNames.ts).
   settler: [
     'Cô Thắm', 'Chú Lâm', 'Bác Quý', 'Anh Toàn', 'Chị Xuân', 'Ông Kha', 'Cô Diệp', 'Anh Lộc', 'Bà Thơm', 'Chú Nghĩa', 'Chị Loan', 'Anh Phong',
   ],
   guardsman: [
     'Anh Cường', 'Anh Sơn', 'Chị Trinh', 'Anh Hải', 'Anh Long', 'Chị Yến', 'Anh Vũ', 'Anh Thắng', 'Chị Quyên', 'Anh Đạt', 'Anh Bình', 'Anh Trung',
   ],
+};
+
+/** Radius of a dock once its captain lives there. */
+const DOCK_RADIUS = 4;
+/** Rework phase 7: who joins which settlement on top of the older NPCs (shared/npcSocial.ts). An instructor in the start
+ *  town and village and in six of the nine outposts, so there is one near every stage of levels 1–100. */
+const NEWCOMERS: { town: NpcRole[]; village: NpcRole[]; camps: NpcRole[][]; outposts: Partial<Record<ZoneId, NpcRole[]>> } = {
+  town: ['carpenter', 'alchemist', 'cook', 'instructor', 'enchanter', 'summoner', 'explorer'],
+  village: ['carpenter', 'cook', 'instructor'],
+  camps: [['explorer'], ['cook'], ['explorer']],
+  outposts: {
+    greenwood: ['carpenter', 'hunter', 'instructor'],
+    stonefall: ['enchanter', 'explorer', 'engineer', 'instructor'],
+    swamp: ['alchemist', 'hunter', 'summoner'],
+    frozen: ['cook', 'instructor', 'innkeeper'],
+    desert: ['explorer', 'enchanter', 'innkeeper'],
+    coast: ['captain', 'cook', 'carpenter', 'instructor'],
+    volcano: ['enchanter', 'instructor', 'engineer'],
+    shadow: ['summoner', 'alchemist', 'explorer'],
+    celestial: ['instructor', 'enchanter', 'captain', 'summoner'],
+  },
 };
 
 const DESC: Record<LocationKind, string> = {
@@ -2455,21 +2482,7 @@ export class Gen {
       for (const role of roles) {
         // Guards near the edge, farmers and hunters halfway out, the others around the square.
         const want = role === 'guard' ? 0.75 * r : role === 'farmer' || role === 'hunter' ? 0.6 * r : 0.4 * r;
-        let best: Tile | null = null;
-        let bestScore = Infinity;
-        for (const o of L.open) {
-          const i = this.idx(o.x, o.y);
-          const d = tileDist(o.x, o.y, cx, cy);
-          if (d < 1.5 || d > r - 1 || !reach[i] || taken.has(i) || this.nodes[i] || this.occ[i] & OCC_BLD) continue;
-          if (!walkableTerrain(this.ter[i] as Terrain) || this.lairs.some((l) => Math.abs(l.x - o.x) + Math.abs(l.y - o.y) <= 2)) continue;
-          let near = Infinity;
-          for (const t of spots) near = Math.min(near, Math.abs((t % this.w) - o.x) + Math.abs(Math.floor(t / this.w) - o.y));
-          const score = Math.abs(d - want) + (near < 3 ? 6 : 0) - Math.min(near, 8) * 0.4 + rng() * 0.5;
-          if (score < bestScore) {
-            bestScore = score;
-            best = o;
-          }
-        }
+        const best = this.post(L, L.open, want, reach, taken, spots, rng);
         if (!best) continue;
         const i = this.idx(best.x, best.y);
         taken.add(i);
@@ -2486,6 +2499,106 @@ export class Gen {
         });
       }
     }
+  }
+
+  /** The best free tile of `open` for one more NPC of L, about `want` tiles from its center and away from `spots`. */
+  private post(L: Loc, open: Tile[], want: number, reach: Uint8Array, taken: Set<number>, spots: number[], rng: () => number): Tile | null {
+    const { x: cx, y: cy, r } = L.loc;
+    let best: Tile | null = null;
+    let bestScore = Infinity;
+    for (const o of open) {
+      const i = this.idx(o.x, o.y);
+      const d = tileDist(o.x, o.y, cx, cy);
+      if (d < 1.5 || d > r - 1 || !reach[i] || taken.has(i) || this.nodes[i] || this.occ[i] & OCC_BLD) continue;
+      if (!walkableTerrain(this.ter[i] as Terrain) || this.lairs.some((l) => Math.abs(l.x - o.x) + Math.abs(l.y - o.y) <= 2)) continue;
+      let near = Infinity;
+      for (const t of spots) near = Math.min(near, Math.abs((t % this.w) - o.x) + Math.abs(Math.floor(t / this.w) - o.y));
+      const score = Math.abs(d - want) + (near < 3 ? 6 : 0) - Math.min(near, 8) * 0.4 + rng() * 0.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Rework phase 7 (shared/npcSocial.ts): the new professions (NEWCOMERS: town, village, camps, zone outposts) and a boat
+   * captain at every dock. Runs after everything else with its own random stream, so terrain, places, chests, nodes and
+   * the ids of the older NPCs of a seed stay as they were.
+   */
+  newcomersPlace(): void {
+    const rng = this.rng(17);
+    const start = [this.idx(this.spawn.x, this.spawn.y)];
+    const foot = this.reach(start);
+    const boat = this.reach(start, { boat: true });
+    const taken = new Set<number>(this.npcs.map((n) => this.idx(Math.floor(n.x), Math.floor(n.y))));
+    for (const list of Object.values(this.chestSpots)) for (const c of list) taken.add(this.idx(c.x, c.y));
+    for (const n of this.notes) taken.add(this.idx(n.x, n.y));
+    const spots = [...taken];
+    const zoned = zonedMap(this.w, this.h);
+    let camp = 0;
+    for (const L of this.locs) {
+      const loc = L.loc;
+      const k = loc.kind;
+      let roles: readonly NpcRole[] = [];
+      if (k === 'dock') {
+        // A landing with its captain: friendly ground, wide enough for him to stand, walk and sleep (wider on a bare cliff).
+        loc.friendly = true;
+        roles = ['captain'];
+        for (loc.r = DOCK_RADIUS; ; loc.r++) {
+          L.open = [];
+          let room = 0;
+          for (let y = loc.y - loc.r; y <= loc.y + loc.r; y++) {
+            for (let x = loc.x - loc.r; x <= loc.x + loc.r; x++) {
+              if (!this.inb(x, y)) continue;
+              const t = this.t(x, y);
+              if (!groundTerrain(t) || t === Terrain.ZoneGate) continue;
+              this.nodes[this.idx(x, y)] = 0; // some landings are a narrow strip: no trees on it
+              L.open.push({ x, y });
+              const d = tileDist(x, y, loc.x, loc.y);
+              if (d >= 1.5 && d <= loc.r - 1 && (foot[this.idx(x, y)] || boat[this.idx(x, y)])) room++;
+            }
+          }
+          if (room >= 3 || loc.r >= DOCK_RADIUS + 4) break;
+        }
+      } else if (!loc.friendly) continue;
+      else if (k === 'town') roles = NEWCOMERS.town;
+      else if (k === 'village') roles = NEWCOMERS.village;
+      else if (k === 'camp') roles = NEWCOMERS.camps[camp++ % NEWCOMERS.camps.length]!;
+      else if (k === 'outpost' && zoned) roles = NEWCOMERS.outposts[zoneAt(loc.x + 0.5, loc.y + 0.5, this.w, this.h)] ?? [];
+      const reach = this.boatOnly(loc.x, loc.y) ? boat : foot;
+      for (const role of roles) {
+        const want = k === 'dock' ? 2 : role === 'hunter' || role === 'explorer' ? 0.6 * loc.r : 0.45 * loc.r;
+        const best = this.post(L, L.open, want, reach, taken, spots, rng);
+        if (!best) {
+          if (process.env.MAPGEN_DEBUG) console.log(`no spot for ${role} at ${loc.name}`);
+          continue;
+        }
+        const i = this.idx(best.x, best.y);
+        taken.add(i);
+        spots.push(i);
+        this.npcs.push({
+          id: `np${this.npcs.length + 1}`,
+          loc: loc.id,
+          name: '',
+          role,
+          x: best.x + 0.5,
+          y: best.y + 0.5,
+          a: Math.atan2(loc.y - best.y, loc.x - best.x),
+          look: Math.floor(rng() * 8),
+        });
+      }
+    }
+  }
+
+  /** Gives everybody on the map a name of their own (npcNames.ts). Last step. */
+  namePeople(): void {
+    const names = npcNames(this.npcs.map((n) => n.role), this.rng(18));
+    this.npcs.forEach((n, i) => {
+      n.name = names[i]!;
+      n.look = (n.look & ~1) | (npcPersona(n).gender === 'f' ? 1 : 0); // odd looks are the client's female bodies
+    });
   }
 
   chests(): void {
@@ -2847,7 +2960,8 @@ export class Gen {
 
   // ---------------------------------------------------------------- Assembly
 
-  run(): GeneratedMap {
+  /** `part`: the start square of a zone world (mapgenZones.ts adds the newcomers and names once everything is placed). */
+  run(part = false): GeneratedMap {
     this.geography();
     this.regionsAndTerrain();
     this.bigLocations();
@@ -2885,6 +2999,10 @@ export class Gen {
     this.connect();
     this.breakBridges();
     this.settlersPlace(); // living NPCs 2026-12-21: last, so nothing generated before it moves
+    if (!part) {
+      this.newcomersPlace();
+      this.namePeople();
+    }
     return this.assemble();
   }
 

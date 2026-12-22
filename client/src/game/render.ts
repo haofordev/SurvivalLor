@@ -2295,9 +2295,10 @@ export class Renderer implements EyeSink {
         const bob = Math.sin(now * 0.006 + n.look) * 3;
         this.label(n.mark === 'offer' ? '❗' : '❓', x, y - 2 + bob, n.mark === 'offer' ? '#ffd24a' : '#8fe0ff', 20, 900);
       }
-      if (care || talk === n.id) {
+      // Talking is in the HUD's [E] line; only the first-aid hint stands by the figure.
+      if (care) {
         const [, by] = this.project(v.x, v.y, 0);
-        this.label(care ? sc.careHint!.text : 'E: nói chuyện', x, by + (lying ? 28 : 18), !care || sc.careHint!.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
+        this.label(sc.careHint!.text, x, by + (lying ? 28 : 18), sc.careHint!.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
       }
     }
     for (const n of atlas.notes.values()) {

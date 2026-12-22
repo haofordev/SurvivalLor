@@ -17,6 +17,8 @@
  *   (stand inside one of its buildings: only possible with the key card) → read the final report (LORE_STORY_END) → big
  *   reward (STORY_FINAL_* plus STORY_FINAL_ESSENCE essence: QuestDef.reward has no essence field).
  *
+ * - Personal requests (minRel, ids "pq_…"): personalQuests.ts.
+ *
  * PROGRESS (Player.quests, Player.questsDone, saved): counts after accepting.
  * - kill: onKill (combat.ts) within the target location's r + KILL_NEAR tiles (any monster unless `monster` is set).
  * - clear_lair: done when the player is ELIGIBLE for that lair's reward (LairState claimable / claimed; eligibility
@@ -60,6 +62,7 @@ import { atlasOf, directionText, lairsOf } from './explore';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { NPC_RANGE_SLACK } from './npcs';
+import { personalQuests } from './personalQuests';
 import type { Player } from './players';
 import { learnBlueprint } from './survival';
 import { itemLabel } from './util';
@@ -76,7 +79,7 @@ export const VISIT_MARGIN = 2;
 export const STORY_FINAL_XP = 1500;
 export const STORY_FINAL_COINS = 300;
 export const STORY_FINAL_ESSENCE = 3;
-const KIND_MULT: Record<QuestKind, number> = { kill: 1, clear_lair: 1.6, bring: 0.8, visit: 0.8, repair_bridge: 1.2, read_note: 0.6 };
+export const KIND_MULT: Record<QuestKind, number> = { kill: 1, clear_lair: 1.6, bring: 0.8, visit: 0.8, repair_bridge: 1.2, read_note: 0.6 };
 const GIVER_ORDER: NpcRole[] = ['quest', 'elder', 'scout', 'medic', 'smith', 'trader'];
 /** What a settlement asks for, by its region (what that region lacks). */
 const BRING_BY_REGION: Record<RegionId, { item: ItemId; count: number }[]> = {
@@ -88,7 +91,7 @@ const BRING_BY_REGION: Record<RegionId, { item: ItemId; count: number }[]> = {
   wild: [{ item: 'wood', count: 30 }, { item: 'herb', count: 10 }],
 };
 /** Visit quests never target these (they need a boat or a key card; the lab is the story's). */
-const NO_VISIT = new Set(['island', 'lab']);
+export const NO_VISIT = new Set(['island', 'lab']);
 const TICK_SEC = 1;
 
 function hashStr(s: string): number {
@@ -378,6 +381,7 @@ export function generateQuests(atlas: Atlas, seed: number, mapW = 0, mapH = 0): 
     const q = boatFallback.find((x) => x.kind === 'repair_bridge') ?? boatFallback[0];
     if (q) q.reward.blueprints = ['boat'];
   }
+  out.push(...personalQuests(atlas, seed, mapW, mapH));
   return out;
 }
 
@@ -419,6 +423,9 @@ export class QuestSystem {
     if (d && d.v === 1 && Array.isArray(d.defs) && d.defs.length) {
       const npcs = new Set(a?.npcs.map((x) => x.id) ?? []);
       this.defs = d.defs.filter((q) => q && typeof q.id === 'string' && typeof q.giver === 'string' && (!a || npcs.has(q.giver)));
+      // A world saved before the personal requests gets the missing ones.
+      const have = new Set(this.defs.map((q) => q.id));
+      if (a) this.defs.push(...personalQuests(a, this.game.world.seed, this.game.world.w, this.game.world.h).filter((q) => !have.has(q.id)));
     } else {
       this.defs = a ? generateQuests(a, this.game.world.seed, this.game.world.w, this.game.world.h) : [];
       if (a) log(`Quests generated: ${this.defs.length} (${this.defs.filter((q) => q.story).length} story)`);
@@ -464,6 +471,7 @@ export class QuestSystem {
   /** Offer not available (yet, or any more) to p. */
   private locked(p: Player, q: QuestDef): boolean {
     if (q.after && !p.questsDone.has(q.after)) return true;
+    if (q.minRel && this.game.social.level(p, q.giver) < q.minRel) return true; // a personal request (social.ts)
     if (q.kind === 'clear_lair' && q.target && lairsOf(this.game)?.isCleared?.(q.target) && !this.lairEligible(p, q.target)) return true;
     if (q.kind === 'repair_bridge' && q.target && this.game.bridges.isRepaired(q.target)) return true;
     return false;
@@ -595,9 +603,10 @@ export class QuestSystem {
     return true;
   }
 
-  private changed(s: Session, p: Player, q: QuestDef): void {
+  private changed(s: Session, p: Player, q: QuestDef, gain?: number): void {
     this.sendList(s, p);
-    this.game.npcs.refresh(s, p, q.giver);
+    this.game.npcs.refresh(s, p, q.giver, gain);
+    this.game.social.flush(p);
   }
 
   handleAccept(s: Session, p: Player, m: Record<string, unknown>): void {
@@ -657,7 +666,7 @@ export class QuestSystem {
     this.readyTold.get(p.key)?.delete(q.id);
     this.pay(s, p, q);
     log(`${p.name} turned in quest ${q.id} "${q.title}"`);
-    this.changed(s, p, q);
+    this.changed(s, p, q, this.game.social.onQuest(p, q.giver));
   }
 
   private pay(s: Session, p: Player, q: QuestDef): void {

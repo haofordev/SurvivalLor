@@ -4,6 +4,7 @@
  * - tab "Chế tạo": search, category / tier / "only what I can make" filters, the recipes by building level (locked ones dimmed
  *   with the reason) and the detail of the picked one with every missing requirement (crafting.ts entryBlocks);
  * - tab "Nâng cấp & sửa đồ": the items this building made (ui/upgrade.ts).
+ * It also shows a rented NPC workshop (SelfState.workshop, npcSocial.ts): no building behind it, so no hp, upgrade or demolish.
  * Rows and controls are created once per opening and only their texts change afterwards, so typing, scrolling and pressing
  * are never interrupted by the 10 Hz state. The server decides everything.
  */
@@ -20,6 +21,7 @@ import {
   STATION_ENTRIES,
   STATION_RANGE,
   TIERS,
+  WORKSHOP_RANGE,
   countItem,
   craftOnce,
   entryBlocks,
@@ -37,7 +39,7 @@ import {
   stationUpgradeLevel,
   tierIndex,
 } from '../../../shared/index';
-import type { BuildingState, CraftCategory, CraftEntry, CraftStation, CraftView, ItemId, SkillId, SmithBlock } from '../../../shared/index';
+import type { BuildingState, CraftCategory, CraftEntry, CraftStation, CraftView, ItemId, SkillId, SmithBlock, WorkshopPass } from '../../../shared/index';
 import { stationIconUrl } from '../game/art/props';
 import { el } from '../util/dom';
 import { inlineIcon, itemCard, setItemIcon } from './itemCard';
@@ -61,6 +63,8 @@ export interface StationDeps {
   /** Tiles from the player to the building. */
   dist(b: BuildingState): number;
   nameOf(username: string): string;
+  /** The rented NPC workshop, whose it is and how far; null = none. */
+  pass(): { pass: WorkshopPass; name: string; dist: number } | null;
 }
 
 /** Walked this far away: the panel closes (nearer it only says to come closer). */
@@ -104,6 +108,8 @@ const narrow = (): boolean => window.innerWidth <= 720;
 
 export class StationPanel extends Panel {
   private id = '';
+  /** Showing the rented workshop of this NPC ('' = a building). */
+  private passNpc = '';
   private type: CraftStation = 'workbench';
   private tab: 'craft' | 'work' = 'craft';
   private readonly views = new Map<CraftStation, View>();
@@ -252,8 +258,27 @@ export class StationPanel extends Panel {
   }
 
   openFor(b: BuildingState): void {
-    this.id = b.id;
-    this.type = b.type as CraftStation;
+    this.passNpc = '';
+    this.start(b.id, b.type as CraftStation);
+  }
+
+  /** The NPC workshop rented now. */
+  openPass(): void {
+    const p = this.deps.pass();
+    if (!p) return;
+    this.passNpc = p.pass.npc;
+    this.start('', p.pass.station);
+    setText(this.title, `${STATIONS[this.type].icon} ${STATIONS[this.type].name} của ${p.name}`);
+  }
+
+  /** Building level here, own or rented. */
+  private get lvl(): number {
+    return this.passNpc ? this.deps.pass()?.pass.level ?? 1 : stationLevel(this.type, this.deps.building(this.id)?.lvl);
+  }
+
+  private start(id: string, type: CraftStation): void {
+    this.id = id;
+    this.type = type;
     this.tab = 'craft';
     this.up.classList.remove('open');
     this.dDone.classList.add('hidden');
@@ -428,17 +453,33 @@ export class StationPanel extends Panel {
 
   override refresh(force = false): void {
     if (!this.isOpen) return;
-    const b = this.deps.building(this.id);
-    const dist = b ? this.deps.dist(b) : Infinity;
-    if (!b || b.type !== this.type || dist > CLOSE_RANGE) {
-      this.hide();
-      return;
+    let usable = true;
+    let far = false;
+    if (this.passNpc) {
+      const p = this.deps.pass();
+      if (!p || p.pass.npc !== this.passNpc || p.pass.station !== this.type || p.dist > WORKSHOP_RANGE + 3) {
+        this.hide();
+        return;
+      }
+      far = p.dist > WORKSHOP_RANGE;
+      setText(this.notice, `🚶 Lại gần ${p.name} để dùng xưởng.`);
+      this.renderHead(null, true, far);
+      const sec = Math.max(0, Math.ceil(p.pass.sec));
+      setText(this.hp, `⏳ Còn ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`);
+      this.hp.classList.toggle('bad', sec < 60);
+    } else {
+      const b = this.deps.building(this.id);
+      const dist = b ? this.deps.dist(b) : Infinity;
+      if (!b || b.type !== this.type || dist > CLOSE_RANGE) {
+        this.hide();
+        return;
+      }
+      usable = this.deps.usable(b);
+      far = dist > STATION_RANGE;
+      setText(this.notice, usable ? '🚶 Lại gần công trình để dùng.' : `🔒 Công trình của ${this.deps.nameOf(b.owner)}. Chỉ chủ và người cùng thị trấn dùng được.`);
+      this.renderHead(b, usable, far);
     }
-    const usable = this.deps.usable(b);
-    const far = dist > STATION_RANGE;
-    setText(this.notice, usable ? '🚶 Lại gần công trình để dùng.' : `🔒 Công trình của ${this.deps.nameOf(b.owner)}. Chỉ chủ và người cùng thị trấn dùng được.`);
     this.notice.classList.toggle('hidden', usable && !far);
-    this.renderHead(b, usable, far);
     this.job.render(usable ? this.smith.me().smithJob : undefined);
     this.tabs.classList.toggle('hidden', !usable);
     this.craftView.classList.toggle('hidden', !usable || this.tab !== 'craft');
@@ -454,7 +495,7 @@ export class StationPanel extends Panel {
     this.checkMade();
     const me = this.smith.me();
     const view = craftViewOf(this.smith);
-    const lvl = stationLevel(this.type, b.lvl);
+    const lvl = this.lvl;
     const inv = me.inv.map((s) => (s ? `${s.item}${s.qty}` : '')).join();
     const sig = `${lvl}|${view.level(this.type)}|${view.level('workbench')}|${me.level}|${view.smith}|${me.plans?.length}|${me.blueprints?.length}|${me.stored?.join()}|${Object.values(me.equip ?? {}).map((s) => s?.item).join()}|${inv}`;
     if (force || sig !== this.listSig) {
@@ -469,16 +510,17 @@ export class StationPanel extends Panel {
     this.refreshDetail(view);
   }
 
-  private renderHead(b: BuildingState, usable: boolean, far: boolean): void {
+  /** `b` null = a rented workshop. */
+  private renderHead(b: BuildingState | null, usable: boolean, far: boolean): void {
     const me = this.smith.me();
     const def = STATIONS[this.type];
-    const lvl = stationLevel(this.type, b.lvl);
+    const lvl = this.lvl;
     const to = lvl + 1;
     const cost = stationUpgradeCost(this.type, to) as Partial<Record<ItemId, number>> | null;
     const need = stationUpgradeLevel(this.type, to);
     const sm = me.smith ?? { level: 1, xp: 0, next: 0 };
     const items = Object.entries(cost ?? {}) as [ItemId, number][];
-    const sig = `${lvl}|${b.hp}/${b.maxHp}|${usable}|${far}|${me.level}|${sm.level}|${Math.floor(sm.xp)}|${items.map(([i]) => this.have(i)).join()}|${this.have('skill_fragment')}`;
+    const sig = `${this.passNpc}|${lvl}|${b?.hp}/${b?.maxHp}|${usable}|${far}|${me.level}|${sm.level}|${Math.floor(sm.xp)}|${items.map(([i]) => this.have(i)).join()}|${this.have('skill_fragment')}`;
     if (sig === this.headSig) return;
     this.headSig = sig;
     if (this.shownLvl !== lvl) {
@@ -491,15 +533,18 @@ export class StationPanel extends Panel {
       }
       this.shownLvl = lvl;
     }
-    setText(this.level, `Cấp ${lvl} / ${def.maxLevel}`);
-    setText(this.hp, `❤️ ${Math.ceil(b.hp)}/${b.maxHp}`);
-    this.hp.classList.toggle('bad', b.hp < b.maxHp * 0.5);
+    setText(this.level, b ? `Cấp ${lvl} / ${def.maxLevel}` : `Cấp ${lvl} · xưởng mượn`);
+    if (b) {
+      setText(this.hp, `❤️ ${Math.ceil(b.hp)}/${b.maxHp}`);
+      this.hp.classList.toggle('bad', b.hp < b.maxHp * 0.5);
+    }
     const smithy = this.rows.some((r) => r.e.kind === 'smith' || r.e.kind === 'refine');
     setText(this.facts, this.type === 'summon_altar'
       ? `${ITEMS.skill_fragment.icon} ${this.have('skill_fragment')} mảnh kỹ năng`
       : smithy ? `⚒ Thợ rèn cấp ${sm.level}${sm.level >= SMITH_MAX ? ' (tối đa)' : ` · ${Math.floor(sm.xp)}/${sm.next} XP`}` : '');
-    this.up.classList.toggle('hidden', !usable);
-    this.upToggle.classList.toggle('hidden', !usable || !cost);
+    this.up.classList.toggle('hidden', !usable || !b);
+    this.upToggle.classList.toggle('hidden', !usable || !cost || !b);
+    if (!b) return;
     this.up.classList.toggle('max', !cost);
     if (!cost) {
       setText(this.upNext, '⭐ Đã đạt cấp tối đa');
@@ -595,7 +640,7 @@ export class StationPanel extends Panel {
     // Every missing requirement, not only the first.
     const blocks = entryBlocks(e, v.qty, view, nameOf);
     const owned = this.owned(e);
-    const lvl = stationLevel(this.type, this.deps.building(this.id)?.lvl);
+    const lvl = this.lvl;
     const whySig = `${row.key}|${owned}|${lvl}|${blocks.map((x) => x.text).join('|')}`;
     if (whySig !== this.whySig) {
       this.whySig = whySig;
@@ -603,7 +648,7 @@ export class StationPanel extends Panel {
       else {
         const own = e.station === this.type && e.lv > lvl;
         const shown = blocks.map((x) => (x.kind === 'station' && own ? { ...x, text: `Cần ${STATIONS[this.type].name} cấp ${e.lv}` } : x));
-        const list = reasonList(shown, e.kind === 'smith' ? eqOf(e.out)?.tier : undefined, own ? `Công trình này đang cấp ${lvl}: nâng cấp để mở` : undefined);
+        const list = reasonList(shown, e.kind === 'smith' ? eqOf(e.out)?.tier : undefined, own ? (this.passNpc ? `Xưởng này cấp ${lvl}. Thân với chủ xưởng hơn thì được dùng cấp cao hơn` : `Công trình này đang cấp ${lvl}: nâng cấp để mở`) : undefined);
         this.dWhy.replaceChildren(...(list ? [list] : []));
       }
     }

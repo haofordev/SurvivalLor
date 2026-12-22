@@ -13,10 +13,11 @@
  *    broken by GATES_PER_BORDER (3 on long borders) openings: ZoneGate tiles on the side of the zone they open (the
  *    zone with the higher gate level), plain ground on the other side, the corridor carved until both zones' main
  *    areas. Each opening is a 'zone_gate' location.
- * 5. Per non-start zone: an 'outpost' (friendly: quest giver, trader, medic, smith, 2 guards), a 'waystone' near it,
+ * 5. Per non-start zone: an 'outpost' (friendly: quest giver, trader, medic, smith, 2 guards, and 3–4 newcomers by
+ *    zone, mapgen.ts NEWCOMERS), a 'waystone' near it,
  *    a 'zone_boss' arena (r 6, deep in the zone), 2–3 lairs (danger from the zone level), 2 hidden cabins / ruins,
  *    chests, the zone's own node and the usual trees / rocks / bushes of its feel. The start zone gets a waystone near
- *    the spawn town; the coast 2–3 'dock's, every island one. Celestial: outpost + waystone on the biggest island,
+ *    the spawn town; the coast 2–3 'dock's, every island one (each with a captain, mapgen.ts newcomersPlace). Celestial: outpost + waystone on the biggest island,
  *    the boss arena on the next one.
  *
  * Deterministic from the seed (streams g.rng(200 + …)). Region of ring and sea tiles: 'wild' (zones.ts is the zone
@@ -793,7 +794,7 @@ class ZoneBuilder {
       friendly: true,
       hidden: false,
       danger: 0,
-      desc: `Tiền đồn của người sống sót ở ${zone.name}: lính gác, thương nhân, thầy thuốc, thợ rèn.`,
+      desc: `Tiền đồn của người sống sót ở ${zone.name}: lính gác, thương nhân, thầy thuốc, thợ rèn và vài người thạo nghề của vùng.`,
     });
     g.keep(s.x, s.y);
     const P = (p: BuildingPurpose, bw: number, bh: number) => ({ p, w: bw, h: bh });
@@ -1175,7 +1176,7 @@ function zoneOfNodeKind(z: ZoneId): NodeKind | null {
 export function generateZoneWorld(seed: number, w: number, h: number): GeneratedMap {
   const S = START_MAP;
   const small = new Gen(seed, S, S);
-  small.run();
+  small.run(true);
   const big = new Gen(seed, w, h);
   const ox = (w - S) >> 1;
   const oy = (h - S) >> 1;
@@ -1183,6 +1184,8 @@ export function generateZoneWorld(seed: number, w: number, h: number): Generated
   const zb = new ZoneBuilder(big, ox, oy);
   big.boatOnly = (x, y) => zb.Z[y * w + x] === CEL || Math.hypot(x + 0.5 - big.island.x, y + 0.5 - big.island.y) < big.island.r + 2;
   zb.run();
+  big.newcomersPlace();
+  big.namePeople();
   const map = big.assemble();
   return map;
 }

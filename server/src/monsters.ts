@@ -668,12 +668,12 @@ export class MonsterSystem {
 
   private safePlaces: { x: number; y: number; r: number }[] | null = null;
   /**
-   * Zone outposts and waystones (rework phase 5, agent S): no wild or night monster spawns within the place radius +
+   * Zone outposts, waystones and docks (rework phase 5, agent S): no wild or night monster spawns within the place radius +
    * SAFE_PLACE_SPAWN_GAP, so the outpost NPCs of high-level zones are not fighting all day and a waystone arrival is quiet.
    */
   nearSafePlace(x: number, y: number): boolean {
     this.safePlaces ??= (this.game.world.atlas?.locations ?? [])
-      .filter((l) => l.kind === 'outpost' || l.kind === 'waystone')
+      .filter((l) => l.kind === 'outpost' || l.kind === 'waystone' || l.kind === 'dock')
       .map((l) => ({ x: l.x + 0.5, y: l.y + 0.5, r: l.r + SAFE_PLACE_SPAWN_GAP }));
     return this.safePlaces.some((c) => Math.hypot(c.x - x, c.y - y) < c.r);
   }

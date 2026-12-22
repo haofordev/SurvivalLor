@@ -488,7 +488,7 @@ check('outposts: the trader sells the ward and buys the material; the quest give
   addItem(A.p.inv, 'bog_resin', 5);
   send(A, { t: 'shopSell', npc: trader.id, item: 'bog_resin', qty: 5 });
   assert(countItem(A.p.inv, 'bog_resin') === 0 && countItem(A.p.inv, 'coin') > 0, 'sell material');
-  const quests = game.quests.defs.filter((q) => q.zone === z);
+  const quests = game.quests.defs.filter((q) => q.zone === z && !q.minRel); // personal requests have a minRel
   assert(quests.length === 3, `${quests.length} swamp quests: ${quests.map((q) => q.title)}`);
   assert(quests.some((q) => q.kind === 'bring' && q.item === 'bog_resin'), 'bring material');
   assert(quests.some((q) => q.kind === 'kill' && !q.target), 'hunt');
@@ -497,7 +497,7 @@ check('outposts: the trader sells the ward and buys the material; the quest give
 
 check('zone quests: kills count only inside the zone; the boss quest completes for every helper', () => {
   reset(A, 40);
-  const hunt = game.quests.defs.find((q) => q.zone === 'greenwood' && q.kind === 'kill' && !q.target)!;
+  const hunt = game.quests.defs.find((q) => q.zone === 'greenwood' && q.kind === 'kill' && !q.target && !q.minRel)!;
   const boss = game.quests.defs.find((q) => q.zone === 'greenwood' && q.monster === ZONE_BOSS_KIND.greenwood);
   A.p.quests.set(hunt.id, { progress: 0 });
   const g = landIn('greenwood');

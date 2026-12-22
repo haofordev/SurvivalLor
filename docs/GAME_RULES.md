@@ -1035,6 +1035,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 | Enter | Chat (Tab đổi kênh: Tất cả, Chợ, Thành) |
 | Con lăn chuột | Zoom 8–18 ô ngang |
 | Y | Sổ quái |
+| U | Quan hệ với NPC |
 | ☰ (góc trên phải) | Menu mọi bảng theo nhóm; 📌 ghim tối đa 6 bảng; 🖥️ Giao diện HUD |
 | Esc | Đóng menu, rồi đóng bảng |
 
@@ -1061,6 +1062,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 ### Ai ở đâu
 
+- Khoảng 140 NPC, tên không trùng nhau. Nghề mới: 🪑 thợ mộc, ⚗️ nhà giả kim, 🍳 đầu bếp, 🎓 thầy dạy lớp, 🗺️ nhà thám hiểm, ⚓ thuyền trưởng, 🔮 thợ phù phép, 🕯️ thầy triệu hồi (dịch vụ ở mục 33). Thị trấn có đủ (trừ thuyền trưởng), làng có thợ mộc, đầu bếp, thầy dạy; mỗi bến thuyền một thuyền trưởng; tiền đồn 9–10 người, thêm 3–4 nghề theo vùng.
 - Thị trấn: 4 lính gác, thợ săn, kỹ sư, nông dân, chủ quán, thương nhân, thầy thuốc, thợ rèn, già làng, trinh sát, người giao nhiệm vụ. Làng: 2 lính gác, nông dân, kỹ sư, chủ quán, thương nhân, thầy thuốc, già làng, người giao nhiệm vụ. Trại: 1 lính gác và vài nghề.
 - NPC thân thiện với mọi người chơi; người chơi không đánh được họ, quái thì có. Bong bóng trên đầu cho biết họ đang làm gì.
 
@@ -1082,6 +1084,49 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 - Mỗi đêm tối đa 2 khu dân cư có lính gác và có người chơi trong 60 ô bị tấn công. Số quái: 3 + 0,5 × ngày + 1,5 × số người chơi gần, tối đa 14; trăng máu ×1,5. Từ ngày 6 hoặc trăng máu có thêm quái khổng lồ.
 - Quái phá **công trình làng**: 🚧 Rào chắn (phải phá mới vào trong), ⚒️ Lò rèn, 🏥 Trạm xá, 🏪 Nhà kho. Công trình hỏng thì dịch vụ của nó ngừng. Người chơi sửa được: đứng cạnh, tốn ít gỗ, đá, sợi.
 - **Thưởng** một lần mỗi đêm cho ai góp ít nhất 20 điểm (đánh quái, chữa và cứu NPC, sửa công trình): (120 XP + 25 xu) × sức mạnh NPC của ngày, ×1,5 nếu không ai gục và không công trình nào hỏng. Đã thoát game vẫn nhận.
+
+## 33. Quan hệ với NPC
+
+Luật ở đầu `shared/npcSocial.ts`; phần xử lý ở `server/src/social.ts`; lời thoại ở `server/src/lines/`.
+
+- Mỗi NPC có tuổi (22 trở lên), một trong 8 **tính cách** (vui vẻ, cộc cằn, nhút nhát, điềm đạm, tinh nghịch, nghiêm khắc, mơ mộng, thực tế), 2 món rất thích, 2 món ghét. Lời thoại đổi theo tính cách, nơi ở, thời tiết, đêm qua có bị tấn công không, và mức thân.
+- Quan hệ tính riêng từng người chơi, 0–1000 điểm, không tự giảm, mất khi chết (permadeath).
+
+| Mức | Điểm | Bớt giá | Mở ra |
+|---|---|---|---|
+| 🤍 Người lạ | 0 | 0 | |
+| 💛 Người quen | 30 | 3% | lời nhờ riêng |
+| 🧡 Bạn bè | 100 | 6% | mượn xưởng miễn phí; hỏi tin lạ thì được đánh dấu một nơi ẩn (mỗi ngày một lần) |
+| 💚 Bạn thân | 240 | 10% | quà nhỏ 3 ngày một lần; thổ lộ |
+| 💙 Tri kỷ | 450 | 15% | ngỏ lời ước hẹn |
+
+| Việc | Điểm |
+|---|---|
+| Nói chuyện lần đầu trong ngày | 3 |
+| Hỏi một chủ đề (2 chủ đề mỗi ngày) | 2 |
+| Tặng quà (1 món mỗi ngày) | rất thích 25, thích 12, bình thường 4, ghét −6 |
+| Trả nhiệm vụ | 15 |
+| Băng bó, cứu dậy (1 lần mỗi ngày) | 8 |
+
+- Không tặng được xu, dụng cụ, trang bị, đồ gắn nhân vật, nhẫn ước hẹn.
+- **Hẹn hò:** chỉ với NPC trẻ và một số người trung niên; mỗi người chơi một người yêu một lúc.
+  - Thổ lộ: Bạn thân + 1 💐 Bó hoa (5 thảo dược, 3 sợi, 1 vải; Bàn chế tạo).
+  - Buổi hẹn, 2 ngày một lần: đi dạo (miễn phí), ăn tối (40 xu), ngắm sao (1 trà thảo dược, chỉ ban đêm), câu cá (1 nước quả). Có 3 cảnh, mỗi cảnh chọn 1 trong 3 câu: hợp tính 12 điểm, thường 6, trái tính 1; cả ba hợp tính thêm 10. Đi xa, đánh nhau, có báo động hoặc 3 phút không trả lời thì buổi hẹn dở dang.
+  - Ngỏ lời ước hẹn: Tri kỷ + 3 buổi hẹn + 1 💞 Nhẫn ước hẹn (4 thỏi đồng, 1 di vật, 200 xu; Bàn kim hoàn).
+  - Người yêu mỗi ngày quan tâm một lần: đầy máu, No đủ chất 10 phút.
+  - Quay về làm bạn: điểm còn 100, số buổi hẹn về 0.
+- **Lời nhờ riêng:** mỗi NPC 1–2 việc (mang đồ, săn quái, tới một nơi), mở theo mức thân.
+
+| Dịch vụ | Ai | Chi tiết |
+|---|---|---|
+| Mượn xưởng | thợ mộc (Xưởng mộc cấp 3), nhà giả kim (Phòng giả kim 2), đầu bếp (Bếp nấu 3), thợ phù phép (Bàn phù phép 3), thầy triệu hồi (Tế đàn 2) | 10 phút trong 5 ô quanh họ; 15 + 2 × cấp xu, Bạn bè miễn phí; Bạn thân +1 cấp, Tri kỷ +2 |
+| Luyện tập | thầy dạy lớp, thầy triệu hồi | mỗi ngày một lần: 30 + 8 × cấp xu lấy 40 + 12 × cấp thông thạo XP thông thạo |
+| Xem nhánh lớp | thầy dạy lớp, thầy triệu hồi | so sánh các nhánh kế tiếp và điều kiện còn thiếu |
+| Đi thuyền | thuyền trưởng | 25 + 0,25 × số ô xu; cần cấp cổng của vùng đến, 10 giây không đánh nhau |
+| Chỉ đường | thêm nhà thám hiểm | như trinh sát, 40 xu |
+
+- Bảng 💞 Quan hệ (phím U): mọi người đã gặp, mức thân, món họ thích đã biết.
+- **Chân dung:** ảnh trong `client/src/portraits/` (yêu cầu ở `docs/PORTRAITS.md`); nghề chưa có ảnh thì vẽ bằng code.
 
 ## Đã bỏ
 

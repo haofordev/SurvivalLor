@@ -126,6 +126,7 @@ import {
 } from '../../shared/index';
 import { wearWeapon } from './durability';
 import { sanitizeWaystones } from './waystones';
+import { newSocial, sanitizeSocial, socialToSave, type PlayerSocial, type SocialSave, type Workshop } from './social';
 import { sanitizeWards, useWard, wardView } from './hazards';
 import { deliverOwed, isPlanId, jobView, sanitizeSmith, usePlanItem, type SmithJob } from './smithing';
 import { afterAttack, afterHit, beginAttack, noteHeld } from './weaponTraits';
@@ -346,6 +347,10 @@ export interface Player {
   // ---- Zones (rework phase 5, waystones.ts, hazards.ts). Saved; a new life (permadeath) starts without them.
   /** Zones whose waystone this character attuned. */
   waystones: ZoneId[];
+  /** Relationships with NPCs (rework phase 7, social.ts). Saved; a new life starts with none. */
+  social: PlayerSocial;
+  /** Rented NPC workshop (runtime only). */
+  workshop?: Workshop;
   /** Hazard wards: hazard → seconds left (counted down while online, hazards.ts). */
   wards: Partial<Record<HazardKind, number>>;
   /** Runtime (hazards.ts): world time of the next bog poison tick. */
@@ -461,6 +466,7 @@ export interface PlayerSave {
   owed?: Slot[];
   /** Zones (rework phase 5): attuned waystones and ward seconds left. */
   waystones?: string[];
+  social?: SocialSave;
   wards?: Record<string, number>;
   /** Lifecycle (agent T, lifecycle.ts): birth day, kills of this life, unread raid reports, the death screen. */
   life?: LifeSave;
@@ -587,6 +593,7 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     plans: new Set(),
     owed: [],
     waystones: [],
+    social: newSocial(),
     wards: {},
   };
 }
@@ -685,6 +692,7 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.smith = sanitizeSmith(raw.smith);
   p.plans = new Set((Array.isArray(raw.plans) ? raw.plans : []).filter(isPlanId));
   p.waystones = sanitizeWaystones(raw.waystones);
+  p.social = sanitizeSocial(raw.social);
   p.wards = sanitizeWards(raw.wards);
   p.talentBase = sanitizeTalentTiers(raw.talentBase);
   p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
@@ -759,6 +767,7 @@ export function playerToSave(p: Player): PlayerSave {
     plans: [...p.plans],
     owed: [...p.owed, ...(p.smithJob?.taken ?? [])],
     waystones: [...p.waystones],
+    social: socialToSave(p.social),
     wards: { ...p.wards },
   };
 }

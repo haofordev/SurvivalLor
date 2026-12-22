@@ -46,4 +46,5 @@ export * from './worldLevel'; // agent L (2026-12-21): monster level by place, l
 export * from './wheel'; // the two awakening wheels: slices and spin physics (2026-12-21)
 export * from './protection'; // protected time while creating a character / awakening (2026-12-21)
 export * from './zones'; // rework phase 5: ten world zones, gates, waystones, hazards
+export * from './npcSocial'; // rework phase 7: NPC personas, relationships, dating, workshops, ferry
 export * from './bestiary'; // rework phase 6: elements, monster families, zone fauna, zone bosses

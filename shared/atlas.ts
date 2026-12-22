@@ -447,7 +447,8 @@ export const BOAT_ITEM: ItemId = 'boat';
 
 // ---------------------------------------------------------------- NPCs, quests, lore
 
-export type NpcRole = 'trader' | 'quest' | 'medic' | 'smith' | 'scout' | 'radio' | 'elder' | 'guard' | 'hunter' | 'farmer' | 'engineer' | 'innkeeper'; // last five: living NPCs 2026-12-21, npcAi.ts
+export type NpcRole = 'trader' | 'quest' | 'medic' | 'smith' | 'scout' | 'radio' | 'elder' | 'guard' | 'hunter' | 'farmer' | 'engineer' | 'innkeeper' // last five: living NPCs 2026-12-21, npcAi.ts
+  | 'carpenter' | 'alchemist' | 'cook' | 'instructor' | 'explorer' | 'captain' | 'enchanter' | 'summoner'; // rework phase 7, npcSocial.ts
 export const NPC_ROLES: Record<NpcRole, { name: string; icon: string }> = {
   trader: { name: 'Thương nhân', icon: '💰' },
   quest: { name: 'Người nhờ việc', icon: '❗' },
@@ -461,6 +462,14 @@ export const NPC_ROLES: Record<NpcRole, { name: string; icon: string }> = {
   farmer: { name: 'Nông dân', icon: '🌾' },
   engineer: { name: 'Thợ máy', icon: '🔧' },
   innkeeper: { name: 'Chủ quán trọ', icon: '🍲' },
+  carpenter: { name: 'Thợ mộc', icon: '🪑' },
+  alchemist: { name: 'Nhà giả kim', icon: '⚗️' },
+  cook: { name: 'Đầu bếp', icon: '🍳' },
+  instructor: { name: 'Thầy dạy lớp', icon: '🎓' },
+  explorer: { name: 'Nhà thám hiểm', icon: '🗺️' },
+  captain: { name: 'Thuyền trưởng', icon: '⚓' },
+  enchanter: { name: 'Thợ phù phép', icon: '🔮' },
+  summoner: { name: 'Thầy triệu hồi', icon: '🕯️' },
 };
 export interface NpcState {
   id: string;
@@ -498,6 +507,8 @@ export interface QuestDef {
   monster?: MonsterKind;
   item?: ItemId;
   count: number;
+  /** Rework phase 7 (npcSocial.ts): only offered from this relationship level with the giver (REL_LEVELS index); a personal request. */
+  minRel?: number;
   reward: { xp: number; coins: number; items?: Partial<Record<ItemId, number>>; blueprints?: BlueprintId[]; reveal?: string[] };
   /** Only offered after this quest is done. */
   after?: string;

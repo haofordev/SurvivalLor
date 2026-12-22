@@ -790,7 +790,7 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     R.capsule(...add(shL, [-0.015, 0.025, 0.03]), ...add(shR, [-0.015, -0.025, 0.03]), 0.062, 0.062, out.collar, (s) => (Math.abs(Math.sin(s.f * 97 + s.u * 131 + s.r * 71)) > 0.85 ? LEATHER : undefined));
   const ctx: ExtraCtx = { head, headR, shL, shR, chest, pelvis, chestU, hipU, hipW, handL, handR, sway: pose.sway, cloak: cloakKind > 0, helm: !!helm };
   if (out.gear) drawClassGear(R, out.gear, ctx);
-  if (spec.npc) drawNpcExtras(R, spec.npc, ctx, fem);
+  if (spec.npc) drawNpcExtras(R, spec.npc, ctx, fem, mat(LOOK_HAIR_COLORS[spec.hairColor] ?? '#3a2416'));
   if (spec.bag && !spec.npc) drawWornBag(R, ctx, spec.bag);
 
   // cape (two panels folding toward a center line)

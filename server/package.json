@@ -28,6 +28,8 @@
     "test-atlas": "tsx scripts/test-atlas.ts",
     "test-zones": "tsx scripts/test-zones.ts",
     "test-npcs": "tsx scripts/test-npcs.ts",
+    "test-lines": "tsx scripts/test-lines.ts",
+    "test-social": "tsx scripts/test-social.ts",
     "test-traders": "tsx scripts/test-traders.ts",
     "test-lifecycle": "tsx scripts/test-lifecycle.ts",
     "balance": "tsx scripts/balance-sim.ts",

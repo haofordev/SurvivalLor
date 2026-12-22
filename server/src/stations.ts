@@ -3,6 +3,7 @@
  *
  * - levelNear / craftView: the best level of each of the nine buildings within STATION_RANGE that the player may use (own or a
  *   town member's); nothing in a dungeon. Every craft, smithing job, scroll, upgrade, repair and reforge asks here.
+ *   A rented NPC workshop (social.ts workshopNear) counts like a building of its level.
  * - canWorkOn: where an existing item is upgraded, repaired and reforged (crafting.ts itemStation, or a smith NPC).
  * - handleStationUpgrade (C2S stationUpgrade): one level, in place, all or nothing. What was paid joins Building.paid, so
  *   demolishing gives DEMOLISH_REFUND of it back.
@@ -58,6 +59,8 @@ function stationsNear(game: Game, p: Player): Building[] {
 export function levelNear(game: Game, p: Player): (st: CraftStation) => number {
   const best = new Map<string, number>();
   for (const b of stationsNear(game, p)) best.set(b.type, Math.max(best.get(b.type) ?? 0, b.lvl));
+  const w = game.social.workshopNear(p);
+  if (w) best.set(w.station, Math.max(best.get(w.station) ?? 0, w.level));
   return (st) => best.get(st) ?? 0;
 }
 
@@ -74,13 +77,28 @@ export function craftView(game: Game, p: Player): CraftView {
 }
 
 /** This one building does a recipe made at `at`. */
-export function buildingServes(b: Building, at: MadeAt): boolean {
+function buildingServes(b: Building, at: MadeAt): boolean {
   return stationServes(at, (st) => (st === b.type ? b.lvl : 0));
 }
 
-/** The nearest usable building that does a recipe made at `at`. */
-export function servingBuilding(game: Game, p: Player, at: MadeAt): Building | undefined {
-  return stationsNear(game, p).find((b) => buildingServes(b, at));
+/** Prefix of a SmithJob.station that is a rented NPC workshop (then the NPC id). */
+const NPC_STATION = 'npc:';
+
+function workshopServes(game: Game, p: Player, at: MadeAt, npc?: string): string | undefined {
+  const w = game.social.workshopNear(p);
+  return w && (!npc || w.npc === npc) && stationServes(at, (st) => (st === w.station ? w.level : 0)) ? NPC_STATION + w.npc : undefined;
+}
+
+/** Where a recipe made at `at` is worked on: the nearest usable building, else the rented workshop (SmithJob.station). */
+export function servingStation(game: Game, p: Player, at: MadeAt): string | undefined {
+  return stationsNear(game, p).find((b) => buildingServes(b, at))?.id ?? workshopServes(game, p, at);
+}
+
+/** A job started at `station` can still go on there (`at` missing: the recipe is gone, only the place counts). */
+export function stationHolds(game: Game, p: Player, station: string, at?: MadeAt): boolean {
+  if (station.startsWith(NPC_STATION)) return !at || !!workshopServes(game, p, at, station.slice(NPC_STATION.length));
+  const b = game.world.buildings.get(station);
+  return !!b && sharedWith(game, b, p.key) && (!at || buildingServes(b, at));
 }
 
 export const itemName = (item: string): string => ITEMS[item as ItemId]?.name ?? item;

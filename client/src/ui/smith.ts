@@ -29,6 +29,8 @@ import {
   stationNeedText,
   stationServes,
   npcRepairCoins,
+  relDiscount,
+  relPrice,
   qualityOdds,
   refineRecipe,
   repairMats,
@@ -62,6 +64,8 @@ export interface SmithDeps {
   /** Extra quality odds from talents (qualityOdds bonus). */
   qualityBonus(): number;
   send(msg: C2S): void;
+  /** Relationship points with an NPC (relPrice at their services). */
+  relPoints(npc: string): number;
   /** In a dungeon or lair: no smithing. */
   underground(): boolean;
 }
@@ -313,7 +317,7 @@ export class SmithNpcPanel extends Panel {
     const me = this.d.me();
     const inv = me.inv.map((s) => (s ? `${s.item}${s.qty}${slotExtraSig(s)}` : '')).join(',');
     const worn = EQ_PARTS.map((p) => (me.equip?.[p] ? me.equip[p]!.item + slotExtraSig(me.equip[p]!) : '')).join(',');
-    const sig = `${this.tab}|${this.family}|${this.tier}|${this.pick}|${inv}|${worn}|${me.level}`;
+    const sig = `${this.tab}|${this.family}|${this.tier}|${this.pick}|${inv}|${worn}|${me.level}|${relDiscount(this.d.relPoints(this.npc))}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     const tab = (id: 'repair' | 'forge' | 'upgrade', text: string) => el('button', { class: `mk-tab${this.tab === id ? ' active' : ''}`, 'data-tab': id, text, onclick: () => { this.tab = id; this.refresh(true); } });
@@ -331,13 +335,14 @@ export class SmithNpcPanel extends Panel {
 
   private renderRepair(me: SelfState): void {
     const coins = countItem(me.inv, 'coin');
+    const pts = this.d.relPoints(this.npc);
     const rows: { s: Slot; where: string; cost: number; msg: C2S }[] = [];
     for (const part of EQ_PARTS) {
       const s = me.equip?.[part];
-      if (s && slotMaxDur(s) && slotWear(s) > 0) rows.push({ s, where: `đang mặc · ${EQ_PART_INFO[part].name}`, cost: npcRepairCoins(s.item, slotWear(s)), msg: { t: 'repairItem', where: 'worn', part, npc: this.npc } });
+      if (s && slotMaxDur(s) && slotWear(s) > 0) rows.push({ s, where: `đang mặc · ${EQ_PART_INFO[part].name}`, cost: relPrice(npcRepairCoins(s.item, slotWear(s)), pts), msg: { t: 'repairItem', where: 'worn', part, npc: this.npc } });
     }
     me.inv.forEach((s, slot) => {
-      if (s && slotMaxDur(s) && slotWear(s) > 0) rows.push({ s, where: 'trong túi', cost: npcRepairCoins(s.item, slotWear(s)), msg: { t: 'repairItem', where: 'bag', slot, npc: this.npc } });
+      if (s && slotMaxDur(s) && slotWear(s) > 0) rows.push({ s, where: 'trong túi', cost: relPrice(npcRepairCoins(s.item, slotWear(s)), pts), msg: { t: 'repairItem', where: 'bag', slot, npc: this.npc } });
     });
     if (!rows.length) {
       this.view.replaceChildren(el('div', { class: 'sm-empty', text: '✔ Đồ của bạn còn tốt, không có gì phải sửa.' }));
@@ -370,10 +375,11 @@ export class SmithNpcPanel extends Panel {
   private renderForge(me: SelfState): void {
     // The NPC needs no smith level, plan or station from you: only materials and the fee.
     const count = (i: string) => countItem(me.inv, i as ItemId);
+    const fee = (r: SmithRecipe): number => relPrice(r.npcFee, this.d.relPoints(this.npc));
     const blocks = (r: SmithRecipe): SmithBlock[] => {
       const v: SmithView = { smith: SMITH_MAX, plans: new Set(r.plan ? [r.plan] : []), level: () => 99, count };
       const out = smithBlock(r, v, nameOf).filter((b) => b.item !== 'coin');
-      const need = r.npcFee + (r.cost.coin ?? 0);
+      const need = fee(r) + (r.cost.coin ?? 0);
       const have = count('coin');
       if (have < need) out.push({ kind: 'material', text: `Thiếu ${need - have} ${nameOf('coin')}`, item: 'coin', have, need });
       return out;
@@ -396,10 +402,10 @@ export class SmithNpcPanel extends Panel {
           el('div', { class: 'sm-go' }, [
             el('div', { class: 'sm-facts' }, [el('span', { text: 'Làm ngay, không cần cấp thợ rèn hay bản vẽ' })]),
             el('button', { class: `btn btn-primary sm-craft${b.length ? ' s-material' : ''}`, disabled: b.length > 0, title: b.map((x) => x.text).join(' · '), onclick: () => this.d.send({ t: 'npcForge', npc: this.npc, recipe: r.id }) },
-              b.length ? [`🎒 ${b.length === 1 ? b[0].text : `Thiếu ${b.length} thứ`}`] : ['⚒ Nhờ rèn · ', inlineIcon('coin'), String(r.npcFee)]),
+              b.length ? [`🎒 ${b.length === 1 ? b[0].text : `Thiếu ${b.length} thứ`}`] : ['⚒ Nhờ rèn · ', inlineIcon('coin'), String(fee(r))]),
           ]),
-          el('div', { class: 'sm-h', text: `Nguyên liệu và tiền công ${r.npcFee} xu` }),
-          matRows(r.cost, count, r.npcFee),
+          el('div', { class: 'sm-h', text: `Nguyên liệu và tiền công ${fee(r)} xu` }),
+          matRows(r.cost, count, fee(r)),
           reasonList(b, r.tier),
         ]),
       ]),

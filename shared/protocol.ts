@@ -95,6 +95,7 @@ import type { EqPart } from './equipment';
 import type { HazardKind, ZoneId } from './zones';
 import type { PlanId } from './smithing';
 import type { FixtureState, NpcLive, SettlementAlert } from './npcAi';
+import type { DatePlanId, DateSceneView, FerryStop, NpcMood, NpcTopic, SocialActions, SocialEntry, WorkshopPass } from './npcSocial';
 import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView, RegionId } from './atlas';
 import type { TraderStockEntry } from './traders';
 import type { AlertId } from './build';
@@ -334,6 +335,8 @@ export interface SelfState {
   minions?: { used: number; max: number; defend?: boolean };
   /** Zones whose waystone this character has attuned (rework phase 5, zones.ts). */
   waystones?: ZoneId[];
+  /** Rented NPC workshop (npcSocial.ts); only sent while it runs. */
+  workshop?: WorkshopPass;
   /** Hazard wards active: hazard kind → seconds left (zones.ts HAZARDS[].ward). */
   wards?: Partial<Record<HazardKind, number>>;
   /** Passive bonuses from minion auras near (computePower `extra`); missing = none. */
@@ -931,7 +934,19 @@ export type C2S =
   /** E at an NPC (NPC_TALK_RANGE): S2C npcDialog. */
   | { t: 'npcTalk'; id: string }
   /** Use an NPC service from its dialog ('heal' medic, 'reveal' scout; 'shop' and 'smith' just open client panels). */
-  | { t: 'npcService'; npc: string; service: 'heal' | 'reveal' }
+  | { t: 'npcService'; npc: string; service: 'heal' | 'reveal' | 'workshop' | 'train' }
+  // Rework phase 7 (npcSocial.ts). All need NPC_TALK_RANGE and an NPC free to talk; answered by S2C npcDialog (and social).
+  | { t: 'npcTopic'; npc: string; topic: NpcTopic }
+  /** One item from bag slot `slot` as a gift. */
+  | { t: 'npcGift'; npc: string; slot: number }
+  | { t: 'npcCourt'; npc: string; act: 'confess' | 'promise' | 'breakup' }
+  /** Bạn thân: a small present from them. Partner: their care for the day. */
+  | { t: 'npcFavor'; npc: string; act: 'keepsake' | 'care' }
+  | { t: 'npcDate'; npc: string; plan: DatePlanId }
+  /** Reply 0..2 to the open date scene (`step` must match). */
+  | { t: 'npcDateAnswer'; npc: string; step: number; choice: number }
+  /** Boat captain: travel to FerryStop.loc. */
+  | { t: 'npcFerry'; npc: string; to: string }
   /** Help an injured or fallen NPC within NPC_HELP_RANGE: uses the first NPC_HELP_ITEMS item in the bag (npcAi.ts). */
   | { t: 'npcHelp'; id: string }
   /** Repair a settlement fixture within FIXTURE_REPAIR_RANGE (FIXTURES repair cost, npcAi.ts). */
@@ -1104,8 +1119,20 @@ export type S2C =
       text: string;
       /** Quests of this NPC for the receiver: offers, active (progress), ready to turn in. */
       quests: QuestView[];
-      services: { /** smith: upgrades, NPC repair (repairItem npc) and forging (npcForge). */ id: 'heal' | 'reveal' | 'shop' | 'smith'; label: string; cost?: number; /** Unavailable now, and why (npcAi.ts). */ closed?: string }[];
+      services: { /** smith: upgrades, NPC repair (repairItem npc) and forging (npcForge). */ id: 'heal' | 'reveal' | 'shop' | 'smith' | 'workshop' | 'train' | /** Client opens the class tree at the next branches. */ 'classes'; label: string; cost?: number; /** Unavailable now, and why (npcAi.ts). */ closed?: string }[];
+      // Rework phase 7 (npcSocial.ts); persona = npcPersona({ id: npc, name, role }).
+      look: number;
+      mood: NpcMood;
+      social: SocialEntry;
+      actions: SocialActions;
+      /** Points just gained or lost by the action this dialog answers. */
+      gain?: number;
+      date?: DateSceneView;
+      /** Captain only. */
+      ferry?: FerryStop[];
     }
+  /** Everyone the receiver has met (after welcome, and whenever an entry changes: only the changed ones, `full` = whole list). */
+  | { t: 'social'; list: SocialEntry[]; full?: true }
   /** The receiver's side quests (offers they saw, active, ready, done), whenever they change. */
   | { t: 'quests'; list: QuestView[] }
   /** A lore note's text (reply to noteRead). */

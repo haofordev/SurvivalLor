@@ -1562,6 +1562,11 @@
   font-size: clamp(20px, 3.6vmin, 34px);
 }
 
+/* A target or boss bar is up: big banners start under it. */
+body:not(.panel-open):has(.hud .target-bar:not(.hidden), .hud .boss-bar:not(.hidden)) .banner-layer {
+  top: max(17%, 190px);
+}
+
 /* ------------------------------------------------------------ modes */
 
 /* Combat: keep health, stamina, effects, the target and the action bar; fold the rest. */

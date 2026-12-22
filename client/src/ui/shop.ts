@@ -13,6 +13,7 @@ import {
   TRADER_OVERSTOCK,
   addItem,
   countItem,
+  relDiscount,
   removeItem,
   traderBasePrice,
   traderBuyTotal,
@@ -36,6 +37,8 @@ export interface ShopDeps {
   send(msg: C2S): void;
   /** Own talent effects (shop prices: shopBuyMult, shopSellMult). Missing = list prices. */
   getEffects?(): Pick<TalentEffects, 'shopBuyMult' | 'shopSellMult'>;
+  /** Relationship points with a trader (npcSocial.ts): friends buy cheaper. */
+  relPoints?(npc: string): number;
   /** Known NPCs (atlas). */
   npcs(): Iterable<NpcState>;
   /** Own position (tiles). */
@@ -225,7 +228,13 @@ export class ShopPanel extends Panel {
   }
 
   private eff(): Pick<TalentEffects, 'shopBuyMult' | 'shopSellMult'> {
-    return this.deps.getEffects?.() ?? NO_TALENTS;
+    // Same product as the server (traders.ts): talent × friendship, on buying only.
+    const e = this.deps.getEffects?.() ?? NO_TALENTS;
+    return { shopBuyMult: e.shopBuyMult * (1 - this.friendCut()), shopSellMult: e.shopSellMult };
+  }
+
+  private friendCut(): number {
+    return this.trader ? relDiscount(this.deps.relPoints?.(this.trader.npc) ?? 0) : 0;
   }
 
   /** Coins to buy qty units now, or null when qty is not valid / not in stock. */
@@ -318,7 +327,8 @@ export class ShopPanel extends Panel {
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
-    this.coins.textContent = `${COIN} Xu của bạn: ${countItem(inv, 'coin')}`;
+    const cut = this.friendCut();
+    this.coins.textContent = `${COIN} Xu của bạn: ${countItem(inv, 'coin')}${cut ? ` · mua rẻ hơn ${Math.round(cut * 100)}% nhờ thân quen` : ''}`;
     for (const r of this.rows) {
       const name = ITEMS[r.item].name;
       const e = r.entry;
@@ -327,7 +337,7 @@ export class ShopPanel extends Panel {
       r.stock.textContent = `Kho: ${e.stock}/${e.max}`;
       r.stock.classList.toggle('low', e.stock < e.max * 0.25);
       r.buyLabel.textContent = e.stock > 0 ? `Mua ${unitBuy} ${COIN}` : 'Hết hàng';
-      r.buyLabel.title = `Giá gốc ${r.base} ${COIN}. Hàng càng ít càng đắt (tối đa gấp đôi).${eff.shopBuyMult < 1 ? ' Rẻ hơn nhờ thiên phú Trả giá.' : ''}`;
+      r.buyLabel.title = `Giá gốc ${r.base} ${COIN}. Hàng càng ít càng đắt (tối đa gấp đôi).${eff.shopBuyMult < 1 ? ' Rẻ hơn nhờ thiên phú Trả giá hoặc thân với người bán.' : ''}`;
       r.buyLabel.classList.toggle('pricey', unitBuy > r.base);
       r.sellLabel.textContent = `Bán ${unitSell} ${COIN}`;
       r.sellLabel.title = `Thương nhân trả tối đa một nửa giá gốc, ít hơn khi kho đã nhiều.${eff.shopSellMult > 1 ? ' Đắt hơn nhờ thiên phú Thương nhân.' : ''}`;

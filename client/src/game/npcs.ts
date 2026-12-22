@@ -7,9 +7,10 @@
  * put back at its NpcState place. NpcView is what the renderer draws: interpolated ~100 ms behind like other players.
  */
 import { FIXTURES, NPC_HELP_ITEMS, NPC_HELP_RANGE, NPC_ROLE_DEFS, FIXTURE_REPAIR_RANGE, countItem, weaponStats } from '../../../shared/index';
-import type { FixtureState, Inventory, ItemId, Look, NpcAct, NpcLive, NpcRole, NpcState, PlayerState, SettlementAlert } from '../../../shared/index';
+import type { FixtureState, Inventory, ItemId, NpcAct, NpcLive, NpcRole, NpcState, PlayerState, SettlementAlert } from '../../../shared/index';
 import { Interp, type PlayerView } from './entities';
 import type { FxLayer } from './fx';
+import { npcLook } from './art/npcLook';
 
 /** The profession and current action of a drawn NPC (PlayerView.npc). */
 export interface NpcFigure {
@@ -36,16 +37,8 @@ const HAMMER_MS = 760;
 const FARM_MS = 1250;
 const CAST_MS = 900;
 
-/** Sprite pixels: an elder's hair is always white / grey. */
-const GREY_HAIR = 6;
-
-function lookFor(n: NpcState): Look {
-  const k = n.look | 0;
-  return { body: k % 2 ? 'f' : 'm', skin: (k * 3) % 6, hair: n.role === 'elder' ? 4 : (k * 5 + 1) % 8, hairColor: n.role === 'elder' ? GREY_HAIR : (k * 3 + 2) % 8 };
-}
-
 function newView(n: NpcState): NpcView {
-  const state: PlayerState = { id: n.id, name: n.name, x: n.x, y: n.y, a: n.a, hp: 1, maxHp: 1, dead: false, held: null, swing: 0, admin: false, level: 1, town: null, look: lookFor(n) };
+  const state: PlayerState = { id: n.id, name: n.name, x: n.x, y: n.y, a: n.a, hp: 1, maxHp: 1, dead: false, held: null, swing: 0, admin: false, level: 1, town: null, look: npcLook(n) };
   return {
     id: n.id, x: n.x, y: n.y, a: n.a, state, swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: -1e9,
     npc: { role: n.role, act: null }, interp: new Interp(), live: null, lx: n.x, ly: n.y, healAt: -1e9, sparkAt: -1e9,

@@ -12,7 +12,7 @@
  *   bag as soon as there is room (checked every second). Nothing is dropped.
  *
  * NPC smiths: npcForge makes recipes of tier ≤ NPC_SMITH_MAX_TIER at once for materials + npcFee; repairItem with `npc` costs
- * coins only. Both need the NPC in range and working (npcs.ai.block: asleep, fighting, fallen, its forge wrecked).
+ * coins only; both prices are cut by friendship (npcs.price). Both need the NPC in range and working (npcs.ai.block: asleep, fighting, fallen, its forge wrecked).
  */
 import {
   CRAFT_RARITY_WEIGHTS,
@@ -67,13 +67,12 @@ import {
   type Slot,
   type SmithRecipe,
 } from '../../shared/index';
-import { sharedWith } from './buildings';
 import type { NpcSite } from './atlasTypes';
 import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
 import { cloneInventory, refreshPower, zoneOf, type Player } from './players';
-import { atItemStation, buildingServes, craftView, itemName, refuseBlocks, servingBuilding } from './stations';
+import { atItemStation, craftView, itemName, refuseBlocks, servingStation, stationHolds } from './stations';
 import { craftIsFree } from './talentHooks';
 import { addSlot, isInt, isNum, round1, round2 } from './util';
 
@@ -85,7 +84,7 @@ export interface SmithJob {
   /** Seconds left / in total. */
   left: number;
   sec: number;
-  /** Where the smith stood (SMITH_MOVE) and the station building used. */
+  /** Where the smith stood (SMITH_MOVE) and the building used (its id, or a rented NPC workshop: stations.ts servingStation). */
   x: number;
   y: number;
   station: string;
@@ -179,13 +178,13 @@ export function handleSmithCraft(game: Game, s: Session, p: Player, m: Msg): voi
   }
   const view = craftView(game, p);
   if (refuseBlocks(game, s, p, eq ? smithBlock(eq, view, itemName) : refineBlock(rf!, qty, view, itemName))) return;
-  const st = servingBuilding(game, p, (eq ?? rf)!);
-  if (!st) return;
+  const station = servingStation(game, p, (eq ?? rf)!);
+  if (!station) return;
   const cost: Cost = {};
   for (const [item, n] of Object.entries((eq ?? rf!).cost)) cost[item as ItemId] = n * qty;
   if (!canAfford(p.inv, cost)) return;
   const sec = eq ? eq.sec : refineSec(rf!, qty);
-  p.smithJob = { recipe: m.recipe, qty, left: sec, sec, x: p.x, y: p.y, station: st.id, taken: takeCost(p, cost) };
+  p.smithJob = { recipe: m.recipe, qty, left: sec, sec, x: p.x, y: p.y, station, taken: takeCost(p, cost) };
 }
 
 /** Ends the job of `p` without a result: every material comes back once. `why` = toast (none when nobody is listening). */
@@ -260,11 +259,10 @@ export function updateSmithing(game: Game, dt: number): void {
   for (const p of game.allPlayers()) {
     const j = p.smithJob;
     if (j) {
-      const b = game.world.buildings.get(j.station);
       const at = smithRecipe(j.recipe) ?? refineRecipe(j.recipe);
       if (p.dead) cancelJob(game, p, 'Bạn đã gục ngã');
       else if (p.dungeon || Math.hypot(p.x - j.x, p.y - j.y) > SMITH_MOVE) cancelJob(game, p, 'Đi khỏi công trình');
-      else if (!b || !sharedWith(game, b, p.key) || (at && !buildingServes(b, at))) cancelJob(game, p, 'Công trình không còn dùng được');
+      else if (!stationHolds(game, p, j.station, at)) cancelJob(game, p, 'Công trình không còn dùng được');
       else {
         j.left -= dt;
         if (j.left <= 0) finishJob(game, p, j);
@@ -307,7 +305,7 @@ export function handleRepairItem(game: Game, s: Session, p: Player, m: Msg): voi
   if (m.npc !== undefined) {
     const n = smithNpc(game, s, p, m.npc);
     if (!n) return;
-    const coins = npcRepairCoins(slot.item, missing);
+    const coins = game.npcs.price(p, n, npcRepairCoins(slot.item, missing));
     if (countItem(p.inv, 'coin') < coins) {
       game.toast(s, `${n.name} lấy ${coins} 🟡 để sửa, bạn không đủ`, 'error');
       return;
@@ -380,7 +378,8 @@ export function handleNpcForge(game: Game, s: Session, p: Player, m: Msg): void 
     return;
   }
   const cost = { ...r.cost } as Cost;
-  cost.coin = (cost.coin ?? 0) + r.npcFee;
+  const fee = game.npcs.price(p, n, r.npcFee);
+  cost.coin = (cost.coin ?? 0) + fee;
   if (!canAfford(p.inv, cost)) {
     game.toast(s, `Thiếu nguyên liệu: cần ${costLabel(cost)}`, 'error');
     return;
@@ -394,7 +393,7 @@ export function handleNpcForge(game: Game, s: Session, p: Player, m: Msg): void 
   }
   p.inv.splice(0, p.inv.length, ...next);
   refreshPower(p);
-  game.toast(s, `⚒ ${n.name} đã rèn cho bạn ${pieceLabel(slot)} (−${r.npcFee} 🟡 tiền công)`);
+  game.toast(s, `⚒ ${n.name} đã rèn cho bạn ${pieceLabel(slot)} (−${fee} 🟡 tiền công)`);
   game.send(s, { t: 'smithDone', slot, xp: 0, levels: 0 });
   log(`${n.id} forged ${slot.item} q${slotQuality(slot)} for ${p.name}`);
   game.story.onCraft(p, slot.item);

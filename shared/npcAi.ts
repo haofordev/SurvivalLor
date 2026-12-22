@@ -178,6 +178,20 @@ export const NPC_ROLE_DEFS: Record<NpcRole, NpcRoleDef> = {
   },
   elder: { fighter: false, hp: 110, armor: 0, walk: 1.1, run: 2.6, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
   quest: { fighter: false, hp: 120, armor: 0, walk: 1.4, run: 3.1, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
+  carpenter: { fighter: false, hp: 160, armor: 5, walk: 1.5, run: 3.1, weapon: { item: 'stone_axe', damage: 14, range: 1.4, cooldown: 1 }, retreatHp: 0.5, repair: 10, schedule: CIVIL_DAY },
+  alchemist: { fighter: false, hp: 115, armor: 0, walk: 1.4, run: 3.1, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
+  cook: { fighter: false, hp: 130, armor: 0, walk: 1.4, run: 3, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
+  instructor: {
+    fighter: true, hp: 240, armor: 20, walk: 1.6, run: 3.4, weapon: { item: 'eq_sword_t3', damage: 24, range: 1.7, cooldown: 0.8 }, retreatHp: 0.3,
+    schedule: [{ from: 6, state: 'IDLE', at: 'home' }, { from: 8, state: 'WORK', at: 'work' }, { from: 17, state: 'IDLE', at: 'square' }, { from: 19.5, state: 'REST', at: 'home' }],
+  },
+  explorer: {
+    fighter: true, hp: 160, armor: 10, walk: 1.8, run: 3.7, weapon: { item: 'eq_crossbow_t3', damage: 24, range: 7, cooldown: 1.7 }, retreatHp: 0.4,
+    schedule: [{ from: 6, state: 'IDLE', at: 'square' }, { from: 9, state: 'WORK', at: 'work' }, { from: 16, state: 'PATROL', at: 'patrol' }, { from: 20, state: 'REST', at: 'home' }],
+  },
+  captain: { fighter: false, hp: 170, armor: 10, walk: 1.5, run: 3.1, weapon: FIST_WEAPON, retreatHp: 0.5, schedule: CIVIL_DAY },
+  enchanter: { fighter: false, hp: 115, armor: 0, walk: 1.4, run: 3.1, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
+  summoner: { fighter: false, hp: 120, armor: 0, walk: 1.4, run: 3.1, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
   radio: { fighter: false, hp: 110, armor: 0, walk: 1.3, run: 3, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
 };
 

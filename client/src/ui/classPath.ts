@@ -255,16 +255,20 @@ export class ClassTreePanel extends Panel {
     this.dragToPan();
   }
 
-  /** Opens on the next step (of the stage of an evolution scroll), or the character's own place. */
-  open(stage?: ClassStage): void {
+  /** Opens on `focus`, the next step (of the stage of an evolution scroll), or the character's own place. */
+  open(stage?: ClassStage, focus?: string): void {
     const me = this.deps.getMe();
     const own = me.line ?? [];
     const next = evolutionStatus(evolutionCtx(me)).filter((s) => !s.secret && (!stage || stageOf(s.choice) === stage));
     this.basic = own[0] ?? BASIC_CLASSES[0];
     this.selected = (next.find((s) => s.ok) ?? (stage ? next[0] : null))?.choice.id ?? me.asc?.[me.asc.length - 1] ?? own[own.length - 1] ?? this.basic;
+    if (focus && (CLASSES[focus] || ASCENSION[focus])) {
+      if (!own.length && CLASSES[focus]?.stage === 1) this.basic = focus;
+      this.selected = focus;
+    }
     this.ownStep = null;
     this.closeConfirm();
-    this.frame.classList.toggle('reading', !!stage && next.length > 0);
+    this.frame.classList.toggle('reading', !!focus || (!!stage && next.length > 0));
     this.show();
     requestAnimationFrame(() => this.centre());
   }

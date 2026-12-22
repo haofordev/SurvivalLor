@@ -72,6 +72,11 @@ import { SettlementRaids } from './settlementRaids';
 import { SettlementGrid, planSettlements, type NpcPlaces, type SettlementPlan, type Spot } from './settlements';
 import { round2 } from './util';
 
+/** What people at their workplace are seen doing (missing = just standing there). */
+const WORK_ACT: Partial<Record<NpcRole, NpcAct>> = {
+  smith: 'hammer', engineer: 'hammer', carpenter: 'hammer', farmer: 'farm', innkeeper: 'carry', trader: 'carry', cook: 'carry', alchemist: 'carry', captain: 'carry',
+  enchanter: 'cast', summoner: 'cast', instructor: 'attack', // the instructor practises strokes
+};
 /** Range checks of help / repair may lag by this much. */
 const RANGE_SLACK = 0.6;
 /** Seconds the attack / heal animation (NpcAct) shows after the blow. */
@@ -355,7 +360,7 @@ export class NpcAiSystem {
 
   private held(n: Npc): ItemId | null {
     if (n.state === 'COMBAT' || (n.def.fighter && (n.state === 'PATROL' || n.state === 'ALERT'))) return n.def.weapon.item;
-    if (n.state === 'REPAIR' || (n.state === 'WORK' && (n.role === 'smith' || n.role === 'engineer'))) return 'stone_axe';
+    if (n.state === 'REPAIR' || (n.state === 'WORK' && (n.role === 'smith' || n.role === 'engineer' || n.role === 'carpenter'))) return 'stone_axe';
     return null;
   }
 
@@ -677,7 +682,7 @@ export class NpcAiSystem {
     let act: NpcAct | undefined;
     if (e.state === 'REST') act = this.hour >= 19 && this.hour < 21 ? 'sit' : 'sleep';
     else if (e.state === 'WORK') {
-      act = n.role === 'smith' || n.role === 'engineer' ? 'hammer' : n.role === 'farmer' ? 'farm' : n.role === 'innkeeper' || n.role === 'trader' ? 'carry' : undefined;
+      act = WORK_ACT[n.role];
     } else if (e.state === 'IDLE' && e.at === 'square' && !n.def.fighter) act = 'sit';
     n.act = act;
     n.actUntil = 0;
@@ -824,7 +829,7 @@ export class NpcAiSystem {
     return best;
   }
 
-  /** Repairs wait until the danger is over: the engineer mends the worst fixture first, the smith only the forge. */
+  /** Repairs wait until the danger is over: engineers and carpenters mend the worst fixture first, the smith only the forge. */
   private pickRepair(n: Npc): Fixture | undefined {
     if (n.hp < n.maxHp * NPC_SERVICE_MIN_HP) return undefined;
     return worst(n.role === 'smith' ? n.set.fixtures.filter((f) => f.kind === 'forge') : n.set.fixtures);

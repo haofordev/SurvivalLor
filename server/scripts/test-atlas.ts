@@ -349,7 +349,9 @@ check('quest generation is deterministic, has the story chain and the boat', () 
   assert(story.length === 5, `story ${story.length}`);
   assert(story.every((q, i) => i === 0 || q.after === story[i - 1]!.id), 'story chain');
   assert(story.map((q) => q.kind).join() === 'read_note,visit,clear_lair,visit,read_note', story.map((q) => q.kind).join());
-  const side = q1.filter((q) => !q.story && q.giver === 'np1');
+  const side = q1.filter((q) => !q.story && !q.minRel && q.giver === 'np1');
+  const own = q1.filter((q) => q.minRel);
+  assert(new Set(own.map((q) => q.giver)).size === atlas.npcs.length && own.every((q) => q.id.startsWith('pq_') && !/[{}]|undefined/.test(q.text)), 'personal requests');
   assert(side.length >= 3 && side.length <= 5, `side ${side.length}`);
   assert(q1.some((q) => q.reward.blueprints?.includes('boat')), 'no boat blueprint');
   assert(JSON.stringify(game.quests.defs.slice(0, q1.length)) === JSON.stringify(q1), 'game defs differ');
@@ -370,13 +372,13 @@ const EXTRA: Record<string, QuestDef> = {
   repair_bridge: { id: 'qx5', giver: 'np1', title: 'x', text: 'x', kind: 'repair_bridge', target: 'br1', count: 1, reward: { xp: 10, coins: 5 } },
   read_note: { id: 'qx6', giver: 'np1', title: 'x', text: 'x', kind: 'read_note', target: 'nt2', count: 1, reward: { xp: 10, coins: 5 } },
 };
-const generatedKinds = new Set(game.quests.defs.filter((d) => d.giver === 'np1').map((d) => d.kind));
+const generatedKinds = new Set(game.quests.defs.filter((d) => d.giver === 'np1' && !d.minRel).map((d) => d.kind));
 const extras = Object.values(EXTRA).filter((q) => !generatedKinds.has(q.kind));
 game.quests.load({ v: 1, defs: [...game.quests.defs, ...extras] });
 
 /** A side quest of kind `kind` at np1, made available (its `after` marked done). */
 function sideQuest(c: Client, kind: string) {
-  const q = game.quests.defs.find((d) => d.giver === 'np1' && d.kind === kind);
+  const q = game.quests.defs.find((d) => d.giver === 'np1' && !d.minRel && d.kind === kind);
   if (q?.after) c.p.questsDone.add(q.after);
   return q;
 }

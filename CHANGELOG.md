@@ -4,6 +4,17 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-22 · Kết bạn với NPC
+
+- **Khoảng 140 NPC**, mỗi người một tên, tuổi, tính cách, chân dung và chuyện đời riêng. Họ nói khác đi theo tính cách, nơi ở, thời tiết và mức thân với bạn.
+- **8 nghề mới:** thợ mộc, nhà giả kim, đầu bếp, thợ phù phép, thầy triệu hồi, thầy dạy lớp, nhà thám hiểm, thuyền trưởng.
+- **Quan hệ:** trò chuyện, tặng quà, giúp việc để từ Người lạ thành Tri kỷ. Càng thân, người đó càng bớt giá cho bạn (tới 15%), nhờ thêm việc riêng và để dành quà.
+- **Hẹn hò:** Bạn thân thì có thể thổ lộ bằng 💐 Bó hoa, rồi đi dạo, ăn tối, ngắm sao, câu cá. Đủ thân thì ngỏ lời bằng 💞 Nhẫn ước hẹn.
+- **Mượn xưởng:** thợ mộc, nhà giả kim, đầu bếp, thợ phù phép, thầy triệu hồi cho dùng công trình của họ 10 phút. Bạn bè thì miễn phí.
+- **🎓 Thầy dạy lớp:** so sánh các nhánh lớp kế tiếp và cho biết bạn còn thiếu gì. Mỗi ngày luyện tập một lần để lấy XP thông thạo.
+- **⚓ Thuyền trưởng:** chở bạn sang bến khác, kể cả Quần Đảo Thiên Không.
+- **💞 Quan hệ** (phím U): mọi người đã gặp, họ thích gì, hôm nay đã tặng quà chưa.
+
 ## 2026-12-22 · Giao diện gọn hơn
 
 - **Máu, thể lực, đói, khát, mệt** gom ở góc trên trái thành thanh nhỏ, đổi màu khi thấp. Bấm ▾ để hiện số.

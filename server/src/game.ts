@@ -103,6 +103,7 @@ import { ExploreSystem } from './explore';
 import { NodeStream } from './nodestream';
 import { NoteSystem } from './notes';
 import { NpcSystem } from './npcs';
+import { SocialSystem } from './social';
 import { QuestSystem } from './quests';
 import { clockMult, giveSurvivalKit, handleFish, handleSleep, handleWake, nightSkipActive, stopFishing, wake, worldEnv } from './survival';
 import { isInt, isItemId, itemLabel } from './util';
@@ -212,6 +213,7 @@ export class Game {
   readonly explore: ExploreSystem;
   readonly nodeStream: NodeStream;
   readonly npcs: NpcSystem;
+  readonly social: SocialSystem; // relationships with NPCs (rework phase 7)
   readonly quests: QuestSystem;
   readonly notes: NoteSystem;
   readonly bridges: BridgeSystem;
@@ -258,6 +260,7 @@ export class Game {
     this.explore = new ExploreSystem(this);
     this.nodeStream = new NodeStream(this);
     this.npcs = new NpcSystem(this);
+    this.social = new SocialSystem(this);
     this.quests = new QuestSystem(this);
     this.notes = new NoteSystem(this);
     this.bridges = new BridgeSystem(this);
@@ -448,6 +451,8 @@ export class Game {
     const units = this.minions.view(p);
     if (units) st.minions = units;
     st.quests = this.quests.summary(p); // atlas (agent N)
+    const workshop = this.social.workshopView(p);
+    if (workshop) st.workshop = workshop;
     return st;
   }
 
@@ -625,6 +630,7 @@ export class Game {
     const floor = p.dungeon ? this.dungeons.welcomeFloor(p) : null;
     if (floor) {
       this.send(s, { ...base, w: floor.w, h: floor.h, terrain: floor.terrain, nodes: [], buildings: [], landmarks: [], dungeon: floor.view });
+      this.social.sendFull(s, p);
       return;
     }
     this.send(s, {
@@ -638,6 +644,7 @@ export class Game {
       ...this.explore.welcomeFields(s, p), // atlas fields (agent N)
     });
     this.npcs.ai.sendFixtures(s, p); // living NPCs 2026-12-21
+    this.social.sendFull(s, p);
   }
 
   // ---------------------------------------------------------------- Open / close
@@ -885,7 +892,22 @@ export class Game {
       case 'npcService':
         return this.npcs.handleService(s, p, m);
       case 'npcHelp': // living NPCs 2026-12-21 (npcAi.ts)
-        return this.npcs.ai.handleHelp(s, p, m);
+        return this.handleNpcHelp(s, p, m);
+      // Relationships (rework phase 7, social.ts)
+      case 'npcTopic':
+        return this.social.handleTopic(s, p, m);
+      case 'npcGift':
+        return this.social.handleGift(s, p, m);
+      case 'npcCourt':
+        return this.social.handleCourt(s, p, m);
+      case 'npcFavor':
+        return this.social.handleFavor(s, p, m);
+      case 'npcDate':
+        return this.social.handleDate(s, p, m);
+      case 'npcDateAnswer':
+        return this.social.handleDateAnswer(s, p, m);
+      case 'npcFerry':
+        return this.social.handleFerry(s, p, m);
       case 'fixtureRepair':
         return this.npcs.ai.handleRepair(s, p, m);
       case 'questAccept':
@@ -1202,6 +1224,14 @@ export class Game {
     deliverRaidReports(this); // lifecycle.ts (agent T): "Báo cáo đêm N"
   }
 
+  /** npcHelp, and the thanks for it (social.ts): only when it really treated someone. */
+  private handleNpcHelp(s: Session, p: Player, m: Record<string, unknown>): void {
+    const n = typeof m.id === 'string' ? this.npcs.ai.byId.get(m.id) : undefined;
+    const before = n?.hp ?? 0;
+    this.npcs.ai.handleHelp(s, p, m);
+    if (n && n.hp > before) this.social.onHelp(p, n.id);
+  }
+
   private step(): void {
     const now = performance.now();
     const rawDt = (now - this.lastStep) / 1000;
@@ -1247,6 +1277,7 @@ export class Game {
     this.explore.tick(dt);
     this.nodeStream.tick(dt);
     this.npcs.tick(dt);
+    this.social.tick(dt);
     this.traders.tick(dt); // economy round (agent E): restock in active time
     this.quests.tick(dt);
 

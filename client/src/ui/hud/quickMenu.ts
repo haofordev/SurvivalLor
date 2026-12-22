@@ -46,6 +46,7 @@ export const MENU_ENTRIES: MenuEntry[] = [
   { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M', cat: 'world' },
   { id: 'house', icon: '🏠', label: 'Lõi nhà', key: 'E', cat: 'world' },
   { id: 'players', icon: '👥', label: 'Người chơi', key: 'P', cat: 'social' },
+  { id: 'social', icon: '💞', label: 'Quan hệ', key: 'U', cat: 'social' },
   { id: 'town', icon: '🏘️', label: 'Thị trấn', key: 'G', cat: 'social' },
   { id: 'market', icon: '🏪', label: 'Chợ', key: 'K', cat: 'social' },
   { id: 'shop', icon: '🛍️', label: 'Thương nhân', key: 'B', cat: 'social' },

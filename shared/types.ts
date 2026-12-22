@@ -167,6 +167,9 @@ export type ItemId =
   | 'ectoplasm'
   | 'antidote'
   | 'reforge_stone'
+  // Rework phase 7 (npcSocial.ts): to confess and to promise.
+  | 'bouquet'
+  | 'promise_ring'
   // Evolution scrolls (Cuộn tiến hóa), one per class stage 2–4 (shared/class/index.ts STAGE_NEEDS).
   | 'evo_2'
   | 'evo_3'

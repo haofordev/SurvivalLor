@@ -202,7 +202,7 @@ function testSeed(seed: number): void {
 
   // NPCs.
   const friendly = atlas.locations.filter((L) => L.friendly);
-  const npcBad = friendly.filter((L) => L.kind !== 'radio_tower' && !atlas.npcs.some((n) => n.loc === L.id && n.role === 'quest'));
+  const npcBad = friendly.filter((L) => L.kind !== 'radio_tower' && L.kind !== 'dock' && !atlas.npcs.some((n) => n.loc === L.id && n.role === 'quest'));
   check(`${tag} every friendly settlement has a quest giver`, npcBad.length === 0, npcBad.map((L) => L.name).join(', '));
   check(`${tag} radio NPC`, atlas.npcs.some((n) => n.role === 'radio'));
   check(`${tag} NPC roles trader/medic/smith/scout/elder`, ['trader', 'medic', 'smith', 'scout', 'elder'].every((r) => atlas.npcs.some((n) => n.role === r)));
@@ -354,6 +354,8 @@ function testZones(g: Gen, tag: string, nidx: Uint8Array): void {
   // Docks: ≥ 2 on the coast, one per island, a boat from a coast dock reaches every island dock.
   const coastDocks = locs('dock', 'coast');
   const isleDocks = locs('dock', 'celestial');
+  const noCaptain = atlas.locations.filter((l) => l.kind === 'dock' && !(l.friendly && atlas.npcs.some((n) => n.loc === l.id && n.role === 'captain')));
+  check(`${tag} a captain at every dock`, noCaptain.length === 0, noCaptain.map((l) => l.name).join(', '));
   check(`${tag} coast docks ≥ 2 (reachable on foot)`, coastDocks.length >= 2 && coastDocks.every((d) => at(r100, d)), `${coastDocks.length}`);
   check(`${tag} island docks ≥ 3, reachable by boat`, isleDocks.length >= 3 && isleDocks.every((d) => at(r100b, d) && ter[d.y * w + d.x] === Terrain.ZoneGate), `${isleDocks.length}`);
   // Every ring zone's main area is reached at level 100 (≥ 60% of its walkable tiles).
