@@ -407,10 +407,6 @@
   }
 }
 
-.class-chip.evo-ready {
-  box-shadow: 0 0 0 2px var(--gold), 0 0 12px rgba(232, 192, 96, 0.8);
-}
-
 .sk-cap {
   display: inline-flex;
   align-items: center;

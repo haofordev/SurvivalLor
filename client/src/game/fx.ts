@@ -19,11 +19,12 @@
  *
  * Everything is pooled (free lists per kind) and capped, so a busy fight does not allocate every frame.
  */
-import { COMBAT, STATUSES } from '../../../shared/index';
+import { COMBAT, ELEMENT_INFO, STATUSES } from '../../../shared/index';
 import type { S2C, StatusId } from '../../../shared/index';
 import { ICON } from './art/icons';
 import { SKINS, type Skin } from './art/skins';
 import { drawEmoji } from './sprites';
+import { hudPrefs } from '../ui/hud/prefs';
 
 type FxMsg = Extract<S2C, { t: 'fx' }>;
 /** World point (+ height in tiles) → CSS px on the canvas. */
@@ -76,6 +77,10 @@ interface Telegraph {
   x: number;
   y: number;
   r: number;
+  /** Line telegraph (charge, fx 'line'): end point; r = half width. */
+  line: boolean;
+  x2: number;
+  y2: number;
   t0: number;
   dur: number; // ms
 }
@@ -252,7 +257,7 @@ function groundMark(ctx: CanvasRenderingContext2D, k: Skin, x: number, y: number
 
 export class FxLayer {
   private readonly texts = new Pool<FloatText>(() => ({ x: 0, y: 0, text: '', color: '', size: 15, crit: false, drift: 0, t0: 0, life: 0 }), MAX_TEXT);
-  private readonly telegraphs = new Pool<Telegraph>(() => ({ x: 0, y: 0, r: 0, t0: 0, dur: 0 }), 24);
+  private readonly telegraphs = new Pool<Telegraph>(() => ({ x: 0, y: 0, r: 0, line: false, x2: 0, y2: 0, t0: 0, dur: 0 }), 24);
   private readonly ground = new Pool<Ground>(() => ({ kind: 'burst', x: 0, y: 0, r: 0, a: 0, t0: 0, dur: 0, skin: null }), MAX_GROUND);
   private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0, tint: null, skin: null }), MAX_PROJ);
   private readonly areas = new Pool<Area>(() => ({ kind: 'aura', x: 0, y: 0, x2: 0, y2: 0, r: 0, t0: 0, dur: 0, seed: 0, text: '', skin: null }), 64);
@@ -269,10 +274,35 @@ export class FxLayer {
         t.x = m.x;
         t.y = m.y;
         t.r = m.r ?? 2.5;
+        t.line = false;
         t.t0 = now;
         t.dur = Math.max(100, (m.dur ?? 1.2) * 1000);
         return;
       }
+      case 'line': {
+        // Charge telegraph (bestiary 2026-12-22): a red lane from the monster to where it will rush.
+        const t = this.telegraphs.get();
+        t.line = true;
+        t.x = m.x;
+        t.y = m.y;
+        t.x2 = m.x2 ?? m.x;
+        t.y2 = m.y2 ?? m.y;
+        t.r = m.r ?? 0.5;
+        t.t0 = now;
+        t.dur = Math.max(100, (m.dur ?? 0.8) * 1000);
+        return;
+      }
+      case 'burrow':
+        // A burrower dives or comes up: dirt thrown up.
+        this.dust(m.x, m.y, now);
+        this.sparks(m.x, m.y, 0.1, 14, '#8a6a42', 3, now);
+        this.sparks(m.x, m.y, 0.1, 6, '#5a4028', 2.4, now);
+        return;
+      case 'split':
+        // A splitter bursts into small ones.
+        this.puff(m.x, m.y, now, SKINS.poison);
+        this.sparks(m.x, m.y, 0.3, 8 + 3 * (m.amount ?? 2), '#9ae05a', 3, now);
+        return;
       case 'shot':
       case 'arrow':
       case 'rock':
@@ -500,6 +530,8 @@ export class FxLayer {
     let crit = false;
     let life = TEXT_LIFE_MS;
     const amt = m.amount;
+    // HUD settings: "Số sát thương" off hides the numbers on monsters (hits taken by me stay).
+    if ((m.kind === 'dmg' || m.kind === 'crit') && !hint.self && !hudPrefs.damageNumbers) return;
     if (m.kind === 'dmg' || m.kind === 'crit') {
       crit = m.kind === 'crit';
       s = amt !== undefined ? `${Math.round(amt)}` : (m.text ?? '');
@@ -508,9 +540,24 @@ export class FxLayer {
         color = '#ff5a4a';
         s = s && amt !== undefined ? `-${s}` : s;
       } else color = crit ? '#ffd23a' : '#fff1e0';
+      // Bestiary 2026-12-22: element and resist of the hit on a monster.
+      const ei = m.elem ? ELEMENT_INFO[m.elem] : null;
+      let bump = 0;
+      if (m.eff === 'immune') {
+        s = 'Miễn nhiễm';
+        color = '#a0a0a8';
+      } else if (m.eff === 'weak' && s) {
+        s = `${ei?.icon ?? ''}${s} ▲`;
+        color = crit ? '#ffd23a' : (ei?.color ?? '#ffb04a');
+        bump = 2;
+      } else if (m.eff === 'resist' && s) {
+        s = `${s} ▼`;
+        color = '#b4b4bc';
+        bump = -2;
+      }
       // Bigger hits read bigger, but bosses (thousands of hp) keep a fixed readable size.
       const grow = hint.boss || amt === undefined ? 0 : Math.min(5, Math.log10(Math.max(1, amt)) * 2.5);
-      size = crit ? 21 + grow : 15 + grow;
+      size = (crit ? 21 + grow : 15 + grow) + bump;
       if (crit) life = CRIT_LIFE_MS;
       // Impact: a few sparks where it landed (crit: more, gold).
       if (m.skin) this.bits(SKINS[m.skin], m.x, m.y, 0.25, crit ? 5 : 3, now);
@@ -522,6 +569,11 @@ export class FxLayer {
     } else {
       s = m.text ?? (amt !== undefined ? String(amt) : '');
       color = s.includes('XP') ? '#8fd0ff' : '#ffffff';
+      if (s.includes('🟡')) {
+        // A thief stole coins: gold flying off.
+        color = '#ffd24a';
+        this.sparks(m.x, m.y + 0.9, 0.8, 10, '#ffd24a', 3.2, now);
+      }
       size = 14;
     }
     if (!s) return;
@@ -629,6 +681,36 @@ export class FxLayer {
     this.telegraphs.sweep((t) => now - t.t0 < t.dur + FLASH_MS);
     for (const t of this.telegraphs.live) {
       const e = Math.max(0, (now - t.t0) / t.dur);
+      if (t.line) {
+        const len = Math.hypot(t.x2 - t.x, t.y2 - t.y);
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(Math.atan2(t.y2 - t.y, t.x2 - t.x));
+        if (e < 1) {
+          const pulse = 0.5 + 0.5 * Math.sin(now * 0.025);
+          ctx.fillStyle = `rgba(255,40,30,${(0.14 + 0.1 * e).toFixed(3)})`;
+          ctx.fillRect(0, -t.r, len, t.r * 2);
+          ctx.fillStyle = 'rgba(255,70,40,0.35)';
+          ctx.fillRect(0, -t.r, len * e, t.r * 2);
+          ctx.strokeStyle = `rgba(255,60,40,${(0.65 + 0.35 * pulse).toFixed(3)})`;
+          ctx.lineWidth = 0.07;
+          ctx.strokeRect(0, -t.r, len, t.r * 2);
+          // chevrons pointing the way it will rush
+          ctx.beginPath();
+          for (let d = 0.6; d < len - 0.2; d += 0.9) {
+            ctx.moveTo(d, -t.r * 0.55);
+            ctx.lineTo(d + 0.3, 0);
+            ctx.lineTo(d, t.r * 0.55);
+          }
+          ctx.stroke();
+        } else {
+          const f = (now - t.t0 - t.dur) / FLASH_MS;
+          ctx.fillStyle = `rgba(255,200,160,${(0.4 * (1 - f)).toFixed(3)})`;
+          ctx.fillRect(0, -t.r, len, t.r * 2);
+        }
+        ctx.restore();
+        continue;
+      }
       if (e < 1) {
         const pulse = 0.5 + 0.5 * Math.sin(now * 0.025);
         ctx.fillStyle = `rgba(255,40,30,${(0.12 + 0.1 * e).toFixed(3)})`;

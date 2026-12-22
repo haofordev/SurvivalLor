@@ -29,9 +29,10 @@ import {
   type MonsterMod,
   type MonsterTier,
 } from '../../shared/index';
-import { MONSTER_ECOLOGY } from '../../shared/index';
+import { MONSTER_ECOLOGY, type CollisionWorld } from '../../shared/index';
 import { isBossKind, monsterHitsPlayer } from './combat';
 import { eliteDashBusy, tryEliteDash } from './eliteDash';
+import { alertPackmates, cancelTraits, traitBusy, traitEngage } from './monsterAiTraits';
 import type { Game } from './game';
 import { PHASE_2, PHASE_3 } from './bossPhases';
 import { monsterRadius, type Monster } from './monsters';
@@ -192,8 +193,12 @@ export function preTick(game: Game, m: Monster, map: Map<string, Monster>, dt: n
   if (hasMod(m, 'regenerating') && m.hp < m.maxHp && now - (m.lastHurt ?? -1e9) >= REGEN_DELAY) {
     m.hp = Math.min(m.maxHp, m.hp + m.maxHp * REGEN_FRAC * dt);
   }
+  // Bestiary regeneration (trolls, hydra): always on, stopped for REGEN_FIRE_STOP_SEC by a fire hit (combat.ts damageMonster).
+  const regen = MONSTERS[m.kind].regen;
+  if (regen && m.hp < m.maxHp && (m.fireUntil ?? -1e9) <= now) m.hp = Math.min(m.maxHp, m.hp + m.maxHp * regen * dt);
   m.prevHp = m.hp;
   if (monsterDisabled(m, now)) {
+    cancelTraits(m);
     game.mobs.cancelWindup(m);
     m.slam = undefined;
     m.leap = undefined;
@@ -272,6 +277,8 @@ export function bossTick(game: Game, m: Monster, players: Player[]): void {
 export interface Host {
   game: Game;
   zone?: string;
+  /** Collision of this map (plain slides: charges, knockback, burrowing; monsterAiTraits.ts). */
+  collide: CollisionWorld;
   /** Walks toward (x, y) at most `step` tiles (open world: buildings in the way get hit; dungeon: along corridors). */
   moveTo(m: Monster, x: number, y: number, step: number): void;
   /** Walks straight away from (x, y). */
@@ -294,6 +301,7 @@ export function openWorldHost(game: Game): Host {
   const mobs = game.mobs;
   return {
     game,
+    collide: game.world,
     moveTo: (m, x, y, step) => mobs.moveTo(m, x, y, step),
     moveAway: (m, x, y, step) => {
       // Straight back (backing off never hits a building).
@@ -367,6 +375,7 @@ function landSlam(host: Host, m: Monster, players: Iterable<Player>): void {
 export function archetypeBusy(host: Host, m: Monster, players: Iterable<Player>, dt: number): boolean {
   const now = host.game.world.simTime;
   if (eliteDashBusy(host, m, players, dt)) return true; // agent W: elite / champion dash (eliteDash.ts)
+  if (traitBusy(host, m, players, dt)) return true; // bestiary: charge, eruption, underground, thief flight (monsterAiTraits.ts)
   if (m.slam) {
     if (now < m.slam.at) return true;
     landSlam(host, m, players);
@@ -506,8 +515,10 @@ export function archetypeEngage(host: Host, m: Monster, target: Player, dist: nu
   const beh = behaviorOf(m.kind);
   const separated = host.separated(m, target);
   if (!separated && tryEliteDash(host, m, target, dist)) return true; // agent W: elite / champion dash (eliteDash.ts)
+  if (!separated && traitEngage(host, m, target, dist)) return true; // bestiary: burrow, charge, heal, flee (monsterAiTraits.ts)
 
-  if (def.slam && !separated) {
+  // A burrower's slam is its eruption (monsterAiTraits.ts), not a slam from where it stands.
+  if (def.slam && !separated && !def.burrow) {
     if (m.nextSlam === undefined) m.nextSlam = now + def.slam.every * 0.4;
     if (now >= m.nextSlam && dist <= def.slam.range) {
       startSlam(host, m, target, now);
@@ -515,7 +526,7 @@ export function archetypeEngage(host: Host, m: Monster, target: Player, dist: nu
     }
   }
 
-  if (beh === 'ranged' || beh === 'caster') {
+  if (beh === 'ranged' || beh === 'caster' || (beh === 'healer' && def.ranged)) {
     const r = def.ranged;
     if (!r) return false;
     if (beh === 'caster') trySummon(host, m, now);
@@ -563,6 +574,7 @@ export function archetypeEngage(host: Host, m: Monster, target: Player, dist: nu
 
 /** Wolves: the one that just picked `p` alerts idle pack members within PACK_RANGE. */
 export function alertPack(host: Host, m: Monster, p: Player): void {
+  if (m.packId) alertPackmates(host, m, p); // bestiary packs (monsterAiTraits.ts)
   if (m.kind !== 'wolf' && m.kind !== 'corrupted_wolf') return;
   const now = host.game.world.simTime;
   for (const o of host.monsters()) {

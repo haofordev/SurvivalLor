@@ -5,6 +5,8 @@
 import { NO_BUILD_KINDS, NO_BUILD_MARGIN, SPRINT_MULT, SPRINT_STAMINA_FRAC, buildRestriction, type BuildSpots } from '../../../shared/index'; // agent W (2026-12-18)
 import { Sprint } from './sprint'; // agent W (2026-12-18)
 import { WAYSTONE_RANGE, ZONES, gateLevelAt, zoneAt, type ZoneId } from '../../../shared/index'; // rework phase 5
+import { NPC_ROLES as HUD_NPC_ROLES, TREASURES as HUD_TREASURES } from '../../../shared/index'; // HUD redesign: interaction prompt
+import type { BuildView, PromptLine } from '../ui/hud';
 import { ZoneTracker } from './zoneHud';
 import { WaystonePanel } from '../ui/waystone';
 import {
@@ -117,6 +119,7 @@ import {
 } from '../../../shared/index';
 import type {
   ClassStage,
+  MonsterKind,
   OwnSkill,
   BuildingType,
   AdminCommand,
@@ -163,6 +166,8 @@ import {
 import { AdminPanel } from '../ui/admin';
 import { ChangelogPanel, changelogUnseen } from '../ui/changelog';
 import { JournalPanel } from '../ui/journal';
+import { BestiaryPanel, noteSeen } from '../ui/bestiary'; // rework phase 6
+import { MonsterCard } from '../ui/monsterInfo';
 import { StructurePanel } from '../ui/structure';
 import { PlacementGhost } from './placement';
 import { CharacterPanel } from '../ui/character';
@@ -292,7 +297,8 @@ type PanelName =
   | 'npc'
   | 'quests'
   | 'lore'
-  | 'waystone';
+  | 'waystone'
+  | 'bestiary';
 
 /**
  * Isometric camera (2.5D update, 2026-12-17): the game view stays a square (viewSquare, black around it, HUD inside);
@@ -319,6 +325,8 @@ const CAM_EDGE = 3;
 const SPEED_EASE = 10;
 /** The target bar keeps the last hit monster this long. */
 const TARGET_KEEP_MS = 8000;
+/** The HUD stays in combat mode this long after the last hit taken or dealt (HUD redesign 2026-12-22). */
+const COMBAT_HUD_MS = 5000;
 /** Optimistic skill cooldowns count until the server confirms them (or this long). */
 const SKILL_OPTIMISTIC_MS = 600;
 /** Melee / skill target search slack in tiles (remote positions are ~100 ms old). */
@@ -383,6 +391,9 @@ export class Game implements Scene {
   readonly landmarkAt = new Map<string, number>();
   /** Zone of the own player: banner, hazard chip, Shadowlands darkness, gate colors (rework phase 5). */
   readonly zone: ZoneTracker;
+  /** Rework phase 6: target card lines (ui/monsterInfo.ts) and the kind targetView last returned. */
+  private readonly monsterCard = new MonsterCard();
+  private targetKind: MonsterKind | null = null;
   private readonly waystonePanel: WaystonePanel;
   private lastGateWarnAt = -1e9;
 
@@ -603,10 +614,10 @@ export class Game implements Scene {
       onAdmin: () => this.togglePanel('admin'),
       onHelp: () => this.togglePanel('help'),
       onRespawn: () => this.deps.send({ t: 'respawn' }),
-      onMenu: (id: MenuId) => (id === 'map' ? this.toggleMap() : id === 'quests' ? this.toggleQuests() : this.togglePanel(id)),
+      onMenu: (id: MenuId) => this.openMenu(id),
       onWake: () => this.wake(),
       onAwaken: () => (this.me.spin ? this.openWheel() : this.me.awakenReady ? this.openAwaken() : this.openTree()),
-    });
+    }, this.status.username);
     this.chat = new ChatOverlay(deps.chat, (text, channel: ChatChannel) => this.deps.send({ t: 'chat', text, channel }));
     const close = () => this.closePanels();
     const getInv = () => this.me.inv;
@@ -667,6 +678,7 @@ export class Game implements Scene {
     this.hud.setSkillBar(this.skillBar.root);
     this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
     this.hud.addOverlay(this.minimap.root);
+    this.hud.addMenuEntry({ id: 'bestiary', icon: '📖', label: 'Sổ quái', key: 'Y', cat: 'world' }); // rework phase 6 panel
     if (this.dungeon) {
       this.dungeonHud = new DungeonHud(() => this.deps.send({ t: 'dungeonLeave' }));
       this.hud.addTopRight(this.dungeonHud.root);
@@ -861,6 +873,7 @@ export class Game implements Scene {
       waystone: this.waystonePanel,
       structure: this.structPanel,
       journal: new JournalPanel(getMe, close),
+      bestiary: new BestiaryPanel(this.status.username, () => this.zone.zone, close),
       changelog: new ChangelogPanel(close, () => this.hud.setChangelogNew(false)),
       ...this.makeAtlasPanels(send),
     };
@@ -885,7 +898,7 @@ export class Game implements Scene {
       pinch: (ratio) => this.onPinch(ratio),
     });
     if (isTouchDevice()) {
-      this.touch = new TouchControls({ input: this.input, press: (code) => this.pressKey(code) });
+      this.touch = new TouchControls({ input: this.input, press: (code) => this.pressKey(code), menu: () => this.hud.toggleMenu() });
       this.root.append(this.touch.root);
       this.root.classList.add('touch');
     }
@@ -1432,6 +1445,7 @@ export class Game implements Scene {
       seen.add(m.id);
       const mv = this.monsters.get(m.id);
       if (!mv) {
+        noteSeen(this.status.username, m.kind);
         const nm = newMonster(m, now);
         if (m.wind !== undefined) nm.windAt = now;
         this.monsters.set(m.id, nm);
@@ -1923,7 +1937,9 @@ export class Game implements Scene {
     const emp = me.empower ? SKILLS[me.empower.id] : null;
     this.hud.setClassHud({ res: res ? { def: res, value: me.res ?? 0 } : null, empower: emp ? { icon: emp.icon, name: emp.name, sec: me.empower!.sec } : null, minions: me.minions ?? null });
     this.hud.setAwaken(me.dead || this.picker.isOpen || this.wheel.isOpen ? null : me.awakenReady ? 'awaken' : me.spin ? 'spin' : canEvolve ? 'evolve' : null);
-    this.skillBar.update(this.skillViews(now));
+    const views = this.skillViews(now);
+    this.skillBar.update(views);
+    this.touch?.setSkills(views);
     this.hud.setStatus(this.statusChips(now));
     this.hud.setHotbar(me.inv, me.sel);
     this.hud.setGearWarnings(me.dead ? [] : this.gearWarnings(), me.owed?.length ?? 0);
@@ -1948,10 +1964,10 @@ export class Game implements Scene {
       const hit = raidBuildingDamage(MONSTERS.zombie.damage * monsterScale(this.time.day, true).damage, MONSTERS.zombie.buildingMult);
       if (night) {
         const left = (1 - t) * this.cycleSeconds;
-        this.hud.setCountdown(`☀️ Trời sáng sau ${mmss(left)}`, `${blood ? '🩸 ' : ''}Đêm ${this.time.day}: quái phá tường −${hit}/đòn`, cls);
+        this.hud.setCountdown(`☀️ Trời sáng sau ${mmss(left)}`, `${blood ? '🩸 ' : ''}Đêm ${this.time.day}: quái phá tường −${hit}/đòn`, cls, left, true);
       } else {
         const left = (this.dayFraction - t) * this.cycleSeconds;
-        this.hud.setCountdown(`🌙 Trời tối sau ${mmss(left)}`, `${blood ? '🩸 Đêm nay Trăng máu · ' : 'Đêm nay: '}quái phá tường −${hit}/đòn`, blood ? 'blood' : left < 60 ? 'night' : 'day');
+        this.hud.setCountdown(`🌙 Trời tối sau ${mmss(left)}`, `${blood ? '🩸 Đêm nay Trăng máu · ' : 'Đêm nay: '}quái phá tường −${hit}/đòn`, blood ? 'blood' : left < 60 ? 'night' : 'day', left, false);
       }
     }
     this.hud.setBloodBadge(blood && !dg ? (night ? '🩸 Trăng máu — hãy cố thủ đến bình minh!' : '🩸 Đêm nay: Trăng máu') : null);
@@ -1959,14 +1975,24 @@ export class Game implements Scene {
     this.hud.setDead(me.dead);
     const boss = this.bossInView();
     this.hud.setBoss(boss);
-    this.hud.setTarget(this.targetView(now, boss));
+    const tv = this.targetView(now, boss);
+    this.hud.setTarget(tv);
+    this.monsterCard.set(tv ? this.targetKind : null); // rework phase 6: family / element / resist / behavior lines
 
     // Warnings are HUD alert icons now (SelfState.alerts, set on every snapshot).
     this.hud.setSettlement(this.settlementView());
     this.hud.setHazard(this.zone.hazardView(now));
 
     this.hud.setStory(this.storyView());
-    this.hud.setMode(this.placing ? null : this.drinkHint());
+    // HUD redesign 2026-12-22: one contextual prompt, the build bar while placing, the HUD mode.
+    this.hud.setPrompt(this.placing || me.dead ? [] : this.promptView());
+    this.hud.setBuild(this.buildView());
+    this.hud.setContext({
+      building: !!this.placing,
+      crafting: this.stationPanel.isOpen || this.smithPanel.isOpen || this.structPanel.isOpen,
+      dialogue: !!this.panels.npc?.isOpen,
+      combat: !!boss || !!tv || now - this.lastCombatAt < COMBAT_HUD_MS,
+    });
     this.chat.setTownAvailable(!!me.townId);
     // Panels: cheap signature checks; some depend on position (stations, house / chest range), so tick a few times a second.
     if (now - this.lastPanelTick > 200) {
@@ -2744,6 +2770,7 @@ export class Game implements Scene {
     const isBoss = !!(d.boss || d.dungeonBoss || d.nestBoss);
     if ((d.boss || d.dungeonBoss) && boss && boss.name === (m.state.name ?? d.name)) return null; // already in the boss bar
     const st = m.state;
+    this.targetKind = st.kind;
     return {
       name: d.name,
       hp: st.hp,
@@ -3266,6 +3293,123 @@ export class Game implements Scene {
     this.deps.send({ t: 'drink' });
   }
 
+  /** ☰ menu entries and pinned icons (HUD QuickMenu): the map and quest log have their own toggles, the class tree opens on the own step. */
+  private openMenu(id: MenuId): void {
+    if (id === 'map') this.toggleMap();
+    else if (id === 'quests') this.toggleQuests();
+    else if (id === 'tree') this.openTree();
+    else if (id in this.panels) this.togglePanel(id as PanelName);
+  }
+
+  /**
+   * The interaction prompt (HUD redesign 2026-12-22): what E does right now, in the same order interact() uses, plus
+   * the F line (drink, fish, fill a bottle) and what a left click gathers on the hovered node.
+   */
+  private promptView(): PromptLine[] {
+    if (!this.canAct) return [];
+    const out: PromptLine[] = [];
+    const e = this.ePrompt();
+    if (e) out.push(e);
+    const f = this.drinkHint();
+    if (f) {
+      const m = /^(\S+)\s+F:\s*(.*)$/u.exec(f);
+      out.push(m ? { key: 'F', verb: `${m[1]} ${m[2]}` } : { key: '', verb: f });
+    }
+    const h = this.hover;
+    if (!e && h?.kind === 'node' && h.inRange) {
+      const def = NODES[h.node.kind];
+      const tool = def.tool;
+      const has = !tool || !!ITEMS[this.held ?? 'wood']?.gather?.[h.node.kind];
+      out.push({ key: '🖱', verb: 'Thu thập', name: def.name, ok: has, note: has ? undefined : `cần ${ITEMS[tool!].icon} ${ITEMS[tool!].name}` });
+    }
+    return out.slice(0, 2);
+  }
+
+  /** The E line of promptView (null = E does nothing useful here). */
+  private ePrompt(): PromptLine | null {
+    const R = INTERACT_RANGE;
+    const dg = this.dungeon;
+    if (dg) {
+      const ex = this.distToTile(dg.exit.x, dg.exit.y);
+      const st = dg.stairs ? this.distToTile(dg.stairs.x, dg.stairs.y) : Infinity;
+      if (st <= R && st <= ex) return dg.cleared ? { key: 'E', verb: 'Xuống tầng', name: `${dg.floor + 1}` } : { key: 'E', verb: 'Cầu thang', note: '🔒 hạ Chúa hầm ngục trước', ok: false };
+      if (ex <= R) return { key: 'E', verb: dg.lair ? 'Rời ổ quái' : 'Rời hầm ngục', note: 'bấm 2 lần' };
+      return null;
+    }
+    const cands: { dist: number; line: PromptLine }[] = [];
+    for (const l of this.atlas.lairs.values()) {
+      if (l.hidden) continue;
+      const d = Math.min(this.distToTile(l.x, l.y), l.status === 'cleared' ? this.distToTile(l.x + 1, l.y + 1) : Infinity);
+      if (d <= R) cands.push({ dist: d, line: { key: 'E', verb: l.claimable ? 'Nhận rương thưởng' : l.status === 'cleared' ? 'Vào hầm ngục' : 'Vào ổ quái', name: l.name } });
+    }
+    const care = this.careHint?.e ? this.careHint : null;
+    if (care) cands.push({ dist: care.kind === 'npc' ? -1 : care.dist, line: { key: 'E', verb: care.text.replace(/^E( \/ R)?:\s*/, ''), ok: care.ok } });
+    for (const n of this.atlas.npcs.values()) {
+      if (n.id === care?.id || this.live.down(n.id)) continue;
+      const d = Math.hypot(n.x - this.px, n.y - this.py);
+      const role = HUD_NPC_ROLES[n.role];
+      if (d <= NPC_TALK_RANGE) cands.push({ dist: d, line: { key: 'E', verb: 'Nói chuyện', name: `${role?.icon ?? ''} ${n.name}${role ? ` · ${role.name}` : ''}` } });
+    }
+    for (const n of this.atlas.notes.values()) {
+      const d = this.distToTile(n.x, n.y);
+      if (d <= R) cands.push({ dist: d, line: { key: 'E', verb: 'Đọc ghi chép', name: '📜' } });
+    }
+    const br = this.brokenBridgeNear();
+    if (br) cands.push({ dist: br.dist + 0.5, line: { key: 'E', verb: 'Sửa cầu gãy' } });
+    for (const l of this.atlas.locations.values()) {
+      if (l.kind !== 'waystone') continue;
+      const d = Math.hypot(l.x + 0.5 - this.px, l.y + 0.5 - this.py);
+      if (d > WAYSTONE_RANGE) continue;
+      const z = zoneAt(l.x + 0.5, l.y + 0.5, this.world.w, this.world.h);
+      const on = (this.me.waystones ?? []).includes(z);
+      cands.push({ dist: d, line: { key: 'E', verb: on ? 'Dịch chuyển' : 'Kết nối cột đá', name: `${ZONES[z].icon} ${ZONES[z].name}`, ok: on || this.me.level >= ZONES[z].gate } });
+    }
+    if (cands.length) {
+      cands.sort((a, b) => a.dist - b.dist);
+      return cands[0].line;
+    }
+    if (this.nearestGate()) return { key: 'E', verb: 'Vào hầm ngục' };
+    const ht = this.hoverTreasure ? this.treasures.visible.get(this.hoverTreasure) : undefined;
+    if (ht) return { key: 'E', verb: 'Mở', name: HUD_TREASURES[ht.tier]?.name ?? 'Rương', ok: this.distToTile(ht.x, ht.y) <= R, note: this.distToTile(ht.x, ht.y) <= R ? undefined : 'lại gần hơn' };
+    const h = this.hover;
+    if (h && h.kind === 'building') return { key: 'E', verb: this.buildingVerb(h.b), name: this.buildingName(h.b), ok: h.inRange, note: h.inRange ? undefined : 'lại gần hơn' };
+    const near = this.nearestInteractable();
+    const tr = this.treasures.nearest(this.px, this.py);
+    if (tr && (!near || tr.dist < near.dist)) return { key: 'E', verb: 'Mở', name: HUD_TREASURES[tr.tier]?.name ?? 'Rương' };
+    if (near) return { key: 'E', verb: this.buildingVerb(near.b), name: this.buildingName(near.b) };
+    const home = this.home;
+    if (home && this.houseReach(home)) return { key: 'E', verb: 'Lõi nhà', name: 'kho, ngủ, hồi sinh' };
+    return null;
+  }
+
+  private buildingName(b: BuildingState): string {
+    const d = BUILDINGS[b.type];
+    const own = b.owner === this.status.username;
+    if (b.type === 'core') return own ? '🏠 Lõi nhà của bạn' : `🏠 Nhà ${this.nameOf(b.owner)}`;
+    return `${d.icon} ${d.name}${own || !b.owner ? '' : ` · ${this.nameOf(b.owner)}`}${b.lvl && b.lvl > 1 ? ` cấp ${b.lvl}` : ''}`;
+  }
+
+  private buildingVerb(b: BuildingState): string {
+    if (b.type === 'core') return b.owner === this.status.username ? 'Mở' : 'Mở kho';
+    if (isCraftStation(b.type)) return 'Chế tạo';
+    if (BUILDINGS[b.type].container) return 'Mở';
+    return 'Dùng';
+  }
+
+  /** The build bar while placing (null otherwise): materials after the carpenter talent, why the tile is refused. */
+  private buildView(): BuildView | null {
+    const type = this.placing;
+    if (!type) return null;
+    const d = BUILDINGS[type];
+    const cost = adjustedBuildCost(d.cost, this.talents);
+    return {
+      icon: d.icon,
+      name: d.name,
+      cost: (Object.entries(cost) as [ItemId, number][]).filter(([, n]) => n > 0).map(([item, need]) => ({ item, need, have: countItem(this.me.inv, item) })),
+      why: this.placeTile ? this.placeTile.why : null,
+    };
+  }
+
   /** Bottom hint: fishing in progress; rod / empty bottle / thirst near a lake (only when F would do that). */
   private drinkHint(): string | null {
     const me = this.me;
@@ -3443,7 +3587,7 @@ export class Game implements Scene {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
       return;
     }
-    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && name !== 'smith' && !this.canAct) return;
+    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'bestiary' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && name !== 'smith' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -3510,6 +3654,7 @@ export class Game implements Scene {
         this.cancelPlace();
         return;
       }
+      if (this.hud.closePopups()) return;
       this.closePanels();
       return;
     }
@@ -3543,6 +3688,9 @@ export class Game implements Scene {
         return;
       case 'KeyN':
         this.togglePanel('journal');
+        return;
+      case 'KeyY':
+        this.togglePanel('bestiary');
         return;
       case 'KeyL':
         this.toggleQuests();

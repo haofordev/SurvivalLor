@@ -10,6 +10,7 @@
 import { el } from '../util/dom';
 import { readPref } from '../util/session';
 import type { Input } from './input';
+import type { SkillSlotView } from '../ui/skills';
 
 /**
  * Phones and tablets: the primary pointer is a finger. A laptop with a touch screen keeps the mouse layout.
@@ -26,6 +27,8 @@ export interface TouchDeps {
   input: Input;
   /** Same path as a real key press (KeyboardEvent.code). */
   press(code: string): void;
+  /** ☰: the HUD quick menu (HUD redesign 2026-12-22). */
+  menu(): void;
 }
 
 const LONG_PRESS_MS = 480;
@@ -34,6 +37,8 @@ const STICK_R = 46; // px the knob may travel from the centre
 export class TouchControls {
   readonly root: HTMLElement;
   private readonly offs: (() => void)[] = [];
+  private readonly skillBtns: HTMLElement[] = [];
+  private skillKey = '';
 
   constructor(private readonly deps: TouchDeps) {
     const knob = el('div', { class: 'tc-knob' });
@@ -55,12 +60,11 @@ export class TouchControls {
       btn('X', 'KeyX', 'tc-x tc-skill'),
       btn('V', 'KeyV', 'tc-v tc-skill'),
     ]);
-    // ☰ shows the HUD side menu (hidden on touch to free the screen); 🗺 = M (the minimap is hidden on touch too).
+    this.skillBtns.push(...(Array.from(actions.querySelectorAll('.tc-skill')) as HTMLElement[]));
+    // The HUD has its own ☰ quick menu (every panel, pins); 🗺 = M (the minimap is hidden on touch).
     const menu = el('div', { class: 'tc-menu' }, [
-      btn('☰', 'Menu', 'tc-small'),
       btn('🗺', 'KeyM', 'tc-small'),
       btn('🎒', 'KeyI', 'tc-small'),
-      btn('🧙', 'KeyO', 'tc-small'),
       btn('💬', 'Enter', 'tc-small'),
       btn('🏃', 'Sprint', 'tc-small tc-sprint'), // agent W: sprint toggle (shared/movement.ts)
     ]);
@@ -79,15 +83,27 @@ export class TouchControls {
     this.root.remove();
   }
 
-  /** ☰: show / hide the HUD side menu; picking an entry hides it again. */
-  private toggleMenu(force?: boolean): void {
-    const stage = this.root.parentElement;
-    if (!stage) return;
-    const open = stage.classList.toggle('tc-menu-open', force);
-    if (open) {
-      const menu = stage.querySelector('.side-menu');
-      if (menu) menu.addEventListener('click', () => this.toggleMenu(false), { once: true });
-    }
+  /**
+   * The Q / Z / X / V buttons show the skill on that bar slot (icon, cooldown seconds, greyed when it cannot be cast),
+   * so the phone does not need the HUD skill bar too. Rebuilt only when something visible changed.
+   */
+  setSkills(views: SkillSlotView[]): void {
+    const keys = ['Q', 'Z', 'X', 'V'];
+    const sig = views.map((v) => `${v.id}|${Math.ceil(v.cd)}|${v.reason ? 1 : 0}|${v.poor ? 1 : 0}`).join(',');
+    if (sig === this.skillKey) return;
+    this.skillKey = sig;
+    this.skillBtns.forEach((b, i) => {
+      const v = views[i];
+      const cd = v && v.cd > 0 ? Math.ceil(v.cd) : 0;
+      b.replaceChildren(
+        el('span', { class: 'tc-sk-ico', text: v?.def ? v.def.icon : keys[i] }),
+        el('span', { class: 'tc-sk-key', text: keys[i] }),
+        ...(cd ? [el('span', { class: 'tc-sk-cd', text: String(cd) })] : []),
+      );
+      b.classList.toggle('empty', !v?.def);
+      b.classList.toggle('cooling', cd > 0);
+      b.classList.toggle('blocked', !!v?.def && (!!v.reason || v.poor));
+    });
   }
 
   private on(target: EventTarget, type: string, fn: (e: Event) => void, opts?: AddEventListenerOptions): void {
@@ -153,7 +169,7 @@ export class TouchControls {
       b.setPointerCapture(id);
       b.classList.add('down');
       if (hold) keys.add(code);
-      else if (code === 'Menu') this.toggleMenu();
+      else if (code === 'Menu') this.deps.menu();
       else if (code === 'Sprint') {
         this.deps.input.sprintToggle = !this.deps.input.sprintToggle;
         b.classList.toggle('on', this.deps.input.sprintToggle);

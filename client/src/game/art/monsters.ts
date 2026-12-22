@@ -11,7 +11,7 @@ export type MonsterAnim = 'idle' | 'move' | 'wind' | 'hurt' | 'death';
 export const MONSTER_ANIMS: MonsterAnim[] = ['idle', 'move', 'wind', 'hurt', 'death'];
 export const MONSTER_FRAMES: Record<MonsterAnim, number> = { idle: 4, move: 8, wind: 3, hurt: 1, death: 6 };
 
-interface MPose {
+export interface MPose {
   /** 0..1 cycle (idle / move), wind-up 0..1, death 0..1. */
   e: number;
   anim: MonsterAnim;
@@ -33,7 +33,8 @@ interface Frame {
   ay: number;
   k: number;
 }
-const FRAMES: Record<MonsterKind, Frame> = {
+/** Hand-made sprites (the phase 6 kinds are drawn by art/beasts.ts from MonsterDef.art). */
+const FRAMES: Partial<Record<MonsterKind, Frame>> = {
   zombie: { W: 100, H: 92, ax: 50, ay: 78, k: 1 },
   wolf: { W: 110, H: 80, ax: 55, ay: 66, k: 1 },
   brute: { W: 140, H: 124, ax: 70, ay: 108, k: 1.45 },
@@ -56,12 +57,17 @@ const FRAMES: Record<MonsterKind, Frame> = {
 
 /** Model scale per kind (the renderer uses it for name plates, boxes). */
 export function monsterScale(kind: MonsterKind): number {
-  return FRAMES[kind].k;
+  return FRAMES[kind]?.k ?? 1;
+}
+
+/** Has its own hand-made sprite here (else art/beasts.ts draws it). */
+export function hasLegacyArt(kind: MonsterKind): boolean {
+  return !!FRAMES[kind];
 }
 
 // ---------------------------------------------------------------- materials
 
-const M = {
+export const M = {
   zSkin: mat('#86a874'),
   zSkinDark: mat('#5f7d55'),
   zShirt: mat('#5b4a3a'),
@@ -134,7 +140,7 @@ const M = {
 };
 
 /** Stable hash noise 0..1 of a model point (patterns: cracks, moss, fur spots). */
-function noise(f: number, r: number, u: number, sc: number): number {
+export function noise(f: number, r: number, u: number, sc: number): number {
   const x = Math.floor(f * sc);
   const y = Math.floor(r * sc);
   const z = Math.floor(u * sc);
@@ -145,7 +151,7 @@ function noise(f: number, r: number, u: number, sc: number): number {
 }
 
 /** Glowing crack pattern for boss phases: thin bands of a sine field. */
-function cracks(s: Sample, phase: number, m: Mat): Mat | undefined {
+export function cracks(s: Sample, phase: number, m: Mat): Mat | undefined {
   if (phase < 2) return undefined;
   const v = Math.sin(s.f * 41 + s.u * 23) + Math.sin(s.r * 37 - s.u * 29) + Math.sin(s.f * 17 - s.r * 19);
   const w = phase >= 3 ? 0.42 : 0.26;
@@ -154,7 +160,7 @@ function cracks(s: Sample, phase: number, m: Mat): Mat | undefined {
 
 // ---------------------------------------------------------------- biped (zombies, lords, skeleton, robed)
 
-interface BipedOpts {
+export interface BipedOpts {
   skin: Mat;
   torso: Mat;
   torsoFx?: (s: Sample) => Mat | null | undefined;
@@ -185,7 +191,7 @@ interface BipedOut {
   pelvis: V3;
 }
 
-function biped(R: Raster, o: BipedOpts, p: MPose): BipedOut {
+export function biped(R: Raster, o: BipedOpts, p: MPose): BipedOut {
   const sw = p.sw * p.amp;
   const bob = -Math.abs(p.cw) * 0.015 * p.amp + p.breath;
   const hipU = 0.42 + bob;
@@ -243,7 +249,7 @@ function biped(R: Raster, o: BipedOpts, p: MPose): BipedOut {
 }
 
 /** Two glowing eyes on a head sphere (registered for the night eye glow). */
-function eyes(R: Raster, head: V3, hr: number, m: Mat, spread: number, du: number, w = 1, h = 1): void {
+export function eyes(R: Raster, head: V3, hr: number, m: Mat, spread: number, du: number, w = 1, h = 1): void {
   for (const s of [-1, 1]) {
     const a = s * spread;
     const nf = Math.cos(a);
@@ -407,7 +413,7 @@ function brute(R: Raster, p: MPose): void {
   R.mark('hit', ...o.hr);
 }
 
-function skeleton(R: Raster, p: MPose): void {
+export function skeleton(R: Raster, p: MPose): void {
   const draw = p.anim === 'wind' ? p.wind : 0;
   const hl: V3 = [0.3, -0.06, 0.72];
   const hr: V3 = lerpV([0.22, 0.02, 0.72], [-0.02, 0.1, 0.76], draw);
@@ -725,7 +731,7 @@ function dungeonLord(R: Raster, p: MPose): void {
 // ---------------------------------------------------------------- build
 
 /** death / wind frames progress 0..1 (last frame = 1); cycles wrap. */
-function poseFor(anim: MonsterAnim, frame: number, phase: number): MPose {
+export function poseFor(anim: MonsterAnim, frame: number, phase: number): MPose {
   const n = MONSTER_FRAMES[anim];
   const cyc = anim === 'idle' || anim === 'move';
   const e = cyc ? frame / n : n > 1 ? frame / (n - 1) : 0;
@@ -744,7 +750,7 @@ function poseFor(anim: MonsterAnim, frame: number, phase: number): MPose {
 }
 
 export function buildMonster(kind: MonsterKind, dir: number, anim: MonsterAnim, frame: number, phase: number, ink: number): PixelSprite {
-  const fr = FRAMES[kind];
+  const fr = FRAMES[kind] ?? FRAMES.zombie!;
   const pose = poseFor(anim, frame, phase);
   const fall = anim === 'death' && kind !== 'bat' ? smooth(Math.min(1, pose.e * 1.3)) * (Math.PI / 2) * 0.95 : 0;
   const R = RASTER;

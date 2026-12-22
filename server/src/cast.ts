@@ -33,6 +33,7 @@ import {
   type OwnSkill,
   type Slot,
   type WeaponStats,
+  elementOfFx,
 } from '../../shared/index';
 import { isBossKind, knockbackHit, landHit, monstersOfPlayer, playerHit } from './combat';
 import { wearWeapon } from './durability';
@@ -226,7 +227,7 @@ function strike(c: Cast, m: Monster, k: number, x: number, y: number): void {
     if (d.executeBelow && m.hp < m.maxHp * d.executeBelow) mult *= d.executeMult ?? 1;
     const versus = d.versus && hasStatusOf(m, d.versus.status, game.world.simTime) ? d.versus : null;
     if (versus) mult *= versus.mult;
-    const hit = playerHit(game, p, mult, undefined, { type: c.type, target: m, magicBase: c.type === 'magic', ignoreArmor: d.ignoreArmor, skill: true, slot: c.slot });
+    const hit = playerHit(game, p, mult, undefined, { type: c.type, target: m, magicBase: c.type === 'magic', ignoreArmor: d.ignoreArmor, skill: true, slot: c.slot, element: d.fx ? elementOfFx(d.fx) : undefined });
     if (versus?.consume) dropMonsterStatus(m, versus.status);
     amount = hit.amount;
     landHit(game, p, m, hit, { skill: true, melee: c.type === 'melee', leech: atRank(d.leech, rank) });

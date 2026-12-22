@@ -44,6 +44,7 @@ import {
   type ItemId,
   type S2C,
   type ZoneId,
+  ZONE_BOSS_KIND,
 } from '../../shared/index';
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
@@ -449,7 +450,7 @@ check('zone bosses: one per arena, named, level zone.max; killing it pays every 
   const list = game.zoneBosses.list();
   assert(list.length >= 8, `${list.length} bosses`);
   const fz = game.zoneBosses.current('frozen');
-  assert(fz && fz.name === ZONES.frozen.boss && fz.kind === 'nest_lord' && (fz.lv ?? 0) >= ZONES.frozen.max, `frozen boss ${fz?.name} ${fz?.lv}`);
+  assert(fz && fz.name === ZONES.frozen.boss && fz.kind === ZONE_BOSS_KIND.frozen && (fz.lv ?? 0) >= ZONES.frozen.max, `frozen boss ${fz?.name} ${fz?.lv}`);
   reset(A, 50);
   reset(B, 50);
   place(A, fz.x + 2, fz.y);
@@ -497,7 +498,7 @@ check('outposts: the trader sells the ward and buys the material; the quest give
 check('zone quests: kills count only inside the zone; the boss quest completes for every helper', () => {
   reset(A, 40);
   const hunt = game.quests.defs.find((q) => q.zone === 'greenwood' && q.kind === 'kill' && !q.target)!;
-  const boss = game.quests.defs.find((q) => q.zone === 'greenwood' && q.monster === 'nest_lord');
+  const boss = game.quests.defs.find((q) => q.zone === 'greenwood' && q.monster === ZONE_BOSS_KIND.greenwood);
   A.p.quests.set(hunt.id, { progress: 0 });
   const g = landIn('greenwood');
   const s = landIn('start');

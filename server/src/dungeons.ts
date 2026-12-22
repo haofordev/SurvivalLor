@@ -17,6 +17,7 @@
  * snapshots, fx (sendNear zone) and broadcasts are per map. Nothing here is saved: a save stores a player inside
  * at their gate (playerToSave), and closing the world or restarting the server ends every dungeon.
  */
+import { neutralCalm } from './monsterAiTraits';
 import { dungeonLevel, dungeonLevelAt, lairLevelAt, levelScale, LAIR_BOSS_HP, rewardMult, xpGapMult, DUNGEON_NORMAL_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
 import { leashAllows, leashGiveUp, leashReturning } from './eliteDash'; // agent W (2026-12-18)
 import { randomInt } from 'node:crypto';
@@ -56,6 +57,9 @@ import {
   RARITIES,
   slotRarity,
   type Slot,
+  ZONE_FAUNA,
+  zoneAt,
+  zonedMap,
 } from '../../shared/index';
 import { PHASE_2, PHASE_3 } from './bossPhases';
 import { closeChestFor } from './chests';
@@ -374,6 +378,11 @@ export class DungeonSystem {
     return z ? this.zones.get(z)?.map : undefined;
   }
 
+  /** Archetype host of a floor or lair (monsterAiTraits.ts: splits, death bursts). */
+  hostOf(zone: string): Host | undefined {
+    return this.zones.get(zone)?.host;
+  }
+
   monstersOf(zone: string): Map<string, Monster> | undefined {
     return this.zones.get(zone)?.monsters;
   }
@@ -483,7 +492,9 @@ export class DungeonSystem {
     };
     f.host = this.floorHost(f);
     const scale = f.scale;
-    layout.spots.forEach((spot, i) => this.spawn(f, kindFor(n, i, rng), spot.x + 0.5, spot.y + 0.5, scale.hp, scale.damage, true));
+    // Bestiary: a dungeon under a lair of a ring / island zone is home to that zone's monsters (kindFor otherwise).
+    const fauna = d.kind === 'gate' ? [] : caveFauna(w.w, w.h, d.x + 0.5, d.y + 0.5);
+    layout.spots.forEach((spot, i) => this.spawn(f, i >= 2 && fauna.length ? pickFauna(fauna, rng) : kindFor(n, i, rng), spot.x + 0.5, spot.y + 0.5, scale.hp, scale.damage, true));
     const last = n >= DUNGEON_FLOORS;
     const boss = this.spawn(
       f,
@@ -589,6 +600,15 @@ export class DungeonSystem {
     const level = lairLevelAt(site.danger, site.x + 0.5, site.y + 0.5, this.game.world.w, this.game.world.h);
     const guardKinds = Object.entries(theme.guards).filter(([, w]) => (w ?? 0) > 0) as [MonsterKind, number][];
     guardKinds.sort((a, b) => b[1] - a[1]);
+    const summonKind = guardKinds[0]?.[0] ?? 'zombie';
+    // Bestiary: in a ring / island zone LAIR_ZONE_SHARE of the guards are the zone's own monsters, the rest the theme's.
+    const fauna = caveFauna(this.game.world.w, this.game.world.h, site.x + 0.5, site.y + 0.5);
+    if (fauna.length) {
+      const themeSum = guardKinds.reduce((a, [, w]) => a + w, 0);
+      const faunaSum = fauna.reduce((a, [, w]) => a + w, 0);
+      const k = (themeSum * LAIR_ZONE_SHARE) / (1 - LAIR_ZONE_SHARE) / faunaSum;
+      for (const [kind, w] of fauna) guardKinds.push([kind, w * k]);
+    }
     const f: Floor = {
       dungeonId: d.id,
       n: 1,
@@ -613,7 +633,7 @@ export class DungeonSystem {
       host: undefined as unknown as Host,
       levelFloor: Math.max(1, site.danger),
       level,
-      summonKind: guardKinds[0]?.[0] ?? 'zombie',
+      summonKind,
     };
     f.host = this.floorHost(f);
     const run: LairRun = { site, targets: new Set(), totems: new Set(), total: 0, damage: new Map(), hitters: new Set(), cleared: false };
@@ -995,6 +1015,7 @@ export class DungeonSystem {
     return {
       game,
       zone: f.zone,
+      collide: f.map,
       moveTo: (m, x, y, step) => this.walkTo(f, m, x, y, step),
       moveAway: (m, x, y, step) => {
         if (!(step > 0)) return;
@@ -1075,6 +1096,12 @@ export class DungeonSystem {
       return;
     }
     if (ambushCheck(f.host, m, players)) return; // hidden until someone comes close
+    if (neutralCalm(f.host, m, players)) {
+      // Neutral (bestiary): minds its own business until provoked.
+      m.ai = 'patrol';
+      this.wander(f, m, dt);
+      return;
+    }
     // Chase leash (agent W, eliteDash.ts): a player chased CHASE_LEASH_SEC without being reached is ignored a moment.
     const now = game.world.simTime;
     const t = this.pickTarget(f, m, players, (p) => leashAllows(m, p.key, now));
@@ -1572,6 +1599,29 @@ function aimPoint(map: DungeonFloorMap, tx: number, ty: number, r: number): [num
  * golems from floor 5, necromancers and zombies from floor 3, otherwise bats and skeletons (RPG overhaul 2026-12-18:
  * necromancer 3+, golem 5+).
  */
+/** Share of a zoned lair's guards that are the zone's own monsters. */
+const LAIR_ZONE_SHARE = 0.75;
+
+/** Fighting fauna of the ring / island zone at (x, y) (no rare kinds), with weights; empty in the start zone or an old map. */
+function caveFauna(w: number, h: number, x: number, y: number): [MonsterKind, number][] {
+  if (!zonedMap(w, h)) return [];
+  const z = zoneAt(x, y, w, h);
+  if (z === 'start') return [];
+  const out = new Map<MonsterKind, number>();
+  for (const e of ZONE_FAUNA[z]) if (!MONSTERS[e.kind].rare) out.set(e.kind, (out.get(e.kind) ?? 0) + e.w);
+  return [...out];
+}
+
+function pickFauna(list: [MonsterKind, number][], rng: Rng): MonsterKind {
+  const sum = list.reduce((a, [, w]) => a + w, 0);
+  let r = rng() * sum;
+  for (const [k, w] of list) {
+    r -= w;
+    if (r < 0) return k;
+  }
+  return list[list.length - 1]![0];
+}
+
 function kindFor(n: number, i: number, rng: Rng): MonsterKind {
   if (i === 0) return 'skeleton';
   if (i === 1) return 'bat';

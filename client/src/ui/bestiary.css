@@ -1,0 +1,161 @@
+/* Rework phase 6: monster target-card lines (ui/monsterInfo.ts) and the 📖 Sổ quái panel (ui/bestiary.ts). */
+
+.mi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.mi-fam {
+  color: #e8dcc0;
+  opacity: 0.9;
+}
+.mi-hint {
+  color: #bfe3a8;
+  font-style: italic;
+}
+.mi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.mi-chip {
+  padding: 0 5px;
+  border-radius: 8px;
+  border: 1px solid var(--el, #888);
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.mi-chip.weak {
+  color: var(--el, #fff);
+  font-weight: 600;
+}
+.mi-chip.resist {
+  color: #c8c8c8;
+  border-style: dashed;
+}
+.mi-chip.immune {
+  color: #9a9a9a;
+  border-color: #666;
+  text-decoration: line-through;
+}
+
+/* ---- Bestiary panel */
+.panel-bestiary {
+  width: min(760px, 96vw);
+}
+.panel-bestiary .panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(78vh, 720px);
+}
+.bst-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bst-tab {
+  padding: 3px 7px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  cursor: pointer;
+}
+.bst-tab.on {
+  background: rgba(255, 210, 120, 0.22);
+  border-color: rgba(255, 210, 120, 0.6);
+}
+.bst-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.bst-band {
+  opacity: 0.75;
+}
+.bst-count {
+  margin-left: auto;
+  font-size: 12px;
+  opacity: 0.75;
+}
+.bst-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.bst-card {
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.25);
+}
+.bst-card.rare {
+  border-color: rgba(255, 224, 102, 0.6);
+  box-shadow: 0 0 6px rgba(255, 224, 102, 0.25) inset;
+}
+.bst-card.boss {
+  border-color: rgba(255, 120, 90, 0.6);
+  box-shadow: 0 0 6px rgba(255, 120, 90, 0.25) inset;
+}
+.bst-card.unseen {
+  opacity: 0.6;
+}
+.bst-art {
+  flex: none;
+  width: 76px;
+  height: 76px;
+  image-rendering: pixelated;
+  border-radius: 6px;
+  background: radial-gradient(circle at 50% 70%, rgba(255, 255, 255, 0.1), transparent 70%);
+}
+.bst-art.unknown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+  opacity: 0.6;
+}
+.bst-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+.bst-name {
+  font-weight: 700;
+  font-size: 13px;
+}
+.bst-tags {
+  color: #ffd27a;
+  font-size: 11px;
+}
+.bst-line {
+  opacity: 0.85;
+}
+.bst-hint {
+  color: #bfe3a8;
+  font-style: italic;
+}
+.bst-drops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  opacity: 0.85;
+  font-size: 11px;
+}
+@media (max-width: 520px) {
+  .bst-list {
+    grid-template-columns: 1fr;
+  }
+}

@@ -43,7 +43,11 @@ import {
   weaponStats,
   whenMult,
   wornActive,
+  resistMult,
+  shieldFacing,
+  REGEN_FIRE_STOP_SEC,
   type DamageType,
+  type Element,
   type MonsterKind,
   type MonsterTier,
   type StatusId,
@@ -58,7 +62,9 @@ import { log } from './log';
 import { monsterRadius, type Monster } from './monsters';
 import { usableHeld, zoneOf, type Player } from './players';
 import { wearArmor } from './durability';
-import { isBackstab, sunderOf } from './weaponTraits';
+import { isBackstab, sunderOf, weaponElement } from './weaponTraits';
+import { bossTakenMult } from './bossSkills';
+import { monsterDealtMult, onMonsterHurt, onTraitDeath, onTraitHit } from './monsterAiTraits';
 import { minionsOf, minionTakes } from './minions';
 import { resourceEvent, resourceEventOnce, resourceHurt, stillSec } from './resource';
 import { trialAdd } from './trial';
@@ -139,6 +145,27 @@ export interface PlayerHitOpts {
   skill?: boolean;
   /** The weapon used (default: what `p` holds now): a skill keeps the one it was cast with. */
   slot?: Slot | null;
+  /** Element of the hit (bestiary; skills: elementOfFx of their fx; minions: of their skin); missing = weaponElement of the weapon. */
+  element?: Element;
+  /** Where the hit comes from (a frontal shield, MonsterDef.shield); missing = the player. */
+  from?: { x: number; y: number };
+}
+
+/** A player's hit as playerHit computed it; `elem` = its element (resist and shield already in `amount`). */
+export interface PlayerHitResult {
+  amount: number;
+  crit: boolean;
+  elem?: Element;
+}
+
+/** Extra facts of a damageMonster call (bestiary 2026-12-22). */
+export interface DamageMeta {
+  /** Element of the hit (fx, fire stops regeneration, resistances). */
+  elem?: Element;
+  /** The amount does not include the target's element resistance and shield yet (towers, NPCs, statuses, reflections): damageMonster applies them. */
+  raw?: boolean;
+  /** Where a raw hit comes from (shield facing); missing = no shield check. */
+  from?: { x: number; y: number };
 }
 
 const nightNow = (game: Game): boolean => isNight(game.world.t, game.dayFraction);
@@ -173,7 +200,7 @@ function conditionMult(game: Game, p: Player, t: Monster | undefined): number {
  * (× conditional passives, × FORBIDDEN_WEAPON_MULT with a weapon the class may not use), gear Attack, `skillMult` (× skillDmgMult for a
  * skill), statuses (rage, weaken, mark, freeze), target armor − penetration, and a crit roll unless `forceCrit` decides it.
  */
-export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: boolean, opts: PlayerHitOpts = {}): { amount: number; crit: boolean } {
+export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: boolean, opts: PlayerHitOpts = {}): PlayerHitResult {
   const now = game.world.simTime;
   const slot = opts.slot !== undefined ? opts.slot : usableHeld(p); // broken or above the character's level = bare hands
   const held = slot?.item ?? null;
@@ -190,6 +217,9 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
   if (p.surv.rest < REST_EXHAUSTED) statusMult *= EXHAUSTED_DAMAGE;
   if (t) statusMult *= statusVulnMult(t.status, now);
   const crit = forceCrit ?? rollCrit(critChance(w, p.power.critBonus + focusBonus(game, p) + talentCritBonus(p)));
+  const elem = opts.element ?? (useMagicBase ? 'lightning' : weaponElement(p, held));
+  const tdef = t ? MONSTERS[t.kind] : undefined;
+  const from = opts.from ?? p;
   const amount = playerHitDamage({
     base,
     rarity: useMagicBase || !isWeapon ? 0 : slotRarity(slot),
@@ -206,9 +236,11 @@ export function playerHit(game: Game, p: Player, skillMult = 1, forceCrit?: bool
     pen: p.power.pen + (w.trait?.kind === 'reload' && type === 'ranged' ? w.trait.pen : 0),
     crit,
     critMult: p.power.critMult,
+    resist: tdef ? resistMult(tdef.resist, elem) : 1,
+    facing: t && tdef?.shield ? shieldFacing(tdef.shield, t.a, t.x, t.y, from.x, from.y) : 1,
   });
   p.lastCombatSim = now;
-  return { amount, crit };
+  return { amount, crit, elem };
 }
 
 export interface LandOpts {
@@ -233,8 +265,8 @@ function lifesteal(game: Game, p: Player, dealt: number): void {
 }
 
 /** A hit of `p` (playerHit) arrives on `m`: damage, resource events, procs, lifesteal and leech. Returns the hp it took. */
-export function landHit(game: Game, p: Player, m: Monster, hit: { amount: number; crit: boolean }, o: LandOpts = {}): number {
-  const dealt = damageMonster(game, m, hit.amount, { player: p, session: game.sessionOf(p.key) ?? null, skill: o.skill }, true, hit.crit);
+export function landHit(game: Game, p: Player, m: Monster, hit: PlayerHitResult, o: LandOpts = {}): number {
+  const dealt = damageMonster(game, m, hit.amount, { player: p, session: game.sessionOf(p.key) ?? null, skill: o.skill }, true, hit.crit, { elem: hit.elem });
   if (!(dealt > 0)) return 0;
   if (o.melee) onMeleeLanded(game, p, m, hit.amount);
   for (const pr of p.power.procs) {
@@ -371,7 +403,7 @@ export function monsterHitsPlayer(game: Game, m: Monster, p: Player, amount: num
     resourceEvent(game, p, 'dodge');
     return 0;
   }
-  amount *= statusDealtMult(m.status, now);
+  amount *= statusDealtMult(m.status, now) * monsterDealtMult(game, m); // pack bonus, night buff (bestiary)
   const blocked = p.power.block > 0 && canBlock(p) && critRandom() < p.power.block;
   if (blocked) {
     amount *= BLOCK_TAKEN;
@@ -386,18 +418,22 @@ export function monsterHitsPlayer(game: Game, m: Monster, p: Player, amount: num
   if (counter > 0 && m.hp > 0) {
     const reflect = Math.max(1, Math.round(counter * amount));
     game.sendNear(m.x, m.y, { t: 'fx', kind: 'slash', x: round2(p.x), y: round2(p.y), a: round2(Math.atan2(m.y - p.y, m.x - p.x)), r: 1.2 }, zone);
-    damageMonster(game, m, reflect, { player: p, session: game.sessionOf(p.key) ?? null }, true, false);
+    damageMonster(game, m, reflect, { player: p, session: game.sessionOf(p.key) ?? null }, true, false, { elem: 'physical', raw: true });
   }
   const thorns = (p.power.mods.thorns ?? 0) * dealt;
-  if (thorns > 0 && m.hp > 0) damageMonster(game, m, thorns, { player: p, session: game.sessionOf(p.key) ?? null }, true, false);
+  if (thorns > 0 && m.hp > 0) damageMonster(game, m, thorns, { player: p, session: game.sessionOf(p.key) ?? null }, true, false, { elem: 'physical', raw: true });
   if (!p.dead && !opts.noOnHit) {
     const oh = MONSTERS[m.kind].onHit;
-    if (oh && Math.random() < oh.chance) applyStatus(game, { kind: 'player', p }, oh.id, oh.dur, oh.power * dealt, m.id);
+    // Damage over time scales with the hit; slow / weaken powers are fractions.
+    if (oh && Math.random() < oh.chance) applyStatus(game, { kind: 'player', p }, oh.id, oh.dur, DOT_IDS.has(oh.id) ? oh.power * dealt : oh.power, m.id);
     if (m.mods?.includes('venomous') && Math.random() < VENOMOUS.chance) applyStatus(game, { kind: 'player', p }, 'poison', VENOMOUS.dur, VENOMOUS.power * dealt, m.id);
   }
   if (m.mods?.includes('vampiric') && m.hp > 0) m.hp = Math.min(m.maxHp, m.hp + VAMPIRIC_HEAL * dealt);
+  onTraitHit(game, m, p, dealt); // lifesteal, thief (monsterAiTraits.ts)
   return dealt;
 }
+
+const DOT_IDS = new Set<StatusId>(['poison', 'bleed', 'burn', 'curse']);
 
 /** COMBAT re-exported for server modules that only need the config. */
 export { COMBAT };
@@ -448,12 +484,23 @@ export function tierKillBonus(game: Game, m: Monster, player: Player, parts: str
  * and dungeon monsters (Monster.zone: their floor's own map; dungeons.ts pays their rewards, the tier bonus is here).
  * Returns the hp it took.
  */
-export function damageMonster(game: Game, m: Monster, amount: number, attacker?: Attacker | NpcAttacker, showFx = true, crit = false): number {
+export function damageMonster(game: Game, m: Monster, amount: number, attacker?: Attacker | NpcAttacker, showFx = true, crit = false, meta: DamageMeta = {}): number {
   const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
-  if (!(amount > 0) || !map || map.get(m.id) !== m) return 0;
+  if (!map || map.get(m.id) !== m || m.burrowed || m.untargetable) return 0; // underground / in the air: cannot be hit
+  const def = MONSTERS[m.kind];
+  // Elements (bestiary): player hits carry the resistance already (playerHitDamage); raw hits get it here, once.
+  const r = meta.elem ? resistMult(def.resist, meta.elem) : 1;
+  if (meta.raw && meta.elem) amount *= r * (meta.from && def.shield ? shieldFacing(def.shield, m.a, m.x, m.y, meta.from.x, meta.from.y) : 1);
+  if (r === 0 && meta.elem) {
+    if (showFx && attacker && 'player' in attacker) game.sendNear(m.x, m.y, { t: 'fx', kind: 'dmg', x: round2(m.x), y: round2(m.y), amount: 0, elem: meta.elem, eff: 'immune' }, m.zone);
+    return 0;
+  }
+  if (!(amount > 0)) return 0;
   if (attacker && 'player' in attacker) amount *= talentBossMult(attacker.player, m); // boss_slayer talent
   if (m.zone) amount *= game.lairs.damageTakenMult(m); // lair totems shield (lairs.ts)
-  const def = MONSTERS[m.kind];
+  amount *= bossTakenMult(game, m); // boss shields, phylactery (bossSkills.ts)
+  if (meta.elem === 'fire') m.fireUntil = game.world.simTime + REGEN_FIRE_STOP_SEC;
+  if (attacker && 'player' in attacker) onMonsterHurt(game, m, attacker.player.key); // neutral provoked, pack alerted
   const dealt = Math.min(amount, Math.max(0, m.hp));
   m.hp -= amount;
   m.lastHurt = game.world.simTime;
@@ -469,7 +516,8 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   // Tiny hits (passive damage): show one decimal instead of a rounded 0.
   if (showFx) {
     const shown = amount < 1 ? Math.round(amount * 10) / 10 : Math.round(amount);
-    game.sendNear(m.x, m.y, { t: 'fx', kind: crit ? 'crit' : 'dmg', x: round2(m.x), y: round2(m.y), amount: shown }, m.zone);
+    const eff = !meta.elem || meta.elem === 'physical' && r === 1 ? undefined : r > 1 ? ('weak' as const) : r < 1 ? ('resist' as const) : undefined;
+    game.sendNear(m.x, m.y, { t: 'fx', kind: crit ? 'crit' : 'dmg', x: round2(m.x), y: round2(m.y), amount: shown, ...(meta.elem ? { elem: meta.elem } : {}), ...(eff ? { eff } : {}) }, m.zone);
   }
   if (m.hp > 0) return dealt;
   map.delete(m.id);
@@ -481,6 +529,10 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
 function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker): void {
   const def = MONSTERS[m.kind];
   if (attacker && 'npc' in attacker) attacker = game.npcs.ai.killCredit(m);
+  // Bestiary traits: splits, death bursts, stolen coins; treasure goblin loot, trial wraiths.
+  const killerP = attacker && 'player' in attacker ? attacker.player : attacker && 'towerOwner' in attacker ? game.players.get(attacker.towerOwner) : undefined;
+  onTraitDeath(game, m.zone ? game.dungeons.hostOf(m.zone) : game.mobs.host, m, killerP);
+  game.mobs.onBestiaryDeath(m, killerP);
   if (!m.zone && attacker && 'player' in attacker) game.npcs.ai.onMonsterKilled(m, attacker.player.key);
   onMonsterKilled(game, m, attacker); // lifecycle.ts (agent T): raid log, kills of this life
   if (attacker && 'player' in attacker) {

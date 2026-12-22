@@ -313,7 +313,7 @@ export class EventSystem {
     const game = this.game;
     if (this.rand() < zombies) return 'zombie';
     const night = isNight(game.world.t, game.dayFraction);
-    return pickWildKind(game, x, y, night, this.rand) ?? 'zombie';
+    return pickWildKind(game, x, y, night, this.rand, true) ?? 'zombie';
   }
 
   /** Melee kinds good for elites. */

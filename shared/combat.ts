@@ -14,6 +14,7 @@
  *   × weapon trait (combo, charge, backstab: weaponTraits.ts on the server; 1 = none)
  *   × statuses (attacker's rage, target's mark + the ranger's mark bonus; status.ts)
  *   × target armor (armorMult(monster armor, PowerStats.pen))
+ *   × element resist of the target (bestiary.ts resistMult; 0 = immune: the hit deals 0) × its frontal shield (front / back)
  *   × critical (PowerStats.critMult on a crit, 1 otherwise)
  *   → rounded, at least COMBAT.minDamage.
  *
@@ -125,6 +126,10 @@ export interface HitInputs {
   /** Target monster armor and the attacker's penetration (armorMult); missing = 0. */
   armor?: number;
   pen?: number;
+  /** Rework phase 6: element resist of the target for this hit's element (resistMult); 0 = immune (no damage); missing = 1. */
+  resist?: number;
+  /** Rework phase 6: frontal shield of the target (MonsterDef.shield) by the side the hit comes from; missing = 1. */
+  facing?: number;
   crit: boolean;
   /** Crit multiplier (PowerStats.critMult); missing = COMBAT.critMult. */
   critMult?: number;
@@ -132,6 +137,7 @@ export interface HitInputs {
 
 
 export function playerHitDamage(h: HitInputs): number {
+  if (h.resist === 0) return 0; // immune to this element
   const raw =
     h.base *
     (RARITIES[h.rarity ?? 0]?.mult ?? 1) *
@@ -144,6 +150,8 @@ export function playerHitDamage(h: HitInputs): number {
     (h.traitMult ?? 1) *
     (h.statusMult ?? 1) *
     armorMult(h.armor ?? 0, h.pen ?? 0) *
+    (h.resist ?? 1) *
+    (h.facing ?? 1) *
     (h.crit ? (h.critMult ?? COMBAT.critMult) : 1);
   return Math.max(COMBAT.minDamage, Math.round(raw));
 }
@@ -191,6 +199,19 @@ export function monsterHitOnPlayer(t: TakenInputs): number {
 /** Seconds a monster of `kind` winds up before a melee hit lands. */
 export function monsterWindup(kind: MonsterKind): number {
   return MONSTERS[kind].windup ?? COMBAT.monsterWindupSec;
+}
+
+/** Frontal shield factor of a monster facing `a` hit from (fx, fy) while it stands at (mx, my): front (within 60°) / back (beyond 120°) / 1. */
+export function shieldFacing(shield: { front: number; back?: number } | undefined, a: number, mx: number, my: number, fx: number, fy: number): number {
+  if (!shield) return 1;
+  const dx = fx - mx;
+  const dy = fy - my;
+  if (dx * dx + dy * dy < 1e-6) return 1;
+  let d = Math.atan2(dy, dx) - a;
+  d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+  if (d <= Math.PI / 3) return shield.front;
+  if (d >= (2 * Math.PI) / 3) return shield.back ?? 1;
+  return 1;
 }
 
 // ---------------------------------------------------------------- monster scaling

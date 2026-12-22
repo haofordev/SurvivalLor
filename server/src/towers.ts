@@ -37,7 +37,7 @@ export function updateTurrets(game: Game): void {
       const mult = (owner?.eff.turretDamageMult ?? 1) * classTurretMult(owner);
       const dmg = Math.round(attack.damage * mult);
       game.sendNear(cx, cy, { t: 'fx', kind: 'shot', x: cx, y: cy, x2: round2(best.x), y2: round2(best.y) });
-      damageMonster(game, best, dmg, { towerOwner: b.ownerKey });
+      damageMonster(game, best, dmg, { towerOwner: b.ownerKey }, true, false, { elem: 'physical', raw: true, from: { x: cx, y: cy } });
     }
   }
 }

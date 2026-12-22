@@ -37,6 +37,7 @@ import {
   type SkillStatus,
   type StatusId,
   type StatusInst,
+  type Element,
 } from '../../shared/index';
 import { classIllnessMult } from './classes';
 import { damageMonster, damagePlayer, isBossKind, landHit, playerHit } from './combat';
@@ -172,6 +173,9 @@ function attackerOf(game: Game, src: string): { player: Player; session: ReturnT
   return { player, session: game.sessionOf(src) ?? null };
 }
 
+/** Element of a damage over time on a monster (bestiary resistances; burn also stops regeneration). */
+const DOT_ELEMENT: Partial<Record<StatusId, Element>> = { burn: 'fire', poison: 'poison', bleed: 'physical', curse: 'shadow' };
+
 /** Per tick for every live monster (world and dungeon AI loops): dot damage, then prune ended statuses. */
 export function tickMonsterStatus(game: Game, m: Monster, now: number): void {
   const list = m.status;
@@ -182,7 +186,8 @@ export function tickMonsterStatus(game: Game, m: Monster, now: number): void {
     while (s.next !== undefined && s.next <= now && s.next <= s.until + 1e-6 && m.hp > 0) {
       s.next += STATUS_TICK_SEC;
       const a = attackerOf(game, s.src);
-      const dealt = damageMonster(game, m, s.power * STATUS_TICK_SEC, a ? { player: a.player, session: a.session ?? null } : undefined, true, false);
+      const elem = DOT_ELEMENT[s.id] ?? 'physical';
+      const dealt = damageMonster(game, m, s.power * STATUS_TICK_SEC, a ? { player: a.player, session: a.session ?? null } : undefined, true, false, { elem, raw: true });
       if (a && dealt > 0) resourceEvent(game, a.player, 'statusTick');
     }
   }
@@ -255,7 +260,7 @@ function spiritStrike(game: Game, p: Player, mult: number): void {
     }
   }
   if (!best) return;
-  const hit = playerHit(game, p, mult, undefined, { type, target: best, magicBase: type === 'magic', skill: true });
+  const hit = playerHit(game, p, mult, undefined, { type, target: best, magicBase: type === 'magic', skill: true, element: 'nature' });
   game.sendNear(p.x, p.y, { t: 'fx', kind: 'spirit', x: round2(p.x), y: round2(p.y - 0.6), x2: round2(best.x), y2: round2(best.y), dur: 0.25 }, zone);
   landHit(game, p, best, hit, { skill: true });
 }

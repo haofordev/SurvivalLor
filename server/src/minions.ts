@@ -42,6 +42,7 @@ import {
   type SkillId,
   type StatusId,
   type StatusInst,
+  elementOfFx,
 } from '../../shared/index';
 import { damageMonster, isBossKind, playerHit } from './combat';
 import { sightClear } from './dungeons';
@@ -503,8 +504,10 @@ export class MinionSystem {
     if (!(k > 0) || !this.alive(m, u.zone)) return;
     const mods = p.power.mods;
     k *= 1 + (mods.minionDmg ?? 0);
-    const h = playerHit(this.game, p, k, undefined, { target: m, ...(u.spec.scale === 'weapon' ? {} : { type: 'magic' as const, magicBase: true }) });
-    damageMonster(this.game, m, h.amount, { player: p, session: this.game.sessionOf(p.key) ?? null }, true, h.crit);
+    // Element of the unit's look (bestiary); a frontal shield faces the unit, not its owner.
+    const element = u.fx ? elementOfFx(u.fx) : 'physical';
+    const h = playerHit(this.game, p, k, undefined, { target: m, element, from: u, ...(u.spec.scale === 'weapon' ? {} : { type: 'magic' as const, magicBase: true }) });
+    damageMonster(this.game, m, h.amount, { player: p, session: this.game.sessionOf(p.key) ?? null }, true, h.crit, { elem: h.elem });
     if (!this.alive(m, u.zone)) {
       trialAdd(this.game, p, 'minionKill');
       return;

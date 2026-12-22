@@ -99,6 +99,7 @@ import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, Npc
 import type { TraderStockEntry } from './traders';
 import type { AlertId } from './build';
 import type { WorldEventKind } from './events';
+import type { Element } from './bestiary';
 import type { DeathInfo, InviteView, PendingAccountView, RaidReport, RegistrationMode } from './lifecycle';
 
 /**
@@ -573,7 +574,14 @@ export interface TownInfo {
 export type FxKind =
   | 'dmg' | 'crit' | 'heal' | 'text' | 'telegraph' | 'shot' | 'arrow' | 'rock' | 'slash' | 'burst' | 'summon'
   | 'bolt' | 'bone' | 'spirit' | 'dash' | 'roots' | 'poison' | 'aura' | 'heal_area' | 'status' | 'phase'
-  | 'zone' | 'trap' | 'chain' | 'pull' | 'shield' | 'gain' | 'block' | 'minion_die';
+  | 'zone' | 'trap' | 'chain' | 'pull' | 'shield' | 'gain' | 'block' | 'minion_die'
+  | 'line' | 'burrow' | 'split';
+/*
+ * Bestiary 2026-12-22 kinds (server/src/monsterAiTraits.ts): line: a charge telegraph from x,y to x2,y2, half-width r, for dur
+ * (then the monster rushes along it). burrow: dirt thrown up at x,y radius r (a burrower dives or comes up). split: a splitter
+ * bursts at x,y into `amount` small ones within r. dmg / crit on a monster also carry `elem` (the hit's element) and `eff`
+ * ('weak' = resist > 1, 'resist' = below 1, 'immune' = 0; missing = normal).
+ */
 export type BannerKind = 'info' | 'level' | 'blood' | 'boss' | 'victory';
 
 // ---------------------------------------------------------------- REST
@@ -618,6 +626,7 @@ export type AdminCommand =
   | { cmd: 'setSmith'; name: string; level: number }
   | { cmd: 'givePlan'; name: string; plan: PlanId | 'all' }
   | { cmd: 'setLevel'; name: string; level: number } // testing aid: set an online player's level (1..MAX_LEVEL), XP 0, vitals full
+  | { cmd: 'spawn'; kind: MonsterKind; x?: number; y?: number; level?: number } // testing aid: one monster (open world; next to the admin when x / y are missing; level 1..MAX_LEVEL, default the place's)
   /** Create a player account (USERNAME_RE, PASSWORD_MIN, optional nickname). Reply: toast. */
   | { cmd: 'createAccount'; username: string; password: string; nick?: string }
   /** Set or clear (empty string) any account's nickname. */
@@ -1022,7 +1031,7 @@ export type S2C =
    * telegraph: warning circle of radius r at x,y for dur seconds (boss slam), then the hit lands.
    * shot: projectile from x,y to x2,y2 (house turret or a player's bow).
    */
-  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number; /** Colours / shape family of a skill (class data SkillFx), on any kind. */ skin?: SkillFx }
+  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number; /** Colours / shape family of a skill (class data SkillFx), on any kind. */ skin?: SkillFx; /** dmg / crit: element of the hit and how the target took it (bestiary). */ elem?: Element; eff?: 'weak' | 'resist' | 'immune' }
   /** Server moved the player (rejected move, respawn, admin): client must snap its local position here. */
   | { t: 'correct'; x: number; y: number }
   | { t: 'toast'; text: string; level?: 'info' | 'error' }

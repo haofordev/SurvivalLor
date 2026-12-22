@@ -8,6 +8,10 @@
  *   nobody is near.
  * - Killed: respawns after ZONE_BOSS_RESPAWN_SEC of world time. The respawn timers are saved with the world boss
  *   (boss.ts toSave → zones), like the Hộ vệ cổ đại's.
+ * - Bestiary 2026-12-22: each zone has its own boss kind (ZONE_BOSS_KIND: treant, ogre, hydra, wyvern, …) with signature skills
+ *   (BOSS_SKILLS special, bossSkills.ts). The world boss (WORLD_BOSS_KINDS, Rồng Pha Lê) roams the celestial islands between their
+ *   atlas places at level WORLD_BOSS_LEVEL × WORLD_BOSS_POWER, respawns WORLD_BOSS_RESPAWN_SEC after its death (saved under
+ *   `world:<kind>`), announced in chat on spawn and death; its contributors get the celestial zone boss reward and WORLD_BOSS_EXTRA.
  * - Rewards for every player with ≥ BOSS_LOOT_MIN_SHARE of its max hp: coins, XP (× rewardMult), essence, the zone material
  *   ×5–10, one equipment piece of the zone's level, rare materials and a plan roll, a skill scroll roll, relics from the coast up,
  *   mastery and the evolution trial's boss count. Chat broadcast on kill.
@@ -19,11 +23,16 @@ import {
   MASTERY_XP,
   MONSTERS,
   ZONES,
+  ZONE_BOSS_KIND,
+  WORLD_BOSS_KINDS,
+  WORLD_BOSS_RESPAWN_SEC,
+  zonedMap,
   addItem,
   rewardMult,
   zoneAt,
   type ItemId,
   type MapLocation,
+  type MonsterKind,
   type ZoneId,
 } from '../../shared/index';
 import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
@@ -59,8 +68,19 @@ export function zoneBossEssence(z: ZoneId): number {
   return BOSS_ESSENCE.nest + Math.floor(ZONES[z].max / 25);
 }
 
+/** World boss: level, power, extra reward on top of the celestial zone boss reward. */
+export const WORLD_BOSS_LEVEL = 100;
+export const WORLD_BOSS_POWER = 1.5;
+export const WORLD_BOSS_EXTRA = { coins: 400, relics: 3, essence: 5 };
+/** The world boss roams (no leash): seconds without getting closer to its waypoint before it picks the next one. */
+const WORLD_BOSS_STUCK_SEC = 4;
+
 interface ZoneBoss {
   zone: ZoneId;
+  /** Monster kind (ZONE_BOSS_KIND, or the world boss). */
+  kind: MonsterKind;
+  /** The roaming world boss: waypoints (atlas places of the celestial islands) and the one it heads for. */
+  world?: { points: MapLocation[]; at: number; stuck: number };
   loc: MapLocation;
   bossId: string | null;
   deadUntil: number | null;
@@ -82,7 +102,7 @@ export class ZoneBossSystem {
 
   toSave(): Record<string, number> {
     const out: Record<string, number> = { ...this.saved };
-    for (const b of this.bosses ?? []) if (b.deadUntil !== null) out[b.zone] = b.deadUntil;
+    for (const b of this.bosses ?? []) if (b.deadUntil !== null) out[b.world ? `world:${b.kind}` : b.zone] = b.deadUntil;
     return out;
   }
 
@@ -98,15 +118,26 @@ export class ZoneBossSystem {
       const zone = zoneAt(loc.x, loc.y, w.w, w.h);
       if (zone === 'start' || !ZONES[zone].boss || out.some((b) => b.zone === zone)) continue;
       const dead = this.saved[zone];
-      out.push({ zone, loc, bossId: null, deadUntil: isNum(dead) ? dead : null, damage: new Map(), returning: false });
+      out.push({ zone, kind: ZONE_BOSS_KIND[zone], loc, bossId: null, deadUntil: isNum(dead) ? dead : null, damage: new Map(), returning: false });
       delete this.saved[zone];
+    }
+    // The world boss: only on a zoned map with celestial island places.
+    if (zonedMap(w.w, w.h)) {
+      const points = a.locations.filter((l) => zoneAt(l.x, l.y, w.w, w.h) === 'celestial' && l.kind !== 'zone_boss');
+      for (const kind of WORLD_BOSS_KINDS) {
+        if (!points.length) break;
+        const key = `world:${kind}`;
+        const dead = this.saved[key];
+        delete this.saved[key];
+        out.push({ zone: 'celestial', kind, world: { points, at: 0, stuck: 0 }, loc: points[0]!, bossId: null, deadUntil: isNum(dead) ? dead : null, damage: new Map(), returning: false });
+      }
     }
     this.bosses = out;
     return out;
   }
 
   current(zone: ZoneId): Monster | undefined {
-    const b = this.list().find((x) => x.zone === zone);
+    const b = this.list().find((x) => x.zone === zone && !x.world);
     return b?.bossId ? this.game.monsters.get(b.bossId) : undefined;
   }
 
@@ -118,15 +149,15 @@ export class ZoneBossSystem {
         // Removed by something else (admin, reset): back after the respawn time.
         this.byMob.delete(b.bossId);
         b.bossId = null;
-        b.deadUntil ??= now + ZONE_BOSS_RESPAWN_SEC;
+        b.deadUntil ??= now + (b.world ? WORLD_BOSS_RESPAWN_SEC : ZONE_BOSS_RESPAWN_SEC);
       }
       if (!b.bossId && (b.deadUntil === null || now >= b.deadUntil)) this.spawn(b, b.deadUntil !== null);
     }
   }
 
   /** Admin / tests: spawn the boss of `zone` now (replacing a living one). */
-  forceSpawn(zone: ZoneId): Monster | null {
-    const b = this.list().find((x) => x.zone === zone);
+  forceSpawn(zone: ZoneId | 'world'): Monster | null {
+    const b = this.list().find((x) => (zone === 'world' ? !!x.world : x.zone === zone && !x.world));
     if (!b) return null;
     if (b.bossId) {
       this.game.monsters.delete(b.bossId);
@@ -139,11 +170,13 @@ export class ZoneBossSystem {
   private spawn(b: ZoneBoss, announce: boolean): Monster | null {
     const game = this.game;
     const z = ZONES[b.zone];
-    const r = monsterRadius('nest_lord');
+    const r = monsterRadius(b.kind);
     const spot = findFreeSpot(game.world, b.loc.x, b.loc.y, 12, r, true);
     if (!spot) return null;
-    const m = game.mobs.add('nest_lord', spot.x, spot.y, { level: z.max, power: ZONE_BOSS_POWER, noBurn: true, noTier: true });
-    m.name = z.boss ?? undefined;
+    const m = b.world
+      ? game.mobs.add(b.kind, spot.x, spot.y, { level: WORLD_BOSS_LEVEL, power: WORLD_BOSS_POWER, noBurn: true, noTier: true })
+      : game.mobs.add(b.kind, spot.x, spot.y, { level: z.max, power: ZONE_BOSS_POWER, noBurn: true, noTier: true });
+    if (!b.world) m.name = z.boss ?? undefined;
     m.homeX = spot.x;
     m.homeY = spot.y;
     b.bossId = m.id;
@@ -151,6 +184,11 @@ export class ZoneBossSystem {
     b.damage.clear();
     b.returning = false;
     this.byMob.set(m.id, b);
+    if (b.world) {
+      game.systemChat(`🐉 ${MONSTERS[b.kind].name} đã xuất hiện trên ${z.icon} ${z.name}!`);
+      log(`World boss ${b.kind} spawned at ${Math.round(spot.x)},${Math.round(spot.y)}`);
+      return m;
+    }
     if (announce) game.systemChat(`👑 ${z.boss} đã trở lại ${z.icon} ${z.name}.`);
     log(`Zone boss ${b.zone} spawned at ${Math.round(spot.x)},${Math.round(spot.y)} (level ${z.max})`);
     return m;
@@ -174,7 +212,7 @@ export class ZoneBossSystem {
     const game = this.game;
     const z = ZONES[b.zone];
     b.bossId = null;
-    b.deadUntil = game.world.simTime + ZONE_BOSS_RESPAWN_SEC;
+    b.deadUntil = game.world.simTime + (b.world ? WORLD_BOSS_RESPAWN_SEC : ZONE_BOSS_RESPAWN_SEC);
     const ranked = [...b.damage].sort((x, y) => y[1] - x[1]);
     b.damage.clear();
     const names: string[] = [];
@@ -184,6 +222,12 @@ export class ZoneBossSystem {
       if (!p) continue;
       names.push(p.display);
       this.reward(p, b.zone);
+      if (b.world) this.rewardWorld(p);
+    }
+    if (b.world) {
+      game.systemChat(`🐉 ${MONSTERS[b.kind].name} đã bị hạ${names.length ? ` bởi ${names.join(', ')}` : ''}! Nó sẽ trở lại sau ${Math.round(WORLD_BOSS_RESPAWN_SEC / 60)} phút.`);
+      log(`World boss ${b.kind} defeated by ${names.join(', ') || 'nobody'}`);
+      return true;
     }
     game.systemChat(`👑 ${z.boss} (${z.icon} ${z.name}) đã bị hạ${names.length ? ` bởi ${names.join(', ')}` : ''}!`);
     log(`Zone boss ${b.zone} defeated by ${names.join(', ') || 'nobody'}`);
@@ -227,6 +271,24 @@ export class ZoneBossSystem {
     return parts;
   }
 
+  /** The world boss's extra on top of the celestial zone boss reward. */
+  rewardWorld(p: Player): string[] {
+    const k = rewardMult(p.level, WORLD_BOSS_LEVEL);
+    const coins = talentCoins(p, Math.round(WORLD_BOSS_EXTRA.coins * k));
+    let lost = addItem(p.inv, 'coin', coins) > 0;
+    lost = addItem(p.inv, 'relic', WORLD_BOSS_EXTRA.relics) > 0 || lost;
+    giveEssence(this.game, p, WORLD_BOSS_EXTRA.essence);
+    const slots = [levelEquipment(p, WORLD_BOSS_LEVEL, 'final_boss', true)];
+    const parts = [`+${coins} 🟡`, `+${WORLD_BOSS_EXTRA.relics} 💎`];
+    lost = giveSlots(p, slots, parts) || lost;
+    const s = this.game.sessionOf(p.key);
+    if (s) {
+      this.game.toast(s, `🐉 Thưởng thêm boss thế giới: ${parts.join(' ')}`);
+      if (lost) this.game.toast(s, 'Túi đồ đã đầy, một phần phần thưởng bị mất', 'error');
+    }
+    return parts;
+  }
+
   // ---------------------------------------------------------------- AI (monsters.ts updateOne hook)
 
   /** True = this tick of `m` is handled here (it is a zone boss). */
@@ -245,7 +307,8 @@ export class ZoneBossSystem {
     const hx = m.homeX ?? b.loc.x;
     const hy = m.homeY ?? b.loc.y;
     const dHome = Math.hypot(m.x - hx, m.y - hy);
-    if (b.returning || dHome > ZONE_BOSS_LEASH) {
+    const leash = ZONE_BOSS_LEASH;
+    if (!b.world && (b.returning || dHome > leash)) {
       if (dHome > 1.5) {
         b.returning = true;
         m.ai = 'return';
@@ -263,7 +326,7 @@ export class ZoneBossSystem {
       if (p.dead || untouchable(p)) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= CLEAR_RANGE) anyNear = true;
-      if (d <= def.aggroRange && d < td && Math.hypot(p.x - hx, p.y - hy) <= ZONE_BOSS_LEASH + 2) {
+      if (d <= def.aggroRange && d < td && (!!b.world || Math.hypot(p.x - hx, p.y - hy) <= leash + 2)) {
         target = p;
         td = d;
       }
@@ -278,6 +341,22 @@ export class ZoneBossSystem {
         m.hp = m.maxHp;
         b.damage.clear();
         resetBossSkills(m);
+      }
+      if (b.world) {
+        // Roams: at its waypoint, heads for the next one (it becomes the new home of its leash).
+        // Water between islands, a wall: given up after WORLD_BOSS_STUCK_SEC without getting closer.
+        if (dHome <= 2 || b.world.stuck >= WORLD_BOSS_STUCK_SEC) {
+          b.world.stuck = 0;
+          b.world.at = (b.world.at + 1) % b.world.points.length;
+          const nx = b.world.points[b.world.at]!;
+          m.homeX = nx.x + 0.5;
+          m.homeY = nx.y + 0.5;
+        }
+        m.ai = 'patrol';
+        mobs.moveTo(m, m.homeX ?? hx, m.homeY ?? hy, mobs.speedOf(m) * 0.5 * dt);
+        const after = Math.hypot(m.x - (m.homeX ?? hx), m.y - (m.homeY ?? hy));
+        b.world.stuck = after < dHome - 0.01 ? 0 : b.world.stuck + dt;
+        return true;
       }
       m.ai = 'idle';
       if (dHome > 2) mobs.moveTo(m, hx, hy, mobs.speedOf(m) * 0.6 * dt);

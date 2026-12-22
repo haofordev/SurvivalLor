@@ -77,6 +77,7 @@ import type { LiveNpcs } from './npcs';
 import { ICON, itemIcon } from './art/icons';
 import { FIXTURE_TOP, PROP_K, fixtureSprite, fixtureStage, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
 import { minionHalfW, minionTop } from './art/minions';
+import { beastIcon } from './art/beasts';
 import { tintOf, type PixelSprite } from './art/raster';
 import { WeatherFx } from './weather';
 import { clockText, powerText } from '../ui/dungeon';
@@ -91,6 +92,7 @@ import { buildingSprite, circle, drawEmoji, drawFlame, ellipse, nodeSprite, rrec
 import { TerrainLayer, type ViewRect } from './terrain';
 import { CHEST_BOX, drawTreasure, type Treasures } from './treasures';
 import type { ClientWorld } from './world';
+import { hudPrefs } from '../ui/hud/prefs';
 
 /** Why a monster in reach cannot be hit: a bow without arrows. (Fences are gone, 2026-12-18.) */
 export type HitBlock = 'ammo';
@@ -641,6 +643,7 @@ export class Renderer implements EyeSink {
       } else if (it.k === K_MONSTER) {
         const m = it.ref as MonsterView;
         const fly = FLY_HEIGHT[m.state.kind];
+        if (m.state.hide && MONSTERS[m.state.kind]?.burrow) continue;
         this.shadow(m.x, m.y, Math.max(0.25, monsterRadius(m.state.kind)) * (fly ? 0.7 : 1.05), fly ? 0.14 : 0.24);
       }
     }
@@ -2020,6 +2023,7 @@ export class Renderer implements EyeSink {
     const def = MONSTERS[m.state.kind];
     if (!def) return false;
     if (def.nestBoss || def.dungeonBoss || def.boss) return true;
+    if (!hudPrefs.enemyBars) return hovered; // HUD settings: "Thanh máu quái" off
     return hovered || !!m.state.tier || m.state.hp < m.state.maxHp || !!(m.state.st && m.state.st.length);
   }
 
@@ -2401,7 +2405,7 @@ export class Renderer implements EyeSink {
     const now = performance.now();
     const red = `rgba(255,${Math.round(60 + 40 * Math.sin(now * 0.012))},45,1)`;
     for (const m of sc.monsters.values()) {
-      if (this.raidsHome(sc, m)) this.edgeArrow(sc, m.x, m.y, RAID_EMOJI[m.state.kind], red, '⚔ ');
+      if (this.raidsHome(sc, m)) this.edgeArrow(sc, m.x, m.y, RAID_EMOJI[m.state.kind] ?? beastIcon(m.state.kind), red, '⚔ ');
     }
   }
 
@@ -2470,7 +2474,7 @@ const LIGHT_GROW = 1.15;
 const LIGHT_SQUASH = (ISO_H / ISO_W) * 1.3;
 
 /** Edge-arrow emoji for a monster attacking the own house. */
-const RAID_EMOJI: Record<MonsterKind, string> = {
+const RAID_EMOJI: Partial<Record<MonsterKind, string>> = {
   zombie: '🧟',
   wolf: '🐺',
   brute: '👹',

@@ -182,24 +182,6 @@
 
 /* ------------------------------------------------------------ HUD: class chip, target frame, boss phase */
 
-.class-chip {
-  flex: none;
-  height: 24px;
-  gap: 4px;
-  padding: 0 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  font-family: var(--emoji);
-  font-size: 13px;
-  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--cls) 70%, #fff 10%), color-mix(in srgb, var(--cls) 55%, #000));
-  border: 1px solid color-mix(in srgb, var(--cls) 70%, #fff);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--cls) 60%, transparent);
-  pointer-events: auto;
-  cursor: pointer;
-}
-
 .target-name {
   display: flex;
   align-items: center;

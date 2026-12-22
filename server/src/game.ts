@@ -24,6 +24,8 @@ import {
   type S2C,
   type SelfState,
   type TimeState,
+  MONSTERS,
+  type MonsterKind,
 } from '../../shared/index';
 import { displayName, type Account, type Accounts } from './auth';
 import { DayBeats } from './beats';
@@ -79,6 +81,7 @@ import {
   zoneOf,
   type Player,
   type PlayerMap,
+  findFreeSpot,
 } from './players';
 import { handleItemUpgrade, handleShopBuy, handleShopSell } from './shop';
 import { SiteManager } from './sites';
@@ -1004,6 +1007,35 @@ export class Game {
         log(`Day set to ${m.day} by ${s.name}`);
         this.toast(s, `Đã đặt ngày ${m.day}`);
         if (this.open) this.sendSnapshots();
+        return;
+      }
+      case 'spawn': {
+        // Testing aid (bestiary): one monster of any kind in the open world, by the admin when x / y are missing.
+        const kind = m.kind as MonsterKind;
+        const me = s.player;
+        if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(MONSTERS, kind)) {
+          this.toast(s, `Không có loại quái: ${String(kind)}`, 'error');
+          return;
+        }
+        if (m.level !== undefined && (!isInt(m.level) || m.level < 1 || m.level > MAX_LEVEL)) {
+          this.toast(s, `Cấp phải từ 1 đến ${MAX_LEVEL}`, 'error');
+          return;
+        }
+        const hasXY = typeof m.x === 'number' && typeof m.y === 'number' && Number.isFinite(m.x) && Number.isFinite(m.y);
+        if (!hasXY && (!me || me.dungeon)) {
+          this.toast(s, 'Cần tọa độ, hoặc đứng ngoài trời', 'error');
+          return;
+        }
+        const cx = hasXY ? Math.max(1, Math.min(this.world.w - 1, m.x as number)) : me!.x;
+        const cy = hasXY ? Math.max(1, Math.min(this.world.h - 1, m.y as number)) : me!.y;
+        const spot = findFreeSpot(this.world, cx + (hasXY ? 0 : 3), cy, 6, 0.6, true);
+        if (!spot) {
+          this.toast(s, 'Không có chỗ trống', 'error');
+          return;
+        }
+        const mon = this.mobs.add(kind, spot.x, spot.y, { noTier: true, ...(m.level !== undefined ? { level: m.level as number } : {}) });
+        log(`Admin ${s.name} spawned ${kind} at ${Math.round(spot.x)},${Math.round(spot.y)} (level ${mon.lv})`);
+        this.toast(s, `Đã gọi ${MONSTERS[kind].name} (cấp ${mon.lv})`);
         return;
       }
       case 'setLevel': {

@@ -875,13 +875,13 @@ export class NpcAiSystem {
     const dmg = Math.max(1, Math.round(w.damage * npcPower(this.day)));
     if (!ranged) {
       game.sendNear(n.x, n.y, { t: 'fx', kind: 'slash', x: round2(n.x), y: round2(n.y), a: round2(n.a), r: round2(w.range) });
-      damageMonster(game, m, dmg, { npc: n.id });
+      damageMonster(game, m, dmg, { npc: n.id }, true, false, { elem: 'physical', raw: true, from: n });
       return;
     }
     const dur = d / ARROW_SPEED;
     game.sendNear(n.x, n.y, { t: 'fx', kind: 'arrow', x: round2(n.x), y: round2(n.y), x2: round2(m.x), y2: round2(m.y), dur: round2(dur) });
     game.projectiles.add(dur, () => {
-      if (this.alive(m) && Math.hypot(m.x - n.x, m.y - n.y) <= reach + 3) damageMonster(game, m, dmg, { npc: n.id });
+      if (this.alive(m) && Math.hypot(m.x - n.x, m.y - n.y) <= reach + 3) damageMonster(game, m, dmg, { npc: n.id }, true, false, { elem: 'physical', raw: true, from: n });
     });
   }
 

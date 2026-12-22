@@ -4,6 +4,7 @@
  * ×N counter; at most MAX_VISIBLE at a time (the oldest goes first).
  */
 import { el } from '../util/dom';
+import { guessCat, notifier, type NoteCat } from './hud/notify';
 
 export type ToastLevel = 'info' | 'error';
 
@@ -26,7 +27,21 @@ export function mountToasts(parent: HTMLElement): void {
   parent.append(root);
 }
 
-export function toast(text: string, level: ToastLevel = 'info', ms?: number): void {
+/**
+ * In game (HUD redesign 2026-12-22) toasts go to the HUD NotificationManager: errors just above the action bar,
+ * the rest in the events stack on the right (`cat` picks the icon color; guessed from the text when missing).
+ */
+export function toast(text: string, level: ToastLevel = 'info', ms?: number, cat?: NoteCat): void {
+  const n = notifier();
+  if (n) {
+    if (level === 'error' && !cat) n.error(text, ms);
+    else {
+      const c = cat ?? guessCat(text, level);
+      if (c === 'full' || c === 'error') n.error(text, ms);
+      else n.note(text, c, ms ?? INFO_MS, c === 'level' || c === 'evolve' ? 2 : 1);
+    }
+    return;
+  }
   if (!root) return;
   const life = level === 'error' ? Math.min(ms ?? ERROR_MS, ERROR_MS) : (ms ?? INFO_MS);
   const key = `${level}|${text}`;

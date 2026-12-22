@@ -13,6 +13,7 @@
     "test-rules": "tsx scripts/test-rules.ts",
     "test-dungeon": "tsx scripts/test-dungeon.ts",
     "test-monsters": "tsx scripts/test-monsters.ts",
+    "test-bestiary": "tsx scripts/test-bestiary.ts",
     "test-events": "tsx scripts/test-events.ts",
     "test-structures": "tsx scripts/test-structures.ts",
     "test-survival": "tsx scripts/test-survival.ts",

@@ -9,7 +9,7 @@
  * - wild: a mix of everything
  * Returns null when no kind of the table is allowed yet (e.g. city by day before necromancers appear): no spawn.
  */
-import { MONSTERS, zoneAt, zonedMap, type MonsterKind, type RegionId, type ZoneId } from '../../shared/index';
+import { MONSTERS, START_FAUNA, ZONE_FAUNA, zoneAt, zonedMap, type MonsterKind, type RegionId, type ZoneId } from '../../shared/index';
 import type { Game } from './game';
 
 type Table = Partial<Record<MonsterKind, number>>;
@@ -27,34 +27,39 @@ export const REGION_ECOLOGY: Record<RegionId, { day: Table; night: Table }> = {
 };
 
 /**
- * Rework phase 5 (zones.ts): ring / island zones pick from their own table (existing kinds that fit; phase 6 adds unique
- * monsters). Their level already makes them strong, so MonsterDef.minDay does not apply there. The start zone keeps the
- * region tables above.
+ * Rework phase 6 (shared/bestiary.ts): ring / island zones pick from ZONE_FAUNA (their own monsters; an entry with `time` only then).
+ * Their level already makes them strong, so MonsterDef.minDay does not apply there. The start zone keeps the region tables above,
+ * plus START_FAUNA in the day tables of its green regions (minDay applies).
  */
-export const ZONE_ECOLOGY: Record<Exclude<ZoneId, 'start'>, { day: Table; night: Table }> = {
-  greenwood: { day: { wolf: 4, corrupted_wolf: 3, poison_crawler: 2 }, night: { corrupted_wolf: 3, shadow_stalker: 2, zombie: 3, wolf: 1 } },
-  stonefall: { day: { rock_golem: 4, brute: 1, wolf: 1 }, night: { rock_golem: 3, brute: 2, zombie: 2 } },
-  swamp: { day: { poison_crawler: 5, necromancer: 1, zombie: 1 }, night: { poison_crawler: 3, zombie: 4, necromancer: 2 } },
-  frozen: { day: { corrupted_wolf: 4, wolf: 2, rock_golem: 1 }, night: { corrupted_wolf: 3, shadow_stalker: 2, brute: 1 } },
-  desert: { day: { poison_crawler: 3, skeleton: 3, rock_golem: 1 }, night: { skeleton: 4, necromancer: 2, shadow_stalker: 1 } },
-  coast: { day: { poison_crawler: 2, skeleton: 2, brute: 2, wolf: 1 }, night: { zombie: 4, brute: 2, skeleton: 2 } },
-  volcano: { day: { rock_golem: 4, brute: 2, necromancer: 1 }, night: { rock_golem: 3, brute: 3, necromancer: 1 } },
-  shadow: { day: { shadow_stalker: 4, necromancer: 2, bat: 2 }, night: { shadow_stalker: 4, necromancer: 2, zombie: 2, bat: 1 } },
-  celestial: { day: { bat: 3, skeleton: 2, rock_golem: 2 }, night: { bat: 3, necromancer: 2, shadow_stalker: 2 } },
-};
+const START_ADD: RegionId[] = ['forest', 'grassland', 'riverlands', 'wild'];
+for (const r of START_ADD) for (const e of START_FAUNA) REGION_ECOLOGY[r].day[e.kind] = (REGION_ECOLOGY[r].day[e.kind] ?? 0) + e.w;
 
-/** A wild monster kind for tile-space point (x, y), or null for "nothing spawns here now". */
-export function pickWildKind(game: Game, x: number, y: number, night: boolean, rand: () => number = Math.random): MonsterKind | null {
+/** The fauna table of a ring / island zone at day or night. */
+export function zoneTable(zone: Exclude<ZoneId, 'start'>, night: boolean): Table {
+  const t: Table = {};
+  for (const e of ZONE_FAUNA[zone]) {
+    if (e.time && (e.time === 'night') !== night) continue;
+    t[e.kind] = (t[e.kind] ?? 0) + e.w;
+  }
+  return t;
+}
+
+/**
+ * A wild monster kind for tile-space point (x, y), or null for "nothing spawns here now". `noRare`: never a rare kind (the
+ * treasure goblin), for spawns that must fight (events, lairs).
+ */
+export function pickWildKind(game: Game, x: number, y: number, night: boolean, rand: () => number = Math.random, noRare = false): MonsterKind | null {
   const world = game.world;
   const zone = zonedMap(world.w, world.h) ? zoneAt(x, y, world.w, world.h) : 'start';
   const zoned = zone !== 'start';
-  const table = zoned ? ZONE_ECOLOGY[zone][night ? 'night' : 'day'] : REGION_ECOLOGY[world.tileRegion(Math.floor(x), Math.floor(y))][night ? 'night' : 'day'];
+  const table = zone !== 'start' ? zoneTable(zone, night) : REGION_ECOLOGY[world.tileRegion(Math.floor(x), Math.floor(y))][night ? 'night' : 'day'];
   const day = world.day;
   const kinds = (Object.keys(table) as MonsterKind[]).filter((k) => {
     const d = MONSTERS[k];
     if (!d || (table[k] ?? 0) <= 0) return false;
     if (!zoned && (d.minDay ?? 1) > day) return false;
     if (!night && d.nightOnly) return false;
+    if (noRare && d.rare) return false;
     return true;
   });
   if (!kinds.length) return null;

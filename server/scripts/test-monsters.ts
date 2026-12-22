@@ -16,6 +16,7 @@ import {
   DEFAULT_NIGHT_SECONDS,
   MONSTERS,
   MONSTER_ECOLOGY,
+  ZONE_FAUNA,
   MONSTER_TIERS,
   isNight,
   tierChance,
@@ -56,6 +57,7 @@ const { generateMap } = await import('../src/mapgen');
 const { findFreeSpot, spotFree } = await import('../src/players');
 const { monsterState } = await import('../src/monsters');
 const { applyStatus } = await import('../src/status');
+const { REGION_ECOLOGY } = await import('../src/ecology');
 const AI = await import('../src/monsterai');
 AI.setTierRandom(() => 1); // spawns never tiered unless a test asks
 
@@ -570,6 +572,10 @@ function testSeed(seed: number): void {
       // Passive animals (deer, survival 2026-12-18) spawn day and night by their own biomes, outside the tables.
       const out = new Set<MonsterKind>(night ? ['wolf', 'deer'] : ['deer']);
       for (const b of Object.values(MONSTER_ECOLOGY)) for (const k of Object.keys(night ? b.night : b.day) as MonsterKind[]) out.add(k);
+      // Bestiary (rework phase 6): region tables (with START_FAUNA), ring-zone fauna of the hour, and pack leaders.
+      for (const b of Object.values(REGION_ECOLOGY)) for (const k of Object.keys(night ? { ...b.night, ...b.day } : b.day) as MonsterKind[]) out.add(k);
+      for (const list of Object.values(ZONE_FAUNA)) for (const e of list) if (!e.time || (e.time === 'night') === night) out.add(e.kind);
+      for (const k of [...out]) if (MONSTERS[k].pack?.leader) out.add(MONSTERS[k].pack!.leader!);
       return out;
     };
     for (const k of seen.day) assert(allowed(false).has(k) && !MONSTERS[k].nightOnly, `day spawn ${k}`);

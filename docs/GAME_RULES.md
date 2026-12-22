@@ -272,6 +272,16 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 - Ngoài trời mọi quái thường chạy tối đa 4,4 ô/giây, chậm hơn người đang chạy nhanh (4,725), nên luôn chạy thoát được.
 - Trong hầm ngục và ổ quái: quái thường tối đa 3,2 ô/giây. Đuổi một người 10 giây mà không với tới thì bỏ cuộc, lờ người đó 6 giây và về chỗ cũ. Boss không bị giới hạn.
 
+### Quái theo vùng, hệ, hành vi (bestiary)
+
+- 54 loại quái mới (`shared/bestiaryMonsters.ts`): mỗi vùng vòng ngoài sinh quái của riêng nó (`ZONE_FAUNA`, có loại chỉ ngày hoặc chỉ đêm); vùng khởi đầu thêm lợn rừng, sói rừng, nhện độc, yêu tinh, nấm (`START_FAUNA`, theo `minDay`). Ổ quái trong vùng: 75% lính là quái vùng; hầm dưới ổ trong vùng cũng vậy.
+- **Hệ:** mỗi đòn của người chơi có một hệ (vật lý, lửa, băng, sét, thánh, bóng tối, độc, tự nhiên): kỹ năng theo hiệu ứng của nó, vũ khí thường vật lý (trượng phép luân phiên lửa / băng / sét, thánh trượng thánh, ma thư bóng tối, đũa sét), quân triệu hồi theo dáng của nó, bỏng = lửa, độc = độc, nguyền = bóng tối. Mỗi quái có kháng / yếu (×0 miễn nhiễm … ×1,7), nhân một lần trong công thức sát thương; số bay lên ghi "yếu" / "kháng" / "miễn nhiễm".
+- **Hành vi mới:** trung lập (không đánh tới khi bị đánh, hoặc có người đứng sát 2 ô trong 3 giây; giận 20 giây), bầy (sinh theo đàn, đánh một con cả đàn trong 8 ô lao vào, mỗi con cùng đàn +10% sát thương, tối đa +30%; vùng khởi đầu đàn tối đa 1 + ⌊ngày/2⌋ con), hồi máu cho đồng đội (vòng xanh báo trước 0,8 giây), tách đôi khi chết, đào đất (ẩn dưới đất không đánh được, trồi lên dưới chân mục tiêu với vòng đỏ báo trước), húc (vạch đỏ 0,8 giây rồi lao, đẩy lùi 1,4 ô, đâm tường thì choáng 1 giây), tự hồi máu (một đòn lửa làm ngưng 4 giây), khiên trước mặt (đánh từ sau mạnh hơn), cướp xu (đánh trúng có thể lấy xu, máu thấp thì chạy trốn 15 giây; hạ nó trả lại xu), mạnh hơn ×1,25 ban đêm, nổ khi chết (vòng đỏ báo trước).
+- **Yêu tinh kho báu** (hiếm, báo chat cho người trong 40 ô): chạy trốn, không đánh, biến mất sau 40 giây; hạ được thì 60 + 4 × cấp xu và một món trang bị (độ hiếm như đồ quái vô địch).
+- **Chúa vùng** mỗi vùng một loại riêng với kỹ năng riêng (rễ trói, lở đá, ba đầu cắn + phun độc, hơi thở băng + bay lên, khiên cát + bão cát, xúc tu, mưa dung nham, hộp hồn + bóng tối bùng nổ, sao rơi). Chúa vùng đầm lầy (hydra) tự hồi trừ khi bị lửa. Chúa vùng bóng tối (lich): từ giai đoạn 2 dựng Hộp hồn, còn nó thì chịu 10% sát thương.
+- **Rồng Pha Lê** (boss thế giới): cấp 100, đi lại giữa các đảo trời, báo chat khi xuất hiện và khi bị hạ, sống lại sau 60 phút; thưởng như Chúa vùng trời + 400 xu, 3 di vật, 5 tinh hoa, một món đồ bậc cao nhất.
+- **Bóng ma thử thách:** mỗi đêm (sau 15% đêm) một con tìm tới mỗi người còn thử thách tiến hóa "hạ boss" hoặc "hạ tinh anh" chưa xong, cùng cấp người đó, chỉ đánh người đó, tan lúc bình minh. Hạ nó: +1 boss, +1 tinh anh cho thử thách, +100 thông thạo.
+
 ### Sinh quái
 
 - Quái tự nhiên chọn loại theo vùng của ô và theo ngày / đêm. Ban ngày tối đa ⌈1,5 × số người chơi⌉ con.
@@ -573,10 +583,10 @@ Luật ở đầu `shared/zones.ts`; vùng tính theo vị trí (`zoneAt`), khô
 | 🌳 Rừng Xanh Thẳm (tây) | 10–20 | 10 | | cây cổ thụ → lõi gỗ | Vua Rừng Già |
 | 🏔️ Núi Đá Lở (tây bắc) | 20–30 | 20 | đá lở | mạch bạc → quặng bạc | Người Khổng Lồ Đá |
 | 🐊 Đầm Lầy Thì Thầm (tây nam) | 25–40 | 25 | bùn độc | sen đầm → nhựa đầm | Mẹ Đầm Lầy |
-| ❄️ Cao Nguyên Băng Giá (bắc) | 35–50 | 35 | rét −18 °C | pha lê băng → mảnh băng | Sói Băng Cổ |
-| 🏜️ Sa Mạc Thiêu Đốt (đông bắc) | 40–55 | 40 | nóng +16 °C ngày, −6 °C đêm | xương rồng nắng → đá mặt trời | Bọ Cạp Mặt Trời |
+| ❄️ Cao Nguyên Băng Giá (bắc) | 35–50 | 35 | rét −18 °C | pha lê băng → mảnh băng | Rồng Băng Cổ |
+| 🏜️ Sa Mạc Thiêu Đốt (đông bắc) | 40–55 | 40 | nóng +16 °C ngày, −6 °C đêm | xương rồng nắng → đá mặt trời | Thần Giữ Sa Mạc |
 | 🌊 Bờ Biển Vực Thẳm (nam) | 50–65 | 50 | bão thường hơn ×3 | san hô → ngọc trai | Thủy Quái Vực Sâu |
-| 🌋 Núi Lửa Tro Tàn (đông) | 60–75 | 60 | dung nham, +10 °C | mạch đá vỏ chai → đá vỏ chai | Rồng Dung Nham |
+| 🌋 Núi Lửa Tro Tàn (đông) | 60–75 | 60 | dung nham, +10 °C | mạch đá vỏ chai → đá vỏ chai | Khổng Lồ Dung Nham |
 | 🌑 Vùng Đất Bóng Tối (đông nam) | 70–85 | 70 | luôn tối, chỉ thấy 4 ô | hoa bóng tối → mảnh hư không | Chúa Tể Bóng Đêm |
 | ☁️ Quần Đảo Thiên Không (4 góc biển) | 85–100 | 85 | không khí loãng: hồi thể lực ×0,6 | pha lê sao → mảnh sao | Thần Hộ Đảo |
 
@@ -1024,10 +1034,17 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 | H | Hướng dẫn; 📰 Có gì mới đọc `CHANGELOG.md` |
 | Enter | Chat (Tab đổi kênh: Tất cả, Chợ, Thành) |
 | Con lăn chuột | Zoom 8–18 ô ngang |
-| Esc | Đóng bảng |
+| Y | Sổ quái |
+| ☰ (góc trên phải) | Menu mọi bảng theo nhóm; 📌 ghim tối đa 6 bảng; 🖥️ Giao diện HUD |
+| Esc | Đóng menu, rồi đóng bảng |
 
 - **Góc nhìn isometric:** thế giới vẽ chéo 45°; server và va chạm vẫn dùng tọa độ ô. Minimap và bản đồ xoay cho khớp. Chuột chỉ vào thân cây, thân quái là chọn đúng nó.
-- **Cảnh báo bằng biểu tượng** trên HUD (rê chuột hoặc chạm để xem): bị săn, xác sống săn đêm, nhà bị tấn công, tường bị phá, boss gần, thiếu trạm chế tạo; viền đỏ khi nguy hiểm. Thông báo lỗi nhỏ, 2 giây, trùng thì gộp (×N), tối đa 3 cái.
+- **Bố cục HUD** (`client/src/ui/hud/`): góc trên trái thanh máu, thể lực và đói, khát, mệt (đổi màu dưới 30%, nhấp nháy dưới 12%; ▾ hiện số), dưới đó nhiệm vụ đang làm (▾ chi tiết, ✕ ẩn); giữa trên đồng hồ (bấm: giờ tới lúc tối / sáng, thời tiết, người online; báo trước 60 giây khi sắp tối); góc trên phải ☰ và các nút đã ghim (mặc định Túi đồ, Nhân vật, Kỹ năng); dưới giữa thanh công cụ và thanh kỹ năng chung một hàng (màn ≤ 900 px thì xếp hai tầng); góc dưới phải bản đồ nhỏ.
+- **Dòng [E]:** dưới giữa ghi bấm E lúc này sẽ làm gì (tối đa 2 dòng).
+- **Chế độ HUD tự đổi:** khám phá, đánh nhau (5 giây sau đòn cuối), xây, chế tạo, nói chuyện; các chế độ sau gọn bớt phần không cần.
+- **🖥️ Giao diện HUD:** cỡ HUD 0,8–1,3, độ trong (mặc định 0,78), bản đồ nhỏ, ẩn / hiện từng phần, chế độ gọn. Lưu trong trình duyệt theo tài khoản (`localStorage` `wso_hud_<tên>`).
+- **Cảnh báo bằng biểu tượng** dưới đồng hồ (rê chuột hoặc chạm để xem): bị săn, xác sống săn đêm, nhà bị tấn công, tường bị phá, boss gần, thiếu trạm chế tạo; viền đỏ khi nguy hiểm. Cảnh báo sinh tồn nguy hiểm (khát, đói, rét, kiệt sức, nhiễm trùng) ở lại tới khi hết.
+- **Thông báo** gom dưới ☰, trùng thì gộp (×N). Lỗi ngắn hiện trên thanh công cụ, 2 giây, tối đa 3 cái.
 - **Điện thoại và iPad** (`pointer: coarse`, ép bằng `localStorage.wso_touch` = `1` / `0`): khung phủ cả màn hình; joystick bên trái; nút ⚔ E F R 🏃 Q Z X bên phải; ☰ 🗺 🎒 💬 hàng trên; chạm = chuột trái, hai ngón = zoom, giữ lâu trong bảng = chuột phải. Minimap và menu phải ẩn.
 - Chat dài tối đa 200 ký tự, 0,5 giây một tin.
 

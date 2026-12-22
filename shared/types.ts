@@ -79,7 +79,18 @@ export type MonsterKind =
   // Atlas 2026-12-18: lair objective targets (behavior 'static': never move; atlas.ts LairObjective).
   | 'lair_core'
   | 'lair_egg'
-  | 'lair_totem';
+  | 'lair_totem'
+  // Rework phase 6 (bestiary.ts): zone monsters, rare, zone bosses, world boss, trial wraith.
+  | 'boar' | 'forest_wolf' | 'dire_wolf' | 'venom_spider' | 'forest_goblin' | 'mushroom_creature' | 'ancient_treant'
+  | 'stone_golem' | 'mountain_troll' | 'crystal_spider' | 'rock_drake' | 'mountain_ogre'
+  | 'poison_slime' | 'slimeling' | 'swamp_lizard' | 'undead_soldier' | 'marsh_witch' | 'giant_leech' | 'hydra'
+  | 'frost_wolf' | 'ice_elemental' | 'snow_troll' | 'frost_wyvern' | 'ice_golem' | 'frozen_knight'
+  | 'sand_scorpion' | 'desert_bandit' | 'sand_worm' | 'sun_elemental' | 'desert_guardian'
+  | 'reef_crab' | 'drowned_sailor' | 'siren' | 'sea_serpent' | 'abyss_kraken'
+  | 'fire_elemental' | 'lava_slime' | 'magma_golem' | 'infernal_hound' | 'fire_drake' | 'volcano_titan'
+  | 'shadow_creature' | 'skeleton_warrior' | 'skeleton_archer' | 'dark_mage' | 'death_knight' | 'lich_king'
+  | 'celestial_guardian' | 'astral_spirit' | 'divine_sentinel' | 'celestial_titan' | 'crystal_dragon'
+  | 'treasure_goblin' | 'trial_wraith';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
 export type BiomeId = 'forest' | 'rocky' | 'meadow';
@@ -148,6 +159,12 @@ export type ItemId =
   | 'shadow_essence'
   | 'golem_core'
   | 'bone_dust'
+  // Rework phase 6 (bestiary): monster materials.
+  | 'spider_silk'
+  | 'troll_blood'
+  | 'drake_scale'
+  | 'slime_gel'
+  | 'ectoplasm'
   | 'antidote'
   | 'reforge_stone'
   // Evolution scrolls (Cuộn tiến hóa), one per class stage 2–4 (shared/class/index.ts STAGE_NEEDS).

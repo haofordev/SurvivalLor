@@ -75,6 +75,7 @@ const CONTROLS: [string, string][] = [
   ['M', 'Bản đồ lớn: kéo để di chuyển, con lăn / ＋ － để phóng to, bấm một địa điểm để xem thông tin; có ranh giới và cấp của 10 vùng'],
   ['L', 'Sổ nhiệm vụ: cốt truyện, nhiệm vụ phụ của NPC, 📍 xem trên bản đồ'],
   ['N', 'Nhật ký: lời người đi trước, chương truyện'],
+  ['Y', 'Sổ quái: quái từng gặp theo vùng, họ, nguyên tố, điểm yếu, kháng, đồ rơi'],
   ['T', 'Thiên phú: bậc F → SSS, học và nâng bằng ✨ tinh hoa, thiên phú từ vòng quay thức tỉnh'],
   ['J', 'Kỹ năng của mọi lớp bạn đã qua: xem số liệu, nâng bằng 🧩 Mảnh kỹ năng, gắn vào ô Q / Z / X / V'],
   ['G', 'Thành (lập thành, mời bạn bè)'],
@@ -84,7 +85,8 @@ const CONTROLS: [string, string][] = [
   ['Enter', 'Trò chuyện (Tab: đổi kênh Tất cả / Chợ / Thành)'],
   ['/nick <biệt danh>', 'Gõ trong chat để đổi biệt danh (/nick để xóa)'],
   ['H', 'Ẩn / hiện bảng này'],
-  ['Esc', 'Đóng bảng'],
+  ['☰ (góc trên phải)', 'Menu: mọi bảng theo nhóm kèm phím tắt; 📌 ghim tối đa 6 bảng hay dùng thành nút cạnh ☰; 🖥️ Giao diện HUD (cỡ chữ, độ trong, bản đồ nhỏ, ẩn / hiện từng phần, chế độ gọn)'],
+  ['Esc', 'Đóng menu, rồi đóng bảng'],
 ];
 
 const pct = (x: number) => Math.round(x * 100);
@@ -283,7 +285,8 @@ export class HelpPanel extends Panel {
         el('div', {
           text: `🏹 Cung và nỏ bắn xa, mỗi phát tốn 1 mũi tên ${ITEMS.arrow.icon} (chế ở ${STATIONS.workbench.icon} ${STATIONS.workbench.name}); trượng, đũa, ma thư bắn phép không cần đạn. Đứng sau tường bắn ra để thủ nhà.`,
         }),
-        el('div', { text: '⚠ Biểu tượng cảnh báo hiện ở góc trên màn hình (quái đánh nhà, vùng nguy hiểm, đói, khát…): rê chuột hoặc chạm vào để xem chi tiết. Viền đỏ mờ quanh màn hình nghĩa là đang nguy hiểm.' }),
+        el('div', { text: '⚠ Biểu tượng cảnh báo hiện dưới đồng hồ ở giữa trên màn hình (quái đánh nhà, vùng nguy hiểm…): rê chuột hoặc chạm vào để xem chi tiết. Cảnh báo sinh tồn nguy hiểm (khát, đói, rét, kiệt sức, nhiễm trùng) ở lại tới khi hết. Viền đỏ mờ quanh màn hình nghĩa là đang nguy hiểm.' }),
+        el('div', { text: '🖥️ Màn hình: góc trên trái là máu, thể lực và đói, khát, mệt (thanh nhỏ, đổi màu khi thấp; ▾ để hiện số); dưới đó là nhiệm vụ đang làm (▾ mở chi tiết, ✕ ẩn). Giữa trên là đồng hồ: bấm để xem trời tối sau bao lâu, thời tiết, người online. Thông báo hiện dưới ☰; lỗi ngắn hiện ngay trên thanh công cụ. Dòng [E] … ở dưới cho biết bấm E lúc này sẽ làm gì. Đang đánh nhau, xây, chế tạo hay nói chuyện thì HUD tự gọn lại.' }),
         el('div', { text: '🗺️ Bản đồ (M) chỉ hiện những chỗ bạn hoặc người cùng thành đã đi qua. Đi tới gần một địa điểm (làng, mỏ, tàn tích…) là khám phá nó. Quái khác nhau theo vùng: rừng, núi, sông, đồng cỏ, thành phố hoang, vùng hoang dã.' }),
         el('div', {
           text: `👨‍🌾 NPC ở các khu định cư: bấm E để nói chuyện, nhận nhiệm vụ phụ (tối đa ${QUEST_MAX_ACTIVE} cùng lúc), trả nhiệm vụ, chữa thương, mua bản đồ vùng, rèn đồ. ❗ trên đầu là có nhiệm vụ mới, ❓ là có nhiệm vụ để trả.`,
@@ -292,6 +295,9 @@ export class HelpPanel extends Panel {
           text: `🌉 Cầu gãy (dấu X đỏ trên bản đồ): đứng sát bấm E để sửa (${Object.entries(BRIDGE_REPAIR_COST).map(([k, n]) => `${n} ${ITEMS[k as keyof typeof ITEMS]?.name.toLowerCase() ?? k}`).join(', ')}). ⛵ Thuyền (đóng ở 🪑 Xưởng mộc khi có bản thiết kế) để qua sông, ra đảo. 🗝️ Thẻ từ mở cửa phòng thí nghiệm.`,
         }),
         el('div', { text: '📜 Ghi chép: tờ giấy rải rác trên bản đồ kể chuyện thế giới cũ. Đọc rồi thì xem lại ở Nhật ký (N).' }),
+        // Rework phase 6 (agent C): elements, weak / resist, behaviors, bestiary.
+        el('div', { text: '📖 Nguyên tố: đòn đánh mang nguyên tố (⚔️ vật lý, 🔥 lửa, ❄️ băng, ⚡ sét, ✨ thánh, 🌑 bóng tối, ☠️ độc, 🍃 tự nhiên). Rê chuột lên quái để xem điểm yếu (yếu ×1,5: nhận thêm) và kháng (×0,5: nhận ít đi, miễn: không mất máu). Số sát thương có ▲ là trúng điểm yếu, ▼ là bị kháng.' }),
+        el('div', { text: '🐾 Mỗi loại quái có nét riêng: trung lập (chỉ đánh khi bị chọc), chữa cho đồng loại (hạ nó trước), tách đôi khi chết, đào đất (ụ đất, chưa đánh được), húc lao (vạch đỏ: tránh sang bên), đi theo bầy, tự hồi máu (đốt lửa để chặn), khiên phía trước (đánh sau lưng), ăn trộm xu. Quái ✨ hiếm được báo trong chat. Sổ quái (Y) ghi lại mọi loại bạn đã gặp.' }),
         this.earlyTip,
         el('div', {
           text: `👹 Ổ quái: mỗi ổ có độ nguy hiểm (💀 1–5) và mục tiêu riêng (phá lõi ổ, đập trứng, phá cột tà thuật, hạ Chúa ổ). Bấm E ở cửa ổ để vào. Dọn xong thì ổ không bao giờ mọc lại; ai góp từ ${pct(LAIR_REWARD_MIN_SHARE)}% sức được rương thưởng riêng ở cửa ổ (E để nhận), và cổng hầm ngục ở đó mở mãi mãi.`,

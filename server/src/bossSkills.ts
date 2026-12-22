@@ -5,7 +5,7 @@
  * rage, maybe a new skill; true = the boss is casting now). resetBossSkills when the boss heals to full.
  * Monster AI reads bossRage (enraged speed and attack rate) and bossReach (shared) in engage().
  */
-import { BOSS_SKILLS, MONSTERS, type BossSkills, type MonsterKind } from '../../shared/index';
+import { BOSS_SKILLS, MONSTERS, type BossSkills, type BossSpecial, type MonsterKind, type StatusId } from '../../shared/index';
 import { monsterHitsPlayer } from './combat';
 import type { Game } from './game';
 import { log } from './log';
@@ -52,6 +52,10 @@ interface Zone {
   at: number;
   dmg: number;
   pool?: boolean;
+  /** Status on every player hit (special skills). */
+  status?: { id: StatusId; dur: number; power: number };
+  /** A lasting pool here afterwards (special 'lava'): `dur` s of `status` every POOL_TICK. */
+  lava?: { dur: number; status: { id: StatusId; dur: number; power: number } };
 }
 
 interface Pool {
@@ -61,6 +65,9 @@ interface Pool {
   until: number;
   next: number;
   dps: number;
+  /** Status applied (default poison, power dps). */
+  status?: StatusId;
+  statusDur?: number;
 }
 
 interface SkillState {
@@ -78,6 +85,23 @@ interface SkillState {
   summoned: number;
   enraged: boolean;
   pools: Pool[];
+  /** Special skills (BossSkills.special): next use of each. */
+  nextSpecial: number[];
+  /** In the air (special 'fly') until `until`, then dives on the target's spot. */
+  fly: { until: number; spec: BossSpecial; targetKey: string } | null;
+  /** Special 'shield': takes × shieldTaken until shieldUntil. */
+  shieldUntil: number;
+  shieldTaken: number;
+  /** Special 'phylactery': the monster id while it stands, and whether it was raised already. */
+  phyl: string | null;
+  phylTaken: number;
+  phylDone: boolean;
+}
+
+/** Special status power: damage over time = power × the boss hit per second; slow / weaken = a fraction. */
+function specialStatus(st: { id: StatusId; dur: number; power: number }, hit: number): { id: StatusId; dur: number; power: number } {
+  const dot = st.id === 'poison' || st.id === 'burn' || st.id === 'bleed' || st.id === 'curse';
+  return { id: st.id, dur: st.dur, power: dot ? st.power * hit : st.power };
 }
 
 /** Seconds without a target after which the next fight starts with fresh skill timers. */
@@ -93,12 +117,16 @@ function freshTimers(st: SkillState, sk: BossSkills, now: number): void {
   st.nextSlam = now + (sk.slam?.every ?? 0) * 0.5;
   st.nextCharge = now + (sk.charge?.every ?? 0) * 0.4;
   st.nextThrow = now + (sk.throw?.every ?? 0) * 0.5;
+  st.nextSpecial = (sk.special ?? []).map((sp, i) => now + sp.every * (0.35 + 0.15 * i));
 }
 
 function stateOf(m: Monster, sk: BossSkills, now: number): SkillState {
   let st = states.get(m);
   if (!st) {
-    st = { nextSlam: 0, nextCharge: 0, nextThrow: 0, lastFight: now, zones: [], castUntil: 0, charge: null, summoned: 0, enraged: false, pools: [] };
+    st = {
+      nextSlam: 0, nextCharge: 0, nextThrow: 0, lastFight: now, zones: [], castUntil: 0, charge: null, summoned: 0, enraged: false, pools: [],
+      nextSpecial: [], fly: null, shieldUntil: 0, shieldTaken: 1, phyl: null, phylTaken: 1, phylDone: false,
+    };
     freshTimers(st, sk, now);
     states.set(m, st);
   }
@@ -113,10 +141,28 @@ function say(game: Game, m: Monster, text: string): void {
   game.sendNear(m.x, m.y, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y - 1), text });
 }
 
-function hitPlayersIn(game: Game, m: Monster, players: Player[], x: number, y: number, r: number, dmg: number, by: string): void {
+function hitPlayersIn(game: Game, m: Monster, players: Player[], x: number, y: number, r: number, dmg: number, by: string, status?: Zone['status']): void {
   game.minions.areaHit(m, x, y, r, dmg);
   // Boss skills: the boss hit cap (COMBAT.bossHitCapFraction, monsterHitsPlayer knows bosses).
-  for (const p of players) if (!p.dead && !p.dungeon && Math.hypot(p.x - x, p.y - y) <= r) monsterHitsPlayer(game, m, p, dmg, by);
+  for (const p of players) {
+    if (p.dead || p.dungeon || Math.hypot(p.x - x, p.y - y) > r) continue;
+    const dealt = monsterHitsPlayer(game, m, p, dmg, by);
+    if (dealt > 0 && status && !p.dead) applyStatus(game, { kind: 'player', p }, status.id, status.dur, status.power, m.id);
+  }
+}
+
+/** Damage taken multiplier of a boss now: special 'shield' and 'phylactery' (combat.ts damageMonster). 1 for every other monster. */
+export function bossTakenMult(game: Game, m: Monster): number {
+  const st = states.get(m);
+  if (!st) return 1;
+  let k = 1;
+  if (st.shieldUntil > game.world.simTime) k *= st.shieldTaken;
+  if (st.phyl) {
+    const o = game.monsters.get(st.phyl);
+    if (o && o.hp > 0) k *= st.phylTaken;
+    else st.phyl = null;
+  }
+  return k;
 }
 
 /** The boss's phase (m.phase, kept by monsterai.ts bossTick; from hp when missing). */
@@ -149,10 +195,15 @@ export function tickBossSkills(game: Game, m: Monster, players: Player[], dt: nu
   if (st.zones.length) {
     st.zones = st.zones.filter((z) => {
       if (now < z.at) return true;
-      hitPlayersIn(game, m, players, z.x, z.y, z.r, z.dmg, `${m.kind} skill`);
+      hitPlayersIn(game, m, players, z.x, z.y, z.r, z.dmg, `${m.kind} skill`, z.status);
       if (z.pool) {
         st.pools.push({ x: z.x, y: z.y, r: z.r, until: now + POOL_SEC, next: now, dps: (z.dmg / 1.5) * POOL_DPS });
         game.sendNear(z.x, z.y, { t: 'fx', kind: 'poison', x: round2(z.x), y: round2(z.y), r: z.r, dur: POOL_SEC });
+      }
+      if (z.lava) {
+        const sts = z.lava.status;
+        st.pools.push({ x: z.x, y: z.y, r: z.r, until: now + z.lava.dur, next: now + POOL_TICK, dps: sts.power, status: sts.id, statusDur: sts.dur });
+        game.sendNear(z.x, z.y, { t: 'fx', kind: 'zone', x: round2(z.x), y: round2(z.y), r: z.r, dur: z.lava.dur, skin: sts.id === 'burn' ? 'fire' : 'poison' });
       }
       return false;
     });
@@ -164,11 +215,36 @@ export function tickBossSkills(game: Game, m: Monster, players: Player[], dt: nu
         pl.next = now + POOL_TICK;
         for (const p of players) {
           if (p.dead || p.dungeon || Math.hypot(p.x - pl.x, p.y - pl.y) > pl.r) continue;
-          applyStatus(game, { kind: 'player', p }, 'poison', POOL_POISON_SEC, pl.dps, m.id);
+          applyStatus(game, { kind: 'player', p }, pl.status ?? 'poison', pl.statusDur ?? POOL_POISON_SEC, pl.dps, m.id);
         }
       }
       return true;
     });
+  }
+  if (st.fly) {
+    // In the air: cannot be hit, drifts after its target, then dives on its spot.
+    const f = st.fly;
+    const t = game.players.get(f.targetKey);
+    if (now < f.until && t && !t.dead && !t.dungeon) {
+      game.mobs.moveTo(m, t.x, t.y, MONSTERS[m.kind].speed * 1.3 * dt);
+      if (f.until - now <= f.spec.delay && !st.zones.some((z) => z.at === f.until)) {
+        st.zones.push({ x: t.x, y: t.y, r: f.spec.r, at: f.until, dmg: MONSTERS[m.kind].damage * m.dmgMult * f.spec.mult });
+        telegraph(game, t.x, t.y, f.spec.r, f.until - now);
+      }
+      return true;
+    }
+    // Lands where the dive was marked (or where it is).
+    const z = st.zones.find((q) => q.at === f.until);
+    if (z) {
+      m.x = z.x;
+      m.y = z.y;
+    }
+    st.fly = null;
+    m.untargetable = false;
+    m.hidden = false;
+    st.castUntil = now + CHARGE_RECOVER;
+    say(game, m, '💥');
+    return true;
   }
   const c = st.charge;
   if (c && sk.charge) {
@@ -277,5 +353,105 @@ export function startBossSkill(game: Game, m: Monster, target: Player, dist: num
     }
     // Throwing does not stop it.
   }
+  return startSpecial(game, m, sk, st, target, dist, phase, rate, hit);
+}
+
+/** One of the boss's special skills (BossSkills.special), if one is ready. True = it casts now. */
+function startSpecial(game: Game, m: Monster, sk: BossSkills, st: SkillState, target: Player, dist: number, phase: number, rate: number, hit: number): boolean {
+  const list = sk.special;
+  if (!list) return false;
+  const now = game.world.simTime;
+  for (let i = 0; i < list.length; i++) {
+    const sp = list[i]!;
+    if (phase < (sp.from ?? 1) || (sp.id !== 'phylactery' && now < (st.nextSpecial[i] ?? 0)) || dist > sp.range) continue;
+    if (sp.id === 'phylactery') {
+      if (st.phylDone) continue;
+      st.phylDone = true;
+      const kind = sp.kind ?? 'lair_totem';
+      let made: Monster | null = null;
+      game.mobs.spawnAround(kind, m.x, m.y, 1, 3, 5, { noBurn: true, noTier: true, minionOf: m.id, level: m.baseLv, onSpawn: (z) => (made = z) });
+      const o = made as Monster | null;
+      if (o) {
+        o.name = 'Hộp hồn';
+        st.phyl = o.id;
+        st.phylTaken = sp.taken ?? 0.1;
+        game.sendNear(o.x, o.y, { t: 'fx', kind: 'summon', x: round2(o.x), y: round2(o.y) });
+        say(game, m, sp.name);
+      }
+      continue;
+    }
+    st.nextSpecial[i] = now + sp.every / rate;
+    const status = sp.status ? specialStatus(sp.status, hit) : undefined;
+    const dmg = hit * sp.mult;
+    const push = (x: number, y: number, r: number, delay: number, lava?: Zone['lava']): void => {
+      st.zones.push({ x, y, r, at: now + delay, dmg, status, lava });
+      telegraph(game, x, y, r, delay);
+    };
+    const ang = Math.atan2(target.y - m.y, target.x - m.x);
+    m.a = ang;
+    switch (sp.id) {
+      case 'breath': {
+        // A cone: circles along the line, growing.
+        const n = sp.n ?? 5;
+        for (let k = 0; k < n; k++) {
+          const d = 1 + ((sp.range - 1) * (k + 0.5)) / n;
+          const r = sp.r * (0.7 + (0.8 * k) / Math.max(1, n - 1));
+          push(m.x + Math.cos(ang) * d, m.y + Math.sin(ang) * d, r, sp.delay + k * 0.05);
+        }
+        st.castUntil = now + sp.delay + 0.3;
+        break;
+      }
+      case 'heads': {
+        const n = sp.n ?? 3;
+        for (let k = 0; k < n; k++) {
+          const a = ang + (k - (n - 1) / 2) * 0.55;
+          const d = Math.min(sp.range - 0.5, Math.max(1.6, dist));
+          push(m.x + Math.cos(a) * d, m.y + Math.sin(a) * d, sp.r, sp.delay + k * 0.2);
+        }
+        st.castUntil = now + sp.delay + 0.2 * n;
+        break;
+      }
+      case 'nova':
+        push(m.x, m.y, sp.r, sp.delay);
+        st.castUntil = now + sp.delay;
+        break;
+      case 'rain':
+      case 'lava': {
+        const n = sp.n ?? 3;
+        for (let k = 0; k < n; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const off = k === 0 ? 0 : (sp.spread ?? 2) * (0.5 + Math.random() * 0.5);
+          const lava = sp.id === 'lava' && sp.status ? { dur: sp.dur ?? 5, status: specialStatus(sp.status, hit) } : undefined;
+          push(target.x + Math.cos(a) * off, target.y + Math.sin(a) * off, sp.r, sp.delay + k * 0.25, lava);
+        }
+        break; // casting from where it stands, it keeps fighting
+      }
+      case 'roots': {
+        for (const p of game.worldPlayers()) {
+          if (p.dead || Math.hypot(p.x - m.x, p.y - m.y) > sp.range) continue;
+          push(p.x, p.y, sp.r, sp.delay);
+          game.sendNear(p.x, p.y, { t: 'fx', kind: 'roots', x: round2(p.x), y: round2(p.y), r: sp.r, dur: sp.delay });
+        }
+        break;
+      }
+      case 'shield':
+        st.shieldUntil = now + (sp.dur ?? 5);
+        st.shieldTaken = sp.taken ?? 0.25;
+        game.sendNear(m.x, m.y, { t: 'fx', kind: 'shield', x: round2(m.x), y: round2(m.y), r: monsterRadiusOf(m) + 0.6, dur: sp.dur ?? 5 });
+        break;
+      case 'fly':
+        st.fly = { until: now + (sp.dur ?? 3.5), spec: sp, targetKey: target.key };
+        m.untargetable = true;
+        m.hidden = true;
+        break;
+    }
+    say(game, m, sp.name);
+    log(`${MONSTERS[m.kind].name}: ${sp.id}`);
+    return sp.id === 'breath' || sp.id === 'heads' || sp.id === 'nova' || sp.id === 'fly';
+  }
   return false;
+}
+
+function monsterRadiusOf(m: Monster): number {
+  return MONSTERS[m.kind].radius ?? 0.5;
 }

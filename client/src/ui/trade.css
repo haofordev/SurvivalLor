@@ -2,16 +2,6 @@
 
 /* ------------------------------------------------------------ HUD online counter */
 
-.info-item.clickable {
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.info-item.clickable:hover {
-  border-color: var(--accent);
-  background: rgba(70, 54, 30, 0.85);
-}
-
 /* ------------------------------------------------------------ craft lock */
 
 /* ------------------------------------------------------------ player list */

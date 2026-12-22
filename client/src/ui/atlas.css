@@ -2,13 +2,6 @@
 
 /* ------------------------------------------------------------ HUD alerts (SelfState.alerts) */
 
-.alert-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  pointer-events: auto;
-}
-
 .alert-ico {
   display: inline-flex;
   align-items: center;

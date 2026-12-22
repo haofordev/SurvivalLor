@@ -4,6 +4,31 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-22 · Giao diện gọn hơn
+
+- **Máu, thể lực, đói, khát, mệt** gom ở góc trên trái thành thanh nhỏ, đổi màu khi thấp. Bấm ▾ để hiện số.
+- **☰ Menu** (góc trên phải) thay lưới nút bên phải: mọi bảng theo nhóm kèm phím tắt. Bấm 📌 để ghim tối đa 6 bảng hay dùng thành nút cạnh ☰.
+- **Nhiệm vụ đang làm** gọn dưới thanh chỉ số: ▾ mở chi tiết, ✕ ẩn.
+- **Đồng hồ** ở giữa trên: bấm để xem bao lâu nữa trời tối, thời tiết, người online.
+- **Thanh kỹ năng và thanh công cụ** chung một hàng ở dưới. Bản đồ nhỏ nằm góc dưới phải.
+- Dòng **[E] …** cho biết bấm E lúc này sẽ làm gì.
+- **Thông báo** gom dưới ☰, trùng thì gộp. Lỗi ngắn hiện ngay trên thanh công cụ.
+- Đang đánh nhau, xây, chế tạo hay nói chuyện thì HUD tự gọn lại.
+- **🖥️ Giao diện HUD** (trong ☰): cỡ chữ, độ trong, bản đồ nhỏ, ẩn / hiện từng phần, chế độ gọn. Lưu riêng cho từng tài khoản trên trình duyệt.
+
+## 2026-12-22 · Quái theo vùng
+
+- **54 loại quái mới**, mỗi vùng một bộ riêng: heo rừng húc, sói đi bầy, nhện độc phục kích, chất nhờn tách đôi, giun cát đào đất, phù thủy chữa cho đồng bọn, troll tự hồi máu, cướp sa mạc trộm xu, hiệp sĩ có khiên…
+- **Nguyên tố:** mỗi đòn mang một hệ (lửa, băng, sét, thánh, bóng tối, độc, tự nhiên). Quái có điểm yếu và kháng riêng: số sát thương hiện ▲ khi trúng điểm yếu, ▼ khi bị kháng.
+  - Troll chỉ ngừng hồi máu khi trúng lửa.
+  - Golem có khiên phía trước: đánh từ sau lưng.
+- **Chúa vùng** có hình và kỹ năng riêng: Cây Cổ Thụ, Rắn Nhiều Đầu, Rồng Băng, Vua Xác Ướp với hộp hồn phải phá trước…
+- **🐉 Rồng Pha Lê:** boss thế giới bay giữa các đảo Thiên Không.
+- **✨ Yêu tinh kho báu:** hiếm, chạy trốn, hạ được thì nhiều xu.
+- **Bóng ma thử thách:** xuất hiện ban đêm khi bạn đang làm thử thách tiến hóa, tính như một boss.
+- **📖 Sổ quái** (phím Y): xem quái từng vùng đã gặp, điểm yếu, đồ rơi.
+- Thẻ mục tiêu ghi họ quái, hệ đòn đánh, điểm yếu và cách nó đánh.
+
 ## 2026-12-22 · Thế giới mười vùng
 
 Bản này chơi lại từ đầu trên thế giới mới, lớn gấp 4. Tài khoản, mật khẩu, biệt danh giữ nguyên.

@@ -1,118 +1,11 @@
 /* Survival UI (2026-12-18): HUD vitals, weather, sleep overlay, structures, placement ghost, journal, changelog. */
 
 /* ---- HUD bars and readout */
-.bar-thirst .bar-fill {
-  background: linear-gradient(#6ab8f0, #2f78b8);
-}
-
-.bar-rest .bar-fill {
-  background: linear-gradient(#b8a0e8, #7458b0);
-}
-
-.surv-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-left: 27px;
-  pointer-events: auto;
-}
-
-.surv-chip {
-  padding: 1px 7px;
-  border-radius: 9px;
-  font-size: 12px;
-  font-weight: 700;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #e8f0d8;
-  text-shadow: 0 1px 2px #000;
-  white-space: nowrap;
-}
-
-.surv-temp.cold {
-  color: #8fd0ff;
-  border-color: #4f8fc8;
-}
-
-.surv-temp.hot {
-  color: #ffb070;
-  border-color: #c86a30;
-}
-
-.surv-wet {
-  color: #a8d8ff;
-}
-
-.surv-conds {
-  display: inline-flex;
-  gap: 3px;
-}
-
-.surv-cond {
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  font-family: var(--emoji);
-  font-size: 13px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-}
-
-.surv-cond.bad {
-  border-color: #c85050;
-  animation: surv-pulse 1.6s ease-in-out infinite;
-}
-
-.surv-cond.good {
-  border-color: #5fb060;
-}
 
 @keyframes surv-pulse {
   50% {
     box-shadow: 0 0 6px rgba(230, 80, 80, 0.8);
   }
-}
-
-.weather-badge {
-  pointer-events: auto;
-  padding: 4px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  background: rgba(20, 30, 44, 0.82);
-  border: 1px solid #4a6078;
-  color: #e0ecf8;
-  text-shadow: 0 1px 2px #000;
-}
-
-.weather-badge[data-w='storm'],
-.weather-badge[data-w='heavy_rain'] {
-  border-color: #6a88c8;
-  background: rgba(24, 30, 60, 0.88);
-}
-
-.weather-badge[data-w='cold'] {
-  border-color: #8fd0ff;
-}
-
-.weather-badge[data-w='heat'] {
-  border-color: #e08a40;
-  background: rgba(60, 30, 14, 0.85);
-}
-
-.story-chapter {
-  font-size: 11px;
-  font-weight: 600;
-  color: #c9b48a;
-  letter-spacing: 0.02em;
-}
-
-.btn-changelog {
-  position: relative;
 }
 
 /* ---- sleep overlay */

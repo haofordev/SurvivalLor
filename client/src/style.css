@@ -600,70 +600,7 @@ canvas.view {
   cursor: crosshair;
 }
 
-/* HUD sized by the square view, not the window (the window can be much wider than the view).
-   `.game` prefix: these must beat the base rules that come later in this file and in minimap.css. */
-@container view (max-width: 1000px) {
-  .game .menu-label {
-    display: none;
-  }
-  .game .menu-btn {
-    width: auto;
-  }
-  .game .banner-text {
-    font-size: 30px;
-  }
-  .game .minimap {
-    width: 144px;
-  }
-  .game .minimap-canvas {
-    width: 132px;
-    height: 132px;
-  }
-  .game .chat-overlay {
-    bottom: 96px;
-    width: min(380px, 46cqw);
-  }
-}
-
-/* Small views (laptops: 1366×768 or 125% scaling give a square of about 650–730 px). */
-@container view (max-width: 780px) {
-  .game .side-menu {
-    display: grid;
-    grid-template-columns: repeat(2, auto);
-    gap: 5px;
-  }
-  .game .hotbar .slot {
-    width: 46px;
-    height: 46px;
-  }
-  .game .minimap {
-    width: 120px;
-  }
-  .game .minimap-canvas {
-    width: 108px;
-    height: 108px;
-  }
-  .game .chat-overlay {
-    bottom: 80px;
-  }
-  .game .mode-bar {
-    bottom: 158px;
-  }
-  /* Two menu columns: badges on the top-right corner so they don't cover the button on their left. */
-  .game .menu-dot {
-    left: auto;
-    right: -5px;
-    min-width: 16px;
-    height: 16px;
-    font-size: 10px;
-  }
-}
-
-@container view (max-width: 720px) {
-  .game .bars {
-    width: 170px;
-  }
-}
+/* HUD positions, sizes and breakpoints: ui/hud/hud.css (HUD redesign 2026-12-22). */
 
 canvas.view.mode-build {
   cursor: cell;
@@ -708,83 +645,6 @@ canvas.view.mode-demolish {
 
 /* stat bars */
 
-.bars {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 230px;
-}
-
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.bar-icon {
-  width: 20px;
-  text-align: center;
-  font-family: var(--emoji);
-  font-size: 16px;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
-}
-
-.bar-track {
-  position: relative;
-  flex: 1;
-  height: 20px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-
-.bar-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 100%;
-  transition: width 0.25s ease-out;
-}
-
-.bar-hp .bar-fill {
-  background: linear-gradient(#e86060, #b83030);
-}
-
-.bar-hunger .bar-fill {
-  background: linear-gradient(#e8b050, #b87820);
-}
-
-.bar-stamina .bar-fill {
-  background: linear-gradient(#e8e070, #a8a028);
-}
-
-.bar-label,
-.bar-text {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  font-size: 12px;
-  font-weight: 700;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-}
-
-.bar-label {
-  left: 8px;
-}
-
-.bar-text {
-  right: 8px;
-}
-
-.bar.low .bar-track {
-  animation: lowpulse 0.9s ease-in-out infinite alternate;
-}
-
 @keyframes lowpulse {
   from {
     box-shadow: 0 0 0 0 rgba(255, 60, 60, 0);
@@ -796,72 +656,7 @@ canvas.view.mode-demolish {
 
 /* top-right info */
 
-.top-right {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.info {
-  display: flex;
-  gap: 6px;
-}
-
-.info-item {
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  font-weight: 600;
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.info-item.clock {
-  color: #fff3c8;
-}
-
-.info-item.clock.night {
-  color: #c9d6ff;
-}
-
-.info-item.bad {
-  color: #ffb0a0;
-}
-
-.top-buttons {
-  display: flex;
-  gap: 6px;
-}
-
-.top-buttons .btn {
-  background: rgba(20, 18, 14, 0.8);
-}
-
 /* mode bar */
-
-.mode-bar {
-  position: absolute;
-  left: 50%;
-  /* Above the combat dock (status chips + skill bar, ui/skills.css), which sits above the hotbar. */
-  bottom: 182px;
-  transform: translateX(-50%);
-  padding: 7px 14px;
-  border-radius: 8px;
-  background: rgba(20, 18, 14, 0.88);
-  border: 1px solid var(--accent);
-  color: #ffe2a8;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  max-width: 94vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 /* slots (hotbar + inventory) */
 
@@ -1360,105 +1155,6 @@ select option {
 
 /* ------------------------------------------------------------ HUD: level / XP, side menu, badges */
 
-.xp-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.level-badge {
-  flex: none;
-  min-width: 48px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: linear-gradient(#3b5fa0, #22386a);
-  border: 1px solid #6f95d8;
-  color: #e8f0ff;
-  font-size: 12px;
-  font-weight: 800;
-  text-align: center;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
-}
-
-.xp-track {
-  position: relative;
-  flex: 1;
-  height: 12px;
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(143, 208, 255, 0.25);
-  overflow: hidden;
-}
-
-.xp-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 0;
-  background: linear-gradient(90deg, #4f8de0, #8fd0ff);
-  transition: width 0.35s ease-out;
-}
-
-.xp-text {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  font-weight: 700;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
-}
-
-.side-menu {
-  position: absolute;
-  right: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.menu-btn {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 138px;
-  padding: 5px 8px;
-  border-radius: 9px;
-  border: 1px solid rgba(140, 110, 70, 0.45);
-  background: rgba(20, 18, 14, 0.78);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
-}
-
-.menu-btn:hover {
-  border-color: var(--accent);
-  background: rgba(70, 54, 30, 0.88);
-}
-
-.menu-icon {
-  width: 20px;
-  font-family: var(--emoji);
-  font-size: 16px;
-  text-align: center;
-}
-
-.menu-label {
-  flex: 1;
-  text-align: left;
-}
-
-.menu-btn kbd {
-  font-size: 11px;
-  padding: 0 6px;
-  border-bottom-width: 2px;
-}
-
 .menu-dot {
   position: absolute;
   top: -6px;
@@ -1485,24 +1181,6 @@ select option {
   100% {
     box-shadow: 0 0 0 10px rgba(255, 207, 63, 0);
   }
-}
-
-.info-item.clock.blood {
-  color: #ffb0b0;
-  border-color: rgba(220, 40, 40, 0.6);
-  background: rgba(60, 4, 8, 0.7);
-}
-
-.blood-badge {
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: linear-gradient(rgba(120, 10, 18, 0.88), rgba(70, 4, 10, 0.88));
-  border: 1px solid #d23a3a;
-  color: #ffd6d6;
-  font-weight: 700;
-  font-size: 13px;
-  box-shadow: 0 0 14px rgba(220, 30, 30, 0.35);
-  animation: pulse 1.4s ease-in-out infinite alternate;
 }
 
 /* night fog (màn sương): outside every fence at night */
@@ -2472,9 +2150,6 @@ select option {
 }
 
 @media (max-width: 720px) {
-  .bars {
-    width: 170px;
-  }
   .slot {
     width: 46px;
     height: 46px;
@@ -2487,12 +2162,6 @@ select option {
 @media (max-width: 900px) {
   .talent-cols {
     grid-template-columns: repeat(2, 1fr);
-  }
-  .menu-label {
-    display: none;
-  }
-  .menu-btn {
-    width: auto;
   }
   .banner-text {
     font-size: 30px;
@@ -2535,72 +2204,7 @@ select option {
 
 /* ------------------------------------------------------------ v3: house mode */
 
-.hud .level-badge,
-.hud .innate-chip {
-  pointer-events: auto;
-  cursor: help;
-}
-
-.innate-chip {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 6px;
-  background: linear-gradient(#6a3fa0, #3c2266);
-  border: 1px solid #b48ae8;
-  font-family: var(--emoji);
-  font-size: 12px;
-  line-height: 16px;
-  box-shadow: 0 0 8px rgba(180, 138, 232, 0.35);
-}
-
 /* day / night countdown (top-right, under the clock) */
-
-.countdown {
-  padding: 6px 12px;
-  white-space: nowrap;
-  border-radius: 9px;
-  background: rgba(0, 0, 0, 0.6);
-  border: 1px solid rgba(255, 220, 140, 0.35);
-  text-align: right;
-  min-width: 190px;
-}
-
-.countdown-main {
-  font-weight: 800;
-  font-size: 15px;
-  color: #ffe3a0;
-  text-shadow: 0 1px 2px #000;
-  font-variant-numeric: tabular-nums;
-}
-
-.countdown-sub {
-  margin-top: 1px;
-  font-size: 12px;
-  color: #d8ccb2;
-}
-
-.countdown.night {
-  border-color: rgba(140, 170, 255, 0.55);
-  background: rgba(8, 14, 40, 0.72);
-}
-
-.countdown.night .countdown-main {
-  color: #c8d8ff;
-}
-
-.countdown.day .countdown-main {
-  color: #ffe3a0;
-}
-
-.countdown.blood {
-  border-color: #d23a3a;
-  background: rgba(60, 4, 10, 0.78);
-  box-shadow: 0 0 12px rgba(220, 30, 30, 0.35);
-}
-
-.countdown.blood .countdown-main {
-  color: #ffc4c4;
-}
 
 /* days 1–2: monster territory */
 
@@ -2641,76 +2245,6 @@ select option {
 }
 
 /* story tracker (under the stat bars) */
-
-.story-card {
-  margin-top: 4px;
-  padding: 8px 10px 9px;
-  border-radius: 10px;
-  background: rgba(14, 12, 8, 0.72);
-  border: 1px solid rgba(232, 169, 72, 0.45);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 260px;
-}
-
-.story-head {
-  font-weight: 800;
-  font-size: 13px;
-  color: #ffd98a;
-  text-shadow: 0 1px 2px #000;
-}
-
-.story-hint {
-  font-size: 12px;
-  color: #e6dcc6;
-  line-height: 1.35;
-}
-
-.story-progress {
-  position: relative;
-  height: 14px;
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 217, 138, 0.25);
-  overflow: hidden;
-}
-
-.story-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: linear-gradient(#e8b850, #a87a20);
-  transition: width 0.25s ease-out;
-}
-
-.story-progress-text {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 800;
-  text-shadow: 0 1px 2px #000;
-}
-
-.story-reward {
-  font-size: 11.5px;
-  color: #9fd88a;
-}
-
-.story-reward:empty {
-  display: none;
-}
-
-.story-card.done {
-  border-color: rgba(255, 215, 106, 0.8);
-  background: rgba(40, 30, 6, 0.78);
-}
-
-.story-card.flash {
-  animation: storyflash 1.6s ease-out;
-}
 
 @keyframes storyflash {
   0% {
@@ -3053,98 +2587,11 @@ select option {
     --tcb: calc(var(--tc) * 3.8 + 62px); /* 3 button rows + the ☰ 🗺 🎒 💬 row */
   }
 }
-.game-stage.touch .hud .hotbar,
-.game-stage.touch .combat-dock,
-.game-stage.touch .mode-bar,
 .game-stage.touch .chat-overlay {
   margin-bottom: var(--tcb);
 }
 .game-stage.touch .tc-menu {
   bottom: calc(14px + env(safe-area-inset-bottom) + var(--tc) * 3 + 24px);
-}
-.game-stage.touch .game .minimap {
-  display: none;
-}
-.game-stage.touch .game .side-menu {
-  display: none;
-}
-.game-stage.touch.tc-menu-open .game .side-menu {
-  display: grid;
-  grid-template-columns: repeat(2, auto);
-  gap: 6px;
-  z-index: 25;
-  padding: 8px;
-  border-radius: 12px;
-  background: rgba(10, 10, 10, 0.75);
-}
-.game-stage.touch.tc-menu-open .game .side-menu > * {
-  min-height: 44px;
-}
-.game-stage.touch.tc-menu-open .game .side-menu .menu-label {
-  display: inline;
-}
-@container view (max-width: 520px) {
-  .game .bars {
-    width: 150px;
-  }
-  .game .bars {
-    gap: 3px;
-  }
-  .game .story-card {
-    max-width: 200px;
-    pointer-events: auto;
-    cursor: pointer;
-  }
-  .game .story-card:not(.open) {
-    width: 150px;
-    padding: 5px 8px 6px;
-  }
-  .game .story-card:not(.open) .story-hint,
-  .game .story-card:not(.open) .story-reward,
-  .game .story-card:not(.open) .story-chapter {
-    display: none;
-  }
-  .game .story-head,
-  .game .story-hint {
-    font-size: 11px;
-  }
-  .game .banner-text {
-    font-size: 22px;
-  }
-  .game .hotbar .slot {
-    width: 42px;
-    height: 42px;
-  }
-  .game .hotbar {
-    gap: 4px;
-    padding: 4px;
-  }
-  .game .chat-overlay {
-    width: 70cqw;
-    bottom: 172px; /* above the skill bar and the class resource */
-  }
-}
-
-/* Phones held sideways: short screen, the folded quest card and slim bars keep the left side clear of the joystick. */
-@media (orientation: landscape) and (max-height: 520px) {
-  .game-stage.touch .game .bars {
-    gap: 2px;
-    width: 180px;
-  }
-  .game-stage.touch .game .story-card {
-    width: 180px;
-    pointer-events: auto;
-  }
-  .game-stage.touch .game .story-card:not(.open) .story-hint,
-  .game-stage.touch .game .story-card:not(.open) .story-reward,
-  .game-stage.touch .game .story-card:not(.open) .story-chapter {
-    display: none;
-  }
-  .game-stage.touch .game .chat-overlay {
-    left: 210px;
-    width: 34cqw;
-    bottom: 150px;
-  }
 }
 
 /* Agent W (2026-12-18): touch sprint toggle 🏃 (shared/movement.ts) and the sprint HUD chip. */

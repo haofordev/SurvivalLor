@@ -19,7 +19,8 @@ import { hashString, nameHue, rng } from '../util/color';
 import { KeyPacker, SpriteCache } from './art/cache';
 import { ICON } from './art/icons';
 import { HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, weaponTier, type HumanAnim, type HumanSpec } from './art/human';
-import { MONSTER_FRAMES, buildMonster, monsterScale, type MonsterAnim } from './art/monsters';
+import { MONSTER_FRAMES, buildMonster, hasLegacyArt, monsterScale, type MonsterAnim } from './art/monsters';
+import { FALLBACK_ART, beastArt, beastFly, beastHalfW, beastScale, beastTop, buildBeast, isBossDef } from './art/beasts';
 import { MINION_FRAMES, buildMinion, minionHalfW, minionTop, type MinionAnim } from './art/minions';
 import { PPU, hexRgb, packRgb, tintOf, type PixelSprite } from './art/raster';
 import { SKINS, skinOfSkill, type Skin } from './art/skins';
@@ -53,7 +54,7 @@ const FLASH_MS = 180;
 
 /** Top of each figure above its foot, in tiles (labels, HP bars, pick boxes). */
 export const PLAYER_TOP = 1.12;
-export const MONSTER_TOP: Record<MonsterKind, number> = {
+const LEGACY_TOP: Partial<Record<MonsterKind, number>> = {
   zombie: 1.1,
   wolf: 0.78,
   brute: 1.6,
@@ -73,7 +74,7 @@ export const MONSTER_TOP: Record<MonsterKind, number> = {
   lair_totem: 1.7,
 };
 /** Half width of each figure on screen, in tiles (pick boxes). */
-export const MONSTER_HALF_W: Record<MonsterKind, number> = {
+const LEGACY_HALF_W: Partial<Record<MonsterKind, number>> = {
   zombie: 0.36,
   wolf: 0.5,
   brute: 0.55,
@@ -92,8 +93,18 @@ export const MONSTER_HALF_W: Record<MonsterKind, number> = {
   lair_egg: 0.5,
   lair_totem: 0.35,
 };
+/** Every kind: the hand-made sprites' numbers, else the bestiary shape box (art/beasts.ts, rework phase 6). */
+function allKinds(legacy: Partial<Record<MonsterKind, number>>, beast: (k: MonsterKind) => number, dflt: number): Record<MonsterKind, number> {
+  const out = { ...legacy } as Record<MonsterKind, number>;
+  for (const k of new Set([...Object.keys(MONSTERS), ...Object.keys(FALLBACK_ART)]) as Set<MonsterKind>) if (out[k] === undefined) out[k] = beastArt(k) ? beast(k) : dflt;
+  return out;
+}
+export const MONSTER_TOP = allKinds(LEGACY_TOP, beastTop, 1.1);
+export const MONSTER_HALF_W = allKinds(LEGACY_HALF_W, beastHalfW, 0.4);
 /** Flying monsters hover this high (tiles). */
 export const FLY_HEIGHT: Partial<Record<MonsterKind, number>> = { bat: 0.72 };
+for (const k of Object.keys(FALLBACK_ART) as MonsterKind[]) if (beastFly(k) > 0) FLY_HEIGHT[k] = beastFly(k);
+for (const k of Object.keys(MONSTERS) as MonsterKind[]) if (!hasLegacyArt(k) && beastArt(k) && beastFly(k) > 0) FLY_HEIGHT[k] = beastFly(k);
 
 /** Elite / champion monsters are drawn this much bigger. */
 export function tierScale(tier: string | undefined): number {
@@ -102,7 +113,7 @@ export function tierScale(tier: string | undefined): number {
 
 /** Top of a monster in tiles including its tier size. */
 export function monsterTop(kind: MonsterKind, tier?: string): number {
-  return MONSTER_TOP[kind] * tierScale(tier);
+  return (MONSTER_TOP[kind] ?? 1.1) * tierScale(tier);
 }
 
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
@@ -230,7 +241,7 @@ export class Figures {
     const ti = tier === 'elite' ? 1 : tier === 'champion' ? 2 : 0;
     const key = this.keys
       .reset()
-      .add(KIND_INDEX.get(kind) ?? 0, 5)
+      .add(KIND_INDEX.get(kind) ?? 0, 8)
       .add(ti, 2)
       .add(phase, 2)
       .add(dir, 3)
@@ -239,7 +250,8 @@ export class Figures {
     const hit = this.monsters.lookup(key);
     if (hit) return hit;
     if (!this.monsters.allowBuild(force)) return null;
-    const sp = buildMonster(kind, dir, anim, frame, phase, ti === 1 ? ELITE_INK : ti === 2 ? CHAMPION_INK : 0);
+    const ink = ti === 1 ? ELITE_INK : ti === 2 ? CHAMPION_INK : 0;
+    const sp = !hasLegacyArt(kind) && beastArt(kind) ? buildBeast(kind, dir, anim, frame, phase, ink) : buildMonster(kind, dir, anim, frame, phase, ink);
     this.monsters.store(key, sp);
     return sp;
   }
@@ -425,10 +437,11 @@ export class Figures {
     const hurt = fe >= 0 && fe < 150 ? 1 - fe / 150 : 0;
     const wind = st.wind !== undefined && st.wind > 0 && dying < 0;
     const speed = dying >= 0 ? 0 : m.speed;
-    const perTile = kind === 'wolf' || kind === 'corrupted_wolf' ? 3.2 : kind === 'poison_crawler' ? 4.5 : kind === 'deer' ? 2.6 : 3.0;
+    const art = hasLegacyArt(kind) ? null : beastArt(kind);
+    const perTile = kind === 'wolf' || kind === 'corrupted_wolf' ? 3.2 : kind === 'poison_crawler' ? 4.5 : kind === 'deer' ? 2.6 : art ? strideOf(art.shape) / Math.max(0.6, beastScale(kind)) : 3.0;
     const ph = this.stride(a, speed, now, perTile);
     const dir = dir8(m.a);
-    const boss = !!(def.boss || def.nestBoss || def.dungeonBoss);
+    const boss = isBossDef(def);
     const phase = boss ? Math.max(1, Math.min(3, st.phase ?? 1)) : 1;
     let anim: MonsterAnim;
     let frame: number;
@@ -441,7 +454,7 @@ export class Figures {
     } else if (hurt > 0.4) {
       anim = 'hurt';
       frame = 0;
-    } else if (kind === 'bat') {
+    } else if (kind === 'bat' || art?.shape === 'bat' || art?.shape === 'wyvern') {
       anim = 'move';
       frame = Math.floor(now / 55 + a.ph) % MONSTER_FRAMES.move;
     } else if (speed > 0.25) {
@@ -466,7 +479,8 @@ export class Figures {
     if (!hidden) {
       ctx.setTransform(s, 0, 0, s, ax, ay);
       if (enraged) rageAura(ctx, half, now);
-      else if (boss) bossAura(ctx, kind, half, now);
+      else if (boss) bossAura(ctx, kind, half * (def.zoneBoss || def.worldBoss ? 1.25 : 1), now);
+      if ((def.zoneBoss || def.worldBoss) && dying < 0) phaseAura(ctx, kind, half * 0.8, now);
       if (boss && phase >= 3 && dying < 0) phaseAura(ctx, kind, half, now);
       if (st.tier && dying < 0) tierAura(ctx, st.tier, half, now);
       if (st.st && dying < 0) underStatus(ctx, st.st, now, half);
@@ -479,6 +493,12 @@ export class Figures {
     const w = Math.round(sp.w * d);
     const h = Math.round(sp.h * d);
     ctx.imageSmoothingEnabled = false;
+    if (hidden && (def.behavior === 'burrower' || def.burrow)) {
+      // burrowed: a moving dirt mound, never the body (not targetable)
+      dirtMound(ctx, ax, ay, s, half, now, a.ph, speed);
+      ctx.imageSmoothingEnabled = true;
+      return;
+    }
     if (hidden) {
       // ambusher not revealed: a faint shimmer only
       const sh = Math.sin(now * 0.004 + a.ph);
@@ -492,8 +512,16 @@ export class Figures {
     let alpha = alpha0;
     if (dying >= 0) alpha *= Math.max(0, 1 - dying * dying);
     if (st.minion) alpha *= 0.82;
+    const ghost = !!def.evolution;
+    if (ghost) alpha *= 0.5 + 0.12 * Math.sin(now * 0.004 + a.ph);
     ctx.globalAlpha = alpha;
     ctx.drawImage(sp.c, x, y, w, h);
+    if (ghost) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.35;
+      ctx.drawImage(tintOf(sp, art?.glow ?? '#8affd0'), x, y, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+    }
     if (st.minion) {
       ctx.globalAlpha = alpha * 0.35;
       ctx.drawImage(tintOf(sp, '#1a0a2a'), x, y, w, h);
@@ -515,11 +543,13 @@ export class Figures {
     // --- over: wind-up glint, glows (eyes register for the night), statuses, champion embers
     if (wind && sp.pts?.hit) {
       ctx.setTransform(s, 0, 0, s, 0, 0);
-      glint(ctx, (x + sp.pts.hit[0] * d) / s, (y + sp.pts.hit[1] * d) / s, 0.16 * Math.max(0.6, monsterScale(kind) * 0.6), now);
+      glint(ctx, (x + sp.pts.hit[0] * d) / s, (y + sp.pts.hit[1] * d) / s, 0.16 * Math.max(0.6, (art ? beastScale(kind) : monsterScale(kind)) * 0.6), now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     this.glows(ctx, sp, x, y, d, 1);
     if (st.tier === 'champion') embers(ctx, ax, ay, s, half, MONSTER_TOP[kind] * ts, now, hashString(m.id));
+    if (def.rare) sparkles(ctx, ax, ay, s, half, MONSTER_TOP[kind] * ts, now, hashString(m.id));
+    if (def.regen && st.hp < st.maxHp) regenTicks(ctx, ax, ay, s, half, MONSTER_TOP[kind] * ts, now, hashString(m.id), !!st.st?.includes('burn'));
     if (st.st) overStatus(ctx, st.st, ax, ay, s, d, MONSTER_TOP[kind] * ts, now, hashString(m.id));
     ctx.imageSmoothingEnabled = true;
   }
@@ -851,7 +881,14 @@ function rageAura(ctx: CanvasRenderingContext2D, half: number, now: number): voi
   ctx.restore();
 }
 
+/** Walk cycles per tile by shape (legs per stride). */
+function strideOf(shape: string): number {
+  return shape === 'spider' || shape === 'scorpion' || shape === 'crab' ? 4.5 : shape === 'boar' || shape === 'wolf' || shape === 'hound' || shape === 'lizard' ? 3.2 : shape === 'slime' ? 2.2 : 3.0;
+}
+
 function bossRgb(kind: MonsterKind): string {
+  const glow = !hasLegacyArt(kind) ? beastArt(kind)?.glow : undefined;
+  if (glow) return hexRgb(glow).join(',');
   return kind === 'dungeon_lord' ? '150,60,255' : kind === 'guardian' ? '120,230,255' : '210,20,20';
 }
 
@@ -930,6 +967,83 @@ function embers(ctx: CanvasRenderingContext2D, ax: number, ay: number, s: number
   }
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
+}
+
+/** Burrowed monster: a dirt mound with pebbles that wobbles and kicks up dust when it moves (device px). */
+function dirtMound(ctx: CanvasRenderingContext2D, ax: number, ay: number, s: number, half: number, now: number, ph: number, speed: number): void {
+  const moving = speed > 0.2;
+  const r = Math.max(0.32, half * 0.75) * s * ISO_W;
+  const wob = Math.sin(now * (moving ? 0.03 : 0.006) + ph);
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 1.1, r * 0.45, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const hgt = r * (0.42 + 0.06 * wob);
+  ctx.fillStyle = '#6b4c2e';
+  ctx.beginPath();
+  ctx.ellipse(0, -hgt * 0.35, r, hgt, 0, Math.PI, 0);
+  ctx.ellipse(0, -hgt * 0.35, r, r * 0.38, 0, 0, Math.PI);
+  ctx.fill();
+  ctx.fillStyle = '#8a6a42';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.15, -hgt * 0.75, r * 0.55, hgt * 0.45, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#4a3420';
+  for (let i = 0; i < 5; i++) {
+    const a = ph + i * 1.9;
+    ctx.fillRect(Math.round(Math.cos(a) * r * 0.7), Math.round(-hgt * 0.3 + Math.sin(a) * r * 0.2), Math.max(2, r * 0.12), Math.max(2, r * 0.1));
+  }
+  if (moving) {
+    ctx.fillStyle = 'rgba(160,130,90,0.45)';
+    for (let i = 0; i < 4; i++) {
+      const e = (now * 0.002 + i / 4) % 1;
+      ctx.beginPath();
+      ctx.arc((i % 2 ? 1 : -1) * r * (0.8 + e * 0.5), -hgt * 0.2 - e * r * 0.6, r * 0.12 * (1 - e) + 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/** Rare monster: gold sparkles twinkling around the body (device px). */
+function sparkles(ctx: CanvasRenderingContext2D, ax: number, ay: number, s: number, half: number, top: number, now: number, seed: number): void {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 7; i++) {
+    const t = (now * 0.0011 + i / 7 + (seed % 89) / 89) % 1;
+    const a = i * 2.2 + seed + now * 0.0008;
+    const x = ax + Math.cos(a) * half * 1.05 * s * ISO_W;
+    const y = ay - (0.15 + 0.85 * ((i * 0.37 + seed * 0.01) % 1)) * top * ISO_LIFT * s + Math.sin(a) * half * 0.3 * s;
+    const k = Math.sin(t * Math.PI);
+    const r = (2 + 3 * k) * Math.max(1, s / 40);
+    ctx.fillStyle = `rgba(255,224,102,${(0.9 * k).toFixed(3)})`;
+    ctx.fillRect(Math.round(x - r), Math.round(y - 0.5), Math.round(r * 2), Math.max(1, Math.round(r * 0.35)));
+    ctx.fillRect(Math.round(x - 0.5), Math.round(y - r), Math.max(1, Math.round(r * 0.35)), Math.round(r * 2));
+  }
+  ctx.restore();
+}
+
+/** Regenerating monster: small green "+" rising; grey with a flame when fire stops it (device px). */
+function regenTicks(ctx: CanvasRenderingContext2D, ax: number, ay: number, s: number, half: number, top: number, now: number, seed: number, burning: boolean): void {
+  const k = Math.max(1, s / 44);
+  ctx.save();
+  ctx.font = `800 ${Math.round(9 * k + 4)}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  for (let i = 0; i < 3; i++) {
+    const e = (now * 0.0009 + i / 3 + (seed % 53) / 53) % 1;
+    const x = ax + (i - 1) * half * 0.6 * s * ISO_W;
+    const y = ay - (0.4 + e * 0.7) * top * ISO_LIFT * s;
+    ctx.globalAlpha = (1 - e) * (burning ? 0.55 : 0.9);
+    ctx.fillStyle = burning ? '#9a9a9a' : '#6aff7a';
+    ctx.fillText('+', x, y);
+  }
+  if (burning) {
+    ctx.globalAlpha = 0.9;
+    ctx.fillText('🔥', ax + half * 0.9 * s * ISO_W, ay - top * ISO_LIFT * s * 0.7);
+  }
+  ctx.restore();
 }
 
 /** Red four-point glint (monster wind-up), view units. */

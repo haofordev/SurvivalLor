@@ -11,6 +11,8 @@ import { EQ_BASES, EQ_BASE_IDS, EQ_TIERS, EQ_TIER_IDS, eqId, eqName, eqStats, ty
 import { EQ_FAMILIES, PLAN_FAMILIES, PLAN_TIERS, SMITH_MATERIALS, planId, planItem, type PlanId, type PlanItemId, type SmithMaterialId } from './smithing';
 import { CRAFT_STATIONS, STATIONS, type CraftStation, type MadeAt } from './stations';
 import type { HazardKind, ZoneId } from './zones';
+import type { Element, MonsterArt, MonsterFamily } from './bestiary';
+import { BESTIARY_MONSTERS } from './bestiaryMonsters';
 import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
@@ -220,6 +222,12 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   shadow_essence: { id: 'shadow_essence', name: 'Tinh chất bóng tối', icon: '🌑', kind: 'resource', maxStack: STACK_MAX },
   golem_core: { id: 'golem_core', name: 'Lõi người đá', icon: '🗿', kind: 'resource', maxStack: STACK_MAX },
   bone_dust: { id: 'bone_dust', name: 'Bột xương', icon: '🦴', kind: 'resource', maxStack: STACK_MAX },
+  // Rework phase 6 (bestiary): monster materials of the zones, each with a recipe below.
+  spider_silk: { id: 'spider_silk', name: 'Tơ nhện', icon: '🕸️', kind: 'resource', maxStack: STACK_MAX },
+  troll_blood: { id: 'troll_blood', name: 'Máu quỷ núi', icon: '🩸', kind: 'resource', maxStack: STACK_MAX },
+  drake_scale: { id: 'drake_scale', name: 'Vảy rồng', icon: '🐉', kind: 'resource', maxStack: STACK_MAX },
+  slime_gel: { id: 'slime_gel', name: 'Gel nhờn', icon: '🟢', kind: 'resource', maxStack: STACK_MAX },
+  ectoplasm: { id: 'ectoplasm', name: 'Tinh chất ma', icon: '👻', kind: 'resource', maxStack: STACK_MAX },
   /** Antidote: removes poison, bleed and burn from the user (C2S use). */
   antidote: { id: 'antidote', name: 'Thuốc giải', icon: '🧴', kind: 'medical', maxStack: STACK_MAX, heal: 10, cleanse: true },
   /** Reforge stone: re-rolls the affixes of one weapon / gear piece (C2S reforge, rarity.ts). */
@@ -533,7 +541,7 @@ export interface MonsterDef {
    * `ambushRange`, then leaps (`leap`). brute: slow, telegraphed area slam (`slam`). flyer: fast, erratic, ignores
    * other monsters' separation (bat).
    */
-  behavior?: 'melee' | 'ranged' | 'caster' | 'ambush' | 'brute' | 'flyer' | 'passive' | 'static';
+  behavior?: 'melee' | 'ranged' | 'caster' | 'ambush' | 'brute' | 'flyer' | 'passive' | 'static' | 'neutral' | 'healer' | 'splitter' | 'burrower' | 'charger';
   // 'static' (atlas 2026-12-18, lair objective targets): never moves, never attacks; lair_core summons guards
   // (`summon`), lair_egg hatches one (`summon` n 1), lair_totem shields the lair's monsters (LAIR_TOTEM_SHIELD).
   // 'passive' (survival 2026-12-18, deer): never attacks, flees from players within aggroRange; day and night;
@@ -556,6 +564,45 @@ export interface MonsterDef {
   biomes?: (BiomeId | 'wild')[];
   /** First day it can spawn in the wild (night or day per nightOnly). */
   minDay?: number;
+  // ---- Rework phase 6 (bestiary.ts): behavior traits, elements, family, art.
+  family?: MonsterFamily;
+  /** Damage taken × per element (bestiary.ts resistMult). */
+  resist?: Partial<Record<Element, number>>;
+  /** Element of its own hits (shown; player wards / resist gear later). Missing = physical. */
+  element?: Element;
+  /** Spawns as a pack: min..max members, the first is `leader` if set. */
+  pack?: { min: number; max: number; leader?: MonsterKind };
+  /** Healer: every `every` s heals the most hurt ally within r by frac of its max hp. */
+  heal?: { every: number; r: number; frac: number };
+  /** Splitter: on death becomes n × kind. */
+  split?: { kind: MonsterKind; n: number };
+  /** Burrower: surfaces within `surface` tiles of the target, stays up `up` s. */
+  burrow?: { surface: number; up: number };
+  /** Charger: every `every` s at 3..range tiles, rushes at `speed` tiles/s, × mult on everyone on the line. */
+  charge?: { every: number; range: number; speed: number; mult: number };
+  /** Fraction of max hp regenerated per second (stopped by fire hits, REGEN_FIRE_STOP_SEC). */
+  regen?: number;
+  /** Frontal shield: from the front × front, from behind × back (missing back = 1). */
+  shield?: { front: number; back?: number };
+  /** Steals coins on hit (chance, max coins), flees below this hp fraction. */
+  thief?: { chance: number; coins: number; fleeAt: number };
+  /** Spawn time in ZONE_FAUNA overrides; nightBuff: × NIGHT_BUFF damage at night. */
+  nightBuff?: boolean;
+  /** Rare: announced to players near it on spawn. */
+  rare?: boolean;
+  zoneBoss?: boolean;
+  worldBoss?: boolean;
+  /** Trial wraith: counts as a boss for evolution trials. */
+  evolution?: boolean;
+  /** Client art for the new kinds (old kinds keep their own sprites). */
+  art?: MonsterArt;
+  // ---- Rework phase 6, server only (agent M): more traits.
+  /** Heals this fraction of the damage its hits deal (leech). */
+  lifesteal?: number;
+  /** On death: a warned circle of r at its spot, `warn` s later × mult of its hit (+ status) to players inside (lava slime, ice golem). */
+  deathBurst?: { r: number; warn: number; mult: number; status?: StatusId; statusDur?: number };
+  /** Vanishes this many seconds after it spawned unless killed (treasure goblin). */
+  despawnSec?: number;
 }
 
 export const MONSTERS: Record<MonsterKind, MonsterDef> = {
@@ -646,6 +693,8 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     kind: 'lair_totem', name: 'Cột tà thuật', maxHp: 260, speed: 0, damage: 0, attackCooldown: 99, aggroRange: 0, nightOnly: false, xp: 30, radius: 0.5,
     drops: [], color: '#5a3a8a', behavior: 'static', armor: 30,
   },
+  // Rework phase 6 (bestiary.ts): zone fauna, zone bosses, world boss, treasure goblin, trial wraith (bestiaryMonsters.ts).
+  ...BESTIARY_MONSTERS,
 };
 /** Each living lair_totem in a lair: the lair's other monsters take this much less damage (stacks, at most 3 totems). */
 export const LAIR_TOTEM_SHIELD = 0.2;
@@ -923,6 +972,7 @@ export const RECIPES: RecipeDef[] = [
   { id: 'stone_pickaxe', out: 'stone_pickaxe', qty: 1, cost: { wood: 6, stone: 6 }, station: 'workbench', lv: 1 },
   { id: 'bandage', out: 'bandage', qty: 1, cost: { fiber: 6 }, station: 'workbench', lv: 1 },
   { id: 'cloth', out: 'cloth', qty: 1, cost: { fiber: 3 }, station: 'workbench', lv: 1 },
+  { id: 'cloth_silk', out: 'cloth', qty: 2, cost: { spider_silk: 2 }, station: 'workbench', lv: 1 },
   { id: 'empty_bottle', out: 'empty_bottle', qty: 1, cost: { clay: 2 }, station: 'workbench', lv: 1 },
   { id: 'tent', out: 'tent', qty: 1, cost: { wood: 10, cloth: 8, hide: 2 }, blueprint: 'tent', station: 'workbench', lv: 2 },
   { id: 'electronic_parts', out: 'electronic_parts', qty: 1, cost: { copper_wire: 4, scrap_metal: 3, sand: 4 }, level: 15, station: 'workbench', lv: 3 },
@@ -942,9 +992,11 @@ export const RECIPES: RecipeDef[] = [
   // Alchemist
   { id: 'herbal_medicine', out: 'herbal_medicine', qty: 1, cost: { herb: 3, water_filtered: 1 }, returns: { empty_bottle: 1 }, blueprint: 'herbal_medicine', station: 'alchemy_lab', lv: 1 },
   { id: 'antidote', out: 'antidote', qty: 1, cost: { venom_sac: 1, berries: 3 }, station: 'alchemy_lab', lv: 1 },
+  { id: 'antidote_gel', out: 'antidote', qty: 2, cost: { slime_gel: 2, herb: 1 }, station: 'alchemy_lab', lv: 1 },
   { id: 'antiseptic', out: 'antiseptic', qty: 1, cost: { herb: 2, charcoal: 1, water: 1 }, returns: { empty_bottle: 1 }, blueprint: 'antiseptic', station: 'alchemy_lab', lv: 1 },
   { id: 'medicine', out: 'medicine', qty: 1, cost: { herb: 4, antiseptic: 1, water_pure: 1 }, returns: { empty_bottle: 1 }, blueprint: 'advanced_medicine', station: 'alchemy_lab', lv: 2 },
   { id: 'potion_health', out: 'potion_health', qty: 1, cost: { herb: 5, berries: 4, water: 1 }, level: 8, station: 'alchemy_lab', lv: 2 },
+  { id: 'potion_health_troll', out: 'potion_health', qty: 2, cost: { troll_blood: 1, herb: 2, water: 1 }, level: 8, station: 'alchemy_lab', lv: 2 },
   { id: 'potion_stamina', out: 'potion_stamina', qty: 1, cost: { herb: 2, mushroom: 4, water: 1 }, level: 8, station: 'alchemy_lab', lv: 2 },
   { id: 'medkit', out: 'medkit', qty: 1, cost: { bandage: 2, medicine: 1, antiseptic: 1, cloth: 2 }, blueprint: 'advanced_medicine', station: 'alchemy_lab', lv: 3 },
   { id: 'potion_rage', out: 'potion_rage', qty: 1, cost: { herb: 3, venom_sac: 1, bone_dust: 2, water: 1 }, level: 18, station: 'alchemy_lab', lv: 3 },
@@ -969,6 +1021,8 @@ export const RECIPES: RecipeDef[] = [
   { id: 'feast', out: 'feast', qty: 1, cost: { cooked_meat: 3, fish_cooked: 2, potato: 2, carrot: 2, mushroom: 2, water: 2 }, returns: { empty_bottle: 2 }, level: 45, station: 'cook_station', lv: 5 },
   // Enchanter
   { id: 'reforge_stone', out: 'reforge_stone', qty: 1, cost: { golem_core: 1, shadow_essence: 1, bone_dust: 2, coin: 20 }, station: 'enchant_table', lv: 1 },
+  { id: 'reforge_drake', out: 'reforge_stone', qty: 1, cost: { drake_scale: 2, bone_dust: 2, coin: 20 }, station: 'enchant_table', lv: 1 },
+  { id: 'shadow_ectoplasm', out: 'shadow_essence', qty: 1, cost: { ectoplasm: 3 }, station: 'enchant_table', lv: 1 },
   // Evolution scrolls (classes, rework phase 3): written at the summoning altar.
   { id: 'evo_2', out: 'evo_2', qty: 1, station: 'summon_altar', lv: 1, level: 12, cost: { skill_fragment: 12, coin: 200, bone_dust: 3 } },
   { id: 'evo_3', out: 'evo_3', qty: 1, station: 'summon_altar', lv: 3, level: 26, cost: { skill_fragment: 40, coin: 800, shadow_essence: 3, relic: 1 } },

@@ -9,6 +9,10 @@
  * Days 1..EARLY_DAYS: a player inside their own safe zone (SAFE_RADIUS) is "sheltered": only night raiders attack
  * them, and every monster hunting them gives up (see recruitHunters / HUNT_ALERT_RANGE).
  */
+import { neutralCalm } from './monsterAiTraits';
+import { onTrialWraithDeath, spawnTrialWraiths, trialWraithTick } from './trialWraith';
+import { levelEquipment } from './worldLevel';
+import { putSlot } from './util';
 import {
   BOSS_SKILLS,
   BUILDINGS,
@@ -45,6 +49,11 @@ import {
   type BuildingType,
   type MonsterKind,
   type MonsterState,
+  zoneAt,
+  zonedMap,
+  RARE_ANNOUNCE_RANGE,
+  addItem,
+  ITEMS,
 } from '../../shared/index';
 import { pickWildKind } from './ecology';
 /** No spawns within an outpost / waystone radius + this many tiles (nearSafePlace). */
@@ -208,6 +217,38 @@ export interface Monster {
   hurtBy?: Map<string, number>;
   /** Own name instead of the kind's (zone bosses, zoneBosses.ts; MonsterState.name). */
   name?: string;
+  // ---- bestiary traits (monsterAiTraits.ts, rework phase 6)
+  /** Pack it spawned with (pack alert and pack bonus). */
+  packId?: string;
+  /** Neutral / any: provoked by this player until provokeUntil; nearSince = a player has stood close since. */
+  provokeKey?: string;
+  provokeUntil?: number;
+  nearSince?: number;
+  /** A fire hit stops its regeneration until then. */
+  fireUntil?: number;
+  /** Burrower: underground (untargetable, MonsterState.hide), dives again at upUntil, must come up by burrowUntil. */
+  burrowed?: boolean;
+  burrowUntil?: number;
+  upUntil?: number;
+  /** Burrower eruption marked at (x, y), lands at `at`. */
+  erupt?: { x: number; y: number; at: number };
+  /** Charge in progress: direction, starts at `start` (after the telegraph), tiles left, players already hit. */
+  rush?: { ux: number; uy: number; start: number; left: number; hit: string[] };
+  nextCharge?: number;
+  /** Healer: pending heal on healId landing at healAt; next heal check. */
+  healAt?: number;
+  healId?: string;
+  nextHeal?: number;
+  /** Thief: coins stolen (back to the killer), fleeing since it got low. */
+  stolen?: number;
+  fleeing?: boolean;
+  fleeUntil?: number;
+  /** simTime of spawn (despawnSec). */
+  bornAt?: number;
+  /** Evolution trial wraith of this player (trialWraith.ts). */
+  trialKey?: string;
+  /** Cannot be hit now (a boss in the air, bossSkills.ts 'fly'). */
+  untargetable?: boolean;
 }
 
 export interface SpawnOptions {
@@ -227,9 +268,21 @@ export interface SpawnOptions {
   minionOf?: string;
   /** Never roll a tier (raiders on days 1–2, scripted spawns). */
   noTier?: boolean;
+  /** Bestiary: spawn its pack around it (MonsterDef.pack; the ambient spawners). */
+  pack?: boolean;
 }
 
 const GLOBAL_CAP = 100;
+/** Treasure goblin loot (bestiary): coins + per level of its place, and a champion-grade equipment piece. */
+const GOBLIN_COINS = 60;
+const GOBLIN_COINS_PER_LV = 4;
+
+/** Rough direction in Vietnamese for (dx, dy) (y grows southward). */
+function compass(dx: number, dy: number): string {
+  const a = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const dirs = ['đông', 'đông nam', 'nam', 'tây nam', 'tây', 'tây bắc', 'bắc', 'đông bắc'];
+  return dirs[(Math.round(a / 45) + 8) % 8]!;
+}
 /** Ambient daytime monsters (wolves and biome kinds) at most this many per player in the world (was 1 wolf each). */
 const WILD_PER_PLAYER = 1.5;
 const BLOOD_MOON_CAP = 160;
@@ -482,8 +535,66 @@ export class MonsterSystem {
       const tier = rollTier(place > 0 ? eliteDay(world.day, scale.level) : world.day, 0);
       if (tier) applyTier(m, tier);
     }
+    m.bornAt = world.simTime;
     this.game.monsters.set(m.id, m);
+    if (def.rare && !opts.minionOf) this.announceRare(m);
+    if (opts.pack && def.pack && !opts.minionOf) this.spawnPack(m, opts);
     return m;
+  }
+
+  /** A rare monster (MonsterDef.rare) appeared: system chat to every player within RARE_ANNOUNCE_RANGE. */
+  private announceRare(m: Monster): void {
+    const name = m.name ?? MONSTERS[m.kind].name;
+    for (const s of this.game.sessions.values()) {
+      const p = s.inWorld ? this.game.players.get(s.key) : undefined;
+      if (!p || p.dungeon || Math.hypot(p.x - m.x, p.y - m.y) > RARE_ANNOUNCE_RANGE) continue;
+      const dir = compass(m.x - p.x, m.y - p.y);
+      this.game.send(s, { t: 'chat', from: 'Hệ thống', text: `✨ ${name} xuất hiện gần đây (${Math.round(Math.hypot(p.x - m.x, p.y - m.y))} ô về phía ${dir})!`, system: true });
+    }
+  }
+
+  /**
+   * Its pack (MonsterDef.pack) around a freshly spawned leader: pack.min..max members in all (the leader kind, if any, is the
+   * first); shared packId. In the start zone the pack is at most 1 + ⌊day / 2⌋.
+   */
+  private spawnPack(first: Monster, opts: SpawnOptions): void {
+    const def = MONSTERS[first.kind];
+    const pk = def.pack!;
+    const world = this.game.world;
+    let n = pk.min + Math.floor(Math.random() * (pk.max - pk.min + 1));
+    const start = !zonedMap(world.w, world.h) || zoneAt(first.x, first.y, world.w, world.h) === 'start';
+    if (start) n = Math.min(n, 1 + Math.floor(world.day / 2));
+    first.packId = `pk${first.id}`;
+    const mates: MonsterKind[] = [];
+    if (pk.leader && n > 1) mates.push(pk.leader);
+    while (mates.length < n - 1) mates.push(first.kind);
+    const room = Math.max(0, this.cap - this.game.monsters.size);
+    for (const kind of mates.slice(0, room)) {
+      this.spawnAround(kind, first.x, first.y, 1, 1, 3, {
+        level: first.baseLv,
+        noBurn: opts.noBurn,
+        onSpawn: (z) => {
+          z.packId = first.packId;
+        },
+      });
+    }
+  }
+
+  /** Bestiary deaths handled here: the treasure goblin's loot, a trial wraith (trialWraith.ts). */
+  onBestiaryDeath(m: Monster, killer: Player | undefined): void {
+    const def = MONSTERS[m.kind];
+    if (def.evolution) onTrialWraithDeath(this.game, m, killer);
+    if (m.kind !== 'treasure_goblin' || !killer) return;
+    const lv = m.baseLv ?? 1;
+    const coins = GOBLIN_COINS + GOBLIN_COINS_PER_LV * lv;
+    const got = coins - addItem(killer.inv, 'coin', coins);
+    const slot = levelEquipment(killer, lv, 'champion');
+    const put = putSlot(killer.inv, slot);
+    const s = this.game.sessionOf(killer.key);
+    if (s) {
+      this.game.send(s, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y - 0.8), text: `💰 +${got} 🟡${put ? ` + ${ITEMS[slot.item].icon}` : ''}` });
+      this.game.toast(s, `💰 Yêu tinh kho báu rơi ${got} xu${put ? ` và ${ITEMS[slot.item].name}` : ' (túi đầy, mất món đồ)'}!`);
+    }
   }
 
   private spawn(dt: number, players: Player[]): void {
@@ -495,6 +606,7 @@ export class MonsterSystem {
     if (this.zombieTimer >= ZOMBIE_SPAWN_INTERVAL) {
       this.zombieTimer = 0;
       if (isNight(world.t, this.game.dayFraction)) {
+        spawnTrialWraiths(this.game, alive); // evolution trial wraiths (trialWraith.ts)
         const blood = this.game.blood.isBloodNight();
         const limit = Math.min(10, 2 + world.day) * (blood ? 2 : 1);
         for (const p of alive) {
@@ -580,7 +692,7 @@ export class MonsterSystem {
       // Biome ecology (MONSTER_ECOLOGY night table): zombies mostly, plus the biome's own night monsters.
       const kind = pickWildKind(this.game, x, y, true) ?? 'zombie'; // region ecology (ecology.ts, agent W)
       if (kind !== 'zombie' && !this.spawnTileOk(tx, ty, kind)) continue;
-      this.add(kind, x, y);
+      this.add(kind, x, y, { pack: true });
       return;
     }
   }
@@ -607,13 +719,15 @@ export class MonsterSystem {
       const x = tx + 0.5;
       const y = ty + 0.5;
       // Region ecology (ecology.ts, agent W), any ground; at night only its wolves (zombies have their own spawner).
-      const picked = pickWildKind(this.game, x, y, false);
-      const kind = night ? (picked === 'wolf' || picked === 'corrupted_wolf' ? picked : null) : picked;
+      // Ring / island zones (bestiary): their fauna of the hour, by night too (nightOnly kinds come with the zombie spawner).
+      const zoned = zonedMap(world.w, world.h) && zoneAt(x, y, world.w, world.h) !== 'start';
+      const picked = pickWildKind(this.game, x, y, zoned ? night : false);
+      const kind = night && !zoned ? (picked === 'wolf' || picked === 'corrupted_wolf' ? picked : null) : picked && night && MONSTERS[picked].nightOnly ? null : picked;
       if (!kind) continue;
       if (!this.spawnTileOk(tx, ty, kind)) continue;
       if (players.some((q) => Math.hypot(q.x - x, q.y - y) < 15)) continue;
       if (night && this.nearHome(x, y)) continue;
-      this.add(kind, x, y);
+      this.add(kind, x, y, { pack: true });
       return;
     }
   }
@@ -771,6 +885,12 @@ export class MonsterSystem {
       if (!game.monsters.has(m.id)) return;
     }
 
+    // Bestiary: a kind that only stays a while (treasure goblin) is gone after despawnSec.
+    if (def.despawnSec && world.simTime - (m.bornAt ?? world.simTime) >= def.despawnSec) {
+      game.monsters.delete(m.id);
+      game.sendNear(m.x, m.y, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y - 0.8), text: '💨' });
+      return;
+    }
     // Passive animals (deer) never fight: flee or wander.
     if (isPassive(m)) {
       this.passiveAi(m, dt, players);
@@ -781,6 +901,8 @@ export class MonsterSystem {
     if (!BOSS_SKILLS[m.kind] && this.tickWindup(m)) return;
     // A telegraphed slam or an ambusher's leap in progress (monsterai.ts).
     if (archetypeBusy(this.host, m, players, dt)) return;
+    // Trial wraith (trialWraith.ts): only its player, gone at dawn or without them.
+    if (m.trialKey && trialWraithTick(game, this.host, m, dt)) return;
     // Zone bosses (rework phase 5, zoneBosses.ts): own arena, leash and boss AI, never despawn.
     if (game.zoneBosses?.monsterTick(m, dt, players)) return;
     // World event monsters (agent W, events.ts): own leash / route / boss AI, never despawn.
@@ -859,6 +981,12 @@ export class MonsterSystem {
     }
 
 
+    // Neutral (bestiary): minds its own business until provoked (hit, its pack hit, or crowded).
+    if (!core && !m.settleId && neutralCalm(this.host, m, players)) {
+      m.ai = 'patrol';
+      this.wander(m, dt);
+      return;
+    }
     const aggro = core || m.settleId ? RAID_AGGRO : def.aggroRange;
     const hadTarget = m.ai === 'chase' || m.ai === 'attack' || m.ai === 'skill' || m.ai === 'retreat';
     let target: Player | null = null;
@@ -869,6 +997,14 @@ export class MonsterSystem {
       if (d <= aggro && d < targetDist) {
         target = p;
         targetDist = d;
+      }
+    }
+    // Provoked (hit, crowded): goes for whoever provoked it even if it wandered out of aggro range.
+    if (!target && !core && m.provokeKey && (m.provokeUntil ?? 0) > now) {
+      const p = game.players.get(m.provokeKey);
+      if (p && canBeTargeted(p, m, now) && !p.dungeon && !this.sheltered.has(p) && Math.hypot(p.x - m.x, p.y - m.y) <= def.aggroRange * 3) {
+        target = p;
+        targetDist = Math.hypot(p.x - m.x, p.y - m.y);
       }
     }
     // Wolf pack alert: a pack member went for this player.

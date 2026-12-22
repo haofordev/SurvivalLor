@@ -11,7 +11,7 @@
  * ICE_SLOW; one mend heals at most MEND_CAP of the target's max hp; stuns and slows go through applyStatus (diminishing
  * returns, bosses are only slowed).
  */
-import { weaponStats, type WeaponStats, type WeaponTrait } from '../../shared/index';
+import { weaponStats, type Element, type ItemId, type WeaponStats, type WeaponTrait } from '../../shared/index';
 import { damageMonster, monstersOfPlayer, playerHit } from './combat';
 import type { Game } from './game';
 import { monsterRadius, type Monster } from './monsters';
@@ -191,7 +191,7 @@ export function afterHit(game: Game, p: Player, t: WeaponTrait | null, m: Monste
         // The jump is a share of the hit that landed (all its multipliers are in it already): no second roll.
         for (const { o } of near) {
           game.sendNear(m.x, m.y, { t: 'fx', kind: 'bolt', x: round2(m.x), y: round2(m.y), x2: round2(o.x), y2: round2(o.y), dur: 0.12 }, zone);
-          damageMonster(game, o, Math.max(1, Math.round(amount * CHAIN_FRAC)), { player: p, session: game.sessionOf(p.key) ?? null });
+          damageMonster(game, o, Math.max(1, Math.round(amount * CHAIN_FRAC)), { player: p, session: game.sessionOf(p.key) ?? null }, true, false, { elem: 'lightning', raw: true });
         }
       }
       return;
@@ -236,7 +236,7 @@ export function afterAttack(game: Game, p: Player, t: WeaponTrait | null, m: Mon
         const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
         if (!map || map.get(m.id) !== m || m.hp <= 0) return;
         game.sendNear(m.x, m.y, { t: 'fx', kind: 'spirit', x: round2(m.x), y: round2(m.y - 1.2), x2: round2(m.x), y2: round2(m.y), dur: 0.25 }, zone);
-        damageMonster(game, m, Math.max(1, Math.round(hit.amount / strikes)), { player: p, session: game.sessionOf(p.key) ?? null }, true, hit.crit);
+        damageMonster(game, m, Math.max(1, Math.round(hit.amount / strikes)), { player: p, session: game.sessionOf(p.key) ?? null }, true, hit.crit, { elem: hit.elem });
       });
     }
   }
@@ -255,7 +255,7 @@ function twinStrike(game: Game, p: Player, t: Extract<WeaponTrait, { kind: 'twin
   game.projectiles.add(t.delay, () => {
     const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
     if (!map || map.get(m.id) !== m || m.hp <= 0 || p.dead || zoneOf(p) !== zone || m.zone !== zone) return;
-    damageMonster(game, m, Math.max(1, hit.amount), { player: p, session: game.sessionOf(p.key) ?? null }, true, hit.crit);
+    damageMonster(game, m, Math.max(1, hit.amount), { player: p, session: game.sessionOf(p.key) ?? null }, true, hit.crit, { elem: hit.elem });
   });
 }
 
@@ -283,4 +283,24 @@ export function setTraitRandom(fn: (() => number) | null): void {
 /** The trait of the usable held weapon. */
 export function heldTrait(p: Player): WeaponTrait | null {
   return weaponStats(usableHeld(p)?.item ?? null).trait;
+}
+
+/**
+ * Element of a basic hit with `held` (bestiary 2026-12-22): a staff's next shot of its fire / ice / lightning rotation, the holy staff
+ * holy, the grimoire shadow, the wand lightning; everything else (bare hands, tools, melee, bows) physical.
+ */
+export function weaponElement(p: Player, held: ItemId | null): Element {
+  const t = weaponStats(held).trait;
+  switch (t?.kind) {
+    case 'elements':
+      return (['fire', 'ice', 'lightning'] as const)[traitState(p).element % 3]!;
+    case 'mend':
+      return 'holy';
+    case 'spirit':
+      return 'shadow';
+    case 'focus':
+      return 'lightning';
+    default:
+      return 'physical';
+  }
 }

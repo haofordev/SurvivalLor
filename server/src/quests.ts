@@ -53,6 +53,7 @@ import {
   ZONES,
   zoneAt,
   zonedMap,
+  ZONE_BOSS_KIND,
 } from '../../shared/index';
 import type { Atlas, NpcSite } from './atlasTypes';
 import { atlasOf, directionText, lairsOf } from './explore';
@@ -147,7 +148,7 @@ function zoneDrafts(atlas: Atlas, loc: MapLocation, zone: ZoneId, w: number, h: 
   const arena = atlas.locations.find((l) => l.kind === 'zone_boss' && zoneAt(l.x, l.y, w, h) === zone);
   if (arena && z.boss) {
     out.push({
-      kind: 'kill', target: arena.id, monster: 'nest_lord', count: 1, d: Math.min(5, d + 1), zone, lv: z.max,
+      kind: 'kill', target: arena.id, monster: zone === 'start' ? 'nest_lord' : ZONE_BOSS_KIND[zone], count: 1, d: Math.min(5, d + 1), zone, lv: z.max,
       title: `Hạ ${z.boss}`,
       text: `${z.boss} canh giữ ${arena.name} (${directionText(loc.x, loc.y, arena.x, arena.y)}). Góp sức hạ nó, cả vùng sẽ được yên vài canh giờ.`,
     });
@@ -696,7 +697,7 @@ export class QuestSystem {
       const q = this.byId.get(id);
       if (!q || q.kind !== 'kill' || st.progress >= q.count) continue;
       if (q.monster && q.monster !== kind) continue;
-      if (q.monster === 'nest_lord' && q.zone) continue; // the zone boss counts through onZoneBoss (every contributor)
+      if (q.zone && q.zone !== 'start' && q.monster === ZONE_BOSS_KIND[q.zone]) continue; // the zone boss counts through onZoneBoss (every contributor)
       if (q.zone && !q.target && zoneAt(x, y, this.game.world.w, this.game.world.h) !== q.zone) continue;
       if (q.target) {
         const l = a?.locationById.get(q.target);
@@ -710,7 +711,7 @@ export class QuestSystem {
   onZoneBoss(p: Player, zone: ZoneId): void {
     for (const [id, st] of p.quests) {
       const q = this.byId.get(id);
-      if (q && q.kind === 'kill' && q.monster === 'nest_lord' && q.zone === zone && st.progress < q.count) st.progress = q.count;
+      if (q && q.kind === 'kill' && zone !== 'start' && q.monster === ZONE_BOSS_KIND[zone] && q.zone === zone && st.progress < q.count) st.progress = q.count;
     }
   }
 
