@@ -4,11 +4,11 @@
  * whole offer (tradeOffer) and the window shows the next state. Closing the window cancels the trade
  * (tradeCancel), except when the server ended it (`trade: null` → serverClosed).
  */
-import { INV_SIZE, ITEMS, TRADE_MAX_QTY, TRADE_MAX_SLOTS, addSlot, countVariant, holdsOffer, itemLabel, mergeOffer, offerLevel, removeVariant, slotRarity } from '../../../shared/index';
+import { INV_MAX, ITEMS, TRADE_MAX_QTY, TRADE_MAX_SLOTS, addSlot, countVariant, holdsOffer, itemLabel, mergeOffer, offerLevel, removeVariant, slotRarity } from '../../../shared/index';
 import type { C2S, Inventory, Slot, TradeState } from '../../../shared/index';
 import { el } from '../util/dom';
 import { setItemIcon } from './itemCard';
-import { itemTip, renderSlot, setDurBar, setTierBadge, setLevelBadge, setRarity, slotNameEl } from './items';
+import { itemTip, renderSlot, showInvCell, setDurBar, setTierBadge, setLevelBadge, setRarity, slotNameEl } from './items';
 import { Panel } from './panel';
 import { toast } from './toast';
 import { bindTip } from './tooltip';
@@ -100,7 +100,7 @@ export class TradePanel extends Panel {
     this.theirCol = el('div', { class: 'tr-col' }, [el('div', { class: 'tr-col-head' }, [this.theirTitle, this.theirBadge]), this.theirList]);
 
     const bag = el('div', { class: 'tr-bag' });
-    for (let i = 0; i < INV_SIZE; i++) {
+    for (let i = 0; i < INV_MAX; i++) {
       const icon = el('span', { class: 'slot-icon' });
       const qty = el('span', { class: 'slot-qty' });
       const root = el('div', { class: 'slot' }, [icon, qty]);
@@ -404,6 +404,7 @@ export class TradePanel extends Panel {
     const keys = new Set(offer.map(keyOf));
     this.cells.forEach((c, i) => {
       const s = inv[i];
+      showInvCell(c.root, i, inv.length);
       renderSlot(c.icon, c.qty, s);
       c.root.classList.toggle('empty', !s);
       c.root.classList.toggle('in-offer', !!s && keys.has(keyOf(s)));

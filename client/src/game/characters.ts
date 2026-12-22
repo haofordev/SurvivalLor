@@ -108,6 +108,7 @@ export function monsterTop(kind: MonsterKind, tier?: string): number {
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
 const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9 };
+const HUMAN_ANIMS_N = 10;
 /** Outfit → sprite-cache key index: 0 = survivor, classes, then NPC professions (8 bits hold 255). */
 const OUTFIT_INDEX = new Map<string, number>([...CLASS_IDS, ...(Object.keys(NPC_ROLES) as NpcRole[]).map((r) => `npc_${r}`)].map((c, i) => [c, i + 1]));
 const MINION_INDEX = new Map((Object.keys(MINIONS) as MinionKind[]).map((k, i) => [k, i]));
@@ -152,24 +153,26 @@ interface Anim {
 
 const statusHas = (st: StatusId[] | undefined, id: StatusId): boolean => !!st && st.includes(id);
 
-/** Packs everything a human sprite depends on (49 bits). */
+/** Packs everything a human sprite depends on (mixed radix, about 51 bits of the 53 a double holds exactly). */
 function humanKey(k: KeyPacker, spec: HumanSpec, dir: number, anim: HumanAnim, frame: number): number {
   return k
     .reset()
-    .add(OUTFIT_INDEX.get(spec.npc ? `npc_${spec.npc}` : (spec.cls ?? '')) ?? 0, 8)
+    .addSpan(OUTFIT_INDEX.get(spec.npc ? `npc_${spec.npc}` : (spec.cls ?? '')) ?? 0, OUTFIT_INDEX.size + 1)
     .add(spec.asc ? spec.asc - 3 : 0, 2)
     .add(spec.body === 'f' ? 1 : 0, 1)
     .add(spec.skin, 3)
     .add(spec.hair, 3)
     .add(spec.hairColor, 3)
-    .add(spec.tier, 4)
-    .add(WEAPON_INDEX.get(spec.weapon) ?? 0, 5)
-    .add(spec.wt ?? 1, 4)
-    .add(spec.shield ?? 0, 4)
+    .addSpan(spec.tier, 11)
+    .addSpan(WEAPON_INDEX.get(spec.weapon) ?? 0, WEAPON_KINDS.length)
+    .addSpan(spec.wt ?? 1, 11)
+    .addSpan(spec.shield ?? 0, 11)
     .add(dir, 3)
-    .add(HUMAN_ANIM_INDEX[anim], 4)
+    .addSpan(HUMAN_ANIM_INDEX[anim], HUMAN_ANIMS_N)
     .add(frame, 3)
-    .add(spec.cloak ?? 0, 2).key;
+    .add(spec.cloak ?? 0, 2)
+    .addSpan(spec.helm ?? 0, 11)
+    .addSpan(spec.bag ?? 0, 11).key;
 }
 
 /** Stage of the latest ascension (0 = none). */
@@ -256,6 +259,8 @@ export class Figures {
     spec.hairColor = look.hairColor;
     spec.tier = eqTier(st.armor);
     spec.shield = eqTier(st.offhand);
+    spec.helm = eqTier(st.head);
+    spec.bag = eqTier(st.bag);
     const held = st.held ?? null;
     const sleeping = !dead && !!st.sleep;
     const fishing = !dead && !sleeping && !!st.fish;
@@ -589,7 +594,7 @@ const previewFigures = { cache: new SpriteCache(), keys: new KeyPacker() };
  */
 export function drawPreview(
   canvas: HTMLCanvasElement,
-  opts: { cls: ClassId | null; asc?: string | null; look: Look; armor?: ItemId | null; held?: ItemId | null; shield?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
+  opts: { cls: ClassId | null; asc?: string | null; look: Look; armor?: ItemId | null; held?: ItemId | null; shield?: ItemId | null; head?: ItemId | null; bag?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
 ): void {
   const g = canvas.getContext('2d');
   if (!g) return;
@@ -611,6 +616,8 @@ export function drawPreview(
     weapon: weaponKind(held),
     wt: weaponTier(held),
     shield: eqTier(opts.shield),
+    helm: eqTier(opts.head),
+    bag: eqTier(opts.bag),
     cloak: opts.cloak ? (CLOAK_INDEX[opts.cloak] ?? 0) : 0,
   };
   const key = humanKey(previewFigures.keys, spec, dir, anim, frame);

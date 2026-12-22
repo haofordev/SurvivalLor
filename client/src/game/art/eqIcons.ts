@@ -153,6 +153,37 @@ const DRAW: Record<EqBase, (p: Pen, c: Hex, stage: number, wood: string) => void
     p.put(5, 2, c.t);
     p.put(9, 4, c.x);
   },
+  dual(p, c) {
+    // Two short blades crossed: one from the bottom left, one from the bottom right.
+    p.line(4, 10, 11, 3, c.m);
+    p.line(4, 9, 10, 3, c.M);
+    p.line(3, 9, 5, 11, c.t);
+    p.line(2, 12, 3, 11, c.g);
+    p.put(1, 13, c.x);
+    p.line(11, 10, 4, 3, c.m);
+    p.line(12, 9, 5, 2, c.M);
+    p.line(11, 11, 4, 4, c.d);
+    p.line(10, 9, 12, 11, c.t);
+    p.line(13, 12, 12, 11, c.g);
+    p.put(14, 13, c.x);
+  },
+  head(p, c, stage) {
+    p.rows(2, 2, ['....tttt....', '..ttMMmmtt..', '.tMMmmmmmmt.', '.tMmmmmmmdt.', 'tMmmmxxmmmdt', 'tMmmmxxmmmdt', 'tmmmmmmmmmdt', 'tttttttttttt', 'tmd......dmt', 'tmd......dmt', '.td......dt.'], { t: c.t, m: c.m, M: c.M, d: c.d, x: c.x });
+    p.rect(5, 10, 6, 1, c.g);
+    if (stage >= 2) {
+      p.line(7, 0, 8, 0, c.x);
+      p.line(7, 1, 8, 1, c.t);
+    }
+    if (stage >= 3) {
+      p.line(0, 3, 1, 6, c.t);
+      p.line(15, 3, 14, 6, c.t);
+    }
+  },
+  bag(p, c, stage) {
+    // Leather pack, tier color on the flap and buckle.
+    p.rows(2, 1, ['....bbbb....', '...b....b...', '..bbbbbbbb..', '.bMMmmmmmmb.', 'bMMmmmmmmmdb', 'bMmmmxxmmmdb', 'bbbbbxxbbbdb', 'bBBbbbbbbbdb', 'bBbbbbbbbbdb', 'bBbbbbbbbbdb', 'bbbbbbbbbddb', '.bbbbbbbddb.', '..bbbbbbbb..'], { b: '#8a5a32', B: '#b07a48', d: '#5e3a1c', m: c.m, M: c.M, x: c.x });
+    if (stage >= 2) p.rect(3, 10, 2, 2, c.t);
+  },
   grimoire(p, c) {
     p.rect(3, 2, 10, 11, c.d);
     p.rect(4, 2, 9, 10, c.m);

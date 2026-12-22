@@ -283,6 +283,8 @@ function drawHead(R: Raster, g: ClassGear, x: ExtraCtx): void {
   const [hf, hr, hu] = x.head;
   const q = x.headR;
   const { trim, glow, metal, metalDark } = g;
+  // A worn helmet (phase 4) takes the place of the class head piece; a halo still floats above it.
+  if (x.helm && g.art.head !== 'halo') return;
   switch (g.art.head) {
     case 'none':
     case 'hood': // cloth: drawn with the body

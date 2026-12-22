@@ -9,6 +9,7 @@ import {
   GEAR_LEVEL_BONUS,
   DUR_WARN,
   EQ_BASES,
+  bagSlots,
   EQ_BASE_IDS,
   EQ_PARTS,
   EQ_PART_INFO,
@@ -45,6 +46,9 @@ import {
 } from '../../../shared/index';
 import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_HIGH_LEVEL, ATTR_POINTS_PER_LEVEL, ATTR_SOFT_LEVEL, AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, ESSENCE_PER_LEVEL, TALENT_ESSENCE_CAP, TIER_IDS, weaponStats } from '../../../shared/index';
 import type { EqBase, Quality } from '../../../shared/index';
+
+const DUAL_TRAIT = EQ_BASES.dual.weapon?.trait;
+const DUAL_SECOND = DUAL_TRAIT?.kind === 'twin' ? DUAL_TRAIT.second : 0.6;
 import { el } from '../util/dom';
 import { capTable } from './skills';
 import './gear.css';
@@ -149,6 +153,7 @@ function classTips(): HTMLElement {
     el('div', { text: `🎖️ Cấp tối đa ${MAX_LEVEL}. Các mốc có danh hiệu, quà và quyền lợi: ${MILESTONES.filter((m) => m.level >= 20).map((m) => `${m.icon} cấp ${m.level} ${m.title} (${m.perk.toLowerCase()})`).join('; ')}.` }),
     el('div', { text: '👾 Quái có cấp (Lv trên bảng tên) theo ngày, vùng và ổ quái: vùng xa nhà và ổ nguy hiểm có quái cấp cao hơn, cho nhiều XP và nguyên liệu tốt hơn. Xem cấp của ổ ở thẻ địa điểm trên bản đồ (M).' }),
     el('div', { text: `💎 Vũ khí và trang bị có độ hiếm: ${RARITY_IDS.map((r) => RARITIES[r].name).join(' → ')}. Càng hiếm càng mạnh và càng nhiều chỉ số phụ. Đá rèn 💠 đổi lại chỉ số phụ (ở 🔮 Bàn phù phép).` }),
+    el('div', { text: `🔤 Chữ hạng ở góc ô đồ là độ hiếm: ${RARITY_IDS.map((r) => `${RARITIES[r].name} ${RARITIES[r].grade}`).join(', ')}. Số T1–T10 ở góc kia là bậc đồ (chất liệu). Kiếm bậc thấp hạng SSS và kiếm bậc cao hạng F là hai thứ khác nhau.` }),
   ]);
 }
 
@@ -162,9 +167,12 @@ function gearTips(): HTMLElement {
   return el('div', { class: 'tips tips-gear' }, [
     el('div', { class: 'tips-head', text: '🛡️ Trang bị và rèn đồ' }),
     el('div', { text: `Vũ khí cầm trên thanh công cụ. ${EQ_PARTS.length} ô mặc trong Túi đồ (I): ${slots}. Chuột phải để mặc; bấm ô đang mặc để tháo. Áo khoác giữ ấm, chống mưa.` }),
+    el('div', { text: '⛑️ Mũ: thêm thủ và máu, tính vào bộ cùng áo giáp, găng, giày. Rèn ở ⚒️ Lò rèn.' }),
+    el('div', { text: `🎒 Túi đeo: không có chỉ số, thêm ${bagSlots(1)} ô túi đồ (bậc 1) tới ${bagSlots(10)} ô (bậc 10), ô thêm có dấu 🎒. Muốn tháo túi thì dọn hết các ô đó. May ở ✂️ Xưởng may.` }),
+    el('div', { text: `🤺 Song đao: vũ khí cận chiến hai tay, mỗi đòn trúng chém thêm một nhát ×${String(DUAL_SECOND).replace('.', ',')}. Rèn ở ⚒️ Lò rèn.` }),
     el('div', { text: 'Mỗi món có 4 thứ riêng: bậc (chất liệu, cần đủ cấp nhân vật), độ hiếm (màu viền, chỉ số phụ), chất lượng (tay nghề lúc rèn) và cấp nâng (+1 đến +5).' }),
     el('div', { class: 'tier-chips' }, tiers),
-    el('div', { text: `🛡 Thủ: giảm sát thương nhận từ quái (thủ 50 giảm ${pct(1 - gearDefMult(50))}%, thủ 100 giảm ${pct(1 - gearDefMult(100))}%). Mặc áo giáp, găng và giày cùng bậc được thưởng bộ: từ +${lo.atk}% công, +${lo.def} thủ (bậc 1) tới +${hi.atk}% công, +${hi.def} thủ (bậc 10).` }),
+    el('div', { text: `🛡 Thủ: giảm sát thương nhận từ quái (thủ 50 giảm ${pct(1 - gearDefMult(50))}%, thủ 100 giảm ${pct(1 - gearDefMult(100))}%). Mặc mũ, áo giáp, găng và giày cùng bậc được thưởng bộ: từ +${lo.atk}% công, +${lo.def} thủ (bậc 1) tới +${hi.atk}% công, +${hi.def} thủ (bậc 10).` }),
     el('div', { text: '⚒ Rèn: bấm E ở công trình làm ra món đó (xem phần Chế tạo). Công trình cấp nào làm được đồ tới bậc đó. Đi khỏi công trình, thoát game hoặc bấm Hủy giữa chừng thì được trả lại đủ nguyên liệu.' }),
     el('div', { text: `🔨 Cấp thợ rèn (tối đa ${SMITH_MAX}) tăng khi rèn, nấu và sửa đồ. Cấp càng cao hơn yêu cầu của món thì chất lượng càng tốt: ${quality}.` }),
     el('div', { text: `📐 Đồ từ bậc ${PLAN_MIN_TIER} cần bản vẽ (mỗi nhóm đồ và mỗi bậc một bản): ${EQ_TIER_IDS.filter((t) => PLAN_SOURCES[t]).map((t) => `bậc ${t}: ${PLAN_SOURCES[t]!.toLowerCase()}`).join('; ')}.` }),

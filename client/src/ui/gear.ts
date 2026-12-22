@@ -1,5 +1,5 @@
 /**
- * Equipment section of the inventory panel (trang bị, shared/gear.ts): the 7 worn slots in EQ_PARTS order, which pieces do
+ * Equipment section of the inventory panel (trang bị, shared/gear.ts): the 9 worn slots in EQ_PARTS order (head and bag since phase 4), which pieces do
  * not count right now (broken, level too low, shield with a two-handed weapon), the total công / thủ / máu with the set
  * bonus, and a hint when one part is missing for a full set.
  * The inventory panel owns the interactions (pick a bag piece, click a slot); this view only draws and reports clicks.
@@ -51,7 +51,7 @@ export function defPercent(def: number): number {
   return Math.round((1 - gearDefMult(def)) * 100);
 }
 
-/** "Thiếu Giày để đủ bộ Thép (+6 công, +6 thủ)" when two of armor, gloves and boots share a tier; null otherwise. */
+/** "Thiếu Giày để đủ bộ Thép (+6 công, +6 thủ)" when three of helmet, armor, gloves and boots share a tier; null otherwise. */
 export function setHint(equip: Equipment | undefined): string | null {
   const tierOf = (part: GearPart) => (equip?.[part] ? ITEMS[equip[part]!.item].gear?.tier : undefined);
   for (const missing of EQ_SET_PARTS) {

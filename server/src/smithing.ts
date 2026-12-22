@@ -19,7 +19,6 @@ import {
   EQ_FAMILIES,
   EQ_PARTS,
   EQ_TIERS,
-  INV_SIZE,
   ITEMS,
   NPC_SMITH_MAX_TIER,
   PLAN_FAMILIES,
@@ -283,7 +282,7 @@ export function updateSmithing(game: Game, dt: number): void {
 
 /** The slot a repairItem message means, or null. */
 function repairTarget(p: Player, m: Msg): Slot | null {
-  if (m.where === 'bag') return isInt(m.slot) && m.slot >= 0 && m.slot < INV_SIZE ? p.inv[m.slot] : null;
+  if (m.where === 'bag') return isInt(m.slot) && m.slot >= 0 && m.slot < p.inv.length ? p.inv[m.slot] : null;
   if (m.where === 'worn') return EQ_PARTS.includes(m.part as EqPart) ? (p.equip[m.part as EqPart] ?? null) : null;
   return null;
 }

@@ -34,11 +34,14 @@ import {
   smithRecipe,
   weaponStats,
   ITEM_LEVEL_DAMAGE,
+  INV_SIZE,
+  bagSlots,
 } from '../../../shared/index';
 import type { AffixId, ClassId, EqBase, ItemId, Slot, WeaponCat } from '../../../shared/index';
 import { itemIconUrl } from '../game/art/icons';
 import { eqItemIcon } from '../game/art/eqIcons';
 import { el } from '../util/dom';
+import { gradeBadge, tierNumBadge } from './tier';
 import { placeText, workPlace } from './where';
 import './smith.css';
 
@@ -113,8 +116,9 @@ export function propRow(slot: Slot, recipe = false): HTMLElement {
   const q = QUALITIES[slotQuality(slot)];
   const lvl = slotLevel(slot);
   const kids = [prop('Bậc', `${e.tier} · ${t.name}`, t.color, 'p-tier')];
-  if (!recipe) {
-    kids.push(prop('Độ hiếm', r.name, r.color, 'p-rar'), prop('Chất lượng', q.name, q.color, 'p-qual'), prop('Nâng cấp', `+${lvl}/${ITEM_MAX_LEVEL}`, lvl ? '#ffd27a' : '#8d8478', 'p-upg'));
+  // A bag has a tier only: no rarity, quality or upgrade that would change anything.
+  if (!recipe && e.base !== 'bag') {
+    kids.push(prop('Độ hiếm', `${r.name} · ${r.grade}`, r.color, 'p-rar'), prop('Chất lượng', q.name, q.color, 'p-qual'), prop('Nâng cấp', `+${lvl}/${ITEM_MAX_LEVEL}`, lvl ? '#ffd27a' : '#8d8478', 'p-upg'));
   }
   return el('div', { class: 'ic-props' }, kids);
 }
@@ -146,7 +150,14 @@ export function itemCard(slot: Slot, o: CardOpts = {}): HTMLElement {
   const name = el('div', { class: 'ic-name', text: ITEMS[slot.item].name });
   if (slotRarity(slot) > 0) name.style.color = RARITIES[slotRarity(slot)].color;
   if (slotLevel(slot)) name.append(el('span', { class: 'ic-plus', text: ` +${slotLevel(slot)}` }));
-  const kind = b.weapon ? `Vũ khí · ${b.weapon.type === 'melee' ? 'cận chiến' : b.weapon.type === 'ranged' ? 'tầm xa' : 'phép'} · ${b.weapon.twoHanded ? 'hai tay' : 'một tay'}` : `Mặc ở ô ${EQ_PART_INFO[b.part!].name}`;
+  // Tier (what it is) and rarity grade (how lucky) side by side, never mixed: "Kiếm Đồng [T2] [S]".
+  name.append(' ', tierNumBadge(e.tier));
+  if (!o.recipe && e.base !== 'bag') name.append(' ', gradeBadge(slotRarity(slot), 'grade-inline'));
+  const kind = b.weapon
+    ? `Vũ khí · ${b.weapon.type === 'melee' ? 'cận chiến' : b.weapon.type === 'ranged' ? 'tầm xa' : 'phép'} · ${b.weapon.twoHanded ? 'hai tay' : 'một tay'}`
+    : e.base === 'bag'
+      ? 'Đeo ở ô Túi đeo'
+      : `Mặc ở ô ${EQ_PART_INFO[b.part!].name}`;
   const rows: HTMLElement[] = [];
   const cmp = o.other !== undefined && o.other !== slot;
   const other = cmp ? o.other : null;
@@ -162,6 +173,10 @@ export function itemCard(slot: Slot, o: CardOpts = {}): HTMLElement {
     stat('⏱️', 'Mỗi giây', num(dmg / w.cooldown), `hồi đòn ${String(Math.round(w.cooldown * 100) / 100).replace('.', ',')} giây`, ow ? delta(dmg / w.cooldown - od / ow.cooldown) : null);
     stat('📏', 'Tầm đánh', `${num(w.range)} ô`, null, ow ? delta(w.range - ow.range) : null);
     stat('💥', 'Chí mạng', `${Math.round(w.crit * 100)}%`, `thể lực ${w.stamina}/đòn`, ow ? delta((w.crit - ow.crit) * 100, '%') : null);
+  } else if (e.base === 'bag') {
+    const n = bagSlots(e.tier);
+    const ob = other && eqOf(other.item)?.base === 'bag' ? bagSlots(eqOf(other.item)!.tier) : 0;
+    stat('🎒', 'Ô túi đồ', `+${n} ô`, `tổng ${INV_SIZE + n} ô`, cmp ? delta(n - ob, ' ô') : null);
   } else {
     const st = gearPieceStats(slot);
     const os = other ? gearPieceStats(other) : { atk: 0, def: 0, hp: 0 };
@@ -199,9 +214,10 @@ export function itemCard(slot: Slot, o: CardOpts = {}): HTMLElement {
     affs.length ? el('div', { class: 'ic-affs' }, affs) : null,
     b.weapon ? el('div', { class: 'ic-trait' }, [el('b', { text: 'Đặc biệt ' }), b.weapon.desc]) : null,
     b.weapon?.twoHanded ? el('div', { class: 'ic-note', text: '✋ Hai tay: khiên không có tác dụng khi cầm' }) : null,
-    b.part && EQ_SET_PARTS.includes(b.part) ? el('div', { class: 'ic-note', text: `✨ Áo giáp, găng, giày cùng bậc ${e.tier}: +${eqSetBonus(e.tier).atk} công, +${eqSetBonus(e.tier).def} thủ` }) : null,
+    b.part && EQ_SET_PARTS.includes(b.part) ? el('div', { class: 'ic-note', text: `✨ Mũ, áo giáp, găng, giày cùng bậc ${e.tier}: +${eqSetBonus(e.tier).atk} công, +${eqSetBonus(e.tier).def} thủ` }) : null,
+    e.base === 'bag' ? el('div', { class: 'ic-note', text: '🎒 Không có chỉ số. Muốn tháo túi thì dọn hết các ô 🎒 trước' }) : null,
     o.recipe ? null : durabilityRow(slot),
-    !o.recipe && !slotMaxDur(slot) ? el('div', { class: 'ic-note', text: '♾️ Trang sức không hao mòn' }) : null,
+    !o.recipe && !slotMaxDur(slot) ? el('div', { class: 'ic-note', text: e.base === 'bag' ? '♾️ Túi đeo không hao mòn' : '♾️ Trang sức không hao mòn' }) : null,
     block === 'broken' ? el('div', { class: 'ic-warn', text: b.weapon ? `Hỏng: đánh như tay không. Sửa ở ${workPlace(slot.item)} hoặc nhờ thợ rèn.` : `Hỏng: không cho chỉ số nào. Sửa ở ${workPlace(slot.item)} hoặc nhờ thợ rèn.` }) : null,
   ];
   if (!o.noCraft) kids.push(craftNote(e.base, e.tier));

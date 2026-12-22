@@ -12,7 +12,8 @@
  * - armor + hands + feet of one tier, all active: + eqSetBonus(tier).
  */
 import { ITEMS } from './data';
-import { EQ_PARTS, EQ_PART_INFO, EQ_SET_PARTS, eqSetBonus, type EqPart, type EqTier } from './equipment';
+import { EQ_PARTS, EQ_PART_INFO, EQ_SET_PARTS, INV_MAX, bagSlots, eqSetBonus, type EqPart, type EqTier } from './equipment';
+import { INV_SIZE } from './constants';
 import { isTwoHanded, qualityMult, usableSlot } from './eqslot';
 import { slotLevel } from './shop';
 import { rarityMult } from './rarity';
@@ -101,6 +102,18 @@ export function gearStats(equip: Equipment | null | undefined, v: WornView = {})
     out.def += b.def;
   }
   return out;
+}
+
+/** Inventory size with `equip` worn: INV_SIZE + bagSlots of the worn bag (any tier, no level need), at most INV_MAX. */
+export function invSizeFor(equip: Equipment | null | undefined): number {
+  const g = equip?.bag ? ITEMS[equip.bag.item].gear : undefined;
+  return g?.part === 'bag' ? Math.min(INV_MAX, INV_SIZE + bagSlots(g.tier)) : INV_SIZE;
+}
+
+/** Index of the first slot at or after `from` that holds something, or -1 (the bag slots that would vanish). */
+export function firstUsedFrom(inv: readonly (Slot | null)[], from: number): number {
+  for (let i = from; i < inv.length; i++) if (inv[i]) return i;
+  return -1;
 }
 
 /** Damage multiplier on hits against monsters from `atk` công points: 1 + atk / 100. */

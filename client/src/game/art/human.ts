@@ -12,7 +12,7 @@ import { RASTER, mat, type Mat, type PixelSprite, type Raster, type Sample } fro
 
 export type V3 = [number, number, number];
 
-export type WeaponKind = 'none' | 'sword' | 'greatsword' | 'knife' | 'spear' | 'bow' | 'staff' | 'axe' | 'pick' | 'hammer' | 'waraxe' | 'crossbow' | 'wand' | 'holystaff' | 'grimoire' | 'item' | 'rod' | 'mallet' | 'hoe' | 'sack';
+export type WeaponKind = 'none' | 'sword' | 'greatsword' | 'knife' | 'spear' | 'bow' | 'staff' | 'axe' | 'pick' | 'hammer' | 'waraxe' | 'crossbow' | 'wand' | 'holystaff' | 'grimoire' | 'item' | 'rod' | 'mallet' | 'hoe' | 'sack' | 'dual';
 /** sleep (survival 2026-12-18): lying on the back, breathing (2 frames). */
 export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep' | 'sit';
 export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep', 'sit'];
@@ -27,7 +27,7 @@ const TOOL_OF: Partial<Record<string, { kind: WeaponKind; tier: EqTier }>> = {
   fishing_rod: { kind: 'rod', tier: 1 },
 };
 export const WEAPON_KINDS: WeaponKind[] = [
-  'none', 'sword', 'greatsword', 'knife', 'spear', 'bow', 'staff', 'axe', 'pick', 'hammer', 'waraxe', 'crossbow', 'wand', 'holystaff', 'grimoire', 'item', 'rod', 'mallet', 'hoe', 'sack',
+  'none', 'sword', 'greatsword', 'knife', 'spear', 'bow', 'staff', 'axe', 'pick', 'hammer', 'waraxe', 'crossbow', 'wand', 'holystaff', 'grimoire', 'item', 'rod', 'mallet', 'hoe', 'sack', 'dual',
 ];
 
 export function weaponKind(held: ItemId | null | undefined): WeaponKind {
@@ -59,6 +59,10 @@ export interface HumanSpec {
   shield?: number;
   /** Worn cloak (gear part 'cloak', survival 2026-12-18): 0 none, 1 warm cloak, 2 raincoat, 3 winter coat. Missing = 0. */
   cloak?: number;
+  /** Worn helmet tier 0 (none) .. 10 (phase 4): replaces the class head piece. Missing = 0. */
+  helm?: number;
+  /** Worn bag tier 0 (none) .. 10 (phase 4), drawn on the back. Missing = 0. */
+  bag?: number;
   /** Settlement NPC: the profession's outfit (art/npcOutfits.ts) instead of a class outfit. */
   npc?: NpcRole | null;
 }
@@ -210,6 +214,8 @@ interface HumanPose {
   fr: V3;
   /** Weapon direction (model) from the right hand. */
   wd: V3;
+  /** Dual blades: direction of the left-hand blade. */
+  wdL: V3;
   /** Bow: string drawn to the right hand. */
   draw: boolean;
   /** Arrow nocked. */
@@ -228,6 +234,7 @@ const IDLE_WD: Record<WeaponKind, V3> = {
   sword: [0.3, 0.32, 0.9],
   greatsword: [-0.62, 0.22, 0.75],
   knife: [0.72, 0.4, 0.35],
+  dual: [0.72, 0.4, 0.35],
   spear: [0.12, 0.05, 1],
   bow: [1, 0, 0],
   staff: [0.1, 0.06, 1],
@@ -250,6 +257,7 @@ function attackKind(w: WeaponKind): 'slash' | 'thrust' | 'bow' | 'shoot' | 'staf
     case 'sword':
     case 'greatsword':
     case 'knife':
+    case 'dual':
       return 'slash';
     case 'spear':
       return 'thrust';
@@ -281,7 +289,7 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
   const p: HumanPose = {
     lean: 0, bob: 0, twist: 0, fall: 0,
     hr: [0.03, 0.2, 0.44], hl: [0.03, -0.2, 0.44], fl: [0, -0.075, 0], fr: [0, 0.075, 0],
-    wd: IDLE_WD[w], draw: false, nock: w === 'bow', sway: 0, nod: 0, charge: 0,
+    wd: IDLE_WD[w], wdL: [0.72, -0.4, 0.35], draw: false, nock: w === 'bow', sway: 0, nod: 0, charge: 0,
   };
   // a shield arm: a worn shield with a one-handed weapon
   const guard = shieldInHand(spec);
@@ -300,8 +308,9 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
     p.hl = [0.14, -0.17, 0.5];
     p.nock = false;
   }
+  if (w === 'dual') p.hl = [0.12, -0.17, 0.47];
   if (guard) p.hl = [0.14, -0.16, 0.52];
-  const both = w === 'bow' || w === 'crossbow' || w === 'grimoire'; // the left hand is busy too
+  const both = w === 'bow' || w === 'crossbow' || w === 'grimoire' || w === 'dual'; // the left hand is busy too
   const ph = e * Math.PI * 2;
   switch (anim) {
     case 'idle': {
@@ -343,6 +352,13 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
           p.hr = track<V3>([[0, [-0.06, 0.16, 0.9]], [0.3, [0.06, 0.2, 0.94]], [0.55, [0.34, 0.04, 0.58]], [0.8, [0.22, -0.1, 0.42]], [1, [0.12, 0.15, 0.6]]], e);
           p.wd = track<V3>([[0, [-0.75, 0.35, 0.5]], [0.3, [-0.2, 0.6, 0.8]], [0.55, [0.95, 0, -0.15]], [0.8, [0.35, -0.85, -0.3]], [1, IDLE_WD[w]]], e);
           p.hl = add(p.hr, mul(norm(p.wd), -0.12));
+        } else if (w === 'dual') {
+          // right blade cuts across, then the left one follows
+          p.hr = track<V3>([[0, [0.02, 0.22, 0.6]], [0.3, [0.38, 0.06, 0.62]], [0.5, [0.3, -0.06, 0.56]], [1, [0.12, 0.17, 0.47]]], e);
+          p.wd = track<V3>([[0, [0.6, 0.6, 0.2]], [0.3, [1, -0.1, 0]], [0.5, [0.6, -0.8, 0]], [1, IDLE_WD[w]]], e);
+          p.hl = track<V3>([[0, [0.12, -0.17, 0.47]], [0.4, [0.02, -0.22, 0.6]], [0.7, [0.38, -0.06, 0.62]], [0.88, [0.3, 0.06, 0.56]], [1, [0.12, -0.17, 0.47]]], e);
+          p.wdL = track<V3>([[0, [0.72, -0.4, 0.35]], [0.4, [0.6, -0.6, 0.2]], [0.7, [1, 0.1, 0]], [0.88, [0.6, 0.8, 0]], [1, [0.72, -0.4, 0.35]]], e);
+          p.twist = track<number>([[0, 0.3], [0.3, -0.25], [0.7, 0.3], [1, 0]], e);
         } else if (w === 'knife') {
           // quick low stab across
           p.hr = track<V3>([[0, [0.02, 0.22, 0.6]], [0.35, [0.38, 0.06, 0.62]], [0.65, [0.3, -0.1, 0.56]], [1, [0.12, 0.17, 0.47]]], e);
@@ -488,6 +504,7 @@ function drawWeapon(R: Raster, w: WeaponKind, g: V3, d: V3, side: V3, pose: Huma
     case 'sword':
     case 'greatsword':
     case 'knife':
+    case 'dual':
     case 'waraxe':
     case 'spear':
     case 'hammer':
@@ -714,7 +731,10 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   // neck, head, face
   R.capsule(...neck, ...head, 0.045, 0.045, skin);
   R.sphere(...head, headR, skin);
-  const covered = art ? headCover(art) : out.hood || (!!spec.npc && npcHatted(spec.npc)) ? 'hood' : 'none';
+  const helm = spec.helm && !spec.npc ? (spec.helm as EqTier) : 0;
+  const covered0 = art ? headCover(art) : out.hood || (!!spec.npc && npcHatted(spec.npc)) ? 'hood' : 'none';
+  // A worn helmet hides the hair cap but keeps the face (the class full helm is replaced by it).
+  const covered = helm ? 'hood' : covered0;
   // eyes / mouth (only on the side facing the viewer: dot() tests the normal)
   for (const s of [-1, 1]) {
     const a = s * 0.42;
@@ -729,7 +749,8 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   }
   if (covered !== 'helmet') R.dot(head[0] + headR * 0.97, head[1], head[2] - 0.07, fem ? mat('#b4484a', { flat: true }) : MOUTH, fem ? 2 : 1, 1, 2.5, 1, 0, -0.3);
   drawHair(R, spec, head, headR, covered, pose.sway);
-  if (out.hood) {
+  if (helm) drawWornHelmet(R, helm, head, headR, pose.sway);
+  if (out.hood && !helm) {
     R.sphere(head[0] - 0.018, head[1], head[2] + 0.012, headR + 0.032, out.hood, (s) => {
       if (s.nf > 0.28 && s.nu < 0.52 && s.nu > -0.8) return null;
       if (s.nf > 0.28 && s.nu < 0.6) return out.hoodRim; // hood rim
@@ -767,9 +788,10 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   }
   if (out.collar)
     R.capsule(...add(shL, [-0.015, 0.025, 0.03]), ...add(shR, [-0.015, -0.025, 0.03]), 0.062, 0.062, out.collar, (s) => (Math.abs(Math.sin(s.f * 97 + s.u * 131 + s.r * 71)) > 0.85 ? LEATHER : undefined));
-  const ctx: ExtraCtx = { head, headR, shL, shR, chest, pelvis, chestU, hipU, hipW, handL, handR, sway: pose.sway, cloak: cloakKind > 0 };
+  const ctx: ExtraCtx = { head, headR, shL, shR, chest, pelvis, chestU, hipU, hipW, handL, handR, sway: pose.sway, cloak: cloakKind > 0, helm: !!helm };
   if (out.gear) drawClassGear(R, out.gear, ctx);
   if (spec.npc) drawNpcExtras(R, spec.npc, ctx, fem);
+  if (spec.bag && !spec.npc) drawWornBag(R, ctx, spec.bag);
 
   // cape (two panels folding toward a center line)
   if (out.cape && !cloakKind) {
@@ -822,6 +844,11 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     side = norm(side);
     const tip = drawWeapon(R, w, handR, pose.wd, side, pose, (spec.wt ?? 1) as EqTier);
     if (tip) R.mark('tip', ...tip);
+    if (w === 'dual') {
+      let sideL = cross(norm(pose.wdL), view);
+      if (len(sideL) < 0.1) sideL = [0, 1, 0];
+      drawWeapon(R, w, handL, pose.wdL, norm(sideL), pose, (spec.wt ?? 1) as EqTier);
+    }
     R.mark('grip', ...handR);
   }
   R.mark('hand', ...handR);
@@ -847,6 +874,8 @@ export interface ExtraCtx {
   sway: number;
   /** A survival cloak is worn (hides the backpack). */
   cloak: boolean;
+  /** A worn helmet (phase 4): the class head piece is not drawn. */
+  helm?: boolean;
 }
 
 // ---------------------------------------------------------------- cloaks (survival 2026-12-18)
@@ -898,4 +927,49 @@ function viewDir(R: Raster): V3 {
   const s = R.toward;
   const c = R.side;
   return [tow * s, tow * c, Math.sin(Math.PI / 6)];
+}
+
+// ---------------------------------------------------------------- worn helmet and bag (phase 4)
+
+const BAG_LEATHER = mat('#8a5a32');
+const BAG_LEATHER_DARK = mat('#5e3a1c');
+
+/** A helmet over the head in the tier's metal (tier 1 leather): open face, brow band, nose guard from tier 4, crest from tier 8. */
+function drawWornHelmet(R: Raster, tier: EqTier, head: V3, headR: number, sway: number): void {
+  const L = TIER_LOOK[tier];
+  const metal = tier === 1 ? LEATHER : L.metal;
+  const dark = tier === 1 ? LEATHER_DARK : L.dark;
+  const trim = tier === 1 ? LEATHER_DARK : L.trim;
+  const [hf, hr, hu] = head;
+  R.newPart();
+  R.sphere(hf - 0.006, hr, hu + 0.014, headR + 0.04, metal, (s) => {
+    if (s.nf > 0.35 && s.nu < 0.16) return L.stage >= 1 && s.nu > -0.35 && s.nf > 0.75 && Math.abs(s.nr) < 0.07 ? dark : null; // open face, nose guard
+    if (s.nu < -0.5) return null;
+    if (Math.abs(s.nu - 0.2) < 0.08) return trim; // brow band
+    return Math.abs(s.nr) < 0.09 && s.nu > 0.32 ? dark : undefined; // ridge
+  });
+  if (L.gem && L.stage >= 1) {
+    R.sphere(hf + headR + 0.03, hr, hu + 0.04, 0.02, L.gem, undefined, true);
+    if (L.stage >= 2) R.glowAt(hf + headR + 0.03, hr, hu + 0.04, 3, L.gem);
+  }
+  if (L.stage >= 3) {
+    // crest along the top, swept back
+    R.capsule(hf + 0.06, hr, hu + headR + 0.04, hf - 0.14 - sway * 0.04, hr, hu + headR - 0.02, 0.03, 0.02, trim);
+    for (const k of [-1, 1]) R.capsule(hf, hr + k * (headR + 0.03), hu + 0.06, hf - 0.06, hr + k * (headR + 0.07), hu + 0.15, 0.018, 0.006, trim, undefined, true);
+  }
+  if (L.stage >= 4 && L.gem) for (const k of [-1, 0, 1]) R.sphere(hf - 0.02, hr + k * 0.07, hu + headR + 0.11 - Math.abs(k) * 0.03, 0.014, L.gem, undefined, true);
+}
+
+/** A leather pack on the back with a flap in the bag's tier color (tier 1 plain), and two shoulder straps. */
+function drawWornBag(R: Raster, x: ExtraCtx, tier: number): void {
+  const back = x.chest[0] - 0.15 - (x.cloak ? 0.04 : 0);
+  const top = x.chestU + 0.02;
+  const bot = x.hipU + 0.08;
+  R.newPart();
+  for (const s of [-1, 1]) R.capsule(back, s * 0.045, bot, back, s * 0.045, top, 0.075, 0.07, BAG_LEATHER, (smp) => (Math.abs(smp.u - (bot + top) / 2) < 0.012 ? BAG_LEATHER_DARK : undefined), s > 0);
+  const flap = tier >= 2 ? TIER_LOOK[tier as EqTier].metal : BAG_LEATHER_DARK;
+  R.capsule(back + 0.01, -0.07, top + 0.02, back + 0.01, 0.07, top + 0.02, 0.05, 0.05, flap);
+  R.sphere(back + 0.075, 0, top - 0.04, 0.018, GOLD, undefined, true);
+  // straps over the shoulders
+  for (const sh of [x.shL, x.shR]) R.capsule(sh[0] - 0.02, sh[1] * 0.75, sh[2] + 0.03, back + 0.04, sh[1] * 0.6, top, 0.016, 0.016, BAG_LEATHER_DARK, undefined, true);
 }

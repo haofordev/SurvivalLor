@@ -65,7 +65,7 @@ Không PvP.
 | Khát | luôn 100. Cạn trong 16 phút (mục 13) |
 | Mệt mỏi | 100 = khỏe. Thức thì cạn trong 40 phút (mục 15) |
 | Tốc độ | 3,5 ô/giây |
-| Túi đồ | 24 ô, 6 ô đầu là thanh công cụ (phím 1–6); 7 ô trang bị |
+| Túi đồ | 24 ô (+4 đến +16 ô khi đeo Túi đeo, tối đa 40), 6 ô đầu là thanh công cụ (phím 1–6); 9 ô trang bị |
 
 - Đồ ăn, đồ uống, thuốc hồi theo **phần trăm** mức tối đa, nên cấp nào cũng đáng như nhau.
 - Hồi máu 0,5% máu tối đa mỗi giây khi đói trên một nửa và 5 giây không bị đánh.
@@ -862,7 +862,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 - Chưa đủ cấp dùng thì không mặc được; vũ khí đánh như tay không.
 
-### 12 loại vũ khí (số ở bậc 1)
+### 13 loại vũ khí (số ở bậc 1)
 
 | Vũ khí | Sát thương / hồi đòn | Tầm | Riêng |
 |---|---|---|---|
@@ -872,6 +872,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 | 🔱 Giáo (2 tay) | 15 / 0,8 | 2,6 | đâm xuyên mọi quái trên một đường, đẩy lùi nhẹ |
 | 🔨 Búa chiến (2 tay) | 22 / 1,1 | 1,7 | 25% choáng 1 giây, đẩy lùi |
 | 🔪 Dao găm | 7 / 0,36 | 1,4 | chí mạng 15%; từ sau lưng hoặc khi quái bận đánh người khác ×1,5 |
+| 🤺 Song đao (2 tay) | 8 / 0,5 | 1,5 | chí mạng 10%; mỗi đòn trúng thêm nhát thứ hai 0,12 giây sau, ×0,6 (chí mạng riêng, không gây hiệu ứng, không tốn thể lực, không mòn) |
 | 🏹 Cung (2 tay) | 15 / 0,75 | 8 | giữ để kéo căng 0,8 giây: ×0,8 → ×1,7, đầy lực xuyên thêm 1 quái; tốn mũi tên |
 | 🎯 Nỏ (2 tay) | 32 / 1,9 | 9 | xuyên 25 giáp, nạp lâu; tốn mũi tên |
 | 🔮 Trượng phép (2 tay) | 14 / 0,9 | 7 | luân phiên lửa (bỏng), băng (chậm), sét (nhảy thêm 2 quái) |
@@ -881,7 +882,9 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 ### Đồ mặc (số ở bậc 1)
 
-7 ô: 🛡️ Khiên thủ 6 (không dùng cùng vũ khí 2 tay), 🦺 Áo giáp thủ 8 máu 5, 🧤 Găng tay công 2 thủ 3, 🥾 Giày thủ 4, 🧥 Áo khoác (mục 15), 💍 Nhẫn công 3, 📿 Dây chuyền công 1 thủ 1 máu 8. Mặc áo, găng, giày cùng bậc t: +(2 + t) công và thủ.
+9 ô: 🛡️ Khiên thủ 6 (không dùng cùng vũ khí 2 tay), ⛑️ Mũ thủ 5 máu 3, 🦺 Áo giáp thủ 8 máu 5, 🧤 Găng tay công 2 thủ 3, 🥾 Giày thủ 4, 🧥 Áo khoác (mục 15), 💍 Nhẫn công 3, 📿 Dây chuyền công 1 thủ 1 máu 8, 🎒 Túi đeo. Mặc **đủ bộ 4 món** mũ, áo, găng, giày cùng bậc t: +(2 + t) công và thủ.
+
+- **🎒 Túi đeo:** không có chỉ số, không độ hiếm, không mòn, không nâng cấp, ai đeo cũng được (không cần cấp). Thêm 4 + ⌊(bậc − 1) × 4 / 3⌋ ô túi đồ (bậc 1: 4 ô, bậc 10: 16 ô), nằm sau 24 ô thường. Không tháo hoặc đổi sang túi nhỏ hơn khi các ô sẽ mất còn đồ. Làm ở Xưởng may (vải, sợi, da thuộc, từ bậc 5 thêm pha lê ma lực, di vật, lõi linh hồn, tinh hoa thần thoại); rơi hiếm hơn đồ mặc khác.
 
 - **Công:** +công % sát thương vào quái. **Thủ:** sát thương nhận × 100 / (100 + thủ).
 
@@ -894,9 +897,9 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 | Công trình | Loại đồ |
 |---|---|
-| ⚒️ Lò rèn | kiếm, đại kiếm, rìu chiến, giáo, búa chiến, dao găm, khiên, áo giáp |
+| ⚒️ Lò rèn | kiếm, đại kiếm, rìu chiến, giáo, búa chiến, dao găm, song đao, khiên, mũ, áo giáp |
 | 🪑 Xưởng mộc | cung, nỏ |
-| ✂️ Xưởng may | găng tay, giày |
+| ✂️ Xưởng may | găng tay, giày, túi đeo |
 | 🔮 Bàn phù phép | trượng phép, đũa phép, thánh trượng, ma thư |
 | 💎 Bàn kim hoàn | nhẫn, dây chuyền |
 
@@ -942,16 +945,18 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 ### Độ hiếm
 
-| Độ hiếm | Màu | Chỉ số gốc × | Dòng phụ |
-|---|---|---|---|
-| Thường | xám | 1 | 0 |
-| Tốt | xanh lá | 1,12 | 1 |
-| Hiếm | xanh dương | 1,25 | 2 |
-| Sử thi | tím | 1,4 | 2 (lớn hơn) |
-| Huyền thoại | cam | 1,6 | 3 |
-| Thần thoại | đỏ | 1,85 | 4 |
+| Độ hiếm | Chữ | Màu | Chỉ số gốc × | Dòng phụ |
+|---|---|---|---|---|
+| Thường | F | xám | 1 | 0 |
+| Tốt | D | xanh lá | 1,12 | 1 |
+| Hiếm | B | xanh dương | 1,25 | 2 |
+| Sử thi | A | tím | 1,4 | 2 (lớn hơn) |
+| Huyền thoại | S | cam | 1,6 | 3 |
+| Thần thoại | SSS | đỏ | 1,85 | 4 |
 
-- Chỉ vũ khí (không tính rìu, cuốc) và trang bị có độ hiếm. Rèn: 70% Thường, 24% Tốt, 6% Hiếm; boss, tinh anh, ổ quái ra đồ hiếm hơn.
+- Trên ô đồ và thẻ đồ: **bậc** là huy hiệu "T1"–"T10" theo màu bậc, **độ hiếm** là chữ cái ở góc kèm màu viền. Ví dụ Kiếm Đồng T2 SSS khác Kiếm Thần khí T10 F.
+
+- Chỉ vũ khí (không tính rìu, cuốc) và trang bị (trừ túi đeo) có độ hiếm. Rèn: 70% Thường, 24% Tốt, 6% Hiếm; boss, tinh anh, ổ quái ra đồ hiếm hơn.
 - Dòng phụ: +STR/AGI/VIT/INT/END, +% chí mạng, +% sát thương chí mạng, xuyên giáp, +% hồi máu, +Công, +Thủ; dòng hợp lớp dễ ra hơn.
 - 💠 Đá rèn: "💠 Rèn lại" đổi ngẫu nhiên các dòng phụ (giữ món, độ hiếm, cấp nâng). Làm ở công trình làm ra món đó, Bàn phù phép bất kỳ, hoặc thợ rèn NPC.
 

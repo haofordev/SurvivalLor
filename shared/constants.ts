@@ -65,6 +65,7 @@ export const STAMINA_REGEN_DELAY_SEC = 1;
 export const DRINK_RANGE = 1.5;
 export const DRINK_COOLDOWN_SEC = 1;
 
+/** Inventory slots without a bag; a worn bag adds bagSlots (equipment.ts, INV_MAX). */
 export const INV_SIZE = 24;
 /** Inventory slots 0..HOTBAR_SIZE-1 are the hotbar. */
 export const HOTBAR_SIZE = 6;

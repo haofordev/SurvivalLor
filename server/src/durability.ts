@@ -10,7 +10,7 @@ import { ITEMS, STATIONS, itemStation, setSlotDur, slotBroken, slotDur, slotMaxD
 import type { Game } from './game';
 import { refreshPower, type Player } from './players';
 
-const DEFENSIVE: EqPart[] = ['offhand', 'armor', 'hands', 'feet'];
+const DEFENSIVE: EqPart[] = ['offhand', 'head', 'armor', 'hands', 'feet'];
 
 /** −n durability in place; true when this broke it. */
 export function wearSlot(slot: Slot, n = 1): boolean {

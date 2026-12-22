@@ -17,7 +17,6 @@ import {
   BUILDINGS,
   FERTILIZER_SPEED,
   INTERACT_RANGE,
-  INV_SIZE,
   ITEMS,
   PLOT_WATER_SEC,
   STRUCTURE_TYPES,
@@ -92,7 +91,7 @@ function refund(inv: (Slot | null)[], cost: Cost): void {
 }
 
 function bagSlot(p: Player, slot: unknown): Slot | null {
-  if (!isInt(slot) || slot < 0 || slot >= INV_SIZE) return null;
+  if (!isInt(slot) || slot < 0 || slot >= p.inv.length) return null;
   return p.inv[slot] ?? null;
 }
 

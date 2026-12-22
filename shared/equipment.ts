@@ -1,4 +1,7 @@
 /**
+ * Rework phase 4 (2026-12-22): helmet (`head`), bag (`bag`: more inventory slots, bagSlots), dual blades (`dual`), rarity
+ * grade letters (rarity.ts). Head joins the armor set.
+ *
  * Equipment rework (2026-12-21, "Equipment, Blacksmithing, Level 100 and NPC AI Rework" §2, 6, 7, 8).
  *
  * One system replaces the old mix of stone / guardian weapons and three fixed gear sets:
@@ -34,8 +37,9 @@ export type WeaponCat =
   | 'staff'
   | 'wand'
   | 'holy_staff'
-  | 'grimoire';
-export type EqBase = WeaponCat | 'shield' | 'armor' | 'hands' | 'feet' | 'ring' | 'amulet';
+  | 'grimoire'
+  | 'dual';
+export type EqBase = WeaponCat | 'shield' | 'head' | 'armor' | 'hands' | 'feet' | 'ring' | 'amulet' | 'bag';
 export type EqItemId = `eq_${EqBase}_t${EqTier}`;
 
 export interface EqTierDef {
@@ -67,16 +71,18 @@ export const EQ_TIERS: Record<EqTier, EqTierDef> = {
 };
 
 /** Worn slots. cloak = clothing (survival.ts), unchanged and without tiers. */
-export type EqPart = 'offhand' | 'armor' | 'hands' | 'feet' | 'cloak' | 'ring' | 'amulet';
-export const EQ_PARTS: EqPart[] = ['offhand', 'armor', 'hands', 'feet', 'cloak', 'ring', 'amulet'];
+export type EqPart = 'offhand' | 'head' | 'armor' | 'hands' | 'feet' | 'cloak' | 'ring' | 'amulet' | 'bag';
+export const EQ_PARTS: EqPart[] = ['offhand', 'head', 'armor', 'hands', 'feet', 'cloak', 'ring', 'amulet', 'bag'];
 export const EQ_PART_INFO: Record<EqPart, { name: string; icon: string }> = {
   offhand: { name: 'Khiên', icon: '🛡️' },
+  head: { name: 'Mũ', icon: '⛑️' },
   armor: { name: 'Áo giáp', icon: '🦺' },
   hands: { name: 'Găng tay', icon: '🧤' },
   feet: { name: 'Giày', icon: '🥾' },
   cloak: { name: 'Áo khoác', icon: '🧥' },
   ring: { name: 'Nhẫn', icon: '💍' },
   amulet: { name: 'Dây chuyền', icon: '📿' },
+  bag: { name: 'Túi đeo', icon: '🎒' },
 };
 
 /** Which recipe / plan family a base belongs to (one blueprint per family and tier, smithing.ts). */
@@ -109,7 +115,9 @@ export type WeaponTrait =
   /** A hit heals the most injured ally (self included) within r for `frac` of the damage. */
   | { kind: 'mend'; frac: number; r: number }
   /** Every `every`-th hit calls a spirit that strikes the target for `mult` × over `sec` s. */
-  | { kind: 'spirit'; every: number; mult: number; sec: number };
+  | { kind: 'spirit'; every: number; mult: number; sec: number }
+  /** Every hit that lands strikes the same target again `delay` s later for × `second` (crit rolled again; no extra stamina, durability or resource). */
+  | { kind: 'twin'; second: number; delay: number };
 
 export interface EqBaseDef {
   name: string;
@@ -153,19 +161,33 @@ export const EQ_BASES: Record<EqBase, EqBaseDef> = {
   staff: { name: 'Trượng phép', icon: '🔮', family: 'magic', dur: 0.9, weapon: { damage: 14, cooldown: 0.9, range: 7, stamina: 1, crit: 0.05, twoHanded: true, type: 'magic', speed: 11, skill: 'staff', trait: { kind: 'elements', chain: 2, sec: 2 }, desc: 'Đạn phép luân phiên lửa, băng, sét.' } },
   wand: { name: 'Đũa phép', icon: '✨', family: 'magic', dur: 0.8, weapon: { damage: 7.5, cooldown: 0.42, range: 6, stamina: 1, crit: 0.08, type: 'magic', speed: 15, skill: 'staff', trait: { kind: 'focus', cd: 0.3, every: 1 }, desc: 'Bắn phép nhanh, mỗi phát trúng rút ngắn hồi chiêu.' } },
   holy_staff: { name: 'Thánh trượng', icon: '☀️', family: 'magic', dur: 0.9, weapon: { damage: 11, cooldown: 0.9, range: 6.5, stamina: 1, crit: 0.05, twoHanded: true, type: 'magic', speed: 11, skill: 'staff', trait: { kind: 'mend', frac: 0.35, r: 7 }, desc: 'Đánh trúng thì hồi máu cho đồng đội yếu nhất gần đó.' } },
+  dual: { name: 'Song đao', icon: '🤺', family: 'blade', dur: 0.9, weapon: { damage: 8, cooldown: 0.5, range: 1.5, stamina: 1, crit: 0.1, twoHanded: true, type: 'melee', skill: 'melee', trait: { kind: 'twin', second: 0.6, delay: 0.12 }, desc: 'Hai lưỡi: mỗi đòn trúng chém thêm một nhát ×0,6.' } },
   grimoire: { name: 'Ma thư', icon: '📖', family: 'magic', dur: 0.8, weapon: { damage: 11, cooldown: 0.85, range: 6.5, stamina: 1, crit: 0.05, type: 'magic', speed: 12, skill: 'staff', trait: { kind: 'spirit', every: 4, mult: 2, sec: 3 }, desc: 'Cứ 4 đòn trúng thì gọi một linh hồn đánh mục tiêu.' } },
   shield: { name: 'Khiên', icon: '🛡️', family: 'armor', part: 'offhand', worn: { atk: 0, def: 6 }, dur: 1.3 },
+  head: { name: 'Mũ', icon: '⛑️', family: 'armor', part: 'head', worn: { atk: 0, def: 5, hp: 3 }, dur: 1 },
   armor: { name: 'Áo giáp', icon: '🦺', family: 'armor', part: 'armor', worn: { atk: 0, def: 8, hp: 5 }, dur: 1.2 },
   hands: { name: 'Găng tay', icon: '🧤', family: 'armor', part: 'hands', worn: { atk: 2, def: 3 }, dur: 1 },
   feet: { name: 'Giày', icon: '🥾', family: 'armor', part: 'feet', worn: { atk: 0, def: 4 }, dur: 1 },
   ring: { name: 'Nhẫn', icon: '💍', family: 'jewel', part: 'ring', worn: { atk: 3, def: 0 }, dur: 0 },
   amulet: { name: 'Dây chuyền', icon: '📿', family: 'jewel', part: 'amulet', worn: { atk: 1, def: 1, hp: 8 }, dur: 0 },
+  /** No stats: more inventory slots (bagSlots). Never wears. */
+  bag: { name: 'Túi đeo', icon: '🎒', family: 'armor', part: 'bag', worn: { atk: 0, def: 0 }, dur: 0 },
 };
 export const EQ_BASE_IDS = Object.keys(EQ_BASES) as EqBase[];
 export const WEAPON_CATS = EQ_BASE_IDS.filter((b): b is WeaponCat => !!EQ_BASES[b].weapon);
 
-/** armor + hands + feet of one tier worn together: + points (× nothing else). */
-export const EQ_SET_PARTS: EqPart[] = ['armor', 'hands', 'feet'];
+/** head + armor + hands + feet of one tier worn together: + points (× nothing else). */
+export const EQ_SET_PARTS: EqPart[] = ['head', 'armor', 'hands', 'feet'];
+
+/**
+ * Inventory size: INV_SIZE (constants.ts, 24) + bagSlots of the worn bag, at most INV_MAX. The server keeps `inv.length` equal
+ * to that (players.ts), so every bound check reads `inv.length`. Taking a bag off (or swapping it for a smaller one) is refused
+ * while the slots it would remove hold anything. Items of a too-high tier still give their slots (a bag has no level need).
+ */
+export function bagSlots(tier: EqTier): number {
+  return 4 + Math.floor(((tier - 1) * 4) / 3);
+}
+export const INV_MAX = 24 + bagSlots(10);
 export function eqSetBonus(tier: EqTier): { atk: number; def: number } {
   return { atk: 2 + tier, def: 2 + tier };
 }

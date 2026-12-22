@@ -15,6 +15,7 @@ import {
   AFFIXES,
   GEAR_PART_INFO,
   ITEMS,
+  INV_SIZE,
   POTION_CD_SEC,
   STATIONS,
   ITEM_MAX_LEVEL,
@@ -59,7 +60,7 @@ import {
 import type { AffixId, ClassId, ClassStage, Cost, EqFamily, EqTier, Equipment, EvolutionView, Inventory, ItemId, NodeKind, Slot, SkillRanks } from '../../../shared/index';
 import { el } from '../util/dom';
 import { durColor, inlineIcon, itemCard, pieceDamage, setItemIcon } from './itemCard';
-import { paintTier } from './tier';
+import { gradeBadge, paintTier, tierNumBadge } from './tier';
 import type { TipContent, TipLine } from './tooltip';
 import { madeBy, placeText, workPlace } from './where';
 import './shop.css';
@@ -242,7 +243,10 @@ export function slotName(slot: Slot): string {
   return itemLabel(slot.item, slotLevel(slot));
 }
 
-/** A name element colored by rarity (common items keep the normal text color). */
+/**
+ * A name element colored by rarity (common items keep the normal text color). Equipment also gets its tier number and
+ * the rarity grade letter: "Kiếm Đồng +2 [T2] [S]".
+ */
 export function slotNameEl(slot: Slot, cls = 'item-name'): HTMLElement {
   const e = el('span', { class: cls, text: slotName(slot) });
   const r = slotRarity(slot);
@@ -250,6 +254,9 @@ export function slotNameEl(slot: Slot, cls = 'item-name'): HTMLElement {
     e.style.color = RARITIES[r].color;
     e.classList.add('rar-name');
   }
+  const eq = eqOf(slot.item);
+  if (eq) e.append(' ', tierNumBadge(eq.tier));
+  if (eq && hasRarity(slot.item)) e.append(' ', gradeBadge(r, 'grade-inline'));
   return e;
 }
 
@@ -423,7 +430,7 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (slot.item === 'empty_bottle') lines.push('Cầm bình đứng sát hồ bấm F để múc nước (nước chưa lọc)');
   if (extra) lines.push(extra);
   const sub = hasRarity(slot.item)
-    ? `${RARITIES[rar].name} · ${d.gear ? `Trang bị · ${GEAR_PART_INFO[d.gear.part].name}` : KIND_NAME[d.kind] ?? ''}`
+    ? `${RARITIES[rar].name} ${RARITIES[rar].grade} · ${d.gear ? `Trang bị · ${GEAR_PART_INFO[d.gear.part].name}` : KIND_NAME[d.kind] ?? ''}`
     : KIND_NAME[d.kind];
   const sk = d.skillScroll ? SKILLS[d.skillScroll] : null;
   if (sk) return { title: `${d.icon} ${d.name}`, color: TIERS[sk.tier].color, sub: `Cuộn kỹ năng · ${TIERS[sk.tier].name}`, lines };
@@ -456,6 +463,7 @@ export function setTierBadge(root: HTMLElement | null, slot: Slot | null | undef
   let b = root.querySelector<HTMLElement>(':scope > .slot-tier');
   if (!slot || !e) {
     b?.remove();
+    setGradeMark(root, null);
     return;
   }
   if (!b) {
@@ -463,11 +471,27 @@ export function setTierBadge(root: HTMLElement | null, slot: Slot | null | undef
     root.append(b);
   }
   const q = slotQuality(slot);
+  setGradeMark(root, slot);
   const sig = `${e.tier}|${q}`;
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig;
   b.style.setProperty('--c', EQ_TIERS[e.tier].color);
   b.replaceChildren(`T${e.tier}`, q !== 1 ? el('i', { text: q === 0 ? '▾' : '◆', style: `color:${QUALITIES[q].color}` }) : '');
+}
+
+/** The rarity grade letter in a slot's bottom-right corner (equipment with a rarity only; null clears). */
+function setGradeMark(root: HTMLElement, slot: Slot | null): void {
+  let g = root.querySelector<HTMLElement>(':scope > .slot-grade');
+  if (!slot || !eqOf(slot.item) || !hasRarity(slot.item)) {
+    g?.remove();
+    return;
+  }
+  const r = slotRarity(slot);
+  if (g && g.dataset.r === String(r)) return;
+  g?.remove();
+  g = gradeBadge(r, 'grade-mini slot-grade');
+  g.dataset.r = String(r);
+  root.append(g);
 }
 
 /** Colors a slot-like element by item rarity (`rar` class + --rar-color + data-rar), or clears it (0). */
@@ -539,6 +563,17 @@ export function setLevelBadge(root: HTMLElement | null, lvl: number): void {
     badge.classList.toggle('hidden', lvl <= 0);
   }
   root.classList.toggle('upgraded', lvl > 0);
+}
+
+/**
+ * Slot `i` of a bag-like grid built for INV_MAX cells: hidden past the current inventory length, and marked as a bag
+ * slot (🎒 corner, from the worn Túi đeo) from INV_SIZE on.
+ */
+export function showInvCell(root: HTMLElement, i: number, len: number): void {
+  root.classList.toggle('hidden', i >= len);
+  const bag = i >= INV_SIZE;
+  root.classList.toggle('bag-slot', bag);
+  if (bag && !root.querySelector(':scope > .slot-bagmark')) root.append(el('span', { class: 'slot-bagmark', text: '🎒' }));
 }
 
 /** Fills a slot element (expects .slot-icon and .slot-qty children of the same .slot). */

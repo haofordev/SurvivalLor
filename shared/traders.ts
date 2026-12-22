@@ -73,7 +73,7 @@ export const TRADER_PLAN_PRICE = { 3: 400, 4: 900 } as const;
 export const TRADER_EQ_PRICE = { 1: 40, 2: 160 } as const;
 const EQ_SOLD: Record<1 | 2, EqBase[]> = {
   1: ['sword', 'bow', 'armor'],
-  2: ['sword', 'spear', 'bow', 'staff', 'dagger', 'axe', 'shield', 'armor', 'hands', 'feet', 'ring', 'amulet'],
+  2: ['sword', 'spear', 'bow', 'staff', 'dagger', 'axe', 'shield', 'head', 'armor', 'hands', 'feet', 'ring', 'amulet'],
 };
 for (const t of [3, 4] as const) for (const f of EQ_FAMILIES) TRADER_EXTRA_PRICES[planItem(f, t)] = TRADER_PLAN_PRICE[t];
 for (const t of [1, 2] as const) for (const b of EQ_SOLD[t]) TRADER_EXTRA_PRICES[eqId(b, t)] = TRADER_EQ_PRICE[t];

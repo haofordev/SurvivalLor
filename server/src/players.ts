@@ -6,6 +6,8 @@ import {
   HIT_STAMINA_COST,
   HOTBAR_SIZE,
   INV_SIZE,
+  INV_MAX,
+  invSizeFor,
   ITEMS,
   MAX_LEVEL,
   NODES,
@@ -345,9 +347,21 @@ export function zoneOf(p: Player): string | undefined {
   return p.dungeon ? `${p.dungeon.id}:${p.dungeon.floor}` : undefined;
 }
 
-/** After any change of p.equip: refreshPower recomputes the cached gear stats too. */
+/** After any change of p.equip: resizes the inventory to the worn bag (fitInventory) and recomputes the cached gear stats. */
 export function refreshGear(p: Player): void {
+  fitInventory(p);
   refreshPower(p);
+}
+
+/**
+ * Keeps p.inv.length = invSizeFor(p.equip) (rework phase 4, bags): grows with empty slots; shrinks only over empty trailing
+ * slots (gear.ts refuses a bag change that would drop items, so normally nothing is left behind). Returns the new length.
+ */
+export function fitInventory(p: Pick<Player, 'inv' | 'equip'>): number {
+  const want = invSizeFor(p.equip);
+  while (p.inv.length < want) p.inv.push(null);
+  while (p.inv.length > want && !p.inv[p.inv.length - 1]) p.inv.pop();
+  return p.inv.length;
 }
 
 type PowerSource = Pick<Player, 'line' | 'asc' | 'rank' | 'mastery' | 'level' | 'res' | 'auras' | 'alloc' | 'equip' | 'inv' | 'sel' | 'gear'>;
@@ -638,11 +652,17 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
   p.look = raw.look && typeof raw.look === 'object' ? sanitizeLook(raw.look) : randomLook();
   p.lookSet = raw.lookSet === true;
-  p.inv = sanitizeSlots(raw.inv, INV_SIZE);
+  p.equip = sanitizeEquip(raw.equip);
+  // Inventory as long as the worn bag allows (fitInventory); a longer save keeps its items up to INV_MAX, the rest waits in owed.
+  const savedInv = Array.isArray(raw.inv) ? raw.inv : [];
+  const all = sanitizeSlots(savedInv, Math.min(savedInv.length, 200));
+  p.inv = all.slice(0, INV_MAX);
+  while (p.inv.length < INV_SIZE) p.inv.push(null);
+  fitInventory(p);
+  const spill = all.slice(INV_MAX).filter((x): x is Slot => !!x);
   p.sel = isInt(raw.sel) && raw.sel >= 0 && raw.sel < HOTBAR_SIZE ? raw.sel : 0;
   // Waiting items: saved ones and the materials of a job that was running (playerToSave).
-  p.owed = sanitizeSlotList(raw.owed);
-  p.equip = sanitizeEquip(raw.equip);
+  p.owed = [...sanitizeSlotList(raw.owed), ...spill];
   deliverOwed(p);
   p.smith = sanitizeSmith(raw.smith);
   p.plans = new Set((Array.isArray(raw.plans) ? raw.plans : []).filter(isPlanId));
@@ -766,6 +786,8 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
     ...(p.surv.fishing ? { fish: true } : {}),
     ...(p.equip.cloak ? { cloak: p.equip.cloak.item } : {}),
     ...(p.equip.offhand ? { offhand: p.equip.offhand.item } : {}),
+    ...(p.equip.head ? { head: p.equip.head.item } : {}),
+    ...(p.equip.bag ? { bag: p.equip.bag.item } : {}),
     ...(p.guard ? { guard: true as const } : {}),
   };
 }
@@ -1238,7 +1260,7 @@ export function handleSelect(p: Player, m: Msg): void {
 }
 
 export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
-  if (!isInt(m.slot) || m.slot < 0 || m.slot >= INV_SIZE || p.dead) return;
+  if (!isInt(m.slot) || m.slot < 0 || m.slot >= p.inv.length || p.dead) return;
   const slot = p.inv[m.slot];
   if (!slot) return;
   const def = ITEMS[slot.item];
@@ -1363,7 +1385,7 @@ export function handleDrink(game: Game, s: Session, p: Player): void {
 export function handleSwap(p: Player, m: Msg): void {
   const { from, to } = m;
   if (!isInt(from) || !isInt(to) || from === to) return;
-  if (from < 0 || to < 0 || from >= INV_SIZE || to >= INV_SIZE) return;
+  if (from < 0 || to < 0 || from >= p.inv.length || to >= p.inv.length) return;
   const a = p.inv[from];
   const b = p.inv[to];
   if (!a && !b) return;
@@ -1389,7 +1411,7 @@ export function handleSwap(p: Player, m: Msg): void {
 /** C2S discard: throw items away for good (user request 2026-12-18). */
 export function handleDiscard(game: Game, s: Session, p: Player, m: Msg): void {
   const { slot } = m;
-  if (!isInt(slot) || slot < 0 || slot >= INV_SIZE) return;
+  if (!isInt(slot) || slot < 0 || slot >= p.inv.length) return;
   const st = p.inv[slot];
   if (!st) return;
   const qty = m.qty === undefined ? st.qty : m.qty;

@@ -73,6 +73,12 @@ export class KeyPacker {
     this.mul *= span;
     return this;
   }
+  /** Mixed radix: a value in 0..span-1 (span need not be a power of two, so more fields fit in 53 bits). */
+  addSpan(value: number, span: number): this {
+    this.v += Math.max(0, Math.min(span - 1, Math.floor(value))) * this.mul;
+    this.mul *= span;
+    return this;
+  }
   get key(): number {
     return this.v;
   }

@@ -3,7 +3,6 @@
  * tool / weapon / gear upgrades (itemUpgrade: Slot.lvl +1 where the item is made; worn gear: gear.ts). Rules and numbers: shared/shop.ts.
  */
 import {
-  INV_SIZE,
   ITEMS,
   ITEM_MAX_LEVEL,
   ITEM_UPGRADE_XP,
@@ -41,7 +40,7 @@ export function handleShopSell(game: Game, s: Session, p: Player, m: Msg): void 
 }
 
 export function handleItemUpgrade(game: Game, s: Session, p: Player, m: Msg): void {
-  if (p.dead || !isInt(m.slot) || m.slot < 0 || m.slot >= INV_SIZE) return;
+  if (p.dead || !isInt(m.slot) || m.slot < 0 || m.slot >= p.inv.length) return;
   const slot = p.inv[m.slot];
   if (!slot) return;
   upgradeItem(game, s, p, slot);

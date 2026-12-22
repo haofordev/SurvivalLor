@@ -79,7 +79,7 @@ export const REFINE_RECIPES: (MadeAt & { id: string; out: SmithMaterialId; qty: 
 
 /** The building that makes each kind of equipment, at level = tier. */
 export const BASE_STATION: Record<EqBase, CraftStation> = {
-  sword: 'forge', greatsword: 'forge', axe: 'forge', spear: 'forge', hammer: 'forge', dagger: 'forge', shield: 'forge', armor: 'forge',
+  sword: 'forge', dual: 'forge', head: 'forge', bag: 'tailor_shop', greatsword: 'forge', axe: 'forge', spear: 'forge', hammer: 'forge', dagger: 'forge', shield: 'forge', armor: 'forge',
   bow: 'carpenter_shop', crossbow: 'carpenter_shop',
   hands: 'tailor_shop', feet: 'tailor_shop',
   staff: 'enchant_table', wand: 'enchant_table', holy_staff: 'enchant_table', grimoire: 'enchant_table',
@@ -169,6 +169,7 @@ export function mainMaterial(tier: EqTier): ItemId {
 }
 const MASS: Record<EqBase, number> = {
   sword: 1, greatsword: 1.5, axe: 1.2, spear: 1, hammer: 1.6, dagger: 0.7, bow: 1, crossbow: 1.4, staff: 1, wand: 0.7, holy_staff: 1.1, grimoire: 0.9,
+  dual: 1.1, head: 0.9, bag: 1,
   shield: 1.2, armor: 1.6, hands: 0.8, feet: 0.8, ring: 0.5, amulet: 0.6,
 };
 
@@ -185,14 +186,28 @@ export interface SmithRecipe extends MadeAt {
   npcFee: number;
 }
 
+/** Bags are sewn, not forged: cloth and leather, then the rare drops of the tier. */
+function BAG_COST(tier: EqTier): Mats {
+  const m: Mats = { cloth: 3 + 2 * tier, fiber: 4 + tier };
+  if (tier >= 2) m.leather = 2 * tier - 2;
+  if (tier >= 5) m.mana_crystal = tier - 4;
+  if (tier >= 7) m.relic = tier - 6;
+  if (tier >= 8) m.soul_core = tier - 7;
+  if (tier >= 10) m.myth_essence = 1;
+  return m;
+}
+
 function recipe(base: EqBase, tier: EqTier): SmithRecipe {
   const fam = EQ_BASES[base].family;
   const cost: Mats = {};
   const add = (m: Mats, k: number) => {
     for (const [id, n] of Object.entries(m)) cost[id] = (cost[id] ?? 0) + Math.max(1, Math.round(n * k));
   };
-  add(MAIN[tier], MASS[base]);
-  add(EXTRA[fam][tier <= 3 ? 0 : tier <= 6 ? 1 : 2], fam === 'jewel' ? 1 : MASS[base]);
+  if (base === 'bag') add(BAG_COST(tier), 1);
+  else {
+    add(MAIN[tier], MASS[base]);
+    add(EXTRA[fam][tier <= 3 ? 0 : tier <= 6 ? 1 : 2], fam === 'jewel' ? 1 : MASS[base]);
+  }
   return {
     id: `sm_${base}_t${tier}`,
     base,

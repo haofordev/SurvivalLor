@@ -72,7 +72,8 @@ export const ITEM_UPGRADE_XP = 10;
 /** Tools, weapons and gear pieces (maxStack 1) can be upgraded. Gear since 2026-12-17 (each level: GEAR_LEVEL_BONUS, gear.ts). */
 export function isUpgradeable(item: ItemId): boolean {
   const def = ITEMS[item];
-  return (def.kind === 'tool' || def.kind === 'weapon' || def.kind === 'gear') && def.maxStack === 1;
+  // A bag (equipment.ts) has no stats to upgrade (rework phase 4).
+  return (def.kind === 'tool' || def.kind === 'weapon' || def.kind === 'gear') && def.maxStack === 1 && def.gear?.part !== 'bag';
 }
 
 /** The upgrade level of a slot: 0..ITEM_MAX_LEVEL (missing or invalid lvl = 0). */

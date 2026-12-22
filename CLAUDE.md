@@ -183,6 +183,7 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
   - Người dùng chọn: reset sạch nhưng giữ tài khoản; đủ khoảng 125 lớp với kỹ năng cộng dồn; NPC có quan hệ và hẹn hò; commit + push từng giai đoạn lên `ether` (không cần hỏi lại), không đưa lên server thật khi chưa hỏi.
   - Giai đoạn 2, chế tạo ở công trình (`shared/stations.ts`, `shared/crafting.ts`). Do tôi (Claude) tự chọn, người dùng chưa duyệt: một Lò rèn có cấp thay 5 lò; cấp công trình = bậc đồ làm được; mọi giá nâng cấp; phím C chỉ còn xây dựng; nâng cấp, sửa, rèn lại đồ ở công trình làm ra nó; đồ bậc 1 làm được ở Bàn chế tạo; giữ cấp thợ rèn; 12 món thuốc và món ăn mới; hồi 20 giây chung cho các bình thuốc.
   - Giai đoạn 3, lớp nhân vật (`shared/class/`): mỗi nhánh cấp 15 có cơ chế riêng, từ cấp 30 giữ và thêm 1–2 kỹ năng; chi tiết các lựa chọn chưa duyệt ở mục Trạng thái.
+  - Giai đoạn 4, trang bị (`shared/equipment.ts`, `smithing.ts`, `rarity.ts`): Mũ, Túi đeo, Song đao, chữ cái độ hiếm. Do tôi (Claude) tự chọn, người dùng chưa duyệt: phù phép hiểu là rèn lại dòng phụ ở Bàn phù phép đã có; túi đeo thêm 4 + ⌊(bậc − 1) × 4/3⌋ ô (tối đa 40 ô), không chỉ số, không độ hiếm, không cấp dùng, không nâng cấp, giá ở `BAG_COST`, rơi ×0,35 so với đồ mặc khác; mũ thủ 5 máu 3; đủ bộ thành 4 món (mũ, áo, găng, giày); Song đao 8 sát thương, 0,5 giây, nhát thứ hai ×0,6 sau 0,12 giây không gây hiệu ứng, không tốn thể lực, không mòn; chữ độ hiếm Thường F, Tốt D, Hiếm B, Sử thi A, Huyền thoại S, Thần thoại SSS; mũ bậc 2 bán ở thương nhân thị trấn; mũ đội thì che tóc.
 
 ## Trạng thái
 
@@ -403,12 +404,18 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Typecheck sạch; 21 bộ test-* qua (mới: test-crafting 18, test-class-data); smoke đủ 12 phần (mới: `craft`), chạy theo 3 nhóm; một lượt hỏng bước "night 2" do thời điểm, chạy lại 2 lần đều qua. E2E Chrome headless phần chế tạo qua hết.
 - Chưa thử bằng trình duyệt: hủy lúc đang rèn, sửa đồ đã mòn, dùng công trình của thành viên thị trấn, nhờ NPC rèn thuê.
 
-**Đại tu hệ thống, giai đoạn 3 (132 lớp): xong, đã kiểm tra ngày 2026-12-21; đã commit và push lên `ether`; CHƯA lên server thật.**
+**Đại tu hệ thống, giai đoạn 1–3: xong, đã kiểm tra ngày 2026-12-21; đã push lên `ether` (`3fb281f`); ĐÃ CHẠY trên cổng 3000 lúc 08:25 ngày 2026-12-22 (người dùng đồng ý).**
+- Deploy 08:25: server cổng 3000 lúc đó là `npm run dev` (tsx watch, tự nạp lại mỗi lần sửa code) chạy trong terminal VS Code của người dùng, phục vụ `client/dist` build lúc 13:31 hôm trước: vòng quay tự quay rồi kẹt. Sao lưu `data/backups/manual-pre-phase3-{world,config,accounts}-20261222-082534.json`, dừng cây tiến trình đó, `npm run build`, mở cửa sổ "SERVER THAT cong 3000 …" chạy `npm start`. Thế giới đã là bản 5 nên giữ nguyên (ngày 1). Có một file `data/world.corrupt-20261221-173831-555.json` do các lần tự nạp lại giữa lúc sửa code.
+- **Phần giai đoạn 3:**
 - Dữ liệu ở `shared/class/` (luật cho phần xử lý ở `shared/class/TREE.md`; danh sách đầy đủ ở `docs/CLASSES.md`, tạo bằng `npm run class-doc -w server`). Server: `cast.ts` (dùng kỹ năng, chỉ đọc dữ liệu), `resource.ts`, `minions.ts`, `trial.ts`, `awaken.ts`. Client: `ui/classPath.ts` (cây lớp), `classDetail.ts`, `classText.ts`, `game/art/classOutfit.ts`, `minions.ts`, `skins.ts`. Không viết code theo id lớp hay kỹ năng: thêm trường dữ liệu.
 - Cân bằng: `npm run class-balance -w server` (thêm `-- 40` để đổi cấp, `ALL=1` xem hết, `FIT=1` ghi lại `shared/class/tune.ts`). Sau khi chỉnh còn 5 lớp lệch quá 35% ở cấp 90: Kiếm thánh, Chủ thú, Chúa tể muôn thú, Hộ thần nguyên thủy đánh cao; Chúa tể xác sống đánh đơn thấp.
 - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số lớp, kỹ năng, quân, danh hiệu, điều kiện tiến hóa, giá cuộn II–IV, hệ số cân bằng; giữ mốc danh hiệu cấp 20 / 40 / 60 / 80 / 100 tách khỏi mốc tiến hóa; chưa lớp nào cấm vũ khí; chưa có kỹ năng bậc SSS.
 - Kiểm tra: typecheck sạch, 24 bộ test-* qua, smoke 12 phần qua (3 nhóm song song), Chrome headless: thức tỉnh, quay hai vòng, gọi linh thú, tiến hóa, cây lớp, HUD điện thoại giả lập. Chưa thử: điện thoại thật, nhiều người đánh cùng.
 - Lưu ý: nếu server chạy từ thư mục này (nhất là `tsx watch`) mà `client/dist` cũ thì trang web và server lệch phiên bản; người dùng từng gặp vòng quay tự quay rồi kẹt vì vậy. Sửa bằng build lại client và F5.
+
+**Đại tu hệ thống, giai đoạn 4 (mũ, túi đeo, song đao, chữ độ hiếm): xong, đã kiểm tra ngày 2026-12-22; đã push lên `ether`; CHƯA lên server thật (cổng 3000 vẫn chạy bản giai đoạn 3).**
+- Túi đồ dài thay đổi: `p.inv.length` = 24 + ô túi đeo (`invSizeFor` trong `shared/gear.ts`); mọi kiểm tra trên server dùng `p.inv.length`, client dùng `inv.length` (không còn giả định `INV_SIZE`). `PlayerState` có thêm `head`, `bag` để vẽ nhân vật.
+- Kiểm tra: typecheck sạch; 24 bộ test-* qua (test-equipment 39); check-emoji OK; smoke 3 nhóm qua (bước uống nước trong `smoke-shop.ts` từng hỏng vì bot tốn thể lực xong đứng sát biển: đã sửa cho bot về chỗ khô lại); Chrome headless 13/13 (túi đồ 30 ô với túi bậc 3, thẻ đồ T2 SSS / T10 F, điện thoại 390 px, mũ hiện trên nhân vật ngoài bản đồ).
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

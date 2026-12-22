@@ -200,6 +200,10 @@ export class CharacterPanel extends Panel {
         asc: me.asc?.[me.asc.length - 1] ?? null,
         look: this.previewLook ?? me.look,
         armor: me.equip?.armor?.item ?? null,
+        shield: me.equip?.offhand?.item ?? null,
+        head: me.equip?.head?.item ?? null,
+        bag: me.equip?.bag?.item ?? null,
+        cloak: me.equip?.cloak?.item ?? null,
         held: me.inv[me.sel]?.item ?? null,
         dir: 1,
       };

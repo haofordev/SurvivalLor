@@ -4,6 +4,14 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-22 · Mũ, túi đeo, song đao
+
+- **⛑️ Mũ**: ô trang bị mới, làm ở Lò rèn. Đủ bộ giờ là 4 món: mũ, áo giáp, găng tay, giày cùng bậc.
+- **🎒 Túi đeo**: thêm 4 đến 16 ô túi đồ tùy bậc (tối đa 40 ô). Làm ở Xưởng may. Muốn tháo túi thì dọn hết các ô 🎒 trước.
+- **🤺 Song đao**: vũ khí hai tay, mỗi đòn trúng chém thêm một nhát ×0,6. Nhánh Song kiếm khởi đầu bằng Song đao.
+- Độ hiếm có **chữ cái**: Thường F, Tốt D, Hiếm B, Sử thi A, Huyền thoại S, Thần thoại SSS. Bậc đồ hiện riêng là "T1"–"T10".
+- Mũ và túi đeo hiện trên nhân vật.
+
 ## 2026-12-21 · Cây lớp mới: 132 lớp
 
 ### Đường tiến hóa

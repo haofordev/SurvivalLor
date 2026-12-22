@@ -2,7 +2,7 @@
  * Containers: chests and house storage (the `core` building, CORE_LEVELS[level].storage slots).
  * Access rules, open-container viewers, put / take.
  */
-import { BUILDINGS, INTERACT_RANGE, INV_SIZE, ITEMS } from '../../shared/index';
+import { BUILDINGS, INTERACT_RANGE, ITEMS } from '../../shared/index';
 import type { Game, Session } from './game';
 import type { Player } from './players';
 import { addSlot, isInt } from './util';
@@ -87,7 +87,7 @@ export function handleChestClose(s: Session): void {
 }
 
 export function handleChestPut(game: Game, s: Session, p: Player, m: Msg): void {
-  if (!isInt(m.invSlot) || m.invSlot < 0 || m.invSlot >= INV_SIZE) return;
+  if (!isInt(m.invSlot) || m.invSlot < 0 || m.invSlot >= p.inv.length) return;
   const b = usableChest(game, s, p, m.id);
   const stack = p.inv[m.invSlot];
   if (!b || !stack) return;

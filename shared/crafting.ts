@@ -58,7 +58,7 @@ export function scrollMadeAt(id: SkillId): MadeAt | null {
 function categoryOf(item: ItemId): CraftCategory {
   const d = ITEMS[item];
   const e = eqOf(item);
-  if (e) return d.kind === 'weapon' ? 'weapon' : e.base === 'ring' || e.base === 'amulet' ? 'jewel' : 'armor';
+  if (e) return d.kind === 'weapon' ? 'weapon' : e.base === 'ring' || e.base === 'amulet' ? 'jewel' : e.base === 'bag' ? 'clothing' : 'armor';
   if (item === 'arrow') return 'ammo';
   if (d.evoScroll) return 'scroll';
   if (d.gear) return 'clothing';

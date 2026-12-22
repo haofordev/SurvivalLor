@@ -196,6 +196,9 @@ export function afterHit(game: Game, p: Player, t: WeaponTrait | null, m: Monste
       }
       return;
     }
+    case 'twin':
+      if (m.hp > 0) twinStrike(game, p, t, m);
+      return;
     case 'mend': {
       const zone = zoneOf(p);
       let best: Player | null = null;
@@ -237,6 +240,23 @@ export function afterAttack(game: Game, p: Player, t: WeaponTrait | null, m: Mon
       });
     }
   }
+}
+
+// ---------------------------------------------------------------- twin (dual blades)
+
+/**
+ * The second blade: `t.second` × a fresh hit (own crit roll, same weapon, target armor and statuses as now), `t.delay` s later.
+ * Plain damage through damageMonster: no stamina, durability, class resource, on-hit procs, lifesteal or trait of its own, so it
+ * can never chain. Skipped when the target died, left its map, or the player died or changed map meanwhile.
+ */
+function twinStrike(game: Game, p: Player, t: Extract<WeaponTrait, { kind: 'twin' }>, m: Monster): void {
+  const hit = playerHit(game, p, t.second, undefined, { target: m });
+  const zone = zoneOf(p);
+  game.projectiles.add(t.delay, () => {
+    const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
+    if (!map || map.get(m.id) !== m || m.hp <= 0 || p.dead || zoneOf(p) !== zone || m.zone !== zone) return;
+    damageMonster(game, m, Math.max(1, hit.amount), { player: p, session: game.sessionOf(p.key) ?? null }, true, hit.crit);
+  });
 }
 
 // ---------------------------------------------------------------- sunder (armor off the target)

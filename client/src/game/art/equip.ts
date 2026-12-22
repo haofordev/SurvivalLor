@@ -47,9 +47,9 @@ export const TIER_LOOK: Record<EqTier, TierLook> = {
 };
 
 /** Weapon categories that fill both hands (pose, no shield in front). */
-export const TWO_HANDED = new Set<string>(['greatsword', 'spear', 'hammer', 'bow', 'crossbow', 'staff', 'holystaff']);
+export const TWO_HANDED = new Set<string>(['greatsword', 'spear', 'hammer', 'bow', 'crossbow', 'staff', 'holystaff', 'dual']);
 
-export type EqWeaponKind = 'sword' | 'greatsword' | 'knife' | 'waraxe' | 'spear' | 'hammer' | 'bow' | 'crossbow' | 'staff' | 'wand' | 'holystaff' | 'grimoire';
+export type EqWeaponKind = 'sword' | 'greatsword' | 'knife' | 'waraxe' | 'spear' | 'hammer' | 'bow' | 'crossbow' | 'staff' | 'wand' | 'holystaff' | 'grimoire' | 'dual';
 
 export const KIND_OF_BASE: Partial<Record<EqBase, EqWeaponKind>> = {
   sword: 'sword',
@@ -64,6 +64,7 @@ export const KIND_OF_BASE: Partial<Record<EqBase, EqWeaponKind>> = {
   wand: 'wand',
   holy_staff: 'holystaff',
   grimoire: 'grimoire',
+  dual: 'dual',
 };
 
 /**
@@ -132,8 +133,9 @@ export function drawEqWeapon(R: Raster, w: EqWeaponKind, tier: EqTier, g: V3, d:
       crown(len, 0.09);
       return tip;
     }
+    case 'dual':
     case 'knife': {
-      const len = 0.21;
+      const len = w === 'dual' ? 0.25 : 0.21;
       const bw = 0.022;
       cap(at(-0.06), at(0.03), 0.016, 0.016, L.grip);
       R.sphere(...at(-0.07), 0.018, L.dark);

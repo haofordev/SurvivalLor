@@ -57,7 +57,8 @@ export function slotWear(s: Slot | null | undefined): number {
 /** Character level needed to use the item (1 for anything without a tier). */
 export function itemLevelReq(item: ItemId): number {
   const e = eqOf(item);
-  return e ? EQ_TIERS[e.tier].level : 1;
+  // A bag has no level need (equipment.ts bagSlots).
+  return e && e.base !== 'bag' ? EQ_TIERS[e.tier].level : 1;
 }
 
 /** Why a slot does not work for a character of `level`, or null. */

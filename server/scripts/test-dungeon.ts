@@ -506,7 +506,7 @@ function testGame(seed: number): void {
     A.p.level = 30; // tier 5 needs it
     refreshEffects(A.p);
     heal(A.p);
-    for (const id of ['eq_ring_t5', 'eq_armor_t5', 'eq_hands_t5', 'eq_feet_t5'] as ItemId[]) addItem(A.p.inv, id, 1);
+    for (const id of ['eq_ring_t5', 'eq_armor_t5', 'eq_hands_t5', 'eq_feet_t5', 'eq_head_t5'] as ItemId[]) addItem(A.p.inv, id, 1);
     // A dummy monster next to A, far from the others' minds (the floor does not tick here).
     const mk = () => {
       const m = game.mobs.create('skeleton', A.p.x + 1, A.p.y, 100, 1);
@@ -531,7 +531,7 @@ function testGame(seed: number): void {
       damagePlayer(game, A.p, 2, { fromMonster: true }); // small: under the per-hit cap (COMBAT.hitCapFraction)
       return 1000 - A.p.hp;
     })();
-    for (let i = 0; i < 4; i++) game.handleMessage(A.s, { t: 'equip', slot: i });
+    for (let i = 0; i < 5; i++) game.handleMessage(A.s, { t: 'equip', slot: i });
     const st = gearStats(A.p.equip);
     assert(st.set === 5 && A.p.gear.atk === st.atk && A.p.gear.def === st.def && st.atk === eqStats('ring', 5).atk + eqStats('hands', 5).atk + eqSetBonus(5).atk, `gear ${json(A.p.gear)}`);
     const geared = hitOnce(m);
@@ -976,11 +976,11 @@ function testGame(seed: number): void {
     p.equip = {};
     p.level = Math.max(p.level, 30);
     p.inv[0] = p.inv[1] = null;
-    for (const id of ['eq_shield_t2', 'eq_armor_t2', 'eq_hands_t2', 'eq_feet_t2', 'eq_armor_t4', 'wood'] as ItemId[]) addItem(p.inv, id, id === 'wood' ? 5 : 1);
+    for (const id of ['eq_shield_t2', 'eq_head_t2', 'eq_armor_t2', 'eq_hands_t2', 'eq_feet_t2', 'eq_armor_t4', 'wood'] as ItemId[]) addItem(p.inv, id, id === 'wood' ? 5 : 1);
     let mark = A.msgs.length;
-    for (let i = 0; i < 4; i++) game.handleMessage(A.s, { t: 'equip', slot: i });
-    assert(p.gear.set === 2 && p.gear.atk === eqStats('hands', 2).atk + eqSetBonus(2).atk && p.gear.def === eqStats('shield', 2).def + eqStats('armor', 2).def + eqStats('hands', 2).def + eqStats('feet', 2).def + eqSetBonus(2).def, `T2 set ${json(p.gear)}`);
-    assert(toasts(A, mark).filter((t) => t.startsWith('Đã trang bị')).length === 4, `toasts ${toasts(A, mark)}`);
+    for (let i = 0; i < 5; i++) game.handleMessage(A.s, { t: 'equip', slot: i });
+    assert(p.gear.set === 2 && p.gear.atk === eqStats('hands', 2).atk + eqSetBonus(2).atk && p.gear.def === eqStats('shield', 2).def + eqStats('head', 2).def + eqStats('armor', 2).def + eqStats('hands', 2).def + eqStats('feet', 2).def + eqSetBonus(2).def, `T2 set ${json(p.gear)}`);
+    assert(toasts(A, mark).filter((t) => t.startsWith('Đã trang bị')).length === 5, `toasts ${toasts(A, mark)}`);
     const armorSlot = p.inv.findIndex((s) => s?.item === 'eq_armor_t4');
     game.handleMessage(A.s, { t: 'equip', slot: armorSlot });
     assert(p.equip.armor?.item === 'eq_armor_t4' && p.inv[armorSlot]?.item === 'eq_armor_t2' && p.gear.set === null, `swap ${json(p.equip.armor)} / ${json(p.inv[armorSlot])}`);

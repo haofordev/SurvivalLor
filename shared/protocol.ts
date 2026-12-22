@@ -234,6 +234,9 @@ export interface PlayerState {
   armor?: ItemId;
   /** Worn shield (SelfState.equip.offhand), drawn in the free hand or on the back; missing = none. */
   offhand?: ItemId;
+  /** Phase 4: worn helmet (SelfState.equip.head) and bag (equip.bag), drawn on the character; missing = none. */
+  head?: ItemId;
+  bag?: ItemId;
   /** Last skill this player cast (animation), with castN incremented on every cast; missing = none yet. */
   cast?: SkillId;
   castN?: number;
@@ -264,7 +267,7 @@ export interface SelfState {
   maxHunger: number; // SURVIVAL_MAX (fixed 100 since the fix round 2026-12-18)
   stamina: number;
   maxStamina: number; // staminaMax(level) + talents (40 + 5 × level)
-  inv: (Slot | null)[]; // length INV_SIZE; slots 0..HOTBAR_SIZE-1 are the hotbar
+  inv: (Slot | null)[]; // length INV_SIZE + bagSlots of the worn bag (equipment.ts); slots 0..HOTBAR_SIZE-1 are the hotbar
   sel: number; // selected hotbar slot
   dead: boolean;
   level: number;

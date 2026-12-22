@@ -18,6 +18,7 @@ import { ITEMS } from './data';
 import { eqStatePlain } from './eqslot';
 import { CLASSES } from './class';
 import type { Affix, AffixId, AttrId, Attrs, ClassId, ItemId, Rarity, Slot } from './types';
+import type { Tier } from './tiers';
 
 export interface RarityDef {
   name: string;
@@ -28,15 +29,20 @@ export interface RarityDef {
   affixes: number;
   /** Affix value multiplier (higher rarity rolls bigger affixes). */
   affixMult: number;
+  /**
+   * Grade letter on the F–SSS scale (tiers.ts) shown next to the name, so an item reads as both: "Kiếm Đồng · Huyền thoại S" is
+   * a tier-2 sword of high rarity, "Kiếm Thần khí · Thường F" a tier-10 sword of the lowest. Tier = what it is, grade = how lucky.
+   */
+  grade: Tier;
 }
 
 export const RARITIES: Record<Rarity, RarityDef> = {
-  0: { name: 'Thường', color: '#c8c8c8', mult: 1, affixes: 0, affixMult: 1 },
-  1: { name: 'Tốt', color: '#5fd35f', mult: 1.12, affixes: 1, affixMult: 1 },
-  2: { name: 'Hiếm', color: '#4fa3ff', mult: 1.25, affixes: 2, affixMult: 1.2 },
-  3: { name: 'Sử thi', color: '#b45cff', mult: 1.4, affixes: 2, affixMult: 1.5 },
-  4: { name: 'Huyền thoại', color: '#ff9a2e', mult: 1.6, affixes: 3, affixMult: 1.8 },
-  5: { name: 'Thần thoại', color: '#ff4d6d', mult: 1.85, affixes: 4, affixMult: 2.2 },
+  0: { name: 'Thường', color: '#c8c8c8', mult: 1, affixes: 0, affixMult: 1, grade: 'F' },
+  1: { name: 'Tốt', color: '#5fd35f', mult: 1.12, affixes: 1, affixMult: 1, grade: 'D' },
+  2: { name: 'Hiếm', color: '#4fa3ff', mult: 1.25, affixes: 2, affixMult: 1.2, grade: 'B' },
+  3: { name: 'Sử thi', color: '#b45cff', mult: 1.4, affixes: 2, affixMult: 1.5, grade: 'A' },
+  4: { name: 'Huyền thoại', color: '#ff9a2e', mult: 1.6, affixes: 3, affixMult: 1.8, grade: 'S' },
+  5: { name: 'Thần thoại', color: '#ff4d6d', mult: 1.85, affixes: 4, affixMult: 2.2, grade: 'SSS' },
 };
 
 export const RARITY_IDS: Rarity[] = [0, 1, 2, 3, 4, 5];
@@ -97,6 +103,8 @@ export const DROP_RARITY_WEIGHTS: Record<'elite' | 'champion' | 'treasure' | 'bo
 /** Weapons (not tools) and gear pieces have rarity and affixes. */
 export function hasRarity(item: ItemId): boolean {
   const k = ITEMS[item].kind;
+  // A bag (equipment.ts) has no stats at all: no rarity, no affixes (rework phase 4).
+  if (ITEMS[item].gear?.part === 'bag') return false;
   return k === 'weapon' || k === 'gear';
 }
 

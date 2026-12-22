@@ -12,6 +12,8 @@ export interface PreviewOpts {
   armor?: ItemId | null;
   held?: ItemId | null;
   shield?: ItemId | null;
+  head?: ItemId | null;
+  bag?: ItemId | null;
   cloak?: ItemId | null;
   anim?: PreviewAnim;
   dir?: number;

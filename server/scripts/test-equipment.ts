@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
+  CRAFT_ENTRIES,
   CRAFT_RARITY_WEIGHTS,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
@@ -17,6 +18,7 @@ import {
   EQ_BASE_IDS,
   EQ_TIERS,
   EQ_TIER_IDS,
+  INV_MAX,
   INV_SIZE,
   ITEMS,
   NPC_SMITH_MAX_TIER,
@@ -28,7 +30,10 @@ import {
   SMITH_MAX,
   SMITH_RECIPES,
   addItem,
+  applyRoll,
+  isUpgradeable,
   applyTrade,
+  bagSlots,
   canAfford,
   computePower,
   copyEqState,
@@ -58,6 +63,7 @@ import {
   smithRecipe,
   smithRepairXp,
   usableSlot,
+  weaponStats,
   type Cost,
   type EqTier,
   type ItemId,
@@ -92,10 +98,12 @@ const { World } = await import('../src/world');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
-const { playerFromSave, playerToSave, refreshEffects, refreshPower } = await import('../src/players');
+const { playerFromSave, playerToSave, publicState, refreshEffects, refreshPower } = await import('../src/players');
 const { ALL_PLANS, NPC_SMITH_LEVEL, sanitizeSmith, updateSmithing } = await import('../src/smithing');
 const { damagePlayer, monsterHitsPlayer, setCritRandom } = await import('../src/combat');
 const { chargeOf, noteHeld, setTraitRandom, sunderOf, traitState } = await import('../src/weaponTraits');
+const { levelEquipment, rollEquipment } = await import('../src/worldLevel');
+const { classStarter } = await import('../src/classes');
 const { sanitizeSlots } = await import('../src/util');
 
 let passed = 0;
@@ -124,9 +132,10 @@ check('data: 18 bases × 10 tiers exist as items, stats grow with every tier, al
     for (const t of EQ_TIER_IDS) {
       const id = eqId(b, t);
       const d = ITEMS[id];
-      assert(d && d.maxStack === 1 && itemLevelReq(id) === EQ_TIERS[t].level, id);
+      assert(d && d.maxStack === 1 && itemLevelReq(id) === (b === 'bag' ? 1 : EQ_TIERS[t].level), id);
       assert(!!d.gear !== !!EQ_BASES[b].weapon, `${id}: weapon xor worn`);
-      if (t > 1) {
+      if (t > 1 && b === 'bag') assert(bagSlots(t) > bagSlots((t - 1) as EqTier), `${id}: no more slots than the tier below`);
+      else if (t > 1) {
         const a = eqStats(b, (t - 1) as EqTier);
         const c = eqStats(b, t);
         const s = (x: typeof a) => x.damage + x.atk + x.def + x.hp;
@@ -161,8 +170,12 @@ check('stats: tier × rarity × quality × upgrade once each; broken, too-high o
   const shield = { offhand: { item: 'eq_shield_t1' as ItemId, qty: 1 } };
   assert(gearStats(shield, { level: 1, held: { item: 'eq_sword_t1', qty: 1 } }).def === 6 && gearStats(shield, { level: 1, held: { item: 'eq_bow_t1', qty: 1 } }).def === 0, 'shield');
   assert(gearStats(shield, { level: 1, held: { item: 'eq_bow_t1', qty: 1, dur: 0 } }).def === 6, 'a broken bow switches the shield off');
-  const set = { armor: { item: 'eq_armor_t1' as ItemId, qty: 1 }, hands: { item: 'eq_hands_t1' as ItemId, qty: 1 }, feet: { item: 'eq_feet_t1' as ItemId, qty: 1 } };
-  assert(gearStats(set, { level: 1 }).def === 15 + eqSetBonus(1).def && gearStats({ ...set, feet: { ...set.feet, dur: 0 } }, { level: 1 }).set === null, 'set');
+  // Rework phase 4: the set is head + armor + hands + feet (4 parts); three of them are no set.
+  const three = { armor: { item: 'eq_armor_t1' as ItemId, qty: 1 }, hands: { item: 'eq_hands_t1' as ItemId, qty: 1 }, feet: { item: 'eq_feet_t1' as ItemId, qty: 1 } };
+  assert(gearStats(three, { level: 1 }).set === null && gearStats(three, { level: 1 }).def === 15, `three parts ${json(gearStats(three, { level: 1 }))}`);
+  const set = { ...three, head: { item: 'eq_head_t1' as ItemId, qty: 1 } };
+  assert(gearStats(set, { level: 1 }).set === 1 && gearStats(set, { level: 1 }).def === 20 + eqSetBonus(1).def && gearStats({ ...set, feet: { ...set.feet, dur: 0 } }, { level: 1 }).set === null, `set ${json(gearStats(set, { level: 1 }))}`);
+  assert(gearStats({ ...set, head: { item: 'eq_head_t2' as ItemId, qty: 1 } }, { level: 5 }).set === null, 'mixed tiers');
 });
 
 check('quality odds: always sum to 1, shift up with the smith level and the artisan bonus; a big sample matches; no guaranteed masterpiece', () => {
@@ -597,11 +610,11 @@ check('durability: −1 per attack that lands (not per monster), 0 = bare hands 
 
 check('durability: a monster hit wears every worn defensive piece, not jewels or clothes; an arrow wears the bow when it lands', () => {
   reset();
-  A.p.equip = Object.fromEntries((['shield', 'armor', 'hands', 'feet', 'ring', 'amulet'] as const).map((b) => [EQ_BASES[b].part!, { item: eqId(b, 2), qty: 1 }]));
+  A.p.equip = Object.fromEntries((['shield', 'head', 'armor', 'hands', 'feet', 'ring', 'amulet'] as const).map((b) => [EQ_BASES[b].part!, { item: eqId(b, 2), qty: 1 }]));
   refreshPower(A.p);
   const m = monAt('wolf', 0.8);
   monsterHitsPlayer(game, m, A.p, 5);
-  for (const part of ['offhand', 'armor', 'hands', 'feet'] as const) assert(slotDur(A.p.equip[part]) === slotMaxDur(A.p.equip[part]) - 1, `${part} ${json(A.p.equip[part])}`);
+  for (const part of ['offhand', 'head', 'armor', 'hands', 'feet'] as const) assert(slotDur(A.p.equip[part]) === slotMaxDur(A.p.equip[part]) - 1, `${part} ${json(A.p.equip[part])}`);
   assert(A.p.equip.ring!.dur === undefined && A.p.equip.amulet!.dur === undefined, 'jewels wear');
   for (const s of Object.values(A.p.equip)) if (slotMaxDur(s) > 0) s!.dur = 1;
   monsterHitsPlayer(game, m, A.p, 5);
@@ -914,6 +927,189 @@ check('tier 1 at the workbench too; higher tiers only at their own building at l
     assert(!!A.p.smithJob === ok && stock(A.p) === before, `${recipe} at ${type} ${lvl}: ${json(A.p.smithJob)}`);
   }
   assert(CRAFT_RARITY_WEIGHTS.length === 6 && QUALITY_IDS.length === 5, 'tables');
+});
+
+// ---------------------------------------------------------------- rework phase 4: bags, helmet, dual blades
+
+const bag = (t: EqTier): Slot => ({ item: eqId('bag', t), qty: 1 });
+const bagOn = (): string | undefined => A.p.equip.bag?.item;
+const lastToast = (from: number) => toasts(A, from).join(' | ');
+
+check('bag: wearing one grows the inventory, full detection uses the new size, no level need, no rarity', () => {
+  reset(1);
+  assert(A.p.inv.length === INV_SIZE, `start ${A.p.inv.length}`);
+  A.p.inv[5] = bag(10);
+  send(A, { t: 'equip', slot: 5 });
+  assert(bagOn() === 'eq_bag_t10' && A.p.inv.length === INV_SIZE + bagSlots(10) && A.p.inv.length === INV_MAX, `t10 at level 1: ${A.p.inv.length}`);
+  reset();
+  A.p.inv[5] = bag(1);
+  send(A, { t: 'equip', slot: 5 });
+  const size = INV_SIZE + bagSlots(1);
+  assert(A.p.inv.length === size && !A.p.inv[5], `t1 ${A.p.inv.length}`);
+  for (let i = 0; i < size - 1; i++) A.p.inv[i] = { item: 'stone_axe', qty: 1 };
+  const left = addItem(A.p.inv, 'wood', 20000);
+  assert(left === 20000 - ITEMS.wood.maxStack && A.p.inv[size - 1]?.item === 'wood', `leftover ${left}`);
+  assert(addItem(A.p.inv, 'stone', 3) === 3, 'room beyond the bag');
+  // Bags never get a rarity: no affixes, nothing to reforge.
+  const rolled = applyRoll({ ...bag(3) }, [0, 0, 0, 0, 0, 1], null);
+  assert(!rolled.rar && !rolled.aff, json(rolled));
+  return `t1 ${size}, t10 ${INV_MAX}`;
+});
+
+check('bag: taking it off or a smaller one is refused while the vanishing slots hold something; a bigger one is fine', () => {
+  reset();
+  A.p.inv[3] = bag(1);
+  send(A, { t: 'equip', slot: 3 });
+  const s1 = INV_SIZE + bagSlots(1);
+  A.p.inv[s1 - 2] = { item: 'stone', qty: 7 };
+  let mark = A.msgs.length;
+  send(A, { t: 'unequip', part: 'bag' });
+  assert(A.p.equip.bag && A.p.inv.length === s1 && /dọn ra trước/.test(lastToast(mark)), `unequip with items: ${lastToast(mark)}`);
+  // Bigger: fine, the old bag takes the new one's slot.
+  A.p.inv[4] = bag(4);
+  send(A, { t: 'equip', slot: 4 });
+  const s4 = INV_SIZE + bagSlots(4);
+  assert(bagOn() === 'eq_bag_t4' && A.p.inv[4]?.item === 'eq_bag_t1' && A.p.inv.length === s4 && A.p.inv[s1 - 2]?.qty === 7, `bigger ${A.p.inv.length}`);
+  // Smaller back while slot s4 − 1 (past the t1 size) holds something: refused.
+  A.p.inv[s4 - 1] = { item: 'wood', qty: 1 };
+  mark = A.msgs.length;
+  send(A, { t: 'equip', slot: 4 });
+  assert(bagOn() === 'eq_bag_t4' && A.p.inv.length === s4 && /dọn ra trước/.test(lastToast(mark)), `smaller: ${lastToast(mark)}`);
+  A.p.inv[s4 - 1] = null;
+  // The smaller bag sitting in a slot that would vanish: refused with its own reason.
+  A.p.inv[s4 - 1] = A.p.inv[4];
+  A.p.inv[4] = null;
+  mark = A.msgs.length;
+  send(A, { t: 'equip', slot: s4 - 1 });
+  assert(bagOn() === 'eq_bag_t4' && A.p.inv[s4 - 1]?.item === 'eq_bag_t1' && /Ô này sẽ mất/.test(lastToast(mark)), `from a vanishing slot: ${lastToast(mark)}`);
+  A.p.inv[4] = A.p.inv[s4 - 1];
+  A.p.inv[s4 - 1] = null;
+  send(A, { t: 'equip', slot: 4 });
+  assert(bagOn() === 'eq_bag_t1' && A.p.inv.length === s1 && A.p.inv[4]?.item === 'eq_bag_t4', `smaller once empty ${A.p.inv.length}`);
+  // Off: the bag lands in a slot that stays.
+  A.p.inv[s1 - 2] = null;
+  for (let i = 0; i < INV_SIZE; i++) A.p.inv[i] ??= { item: 'stone_axe', qty: 1 };
+  mark = A.msgs.length;
+  send(A, { t: 'unequip', part: 'bag' });
+  assert(A.p.equip.bag && /đầy/.test(lastToast(mark)), `no room in the first ${INV_SIZE}: ${lastToast(mark)}`);
+  A.p.inv[10] = null;
+  send(A, { t: 'unequip', part: 'bag' });
+  assert(!A.p.equip.bag && A.p.inv.length === INV_SIZE && (A.p.inv[10] as Slot | null)?.item === 'eq_bag_t1', `off ${A.p.inv.length}`);
+  // Out-of-range slots of the old size are ignored.
+  send(A, { t: 'use', slot: INV_SIZE + 1 });
+  send(A, { t: 'swap', from: 0, to: INV_SIZE + 2 });
+  assert(A.p.inv.length === INV_SIZE, 'junk slots grew the bag');
+});
+
+check('bag: save / load keeps the size and every item, also a save longer than its bag allows', () => {
+  reset();
+  A.p.inv[0] = bag(3);
+  send(A, { t: 'equip', slot: 0 });
+  const size = INV_SIZE + bagSlots(3);
+  A.p.inv[size - 1] = { item: 'stone', qty: 42 };
+  const save = JSON.parse(JSON.stringify(playerToSave(A.p)));
+  const q = playerFromSave(A.p.key, save, world);
+  assert(q.inv.length === size && q.inv[size - 1]?.qty === 42 && q.equip.bag?.item === 'eq_bag_t3', `load ${q.inv.length}`);
+  // A long inventory without the bag keeps what it holds (length up to the last item), never more than INV_MAX.
+  const odd = { ...save, equip: {} };
+  const q2 = playerFromSave(A.p.key, odd, world);
+  assert(q2.inv.length === size && q2.inv[size - 1]?.qty === 42, `no bag ${q2.inv.length}`);
+  const huge = { ...save, equip: {}, inv: [...Array.from({ length: 60 }, () => null), { item: 'wood', qty: 5 }] };
+  const q3 = playerFromSave(A.p.key, huge, world);
+  assert(q3.inv.length === INV_SIZE && countItem(q3.inv, 'wood') + q3.owed.filter((x) => x.item === 'wood').reduce((n, x) => n + x.qty, 0) === 5, `past INV_MAX ${q3.inv.length} ${json(q3.owed)}`);
+  const plain = playerFromSave(A.p.key, { ...save, equip: {}, inv: [] }, world);
+  assert(plain.inv.length === INV_SIZE, `empty ${plain.inv.length}`);
+});
+
+check('dual blades: a hit that lands strikes again once, × second, after the delay; no extra stamina or wear; not on a dead or gone target', () => {
+  reset();
+  const tr = EQ_BASES.dual.weapon!.trait;
+  assert(tr.kind === 'twin', 'trait');
+  holdItem({ item: 'eq_dual_t1', qty: 1 });
+  const m = monAt('brute', 1.1);
+  const first = hit(m);
+  const st = A.p.stamina;
+  const dur = slotDur(A.p.inv[0]);
+  assert(first > 0, 'no first hit');
+  const hp = m.hp;
+  world.simTime += tr.delay / 2;
+  game.projectiles.update();
+  assert(m.hp === hp, 'struck before the delay');
+  land();
+  const second = hp - m.hp;
+  assert(Math.abs(second - first * tr.second) <= 1, `second ${second} of ${first}`);
+  land();
+  assert(hp - m.hp === second, 'struck more than once');
+  assert(A.p.stamina === st && slotDur(A.p.inv[0]) === dur && dur === slotMaxDur(A.p.inv[0]) - 1, `stamina ${A.p.stamina}/${st}, dur ${dur}`);
+  // Target gone before the second blade: nothing.
+  const m2 = monAt('brute', 1.1);
+  hit(m2);
+  const hp2 = m2.hp;
+  game.monsters.delete(m2.id);
+  land();
+  assert(m2.hp === hp2, 'struck a removed monster');
+  // A killing first hit schedules nothing (and nothing throws).
+  const m3 = monAt('wolf', 1.1);
+  m3.hp = 1;
+  hit(m3);
+  land();
+  assert(m3.hp <= 0, 'not killed');
+  // Swords do not strike twice.
+  holdItem({ item: 'eq_sword_t1', qty: 1 });
+  const m4 = monAt('brute', 1.1);
+  const one = hit(m4);
+  land();
+  assert(1e7 - m4.hp === one, 'a sword struck twice');
+  return `${first} + ${second}`;
+});
+
+check('dual blader: evolving gives Song đao, its melee skills work with it', () => {
+  const { items } = classStarter(['warrior'], 'dual_blader');
+  assert(items.includes('eq_dual_t1'), json(items));
+  assert(EQ_BASES.dual.weapon!.skill === 'melee' && weaponStats('eq_dual_t1').damage > 0, 'skill kind');
+});
+
+check('loot: drops include helmets, bags (rarer) and dual blades', () => {
+  const seen = new Map<string, number>();
+  const rand = mulberry32(7);
+  for (let i = 0; i < 6000; i++) {
+    const s = rollEquipment(1, CRAFT_RARITY_WEIGHTS, null, rand);
+    const b = eqOf(s.item)!.base;
+    seen.set(b, (seen.get(b) ?? 0) + 1);
+  }
+  const n = (b: string) => seen.get(b) ?? 0;
+  assert(n('head') > 0 && n('bag') > 0 && n('dual') > 0, json([...seen]));
+  assert(n('bag') < n('head') * 0.6, `bags ${n('bag')} vs helmets ${n('head')}`);
+  const own = levelEquipment({ level: 10, cls: 'dual_blader' }, 10, 'boss', false, () => 0);
+  assert(eqOf(own.item)!.base === 'dual', `own weapon ${own.item}`);
+  return `head ${n('head')}, bag ${n('bag')}, dual ${n('dual')}`;
+});
+
+check('admin give of a bag; trade keeps a bigger inventory', () => {
+  reset();
+  send(ADM, { t: 'admin', cmd: 'give', name: A.p.key, item: 'eq_bag_t2', qty: 1 });
+  assert(countItem(A.p.inv, 'eq_bag_t2') === 1, `give ${json(A.p.inv.filter(Boolean))}`);
+  const slot = A.p.inv.findIndex((x) => x?.item === 'eq_bag_t2');
+  send(A, { t: 'equip', slot });
+  const big = A.p.inv.map((x) => x);
+  big[big.length - 1] = { item: 'stone', qty: 3 };
+  const r = applyTrade(big, [{ item: 'stone', qty: 3 }], emptyInventory(INV_SIZE), [{ item: 'wood', qty: 2 } as Slot]);
+  assert(!r.ok || r.a.length === big.length, 'trade changed the size');
+  // Others see the helmet and the bag; a bag cannot be upgraded or reforged.
+  A.p.equip.head = { item: 'eq_head_t1', qty: 1 };
+  const ps = publicState(A.p, null);
+  assert(ps.head === 'eq_head_t1' && ps.bag === 'eq_bag_t2', `PlayerState ${ps.head} ${ps.bag}`);
+  assert(!isUpgradeable('eq_bag_t2') && isUpgradeable('eq_head_t2') && CRAFT_ENTRIES.find((e) => e.out === 'eq_bag_t2')?.cat === 'clothing', 'bag upgradeable');
+  setStation('tailor_shop', A.p.name, 3);
+  A.p.inv[0] = bag(1);
+  addItem(A.p.inv, 'reforge_stone', 1);
+  give(A.p, { wood: 50, stone: 50, coin: 50 });
+  const before = stock(A.p);
+  send(A, { t: 'gearUpgrade', part: 'bag' });
+  send(A, { t: 'itemUpgrade', slot: 0 });
+  send(A, { t: 'reforge', slot: 0 });
+  assert(stock(A.p) === before && !A.p.equip.bag!.lvl && !A.p.inv[0]!.lvl, `bag upgraded: ${json(A.p.equip.bag)} ${json(A.p.inv[0])}`);
+  setStation(null);
 });
 
 check('no server errors', () => {

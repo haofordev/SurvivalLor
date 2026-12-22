@@ -62,11 +62,20 @@ const DROP_OWN_WEAPON = 0.3;
 const DROP_WEAPON_CHANCE = 0.35;
 const WEAPONS = EQ_BASE_IDS.filter((b) => EQ_BASES[b].weapon);
 const WORN = EQ_BASE_IDS.filter((b) => !EQ_BASES[b].weapon);
+/** Weight of each base in its pool (missing = 1): a bag (more inventory slots) is rarer than the other worn pieces. */
+export const DROP_BASE_WEIGHT: Partial<Record<EqBase, number>> = { bag: 0.35 };
+
+function pickBase(pool: EqBase[], r: number): EqBase {
+  const total = pool.reduce((n, b) => n + (DROP_BASE_WEIGHT[b] ?? 1), 0);
+  let x = r * total;
+  for (const b of pool) if ((x -= DROP_BASE_WEIGHT[b] ?? 1) < 0) return b;
+  return pool[pool.length - 1];
+}
 
 /** An equipment piece of `tier` (`base`: that category, else random): rarity by `weights`, affixes leaning to `cls`, normal quality, full durability. */
 export function rollEquipment(tier: EqTier, weights: number[], cls: ClassId | null, rand: () => number = Math.random, base?: EqBase): Slot {
   const pool = rand() < DROP_WEAPON_CHANCE ? WEAPONS : WORN;
-  const b = base ?? pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))];
+  const b = base ?? pickBase(pool, rand());
   return applyRoll({ item: eqId(b, tier), qty: 1 }, weights, cls, rand);
 }
 

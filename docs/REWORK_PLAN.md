@@ -28,7 +28,7 @@ Bản yêu cầu "Major Game System Rework" (19 mục) của người dùng, chi
 | 1 | Kiểm kê, dọn đồ cũ | xong 2026-12-21, cùng giai đoạn 2 |
 | 2 | Chế tạo ở công trình | xong 2026-12-21 |
 | 3 | Lớp nhân vật | xong 2026-12-21 |
-| 4 | Trang bị (mũ, túi, song kiếm, phù phép) | chưa |
+| 4 | Trang bị (mũ, túi, song kiếm, phù phép) | xong 2026-12-22 (phù phép: rèn lại dòng phụ ở Bàn phù phép, đã có từ giai đoạn 2) |
 | 5 | Thế giới 10 vùng, đảo | chưa |
 | 6 | Quái theo vùng | chưa |
 | 7 | NPC, quan hệ, hẹn hò | chưa |

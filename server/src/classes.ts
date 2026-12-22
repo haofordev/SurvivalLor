@@ -17,7 +17,6 @@ import {
   EQ_BASES,
   AWAKEN_LEVEL,
   NO_CLASS_NAME,
-  INV_SIZE,
   ITEMS,
   RARITIES,
   SKILLS,
@@ -189,7 +188,7 @@ export function handleAttrReset(game: Game, s: Session, p: Player): void {
 
 /** C2S reforge { slot }. */
 export function handleReforge(game: Game, s: Session, p: Player, m: Msg): void {
-  if (p.dead || !isInt(m.slot) || m.slot < 0 || m.slot >= INV_SIZE) return;
+  if (p.dead || !isInt(m.slot) || m.slot < 0 || m.slot >= p.inv.length) return;
   const slot = p.inv[m.slot];
   if (!slot) return;
   const rar = slotRarity(slot);

@@ -15,6 +15,10 @@ import {
   HOTBAR_SIZE,
   INTERACT_RANGE,
   INV_SIZE,
+  INV_MAX,
+  RARITIES,
+  hasRarity,
+  slotRarity,
   ITEMS,
   MONSTERS,
   PLAYER_RADIUS,
@@ -1227,7 +1231,10 @@ export class Game implements Scene {
 
   /** A craft finished while the forge tab was closed (or an NPC order): one line with what came out. */
   private showSmithDone(m: Extract<GameMsg, { t: 'smithDone' }>): void {
-    const q = eqOf(m.slot.item) ? QUALITIES[slotQuality(m.slot)].name : `×${m.slot.qty}`;
+    const e = eqOf(m.slot.item);
+    // Tier (bậc đồ) and rarity grade are told apart: "Kiếm Đồng (bậc 2) · Hiếm B · Khá".
+    const r = RARITIES[slotRarity(m.slot)];
+    const q = e ? `bậc ${e.tier}${hasRarity(m.slot.item) ? ` · ${r.name} ${r.grade}` : ''} · ${QUALITIES[slotQuality(m.slot)].name}` : `×${m.slot.qty}`;
     toast(`⚒ Rèn xong: ${ITEMS[m.slot.item].name} (${q})${m.xp ? ` · +${m.xp} XP thợ rèn` : ''}`, 'info', 5000);
   }
 
@@ -3083,7 +3090,7 @@ export class Game implements Scene {
   }
 
   private useSlot(slot: number): void {
-    if (!this.canAct || slot < 0 || slot >= INV_SIZE) return;
+    if (!this.canAct || slot < 0 || slot >= this.me.inv.length) return;
     const s = this.me.inv[slot];
     if (!s) return;
     const d = ITEMS[s.item];
@@ -3594,9 +3601,13 @@ function usable(item: ItemId): boolean {
   return !!(d.food || d.heal || d.stamina || d.cleanse || d.evoScroll || d.skillScroll || d.thirst || d.cures?.length || d.buff || d.blueprint || d.plan || d.tent);
 }
 
-/** Guarantees INV_SIZE entries (null for empty) whatever the server sends. */
+/**
+ * At least INV_SIZE entries (null for empty), at most INV_MAX, whatever the server sends. The length is the server's:
+ * INV_SIZE plus the slots of the worn bag (equipment.ts bagSlots).
+ */
 function normalizeInv(inv: Inventory | undefined): Inventory {
-  const out: Inventory = new Array(INV_SIZE).fill(null);
-  if (inv) for (let i = 0; i < Math.min(INV_SIZE, inv.length); i++) out[i] = inv[i] ?? null;
+  const n = Math.max(INV_SIZE, Math.min(INV_MAX, inv?.length ?? 0));
+  const out: Inventory = new Array(n).fill(null);
+  if (inv) for (let i = 0; i < Math.min(n, inv.length); i++) out[i] = inv[i] ?? null;
   return out;
 }

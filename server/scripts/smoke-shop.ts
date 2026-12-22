@@ -533,6 +533,8 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     const w = shopper.world!;
     if (nearWater(w, shopper.pos.x, shopper.pos.y, DRINK_RANGE + 0.5)) await walkTo((x, y) => !nearWater(w, x, y, DRINK_RANGE + 0.5), 'a dry tile');
     await spendStamina(lowStamina(shopper.me!.maxStamina));
+    // Spending stamina can walk to a tree by the water (or the sea at the map edge): step back to a dry tile.
+    if (nearWater(w, shopper.pos.x, shopper.pos.y, DRINK_RANGE + 0.5)) await walkTo((x, y) => !nearWater(w, x, y, DRINK_RANGE + 0.5), 'a dry tile');
     const refused = await expectError(shopper, () => shopper.send({ t: 'drink' }), /Không có nước ở gần/);
     await sleep(DRINK_COOLDOWN_SEC * 1000 + 100);
 

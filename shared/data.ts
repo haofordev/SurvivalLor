@@ -143,7 +143,7 @@ function skillScrollItems(): Record<`sk_${SkillId}`, ItemDef> {
 }
 
 /** Swing / shot animation length (ms) per weapon category. */
-const EQ_ANIM_MS: Partial<Record<EqBase, number>> = { sword: 220, greatsword: 380, axe: 300, spear: 300, hammer: 400, dagger: 160, bow: 250, crossbow: 300, staff: 300, wand: 180, holy_staff: 300, grimoire: 280 };
+const EQ_ANIM_MS: Partial<Record<EqBase, number>> = { sword: 220, greatsword: 380, axe: 300, spear: 300, hammer: 400, dagger: 160, dual: 180, bow: 250, crossbow: 300, staff: 300, wand: 180, holy_staff: 300, grimoire: 280 };
 
 /** Every equipment item (equipment.ts EQ_BASES × EQ_TIERS): weapons are held, the rest is worn in its part's slot. */
 function equipmentItems(): Record<EqItemId, ItemDef> {
@@ -1156,7 +1156,7 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     loot: [
       { item: 'scrap_metal', min: 2, max: 5 }, { item: 'iron_ore', min: 2, max: 5 }, { item: 'wood', min: 10, max: 20 }, { item: 'arrow', min: 10, max: 20 },
       { item: 'eq_sword_t1', min: 1, max: 1, chance: 0.2 }, { item: 'fishing_rod', min: 1, max: 1, chance: 0.2 }, { item: 'reforge_stone', min: 1, max: 1, chance: 0.1 },
-      { item: 'electronic_parts', min: 1, max: 2, chance: 0.35 }, { item: 'copper_wire', min: 2, max: 4, chance: 0.5 }, { item: 'bp_generator', min: 1, max: 1, chance: 0.08 },
+      { item: 'eq_bag_t1', min: 1, max: 1, chance: 0.08 }, { item: 'electronic_parts', min: 1, max: 2, chance: 0.35 }, { item: 'copper_wire', min: 2, max: 4, chance: 0.5 }, { item: 'bp_generator', min: 1, max: 1, chance: 0.08 },
     ],
   },
   industrial: {
@@ -1172,7 +1172,7 @@ export const TREASURES: Record<TreasureTier, TreasureDef> = {
     tier: 'police', name: 'Tủ đồ cảnh sát', icon: '🗃️', rolls: 3, xp: 20, count: 8, announce: false, scrollChance: 0.06, blueprintChance: 0.1,
     loot: [
       { item: 'arrow', min: 15, max: 25 }, { item: 'bandage', min: 2, max: 3 }, { item: 'coin', min: 15, max: 30 },
-      { item: 'eq_armor_t2', min: 1, max: 1, chance: 0.25 }, { item: 'eq_feet_t2', min: 1, max: 1, chance: 0.25 }, { item: 'eq_hands_t2', min: 1, max: 1, chance: 0.25 },
+      { item: 'eq_armor_t2', min: 1, max: 1, chance: 0.25 }, { item: 'eq_feet_t2', min: 1, max: 1, chance: 0.25 }, { item: 'eq_hands_t2', min: 1, max: 1, chance: 0.25 }, { item: 'eq_head_t2', min: 1, max: 1, chance: 0.25 },
       { item: 'eq_spear_t2', min: 1, max: 1, chance: 0.2 }, { item: 'electronic_parts', min: 1, max: 2, chance: 0.3 },
     ],
   },

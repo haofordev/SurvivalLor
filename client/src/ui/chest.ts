@@ -1,8 +1,8 @@
 /** Chest panel: chest slots next to the player inventory. Click an inventory slot to store it, a chest slot to take it. */
-import { INV_SIZE } from '../../../shared/index';
+import { INV_MAX } from '../../../shared/index';
 import type { Inventory, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
-import { itemTip, renderSlot } from './items';
+import { itemTip, renderSlot, showInvCell } from './items';
 import { Panel } from './panel';
 import { bindTip } from './tooltip';
 
@@ -46,7 +46,7 @@ export class ChestPanel extends Panel {
   ) {
     super('📦 Kho đồ', 'panel-chest', onClose);
     const invGrid = el('div', { class: 'inv-grid' });
-    for (let i = 0; i < INV_SIZE; i++) {
+    for (let i = 0; i < INV_MAX; i++) {
       const c = makeCell(
         () => {
           if (this.chestId && this.deps.getInv()[i]) this.deps.put(this.chestId, i);
@@ -122,7 +122,10 @@ export class ChestPanel extends Panel {
     const sig = JSON.stringify(inv) + JSON.stringify(this.slots);
     if (!force && sig === this.sig) return;
     this.sig = sig;
-    this.invCells.forEach((c, i) => renderSlot(c.icon, c.qty, inv[i]));
+    this.invCells.forEach((c, i) => {
+      showInvCell(c.root, i, inv.length);
+      renderSlot(c.icon, c.qty, inv[i]);
+    });
     if (this.slots) this.chestCells.forEach((c, i) => renderSlot(c.icon, c.qty, this.slots?.[i]));
   }
 }
