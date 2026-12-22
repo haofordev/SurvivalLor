@@ -4,6 +4,10 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-22 · Chân dung mới
+
+- **34 chân dung vẽ mới** cho NPC của 17 nghề, mỗi người một kiểu riêng. Thuyền trưởng, thợ phù phép và thầy triệu hồi tạm giữ hình cũ.
+
 ## 2026-12-22 · Kết bạn với NPC
 
 - **Khoảng 140 NPC**, mỗi người một tên, tuổi, tính cách, chân dung và chuyện đời riêng. Họ nói khác đi theo tính cách, nơi ở, thời tiết và mức thân với bạn.
