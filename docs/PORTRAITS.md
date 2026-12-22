@@ -11,7 +11,7 @@
 | Khung hình | nửa thân trên, từ ngực lên; đủ cả mũ, không cắt đầu; mặt ở giữa, mắt ở khoảng 40–45% chiều cao tính từ trên |
 | Góc nhìn | chính diện hoặc nghiêng nhẹ, mắt nhìn người xem; được nghiêng đầu, tay cầm đồ nghề hoặc tạo dáng nhẹ |
 | Phong cách | cùng một kiểu anime cho cả 40 ảnh: cùng nét viền, cách tô bóng, hướng sáng (từ trên bên trái) |
-| Nhân vật | người lớn rõ ràng (từ 22 tuổi), trang phục phá cách nhưng không hở hang |
+| Nhân vật | người lớn rõ ràng (từ 22 tuổi), trang phục phá cách |
 | Không có | chữ, logo, watermark, khung viền, người thứ hai, nhân vật có bản quyền, mặt người thật |
 | Biểu cảm | theo mô tả từng người, thể hiện rõ tính cách |
 

@@ -6,7 +6,7 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 ## 2026-12-22 · Chân dung mới
 
-- **34 chân dung vẽ mới** cho NPC của 17 nghề, mỗi người một kiểu riêng. Thuyền trưởng, thợ phù phép và thầy triệu hồi tạm giữ hình cũ.
+- **40 chân dung vẽ mới** cho NPC của cả 20 nghề, mỗi người một kiểu riêng, tải rất nhẹ.
 
 ## 2026-12-22 · Kết bạn với NPC
 

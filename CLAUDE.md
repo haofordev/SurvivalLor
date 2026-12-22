@@ -438,7 +438,7 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Kiểm tra: typecheck sạch; 28 bộ test-* qua (mới: test-social, test-lines); check-emoji OK; smoke đủ 14 phần (mới: `social`) qua; Chrome headless: trò chuyện, tặng quà, thổ lộ, buổi hẹn, ước hẹn, chia tay, quan tâm, mượn xưởng, luyện tập, sửa đồ giảm giá, đi thuyền, nạp ảnh từ file đều qua.
 - Hạn chế: chưa thử điện thoại thật và hai người chơi cùng nói chuyện một NPC; có quái gần thì NPC đóng dịch vụ, bỏ đi giữa chừng; tiền đồn Bờ Biển không phải bến thuyền; đầm lầy, sa mạc, bóng tối không có thầy dạy lớp.
 
-**Ảnh chân dung NPC (2026-12-22):** người dùng đã cung cấp 34/40 ảnh PNG 1024 × 1024 ở `client/src/portraits/`; còn thiếu `captain`, `enchanter`, `summoner` (nam, nữ), tạm dùng hình vẽ bằng code. Mô tả 40 nhân vật ở `docs/PORTRAITS.md`: người lớn từ 22 tuổi, không hở hang, không loli (Claude đặt giới hạn này).
+**Ảnh chân dung NPC (2026-12-22):** người dùng đã cung cấp đủ 40/40 ảnh PNG 1024 × 1024 ở `client/src/portraits/`. Lúc build, `client/portraitPlugin.ts` nén ảnh thành WebP 512 px (62 MB → khoảng 2 MB) bằng gói `sharp`: máy nào kéo code về phải `npm install`, thiếu gói thì build vẫn chạy nhưng dùng ảnh gốc nặng. Ảnh của alchemist, carpenter, cook, explorer, innkeeper, instructor đã xóa nền (bản có nền ở commit `c76d81d`); captain, enchanter, summoner còn nền xám nhạt. Mô tả 40 nhân vật ở `docs/PORTRAITS.md`: người lớn từ 22 tuổi, không loli (Claude đặt giới hạn này).
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
