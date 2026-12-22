@@ -1,5 +1,5 @@
 /**
- * Home sites (atlas 2026-12-18): pre-computed places for players' home cores (mapgen.ts placeHomes), each with the
+ * Home sites (atlas 2026-12-18; zones 2026-12-22: only in the start zone, the middle square of zones.ts): pre-computed places for players' home cores (mapgen.ts placeHomes), each with the
  * resource biome of its region. A player claims one the first time they enter the world: a free site far from the
  * other cores (preferring the biome fewest players have, so neighbours trade). When every site is taken, a new site is
  * placed dynamically with the generation rules (regions forest / mountain / grassland / riverlands, never the city,
@@ -7,7 +7,7 @@
  * and building), relaxed to "as far as possible" when the map is full. Terrain and nodes are not reshaped any more
  * (the region decides the resources); only blocking nodes right around the new core are removed.
  */
-import { BIOMES, BIOME_ORDER, HOME_CLAIM_RADIUS, HOME_EDGE_MARGIN, HOME_LAIR_MIN, HOME_MIN_DISTANCE, LAIR_HOME_MIN, NODES, type BiomeId, type RegionId } from '../../shared/index';
+import { BIOMES, BIOME_ORDER, HOME_CLAIM_RADIUS, HOME_EDGE_MARGIN, HOME_LAIR_MIN, HOME_MIN_DISTANCE, LAIR_HOME_MIN, NODES, START_FRAC, zoneAt, type BiomeId, type RegionId } from '../../shared/index';
 import { log } from './log';
 import { minTileDist, regionBiome, siteTerrainOk, tileDist, type HomeSite, type Tile } from './mapgen';
 import { hasKey, isInt } from './util';
@@ -171,6 +171,7 @@ export class SiteManager {
 
   /** Generation rules that never relax: region, terrain, buildings, no-build circles. */
   private hardOk(world: World, x: number, y: number, ctx: ClaimContext): boolean {
+    if (zoneAt(x + 0.5, y + 0.5, world.w, world.h) !== 'start') return false; // homes only in the start zone (zones.ts)
     if (!HOME_REGIONS.has(world.tileRegion(x, y))) return false;
     if (!siteTerrainOk(world, x, y) || !this.tileClear(world, x, y)) return false;
     for (let dy = -1; dy <= 1; dy++) {
@@ -202,9 +203,14 @@ export class SiteManager {
     const m = HOME_EDGE_MARGIN;
     const valid: Tile[] = [];
     let best: { x: number; y: number; score: number } | null = null;
+    // Sample inside the start zone (the middle START_FRAC square), keeping the edge margin inside it.
+    const sx0 = Math.ceil((world.w * (1 - START_FRAC)) / 2) + m;
+    const sy0 = Math.ceil((world.h * (1 - START_FRAC)) / 2) + m;
+    const sw = Math.max(1, world.w - 2 * sx0);
+    const sh = Math.max(1, world.h - 2 * sy0);
     for (let i = 0; i < DYNAMIC_SAMPLES; i++) {
-      const x = m + Math.floor(Math.random() * (world.w - 2 * m));
-      const y = m + Math.floor(Math.random() * (world.h - 2 * m));
+      const x = sx0 + Math.floor(Math.random() * sw);
+      const y = sy0 + Math.floor(Math.random() * sh);
       if (!this.hardOk(world, x, y, ctx)) continue;
       const minHome = minTileDist(x, y, homes);
       const lairOk = minTileDist(x, y, lairs) >= LAIR_HOME_MIN && tileDist(x, y, boss.x, boss.y) >= HOME_LAIR_MIN;

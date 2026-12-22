@@ -190,11 +190,21 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
   let visit: QuestView | undefined;
   let anyOffer: { npc: NpcState; q: QuestView } | undefined;
   await step('atlas: talking to an NPC opens a dialog with quests and services', async () => {
-    const npcs = [...(wel.npcs ?? [])].sort((a, b) => (a.role === 'quest' ? 0 : 1) - (b.role === 'quest' ? 0 : 1));
+    // Quest givers first, nearest first (zone outposts far out can be busy fighting high-level monsters).
+    const far = (n: NpcState) => Math.hypot(n.x - wel.x, n.y - wel.y);
+    const npcs = [...(wel.npcs ?? [])].sort((a, b) => (a.role === 'quest' ? 0 : 1) - (b.role === 'quest' ? 0 : 1) || far(a) - far(b));
     assert(npcs.length, 'no NPC known at the start');
     let first: Msg<'npcDialog'> | null = null;
+    const busy: string[] = [];
     for (const n of npcs) {
-      const d = await talk(n);
+      let d: Msg<'npcDialog'>;
+      try {
+        d = await talk(n);
+      } catch (err) {
+        busy.push((err as Error).message);
+        if (busy.length >= 4) break;
+        continue;
+      }
       first ??= d;
       const o = d.quests.find((q) => q.status === 'offer');
       if (o && !anyOffer) anyOffer = { npc: n, q: o };
@@ -204,7 +214,8 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
         break;
       }
     }
-    assert(first && first.text.length > 0, 'empty dialog');
+    assert(first, `no NPC talked: ${busy.join(' | ')}`);
+    assert(first.text.length > 0, 'empty dialog');
     return `${first.name} (${first.role}): "${first.text.slice(0, 60)}…"${visit ? `, visit quest at ${giverNpc!.name}` : ', no visit offer found'}`;
   });
 

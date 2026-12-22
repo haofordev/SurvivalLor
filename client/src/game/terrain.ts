@@ -3,8 +3,9 @@
  * drawn through the isometric ground matrix (iso.ts isoMatrix), which turns each tile into a 2:1 diamond. Water shimmer
  * is drawn live on top in the same matrix. Iso since 2026-12-17: water banks on the far edges, dungeon rock flat.
  */
-import { Terrain } from '../../../shared/index';
+import { Terrain, ZONE_ORDER, ZONES } from '../../../shared/index';
 import { tileHash } from '../util/color';
+import { PALETTES, ZONE_TERRAIN_MAP, ZONE_TERRAIN_RGB, zoneGrid, type ZonePalette } from './zonePalette';
 import { isoMatrix, isoX, isoY } from './iso';
 import { TILE } from './sprites';
 import type { ClientWorld } from './world';
@@ -37,6 +38,8 @@ const BASE: Record<number, RGB> = {
   [Terrain.BrokenBridge]: [52, 104, 160],
   [Terrain.LockedDoor]: [80, 82, 88],
   [Terrain.Farmland]: [110, 82, 52],
+  // Zones (rework phase 5)
+  ...ZONE_TERRAIN_RGB,
 };
 
 /** Flat colours per terrain for the minimap / full map. */
@@ -58,6 +61,7 @@ export const MAP_COLORS: Record<number, RGB> = {
   [Terrain.BrokenBridge]: [120, 70, 50],
   [Terrain.LockedDoor]: [200, 60, 50],
   [Terrain.Farmland]: [128, 96, 58],
+  ...ZONE_TERRAIN_MAP,
 };
 export const MAP_DEEP_WATER: RGB = [38, 78, 130];
 const SHADES = 8;
@@ -74,6 +78,17 @@ function shadeList(rgb: RGB): string[] {
 const PALETTE: Record<number, string[]> = {};
 for (const k of Object.keys(BASE)) PALETTE[Number(k)] = shadeList(BASE[Number(k)]);
 const DEEP_WATER = shadeList([40, 84, 138]);
+
+/** Shade lists per zone (ZONE_ORDER index) and terrain; falls back to PALETTE. Deep water: the zone's water, darker. */
+const ZONE_PAL: Record<number, string[]>[] = ZONE_ORDER.map((z) => {
+  const out: Record<number, string[]> = {};
+  const g = PALETTES[ZONES[z].palette].ground;
+  for (const k of Object.keys(g)) out[Number(k)] = shadeList(g[Number(k)]!);
+  const w = g[Terrain.Water];
+  if (w) out[-1] = shadeList([Math.round(w[0] * 0.8), Math.round(w[1] * 0.82), Math.round(w[2] * 0.86)]);
+  return out;
+});
+const ZONE_LOOK: ZonePalette[] = ZONE_ORDER.map((z) => PALETTES[ZONES[z].palette]);
 
 export interface ViewRect {
   s: number; // device px per view unit
@@ -187,6 +202,56 @@ export class TerrainLayer {
     ctx.lineWidth = 0.05;
     ctx.lineCap = 'round';
     ctx.stroke();
+    if (this.dungeon) return;
+    // Lava glow (pulsing hot spots) and bog bubbles (grow, then pop).
+    let lava = false;
+    let bog = false;
+    for (let ty = ty0; ty <= ty1 && !(lava && bog); ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const ter = w.terrain[ty * w.w + tx];
+        if (ter === Terrain.Lava) lava = true;
+        else if (ter === Terrain.Bog) bog = true;
+      }
+    }
+    if (lava) {
+      ctx.beginPath();
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const i = ty * w.w + tx;
+          if (w.terrain[i] !== Terrain.Lava) continue;
+          const h = w.hash[i];
+          const p = 0.5 + 0.5 * Math.sin(t * 2.2 + h * 30);
+          const cx = tx + 0.3 + ((h * 5.7) % 1) * 0.4;
+          const cy = ty + 0.3 + ((h * 9.3) % 1) * 0.4;
+          const r = 0.12 + 0.18 * p;
+          ctx.moveTo(cx + r, cy);
+          ctx.ellipse(cx, cy, r, r * 0.8, 0, 0, Math.PI * 2);
+        }
+      }
+      ctx.fillStyle = 'rgba(255,190,70,0.45)';
+      ctx.fill();
+    }
+    if (bog) {
+      ctx.beginPath();
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const i = ty * w.w + tx;
+          if (w.terrain[i] !== Terrain.Bog) continue;
+          const h = w.hash[i];
+          if (h > 0.45) continue;
+          const e = (t * 0.5 + h * 11) % 1;
+          if (e > 0.8) continue;
+          const cx = tx + 0.25 + ((h * 7.7) % 1) * 0.5;
+          const cy = ty + 0.25 + ((h * 3.1) % 1) * 0.5;
+          const r = 0.03 + e * 0.1;
+          ctx.moveTo(cx + r, cy);
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        }
+      }
+      ctx.strokeStyle = 'rgba(170,180,120,0.6)';
+      ctx.lineWidth = 0.03;
+      ctx.stroke();
+    }
   }
 
   /** Water-like for banks and foam (deep water, fords, bridge decks over water). */
@@ -213,6 +278,7 @@ export class TerrainLayer {
     g.scale(TSS, TSS); // the drawing code below works in 32-px tile units
     const bx = cx * CH;
     const by = cy * CH;
+    const zg = zoneGrid(w);
 
     // base colors
     for (let y = 0; y < CH; y++) {
@@ -223,8 +289,9 @@ export class TerrainLayer {
         const i = ty * w.w + tx;
         const t = w.terrain[i];
         const shade = Math.floor(w.hash[i] * SHADES);
-        let pal = PALETTE[t] ?? PALETTE[Terrain.Grass];
-        if ((t === Terrain.Water || t === Terrain.Bridge || t === Terrain.BrokenBridge) && this.deepWater(tx, ty)) pal = DEEP_WATER;
+        const zp = zg ? ZONE_PAL[zg[i]] : null;
+        let pal = zp?.[t] ?? PALETTE[t] ?? PALETTE[Terrain.Grass];
+        if ((t === Terrain.Water || t === Terrain.Bridge || t === Terrain.BrokenBridge) && this.deepWater(tx, ty)) pal = zp?.[-1] ?? DEEP_WATER;
         g.fillStyle = pal[shade];
         g.fillRect(x * TILE, y * TILE, TILE, TILE);
       }
@@ -244,10 +311,44 @@ export class TerrainLayer {
         const py = y * TILE;
         const h2 = (h * 13.37) % 1;
         const h3 = (h * 71.11) % 1;
+        const look = zg ? ZONE_LOOK[zg[i]] : ZONE_LOOK[0];
+        if (look.speck && h3 < 0.5 && t !== Terrain.Water && t !== Terrain.Lava && t !== Terrain.Bog) {
+          // snow sparkles, ash embers, sand grains, star glints
+          g.fillStyle = look.speck;
+          for (let k = 0; k < 3; k++) g.fillRect(px + ((h2 * (k + 3) * 17.3) % 1) * 29, py + ((h * (k + 5) * 11.7) % 1) * 29, 1.6, 1.6);
+        }
+        if (zg && ZONE_ORDER[zg[i]] === 'celestial' && t === Terrain.Water && h3 > 0.86) this.drawCloud(g, px, py, h, h2);
+        if (t === Terrain.Lava) {
+          this.drawLava(g, tx, ty, px, py, h, h2, h3);
+          continue;
+        }
+        if (t === Terrain.Bog) {
+          this.drawBog(g, px, py, h, h2, h3);
+          continue;
+        }
+        if (t === Terrain.ZoneGate && zg && ZONE_ORDER[zg[i]] === 'celestial') {
+          // island beach ring (mapgen: the celestial islands' gate is their 1-tile shore): pale sand, a faint glow
+          const [r, gg, b] = PALETTES.sky.ground[Terrain.Sand] ?? [236, 226, 196];
+          g.fillStyle = `rgb(${r},${gg},${b})`;
+          g.fillRect(px, py, TILE, TILE);
+          g.fillStyle = 'rgba(190,220,255,0.18)';
+          g.fillRect(px, py, TILE, TILE);
+          if (h2 < 0.5) {
+            g.fillStyle = 'rgba(255,255,255,0.55)';
+            g.fillRect(px + h3 * 26, py + h * 26, 2, 2);
+          }
+          continue;
+        }
+        if (t === Terrain.ZoneGate) {
+          this.drawFlagstones(g, tx, ty, px, py, h, h2, h3);
+          g.fillStyle = 'rgba(255,230,150,0.12)';
+          g.fillRect(px, py, TILE, TILE);
+          continue;
+        }
         if (t === Terrain.Grass || t === Terrain.Forest) {
           // tufts
           if (h2 < (t === Terrain.Forest ? 0.6 : 0.45)) {
-            g.strokeStyle = t === Terrain.Forest ? 'rgba(30,60,22,0.55)' : 'rgba(60,105,38,0.7)';
+            g.strokeStyle = t === Terrain.Forest ? look.tuftForest : look.tuft;
             g.lineWidth = 1.5;
             const n = 2 + Math.floor(h3 * 3);
             for (let k = 0; k < n; k++) {
@@ -265,9 +366,9 @@ export class TerrainLayer {
             g.fillStyle = 'rgba(110,80,40,0.35)';
             g.fillRect(px + 6 + h2 * 18, py + 6 + h3 * 40, 3, 2);
           }
-          if (t === Terrain.Grass && h3 > 0.93) {
+          if (t === Terrain.Grass && h3 > 0.93 && look.flowers) {
             // little flower
-            g.fillStyle = h2 > 0.5 ? '#f2e66a' : '#f4f4f4';
+            g.fillStyle = look.flowers[Math.floor(h2 * look.flowers.length) % look.flowers.length];
             g.beginPath();
             g.arc(px + 8 + h2 * 16, py + 8 + ((h * 5.3) % 1) * 16, 1.8, 0, Math.PI * 2);
             g.fill();
@@ -374,6 +475,7 @@ export class TerrainLayer {
         if (!w.inBounds(tx, ty)) continue;
         const t = w.terrain[ty * w.w + tx];
         if (t !== Terrain.Sand && t !== Terrain.Rocky) continue;
+        if (zg && zg[ty * w.w + tx] !== 0) continue; // the green edge only suits the start zone's colors
         g.fillStyle = t === Terrain.Sand ? 'rgba(120,150,70,0.25)' : 'rgba(96,120,64,0.22)';
         const px = x * TILE;
         const py = y * TILE;
@@ -480,6 +582,67 @@ export class TerrainLayer {
   private deepWater(tx: number, ty: number): boolean {
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (!this.isDeep(tx + dx, ty + dy)) return false;
     return true;
+  }
+
+  // ---------------------------------------------------------------- zone terrains (rework phase 5)
+
+  /** Lava: dark cooled crust plates over glowing orange, cracks brighter where they meet. Glow pulses live (drawShimmer). */
+  private drawLava(g: CanvasRenderingContext2D, _tx: number, _ty: number, px: number, py: number, h: number, h2: number, h3: number): void {
+    const T = TILE;
+    const gr = g.createRadialGradient(px + T / 2, py + T / 2, 2, px + T / 2, py + T / 2, T * 0.75);
+    gr.addColorStop(0, 'rgba(255,200,80,0.55)');
+    gr.addColorStop(1, 'rgba(160,30,10,0.2)');
+    g.fillStyle = gr;
+    g.fillRect(px, py, T, T);
+    const plates = 2 + Math.floor(h3 * 3);
+    for (let k = 0; k < plates; k++) {
+      const ox = px + 4 + ((h * (k + 2) * 23.7) % 1) * 22;
+      const oy = py + 4 + ((h2 * (k + 6) * 15.1) % 1) * 22;
+      const r = 3.5 + ((h3 * (k + 1) * 31.3) % 1) * 4;
+      g.fillStyle = k % 2 ? 'rgba(50,22,16,0.85)' : 'rgba(70,30,20,0.8)';
+      g.beginPath();
+      g.ellipse(ox, oy, r, r * 0.75, h * 6 + k, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = 'rgba(255,150,50,0.55)';
+      g.lineWidth = 0.9;
+      g.stroke();
+    }
+  }
+
+  /** Swamp bog: dark mud, wet sheen pools, a few reeds. Bubbles pop live (drawShimmer). */
+  private drawBog(g: CanvasRenderingContext2D, px: number, py: number, h: number, h2: number, h3: number): void {
+    g.fillStyle = 'rgba(30,26,14,0.45)';
+    g.beginPath();
+    g.ellipse(px + 8 + h2 * 16, py + 8 + h3 * 16, 7 + h * 5, 4 + h2 * 3, h * 3, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = 'rgba(120,140,90,0.18)';
+    g.beginPath();
+    g.ellipse(px + 6 + h3 * 18, py + 10 + h * 12, 5, 2.5, 0, 0, Math.PI * 2);
+    g.fill();
+    if (h2 > 0.55) {
+      g.strokeStyle = 'rgba(96,110,50,0.85)';
+      g.lineWidth = 1.3;
+      const x = px + 6 + h * 20;
+      const y = py + 22 - h3 * 6;
+      for (let k = 0; k < 3; k++) {
+        g.beginPath();
+        g.moveTo(x + k * 2.2, y);
+        g.lineTo(x + k * 2.2 + (k - 1) * 1.5, y - 7 - k * 1.5);
+        g.stroke();
+      }
+    }
+  }
+
+  /** Celestial sea: a soft white cloud puff floating over the water. */
+  private drawCloud(g: CanvasRenderingContext2D, px: number, py: number, h: number, h2: number): void {
+    g.fillStyle = 'rgba(255,255,255,0.35)';
+    const x = px + 6 + h2 * 14;
+    const y = py + 10 + h * 10;
+    for (const [dx, dy, r] of [[0, 0, 6], [7, -2, 7], [14, 1, 5]] as const) {
+      g.beginPath();
+      g.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+      g.fill();
+    }
   }
 
   // ---------------------------------------------------------------- atlas terrains (2026-12-18)

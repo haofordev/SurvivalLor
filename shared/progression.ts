@@ -315,7 +315,7 @@ export function craftRarityWeights(base: number[], ranks: number): number[] {
 export function talentEffects(t: TalentTiers, level: number): TalentEffects {
   const r = (id: TalentId) => (TALENTS[id].enabled === false ? 0 : talentRank(t[id]));
   return {
-    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: r('digger'), sand: r('digger'), iron_vein: r('miner'), copper_vein: r('miner') },
+    gatherBonus: { tree: r('lumberjack'), rock: r('miner'), bush: r('forager'), herb: r('forager'), mushroom: r('forager'), clay: r('digger'), sand: r('digger'), iron_vein: r('miner'), copper_vein: r('miner'), elder_tree: r('lumberjack'), silver_vein: r('miner'), bog_lotus: r('forager'), frost_crystal: r('miner'), sun_cactus: r('lumberjack'), coral: r('miner'), obsidian_vein: r('miner'), shadow_bloom: r('forager'), star_crystal: r('miner') },
     damageMult: 1 + 0.15 * r('strength'),
     cooldownMult: Math.max(0.55, 1 - 0.08 * r('agility')),
     damageTakenMult: Math.max(0.4, 1 - 0.1 * r('toughness')),

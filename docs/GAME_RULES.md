@@ -554,7 +554,7 @@ Số là phần trăm mức tối đa.
 
 ## 18. Bản đồ và khám phá
 
-- Bản đồ **384 × 384** ô, sinh từ seed: Rừng, Núi, Ven sông, Đồng cỏ, Thành phố (82 × 82, có bệnh viện, siêu thị, cảnh sát, nhà máy, kho, trường, ga tàu), Hoang dã; thị trấn, làng, trại, hang, mỏ, nhà máy nước, phòng thí nghiệm, trang trại, nhà gỗ, đài phát thanh, đảo giữa hồ.
+- Bản đồ **768 × 768** ô, chia 10 vùng (mục 18a). Vùng khởi đầu ở giữa (384 × 384) sinh từ seed: Rừng, Núi, Ven sông, Đồng cỏ, Thành phố (82 × 82, có bệnh viện, siêu thị, cảnh sát, nhà máy, kho, trường, ga tàu), Hoang dã; thị trấn, làng, trại, hang, mỏ, nhà máy nước, phòng thí nghiệm, trang trại, nhà gỗ, đài phát thanh, đảo giữa hồ.
 - **Địa hình:** núi (không đi qua, có đèo), nước nông (lội, chậm ×0,6), nước sâu (cần 🛶 Thuyền, chậm ×0,8), đường và vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường đổ nát, cửa khóa phòng thí nghiệm (cần 💳 Thẻ từ), ruộng.
 - **Cầu gãy:** đứng gần bấm E: 60 gỗ, 30 đá, 8 quặng sắt, +80 XP, cả server đi qua được.
 - **Sương mù bản đồ:** bản đồ M (kéo, lăn chuột hoặc chụm hai ngón để zoom, bấm địa điểm xem thẻ) chỉ hiện chỗ mình đã đi qua (bán kính 14 ô) cộng chỗ thành viên thị trấn đã đi. Thành phố, thị trấn, làng, đài phát thanh biết sẵn; chỗ khác phải tự tới gần, hỏi trinh sát (40 xu) hoặc dùng 🗺️ Bản đồ cũ.
@@ -562,6 +562,42 @@ Số là phần trăm mức tối đa.
 - **Nhiệm vụ phụ** (sổ nhiệm vụ phím **L**): mỗi người giao 3–5 nhiệm vụ gắn với nơi thật (dọn ổ gần, săn quái, mang đồ, tới nơi ẩn, sửa cầu, đọc ghi chép), tối đa 5 cùng lúc.
 - **Chuỗi đài phát thanh** (5 bước): tìm nguồn tín hiệu → bệnh viện → dọn ổ dưới bệnh viện (nhận Thẻ từ) → vào phòng thí nghiệm → đọc ghi chép cuối. Thưởng 1.500 XP, 300 xu, 2 di vật, bản thiết kế bậc 3, 3 tinh hoa.
 - **Ghi chép** 📜 (21 bài, câu chuyện "Dự án Bình Minh"): bấm E để đọc, lần đầu +15 XP, đọc lại ở Nhật ký (N).
+
+## 18a. Mười vùng đất
+
+Luật ở đầu `shared/zones.ts`; vùng tính theo vị trí (`zoneAt`), không lưu.
+
+| Vùng | Cấp | Cổng | Nguy hiểm | Tài nguyên → nguyên liệu | Chúa vùng |
+|---|---|---|---|---|---|
+| 🌲 Rừng khởi đầu (giữa bản đồ) | 1–10 | | | | |
+| 🌳 Rừng Xanh Thẳm (tây) | 10–20 | 10 | | cây cổ thụ → lõi gỗ | Vua Rừng Già |
+| 🏔️ Núi Đá Lở (tây bắc) | 20–30 | 20 | đá lở | mạch bạc → quặng bạc | Người Khổng Lồ Đá |
+| 🐊 Đầm Lầy Thì Thầm (tây nam) | 25–40 | 25 | bùn độc | sen đầm → nhựa đầm | Mẹ Đầm Lầy |
+| ❄️ Cao Nguyên Băng Giá (bắc) | 35–50 | 35 | rét −18 °C | pha lê băng → mảnh băng | Sói Băng Cổ |
+| 🏜️ Sa Mạc Thiêu Đốt (đông bắc) | 40–55 | 40 | nóng +16 °C ngày, −6 °C đêm | xương rồng nắng → đá mặt trời | Bọ Cạp Mặt Trời |
+| 🌊 Bờ Biển Vực Thẳm (nam) | 50–65 | 50 | bão thường hơn ×3 | san hô → ngọc trai | Thủy Quái Vực Sâu |
+| 🌋 Núi Lửa Tro Tàn (đông) | 60–75 | 60 | dung nham, +10 °C | mạch đá vỏ chai → đá vỏ chai | Rồng Dung Nham |
+| 🌑 Vùng Đất Bóng Tối (đông nam) | 70–85 | 70 | luôn tối, chỉ thấy 4 ô | hoa bóng tối → mảnh hư không | Chúa Tể Bóng Đêm |
+| ☁️ Quần Đảo Thiên Không (4 góc biển) | 85–100 | 85 | không khí loãng: hồi thể lực ×0,6 | pha lê sao → mảnh sao | Thần Hộ Đảo |
+
+- **Ranh giới:** núi (hoặc nước sâu) giữa các vùng, mỗi đoạn có 2–3 **⛩️ cổng vùng**. Qua cổng cần cấp nhân vật bằng số "Cổng" của vùng bên kia; quái không bao giờ qua cổng. Đảo chỉ tới được bằng 🛶 thuyền từ bến ở Bờ Biển, bãi quanh đảo là cổng cấp 85. Nước quanh đảo là nước biển.
+- **Cấp quái, ổ quái, hầm ngục, rương** trong vùng ngoài: từ cấp thấp nhất ở mép trong tới cao nhất ở mép ngoài. Vùng khởi đầu giữ cách tính cũ (mục 7), không quá cấp 12; ổ quái ở đây cấp 3 / 5 / 7 / 9 / 12. Ổ vùng ngoài: cấp nơi đó + 2 × (nguy hiểm − 3); hầm ngục tầng 1 bằng cấp ổ, tầng 10 bằng cấp cao nhất của vùng + 8.
+- Mỗi vùng ngoài có: **tiền đồn** (lính gác, thương nhân, thầy thuốc, thợ rèn, người giao nhiệm vụ; quanh 16 ô không có quái sinh ra), **🗿 cột dịch chuyển**, **👑 hang chúa vùng**, 2–3 ổ quái, nơi ẩn, rương, tài nguyên riêng. Vùng khởi đầu cũng có một cột dịch chuyển.
+- **🗿 Cột dịch chuyển:** đứng trong 3 ô bấm E để kết nối (cần cấp cổng của vùng). Đứng cạnh cột đã kết nối thì đi tới cột đã kết nối khác, tốn 20 + 2 × cấp thấp nhất của vùng đến xu (Rừng khởi đầu 22, Băng Giá 90, Thiên Không 190), cần 10 giây không đánh nhau. Mất khi chết (permadeath).
+- **Nguy hiểm môi trường:** dung nham mất 8% máu/giây (thuốc ×0,2); bùn đầm chậm ×0,7 và cứ 3 giây trúng độc (1,5% máu/giây, 4 giây); đá lở ở Núi Đá Lở mỗi 9 giây rơi quanh một người (vòng đỏ 1,2 giây, bán kính 1,6, 18% máu), không rơi gần tiền đồn và cột. Thuốc chống (Phòng giả kim, 2 bình mỗi lần, hoặc thương nhân tiền đồn), tác dụng 10 phút:
+
+| Thuốc | Chống | Cấp nhân vật / Phòng giả kim |
+|---|---|---|
+| Thuốc chống độc đầm | bùn độc | 25 / 2 |
+| Thuốc giữ ấm | rét | 35 / 3 |
+| Thuốc giải nhiệt | nóng | 40 / 3 |
+| Thuốc kháng lửa | dung nham | 60 / 4 |
+| Thuốc soi sáng | bóng tối | 70 / 4 |
+| Thuốc thở sâu | không khí loãng | 85 / 5 |
+
+- **Nguyên liệu vùng trong đồ:** đồ bậc t cần thêm ⌈t/2⌉ nguyên liệu vùng: bậc 3 lõi gỗ, 4 quặng bạc, 5 nhựa đầm, 6 mảnh băng và đá mặt trời, 7 ngọc trai, 8 đá vỏ chai, 9 mảnh hư không, 10 mảnh sao. Thương nhân tiền đồn mua nguyên liệu vùng mình (6 + 1,2 × cấp thấp nhất của vùng xu).
+- **Chúa vùng:** ở hang chúa vùng, cấp bằng cấp cao nhất của vùng, mạnh ×1,5, có 3 giai đoạn như boss khác, hồi sinh sau 30 phút. Ai góp ≥ 5% sát thương (trong 24 ô): (60 + 2 × cấp ± 20) xu, 300 + 10 × cấp XP, 2 + ⌊cấp/25⌋ tinh hoa, 5–10 nguyên liệu vùng, đồ bậc của vùng; di vật từ Bờ Biển (2, 3, 4, 5).
+- **Nhiệm vụ tiền đồn:** 3 nhiệm vụ mỗi vùng (hạ 15 quái trong vùng, mang 15 nguyên liệu vùng, hạ chúa vùng).
 
 ## 19. Ổ quái
 
@@ -663,7 +699,8 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 | 28 | Giữ lưỡi bén (sửa một món đồ) | 60 XP, 20 xu |
 | 29 | Người bảo vệ (giúp giữ một khu dân cư) | 200 XP, 60 xu |
 | 30 | Kẻ dày dạn (cấp 20) | 300 XP, 100 xu |
-| 31 | Hộ vệ cổ đại | 1.500 XP, 300 xu |
+| 31 | Vượt cổng (bước vào Rừng Xanh Thẳm) | 400 XP, 120 xu |
+| 32 | Hộ vệ cổ đại | 1.500 XP, 300 xu |
 
 - **📔 Nhật ký** (phím N): lời người đi trước, mở dần theo nhiệm vụ, và các ghi chép đã đọc.
 

@@ -17,6 +17,9 @@
  * - Base prices: SHOP_ITEMS (shop.ts) + TRADER_EXTRA_PRICES. Never traded: traderNeverTrades (relic, gear, skill
  *   scrolls, skill fragments, reforge stones, bound items, lab key card, boat, coins).
  *
+ * - Zone outposts (rework phase 5): outpostGoods(zone) instead of the region goods; zone materials and wards are priced
+ *   by zone level (zoneMaterialPrice, zoneWardPrice).
+ *
  * CURRENCIES: CURRENCY_USES is the "dùng để làm gì" tooltip line of each currency-like item.
  */
 import { ITEMS } from './data';
@@ -26,6 +29,7 @@ import type { RegionId } from './atlas';
 import { EQ_FAMILIES, planItem } from './smithing';
 import { eqId, eqOf, type EqBase } from './equipment';
 import type { ItemId } from './types';
+import { HAZARDS, ZONES, ZONE_ORDER, type ZoneId } from './zones';
 
 /** How much the buy price rises at empty stock (×(1 + this)). */
 export const TRADER_SCARCITY = 1.0;
@@ -157,6 +161,47 @@ export const TRADER_REGION_GOODS: Record<RegionId, TraderGood[]> = {
     { item: 'stone', max: 40 },
   ],
 };
+
+// ---------------------------------------------------------------- Zone outposts (rework phase 5, zones.ts)
+
+/** Base price of a zone material: 6 + 1.2 × zone.min (Gỗ lõi 18 … Mảnh sao 108). */
+export function zoneMaterialPrice(z: ZoneId): number {
+  return Math.round(6 + 1.2 * ZONES[z].min);
+}
+/** Base price of a zone's ward potion: 20 + 2 × zone.min (bog 70 … air 190). */
+export function zoneWardPrice(z: ZoneId): number {
+  return Math.round(20 + 2 * ZONES[z].min);
+}
+for (const z of ZONE_ORDER) {
+  const m = ZONES[z].material;
+  if (m) TRADER_EXTRA_PRICES[m] = zoneMaterialPrice(z);
+  const w = HAZARDS[ZONES[z].hazard].ward;
+  if (w) TRADER_EXTRA_PRICES[w] = zoneWardPrice(z);
+}
+/** What every outpost trader carries besides its zone's ward and material. */
+export const OUTPOST_SUPPLIES: TraderGood[] = [
+  { item: 'water', max: 30 },
+  { item: 'empty_bottle', max: 15 },
+  { item: 'cooked_meat', max: 15 },
+  { item: 'bandage', max: 12 },
+  { item: 'antiseptic', max: 6 },
+  { item: 'medicine', max: 4 },
+  { item: 'arrow', max: 150 },
+  { item: 'charcoal', max: 20 },
+  { item: 'herb', max: 20 },
+];
+/**
+ * Goods of the trader of a zone outpost (LocationKind 'outpost'): OUTPOST_SUPPLIES + the zone's ward (20 in stock) + its
+ * material (small stock, so the trader mostly BUYS it from players: it takes up to TRADER_OVERSTOCK × max).
+ */
+export function outpostGoods(z: ZoneId): TraderGood[] {
+  const out: TraderGood[] = [...OUTPOST_SUPPLIES];
+  const w = HAZARDS[ZONES[z].hazard].ward;
+  if (w) out.push({ item: w, max: 20, restock: 1 });
+  const m = ZONES[z].material;
+  if (m) out.push({ item: m, max: 10, restock: 0.3 });
+  return out.filter((g) => traderBasePrice(g.item) !== null);
+}
 
 /** Items a trader never buys nor sells. */
 const NEVER: ReadonlySet<ItemId> = new Set<ItemId>(['coin', 'relic', 'skill_fragment', 'reforge_stone', 'lab_keycard', 'boat']);

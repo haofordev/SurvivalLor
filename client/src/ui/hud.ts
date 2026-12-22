@@ -214,6 +214,14 @@ export interface StatusChip {
   tip: string;
 }
 
+/** What the hazard chip shows (game/zoneHud.ts). */
+export interface HazardView {
+  icon: string;
+  text: string;
+  state: 'danger' | 'warded' | 'info';
+  tip: { title: string; lines: string[]; color?: string };
+}
+
 export class Hud {
   readonly root: HTMLElement;
   private readonly hp = makeBar('❤', 'Máu', 'bar-hp');
@@ -248,6 +256,10 @@ export class Hud {
   /** Worn-out gear and items the server keeps for a full bag. */
   private readonly gearRow = el('div', { class: 'alert-row gear-row hidden' });
   private gearSig = '';
+  /** Zone hazard chip (rework phase 5, zones.ts HAZARDS): red unwarded, green with the ward timer. */
+  private readonly hazardChip = el('div', { class: 'hazard-chip hidden' });
+  private hazardSig = '';
+  private hazardTip: { title: string; lines: string[]; color?: string } | null = null;
   private readonly smithJob = el('div', { class: 'sm-hud hidden' });
   private smithSig = '';
   private alertSig = '';
@@ -472,6 +484,7 @@ export class Hud {
         this.survRow,
         this.alertRow,
         this.gearRow,
+        this.hazardChip,
         this.settleChip,
         el('div', { class: 'xp-row' }, [this.classChip, this.level, el('div', { class: 'xp-track' }, [this.xpFill, this.xpText]), this.innateChip]),
         this.awakenBtn,
@@ -802,6 +815,30 @@ export class Hud {
     const danger = list.some((id) => ALERTS[id].danger);
     this.dangerVignette.classList.toggle('hidden', !danger);
     this.dangerVignette.classList.toggle('soft', danger);
+  }
+
+  /** Zone hazard chip; null hides it. */
+  setHazard(v: HazardView | null): void {
+    const sig = v ? `${v.icon}|${v.text}|${v.state}|${v.tip.lines.join('|')}` : '';
+    if (sig === this.hazardSig) return;
+    const first = !this.hazardSig;
+    this.hazardSig = sig;
+    this.hazardChip.classList.toggle('hidden', !v);
+    if (!v) return;
+    this.hazardTip = v.tip;
+    this.hazardChip.className = `hazard-chip${v.state === 'danger' ? ' danger' : v.state === 'warded' ? ' warded' : ''}`;
+    this.hazardChip.replaceChildren(el('span', { class: 'hz-ico', text: v.icon }), el('span', { text: v.text }));
+    if (first && !this.hazardChip.dataset.bound) {
+      this.hazardChip.dataset.bound = '1';
+      bindTip(this.hazardChip, () => this.hazardTip);
+      this.hazardChip.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'mouse' || !this.hazardTip) return;
+        ev.stopPropagation();
+        const r = this.hazardChip.getBoundingClientRect();
+        showTip(r.right, r.top, this.hazardTip);
+        window.setTimeout(hideTip, 3000);
+      });
+    }
   }
 
   /** Durability warnings: one icon per piece below DUR_WARN (broken = red, pulsing), and waiting items (SelfState.owed). */

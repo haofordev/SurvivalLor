@@ -15,6 +15,9 @@ import {
   killXpMult,
   lootLevel,
   placeLevel,
+  zonePlaceLevel,
+  zonedMap,
+  zoneLevelAt,
   rollMaterials,
   rollPlan,
   type ClassId,
@@ -39,11 +42,20 @@ export function homeDistance(game: Game, x: number, y: number): number {
   return best;
 }
 
-/** Place level of an open-world spot: 0 in the home zone, else 2..WILD_LEVEL_MAX (shared placeLevel). */
+/**
+ * Place level of an open-world spot: 0 in the home zone, else 2..WILD_LEVEL_MAX (shared placeLevel). Rework phase 5: on a
+ * full-size map a ring / island zone gives its zoneLevelAt, the start zone is clamped to START_LEVEL_CAP (zonePlaceLevel).
+ */
 export function placeLevelAt(game: Game, x: number, y: number): number {
   const d = homeDistance(game, x, y);
   // A world without homes or settlements (tests): everything is home zone.
-  return Number.isFinite(d) ? placeLevel(d, game.world.tileRegion(Math.floor(x), Math.floor(y))) : 0;
+  const old = Number.isFinite(d) ? placeLevel(d, game.world.tileRegion(Math.floor(x), Math.floor(y))) : 0;
+  return zonePlaceLevel(x, y, game.world.w, game.world.h, old);
+}
+
+/** Level of a ring / island zone spot on a full-size map; null in the start zone or on a small map. */
+export function zoneLevelOf(world: { w: number; h: number }, x: number, y: number): number | null {
+  return zonedMap(world.w, world.h) ? zoneLevelAt(x, y, world.w, world.h) : null;
 }
 
 /** Level of a monster without the elite / champion bonus. */

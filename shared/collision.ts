@@ -3,6 +3,7 @@
  * Both sides must use these functions so their results agree.
  */
 import { TERRAIN_SPEED } from './atlas';
+import { BOG_SPEED, gateLevelAt } from './zones';
 import { BUILDINGS, NODES } from './data';
 import { Terrain, type BuildingType, type ItemId, type NodeKind } from './types';
 
@@ -24,6 +25,8 @@ export interface CollisionWorld {
 export interface Mover {
   boat?: boolean;
   keys?: readonly ItemId[];
+  /** Player level: ZoneGate tiles need level >= gateLevelAt (zones.ts). No level = blocked. */
+  level?: number;
 }
 
 /** Terrain that blocks everyone always. */
@@ -37,6 +40,9 @@ export function tileBlocked(world: CollisionWorld, tx: number, ty: number, forMo
   if (solid(ter)) return true;
   if (ter === Terrain.Water || ter === Terrain.BrokenBridge) {
     if (forMonster || !mover?.boat) return true;
+  }
+  if (ter === Terrain.ZoneGate) {
+    if (forMonster || (mover?.level ?? 0) < gateLevelAt(tx, ty, world.w, world.h)) return true;
   }
   if (ter === Terrain.LockedDoor) {
     const key = world.doorKey?.(tx, ty) ?? null;
@@ -140,6 +146,7 @@ export function buildableTerrain(t: Terrain): boolean {
  */
 export function terrainSpeed(t: Terrain): number {
   if (t === Terrain.Shallow) return TERRAIN_SPEED.shallow;
+  if (t === Terrain.Bog) return BOG_SPEED;
   if (t === Terrain.Road || t === Terrain.Pavement || t === Terrain.Bridge) return TERRAIN_SPEED.road;
   if (t === Terrain.Water || t === Terrain.BrokenBridge) return TERRAIN_SPEED.boat;
   return 1;

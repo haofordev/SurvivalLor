@@ -15,6 +15,9 @@
  * with server/scripts/balance-sim.ts against a reference player (equipment tier of the level, rarity 1, +2, no talents or skills):
  * normal monster 3–6 s to kill, elite 12–25 s, lair boss alone 60–150 s, 6–12 normal hits to die. test-balance asserts it.
  *
+ * Zones (rework phase 5): on a full-size map, zonePlaceLevel / lairLevelAt / dungeonLevelAt use the zone's level range
+ *   (zones.ts zoneLevelAt) instead of distance and danger; the start zone is clamped to START_LEVEL_CAP.
+ *
  * Rewards: XP grows with the monster's level (xpLevelMult) but counts at most XP_ABOVE levels above the player, and shrinks
  * when the monster is more than XP_GRACE levels below (xpGapMult). Loot (equipment tier, plans, rare materials) uses
  * lootLevel = min(place level, player level + LOOT_ABOVE), so a strong friend can't carry a level-10 player to tier-9 loot.
@@ -24,6 +27,8 @@ import { EQ_TIERS, EQ_TIER_IDS, type EqTier } from './equipment';
 import { monsterScale } from './progression';
 import { EQ_FAMILIES, PLAN_MIN_TIER, planItem, type PlanItemId, type SmithMaterialId } from './smithing';
 import type { MonsterKind, MonsterTier } from './types';
+import { MAP_H, MAP_W } from './constants';
+import { START_LEVEL_CAP, ZONES, zoneAt, zoneLevelAt } from './zones';
 
 export const MONSTER_LEVEL_MAX = 100;
 
@@ -64,6 +69,46 @@ export function lairLevel(danger: number): number {
 export const DUNGEON_LEVELS: readonly (readonly [number, number])[] = [[8, 20], [18, 34], [32, 50], [48, 70], [68, 100]];
 export function dungeonLevel(danger: number, floor: number): number {
   const [a, b] = DUNGEON_LEVELS[clampDanger(danger) - 1];
+  const f = Math.max(1, Math.min(10, Math.floor(floor)));
+  return Math.round(a + ((b - a) * (f - 1)) / 9);
+}
+
+// ---------------------------------------------------------------- zones (rework phase 5, zones.ts)
+
+/**
+ * Zones only exist on a full-size world (MAP_W × MAP_H, zones.ts): smaller maps (old saves, tests) keep the old rules.
+ * In a ring / island zone the level of a place is zoneLevelAt (zone.min at its inner edge → zone.max at the outer edge); the start
+ * zone keeps the home-distance curve (placeLevel) clamped to START_LEVEL_CAP.
+ */
+export function zonedMap(w: number, h: number): boolean {
+  return w >= MAP_W && h >= MAP_H;
+}
+/** Place level with zones: `oldPlace` is placeLevel(...) of the spot (0 = home zone). */
+export function zonePlaceLevel(x: number, y: number, w: number, h: number, oldPlace: number): number {
+  if (!zonedMap(w, h)) return oldPlace;
+  const z = zoneLevelAt(x, y, w, h);
+  return z ?? Math.min(START_LEVEL_CAP, oldPlace);
+}
+/** Lair levels of the start zone by danger (the old LAIR_LEVELS go far past the start zone's 1–10). */
+export const START_LAIR_LEVELS = [3, 5, 7, 9, 12] as const;
+/** Ring lairs: zone level of the spot + this × (danger − 3), kept inside the zone's range. */
+export const ZONE_LAIR_DANGER_STEP = 2;
+/** Level of a lair at (x, y): zones on a full-size world, else the old lairLevel(danger). */
+export function lairLevelAt(danger: number, x: number, y: number, w: number, h: number): number {
+  if (!zonedMap(w, h)) return lairLevel(danger);
+  const zl = zoneLevelAt(x, y, w, h);
+  if (zl === null) return START_LAIR_LEVELS[clampDanger(danger) - 1];
+  const z = ZONES[zoneAt(x, y, w, h)];
+  return Math.max(z.min, Math.min(z.max, Math.round(zl + ZONE_LAIR_DANGER_STEP * (clampDanger(danger) - 3))));
+}
+/** Levels a dungeon climbs from floor 1 (its lair's level) to floor 10, past the zone's max. */
+export const ZONE_DUNGEON_RISE = 8;
+/** Dungeon level of floor `floor` of the dungeon under the lair at (x, y) of `danger`; old rules on small maps. */
+export function dungeonLevelAt(danger: number, floor: number, x: number, y: number, w: number, h: number): number {
+  if (!zonedMap(w, h)) return dungeonLevel(danger, floor);
+  const a = lairLevelAt(danger, x, y, w, h);
+  const top = zoneAt(x, y, w, h) === 'start' ? START_LEVEL_CAP + 4 : ZONES[zoneAt(x, y, w, h)].max + ZONE_DUNGEON_RISE;
+  const b = Math.min(MONSTER_LEVEL_MAX, Math.max(a, top));
   const f = Math.max(1, Math.min(10, Math.floor(floor)));
   return Math.round(a + ((b - a) * (f - 1)) / 9);
 }

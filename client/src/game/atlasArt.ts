@@ -365,3 +365,222 @@ export function drawBoat(ctx: CanvasRenderingContext2D, a: number, front: boolea
   ctx.stroke();
   ctx.restore();
 }
+
+// ---------------------------------------------------------------- zone places (rework phase 5, zones.ts)
+
+/** Height of each zone place above the ground, tiles (labels). */
+export const ZONE_PLACE_TOP = { waystone: 2.1, dock: 0.7, zone_boss: 1.6, outpost: 1.7 } as const;
+export type ZonePlaceKind = keyof typeof ZONE_PLACE_TOP;
+
+/**
+ * Waystone (🗿 cột dịch chuyển): a carved obelisk on a round plinth. Attuned: blue runes and a rising glow;
+ * not yet: dull runes. rgb tints the glow (the zone color).
+ */
+export function drawWaystone(ctx: CanvasRenderingContext2D, attuned: boolean, rgb: [number, number, number], now: number): void {
+  const p = 0.5 + 0.5 * Math.sin(now * 0.003);
+  const [r, g, b] = attuned ? [120, 200, 255] : rgb;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0.02, 0.62, 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // plinth
+  ctx.fillStyle = '#6a6660';
+  ctx.beginPath();
+  ctx.ellipse(0, -0.02, 0.52, 0.18, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#827d74';
+  ctx.beginPath();
+  ctx.ellipse(0, -0.1, 0.46, 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // obelisk
+  ctx.fillStyle = '#5c5850';
+  poly(ctx, [-0.22, -0.1, -0.16, -1.65, 0, -1.9, 0.16, -1.65, 0.22, -0.1]);
+  ctx.fill();
+  ctx.fillStyle = '#76716a';
+  poly(ctx, [-0.22, -0.1, -0.16, -1.65, 0, -1.9, 0, -0.1]);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+  ctx.lineWidth = 0.03;
+  poly(ctx, [-0.22, -0.1, -0.16, -1.65, 0, -1.9, 0.16, -1.65, 0.22, -0.1]);
+  ctx.stroke();
+  // runes
+  const a = attuned ? 0.65 + 0.35 * p : 0.25;
+  ctx.strokeStyle = `rgba(${r},${g},${b},${a.toFixed(3)})`;
+  ctx.lineWidth = 0.035;
+  for (let k = 0; k < 4; k++) {
+    const y = -0.4 - k * 0.32;
+    ctx.beginPath();
+    ctx.moveTo(-0.07, y);
+    ctx.lineTo(0.0, y - 0.1);
+    ctx.lineTo(0.07, y);
+    ctx.moveTo(0, y - 0.1);
+    ctx.lineTo(0, y + 0.06);
+    ctx.stroke();
+  }
+  if (!attuned) return;
+  ctx.globalCompositeOperation = 'lighter';
+  const gr = ctx.createRadialGradient(0, -1.1, 0, 0, -1.1, 1.1);
+  gr.addColorStop(0, `rgba(${r},${g},${b},${(0.22 + 0.12 * p).toFixed(3)})`);
+  gr.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  ctx.fillStyle = gr;
+  ctx.fillRect(-1.1, -2.2, 2.2, 2.2);
+  for (let i = 0; i < 5; i++) {
+    const e = (now * 0.0005 + i / 5) % 1;
+    ctx.fillStyle = `rgba(${r},${g},${b},${(0.8 * Math.sin(e * Math.PI)).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(Math.sin(i * 2.3 + now * 0.001) * 0.35, -0.2 - e * 1.8, 0.035, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/** Dock (⚓ bến thuyền): a short plank pier on posts with a moored rowboat and a lantern post. */
+export function drawDock(ctx: CanvasRenderingContext2D, now: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0.04, 0.95, 0.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.transform(1, 0, -0.5, 0.5, 0, 0);
+  for (let k = 0; k < 6; k++) {
+    ctx.fillStyle = k % 2 ? '#8c6840' : '#a07a4c';
+    ctx.fillRect(-0.5, -0.2 - k * 0.22, 1.0, 0.18);
+  }
+  ctx.restore();
+  ctx.fillStyle = '#4a3220';
+  for (const x of [-0.52, 0.45, -0.0]) ctx.fillRect(x, -0.15, 0.07, 0.25);
+  // rowboat beside it
+  const bob = Math.sin(now * 0.003) * 0.02;
+  ctx.fillStyle = '#5a3a1e';
+  ctx.beginPath();
+  ctx.ellipse(0.75, 0.05 + bob, 0.32, 0.11, -0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#8a5e32';
+  ctx.beginPath();
+  ctx.ellipse(0.75, 0.03 + bob, 0.24, 0.07, -0.4, 0, Math.PI * 2);
+  ctx.fill();
+  // lantern post
+  ctx.fillStyle = '#3a2a1c';
+  ctx.fillRect(-0.62, -0.95, 0.05, 0.85);
+  ctx.fillStyle = '#ffd27a';
+  ctx.fillRect(-0.66, -1.02, 0.13, 0.12);
+}
+
+/** Regional boss arena marker (👑): a ring of dark standing stones with a red banner, around the arena center. */
+export function drawArena(ctx: CanvasRenderingContext2D, active: boolean, now: number): void {
+  const p = 0.5 + 0.5 * Math.sin(now * 0.004);
+  ctx.strokeStyle = active ? `rgba(255,70,50,${(0.35 + 0.25 * p).toFixed(3)})` : 'rgba(180,170,160,0.35)';
+  ctx.lineWidth = 0.05;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 1.3, 0.65, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2 + 0.4;
+    const x = Math.cos(a) * 1.3;
+    const y = Math.sin(a) * 0.65;
+    const h = 0.55 + ((k * 37) % 5) * 0.08;
+    ctx.fillStyle = '#3e3a38';
+    poly(ctx, [x - 0.1, y, x - 0.08, y - h, x + 0.06, y - h - 0.06, x + 0.1, y]);
+    ctx.fill();
+    ctx.fillStyle = '#56504c';
+    poly(ctx, [x - 0.1, y, x - 0.08, y - h, x, y - h - 0.03, x, y]);
+    ctx.fill();
+  }
+  // banner pole
+  ctx.fillStyle = '#2a2018';
+  ctx.fillRect(-0.03, -1.55, 0.06, 1.55);
+  const wave = Math.sin(now * 0.005) * 0.05;
+  ctx.fillStyle = active ? '#b02a20' : '#6a5a50';
+  poly(ctx, [0.03, -1.5, 0.5, -1.38 + wave, 0.42, -1.18 + wave, 0.03, -1.1]);
+  ctx.fill();
+  ctx.fillStyle = '#ffd24a';
+  ctx.beginPath();
+  ctx.arc(0.25, -1.3 + wave * 0.5, 0.05, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Outpost (🏕️ tiền đồn): a canvas tent with a zone-colored pennant on a tall pole, like a camp. */
+export function drawOutpost(ctx: CanvasRenderingContext2D, color: string, now: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0.02, 0.85, 0.28, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c8a868';
+  poly(ctx, [-0.75, 0, 0, -0.95, 0.75, 0]);
+  ctx.fill();
+  ctx.fillStyle = '#a88848';
+  poly(ctx, [0, -0.95, 0.75, 0, 0, 0]);
+  ctx.fill();
+  ctx.fillStyle = '#3a2a18';
+  poly(ctx, [-0.18, 0, 0, -0.5, 0.18, 0]);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+  ctx.lineWidth = 0.03;
+  poly(ctx, [-0.75, 0, 0, -0.95, 0.75, 0]);
+  ctx.stroke();
+  ctx.fillStyle = '#4a3220';
+  ctx.fillRect(0.82, -1.65, 0.05, 1.65);
+  const wave = Math.sin(now * 0.004) * 0.06;
+  ctx.fillStyle = color;
+  poly(ctx, [0.87, -1.6, 1.32, -1.48 + wave, 0.87, -1.34]);
+  ctx.fill();
+}
+
+/**
+ * Zone gate (⛩️) posts and crossbars at one gate tile. Everything in device px: `post(x, y, h)` returns the screen
+ * points; the caller passes the four corners of the barrier and the posts at the ends of the opening.
+ * open: the own level passes (teal glow) or not (red).
+ */
+export function drawGateBarrier(
+  ctx: CanvasRenderingContext2D,
+  a: [number, number],
+  b: [number, number],
+  h: number,
+  open: boolean,
+  now: number,
+  postA: boolean,
+  postB: boolean,
+): void {
+  const p = 0.5 + 0.5 * Math.sin(now * 0.004 + a[0] * 0.01);
+  const rgb = open ? '90,230,200' : '255,70,60';
+  // the barrier: a vertical glowing curtain between a and b
+  const gr = ctx.createLinearGradient(0, a[1] - h, 0, a[1]);
+  gr.addColorStop(0, `rgba(${rgb},0)`);
+  gr.addColorStop(1, `rgba(${rgb},${((open ? 0.22 : 0.4) + 0.12 * p).toFixed(3)})`);
+  ctx.fillStyle = gr;
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.lineTo(b[0], b[1] - h);
+  ctx.lineTo(a[0], a[1] - h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${rgb},${(0.5 + 0.3 * p).toFixed(3)})`;
+  ctx.lineWidth = Math.max(1, h * 0.02);
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.stroke();
+  // torii: crossbar on top, posts at the ends of the opening
+  const pw = Math.max(2, h * 0.09);
+  ctx.fillStyle = '#8a2a20';
+  for (const [on, q] of [[postA, a], [postB, b]] as const) {
+    if (!on) continue;
+    ctx.fillRect(q[0] - pw / 2, q[1] - h, pw, h);
+    ctx.fillStyle = '#2a1a14';
+    ctx.fillRect(q[0] - pw * 0.7, q[1] - pw * 0.6, pw * 1.4, pw * 0.6);
+    ctx.fillStyle = '#8a2a20';
+  }
+  ctx.strokeStyle = '#a8342a';
+  ctx.lineWidth = pw * 0.9;
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1] - h * 0.82);
+  ctx.lineTo(b[0], b[1] - h * 0.82);
+  ctx.stroke();
+  ctx.strokeStyle = '#2a1a14';
+  ctx.lineWidth = pw * 1.1;
+  ctx.beginPath();
+  ctx.moveTo(a[0] - (b[0] - a[0]) * 0.08, a[1] - h - (b[1] - a[1]) * 0.08);
+  ctx.lineTo(b[0] + (b[0] - a[0]) * 0.08, b[1] - h + (b[1] - a[1]) * 0.08);
+  ctx.stroke();
+}

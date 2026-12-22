@@ -4,6 +4,18 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-22 · Thế giới mười vùng
+
+Bản này chơi lại từ đầu trên thế giới mới, lớn gấp 4. Tài khoản, mật khẩu, biệt danh giữ nguyên.
+
+- Bản đồ cũ giờ là **Rừng khởi đầu** ở giữa. Quanh nó là 8 vùng mới từ cấp 10 tới 85, ngoài khơi là **Quần đảo Thiên Không** (cấp 85–100, đi thuyền).
+- Giữa các vùng là núi, chỉ qua được ở **⛩️ cổng vùng** khi đủ cấp. Quái không qua cổng.
+- Mỗi vùng có màu đất, tài nguyên, **chúa vùng**, ổ quái, rương và **tiền đồn** riêng với thương nhân, thầy thuốc, thợ rèn và nhiệm vụ.
+- **Nguy hiểm môi trường:** đá lở, bùn độc, rét, nắng thiêu, dung nham, bóng tối, không khí loãng. Uống thuốc chống làm ở Phòng giả kim hoặc mua ở tiền đồn.
+- **🗿 Cột dịch chuyển:** bấm E để kết nối, rồi trả xu để đi giữa các cột đã kết nối.
+- Đồ từ bậc 3 cần thêm nguyên liệu của vùng.
+- Bản đồ M hiện các vùng, cấp, cổng và cột.
+
 ## 2026-12-22 · Mũ, túi đeo, song đao
 
 - **⛑️ Mũ**: ô trang bị mới, làm ở Lò rèn. Đủ bộ giờ là 4 món: mũ, áo giáp, găng tay, giày cùng bậc.

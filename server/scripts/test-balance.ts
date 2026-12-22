@@ -15,6 +15,7 @@ import {
   attrPointsForLevel, classAttrs, classNeeds, countItem, dropEqTier, dungeonLevel, emptyInventory, eqTierAt, homeLevel, hpMax, killXpMult, levelScale, lootLevel, milestoneAt,
   milestoneTitle, monsterScale, pathTo, placeLevel, planTiers, rankSkillMaxLevel, rewardMult, rollMaterials, rollPlan, staminaMax, ultimatesPerBar, worldMonster, xpToNext,
   type PlanSource, type S2C, type SmithMaterialId,
+  zonedMap,
 } from '../../shared/index';
 import { ARCHETYPES, hitsToDie, refPlayer, ttk, UPTIME } from './balanceLib';
 import { REF_DAMAGE, REF_HP, SIM_LEVELS, simRow, totalHours, totalXp } from './balance-sim';
@@ -326,7 +327,19 @@ await check('story goals: iron equipment by tier, any ranged or magic weapon, re
   assert(p.goal === at('level20'), 'defend');
   p.level = 20;
   game.story.check(p);
-  assert(p.goal === at('boss'), 'level 20');
+  assert(p.goal === at('gate'), 'level 20');
+  // Rework phase 5: "Vượt cổng" is met by standing in Greenwood (always on a map without zones).
+  const [ox, oy] = [p.x, p.y];
+  if (zonedMap(world.w, world.h)) {
+    game.story.check(p);
+    assert(p.goal === at('gate'), 'not in greenwood yet');
+    p.x = world.w * 0.2;
+    p.y = world.h / 2;
+  }
+  game.story.check(p);
+  assert(p.goal === at('boss'), 'gate');
+  p.x = ox;
+  p.y = oy;
   p.inv = save;
 });
 await check('server loot: 3000 rolls of a level-100 place never pass player level + 10; places near homes are level 0', () => {

@@ -25,6 +25,7 @@
     "test-talents": "tsx scripts/test-talents.ts",
     "test-lairs": "tsx scripts/test-lairs.ts",
     "test-atlas": "tsx scripts/test-atlas.ts",
+    "test-zones": "tsx scripts/test-zones.ts",
     "test-npcs": "tsx scripts/test-npcs.ts",
     "test-traders": "tsx scripts/test-traders.ts",
     "test-lifecycle": "tsx scripts/test-lifecycle.ts",

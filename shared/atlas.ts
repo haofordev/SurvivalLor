@@ -157,7 +157,15 @@ export type LocationKind =
   | 'ruin'
   | 'bridge'
   | 'pass'
-  | 'island';
+  | 'island'
+  // Rework phase 5 (zones.ts): one waystone, one outpost (friendly settlement: guards, trader, healer, quest giver) and
+  // one regional boss arena per non-start zone (the start zone gets a waystone too); docks on the coast and the islands;
+  // gates on zone borders (one location per gate opening, hidden: false).
+  | 'waystone'
+  | 'outpost'
+  | 'zone_boss'
+  | 'dock'
+  | 'zone_gate';
 export const LOCATION_KINDS: Record<LocationKind, { name: string; icon: string; /** Map label priority: higher shows at lower zoom. */ rank: number }> = {
   city: { name: 'Thành phố', icon: '🏙️', rank: 5 },
   district: { name: 'Quận', icon: '🏢', rank: 3 },
@@ -177,6 +185,11 @@ export const LOCATION_KINDS: Record<LocationKind, { name: string; icon: string; 
   bridge: { name: 'Cầu', icon: '🌉', rank: 1 },
   pass: { name: 'Đèo', icon: '🏔️', rank: 2 },
   island: { name: 'Đảo', icon: '🏝️', rank: 2 },
+  waystone: { name: 'Cột dịch chuyển', icon: '🗿', rank: 4 },
+  outpost: { name: 'Tiền đồn', icon: '🏕️', rank: 4 },
+  zone_boss: { name: 'Hang chúa vùng', icon: '👑', rank: 3 },
+  dock: { name: 'Bến thuyền', icon: '⚓', rank: 3 },
+  zone_gate: { name: 'Cổng vùng', icon: '⛩️', rank: 3 },
 };
 
 /** A known place (sent only once known to the player or their town). */
@@ -490,6 +503,8 @@ export interface QuestDef {
   after?: string;
   /** Part of the radio story chain. */
   story?: boolean;
+  /** Rework phase 5 (zones.ts): a zone outpost's quest; kill quests then count kills anywhere in this zone. */
+  zone?: import('./zones').ZoneId;
 }
 export interface QuestView extends QuestDef {
   status: 'offer' | 'active' | 'ready' | 'done';

@@ -45,7 +45,8 @@ import {
   SAFE_RADIUS,
 } from '../../../shared/index';
 import { ATTR_IDS, ATTR_INFO, ATTR_POINTS_PER_HIGH_LEVEL, ATTR_POINTS_PER_LEVEL, ATTR_SOFT_LEVEL, AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, COMBAT, RARITIES, RARITY_IDS, SKILL_BAR_SIZE, SKILL_KEY_LABELS, ESSENCE_PER_LEVEL, TALENT_ESSENCE_CAP, TIER_IDS, weaponStats } from '../../../shared/index';
-import type { EqBase, Quality } from '../../../shared/index';
+import type { EqBase, HazardKind, Quality } from '../../../shared/index';
+import { HAZARDS, WARD_SEC, WAYSTONE_RANGE, ZONES, ZONE_ORDER, waystoneCost } from '../../../shared/index';
 
 const DUAL_TRAIT = EQ_BASES.dual.weapon?.trait;
 const DUAL_SECOND = DUAL_TRAIT?.kind === 'twin' ? DUAL_TRAIT.second : 0.6;
@@ -69,9 +70,9 @@ const CONTROLS: [string, string][] = [
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
   ['O', 'Nhân vật: lớp, bậc lớp, thông thạo, chỉ số (cộng điểm), sức mạnh, ngoại hình; nút 🌳 Cây lớp để xem mọi lớp và tiến hóa'],
   ['C', 'Xây dựng: tường, cửa, công trình chế tạo, công trình sinh tồn, bản thiết kế; thẻ Làm ở đâu? để tìm món đồ làm ở công trình nào'],
-  ['E / Chuột phải', 'Lõi nhà: kho đồ, 💤 ngủ · công trình chế tạo (bàn chế tạo, lò rèn, bếp…): chế tạo, nâng cấp, sửa đồ · lửa trại, bộ lọc, luống đất, giường… · nói chuyện với NPC · mở rương · cổng ổ quái, hầm ngục · sửa cầu'],
+  ['E / Chuột phải', 'Lõi nhà: kho đồ, 💤 ngủ · công trình chế tạo (bàn chế tạo, lò rèn, bếp…): chế tạo, nâng cấp, sửa đồ · lửa trại, bộ lọc, luống đất, giường… · nói chuyện với NPC · mở rương · cổng ổ quái, hầm ngục · sửa cầu · 🗿 cột dịch chuyển (kết nối, dịch chuyển)'],
   ['R', 'Sửa công trình gần nhất (tường, cửa…) bằng nguyên liệu'],
-  ['M', 'Bản đồ lớn: kéo để di chuyển, con lăn / ＋ － để phóng to, bấm một địa điểm để xem thông tin'],
+  ['M', 'Bản đồ lớn: kéo để di chuyển, con lăn / ＋ － để phóng to, bấm một địa điểm để xem thông tin; có ranh giới và cấp của 10 vùng'],
   ['L', 'Sổ nhiệm vụ: cốt truyện, nhiệm vụ phụ của NPC, 📍 xem trên bản đồ'],
   ['N', 'Nhật ký: lời người đi trước, chương truyện'],
   ['T', 'Thiên phú: bậc F → SSS, học và nâng bằng ✨ tinh hoa, thiên phú từ vòng quay thức tỉnh'],
@@ -193,6 +194,25 @@ function stationTips(): HTMLElement {
   ]);
 }
 
+/** World zones, gates, waystones, hazards, wards (rework phase 5, shared/zones.ts). */
+function zoneTips(): HTMLElement {
+  const ring = ZONE_ORDER.filter((z) => z !== 'start').map((z) => `${ZONES[z].icon} ${ZONES[z].name} ${ZONES[z].min}–${ZONES[z].max}`);
+  const hz = (Object.keys(HAZARDS) as HazardKind[]).filter((k) => k !== 'none').map((k) => {
+    const h = HAZARDS[k];
+    const w = h.ward ? ITEMS[h.ward] : null;
+    return `${h.icon} ${h.name}${w ? ` (chặn: ${w.icon ?? ''} ${w.name ?? h.ward})` : ''}`;
+  });
+  return el('div', { class: 'tips tips-zones' }, [
+    el('div', { class: 'tips-head', text: '🗺️ Vùng đất' }),
+    el('div', { text: `🌲 Thế giới chia 10 vùng. Bạn bắt đầu ở ${ZONES.start.name} (cấp ${ZONES.start.min}–${ZONES.start.max}) giữa bản đồ. Xung quanh là 8 vùng, càng ra xa càng mạnh: ${ring.join(', ')}. Bản đồ M có ranh giới và cấp của từng vùng.` }),
+    el('div', { text: '⛩️ Mỗi vùng được núi hoặc nước bao quanh, chỉ vào được qua Cổng vùng. Cổng sáng xanh là bạn đủ cấp để đi qua, đỏ là chưa đủ. Quái không bao giờ qua cổng, nên quái mạnh ở yên trong vùng của nó.' }),
+    el('div', { text: `🗿 Cột dịch chuyển: mỗi vùng một cột, gần tiền đồn 🏕️ của vùng. Đứng cạnh (${WAYSTONE_RANGE} ô) bấm E để kết nối (cần đủ cấp vào vùng). Ở một cột đã kết nối, bấm E để dịch chuyển tới cột đã kết nối khác, tốn ${waystoneCost('greenwood')}–${waystoneCost('celestial')} xu tùy nơi đến. Không dịch chuyển được khi vừa đánh nhau.` }),
+    el('div', { text: `⚠️ Mỗi vùng có một hiểm họa riêng: ${hz.join(', ')}. Biểu tượng hiểm họa hiện dưới thanh máu: đỏ là chưa có thuốc chặn, xanh kèm đồng hồ là đang được chặn (${Math.round(WARD_SEC / 60)} phút mỗi bình). Thuốc chặn làm ở ⚗️ Phòng giả kim từ nguyên liệu của vùng, hoặc mua ở tiền đồn.` }),
+    el('div', { text: '🌑 Vùng Đất Bóng Tối luôn tối như đêm: chỉ thấy vài ô quanh mình nếu không có đuốc, lửa trại hay Thuốc soi sáng. 🔥 Dung nham đốt máu rất nhanh khi đứng lên. ☠️ Bùn đầm làm chậm và gây độc.' }),
+    el('div', { text: '💎 Mỗi vùng có một loại tài nguyên riêng (gỗ lõi, quặng bạc, nhựa đầm, mảnh băng, đá mặt trời, ngọc trai, đá vỏ chai, mảnh hư không, mảnh sao) cần cho đồ bậc cao, và một chúa vùng 👑 canh hang riêng. ⚓ Bến thuyền ở Bờ Biển Vực Thẳm đưa ra Quần Đảo Thiên Không.' }),
+  ]);
+}
+
 /** The dungeon section of the help card. */
 function dungeonTips(): HTMLElement {
   const lord = MONSTERS.dungeon_lord;
@@ -297,6 +317,7 @@ export class HelpPanel extends Panel {
       combatTips(),
       gearTips(),
       dungeonTips(),
+      zoneTips(),
       el('div', { class: 'help-footer' }, [
         openChangelog ? el('button', { class: 'btn btn-small', text: '📰 Có gì mới', onclick: openChangelog }) : null,
         el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: logout }),

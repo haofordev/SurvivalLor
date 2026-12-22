@@ -3,15 +3,16 @@
  * - Every NodeKind with NodeDef.regrowSec keeps a target count (World.nodeTargets: the count when the world was
  *   created). While a kind is below its target, one node comes back at a random fitting spot every
  *   regrowSec / missing seconds of open-world time.
- * - A fitting spot: terrain fits the kind (mapgen nodeTerrainFits), the tile's region grows that kind
- *   (mapgen regionNodeDensity: ore veins only on mountain Rocky, almost nothing in the city; survival kinds anywhere
- *   but the city), never within REGROW_PLAYER_MIN of a player, inside a home claim (HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP
+ * - A fitting spot: terrain fits the kind (mapgenZones zoneNodeFits), the tile's zone and region grow that kind
+ *   (mapgenZones zoneNodeDensity: start zone as before, ore veins only on mountain Rocky, almost nothing in the city;
+ *   ring zones their own mix; zone nodes only in their own zone). The node comes back in the zone that lost most of
+ *   its generated share (World.nodeZoneGen), never within REGROW_PLAYER_MIN of a player, inside a home claim (HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP
  *   around every core), in a no-build circle (locations, lair entrances), in or right next to an atlas building, near
  *   the boss lair, on a road / bridge / floor (terrain), a building, a node, a hidden chest or a creature.
  */
-import { HOME_CLAIM_RADIUS, NODES, REGROW_PLAYER_MIN, type NodeKind } from '../../shared/index';
+import { HOME_CLAIM_RADIUS, NODES, REGROW_PLAYER_MIN, ZONE_ORDER, type NodeKind } from '../../shared/index';
 import type { Game } from './game';
-import { SURVIVAL_KINDS, nodeTerrainFits, regionNodeDensity } from './mapgen';
+import { zoneNodeDensity, zoneNodeFits } from './mapgenZones';
 import { tileHasEntity } from './players';
 import { nodeState, type World } from './world';
 
@@ -59,11 +60,9 @@ export function updateNodeRegrowth(game: Game, dt: number): void {
   regrowNodes(game, acc);
 }
 
-/** The region of (x, y) grows `kind` at all. */
+/** The zone and region of (x, y) grow `kind` at all (zone nodes only in their own zone; mapgenZones zoneNodeDensity). */
 function regionGrows(world: World, kind: NodeKind, x: number, y: number): boolean {
-  const region = world.tileRegion(x, y);
-  if (SURVIVAL_KINDS.includes(kind)) return region !== 'city';
-  return regionNodeDensity(region, kind) > 0;
+  return zoneNodeDensity(ZONE_ORDER[world.zoneIndex(x, y)], world.tileRegion(x, y), kind) > 0;
 }
 
 /** A free tile where a node of `kind` may (re)appear now. */
@@ -72,7 +71,7 @@ export function nodeSpotOk(game: Game, kind: NodeKind, x: number, y: number): bo
   if (x < 1 || y < 1 || x >= world.w - 1 || y >= world.h - 1) return false;
   if (!world.nodeTerrainOk(x, y) || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
   if (forbiddenMask(world)[y * world.w + x]) return false;
-  if (!nodeTerrainFits(world, kind, x, y) || !regionGrows(world, kind, x, y)) return false;
+  if (!zoneNodeFits(world, kind, x, y) || !regionGrows(world, kind, x, y)) return false;
   const cx = x + 0.5;
   const cy = y + 0.5;
   const gap = HOME_CLAIM_RADIUS + REGROW_CLAIM_GAP;
@@ -116,11 +115,36 @@ export function regrowNodes(game: Game, sec: number): number {
   return added;
 }
 
+/**
+ * The zone (ZONE_ORDER index) that lost most of its share of `kind` (world.nodeZoneGen × target / generated total),
+ * or -1 for anywhere.
+ */
+function neediestZone(world: World, kind: NodeKind): number {
+  const gen = world.nodeZoneGen[kind];
+  const target = world.nodeTargets[kind] ?? 0;
+  if (!gen || !target) return -1;
+  const total = gen.reduce((a, b) => a + b, 0);
+  if (!total) return -1;
+  const now = ZONE_ORDER.map(() => 0);
+  for (const n of world.nodes.values()) if (n.kind === kind) now[world.zoneIndex(n.x, n.y)]++;
+  let best = -1;
+  let bd = 0;
+  gen.forEach((g, z) => {
+    const d = (g * target) / total - now[z];
+    if (d > bd) [bd, best] = [d, z];
+  });
+  return best;
+}
+
 function spawnOne(game: Game, kind: NodeKind): boolean {
   const world = game.world;
-  for (let i = 0; i < REGROW_TRIES; i++) {
-    const x = 1 + Math.floor(Math.random() * (world.w - 2));
-    const y = 1 + Math.floor(Math.random() * (world.h - 2));
+  const z = neediestZone(world, kind);
+  const box = z >= 0 ? world.zoneBoxes[z] : null;
+  const tries = box ? REGROW_TRIES * 3 : REGROW_TRIES;
+  for (let i = 0; i < tries; i++) {
+    const x = box ? box[0] + Math.floor(Math.random() * (box[2] - box[0] + 1)) : 1 + Math.floor(Math.random() * (world.w - 2));
+    const y = box ? box[1] + Math.floor(Math.random() * (box[3] - box[1] + 1)) : 1 + Math.floor(Math.random() * (world.h - 2));
+    if (box && world.zoneIndex(x, y) !== z) continue;
     if (!nodeSpotOk(game, kind, x, y)) continue;
     const node = world.addNode(kind, x, y);
     game.broadcastWorld({ t: 'node', node: nodeState(node) });

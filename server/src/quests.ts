@@ -49,6 +49,10 @@ import {
   type QuestKind,
   type QuestView,
   type RegionId,
+  type ZoneId,
+  ZONES,
+  zoneAt,
+  zonedMap,
 } from '../../shared/index';
 import type { Atlas, NpcSite } from './atlasTypes';
 import { atlasOf, directionText, lairsOf } from './explore';
@@ -112,13 +116,59 @@ interface Draft {
   count: number;
   d: number;
   boatOk?: boolean;
+  /** Zone outpost quests (rework phase 5): the zone, and the content level of the reward (instead of questLevel(d)). */
+  zone?: ZoneId;
+  lv?: number;
+}
+
+/** Zone outpost quests (rework phase 5): kills in the zone, units of its material. */
+export const ZONE_QUEST_KILLS = 15;
+export const ZONE_QUEST_MATERIAL = 15;
+
+/** The 3 quests of the outpost `loc` of zone `zone`: hunt in the zone, gather its material, beat its boss (or clear a lair there). */
+function zoneDrafts(atlas: Atlas, loc: MapLocation, zone: ZoneId, w: number, h: number): Draft[] {
+  const z = ZONES[zone];
+  const lv = Math.round((z.min + z.max) / 2);
+  const d = Math.max(1, Math.min(5, Math.round(lv / 20)));
+  const out: Draft[] = [
+    {
+      kind: 'kill', count: ZONE_QUEST_KILLS, d, zone, lv,
+      title: `Săn quái ${z.name}`,
+      text: `Quái ở ${z.icon} ${z.name} ngày càng đông, tiền đồn sắp không giữ nổi. Hạ ${ZONE_QUEST_KILLS} con quái bất kỳ trong vùng này.`,
+    },
+  ];
+  if (z.material) {
+    out.push({
+      kind: 'bring', item: z.material, count: ZONE_QUEST_MATERIAL, d, zone, lv,
+      title: `Thu ${itemLabel(z.material, ZONE_QUEST_MATERIAL)}`,
+      text: `Thợ ở tiền đồn cần ${itemLabel(z.material, ZONE_QUEST_MATERIAL)} để gia cố. Khai thác trong vùng rồi mang về đây.`,
+    });
+  }
+  const arena = atlas.locations.find((l) => l.kind === 'zone_boss' && zoneAt(l.x, l.y, w, h) === zone);
+  if (arena && z.boss) {
+    out.push({
+      kind: 'kill', target: arena.id, monster: 'nest_lord', count: 1, d: Math.min(5, d + 1), zone, lv: z.max,
+      title: `Hạ ${z.boss}`,
+      text: `${z.boss} canh giữ ${arena.name} (${directionText(loc.x, loc.y, arena.x, arena.y)}). Góp sức hạ nó, cả vùng sẽ được yên vài canh giờ.`,
+    });
+  } else {
+    const lair = atlas.lairs.filter((l) => zoneAt(l.x, l.y, w, h) === zone).sort((a, b) => Math.hypot(a.x - loc.x, a.y - loc.y) - Math.hypot(b.x - loc.x, b.y - loc.y))[0];
+    if (lair) {
+      out.push({
+        kind: 'clear_lair', target: lair.id, count: 1, d: Math.max(1, Math.min(5, lair.danger)), zone, lv: z.max,
+        title: `Phá ${lair.name}`,
+        text: `${lair.name} (${directionText(loc.x, loc.y, lair.x, lair.y)}) là ổ quái lớn nhất vùng. Vào trong và dọn sạch nó.`,
+      });
+    }
+  }
+  return out;
 }
 
 /** Generates every quest of a world (pure: same atlas and seed, same list). */
 /** Chance of a smithing plan on a side quest without other items. */
 const QUEST_PLAN_CHANCE = 0.5;
 
-export function generateQuests(atlas: Atlas, seed: number): QuestDef[] {
+export function generateQuests(atlas: Atlas, seed: number, mapW = 0, mapH = 0): QuestDef[] {
   const out: QuestDef[] = [];
   let n = 1;
   const nextId = () => `q${n++}`;
@@ -189,10 +239,40 @@ export function generateQuests(atlas: Atlas, seed: number): QuestDef[] {
     const giver = GIVER_ORDER.map((r) => npcsAt(loc.id).find((x) => x.role === r)).find(Boolean);
     if (!giver) continue;
     const rng = rng32(seed ^ hashStr(loc.id));
+    // Rework phase 5: on the zoned map a settlement only sends people to places of its own zone (no gate in between).
+    const zoned = zonedMap(mapW, mapH);
+    const homeZone = zoned ? zoneAt(loc.x + 0.5, loc.y + 0.5, mapW, mapH) : null;
     const near = <T extends { x: number; y: number }>(list: T[]): T[] =>
-      list.filter((o) => dist(o.x, o.y, loc.x, loc.y) <= TEMPLATE_RANGE).sort((a, b) => dist(a.x, a.y, loc.x, loc.y) - dist(b.x, b.y, loc.x, loc.y));
+      list
+        .filter((o) => dist(o.x, o.y, loc.x, loc.y) <= TEMPLATE_RANGE && (!homeZone || zoneAt(o.x + 0.5, o.y + 0.5, mapW, mapH) === homeZone))
+        .sort((a, b) => dist(a.x, a.y, loc.x, loc.y) - dist(b.x, b.y, loc.x, loc.y));
     const dir = (x: number, y: number) => directionText(loc.x, loc.y, x, y);
     const drafts: Draft[] = [];
+    // Rework phase 5: a zone outpost gives its 3 zone quests, in order, none of the settlement templates.
+    if (loc.kind === 'outpost' && zonedMap(mapW, mapH)) {
+      const zone = zoneAt(loc.x, loc.y, mapW, mapH);
+      let prevZ: string | undefined;
+      zoneDrafts(atlas, loc, zone, mapW, mapH).forEach((dr, i) => {
+        const k = KIND_MULT[dr.kind] * xpLevelMult(dr.lv ?? questLevel(dr.d));
+        const reward: QuestDef['reward'] = { xp: Math.round((50 + 45 * dr.d) * k), coins: Math.round((10 + 12 * dr.d) * k) };
+        if (dr.kind === 'kill' && !dr.monster) reward.items = { bandage: 3 };
+        if (dr.kind !== 'bring') {
+          const tier = Math.max(3, Math.min(10, Math.round((dr.lv ?? 10) / 10))) as 3;
+          reward.items = { ...(reward.items ?? {}), [planItem(EQ_FAMILIES[Math.floor(rng() * EQ_FAMILIES.length)]!, tier)]: 1 };
+        }
+        const q: QuestDef = {
+          id: nextId(), giver: giver.id, title: dr.title, text: dr.text, kind: dr.kind,
+          ...(dr.target ? { target: dr.target } : {}),
+          ...(dr.monster ? { monster: dr.monster } : {}),
+          ...(dr.item ? { item: dr.item } : {}),
+          count: dr.count, reward, zone,
+          ...(i >= 2 && prevZ ? { after: prevZ } : {}),
+        };
+        out.push(q);
+        prevZ = q.id;
+      });
+      continue;
+    }
 
     const hostile = near(atlas.locations.filter((l) => l.id !== loc.id && !l.friendly && (l.hostile || l.danger >= 2)))[0];
     if (hostile) {
@@ -339,7 +419,7 @@ export class QuestSystem {
       const npcs = new Set(a?.npcs.map((x) => x.id) ?? []);
       this.defs = d.defs.filter((q) => q && typeof q.id === 'string' && typeof q.giver === 'string' && (!a || npcs.has(q.giver)));
     } else {
-      this.defs = a ? generateQuests(a, this.game.world.seed) : [];
+      this.defs = a ? generateQuests(a, this.game.world.seed, this.game.world.w, this.game.world.h) : [];
       if (a) log(`Quests generated: ${this.defs.length} (${this.defs.filter((q) => q.story).length} story)`);
     }
     this.index();
@@ -616,11 +696,21 @@ export class QuestSystem {
       const q = this.byId.get(id);
       if (!q || q.kind !== 'kill' || st.progress >= q.count) continue;
       if (q.monster && q.monster !== kind) continue;
+      if (q.monster === 'nest_lord' && q.zone) continue; // the zone boss counts through onZoneBoss (every contributor)
+      if (q.zone && !q.target && zoneAt(x, y, this.game.world.w, this.game.world.h) !== q.zone) continue;
       if (q.target) {
         const l = a?.locationById.get(q.target);
         if (!l || Math.hypot(x - l.x, y - l.y) > l.r + KILL_NEAR) continue;
       }
       st.progress++;
+    }
+  }
+
+  /** A zone boss died and `p` helped (zoneBosses.ts): their "beat the boss" quest of that zone is done. */
+  onZoneBoss(p: Player, zone: ZoneId): void {
+    for (const [id, st] of p.quests) {
+      const q = this.byId.get(id);
+      if (q && q.kind === 'kill' && q.monster === 'nest_lord' && q.zone === zone && st.progress < q.count) st.progress = q.count;
     }
   }
 

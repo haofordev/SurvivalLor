@@ -10,6 +10,7 @@ import { scrollBound, skillScrollItem } from './scrolls';
 import { EQ_BASES, EQ_BASE_IDS, EQ_TIERS, EQ_TIER_IDS, eqId, eqName, eqStats, type EqBase, type EqItemId, type EqTier } from './equipment';
 import { EQ_FAMILIES, PLAN_FAMILIES, PLAN_TIERS, SMITH_MATERIALS, planId, planItem, type PlanId, type PlanItemId, type SmithMaterialId } from './smithing';
 import { CRAFT_STATIONS, STATIONS, type CraftStation, type MadeAt } from './stations';
+import type { HazardKind, ZoneId } from './zones';
 import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
@@ -104,6 +105,10 @@ export interface ItemDef {
   skillScroll?: SkillId;
   /** Bound to the character: no trade, market or shop (S / SS / SSS skill scrolls). */
   bound?: boolean;
+  /** Rework phase 5 (zones.ts): hazard ward potion; using it sets SelfState.wards[ward] = WARD_SEC (server/src/hazards.ts). */
+  ward?: HazardKind;
+  /** Rework phase 5: material of this zone (zones.ts ZONES[].material). */
+  zoneMat?: ZoneId;
 }
 
 export const FIST = { damage: 5, cooldown: 0.5 } as const;
@@ -199,8 +204,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   raw_meat: { id: 'raw_meat', name: 'Thịt sống', icon: '🥩', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 5, illness: 0.3, spoilMin: 20 },
   cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: STACK_MAX, food: 25, heal: 10, stamina: 30, spoilMin: 60 },
   bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 25, cures: ['bleed'] },
-  stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3 } },
-  stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3, iron_vein: 1, copper_vein: 1 } },
+  stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3, elder_tree: 1, sun_cactus: 1 } },
+  stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3, iron_vein: 1, copper_vein: 1, silver_vein: 1, frost_crystal: 1, coral: 1, obsidian_vein: 1, star_crystal: 1 } },
   // Weapons and gear: generated from equipment.ts (equipment rework 2026-12-21).
   ...equipmentItems(),
   ...smithMaterialItems(),
@@ -297,9 +302,27 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // Atlas 2026-12-18 (atlas.ts): mountain ores, city salvage, iron tools, the boat, the lab key card, old maps.
   iron_ore: { id: 'iron_ore', name: 'Quặng sắt', icon: '🔩', kind: 'resource', maxStack: STACK_MAX },
   copper_ore: { id: 'copper_ore', name: 'Quặng đồng', icon: '🟠', kind: 'resource', maxStack: STACK_MAX },
+  // Rework phase 5 (zones.ts): one material per ring / island zone, from that zone's node; gear of tier 3+ needs them
+  // (smithing.ts zoneMatsForTier) and the wards below are brewed from them.
+  heartwood: { id: 'heartwood', name: 'Gỗ lõi', icon: '🟤', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'greenwood' },
+  silver_ore: { id: 'silver_ore', name: 'Quặng bạc', icon: '🥈', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'stonefall' },
+  bog_resin: { id: 'bog_resin', name: 'Nhựa đầm', icon: '🍯', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'swamp' },
+  frost_shard: { id: 'frost_shard', name: 'Mảnh băng', icon: '❄️', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'frozen' },
+  sunstone: { id: 'sunstone', name: 'Đá mặt trời', icon: '🌞', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'desert' },
+  pearl: { id: 'pearl', name: 'Ngọc trai', icon: '🦪', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'coast' },
+  obsidian: { id: 'obsidian', name: 'Đá vỏ chai', icon: '⬛', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'volcano' },
+  void_shard: { id: 'void_shard', name: 'Mảnh hư không', icon: '🌌', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'shadow' },
+  starshard: { id: 'starshard', name: 'Mảnh sao', icon: '🌟', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'celestial' },
+  // Hazard wards (zones.ts HAZARDS): WARD_SEC each, not potions (no shared potion cooldown), bottle back.
+  ward_bog: { id: 'ward_bog', name: 'Thuốc chống độc đầm', icon: '🐸', kind: 'medical', maxStack: STACK_MAX, ward: 'poison', returns: 'empty_bottle' },
+  ward_frost: { id: 'ward_frost', name: 'Thuốc giữ ấm', icon: '♨️', kind: 'medical', maxStack: STACK_MAX, ward: 'cold', returns: 'empty_bottle' },
+  ward_sun: { id: 'ward_sun', name: 'Thuốc giải nhiệt', icon: '🍧', kind: 'medical', maxStack: STACK_MAX, ward: 'heat', returns: 'empty_bottle' },
+  ward_ember: { id: 'ward_ember', name: 'Thuốc kháng lửa', icon: '🧯', kind: 'medical', maxStack: STACK_MAX, ward: 'lava', returns: 'empty_bottle' },
+  ward_light: { id: 'ward_light', name: 'Thuốc soi sáng', icon: '💡', kind: 'medical', maxStack: STACK_MAX, ward: 'dark', returns: 'empty_bottle' },
+  ward_air: { id: 'ward_air', name: 'Thuốc thở sâu', icon: '🎈', kind: 'medical', maxStack: STACK_MAX, ward: 'thin_air', returns: 'empty_bottle' },
   scrap_metal: { id: 'scrap_metal', name: 'Sắt vụn', icon: '⚙️', kind: 'resource', maxStack: STACK_MAX },
-  iron_axe: { id: 'iron_axe', name: 'Rìu sắt', icon: '🪓', kind: 'tool', maxStack: 1, damage: 11, cooldown: 0.55, gather: { tree: 5 } },
-  iron_pickaxe: { id: 'iron_pickaxe', name: 'Cuốc sắt', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 10, cooldown: 0.55, gather: { rock: 5, iron_vein: 2, copper_vein: 2 } },
+  iron_axe: { id: 'iron_axe', name: 'Rìu sắt', icon: '🪓', kind: 'tool', maxStack: 1, damage: 11, cooldown: 0.55, gather: { tree: 5, elder_tree: 2, sun_cactus: 2 } },
+  iron_pickaxe: { id: 'iron_pickaxe', name: 'Cuốc sắt', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 10, cooldown: 0.55, gather: { rock: 5, iron_vein: 2, copper_vein: 2, silver_vein: 2, frost_crystal: 2, coral: 2, obsidian_vein: 2, star_crystal: 2 } },
   /** In the bag: deep water and broken bridges are walkable (collision.ts Mover.boat). */
   boat: { id: 'boat', name: 'Thuyền gỗ', icon: '🛶', kind: 'tool', maxStack: 1 },
   /** Opens the locked doors of the research lab (CollisionWorld.doorKey). Bound: no trade, market or shop. */
@@ -421,7 +444,49 @@ export const NODES: Record<NodeKind, NodeDef> = {
     kind: 'copper_vein', name: 'Mạch quặng đồng', maxHp: 12, blocks: true, drops: [{ item: 'copper_ore', perPower: 1 }],
     bonus: [{ item: 'stone', qty: 1, chance: 0.5 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky'], color: '#c07a3a',
   },
+  // Rework phase 5 (zones.ts): one node per ring / island zone (mapgen places them only in their zone). Each gives about
+  // maxHp of the zone material in total (8 with a stone tool = 8 hits), plus a little common stuff.
+  elder_tree: {
+    kind: 'elder_tree', name: 'Cây cổ thụ', maxHp: 8, blocks: true, drops: [{ item: 'heartwood', perPower: 1 }],
+    bonus: [{ item: 'wood', qty: 2, chance: 0.6 }], tool: 'stone_axe', regrowSec: 2400, on: ['forest'], color: '#1f4f28',
+  },
+  silver_vein: {
+    kind: 'silver_vein', name: 'Mạch quặng bạc', maxHp: 8, blocks: true, drops: [{ item: 'silver_ore', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.5 }, { item: 'iron_ore', qty: 1, chance: 0.15 }], tool: 'stone_pickaxe', regrowSec: 3000, on: ['rocky'], color: '#c9cdd4',
+  },
+  bog_lotus: {
+    kind: 'bog_lotus', name: 'Sen đầm', maxHp: 6, blocks: false, drops: [{ item: 'bog_resin', perPower: 1 }],
+    bonus: [{ item: 'herb', qty: 1, chance: 0.3 }], regrowSec: 1800, on: ['shore', 'grass'], color: '#c98fb0',
+  },
+  frost_crystal: {
+    kind: 'frost_crystal', name: 'Pha lê băng', maxHp: 8, blocks: true, drops: [{ item: 'frost_shard', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.3 }], tool: 'stone_pickaxe', regrowSec: 3000, on: ['rocky', 'grass'], color: '#9fd6f0',
+  },
+  sun_cactus: {
+    kind: 'sun_cactus', name: 'Xương rồng nắng', maxHp: 8, blocks: true, drops: [{ item: 'sunstone', perPower: 1 }],
+    bonus: [{ item: 'fiber', qty: 1, chance: 0.4 }], tool: 'stone_axe', regrowSec: 3000, on: ['sand'], color: '#5f9a3a',
+  },
+  coral: {
+    kind: 'coral', name: 'Rạn san hô', maxHp: 8, blocks: true, drops: [{ item: 'pearl', perPower: 1 }],
+    bonus: [{ item: 'sand', qty: 1, chance: 0.4 }], tool: 'stone_pickaxe', regrowSec: 3000, on: ['shore', 'sand'], color: '#e07a6a',
+  },
+  obsidian_vein: {
+    kind: 'obsidian_vein', name: 'Mạch đá vỏ chai', maxHp: 8, blocks: true, drops: [{ item: 'obsidian', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.5 }, { item: 'charcoal', qty: 1, chance: 0.15 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky'], color: '#2a2230',
+  },
+  shadow_bloom: {
+    kind: 'shadow_bloom', name: 'Hoa bóng tối', maxHp: 6, blocks: false, drops: [{ item: 'void_shard', perPower: 1 }],
+    bonus: [{ item: 'herb', qty: 1, chance: 0.25 }], regrowSec: 2400, on: ['grass', 'forest'], color: '#6a3f8f',
+  },
+  star_crystal: {
+    kind: 'star_crystal', name: 'Pha lê sao', maxHp: 8, blocks: true, drops: [{ item: 'starshard', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.3 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky', 'grass'], color: '#f2e9a8',
+  },
 };
+
+/** Rework phase 5: the zone nodes (zones.ts ZONES[].node), zero in every old biome table. */
+export const ZONE_NODE_KINDS: NodeKind[] = ['elder_tree', 'silver_vein', 'bog_lotus', 'frost_crystal', 'sun_cactus', 'coral', 'obsidian_vein', 'shadow_bloom', 'star_crystal'];
+const NO_ZONE_NODES = { elder_tree: 0, silver_vein: 0, bog_lotus: 0, frost_crystal: 0, sun_cactus: 0, coral: 0, obsidian_vein: 0, shadow_bloom: 0, star_crystal: 0 } as const;
 
 /** Target node counts per 100 land tiles for the survival nodes (generation and regrowth; trees / rocks / bushes keep the mapgen counts). */
 export const SURVIVAL_NODE_DENSITY: Partial<Record<NodeKind, number>> = { herb: 0.5, mushroom: 0.4, clay: 0.25, sand: 0.3 };
@@ -886,6 +951,13 @@ export const RECIPES: RecipeDef[] = [
   { id: 'potion_guard', out: 'potion_guard', qty: 1, cost: { herb: 3, golem_core: 1, clay: 3, water: 1 }, level: 18, station: 'alchemy_lab', lv: 3 },
   { id: 'potion_focus', out: 'potion_focus', qty: 1, cost: { herb: 4, shadow_essence: 1, mana_crystal: 1, water: 1 }, level: 32, station: 'alchemy_lab', lv: 4 },
   { id: 'elixir_life', out: 'elixir_life', qty: 1, cost: { herb: 10, mana_crystal: 2, golem_core: 1, relic: 1, water_pure: 1 }, level: 50, station: 'alchemy_lab', lv: 5 },
+  // Hazard wards (rework phase 5, zones.ts): zone material + herbs + clean water; station level and character level by zone.
+  { id: 'ward_bog', out: 'ward_bog', qty: 2, cost: { bog_resin: 2, herb: 2, water: 1 }, returns: { empty_bottle: 1 }, level: 25, station: 'alchemy_lab', lv: 2 },
+  { id: 'ward_frost', out: 'ward_frost', qty: 2, cost: { frost_shard: 2, herb: 2, charcoal: 1, water: 1 }, returns: { empty_bottle: 1 }, level: 35, station: 'alchemy_lab', lv: 3 },
+  { id: 'ward_sun', out: 'ward_sun', qty: 2, cost: { sunstone: 2, herb: 2, water: 1 }, returns: { empty_bottle: 1 }, level: 40, station: 'alchemy_lab', lv: 3 },
+  { id: 'ward_ember', out: 'ward_ember', qty: 2, cost: { obsidian: 2, herb: 3, water: 1 }, returns: { empty_bottle: 1 }, level: 60, station: 'alchemy_lab', lv: 4 },
+  { id: 'ward_light', out: 'ward_light', qty: 2, cost: { void_shard: 2, herb: 3, water: 1 }, returns: { empty_bottle: 1 }, level: 70, station: 'alchemy_lab', lv: 4 },
+  { id: 'ward_air', out: 'ward_air', qty: 2, cost: { starshard: 2, herb: 3, water_pure: 1 }, returns: { empty_bottle: 1 }, level: 85, station: 'alchemy_lab', lv: 5 },
   // Cook
   { id: 'meat_skewer', out: 'meat_skewer', qty: 1, cost: { cooked_meat: 1, mushroom: 1, berries: 2 }, station: 'cook_station', lv: 1 },
   { id: 'berry_juice', out: 'berry_juice', qty: 1, cost: { berries: 6, water_filtered: 1 }, station: 'cook_station', lv: 1 },
@@ -951,7 +1023,9 @@ export type StoryCheck =
   /** Get the reward of a defended settlement raid (settlementRaids.ts). */
   | { kind: 'defend' }
   /** Reach this character level. */
-  | { kind: 'level'; level: number };
+  | { kind: 'level'; level: number }
+  /** Rework phase 5: stand in this zone (through its gate). Always met on a map without zones. */
+  | { kind: 'zone'; zone: ZoneId };
 
 export interface StoryGoal {
   id: string;
@@ -1051,6 +1125,11 @@ export const STORY: StoryGoal[] = [
     journal: 'Họ nhớ mặt người đã đứng cạnh họ trong đêm. Đến lúc cần, họ cũng sẽ đứng cạnh bạn.',
   },
   { id: 'level20', title: 'Kẻ dày dạn', hint: 'Đạt cấp 20: quái ở vùng xa, trên núi và trong thành phố mạnh hơn, cho nhiều kinh nghiệm hơn', check: { kind: 'level', level: 20 }, reward: { xp: 300, coin: 100 } },
+  {
+    id: 'gate', title: 'Vượt cổng', hint: 'Đi tới một ⛩️ Cổng vùng ở rìa Rừng khởi đầu (bản đồ M) và bước sang Rừng Xanh Thẳm (cần cấp 10)',
+    check: { kind: 'zone', zone: 'greenwood' }, reward: { xp: 400, coin: 120 },
+    journal: 'Bên kia cổng đá, cây cao gấp mấy lần cây ở nhà. Thế giới không dừng ở khu rừng tôi lớn lên.',
+  },
   { id: 'boss', title: 'Hộ vệ cổ đại', hint: 'Boss cấp 50: cùng mọi người hạ nó ở Hang Hộ vệ cổ đại', check: { kind: 'boss' }, reward: { xp: 1500, coin: 300 } },
 ];
 
@@ -1071,9 +1150,9 @@ export interface BiomeDef {
 }
 
 export const BIOMES: Record<BiomeId, BiomeDef> = {
-  forest: { id: 'forest', name: 'Rừng rậm', icon: '🌲', desc: 'Rất nhiều gỗ · ít sợi · gần như không có đá', terrain: 3, nodes: { tree: 12, rock: 0.5, bush: 2, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0 } },
-  rocky: { id: 'rocky', name: 'Núi đá', icon: '⛰️', desc: 'Rất nhiều đá · ít gỗ và sợi', terrain: 4, nodes: { tree: 1.5, rock: 9, bush: 1, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0 } },
-  meadow: { id: 'meadow', name: 'Đồng cỏ', icon: '🌾', desc: 'Rất nhiều sợi và quả mọng · ít gỗ và đá', terrain: 0, nodes: { tree: 3, rock: 1.5, bush: 10, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0 } },
+  forest: { id: 'forest', name: 'Rừng rậm', icon: '🌲', desc: 'Rất nhiều gỗ · ít sợi · gần như không có đá', terrain: 3, nodes: { tree: 12, rock: 0.5, bush: 2, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0, ...NO_ZONE_NODES } },
+  rocky: { id: 'rocky', name: 'Núi đá', icon: '⛰️', desc: 'Rất nhiều đá · ít gỗ và sợi', terrain: 4, nodes: { tree: 1.5, rock: 9, bush: 1, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0, ...NO_ZONE_NODES } },
+  meadow: { id: 'meadow', name: 'Đồng cỏ', icon: '🌾', desc: 'Rất nhiều sợi và quả mọng · ít gỗ và đá', terrain: 0, nodes: { tree: 3, rock: 1.5, bush: 10, herb: 0, mushroom: 0, clay: 0, sand: 0, iron_vein: 0, copper_vein: 0, ...NO_ZONE_NODES } },
 };
 
 export const BIOME_ORDER: BiomeId[] = ['forest', 'rocky', 'meadow'];

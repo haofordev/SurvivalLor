@@ -59,6 +59,8 @@ import {
   MASTERY_MAX,
   sanitizeTalentTiers,
   tileBlocked,
+  BOAT_ITEM,
+  type Mover,
   weaponStats,
   xpToNext,
   itemLevelReq,
@@ -90,6 +92,8 @@ import {
   type Tier,
   type AlertId,
   type Cost,
+  type HazardKind,
+  type ZoneId,
 } from '../../shared/index';
 import {
   CRAFT_RARITY_WEIGHTS,
@@ -121,6 +125,8 @@ import {
   ITEM_STATUS_SRC,
 } from '../../shared/index';
 import { wearWeapon } from './durability';
+import { sanitizeWaystones } from './waystones';
+import { sanitizeWards, useWard, wardView } from './hazards';
 import { deliverOwed, isPlanId, jobView, sanitizeSmith, usePlanItem, type SmithJob } from './smithing';
 import { afterAttack, afterHit, beginAttack, noteHeld } from './weaponTraits';
 import { craftView, itemName, refuseBlocks } from './stations';
@@ -337,6 +343,13 @@ export interface Player {
   smithJob?: SmithJob;
   /** Items that are the player's but did not fit in the bag yet (finished crafts, refunds). */
   owed: Slot[];
+  // ---- Zones (rework phase 5, waystones.ts, hazards.ts). Saved; a new life (permadeath) starts without them.
+  /** Zones whose waystone this character attuned. */
+  waystones: ZoneId[];
+  /** Hazard wards: hazard → seconds left (counted down while online, hazards.ts). */
+  wards: Partial<Record<HazardKind, number>>;
+  /** Runtime (hazards.ts): world time of the next bog poison tick. */
+  bogNextSim?: number;
 }
 
 /** Where a player moves: the open world, or a dungeon floor (dungeonmap.ts). */
@@ -446,6 +459,9 @@ export interface PlayerSave {
   smith?: { level: number; xp: number };
   plans?: PlanId[];
   owed?: Slot[];
+  /** Zones (rework phase 5): attuned waystones and ward seconds left. */
+  waystones?: string[];
+  wards?: Record<string, number>;
   /** Lifecycle (agent T, lifecycle.ts): birth day, kills of this life, unread raid reports, the death screen. */
   life?: LifeSave;
 }
@@ -570,6 +586,8 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     smith: { level: 1, xp: 0 },
     plans: new Set(),
     owed: [],
+    waystones: [],
+    wards: {},
   };
 }
 
@@ -666,6 +684,8 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   deliverOwed(p);
   p.smith = sanitizeSmith(raw.smith);
   p.plans = new Set((Array.isArray(raw.plans) ? raw.plans : []).filter(isPlanId));
+  p.waystones = sanitizeWaystones(raw.waystones);
+  p.wards = sanitizeWards(raw.wards);
   p.talentBase = sanitizeTalentTiers(raw.talentBase);
   p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
   p.wheel = sanitizeWheel(raw.wheel);
@@ -738,6 +758,8 @@ export function playerToSave(p: Player): PlayerSave {
     smith: { level: p.smith.level, xp: p.smith.xp },
     plans: [...p.plans],
     owed: [...p.owed, ...(p.smithJob?.taken ?? [])],
+    waystones: [...p.waystones],
+    wards: { ...p.wards },
   };
 }
 
@@ -851,13 +873,31 @@ export function selfState(
     plans: [...p.plans],
     ...(p.smithJob ? { smithJob: jobView(p.smithJob) } : {}),
     ...(p.owed.length ? { owed: p.owed } : {}),
+    ...(p.waystones.length ? { waystones: [...p.waystones] } : {}),
+    ...(wardView(p) ? { wards: wardView(p)! } : {}),
   };
 }
 
 // ---------------------------------------------------------------- Placement helpers
 
-export function spotFree(world: PlayerMap, x: number, y: number): boolean {
-  return !circleBlocked(world, x, y, PLAYER_RADIUS, false);
+export function spotFree(world: PlayerMap, x: number, y: number, mover?: Mover): boolean {
+  return !circleBlocked(world, x, y, PLAYER_RADIUS, false, mover);
+}
+
+/**
+ * Movement rules of a player (rework phase 5; the client builds the same in Game.refreshMover): a boat in the bag lets
+ * them on deep water, the items they carry open LockedDoors whose key they hold, and their level opens ZoneGate tiles
+ * (zones.ts gateLevelAt). Without a mover (teleports, respawns, spawn points) no one is put on water, a gate or a door.
+ */
+export function moverOf(p: Player): Mover {
+  const keys: ItemId[] = [];
+  let boat = false;
+  for (const s of p.inv) {
+    if (!s) continue;
+    if (s.item === BOAT_ITEM) boat = true;
+    if (!keys.includes(s.item)) keys.push(s.item);
+  }
+  return { boat, keys, level: p.level };
 }
 
 /** Nearest free tile center to (x, y), searching rings outward. */
@@ -893,8 +933,8 @@ export function worldSpawnPoint(world: World): { x: number; y: number } {
 }
 
 /** Moves a player out of anything solid (used when entering the world or a dungeon floor). */
-export function ensureValidPosition(world: PlayerMap, p: Player): void {
-  const ok = p.x > 0 && p.y > 0 && p.x < world.w && p.y < world.h && spotFree(world, p.x, p.y);
+export function ensureValidPosition(world: PlayerMap, p: Player, mover?: Mover): void {
+  const ok = p.x > 0 && p.y > 0 && p.x < world.w && p.y < world.h && spotFree(world, p.x, p.y, mover);
   if (ok) return;
   const spot = findFreeSpot(world, p.x, p.y) ?? (world instanceof World ? worldSpawnPoint(world) : { x: p.x, y: p.y });
   p.x = spot.x;
@@ -963,12 +1003,12 @@ export function updateVitals(game: Game, dt: number): void {
 type Msg = Record<string, unknown>;
 
 /** True if the straight path between two points passes through a player-blocking tile. */
-function pathCrossesSolid(world: PlayerMap, x0: number, y0: number, x1: number, y1: number): boolean {
+function pathCrossesSolid(world: PlayerMap, x0: number, y0: number, x1: number, y1: number, mover?: Mover): boolean {
   const d = Math.hypot(x1 - x0, y1 - y0);
   const steps = Math.ceil(d / 0.2);
   for (let i = 1; i < steps; i++) {
     const f = i / steps;
-    if (tileBlocked(world, Math.floor(x0 + (x1 - x0) * f), Math.floor(y0 + (y1 - y0) * f), false)) return true;
+    if (tileBlocked(world, Math.floor(x0 + (x1 - x0) * f), Math.floor(y0 + (y1 - y0) * f), false, mover)) return true;
   }
   return false;
 }
@@ -985,18 +1025,20 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   const now = performance.now();
   const elapsed = Math.min(1, Math.max(0, (now - p.lastPosAt) / 1000));
   const moved = Math.hypot(x - p.x, y - p.y);
+  // Boats, door keys and zone gates (rework phase 5): the same Mover as the client, so they work server-side too.
+  const mover = moverOf(p);
   const ok =
     x > 0 &&
     y > 0 &&
     x < world.w &&
     y < world.h &&
     moved <= PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * sprintCapMult(game, p, m) * elapsed * 1.25 + 0.25 &&
-    !circleBlocked(world, x, y, PLAYER_RADIUS, false) &&
-    !pathCrossesSolid(world, p.x, p.y, x, y);
+    !circleBlocked(world, x, y, PLAYER_RADIUS, false, mover) &&
+    !pathCrossesSolid(world, p.x, p.y, x, y, mover);
   if (!ok) {
     // If the last accepted spot itself became solid, move the player out instead of trapping them.
-    if (!spotFree(world, p.x, p.y)) {
-      ensureValidPosition(world, p);
+    if (!spotFree(world, p.x, p.y, mover)) {
+      ensureValidPosition(world, p, mover);
       p.lastPosAt = now;
     }
     game.send(s, { t: 'correct', x: p.x, y: p.y });
@@ -1291,6 +1333,16 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   // Atlas (agent N): the Old map reveals an undiscovered hidden location.
   if (slot.item === 'old_map') {
     game.explore.useOldMap(s, p, m.slot);
+    return;
+  }
+  // Hazard wards (rework phase 5, hazards.ts): WARD_SEC of protection, bottle back.
+  if (def.ward) {
+    const text = useWard(p, slot.item, def.ward);
+    slot.qty -= 1;
+    if (slot.qty <= 0) p.inv[m.slot] = null;
+    if (def.returns) addItem(p.inv, def.returns, 1);
+    game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.8), text });
+    game.toast(s, text);
     return;
   }
   if (!def.food && !def.heal && !def.stamina && !def.cleanse && !def.thirst && !def.cures && !def.buff) {

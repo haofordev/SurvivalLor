@@ -65,6 +65,8 @@ export const RAID_BUILDING_HITS = 15;
 /** Locations nobody builds in (their radius + NO_BUILD_MARGIN). */
 export const NO_BUILD_KINDS: LocationKind[] = [
   'city', 'district', 'town', 'village', 'camp', 'mine', 'factory', 'hospital', 'lab', 'water_plant', 'farm', 'radio_tower', 'ruin', 'cabin', 'bridge',
+  // Zones (rework phase 5): settlements, waystones, boss arenas, docks and zone gates stay free (a wall must never shut a gate).
+  'outpost', 'waystone', 'zone_boss', 'dock', 'zone_gate',
 ];
 export const NO_BUILD_MARGIN = 2;
 export const NO_BUILD_NEAR_ENTRANCE = 3;

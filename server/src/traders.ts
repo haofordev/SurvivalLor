@@ -22,6 +22,8 @@ import {
   traderBasePrice,
   traderBuyTotal,
   traderGoods,
+  outpostGoods,
+  zoneAt,
   traderRestock,
   traderSellTotal,
   type ItemId,
@@ -88,7 +90,9 @@ export class TraderSystem {
       if (n.role !== 'trader') continue;
       const loc = a.locationById.get(n.loc);
       const region: RegionId = loc?.region ?? 'wild';
-      const goods = traderGoods(region, loc?.kind === 'town');
+      // Rework phase 5: an outpost's trader sells its zone's ward and supplies and buys the zone material.
+      const goods =
+        loc?.kind === 'outpost' ? outpostGoods(zoneAt(loc.x, loc.y, this.game.world.w, this.game.world.h)) : traderGoods(region, loc?.kind === 'town');
       out.set(n.id, { site: n, region, locName: loc?.name ?? '', goods });
       const saved = this.saved[n.id] ?? {};
       const m = new Map<ItemId, number>();

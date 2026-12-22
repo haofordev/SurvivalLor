@@ -12,6 +12,7 @@
  * - Bed sleep at night does not end at full rest: the sleeper stays asleep until dawn, so the night skip can happen.
  * - Spoilage runs on online players' bags and every house storage; offline bags do not spoil.
  */
+import { hazardStaminaMult, playerZone, zoneTempOffset } from './hazards';
 import {
   BLUEPRINTS,
   BODY_COLD,
@@ -268,7 +269,10 @@ function clothing(p: Player): { warmth: number; rain: number } {
 
 /** The weather a player is in (dungeons: none). */
 export function weatherOf(game: Game, p: Player): WeatherKind {
-  return p.dungeon ? 'clear' : game.weather.kind;
+  if (p.dungeon) return 'clear';
+  // Coast (rework phase 5, hazards.ts): its own stormier weather.
+  if (playerZone(game, p) === 'coast') return game.weather.coastKind;
+  return game.weather.kind;
 }
 
 /** Environment temperature right now in the open world (TimeState.env). */
@@ -565,7 +569,7 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
   if (inDungeon) sv.feels = 22;
   else {
     // cold_blood talent: warmer while it feels cold (talentHooks feelsWithColdResist).
-    sv.feels = feelsWithColdResist(feelsLike({ env: worldEnv(game), warmth: cloth.warmth, wet: sv.wet, indoors: inside, nearFire: fire }), p.eff);
+    sv.feels = feelsWithColdResist(feelsLike({ env: worldEnv(game) + zoneTempOffset(game, p), warmth: cloth.warmth, wet: sv.wet, indoors: inside, nearFire: fire }), p.eff);
     target = bodyTarget(sv.feels);
   }
   const step = BODY_DRIFT * dt;
@@ -594,6 +598,7 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
     staminaMult *= WELL_FED_STAMINA;
   }
   if (sleeping) regenMult *= SLEEP_REGEN_MULT;
+  staminaMult *= hazardStaminaMult(game, p); // thin air (hazards.ts)
   sv.staminaMult = staminaMult;
   sv.regenMult = regenMult;
   // Infection blocks natural hp regen (contract); so does any condition that is draining hp right now, else the

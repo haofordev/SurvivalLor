@@ -464,6 +464,7 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   if (m.zone && attacker && 'player' in attacker) game.lairs.recordDamage(m, attacker.player.key, dealt); // lair eligibility (lairs.ts)
   if (def.dungeonBoss && attacker && 'player' in attacker) game.dungeons.recordDamage(m, attacker.player.key, dealt);
   if (!m.zone && attacker && 'player' in attacker) game.events?.recordDamage(m, attacker.player.key, dealt); // world events (agent W)
+  if (!m.zone && attacker && 'player' in attacker) game.zoneBosses?.recordDamage(m, attacker.player.key, dealt); // zone bosses (rework phase 5)
   if (!m.zone && attacker && 'player' in attacker) game.npcs.ai.recordDamage(m, attacker.player.key, dealt); // settlement raids, NPC kills
   // Tiny hits (passive damage): show one decimal instead of a rounded 0.
   if (showFx) {
@@ -516,6 +517,11 @@ function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker
   }
   if (def.boss) {
     game.boss.onDeath(m);
+    return;
+  }
+  // Zone bosses (rework phase 5, zoneBosses.ts) reward every contributor.
+  if (game.zoneBosses?.onDeath(m)) {
+    if (attacker && 'player' in attacker) game.story.onKill(attacker.player);
     return;
   }
   if (def.nestBoss) {

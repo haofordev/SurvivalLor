@@ -14,6 +14,7 @@
  * - Quality (Slot.q) is rolled from the smith's level above the recipe (qualityOdds); rarity stays CRAFT_RARITY_WEIGHTS.
  * - Nobody must be a smith: equipment can be traded, drops from lairs, dungeons and bosses at any tier, smith NPCs make tiers
  *   1..NPC_SMITH_MAX_TIER for coins + materials (C2S npcForge), and other players' stations in a town are shared.
+ * - Rework phase 5: tier t also needs zoneMatQty(t) of each zoneMatsForTier(t) (zones.ts): better gear means going out.
  * - Old rule "one of each tool / weapon" (craftOnce) does not apply to equipment: smiths make things for others.
  */
 import {
@@ -31,6 +32,7 @@ import {
 } from './equipment';
 import { stationNeedText, stationServes, type CraftStation, type MadeAt } from './stations';
 import type { ItemId } from './types';
+import { zoneMatQty, zoneMatsForTier } from './zones';
 
 // ---------------------------------------------------------------- materials
 
@@ -208,6 +210,8 @@ function recipe(base: EqBase, tier: EqTier): SmithRecipe {
     add(MAIN[tier], MASS[base]);
     add(EXTRA[fam][tier <= 3 ? 0 : tier <= 6 ? 1 : 2], fam === 'jewel' ? 1 : MASS[base]);
   }
+  // Rework phase 5 (zones.ts): gear of tier 3+ needs the material of the zone(s) of that tier, zoneMatQty each (not × MASS).
+  for (const m of zoneMatsForTier(tier)) cost[m] = (cost[m] ?? 0) + zoneMatQty(tier);
   return {
     id: `sm_${base}_t${tier}`,
     base,

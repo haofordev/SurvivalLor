@@ -47,7 +47,9 @@ import {
   type MonsterState,
 } from '../../shared/index';
 import { pickWildKind } from './ecology';
-import { placeLevelAt } from './worldLevel';
+/** No spawns within an outpost / waystone radius + this many tiles (nearSafePlace). */
+export const SAFE_PLACE_SPAWN_GAP = 16;
+import { placeLevelAt, zoneLevelOf } from './worldLevel';
 import { OPEN_WORLD_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
 import type { CcMemory, MonsterMod, MonsterTier, StatusId, StatusInst } from '../../shared/index';
 import { bossRage, isEnraged } from './bossSkills';
@@ -204,6 +206,8 @@ export interface Monster {
   npcTarget?: string;
   /** Damage by players (account key): kill credit when an NPC finishes it. */
   hurtBy?: Map<string, number>;
+  /** Own name instead of the kind's (zone bosses, zoneBosses.ts; MonsterState.name). */
+  name?: string;
 }
 
 export interface SpawnOptions {
@@ -292,6 +296,7 @@ export function monsterState(m: Monster, now: number): MonsterState {
   const st: MonsterState = { id: m.id, kind: m.kind, x: round2(m.x), y: round2(m.y), a: round2(m.a), hp: round1(Math.max(0, m.hp)), maxHp: m.maxHp, ...rpgState(m, now) };
   const raid = raidTarget(m, now);
   if (raid) st.raid = raid;
+  if (m.name) st.name = m.name;
   if (m.windUntil !== undefined) st.wind = round2(Math.max(0, m.windUntil - now));
   const def = MONSTERS[m.kind];
   if (def.dungeonBoss ? (m.phase ?? 1) >= 3 : isEnraged(m)) st.enraged = true;
@@ -459,7 +464,9 @@ export class MonsterSystem {
     const def = MONSTERS[kind];
     const world = this.game.world;
     const forHome = !!(opts.raidCoreId || opts.huntKey || opts.stalker || def.behavior === 'passive');
-    const place = opts.level ?? (forHome || def.boss ? 0 : placeLevelAt(this.game, x, y));
+    // Rework phase 5: in a ring / island zone everything (raiders and hunters too) has the zone's level there.
+    const zoneLv = def.boss || def.behavior === 'passive' ? null : zoneLevelOf(world, x, y);
+    const place = opts.level ?? zoneLv ?? (forHome || def.boss ? 0 : placeLevelAt(this.game, x, y));
     const scale = def.boss ? { level: GUARDIAN_LEVEL, ...guardianScale() } : worldMonster(place, world.day, isNight(world.t, this.game.dayFraction));
     const bossHp = def.nestBoss ? LAIR_BOSS_HP : 1;
     const power = opts.power && opts.power > 0 ? opts.power : 1;
@@ -543,7 +550,20 @@ export class MonsterSystem {
     const world = this.game.world;
     if (!world.inBounds(tx, ty) || tileBlocked(world, tx, ty, true) || world.buildingObjAt(tx, ty)) return false;
     if (this.game.houses.nearAnyHouse(tx + 0.5, ty + 0.5, HOUSE_SPAWN_GAP)) return false;
+    if (this.nearSafePlace(tx + 0.5, ty + 0.5)) return false;
     return !circleBlocked(world, tx + 0.5, ty + 0.5, monsterRadius(kind), true);
+  }
+
+  private safePlaces: { x: number; y: number; r: number }[] | null = null;
+  /**
+   * Zone outposts and waystones (rework phase 5, agent S): no wild or night monster spawns within the place radius +
+   * SAFE_PLACE_SPAWN_GAP, so the outpost NPCs of high-level zones are not fighting all day and a waystone arrival is quiet.
+   */
+  nearSafePlace(x: number, y: number): boolean {
+    this.safePlaces ??= (this.game.world.atlas?.locations ?? [])
+      .filter((l) => l.kind === 'outpost' || l.kind === 'waystone')
+      .map((l) => ({ x: l.x + 0.5, y: l.y + 0.5, r: l.r + SAFE_PLACE_SPAWN_GAP }));
+    return this.safePlaces.some((c) => Math.hypot(c.x - x, c.y - y) < c.r);
   }
 
   private trySpawnZombie(p: Player, players: Player[]): void {
@@ -761,6 +781,8 @@ export class MonsterSystem {
     if (!BOSS_SKILLS[m.kind] && this.tickWindup(m)) return;
     // A telegraphed slam or an ambusher's leap in progress (monsterai.ts).
     if (archetypeBusy(this.host, m, players, dt)) return;
+    // Zone bosses (rework phase 5, zoneBosses.ts): own arena, leash and boss AI, never despawn.
+    if (game.zoneBosses?.monsterTick(m, dt, players)) return;
     // World event monsters (agent W, events.ts): own leash / route / boss AI, never despawn.
     if (game.events?.monsterTick(m, dt, players)) return;
 

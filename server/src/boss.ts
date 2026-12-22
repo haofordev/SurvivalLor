@@ -120,12 +120,15 @@ export class BossSystem {
   }
 
   load(raw: unknown): void {
-    const d = raw as { deadUntil?: unknown } | undefined;
+    const d = raw as { deadUntil?: unknown; zones?: unknown } | undefined;
     if (d && isNum(d.deadUntil)) this.deadUntil = d.deadUntil;
+    // Rework phase 5: the zone bosses' respawn timers ride along with the world boss (zoneBosses.ts).
+    if (d?.zones) this.game.zoneBosses?.load(d.zones);
   }
 
-  toSave(): { deadUntil: number | null } {
-    return { deadUntil: this.deadUntil };
+  toSave(): { deadUntil: number | null; zones?: Record<string, number> } {
+    const zones = this.game.zoneBosses?.toSave();
+    return { deadUntil: this.deadUntil, ...(zones && Object.keys(zones).length ? { zones } : {}) };
   }
 
   current(): Monster | undefined {

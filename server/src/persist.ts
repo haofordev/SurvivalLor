@@ -15,7 +15,8 @@ import { World, type WorldSaveData } from './world';
  * Older files are NOT migrated: they are kept as backups and a fresh world is generated
  * (accounts live in accounts.json and are kept).
  */
-export const WORLD_FILE_VERSION = 5;
+/** v6 (rework phase 5, 2026-12-22): one 768 × 768 map with 10 zones (mapgenZones.ts); v5 worlds are replaced. */
+export const WORLD_FILE_VERSION = 6;
 
 /** Saved state of the systems outside World (each system validates its own part). */
 export interface WorldExtras {

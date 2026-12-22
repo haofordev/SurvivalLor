@@ -46,6 +46,11 @@ import {
   darkness,
   rangedOf,
   milestoneAt,
+  DARK_SIGHT,
+  WAYSTONE_RANGE,
+  ZONES,
+  gateLevelAt,
+  zoneAt,
 } from '../../../shared/index';
 import type {
   BuildingState,
@@ -55,6 +60,7 @@ import type {
   ItemId,
   LairState,
   Landmark,
+  MapLocation,
   MonsterKind,
   NodeKind,
   NodeState,
@@ -64,7 +70,9 @@ import type {
   TimeState,
   TreasureState,
 } from '../../../shared/index';
-import { LAIR_TOP, drawBoat, drawLairEntrance, drawNote, drawRewardChest } from './atlasArt';
+import { LAIR_TOP, ZONE_PLACE_TOP, drawArena, drawBoat, drawDock, drawGateBarrier, drawLairEntrance, drawNote, drawOutpost, drawRewardChest, drawWaystone, type ZonePlaceKind } from './atlasArt';
+import type { ZoneScene } from './zoneHud';
+import { zoneOfTile } from './zonePalette';
 import type { LiveNpcs } from './npcs';
 import { ICON, itemIcon } from './art/icons';
 import { FIXTURE_TOP, PROP_K, fixtureSprite, fixtureStage, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
@@ -125,6 +133,8 @@ export interface Scene {
   readonly treasures: Treasures;
   /** Atlas state (lair entrances, NPCs, lore notes); null before the welcome. */
   readonly atlas: {
+    /** Known places (waystones, docks, outposts, zone boss arenas are drawn in the world). */
+    readonly locations: ReadonlyMap<string, MapLocation>;
     readonly lairs: ReadonlyMap<string, LairState>;
     readonly npcs: ReadonlyMap<string, NpcState>;
     readonly notes: ReadonlyMap<string, NoteState>;
@@ -143,6 +153,8 @@ export interface Scene {
   readonly dungeon: DungeonView | null;
   /** performance.now() when each landmark was last received (dungeon gates count `sec` down from there). */
   readonly landmarkAt: ReadonlyMap<string, number>;
+  /** Own level, attuned waystones, Shadowlands darkness (rework phase 5, zoneHud.ts). */
+  readonly zone: ZoneScene;
 }
 
 /** Seconds left before dungeon gate `lm` closes, counted down locally from Landmark.sec. */
@@ -153,6 +165,8 @@ export function gateLeft(sc: Pick<Scene, 'landmarkAt'>, lm: Landmark, now: numbe
 
 /** Darkness of a dungeon floor (always night underground; DUNGEON_LIGHT circles around players and portals). */
 const DUNGEON_DARK = 0.94;
+/** Darkness of the Shadowlands without a light (zones.ts hazard 'dark'). */
+const SHADOW_DARK = 0.92;
 /** Dungeon gate (purple), exit portal (blue) and open stairs (gold) colours. */
 const GATE_RGB: [number, number, number] = [176, 96, 255];
 const EXIT_RGB: [number, number, number] = [90, 170, 255];
@@ -176,9 +190,15 @@ const BUILDING_FOOT: Partial<Record<BuildingType, number>> = {
   spikes: 1,
 };
 /** Foot line of each node sprite (its baked shadow). */
-const NODE_FOOT: Partial<Record<NodeKind, number>> = { tree: 0.88, rock: 0.8, bush: 0.78, iron_vein: 0.8, copper_vein: 0.8 };
+const NODE_FOOT: Partial<Record<NodeKind, number>> = {
+  tree: 0.88, rock: 0.8, bush: 0.78, iron_vein: 0.8, copper_vein: 0.8,
+  elder_tree: 0.88, silver_vein: 0.8, obsidian_vein: 0.8, frost_crystal: 0.82, star_crystal: 0.82, sun_cactus: 0.86, coral: 0.82, bog_lotus: 0.8, shadow_bloom: 0.86,
+};
 /** Top of each node above the ground, tiles (labels, bars). */
-export const NODE_TOP: Record<NodeKind, number> = { tree: 1.72, rock: 0.78, bush: 0.72, herb: 0.4, mushroom: 0.35, clay: 0.35, sand: 0.4, iron_vein: 0.8, copper_vein: 0.8 };
+export const NODE_TOP: Record<NodeKind, number> = {
+  tree: 1.72, rock: 0.78, bush: 0.72, herb: 0.4, mushroom: 0.35, clay: 0.35, sand: 0.4, iron_vein: 0.8, copper_vein: 0.8,
+  elder_tree: 2.3, silver_vein: 0.8, obsidian_vein: 0.8, frost_crystal: 1.1, star_crystal: 1.1, sun_cactus: 1.55, coral: 0.95, bog_lotus: 0.45, shadow_bloom: 0.8,
+};
 /** Home cores (a small hut) are drawn this much bigger in the iso view. */
 const HOUSE_ISO = 1.2;
 const UI_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
@@ -192,6 +212,11 @@ const SEE_THROUGH = 0.42;
 /** Colored light of the magic crafting buildings and of the forge by its picture (missing = warm like a fire). */
 const STATION_LIGHT: Partial<Record<BuildingType, [number, number, number]>> = { enchant_table: [130, 130, 255], summon_altar: [180, 100, 255], jewel_bench: [130, 220, 255] };
 const FORGE_LIGHT: ([number, number, number] | undefined)[] = [undefined, undefined, [90, 160, 255], [70, 230, 170], [255, 130, 90]];
+
+function hexRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
 
 export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
@@ -209,6 +234,12 @@ const K_NPC = 8;
 const K_NOTE = 9;
 const K_FIXTURE = 10;
 const K_MINION = 11;
+/** Zone gate tile (torii posts + barrier) and zone places (waystone, dock, outpost, boss arena), rework phase 5. */
+const K_GATE = 12;
+const K_ZPLACE = 13;
+const ZPLACE: Partial<Record<MapLocation['kind'], ZonePlaceKind>> = { waystone: 'waystone', dock: 'dock', zone_boss: 'zone_boss', outpost: 'outpost' };
+/** Zone gate level labels show within this distance. */
+const GATE_LABEL_RANGE = 7;
 /** Edge arrow toward an alerted settlement up to this far (tiles). */
 const SETTLE_ARROW_RANGE = 150;
 /** NPC name plates are shown within this distance (always when hurt, marked or hovered): towns are full of people. */
@@ -218,7 +249,7 @@ const NPC_NAME_RANGE = 7;
 interface Item {
   key: number;
   k: number;
-  ref: NodeState | BuildingState | PlayerView | MonsterView | MinionView | LairState | NpcState | NoteState | TreasureState | FixtureState | null;
+  ref: NodeState | BuildingState | PlayerView | MonsterView | MinionView | LairState | NpcState | NoteState | TreasureState | FixtureState | MapLocation | null;
   /** wall: tile index; player: 1 = own player; lair: 1 = the reward chest next to it. */
   i: number;
   /** dying: death progress 0..1. */
@@ -533,6 +564,7 @@ export class Renderer implements EyeSink {
           if (this.visible(tx + 0.5, ty + 0.5, 2.5)) this.push(tx + ty + 1, K_WALL, null, i);
           continue;
         }
+        if (world.terrain[i] === Terrain.ZoneGate && !dg && this.visible(tx + 0.5, ty + 0.5, 2.5) && this.gateBarrierAt(sc, i)) this.push(tx + ty + 1, K_GATE, null, i);
         const b = world.buildingGrid[i];
         if (b && b.type !== 'core' && this.visible(tx + 0.5, ty + 0.5, 2)) {
           if (b.hp < b.maxHp) this.damagedBuildings.push(b);
@@ -568,6 +600,7 @@ export class Renderer implements EyeSink {
       }
       for (const f of sc.live.fixtures.values()) if (this.visible(f.x + 0.5, f.y + 0.5, 2)) this.push(f.x + f.y + (f.hp > 0 ? 1 : 0.7), K_FIXTURE, f);
       for (const n of atlas.notes.values()) if (this.visible(n.x + 0.5, n.y + 0.5, 1)) this.push(n.x + n.y + 0.9, K_NOTE, n);
+      for (const l of atlas.locations.values()) if (ZPLACE[l.kind] && this.visible(l.x + 0.5, l.y + 0.5, 3)) this.push(l.x + l.y + 1, K_ZPLACE, l);
     }
     const self = sc.self;
     this.selfKey = self.x + self.y;
@@ -661,18 +694,26 @@ export class Renderer implements EyeSink {
         case K_WALL:
           this.drawWall(it.i, it.key, it.ref as BuildingState | null);
           break;
+        case K_GATE:
+          this.drawZoneGate(sc, it.i, now);
+          break;
+        case K_ZPLACE:
+          this.drawZonePlace(sc, it.ref as MapLocation, it.key, now);
+          break;
       }
     }
     for (let i = 0; i < order.length; i++) order[i].ref = null;
     ctx.globalAlpha = 1;
 
     // Night (a dungeon floor is always dark: only players and portals light it).
-    const dark = dg ? DUNGEON_DARK : darkness(sc.time.t, sc.dayFraction);
+    // Shadowlands (rework phase 5) without a light: as dark as a dungeon all day, DARK_SIGHT tiles around the player.
+    const shadow = !dg && sc.zone.dark;
+    const dark = dg ? DUNGEON_DARK : shadow ? Math.max(SHADOW_DARK, darkness(sc.time.t, sc.dayFraction)) : darkness(sc.time.t, sc.dayFraction);
     if (dark > 0.01) {
       this.collectLights(sc, now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.lights.length = this.nLights;
-      this.lighting.render(ctx, dg ? dark : dark * 0.9, this.lights, this.dpr, !dg && sc.time.bloodMoon, !!dg, LIGHT_SQUASH);
+      this.lighting.render(ctx, dg || shadow ? dark : dark * 0.9, this.lights, this.dpr, !dg && !shadow && sc.time.bloodMoon, !!dg || shadow, LIGHT_SQUASH);
     }
 
     // Weather (open world only), over the night so rain and fog stay readable.
@@ -732,7 +773,7 @@ export class Renderer implements EyeSink {
       this.drawPixelNode(sc, n, now);
       return;
     }
-    const sp = nodeSprite(n.kind, this.world.hash[n.y * this.world.w + n.x]);
+    const sp = nodeSprite(n.kind, this.world.hash[n.y * this.world.w + n.x], ZONES[zoneOfTile(this.world, n.x, n.y)].palette);
     const u = UPRIGHT_SCALE * this.s;
     const ax = this.dx(n.x + 0.5, n.y + 0.5) + this.wobble(sc, n.id, now) * u;
     const ay = this.dy(n.x + 0.5, n.y + 0.5);
@@ -741,7 +782,7 @@ export class Renderer implements EyeSink {
     const y0 = ay + (sp.oy - foot) * u;
     const x1 = x0 + sp.w * u;
     const y1 = y0 + sp.h * u;
-    const alpha = n.kind === 'tree' ? this.seeThrough(key, x0 + 0.2 * u, y0, x1 - 0.2 * u, y1 - 0.3 * u) : 1;
+    const alpha = n.kind === 'tree' || n.kind === 'elder_tree' ? this.seeThrough(key, x0 + 0.2 * u, y0, x1 - 0.2 * u, y1 - 0.3 * u) : 1;
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.billboard(sp, ax, ay, u, foot, alpha);
     // pick box: the visible body (not the empty sprite margins)
@@ -1251,6 +1292,140 @@ export class Renderer implements EyeSink {
 
   // ---------------------------------------------------------------- atlas: lairs, NPCs, notes
 
+  // ---------------------------------------------------------------- zones (rework phase 5)
+
+  /** Island beach tiles near a dock or zone gate place (only those get a barrier); rebuilt when the places change. */
+  private islandGates: { n: number; set: Set<number> } | null = null;
+
+  /**
+   * Whether a ZoneGate tile draws the gate barrier. Ring-zone gate openings always do; the celestial islands' gate is
+   * their whole 1-tile shore (mapgen), so only the shore by a dock / zone_gate place gets one, the rest is beach.
+   */
+  private gateBarrierAt(sc: Scene, i: number): boolean {
+    const w = this.world;
+    const tx = i % w.w;
+    const ty = (i - tx) / w.w;
+    if (zoneAt(tx + 0.5, ty + 0.5, w.w, w.h) !== 'celestial') return true;
+    const locs = sc.atlas?.locations;
+    if (!locs) return false;
+    if (!this.islandGates || this.islandGates.n !== locs.size) {
+      const set = new Set<number>();
+      for (const l of locs.values()) {
+        if (l.kind !== 'dock' && l.kind !== 'zone_gate') continue;
+        if (zoneAt(l.x + 0.5, l.y + 0.5, w.w, w.h) !== 'celestial') continue;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (w.inBounds(l.x + dx, l.y + dy)) set.add((l.y + dy) * w.w + l.x + dx);
+      }
+      this.islandGates = { n: locs.size, set };
+    }
+    return this.islandGates.set.has(i);
+  }
+
+  private isGate(tx: number, ty: number): boolean {
+    const w = this.world;
+    return w.inBounds(tx, ty) && w.terrain[ty * w.w + tx] === Terrain.ZoneGate;
+  }
+
+  /** Blocks the way on either side of a gate opening (the ridge the gate cuts through). */
+  private isRidge(tx: number, ty: number): boolean {
+    const w = this.world;
+    if (!w.inBounds(tx, ty)) return true;
+    const t = w.terrain[ty * w.w + tx];
+    return t === Terrain.Mountain || t === Terrain.Water || t === Terrain.ZoneGate || t === Terrain.Wall;
+  }
+
+  /**
+   * One zone gate tile: a glowing barrier across the opening (teal when the own level passes, red when not) under a
+   * torii crossbar; posts stand at the ends of the opening. The barrier runs along the ridge the gate cuts through.
+   */
+  private drawZoneGate(sc: Scene, i: number, now: number): void {
+    const w = this.world;
+    const tx = i % w.w;
+    const ty = (i - tx) / w.w;
+    const rx = (this.isRidge(tx - 1, ty) ? 1 : 0) + (this.isRidge(tx + 1, ty) ? 1 : 0);
+    const ry = (this.isRidge(tx, ty - 1) ? 1 : 0) + (this.isRidge(tx, ty + 1) ? 1 : 0);
+    const alongX = rx >= ry;
+    const open = sc.zone.level >= gateLevelAt(tx, ty, w.w, w.h);
+    const h = 1.5;
+    const [ax, ay, bx, by] = alongX ? [tx, ty + 0.5, tx + 1, ty + 0.5] : [tx + 0.5, ty, tx + 0.5, ty + 1];
+    const a: [number, number] = [this.dx(ax, ay), this.dy(ax, ay)];
+    const b: [number, number] = [this.dx(bx, by), this.dy(bx, by)];
+    const hp = this.dy(ax, ay) - this.dy(ax, ay, h);
+    const postA = alongX ? !this.isGate(tx - 1, ty) : !this.isGate(tx, ty - 1);
+    const postB = alongX ? !this.isGate(tx + 1, ty) : !this.isGate(tx, ty + 1);
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawGateBarrier(ctx, a, b, hp, open, now, postA, postB);
+  }
+
+  /** A waystone, dock, outpost or zone boss arena at its location center. */
+  private drawZonePlace(sc: Scene, l: MapLocation, key: number, now: number): void {
+    const kind = ZPLACE[l.kind];
+    if (!kind) return;
+    const ctx = this.ctx;
+    const u = UPRIGHT_SCALE * this.s;
+    const ax = this.dx(l.x + 0.5, l.y + 0.5);
+    const ay = this.dy(l.x + 0.5, l.y + 0.5);
+    const top = ZONE_PLACE_TOP[kind];
+    const a = top > 1 ? this.seeThrough(key, ax - 0.6 * u, ay - top * u, ax + 0.6 * u, ay - 0.2 * u) : 1;
+    if (a !== 1) ctx.globalAlpha = a;
+    ctx.setTransform(u, 0, 0, u, ax, ay);
+    const z = ZONES[zoneAt(l.x + 0.5, l.y + 0.5, this.world.w, this.world.h)];
+    if (kind === 'waystone') drawWaystone(ctx, sc.zone.attuned.has(z.id), hexRgb(z.color), now);
+    else if (kind === 'dock') drawDock(ctx, now);
+    else if (kind === 'zone_boss') drawArena(ctx, !!l.hostile, now);
+    else drawOutpost(ctx, z.color, now);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+  }
+
+  /** Zone gate level ("⛩️ Cấp N") at the nearest gate tile in range; waystone / place names and E prompts. */
+  private drawZoneLabels(sc: Scene): void {
+    const self = sc.self;
+    const w = this.world;
+    const R = GATE_LABEL_RANGE;
+    let best = -1;
+    let bd = Infinity;
+    for (let ty = Math.max(0, Math.floor(self.y - R)); ty <= Math.min(w.h - 1, Math.ceil(self.y + R)); ty++) {
+      for (let tx = Math.max(0, Math.floor(self.x - R)); tx <= Math.min(w.w - 1, Math.ceil(self.x + R)); tx++) {
+        if (w.terrain[ty * w.w + tx] !== Terrain.ZoneGate) continue;
+        const d = Math.hypot(tx + 0.5 - self.x, ty + 0.5 - self.y);
+        if (d < bd) {
+          bd = d;
+          best = ty * w.w + tx;
+        }
+      }
+    }
+    if (best >= 0 && bd <= R) {
+      const tx = best % w.w;
+      const ty = (best - tx) / w.w;
+      const need = gateLevelAt(tx, ty, w.w, w.h);
+      const z = ZONES[zoneAt(tx + 0.5, ty + 0.5, w.w, w.h)];
+      const ok = sc.zone.level >= need;
+      const [x, y] = this.project(tx + 0.5, ty + 0.5, 1.9);
+      this.label(`⛩️ Cấp ${need} · ${z.icon} ${z.name}`, x, y - 4, ok ? '#a8ffe8' : '#ff9a8a', 13, 800);
+      this.label(ok ? `✔ Đi qua được (bạn cấp ${sc.zone.level})` : `🔒 Bạn cấp ${sc.zone.level}: chưa qua được`, x, y + 10, ok ? '#d8fff4' : '#ffc8c0', 11, 700);
+    }
+    const atlas = sc.atlas;
+    if (!atlas) return;
+    for (const l of atlas.locations.values()) {
+      const kind = ZPLACE[l.kind];
+      if (!kind || !this.visible(l.x + 0.5, l.y + 0.5, 2)) continue;
+      const d = Math.hypot(l.x + 0.5 - self.x, l.y + 0.5 - self.y);
+      if (d > 10) continue;
+      const [x, y] = this.project(l.x + 0.5, l.y + 0.5, ZONE_PLACE_TOP[kind] + 0.25);
+      if (kind === 'waystone') {
+        const z = ZONES[zoneAt(l.x + 0.5, l.y + 0.5, w.w, w.h)];
+        const on = sc.zone.attuned.has(z.id);
+        this.label(`🗿 Cột dịch chuyển · ${z.name}`, x, y - 4, on ? '#a8dcff' : '#e8e0d0', 12, 800);
+        if (d <= WAYSTONE_RANGE) {
+          const [, by] = this.project(l.x + 1.4, l.y + 1.4, 0);
+          const lock = sc.zone.level < z.gate;
+          this.label(on ? 'E: dịch chuyển' : lock ? `🔒 Cần cấp ${z.gate} để kết nối` : 'E: kết nối cột', x, by + 12, lock ? '#ffb0a0' : '#fff2a8', 12, 800);
+        } else if (!on) this.label('chưa kết nối', x, y + 9, '#bdb4a4', 10, 600);
+      } else if (d <= 6) this.label(l.name, x, y - 4, kind === 'zone_boss' ? '#ffb4a0' : '#f0dcb4', 12, 800);
+    }
+  }
+
   private drawLairItem(sc: Scene, l: LairState, chest: boolean, key: number, now: number): void {
     const ctx = this.ctx;
     const u = UPRIGHT_SCALE * this.s;
@@ -1668,10 +1843,20 @@ export class Renderer implements EyeSink {
       }
       return;
     }
-    this.light(self.x, self.y, 3.5 * (1 + 0.015 * Math.sin(now * 0.004)), false);
+    const shadow = sc.zone.dark;
+    this.light(self.x, self.y, (shadow ? DARK_SIGHT : 3.5) * (1 + 0.015 * Math.sin(now * 0.004)), false);
     for (const p of sc.players.values()) {
       if (p.state.dead || !this.visible(p.x, p.y, 3)) continue;
-      this.light(p.x, p.y, 2.5, false);
+      this.light(p.x, p.y, shadow ? DARK_SIGHT * 0.7 : 2.5, false);
+    }
+    // Lava glows in the dark (a few tiles of it light their surroundings).
+    const w = this.world;
+    for (let ty = this.ty0; ty <= this.ty1; ty++) {
+      for (let tx = this.tx0; tx <= this.tx1; tx++) {
+        const i = ty * w.w + tx;
+        if (w.terrain[i] !== Terrain.Lava || w.hash[i] > 0.18) continue;
+        this.light(tx + 0.5, ty + 0.5, 1.8 * (1 + 0.08 * Math.sin(now * 0.004 + w.hash[i] * 40)), false, [255, 120, 40]);
+      }
     }
     for (const b of this.world.buildings.values()) {
       // Home cores light their yard.
@@ -1695,6 +1880,14 @@ export class Renderer implements EyeSink {
       }
       for (const n of sc.atlas.notes.values()) {
         if (!sc.loreRead.has(n.lore) && this.visible(n.x + 0.5, n.y + 0.5, 1)) this.light(n.x + 0.5, n.y + 0.5, 1, true);
+      }
+      for (const l of sc.atlas.locations.values()) {
+        if (!ZPLACE[l.kind] || !this.visible(l.x + 0.5, l.y + 0.5, 3)) continue;
+        if (l.kind === 'waystone') {
+          const on = sc.zone.attuned.has(zoneAt(l.x + 0.5, l.y + 0.5, w.w, w.h));
+          this.light(l.x + 0.5, l.y + 0.5, (on ? 3 : 1.6) * (1 + 0.05 * Math.sin(now * 0.003)), false, on ? [120, 200, 255] : [200, 190, 170]);
+        } else if (l.kind === 'dock') this.light(l.x - 0.1, l.y + 0.3, 2, true);
+        else if (l.kind === 'outpost') this.light(l.x + 0.5, l.y + 0.5, 3, true);
       }
       for (const f of sc.live.fixtures.values()) {
         if (f.hp <= 0 || !this.visible(f.x + 0.5, f.y + 0.5, 4)) continue;
@@ -1924,6 +2117,7 @@ export class Renderer implements EyeSink {
     }
     if (sc.dungeon) this.drawDungeonLabels(sc, sc.dungeon, now);
     if (sc.atlas && !sc.dungeon) this.drawAtlasLabels(sc, now);
+    if (!sc.dungeon) this.drawZoneLabels(sc);
     for (const h of this.world.cores.values()) {
       const own = h.owner === sc.username;
       if (!this.visible(h.x + 0.5, h.y + 0.5, 3)) continue;

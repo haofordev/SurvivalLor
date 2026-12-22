@@ -16,7 +16,9 @@ import {
   NODES,
   NODE_CHUNK,
   REGION_ORDER,
+  ZONE_ORDER,
   charTerrain,
+  zoneAt,
   terrainChar,
   type BiomeId,
   type BuildingState,
@@ -152,6 +154,12 @@ export class World implements CollisionWorld {
   t = 0;
   readonly nodes = new Map<string, ResourceNode>();
   readonly buildings = new Map<string, Building>();
+  /**
+   * Zones (rework phase 5): generated node count per kind per zone (ZONE_ORDER index), so regrowth refills the zone
+   * that lost them (nodes.ts); and each zone's bounding box [x0, y0, x1, y1] (inclusive) for sampling tiles in it.
+   */
+  readonly nodeZoneGen: Partial<Record<NodeKind, number[]>> = {};
+  readonly zoneBoxes: [number, number, number, number][];
   /** Renewable node targets and regrowth progress per kind (nodes.ts). */
   nodeTargets: Partial<Record<NodeKind, number>> = {};
   nodeRegrowAcc: Partial<Record<NodeKind, number>> = {};
@@ -178,6 +186,25 @@ export class World implements CollisionWorld {
     this.chunksW = Math.ceil(this.w / NODE_CHUNK);
     this.chunksH = Math.ceil(this.h / NODE_CHUNK);
     this.chunkNodes = Array.from({ length: this.chunksW * this.chunksH }, () => new Set<ResourceNode>());
+    for (const n of map.nodes) {
+      const per = (this.nodeZoneGen[n.kind] ??= ZONE_ORDER.map(() => 0));
+      per[this.zoneIndex(n.x, n.y)]++;
+    }
+    this.zoneBoxes = ZONE_ORDER.map(() => [this.w, this.h, -1, -1] as [number, number, number, number]);
+    for (let y = 0; y < this.h; y += 2) {
+      for (let x = 0; x < this.w; x += 2) {
+        const b = this.zoneBoxes[this.zoneIndex(x, y)];
+        b[0] = Math.min(b[0], x);
+        b[1] = Math.min(b[1], y);
+        b[2] = Math.max(b[2], Math.min(this.w - 1, x + 1));
+        b[3] = Math.max(b[3], Math.min(this.h - 1, y + 1));
+      }
+    }
+  }
+
+  /** Zone of a tile as an index in ZONE_ORDER (shared zones.ts zoneAt). */
+  zoneIndex(tx: number, ty: number): number {
+    return ZONE_ORDER.indexOf(zoneAt(tx + 0.5, ty + 0.5, this.w, this.h));
   }
 
   /** A fresh world from a generated map. */

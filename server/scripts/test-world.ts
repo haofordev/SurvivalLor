@@ -10,6 +10,12 @@
  * region), chest pools (size, valid tiles), NPC roles, one note per lore entry, node placement (never on roads,
  * floors, bridges; ores on mountain rocky), sea border, generation time. Once: determinism and the World save
  * round trip (terrain mods, chunks). Exit code 1 if any check fails.
+ *
+ * Zones (rework phase 5, shared/zones.ts): the old checks apply to the start zone (the middle START_MAP square); per
+ * seed also: every zone reachable at level 100 (celestial by boat), a level-1 player never leaves the start zone, each
+ * ring zone reachable at its gate level and not below, gate tiles open the higher zone, every land border has
+ * GATES_PER_BORDER gates, each non-start zone has waystone / outpost (with its NPCs) / zone_boss / ≥ 2 lairs / its own
+ * node, coast and island docks, no lava / bog in the start zone, home sites only in the start zone.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,6 +36,8 @@ const { HOME_MIN_DISTANCE, LAIR_COUNT, LAIR_HOME_MIN, LAIR_HOME_RANGE, LAIR_NEAR
 const mapgen = await import('../src/mapgen');
 const { World } = await import('../src/world');
 const { generateMap, bfsReach, tileDist, regionBiome } = mapgen;
+const { GATES_PER_BORDER, RING_ORDER, ZONES, ZONE_ORDER, gateLevelAt, tileBlocked, zoneAt } = S;
+type ZoneId = (typeof ZONE_ORDER)[number];
 
 type Gen = ReturnType<typeof generateMap>;
 
@@ -66,13 +74,15 @@ function testSeed(seed: number): void {
   const ms = performance.now() - t0;
   const { w, h, terrain: ter, atlas } = g;
   const tag = `seed ${seed}`;
-  check(`${tag} generation < 3 s`, ms < 3000, `${ms.toFixed(0)} ms`);
+  check(`${tag} generation < 8 s`, ms < 8000, `${ms.toFixed(0)} ms`);
+  const zoneOf = (x: number, y: number): ZoneId => zoneAt(Math.floor(x) + 0.5, Math.floor(y) + 0.5, w, h);
+  const inStart = (p: { x: number; y: number }) => zoneOf(p.x, p.y) === 'start';
   check(`${tag} size`, w === MAP_W && h === MAP_H && ter.length === w * h);
   check(`${tag} region grid`, atlas.cellsW === Math.ceil(w / REGION_CELL) && atlas.regionStr.length === atlas.cellsW * atlas.cellsH && /^[0-9]+$/.test(atlas.regionStr) && [...atlas.regionStr].every((c) => +c < REGION_ORDER.length));
   check(`${tag} tile regions`, g.tileRegions.length === w * h);
   // Sea border.
   let seaBad = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (Math.min(x, y, w - 1 - x, h - 1 - y) < 3 && ter[y * w + x] !== Terrain.Water) seaBad++;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (Math.min(x, y, w - 1 - x, h - 1 - y) < 3 && ter[y * w + x] !== Terrain.Water && ter[y * w + x] !== Terrain.ZoneGate) seaBad++;
   check(`${tag} sea border`, seaBad === 0, `${seaBad} land tiles at the edge`);
 
   // Locations.
@@ -89,7 +99,7 @@ function testSeed(seed: number): void {
   for (const k of ['city', 'town', 'radio_tower'] as const) check(`${tag} ${k} known`, (byKind.get(k) ?? []).every((L) => !L.hidden));
 
   // Lairs.
-  check(`${tag} lair count`, atlas.lairs.length === LAIR_COUNT, `${atlas.lairs.length}`);
+  check(`${tag} start lair count`, atlas.lairs.filter(inStart).length === LAIR_COUNT, `${atlas.lairs.filter(inStart).length}`);
   check(`${tag} lair ids unique`, new Set(atlas.lairs.map((l) => l.id)).size === atlas.lairs.length);
   check(`${tag} lair danger 1..5`, atlas.lairs.every((l) => Number.isInteger(l.danger) && l.danger >= 1 && l.danger <= 5));
   check(`${tag} lair themes / objectives`, atlas.lairs.every((l) => !!LAIR_THEMES[l.theme] && LAIR_THEMES[l.theme].objectives.includes(l.objective)));
@@ -97,8 +107,8 @@ function testSeed(seed: number): void {
   check(`${tag} lair entrances walkable`, atlas.lairs.every((l) => WALKABLE_NOBOAT(ter[l.y * w + l.x])));
   check(`${tag} lair danger rises away from homes`, (() => {
     const md = (l: { x: number; y: number }) => Math.min(...g.sites.map((s) => tileDist(s.x, s.y, l.x, l.y)));
-    const near = atlas.lairs.filter((l) => !l.story && md(l) <= LAIR_HOME_RANGE);
-    const far = atlas.lairs.filter((l) => !l.story && md(l) >= 70);
+    const near = atlas.lairs.filter((l) => inStart(l) && !l.story && md(l) <= LAIR_HOME_RANGE);
+    const far = atlas.lairs.filter((l) => inStart(l) && !l.story && md(l) >= 70);
     const avg = (a: typeof near) => a.reduce((s, l) => s + l.danger, 0) / Math.max(1, a.length);
     return !far.length || avg(far) >= avg(near);
   })());
@@ -144,7 +154,7 @@ function testSeed(seed: number): void {
   const foot = bfsReach(terOpen, nidx, w, h, [spawnI], false, true);
   const boat = bfsReach(terOpen, nidx, w, h, [spawnI], true, true);
   const island = byKind.get('island')![0];
-  const onIsland = (x: number, y: number) => tileDist(x, y, island.x, island.y) <= island.r + 2;
+  const onIsland = (x: number, y: number) => tileDist(x, y, island.x, island.y) <= island.r + 2 || zoneOf(x, y) === 'celestial';
   const unreachable = (pts: { x: number; y: number }[], label: string) => {
     const bad = pts.filter((p) => !onIsland(p.x, p.y) && !foot[Math.floor(p.y) * w + Math.floor(p.x)]);
     check(`${tag} reachable on foot: ${label}`, bad.length === 0, bad.slice(0, 3).map((p) => `${Math.floor(p.x)},${Math.floor(p.y)}`).join(' '));
@@ -211,14 +221,155 @@ function testSeed(seed: number): void {
     const t = ter[i];
     if (seen.has(i) || !(t === Terrain.Grass || t === Terrain.Sand || t === Terrain.Forest || t === Terrain.Rocky)) nodeBad++;
     seen.add(i);
-    if ((n.kind === 'iron_vein' || n.kind === 'copper_vein') && (t !== Terrain.Rocky || REGION_ORDER[g.tileRegions[i]] !== 'mountain')) oreBad++;
+    const z = zoneOf(n.x, n.y);
+    if ((n.kind === 'iron_vein' || n.kind === 'copper_vein') && (t !== Terrain.Rocky || (z === 'start' ? REGION_ORDER[g.tileRegions[i]] !== 'mountain' : z !== 'stonefall'))) oreBad++;
   }
   check(`${tag} nodes on plain ground, one per tile`, nodeBad === 0, `${nodeBad}`);
   check(`${tag} ore veins on mountain rocky`, oreBad === 0 && g.nodes.some((n) => n.kind === 'iron_vein') && g.nodes.some((n) => n.kind === 'copper_vein'), `${oreBad}`);
   const bldNodes = g.nodes.filter((n) => atlas.buildings.some((b) => n.x >= b.x - 1 && n.x <= b.x + b.w && n.y >= b.y - 1 && n.y <= b.y + b.h));
   check(`${tag} no nodes in buildings`, bldNodes.length === 0, `${bldNodes.length}`);
 
+  testZones(g, tag, nidx);
+
   out(`  seed ${seed}: ${ms.toFixed(0)} ms, ${homes.length} homes, ${atlas.locations.length} locations, ${atlas.lairs.length} lairs, ${atlas.npcs.length} NPCs, ${atlas.notes.length} notes, ${atlas.bridges.length} bridges (${broken.length} broken), ${g.nodes.length} nodes; chests ${stats.join(', ')}`);
+}
+
+/** Zone checks (shared/zones.ts). */
+function testZones(g: Gen, tag: string, nidx: Uint8Array): void {
+  const { w, h, terrain: ter, atlas } = g;
+  const zi = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) zi[y * w + x] = ZONE_ORDER.indexOf(zoneAt(x + 0.5, y + 0.5, w, h));
+  const Z = (x: number, y: number): ZoneId => ZONE_ORDER[zi[Math.floor(y) * w + Math.floor(x)]];
+  const terOpen = ter.slice();
+  for (const d of atlas.doors) terOpen[d.y * w + d.x] = Terrain.Floor;
+  const cw = { w, h, terrainAt: (x: number, y: number) => terOpen[y * w + x] as never, nodeAt: () => null, buildingAt: () => null };
+  const spawnI = Math.floor(g.spawn.y) * w + Math.floor(g.spawn.x);
+  /** BFS with the shared collision rules (terrain only) for a mover of `level`, with or without a boat. */
+  const reach = (level: number, boat: boolean): Uint8Array => {
+    const seen = new Uint8Array(w * h);
+    const q = new Int32Array(w * h);
+    let qh = 0;
+    let qt = 0;
+    seen[spawnI] = 1;
+    q[qt++] = spawnI;
+    const mover = { level, boat };
+    while (qh < qt) {
+      const i = q[qh++];
+      const x = i % w;
+      const y = (i - x) / w;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (seen[j] || tileBlocked(cw, nx, ny, false, mover)) continue;
+        seen[j] = 1;
+        q[qt++] = j;
+      }
+    }
+    return seen;
+  };
+  const r100 = reach(100, false);
+  const r100b = reach(100, true);
+  const r1 = reach(1, false);
+  const r1b = reach(1, true);
+  const at = (r: Uint8Array, p: { x: number; y: number }) => !!r[Math.floor(p.y) * w + Math.floor(p.x)];
+  const locs = (kind: string, z: ZoneId) => atlas.locations.filter((l) => l.kind === kind && Z(l.x, l.y) === z);
+
+  // Level 1 (even with a boat) never leaves the start zone.
+  let leak = 0;
+  for (let i = 0; i < w * h; i++) if ((r1[i] || r1b[i]) && zi[i] !== 0) leak++;
+  check(`${tag} level 1 stays in the start zone`, leak === 0, `${leak} tiles outside`);
+
+  // Start zone: no lava / bog; homes only here.
+  let hazard = 0;
+  for (let i = 0; i < w * h; i++) if (zi[i] === 0 && (ter[i] === Terrain.Lava || ter[i] === Terrain.Bog)) hazard++;
+  check(`${tag} no lava / bog in the start zone`, hazard === 0, `${hazard}`);
+  check(`${tag} home sites only in the start zone`, g.sites.every((s) => Z(s.x, s.y) === 'start'));
+
+  // Gate tiles: on the side of the zone they open (its gate >= every neighbour zone's gate).
+  let gateBad = 0;
+  let gateTiles = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (ter[i] !== Terrain.ZoneGate) continue;
+      gateTiles++;
+      const lvl = gateLevelAt(x, y, w, h);
+      if (lvl !== ZONES[Z(x, y)].gate || lvl <= 0) gateBad++;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (ZONES[Z(x + dx, y + dy)].gate > lvl) gateBad++;
+    }
+  }
+  check(`${tag} gate tiles open the higher zone`, gateBad === 0 && gateTiles > 0, `${gateBad} bad of ${gateTiles}`);
+
+  // Every land border has GATES_PER_BORDER gate locations.
+  const pairs = new Map<string, number>();
+  for (const l of atlas.locations.filter((l) => l.kind === 'zone_gate')) {
+    const zs = new Set<ZoneId>();
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) zs.add(Z(l.x + dx, l.y + dy));
+    zs.delete('celestial');
+    const key = [...zs].sort().join('|');
+    pairs.set(key, (pairs.get(key) ?? 0) + 1);
+  }
+  const borders: string[] = [];
+  RING_ORDER.forEach((z, k) => {
+    borders.push(['start', z].sort().join('|'));
+    borders.push([z, RING_ORDER[(k + 1) % RING_ORDER.length]].sort().join('|'));
+  });
+  const thin = borders.filter((b) => (pairs.get(b) ?? 0) < GATES_PER_BORDER);
+  check(`${tag} every land border has ≥ ${GATES_PER_BORDER} gates`, thin.length === 0, thin.map((b) => `${b} ${pairs.get(b) ?? 0}`).join(', '));
+
+  // Per zone content, reachability at level 100 and at the gate level.
+  const startWs = locs('waystone', 'start');
+  check(`${tag} start waystone`, startWs.length === 1 && at(r1, startWs[0]));
+  for (const z of [...RING_ORDER, 'celestial'] as ZoneId[]) {
+    const ws = locs('waystone', z);
+    const op = locs('outpost', z);
+    const bs = locs('zone_boss', z);
+    const lairs = atlas.lairs.filter((l) => Z(l.x, l.y) === z);
+    const r = z === 'celestial' ? r100b : r100;
+    check(`${tag} ${z}: waystone, outpost, boss arena`, ws.length === 1 && op.length === 1 && bs.length === 1, `${ws.length}/${op.length}/${bs.length}`);
+    check(`${tag} ${z}: ≥ 2 lairs, danger 1..5`, lairs.length >= 2 && lairs.every((l) => l.danger >= 1 && l.danger <= 5), `${lairs.length}`);
+    const must = [...ws, ...op, ...bs, ...lairs];
+    const miss = must.filter((p) => !at(r, p));
+    check(`${tag} ${z}: reachable at level 100${z === 'celestial' ? ' by boat' : ''}`, miss.length === 0, miss.map((p) => `${p.x},${p.y}`).join(' '));
+    if (op[0]) {
+      const roles = atlas.npcs.filter((n) => n.loc === op[0].id).map((n) => n.role);
+      check(`${tag} ${z}: outpost NPCs`, op[0].friendly === true && ['quest', 'trader', 'medic', 'smith', 'guard'].every((r) => roles.includes(r as never)), roles.join(','));
+      check(`${tag} ${z}: outpost NPCs reachable`, atlas.npcs.filter((n) => n.loc === op[0].id).every((n) => at(r, n)));
+    }
+    if (z !== 'celestial' && op[0]) {
+      const gate = ZONES[z].gate;
+      check(`${tag} ${z}: outpost reachable at level ${gate}, not at ${gate - 1}`, at(reach(gate, false), op[0]) && !at(reach(gate - 1, false), op[0]));
+    }
+    if (z === 'celestial' && op[0]) check(`${tag} celestial: no landing below level 85`, !at(reach(84, true), op[0]));
+    const node = ZONES[z].node;
+    if (node && NODES[node]) {
+      const n = g.nodes.filter((nd) => nd.kind === node);
+      check(`${tag} ${z}: its node ${node}`, n.length >= 30 && n.every((nd) => Z(nd.x, nd.y) === z), `${n.length}`);
+    } else if (node) notes.push(`${tag}: NODES has no ${node} yet (agent S), zone node not placed`);
+    const chests = Object.values(atlas.chestSpots).flat().filter((c) => Z(c.x, c.y) === z);
+    check(`${tag} ${z}: chests`, chests.length >= 8 && chests.every((c) => at(r, c) && !nidx[c.y * w + c.x]), `${chests.length}`);
+  }
+  // Docks: ≥ 2 on the coast, one per island, a boat from a coast dock reaches every island dock.
+  const coastDocks = locs('dock', 'coast');
+  const isleDocks = locs('dock', 'celestial');
+  check(`${tag} coast docks ≥ 2 (reachable on foot)`, coastDocks.length >= 2 && coastDocks.every((d) => at(r100, d)), `${coastDocks.length}`);
+  check(`${tag} island docks ≥ 3, reachable by boat`, isleDocks.length >= 3 && isleDocks.every((d) => at(r100b, d) && ter[d.y * w + d.x] === Terrain.ZoneGate), `${isleDocks.length}`);
+  // Every ring zone's main area is reached at level 100 (≥ 60% of its walkable tiles).
+  for (const z of RING_ORDER) {
+    const k = ZONE_ORDER.indexOf(z);
+    let walk = 0;
+    let got = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (zi[i] !== k) continue;
+      const t = ter[i];
+      if (t === Terrain.Mountain || t === Terrain.Water || t === Terrain.Wall) continue;
+      walk++;
+      if (r100[i]) got++;
+    }
+    check(`${tag} ${z}: most of the zone reachable`, got >= walk * 0.6, `${got}/${walk}`);
+  }
 }
 
 function testOnce(seed: number): void {

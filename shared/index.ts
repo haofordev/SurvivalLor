@@ -45,3 +45,4 @@ export * from './milestones'; // agent L (2026-12-21): level 100 milestones
 export * from './worldLevel'; // agent L (2026-12-21): monster level by place, level curves, xp and loot by level
 export * from './wheel'; // the two awakening wheels: slices and spin physics (2026-12-21)
 export * from './protection'; // protected time while creating a character / awakening (2026-12-21)
+export * from './zones'; // rework phase 5: ten world zones, gates, waystones, hazards

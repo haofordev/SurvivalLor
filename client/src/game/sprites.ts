@@ -73,23 +73,80 @@ function shadow(g: G, x: number, y: number, rx: number, ry: number, a = 0.28): v
 
 // ---------------------------------------------------------------- resource nodes
 
-function treeSprite(seed: number): Sprite {
+/** Zone look of trees and bushes (rework phase 5): ZONES[].palette of the tile. */
+export type FloraStyle = 'start' | 'greenwood' | 'stone' | 'swamp' | 'snow' | 'sand' | 'coast' | 'ash' | 'shadow' | 'sky';
+/** Canopy hue / saturation / lightness shift per style (start: none). */
+const FLORA: Record<FloraStyle, { hue: number; sat: number; lit: number; snow?: boolean; dead?: boolean; glow?: string }> = {
+  start: { hue: 0, sat: 0, lit: 0 },
+  greenwood: { hue: 18, sat: 4, lit: -4 },
+  stone: { hue: 30, sat: -14, lit: -2 },
+  swamp: { hue: -30, sat: -8, lit: -3 },
+  snow: { hue: 45, sat: -18, lit: -2, snow: true },
+  sand: { hue: -50, sat: -6, lit: 8 },
+  coast: { hue: 22, sat: -6, lit: 3 },
+  ash: { hue: -90, sat: -30, lit: -6, dead: true },
+  shadow: { hue: 160, sat: -6, lit: -8, glow: 'rgba(200,150,255,0.85)' },
+  sky: { hue: 40, sat: -10, lit: 14, glow: 'rgba(255,250,200,0.9)' },
+};
+
+function treeSprite(seed: number, elder = false, style: FloraStyle = 'start'): Sprite {
   const r = rng(seed);
-  const hue = 100 + r() * 30;
-  const sat = 36 + r() * 16;
-  const lit = 23 + r() * 8;
-  const rad = 0.56 + r() * 0.12;
-  return makeSprite(-0.35, -0.8, 1.7, 1.85, (g) => {
-    shadow(g, 0.5, 0.88, 0.5, 0.17);
-    // trunk
-    g.fillStyle = '#5d3f24';
-    rrect(g, 0.4, 0.28, 0.2, 0.64, 0.04);
-    g.fill();
-    g.fillStyle = '#47301b';
-    g.fillRect(0.52, 0.3, 0.07, 0.6);
+  const fl = FLORA[style];
+  const hue = (elder ? 128 + r() * 16 : 100 + r() * 30) + fl.hue;
+  const sat = Math.max(4, (elder ? 40 + r() * 12 : 36 + r() * 16) + fl.sat);
+  const lit = (elder ? 18 + r() * 5 : 23 + r() * 8) + fl.lit;
+  const rad = elder ? 0.78 + r() * 0.08 : 0.56 + r() * 0.12;
+  const box = elder ? [-0.5, -1.35, 2.0, 2.4] : [-0.35, -0.8, 1.7, 1.85];
+  return makeSprite(box[0], box[1], box[2], box[3], (g) => {
+    shadow(g, 0.5, 0.88, elder ? 0.66 : 0.5, elder ? 0.21 : 0.17);
+    // trunk (elder: thick, with roots and moss)
+    g.fillStyle = elder ? '#4a3220' : '#5d3f24';
+    if (elder) {
+      g.beginPath();
+      g.moveTo(0.28, 0.92);
+      g.quadraticCurveTo(0.38, 0.6, 0.38, 0.1);
+      g.lineTo(0.62, 0.1);
+      g.quadraticCurveTo(0.62, 0.6, 0.74, 0.92);
+      g.closePath();
+      g.fill();
+      g.fillStyle = '#3a2616';
+      g.fillRect(0.53, 0.12, 0.08, 0.78);
+      g.fillStyle = 'rgba(110,160,70,0.7)';
+      ellipse(g, 0.42, 0.62, 0.05, 0.09);
+      g.fill();
+      ellipse(g, 0.6, 0.45, 0.04, 0.07);
+      g.fill();
+    } else {
+      rrect(g, 0.4, 0.28, 0.2, 0.64, 0.04);
+      g.fill();
+      g.fillStyle = '#47301b';
+      g.fillRect(0.52, 0.3, 0.07, 0.6);
+    }
     // canopy
     const cx = 0.5;
-    const cy = 0.1;
+    const cy = elder ? -0.25 : 0.1;
+    if (fl.dead) {
+      // ash zone: a charred, leafless crown of branches with a few embers
+      g.strokeStyle = '#2a201c';
+      g.lineCap = 'round';
+      const branch = (x0: number, y0: number, a: number, len: number, w: number, depth: number): void => {
+        const x1 = x0 + Math.cos(a) * len;
+        const y1 = y0 + Math.sin(a) * len;
+        g.lineWidth = w;
+        line(g, x0, y0, x1, y1);
+        if (depth > 0) {
+          branch(x1, y1, a - 0.5 - r() * 0.3, len * 0.66, w * 0.65, depth - 1);
+          branch(x1, y1, a + 0.45 + r() * 0.3, len * 0.62, w * 0.65, depth - 1);
+        }
+      };
+      branch(0.5, 0.32, -Math.PI / 2, elder ? 0.5 : 0.32, elder ? 0.1 : 0.07, 3);
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = 'rgba(255,120,50,0.8)';
+        circle(g, cx + (r() - 0.5) * rad * 1.4, cy + (r() - 0.6) * rad, 0.02);
+        g.fill();
+      }
+      return;
+    }
     g.fillStyle = hsl(hue, sat, lit - 8);
     circle(g, cx, cy + 0.06, rad);
     g.fill();
@@ -110,12 +167,46 @@ function treeSprite(seed: number): Sprite {
     g.fillStyle = hsl(hue + 6, sat + 4, lit + 14);
     circle(g, cx - rad * 0.35, cy - rad * 0.42, rad * 0.22);
     g.fill();
+    if (fl.snow) {
+      // snow caps on the upper blobs
+      g.fillStyle = '#f4f9ff';
+      ellipse(g, cx - 0.02, cy - rad * 0.55, rad * 0.62, rad * 0.3);
+      g.fill();
+      g.fillStyle = '#ffffff';
+      for (let i = 0; i < 3; i++) {
+        ellipse(g, cx + (r() - 0.5) * rad * 1.2, cy - rad * (0.1 + r() * 0.3), rad * 0.22, rad * 0.1);
+        g.fill();
+      }
+    }
+    if (fl.glow) {
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = fl.glow;
+        circle(g, cx + (r() - 0.5) * rad * 1.3, cy + (r() - 0.5) * rad, 0.022);
+        g.fill();
+      }
+    }
+    if (elder) {
+      // glowing heartwood motes in the canopy
+      for (let i = 0; i < 5; i++) {
+        g.fillStyle = 'rgba(230,255,160,0.85)';
+        circle(g, cx + (r() - 0.5) * rad * 1.3, cy + (r() - 0.5) * rad, 0.025);
+        g.fill();
+      }
+    }
   });
 }
 
-function rockSprite(seed: number, ore?: 'iron' | 'copper'): Sprite {
+type Ore = 'iron' | 'copper' | 'silver' | 'obsidian';
+const ORE_COLORS: Record<Ore, [string, string]> = {
+  iron: ['#a0502a', '#6a3018'],
+  copper: ['#d07a34', '#4aa088'],
+  silver: ['#e8eef8', '#9aa8c0'],
+  obsidian: ['#b070ff', '#4a2a6a'],
+};
+
+function rockSprite(seed: number, ore?: Ore): Sprite {
   const r = rng(seed);
-  const base = 125 + Math.floor(r() * 25);
+  const base = ore === 'obsidian' ? 46 + Math.floor(r() * 10) : 125 + Math.floor(r() * 25);
   return makeSprite(-0.1, -0.1, 1.2, 1.2, (g) => {
     shadow(g, 0.5, 0.83, 0.44, 0.13);
     const pts: [number, number][] = [];
@@ -152,8 +243,7 @@ function rockSprite(seed: number, ore?: 'iron' | 'copper'): Sprite {
     line(g, 0.42 + r() * 0.1, 0.5, 0.55, 0.66);
     if (ore) {
       // ore veins: rusty streaks (iron) or orange with green patina (copper)
-      const main = ore === 'iron' ? '#a0502a' : '#d07a34';
-      const alt = ore === 'iron' ? '#6a3018' : '#4aa088';
+      const [main, alt] = ORE_COLORS[ore];
       g.lineCap = 'round';
       for (let i = 0; i < 4; i++) {
         const x0 = 0.28 + r() * 0.44;
@@ -177,8 +267,10 @@ function rockSprite(seed: number, ore?: 'iron' | 'copper'): Sprite {
   });
 }
 
-function bushSprite(seed: number): Sprite {
+function bushSprite(seed: number, style: FloraStyle = 'start'): Sprite {
   const r = rng(seed);
+  const fl = FLORA[style];
+  const leaf = (h: number, sat: number, l: number): string => hsl(h + fl.hue, Math.max(4, sat + fl.sat), Math.max(6, l + fl.lit));
   return makeSprite(-0.1, -0.1, 1.2, 1.2, (g) => {
     shadow(g, 0.5, 0.8, 0.4, 0.12);
     const blobs: [number, number, number][] = [
@@ -187,17 +279,17 @@ function bushSprite(seed: number): Sprite {
       [0.5, 0.38, 0.24],
       [0.5, 0.62, 0.22],
     ];
-    g.fillStyle = '#2f6e26';
+    g.fillStyle = fl.dead ? '#3a2c26' : leaf(112, 49, 29);
     for (const [x, y, rr] of blobs) {
       circle(g, x, y, rr + 0.03);
       g.fill();
     }
-    g.fillStyle = '#4f9a3a';
+    g.fillStyle = fl.dead ? '#54443a' : leaf(102, 45, 41);
     for (const [x, y, rr] of blobs) {
       circle(g, x, y, rr);
       g.fill();
     }
-    g.fillStyle = '#6cb850';
+    g.fillStyle = fl.snow ? '#f4f9ff' : fl.dead ? '#6a564a' : leaf(102, 42, 52);
     circle(g, 0.42, 0.34, 0.09);
     g.fill();
     circle(g, 0.62, 0.47, 0.07);
@@ -215,26 +307,236 @@ function bushSprite(seed: number): Sprite {
   });
 }
 
+// ---------------------------------------------------------------- zone nodes (rework phase 5, zones.ts ZONES[].node)
+
+/** A cluster of crystal shards (frost: ice blue; star: pale gold), with a faint glow at the foot. */
+function crystalSprite(seed: number, light: string, mid: string, dark: string, glow: string): Sprite {
+  const r = rng(seed);
+  return makeSprite(-0.15, -0.55, 1.3, 1.5, (g) => {
+    const gr = g.createRadialGradient(0.5, 0.78, 0.02, 0.5, 0.78, 0.5);
+    gr.addColorStop(0, glow);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    ellipse(g, 0.5, 0.78, 0.5, 0.2);
+    g.fill();
+    shadow(g, 0.5, 0.82, 0.36, 0.1);
+    const shards: [number, number, number, number][] = [];
+    for (let i = 0; i < 5; i++) shards.push([0.2 + r() * 0.6, 0.35 + r() * 0.55, 0.06 + r() * 0.06, (r() - 0.5) * 0.5]);
+    shards.sort((a, b) => b[1] - a[1]);
+    shards.unshift([0.5, 0.95, 0.1, 0]);
+    for (const [x, hgt, wd, lean] of shards) {
+      const top = 0.82 - hgt;
+      const tx = x + lean * 0.3;
+      g.fillStyle = mid;
+      g.beginPath();
+      g.moveTo(x - wd, 0.82);
+      g.lineTo(x - wd * 0.9, top + 0.12);
+      g.lineTo(tx, top);
+      g.lineTo(x + wd * 0.9, top + 0.12);
+      g.lineTo(x + wd, 0.82);
+      g.closePath();
+      g.fill();
+      g.fillStyle = light;
+      g.beginPath();
+      g.moveTo(x - wd, 0.82);
+      g.lineTo(x - wd * 0.9, top + 0.12);
+      g.lineTo(tx, top);
+      g.lineTo(x, 0.82);
+      g.closePath();
+      g.fill();
+      g.strokeStyle = dark;
+      g.lineWidth = 0.02;
+      g.beginPath();
+      g.moveTo(x - wd, 0.82);
+      g.lineTo(x - wd * 0.9, top + 0.12);
+      g.lineTo(tx, top);
+      g.lineTo(x + wd * 0.9, top + 0.12);
+      g.lineTo(x + wd, 0.82);
+      g.stroke();
+    }
+    g.fillStyle = 'rgba(255,255,255,0.9)';
+    for (let i = 0; i < 3; i++) {
+      circle(g, 0.3 + r() * 0.4, 0.2 + r() * 0.4, 0.018);
+      g.fill();
+    }
+  });
+}
+
+/** Sun cactus: a tall ribbed saguaro with an arm and a glowing orange flower. */
+function cactusSprite(seed: number): Sprite {
+  const r = rng(seed);
+  const arm = r() > 0.5 ? 1 : -1;
+  return makeSprite(-0.1, -0.75, 1.2, 1.7, (g) => {
+    shadow(g, 0.5, 0.86, 0.3, 0.09);
+    const body = (x: number, y0: number, y1: number, w: number) => {
+      g.fillStyle = '#4c8a3a';
+      rrect(g, x - w / 2, y0, w, y1 - y0, w / 2);
+      g.fill();
+      g.fillStyle = '#6aa84c';
+      rrect(g, x - w / 2 + w * 0.12, y0 + 0.03, w * 0.32, y1 - y0 - 0.06, w / 4);
+      g.fill();
+      g.strokeStyle = 'rgba(30,60,24,0.55)';
+      g.lineWidth = 0.018;
+      g.beginPath();
+      g.moveTo(x + w * 0.18, y0 + 0.06);
+      g.lineTo(x + w * 0.18, y1 - 0.04);
+      g.stroke();
+    };
+    body(0.5, -0.55, 0.86, 0.26);
+    g.strokeStyle = '#4c8a3a';
+    g.lineWidth = 0.14;
+    g.beginPath();
+    g.moveTo(0.5, 0.25);
+    g.lineTo(0.5 + arm * 0.24, 0.25);
+    g.lineTo(0.5 + arm * 0.24, -0.1);
+    g.stroke();
+    g.fillStyle = '#ffd24a';
+    circle(g, 0.5, -0.56, 0.08);
+    g.fill();
+    g.fillStyle = '#ff7a2a';
+    circle(g, 0.5, -0.56, 0.04);
+    g.fill();
+    g.fillStyle = 'rgba(255,240,200,0.85)';
+    for (let i = 0; i < 8; i++) g.fillRect(0.38 + r() * 0.24, -0.4 + r() * 1.1, 0.02, 0.02);
+  });
+}
+
+/** Coral: pink-red branching coral on a pale rock. */
+function coralSprite(seed: number): Sprite {
+  const r = rng(seed);
+  return makeSprite(-0.1, -0.35, 1.2, 1.3, (g) => {
+    shadow(g, 0.5, 0.84, 0.38, 0.1);
+    g.fillStyle = '#c8c0b0';
+    ellipse(g, 0.5, 0.78, 0.34, 0.12);
+    g.fill();
+    const branch = (x: number, y: number, a: number, len: number, w: number, depth: number) => {
+      const x2 = x + Math.cos(a) * len;
+      const y2 = y + Math.sin(a) * len;
+      g.strokeStyle = depth % 2 ? '#ff6a7a' : '#e84a64';
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x2, y2);
+      g.stroke();
+      if (depth > 0) {
+        branch(x2, y2, a - 0.45 - r() * 0.2, len * 0.72, w * 0.75, depth - 1);
+        branch(x2, y2, a + 0.45 + r() * 0.2, len * 0.72, w * 0.75, depth - 1);
+      }
+    };
+    branch(0.5, 0.76, -Math.PI / 2, 0.28, 0.08, 3);
+    g.fillStyle = '#ffe0f0';
+    for (let i = 0; i < 2; i++) {
+      circle(g, 0.4 + r() * 0.2, 0.72, 0.035);
+      g.fill();
+    }
+  });
+}
+
+/** Bog lotus: lily pads with a pink lotus on top. */
+function lotusSprite(seed: number): Sprite {
+  const r = rng(seed);
+  return makeSprite(-0.1, -0.1, 1.2, 1.1, (g) => {
+    for (const [x, y, rr] of [[0.3, 0.7, 0.2], [0.68, 0.66, 0.18], [0.5, 0.8, 0.16]] as const) {
+      g.fillStyle = '#3e6a2e';
+      ellipse(g, x, y, rr, rr * 0.5);
+      g.fill();
+      g.fillStyle = '#5a8a3c';
+      ellipse(g, x - 0.02, y - 0.015, rr * 0.82, rr * 0.38);
+      g.fill();
+      g.strokeStyle = 'rgba(20,40,14,0.6)';
+      g.lineWidth = 0.015;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + rr * 0.8, y - rr * 0.1);
+      g.stroke();
+    }
+    const cx = 0.5;
+    const cy = 0.55;
+    for (let i = 0; i < 7; i++) {
+      const a = -Math.PI / 2 + (i - 3) * 0.42;
+      g.fillStyle = i % 2 ? '#f4a8d0' : '#e878b0';
+      g.beginPath();
+      g.ellipse(cx + Math.cos(a) * 0.09, cy + Math.sin(a) * 0.07, 0.05, 0.12, a + Math.PI / 2, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = '#ffe070';
+    circle(g, cx, cy + 0.01, 0.04 + r() * 0.01);
+    g.fill();
+  });
+}
+
+/** Shadow bloom: a black-violet flower with a glowing purple heart. */
+function bloomSprite(seed: number): Sprite {
+  const r = rng(seed);
+  return makeSprite(-0.1, -0.4, 1.2, 1.4, (g) => {
+    const gr = g.createRadialGradient(0.5, 0.2, 0.02, 0.5, 0.2, 0.45);
+    gr.addColorStop(0, 'rgba(190,120,255,0.55)');
+    gr.addColorStop(1, 'rgba(120,60,200,0)');
+    g.fillStyle = gr;
+    circle(g, 0.5, 0.2, 0.45);
+    g.fill();
+    shadow(g, 0.5, 0.86, 0.24, 0.07);
+    g.strokeStyle = '#2a3a26';
+    g.lineWidth = 0.035;
+    g.beginPath();
+    g.moveTo(0.5, 0.86);
+    g.quadraticCurveTo(0.44 + r() * 0.1, 0.55, 0.5, 0.24);
+    g.stroke();
+    g.fillStyle = '#2e3e2a';
+    g.beginPath();
+    g.ellipse(0.4, 0.62, 0.1, 0.04, -0.5, 0, Math.PI * 2);
+    g.fill();
+    g.beginPath();
+    g.ellipse(0.6, 0.52, 0.1, 0.04, 0.5, 0, Math.PI * 2);
+    g.fill();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + r() * 0.2;
+      g.fillStyle = i % 2 ? '#3a1e5a' : '#2a1244';
+      g.beginPath();
+      g.ellipse(0.5 + Math.cos(a) * 0.1, 0.2 + Math.sin(a) * 0.08, 0.1, 0.05, a, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = '#d0a0ff';
+    circle(g, 0.5, 0.2, 0.05);
+    g.fill();
+    g.fillStyle = '#ffffff';
+    circle(g, 0.49, 0.19, 0.02);
+    g.fill();
+  });
+}
+
 /** Vector node sprites (the survival kinds herb / mushroom / clay / sand are pixel props, art/props.ts). */
-const VARIANTS: Partial<Record<NodeKind, number>> = { tree: 5, rock: 3, bush: 2, iron_vein: 2, copper_vein: 2 };
+const VARIANTS: Partial<Record<NodeKind, number>> = {
+  tree: 5, rock: 3, bush: 2, iron_vein: 2, copper_vein: 2,
+  elder_tree: 3, silver_vein: 2, obsidian_vein: 2, frost_crystal: 3, star_crystal: 3, sun_cactus: 2, coral: 3, bog_lotus: 2, shadow_bloom: 2,
+};
+const NODE_DRAW: Partial<Record<NodeKind, (seed: number, style: FloraStyle) => Sprite>> = {
+  tree: (s, st) => treeSprite(s, false, st),
+  bush: (s, st) => bushSprite(s, st),
+  rock: (s) => rockSprite(s),
+  iron_vein: (s) => rockSprite(s + 17, 'iron'),
+  copper_vein: (s) => rockSprite(s + 31, 'copper'),
+  elder_tree: (s, st) => treeSprite(s + 5, true, st),
+  silver_vein: (s) => rockSprite(s + 43, 'silver'),
+  obsidian_vein: (s) => rockSprite(s + 59, 'obsidian'),
+  frost_crystal: (s) => crystalSprite(s, '#eaf8ff', '#9fd4f0', '#3a6a90', 'rgba(150,220,255,0.5)'),
+  star_crystal: (s) => crystalSprite(s + 3, '#fffbe0', '#f4d870', '#8a6a20', 'rgba(255,240,150,0.55)'),
+  sun_cactus: (s) => cactusSprite(s),
+  coral: (s) => coralSprite(s),
+  bog_lotus: (s) => lotusSprite(s),
+  shadow_bloom: (s) => bloomSprite(s),
+};
 const nodeCache = new Map<string, Sprite>();
 
-export function nodeSprite(kind: NodeKind, hash: number): Sprite {
+/** style: the zone look of trees and bushes (FloraStyle); other kinds ignore it. */
+export function nodeSprite(kind: NodeKind, hash: number, style: FloraStyle = 'start'): Sprite {
   const v = Math.floor(hash * (VARIANTS[kind] ?? 2));
-  const key = `${kind}${v}`;
+  const flora = kind === 'tree' || kind === 'bush' || kind === 'elder_tree';
+  const key = flora ? `${kind}${v}${style}` : `${kind}${v}`;
   let s = nodeCache.get(key);
   if (!s) {
     const seed = 1000 + v * 7919;
-    s =
-      kind === 'tree'
-        ? treeSprite(seed)
-        : kind === 'rock'
-          ? rockSprite(seed)
-          : kind === 'iron_vein'
-            ? rockSprite(seed + 17, 'iron')
-            : kind === 'copper_vein'
-              ? rockSprite(seed + 31, 'copper')
-              : bushSprite(seed);
+    s = (NODE_DRAW[kind] ?? bushSprite)(seed, style);
     nodeCache.set(key, s);
   }
   return s;

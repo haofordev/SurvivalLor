@@ -17,7 +17,7 @@
  * snapshots, fx (sendNear zone) and broadcasts are per map. Nothing here is saved: a save stores a player inside
  * at their gate (playerToSave), and closing the world or restarting the server ends every dungeon.
  */
-import { dungeonLevel, lairLevel, levelScale, LAIR_BOSS_HP, rewardMult, xpGapMult, DUNGEON_NORMAL_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
+import { dungeonLevel, dungeonLevelAt, lairLevelAt, levelScale, LAIR_BOSS_HP, rewardMult, xpGapMult, DUNGEON_NORMAL_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
 import { leashAllows, leashGiveUp, leashReturning } from './eliteDash'; // agent W (2026-12-18)
 import { randomInt } from 'node:crypto';
 import {
@@ -452,6 +452,9 @@ export class DungeonSystem {
     const rng = mulberry32((d.seed + n * 7919) >>> 0);
     const layout = generateFloor(rng, n);
     const map = new DungeonFloorMap(layout.w, layout.h, layout.terrain);
+    // Rework phase 5: a lair's dungeon takes its level from the zone of the lair (dungeonLevelAt); the admin gate keeps rank 0.
+    const w = this.game.world;
+    const floorLevel = d.kind === 'gate' ? dungeonLevel(d.rank + 1, n) : dungeonLevelAt(d.rank + 1, n, d.x + 0.5, d.y + 0.5, w.w, w.h);
     const f: Floor = {
       dungeonId: d.id,
       n,
@@ -468,14 +471,14 @@ export class DungeonSystem {
       charge: null,
       nextCharge: 0,
       summoned: 0,
-      scale: dungeonScale(n, d.rank),
+      scale: levelScale(floorLevel),
       fighting: false,
       fields: new Map(),
       day: d.day,
       pools: [],
       host: undefined as unknown as Host,
       levelFloor: n,
-      level: dungeonLevel(d.rank + 1, n),
+      level: floorLevel,
       summonKind: 'skeleton',
     };
     f.host = this.floorHost(f);
@@ -583,7 +586,7 @@ export class DungeonSystem {
     const layout = generateLair(site.seed, site.theme, want.count, lairGuards(site.danger));
     const map = new DungeonFloorMap(layout.w, layout.h, layout.terrain);
     const day = this.game.world.day;
-    const level = lairLevel(site.danger);
+    const level = lairLevelAt(site.danger, site.x + 0.5, site.y + 0.5, this.game.world.w, this.game.world.h);
     const guardKinds = Object.entries(theme.guards).filter(([, w]) => (w ?? 0) > 0) as [MonsterKind, number][];
     guardKinds.sort((a, b) => b[1] - a[1]);
     const f: Floor = {

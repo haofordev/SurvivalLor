@@ -4,8 +4,11 @@
  * Size of newly generated worlds. Atlas (2026-12-18): 384 × 384 with regions, rivers, mountains, a city (atlas.ts);
  * before: 192 × 192. Saved worlds keep their size.
  */
-export const MAP_W = 384;
-export const MAP_H = 384;
+/** Rework phase 5 (2026-12-22, zones.ts): 768 × 768, the old 384 × 384 world is the middle start zone. */
+export const MAP_W = 768;
+export const MAP_H = 768;
+/** Side of the start zone, the old world size (mapgen runs the old generator there). */
+export const START_MAP = 384;
 
 export const TICK_HZ = 20; // server simulation rate
 export const SNAPSHOT_HZ = 10; // server -> client snapshot rate

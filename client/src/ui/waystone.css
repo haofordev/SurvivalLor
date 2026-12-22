@@ -1,0 +1,144 @@
+/* Waystone panel, zone banner, hazard chip (rework phase 5, shared/zones.ts). */
+
+.panel-waystone {
+  width: min(440px, 94vw);
+}
+
+.ws-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.ws-here {
+  font-size: 15px;
+  padding: 4px 10px;
+  border-left: 4px solid var(--zc, #888);
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+}
+
+.ws-coins {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(56vh, 460px);
+  overflow-y: auto;
+}
+
+.ws-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 4px solid var(--zc, #888);
+  background: rgba(0, 0, 0, 0.25);
+  opacity: 0.6;
+}
+
+.ws-row.on,
+.ws-row.here {
+  opacity: 1;
+}
+
+.ws-row.here {
+  background: rgba(255, 210, 74, 0.08);
+}
+
+.ws-icon {
+  font-family: var(--emoji);
+  font-size: 20px;
+  width: 26px;
+  text-align: center;
+}
+
+.ws-name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ws-name small {
+  opacity: 0.7;
+  font-size: 11px;
+}
+
+.ws-tag {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ws-tag.muted {
+  opacity: 0.75;
+}
+
+.ws-go {
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
+/* zone banner: tinted by the zone color */
+.banner.banner-zone {
+  border-color: var(--zc, #c8b890);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--zc, #c8b890) 55%, transparent), 0 4px 18px rgba(0, 0, 0, 0.55);
+}
+
+.banner.banner-zone .banner-text {
+  color: color-mix(in srgb, var(--zc, #ffffff) 35%, #ffffff);
+}
+
+.banner-hazard {
+  font-size: clamp(12px, 1.7vmin, 15px);
+  font-weight: 700;
+  color: #ffb4a0;
+}
+
+/* hazard chip under the HUD bars */
+.hazard-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 2px 9px 2px 4px;
+  border-radius: 14px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: help;
+  background: rgba(60, 46, 20, 0.88);
+  border: 2px solid #e8b050;
+  color: #fff0d8;
+}
+
+.hazard-chip .hz-ico {
+  font-family: var(--emoji);
+  font-size: 15px;
+}
+
+.hazard-chip.danger {
+  background: rgba(96, 14, 10, 0.9);
+  border-color: #ff5a46;
+  animation: alertpulse 1.1s ease-in-out infinite alternate;
+}
+
+.hazard-chip.warded {
+  background: rgba(16, 60, 44, 0.9);
+  border-color: #6ae0b0;
+}
+
+.zone-chip-name {
+  opacity: 0.8;
+  font-weight: 600;
+}

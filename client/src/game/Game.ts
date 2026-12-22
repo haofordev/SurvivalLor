@@ -4,6 +4,9 @@
  */
 import { NO_BUILD_KINDS, NO_BUILD_MARGIN, SPRINT_MULT, SPRINT_STAMINA_FRAC, buildRestriction, type BuildSpots } from '../../../shared/index'; // agent W (2026-12-18)
 import { Sprint } from './sprint'; // agent W (2026-12-18)
+import { WAYSTONE_RANGE, ZONES, gateLevelAt, zoneAt, type ZoneId } from '../../../shared/index'; // rework phase 5
+import { ZoneTracker } from './zoneHud';
+import { WaystonePanel } from '../ui/waystone';
 import {
   ATTACK_SLOW_MULT,
   ATTACK_SLOW_SEC,
@@ -288,7 +291,8 @@ type PanelName =
   | 'changelog'
   | 'npc'
   | 'quests'
-  | 'lore';
+  | 'lore'
+  | 'waystone';
 
 /**
  * Isometric camera (2.5D update, 2026-12-17): the game view stays a square (viewSquare, black around it, HUD inside);
@@ -346,6 +350,8 @@ export class Game implements Scene {
   readonly minions = new Map<string, MinionView>();
   readonly hitAt = new Map<string, number>();
   time: TimeState;
+  /** Global weather from the server; `time.weather` is what this player sees (coast zone: coastWeather). */
+  private baseWeather: TimeState['weather'];
   readonly dayFraction: number;
   readonly fx = new FxLayer();
   /** Living NPCs, settlement fixtures and alerts (npcs.ts). */
@@ -375,6 +381,10 @@ export class Game implements Scene {
   dungeon: DungeonView | null;
   /** performance.now() when each landmark arrived (gates count Landmark.sec down from there). */
   readonly landmarkAt = new Map<string, number>();
+  /** Zone of the own player: banner, hazard chip, Shadowlands darkness, gate colors (rework phase 5). */
+  readonly zone: ZoneTracker;
+  private readonly waystonePanel: WaystonePanel;
+  private lastGateWarnAt = -1e9;
 
   // ---- own state
   private readonly you: string;
@@ -523,6 +533,8 @@ export class Game implements Scene {
   private placeTile: { x: number; y: number; ok: boolean; why: string } | null = null;
   private lastWakeAt = -1e9;
   private lastFishAt = -1e9;
+  /** The first frame sets the zone without a banner for the start zone. */
+  private zoneFirst = true;
 
   constructor(parent: HTMLElement, w: Welcome, deps: GameDeps) {
     this.deps = deps;
@@ -557,17 +569,20 @@ export class Game implements Scene {
     }
     this.dungeon = w.dungeon ?? null;
     this.dungeonAt = t0;
+    this.zone = new ZoneTracker(!this.dungeon);
     this.town = w.town ?? null;
     this.you = w.you;
     this.px = w.x;
     this.py = w.y;
     this.me = { ...w.me, inv: normalizeInv(w.me.inv) };
+    this.zone.onSelf(this.me, t0);
     this.talents = talentEffects(this.me.talents ?? {}, this.me.level);
     this.powerStats = this.computeMyPower();
     this.effects = withPower(this.talents, this.powerStats);
     this.setMyStatus(t0Now());
     this.talentSig = `${this.me.level}|${JSON.stringify(this.me.talents ?? {})}`;
     this.time = w.time;
+    this.baseWeather = w.time.weather;
     this.timeAt = performance.now();
     this.cycleSeconds = w.cycleSeconds > 0 ? w.cycleSeconds : 0;
     this.dayFraction = w.dayFraction;
@@ -610,6 +625,18 @@ export class Game implements Scene {
     this.marketPanel = new MarketPanel({ username: this.status.username, getInv, send, orderLimit: () => marketOrderLimit(this.talents) }, close);
     this.playersPanel = new PlayersPanel({ username: this.status.username, send }, close);
     this.tradePanel = new TradePanel({ getInv, send }, close);
+    this.waystonePanel = new WaystonePanel(
+      {
+        attuned: () => this.me.waystones ?? [],
+        coins: () => countItem(this.me.inv, 'coin'),
+        level: () => this.me.level,
+        travel: (to) => {
+          this.closePanels();
+          this.deps.send({ t: 'waystoneTravel', to });
+        },
+      },
+      close,
+    );
     this.gatePanel = new GatePanel((id, floor) => {
       this.closePanels();
       this.deps.send({ t: 'dungeonEnter', id, floor });
@@ -831,6 +858,7 @@ export class Game implements Scene {
       help: new HelpPanel(close, () => this.deps.logout(), () => this.time.day, () => this.togglePanel('changelog')),
       map: this.minimap.panel,
       gate: this.gatePanel,
+      waystone: this.waystonePanel,
       structure: this.structPanel,
       journal: new JournalPanel(getMe, close),
       changelog: new ChangelogPanel(close, () => this.hud.setChangelogNew(false)),
@@ -1156,6 +1184,7 @@ export class Game implements Scene {
   private refreshMover(): void {
     this.mover.boat = countItem(this.me.inv, BOAT_ITEM) > 0;
     this.mover.keys = this.myKeys();
+    this.mover.level = this.me.level;
   }
 
   /** Within SMITH_RANGE of a smith NPC (every item can be upgraded, repaired and reforged there). */
@@ -1318,6 +1347,7 @@ export class Game implements Scene {
     this.trackSkillCds(s.me, now);
     this.me = { ...s.me, inv: normalizeInv(s.me.inv), sel };
     this.refreshMover();
+    this.zone.onSelf(this.me, now);
     const lore = this.me.lore ?? [];
     if (lore.length !== this.loreSig) {
       this.loreSig = lore.length;
@@ -1427,6 +1457,7 @@ export class Game implements Scene {
 
   private updateTime(time: TimeState): void {
     this.time = time;
+    this.baseWeather = time.weather;
     this.timeAt = performance.now();
     const night = isNight(time.t, this.dayFraction);
     const evening = this.isEvening(time.t);
@@ -1708,6 +1739,7 @@ export class Game implements Scene {
         const speed = (now < this.slowUntil ? base * ATTACK_SLOW_MULT : base) * (sprinting ? SPRINT_MULT : 1);
         const step = speed * dt;
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false, this.mover);
+        if (Math.abs(r.x - this.px) + Math.abs(r.y - this.py) < step * 0.3) this.gateBump(dx, dy);
         this.px = r.x;
         this.py = r.y;
       }
@@ -1733,6 +1765,8 @@ export class Game implements Scene {
     this.self.a = this.pa;
     this.self.state = this.selfState();
     this.updateSpeeds(dt);
+    this.zone.update(this.world, this.px, this.py, this.held, now, this.zoneFirst);
+    this.zoneFirst = false;
 
     this.updateHover();
     this.updatePlacement();
@@ -1859,6 +1893,9 @@ export class Game implements Scene {
     this.hud.setBars(me.hp, me.maxHp, me.hunger, me.maxHunger, me.stamina, me.maxStamina, me.shield?.hp ?? 0);
     // Survival readout; fields default for an older server.
     const tm = this.time;
+    // Rework phase 5: players in the coast zone live in its own stormier weather (TimeState.coastWeather).
+    const inCoast = !this.dungeon && zoneAt(this.px, this.py, this.world.w, this.world.h) === 'coast';
+    tm.weather = inCoast && tm.coastWeather ? tm.coastWeather : this.baseWeather;
     this.hud.setSurvival({
       thirst: me.thirst ?? me.maxThirst ?? 1,
       maxThirst: me.maxThirst ?? 1,
@@ -1926,6 +1963,7 @@ export class Game implements Scene {
 
     // Warnings are HUD alert icons now (SelfState.alerts, set on every snapshot).
     this.hud.setSettlement(this.settlementView());
+    this.hud.setHazard(this.zone.hazardView(now));
 
     this.hud.setStory(this.storyView());
     this.hud.setMode(this.placing ? null : this.drinkHint());
@@ -1944,6 +1982,8 @@ export class Game implements Scene {
         const b = this.world.buildings.get(sid);
         if (!b || this.distToTile(b.x, b.y) > INTERACT_RANGE + 1.2) this.structPanel.hide();
       }
+      // Waystone list: walked away from the stone.
+      if (this.waystonePanel.at && Math.hypot(this.waystonePanel.x + 0.5 - this.px, this.waystonePanel.y + 0.5 - this.py) > WAYSTONE_RANGE + 1.2) this.waystonePanel.hide();
       // Gate floor chooser: walked away from the gate.
       const gateId = this.gatePanel.gateId;
       if (gateId) {
@@ -1983,7 +2023,7 @@ export class Game implements Scene {
   private bossInView(): { name: string; hp: number; maxHp: number; phase?: number } | null {
     for (const m of this.monsters.values()) {
       const d = MONSTERS[m.state.kind];
-      if (d?.boss || d?.dungeonBoss) return { name: d.name, hp: m.state.hp, maxHp: m.state.maxHp, phase: m.state.phase };
+      if (d?.boss || d?.dungeonBoss) return { name: m.state.name ?? d.name, hp: m.state.hp, maxHp: m.state.maxHp, phase: m.state.phase };
     }
     return null;
   }
@@ -2215,8 +2255,8 @@ export class Game implements Scene {
     const tool = NODES[kind].tool;
     if (!tool) return;
     const slot = this.me.inv.findIndex((s, i) => i < HOTBAR_SIZE && !!s && !!ITEMS[s.item].gather?.[kind]);
-    const verb = kind === 'tree' ? 'chặt cây' : 'đập đá';
-    this.warn(`${ITEMS[tool].icon} Tay không không ${verb} được: cầm ${ITEMS[tool].name}${slot >= 0 ? ` (phím ${slot + 1})` : ''}`);
+    const verb = kind === 'tree' || kind === 'elder_tree' ? 'chặt cây' : kind === 'rock' || kind.endsWith('_vein') ? 'đập đá' : `lấy ${NODES[kind].name.toLowerCase()}`;
+    this.warn(`${ITEMS[tool].icon} Không ${verb} được: cầm ${ITEMS[tool].name}${slot >= 0 ? ` (phím ${slot + 1})` : ''}`);
   }
 
   /** Nearest chest / house that opens with E within INTERACT_RANGE (houses: of the house tile). */
@@ -2702,7 +2742,7 @@ export class Game implements Scene {
     const d = MONSTERS[m.state.kind];
     if (!d) return null;
     const isBoss = !!(d.boss || d.dungeonBoss || d.nestBoss);
-    if ((d.boss || d.dungeonBoss) && boss && boss.name === d.name) return null; // already in the boss bar
+    if ((d.boss || d.dungeonBoss) && boss && boss.name === (m.state.name ?? d.name)) return null; // already in the boss bar
     const st = m.state;
     return {
       name: d.name,
@@ -2780,7 +2820,7 @@ export class Game implements Scene {
   private interact(fromMouse = false): void {
     if (!this.canAct || this.tradeBusy()) return;
     if (this.placing) return;
-    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen || this.structPanel.isOpen || this.stationPanel.isOpen) {
+    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen || this.waystonePanel.isOpen || this.structPanel.isOpen || this.stationPanel.isOpen) {
       this.closePanels();
       return;
     }
@@ -2904,10 +2944,49 @@ export class Game implements Scene {
     }
     const br = this.brokenBridgeNear();
     if (br) cands.push({ dist: br.dist + 0.5, run: () => this.deps.send({ t: 'bridgeRepair', id: br.id }) });
+    // Waystones (rework phase 5): attune, or open the travel list once attuned.
+    for (const l of this.atlas.locations.values()) {
+      if (l.kind !== 'waystone') continue;
+      const d = Math.hypot(l.x + 0.5 - this.px, l.y + 0.5 - this.py);
+      if (d <= WAYSTONE_RANGE) cands.push({ dist: d, run: () => this.useWaystone(l.x, l.y) });
+    }
     if (!cands.length) return false;
     cands.sort((a, b) => a.dist - b.dist);
     cands[0].run();
     return true;
+  }
+
+  /** E at the waystone on tile (x, y): attune it (C2S waystoneAttune) or open the travel list. */
+  private useWaystone(x: number, y: number): void {
+    const z: ZoneId = zoneAt(x + 0.5, y + 0.5, this.world.w, this.world.h);
+    const def = ZONES[z];
+    if (!(this.me.waystones ?? []).includes(z)) {
+      if (this.me.level < def.gate) {
+        this.warn(`🗿 Cần cấp ${def.gate} để kết nối cột ở ${def.name}`);
+        return;
+      }
+      this.deps.send({ t: 'waystoneAttune' });
+      return;
+    }
+    this.closePanels();
+    this.waystonePanel.openAt(z, x, y);
+  }
+
+  /** Walking into a zone gate the own level does not pass: say which level it needs (at most every 2 s). */
+  private gateBump(dx: number, dy: number): void {
+    const now = performance.now();
+    if (now - this.lastGateWarnAt < 2000 || this.dungeon) return;
+    const tx = Math.floor(this.px + Math.sign(dx) * 0.6);
+    const ty = Math.floor(this.py + Math.sign(dy) * 0.6);
+    for (const [x, y] of [[tx, Math.floor(this.py)], [Math.floor(this.px), ty], [tx, ty]] as const) {
+      if (!this.world.inBounds(x, y) || this.world.terrain[y * this.world.w + x] !== Terrain.ZoneGate) continue;
+      const need = gateLevelAt(x, y, this.world.w, this.world.h);
+      if (this.me.level >= need) return;
+      this.lastGateWarnAt = now;
+      const z = ZONES[zoneAt(x + 0.5, y + 0.5, this.world.w, this.world.h)];
+      toast(`⛩️ Cổng vào ${z.icon} ${z.name}: cần cấp ${need} (bạn cấp ${this.me.level})`, 'error', 2500);
+      return;
+    }
   }
 
   private enterLair(l: LairState): void {

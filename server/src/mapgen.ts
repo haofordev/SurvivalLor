@@ -19,6 +19,10 @@
  *    island only by boat; then 2–3 bridges start broken where that keeps everything reachable.
  *
  * Everything is deterministic from the seed (the atlas is not saved; World regenerates it on load).
+ *
+ * Zones (rework phase 5, 2026-12-22, shared/zones.ts): at the default MAP_W × MAP_H this generator runs at
+ * START_MAP × START_MAP for the start zone only; mapgenZones.ts pastes it into the middle of the big map and builds the
+ * ring zones, the celestial sea, the zone gates and the zone places around it (generateMap picks).
  */
 import {
   BIOMES,
@@ -44,6 +48,7 @@ import {
   REGION_CELL,
   REGION_ORDER,
   SEA_EDGE,
+  START_MAP,
   SURVIVAL_NODE_DENSITY,
   TREASURES,
   Terrain,
@@ -59,12 +64,13 @@ import {
   type RegionId,
   type TreasureTier,
 } from '../../shared/index';
+import { generateZoneWorld } from './mapgenZones';
 import type { Atlas, AtlasBuilding, BridgeSite, DoorSite, LairSite, NoteSite, NpcSite, Tile } from './atlasTypes';
 
 export type { Tile } from './atlasTypes';
 
 /** Bump when generation changes in a way that moves things (saved with the world; a mismatch is logged on load). */
-export const MAPGEN_VERSION = 1;
+export const MAPGEN_VERSION = 2;
 
 /** Deterministic PRNG in [0, 1). */
 export function mulberry32(seed: number): () => number {
@@ -77,7 +83,7 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-function hash2(ix: number, iy: number, seed: number): number {
+export function hash2(ix: number, iy: number, seed: number): number {
   let h = Math.imul(ix, 0x27d4eb2d) ^ Math.imul(iy, 0x165667b1) ^ Math.imul(seed, 0x9e3779b1);
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
@@ -192,7 +198,7 @@ export function walkableTerrain(t: Terrain): boolean {
 }
 
 /** Ground a home core, structure or node may stand on (shared buildableTerrain minus DungeonFloor). */
-function groundTerrain(t: Terrain): boolean {
+export function groundTerrain(t: Terrain): boolean {
   return t === Terrain.Grass || t === Terrain.Sand || t === Terrain.Forest || t === Terrain.Rocky || t === Terrain.Farmland;
 }
 
@@ -322,25 +328,25 @@ const LAIR_APART = 16;
 const ROAD_HOME_GAP = 3;
 
 // Occupancy flags.
-const OCC_LOC = 1; // inside a stamped location (no other location, no home)
-const OCC_BLD = 2; // building footprint (walls + floor)
-const OCC_KEEP = 4; // keep free of nodes (door aprons, entrances, NPCs, chest spots, plazas)
-const OCC_ROAD = 8;
-const OCC_NOBLOCK = 16; // no blocking node (settlement grounds, passes, home surroundings)
+export const OCC_LOC = 1; // inside a stamped location (no other location, no home)
+export const OCC_BLD = 2; // building footprint (walls + floor)
+export const OCC_KEEP = 4; // keep free of nodes (door aprons, entrances, NPCs, chest spots, plazas)
+export const OCC_ROAD = 8;
+export const OCC_NOBLOCK = 16; // no blocking node (settlement grounds, passes, home surroundings)
 
 // Water kinds.
-const WK_SEA = 1;
-const WK_RIVER = 2;
-const WK_LAKE = 3;
+export const WK_SEA = 1;
+export const WK_RIVER = 2;
+export const WK_LAKE = 3;
 
-const DIRS4 = [
+export const DIRS4 = [
   [1, 0],
   [-1, 0],
   [0, 1],
   [0, -1],
 ] as const;
 
-interface Loc {
+export interface Loc {
   loc: MapLocation;
   buildings: AtlasBuilding[];
   /** Free walkable tiles of the place for NPCs / chests (filled while stamping). */
@@ -395,6 +401,11 @@ const DESC: Record<LocationKind, string> = {
   bridge: 'Cây cầu bắc qua sông.',
   pass: 'Lối đi hẹp xuyên qua dãy núi.',
   island: 'Hòn đảo giữa hồ, chỉ tới được bằng thuyền.',
+  waystone: 'Cột đá cổ khắc ký tự sáng. Chạm vào để ghi nhớ, rồi dịch chuyển giữa các cột đã nhớ.',
+  outpost: 'Tiền đồn của người sống sót: lính gác, thương nhân, thầy thuốc, thợ rèn.',
+  zone_boss: 'Hang của chúa vùng. Chỉ nên tới khi đủ mạnh.',
+  dock: 'Bến thuyền nhỏ. Có thuyền thì ra biển được.',
+  zone_gate: 'Cổng đá giữa hai vùng. Chưa đủ cấp thì không qua được.',
 };
 
 const RESOURCES: Partial<Record<LocationKind, string[]>> = {
@@ -413,7 +424,7 @@ const RESOURCES: Partial<Record<LocationKind, string[]>> = {
 
 // ---------------------------------------------------------------- The generator
 
-class Gen {
+export class Gen {
   readonly w: number;
   readonly h: number;
   readonly ter: Uint8Array;
@@ -443,8 +454,10 @@ class Gen {
   chestSpots = {} as Record<TreasureTier, Tile[]>;
   /** Node kind index + 1 per tile (0 = none). */
   readonly nodes: Uint8Array;
-  private readonly usedNames = new Map<string, number>();
-  private nextBuilding = 1;
+  readonly usedNames = new Map<string, number>();
+  nextBuilding = 1;
+  /** Tiles reached only by boat (the lake island; zone worlds add the celestial islands). */
+  boatOnly: (x: number, y: number) => boolean = (x, y) => Math.hypot(x + 0.5 - this.island.x, y + 0.5 - this.island.y) < this.island.r + 2;
 
   constructor(
     readonly seed: number,
@@ -1930,33 +1943,37 @@ class Gen {
       kept.push(c);
     }
     for (const L of this.locs) L.lairSpots = [];
-    kept.forEach((c, k) => {
-      c.L.lairSpots.push(c.sp);
-      const theme = c.sp.theme;
-      const def = LAIR_THEMES[theme];
-      const prefix = def.name.split(' {loc}')[0];
-      const name = c.L.loc.name.startsWith(prefix + ' ') ? c.L.loc.name : def.name.replace('{loc}', c.L.loc.name);
-      const objective: LairObjective = def.objectives[Math.floor(rng() * def.objectives.length)];
-      const lair: LairSite = {
-        id: `lr${k + 1}`,
-        loc: c.L.loc.id,
-        name,
-        theme,
-        objective,
-        danger: 1,
-        hidden: c.L.loc.hidden,
-        x: c.sp.x,
-        y: c.sp.y,
-        seed: (hash2(c.sp.x, c.sp.y, this.seed) * 0x7fffffff) | 0,
-      };
-      if (c.L.loc.kind === 'hospital') lair.story = true;
-      this.lairs.push(lair);
-      c.L.loc.lairs = [...(c.L.loc.lairs ?? []), lair.id];
-      c.L.loc.hostile = true;
-      this.keep(c.sp.x, c.sp.y);
-      for (const [dx, dy] of DIRS4) this.keep(c.sp.x + dx, c.sp.y + dy);
-    });
+    kept.forEach((c) => this.makeLair(c.L, c.sp, rng));
     // Unused spots of hostile places: they stay hostile (monsters around) but have no lair.
+  }
+
+  /** A lair record at spot sp of host L (id lr<n>, next number). */
+  makeLair(L: Loc, sp: { x: number; y: number; theme: LairTheme }, rng: () => number): LairSite {
+    L.lairSpots.push(sp);
+    const theme = sp.theme;
+    const def = LAIR_THEMES[theme];
+    const prefix = def.name.split(' {loc}')[0];
+    const name = L.loc.name.startsWith(prefix + ' ') ? L.loc.name : def.name.replace('{loc}', L.loc.name);
+    const objective: LairObjective = def.objectives[Math.floor(rng() * def.objectives.length)];
+    const lair: LairSite = {
+      id: `lr${this.lairs.length + 1}`,
+      loc: L.loc.id,
+      name,
+      theme,
+      objective,
+      danger: 1,
+      hidden: L.loc.hidden,
+      x: sp.x,
+      y: sp.y,
+      seed: (hash2(sp.x, sp.y, this.seed) * 0x7fffffff) | 0,
+    };
+    if (L.loc.kind === 'hospital') lair.story = true;
+    this.lairs.push(lair);
+    L.loc.lairs = [...(L.loc.lairs ?? []), lair.id];
+    L.loc.hostile = true;
+    this.keep(sp.x, sp.y);
+    for (const [dx, dy] of DIRS4) this.keep(sp.x + dx, sp.y + dy);
+    return lair;
   }
 
   /** Dangers: region base + distance from the nearest home site; friendly places 0. */
@@ -2684,7 +2701,7 @@ class Gen {
   }
 
   requiredPoints(): { tile: number; island: boolean; what: string }[] {
-    const isIsland = (x: number, y: number) => Math.hypot(x + 0.5 - this.island.x, y + 0.5 - this.island.y) < this.island.r + 2;
+    const isIsland = this.boatOnly;
     const out: { tile: number; island: boolean; what: string }[] = [];
     const push = (x: number, y: number, what: string) => out.push({ tile: this.idx(x, y), island: isIsland(x, y), what });
     for (const s of this.homes) push(s.x, s.y, 'home');
@@ -2741,7 +2758,7 @@ class Gen {
         }
         return null;
       };
-      const isl = (x: number, y: number) => Math.hypot(x + 0.5 - this.island.x, y + 0.5 - this.island.y) < this.island.r + 2;
+      const isl = this.boatOnly;
       for (const l of this.lairs) {
         if (r0[this.idx(l.x, l.y)] || isl(l.x, l.y)) continue;
         const to = move(l.x, l.y);
@@ -2783,7 +2800,7 @@ class Gen {
     for (const kind of Object.keys(this.chestSpots) as TreasureTier[]) {
       this.chestSpots[kind] = this.chestSpots[kind].filter((c) => {
         const i = this.idx(c.x, c.y);
-        return r[i] || (boatR[i] && Math.hypot(c.x + 0.5 - this.island.x, c.y + 0.5 - this.island.y) < this.island.r + 2);
+        return r[i] || (boatR[i] && this.boatOnly(c.x, c.y));
       });
     }
     this.notes = this.notes.filter((n) => r[this.idx(n.x, n.y)] || boatR[this.idx(n.x, n.y)]);
@@ -3014,7 +3031,7 @@ function passable(t: number, boat: boolean): boolean {
   return true;
 }
 
-const NODE_BLOCKS: boolean[] = [false, ...(Object.keys(NODES) as NodeKind[]).map((k) => NODES[k].blocks)];
+export const NODE_BLOCKS: boolean[] = [false, ...(Object.keys(NODES) as NodeKind[]).map((k) => NODES[k].blocks)];
 
 /** 4-neighbour flood fill from `starts`. `nodes` = node kind index + 1 per tile (blocking ones block when useNodes). */
 export function bfsReach(ter: Uint8Array, nodes: Uint8Array | null, w: number, h: number, starts: number[], boat: boolean, useNodes: boolean): Uint8Array {
@@ -3165,6 +3182,12 @@ function astar(cost: Float32Array, w: number, h: number, a: number, b: number): 
 
 // ---------------------------------------------------------------- Entry
 
+/**
+ * The map of a seed. At the default size (MAP_W × MAP_H, larger than START_MAP) it is the zone world (mapgenZones.ts:
+ * the old generator in the middle START_MAP square, eight ring zones and the celestial sea around it); any other size
+ * runs the old single-zone generator alone (tests, small worlds).
+ */
 export function generateMap(seed: number, w = MAP_W, h = MAP_H): GeneratedMap {
+  if (w === MAP_W && h === MAP_H && w > START_MAP && h > START_MAP) return generateZoneWorld(seed >>> 0, w, h);
   return new Gen(seed >>> 0, w, h).run();
 }

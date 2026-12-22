@@ -41,12 +41,20 @@ export const Terrain = {
   BrokenBridge: 14,
   LockedDoor: 15,
   Farmland: 16,
+  // Zones (rework phase 5, zones.ts): Lava (walkable, burns), ZoneGate (walkable for players with level >= the zone's
+  // gate, never for monsters), Bog (swamp mud: slow ×BOG_SPEED, poisons unwarded).
+  Lava: 17,
+  ZoneGate: 18,
+  Bog: 19,
 } as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
 /** herb, mushroom, clay, sand (survival 2026-12-18, survival.ts): gathered by hand or any tool. */
 /** iron_vein, copper_vein (atlas 2026-12-18): mountain ores, need a pickaxe. */
-export type NodeKind = 'tree' | 'rock' | 'bush' | 'herb' | 'mushroom' | 'clay' | 'sand' | 'iron_vein' | 'copper_vein';
+export type NodeKind =
+  | 'tree' | 'rock' | 'bush' | 'herb' | 'mushroom' | 'clay' | 'sand' | 'iron_vein' | 'copper_vein'
+  // Zone nodes (rework phase 5, zones.ts ZONES[].node).
+  | 'elder_tree' | 'silver_vein' | 'bog_lotus' | 'frost_crystal' | 'sun_cactus' | 'coral' | 'obsidian_vein' | 'shadow_bloom' | 'star_crystal';
 /**
  * nest_lord = Chúa ổ: a monster nest's boss, out once the nest's guards are all dead (see NestSystem).
  * skeleton, bat, dungeon_lord (2026-12-17): dungeon monsters (dungeon.ts); dungeon_lord is the boss of every dungeon floor.
@@ -113,6 +121,9 @@ export type BuildingType =
   | CraftStation;
 
 export type ItemId =
+  // Zone materials and hazard wards (rework phase 5, zones.ts).
+  | 'heartwood' | 'silver_ore' | 'bog_resin' | 'frost_shard' | 'sunstone' | 'pearl' | 'obsidian' | 'void_shard' | 'starshard'
+  | 'ward_bog' | 'ward_frost' | 'ward_sun' | 'ward_ember' | 'ward_light' | 'ward_air'
   | 'wood'
   | 'stone'
   | 'fiber'

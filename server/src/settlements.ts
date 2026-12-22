@@ -224,7 +224,8 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
     const inRoom = (list: Tile[]) => (list.length ? claim(list, list[Math.floor(list.length / 2)]!.x + 0.5, list[Math.floor(list.length / 2)]!.y + 0.5) : null);
     // Everybody gets a tile of their own for every purpose (at least 1 tile apart): indoors, else the nearest free ground.
     const spare = () => claim(plaza, cx, cy) ?? claim(tiles, cx, cy);
-    const home = inRoom(room) ?? inRoom(indoors);
+    // No building (zone outposts, rework phase 5): a free tile of its own near its post.
+    const home = inRoom(room) ?? inRoom(indoors) ?? claim(outdoor, site.x, site.y) ?? claim(tiles, site.x, site.y);
     const safe = def.fighter ? null : inRoom(rooms.length ? rooms[(i + 1) % rooms.length]! : []) ?? inRoom(indoors) ?? spare();
     const square = spare();
     const g = gates[i % gates.length] ?? { x: site.x, y: site.y };

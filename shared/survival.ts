@@ -68,6 +68,7 @@
  * an input stack, an output stack, fuel units, progress; runs while the world is open, whether the owner is online or not.
  */
 import type { BuildingType, ItemId } from './types';
+import { zoneAt } from './zones';
 
 // ---------------------------------------------------------------- vitals
 
@@ -77,8 +78,10 @@ export const THIRST_DAMAGE_FRAC = 0.01; // of max hp per second at 0 thirst
 export const LAKE_SICK_CHANCE = 0.2;
 /** Water tiles within this many tiles of the map edge are sea (salt water): not drinkable, bottles do not fill. */
 export const SEA_EDGE = 8;
+/** Also every water tile of the Celestial Isles (rework phase 5): the open sea the islands float in. */
 export function isSeaWater(tx: number, ty: number, w: number, h: number): boolean {
-  return tx < SEA_EDGE || ty < SEA_EDGE || tx >= w - SEA_EDGE || ty >= h - SEA_EDGE;
+  if (tx < SEA_EDGE || ty < SEA_EDGE || tx >= w - SEA_EDGE || ty >= h - SEA_EDGE) return true;
+  return zoneAt(tx + 0.5, ty + 0.5, w, h) === 'celestial';
 }
 
 export const REST_MAX = 100;

@@ -43,6 +43,9 @@ import { DungeonSystem } from './dungeons';
 import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
 import { cancelJob, handleNpcForge, handleRepairItem, handleSmithCancel, handleSmithCraft, updateSmithing } from './smithing';
 import { HouseSystem } from './houses';
+import { HazardSystem } from './hazards';
+import { ZoneBossSystem } from './zoneBosses';
+import { handleWaystoneAttune, handleWaystoneTravel } from './waystones';
 import { log, logError } from './log';
 import type { GeneratedMap } from './mapgen';
 import { Market } from './market';
@@ -55,6 +58,7 @@ import { serializeWorld, type WorldExtras } from './persist';
 import {
   createPlayer,
   ensureValidPosition,
+  moverOf,
   handleChat,
   handleCraft,
   handleDrink,
@@ -211,6 +215,10 @@ export class Game {
   /** World events (agent W 2026-12-18, events.ts). */
   readonly events: EventSystem;
   readonly traders: TraderSystem; // economy round (agent E): NPC trader stock
+  /** Zone hazards (rework phase 5, hazards.ts). */
+  readonly hazards: HazardSystem;
+  /** Regional bosses (rework phase 5, zoneBosses.ts). */
+  readonly zoneBosses: ZoneBossSystem;
   open = false;
   private readonly saveConfig: () => Promise<void>;
   private readonly resetHook?: (by: string, newMap: boolean) => Promise<void>;
@@ -252,6 +260,8 @@ export class Game {
     this.bridges = new BridgeSystem(this);
     this.events = new EventSystem(this); // agent W
     this.traders = new TraderSystem(this); // economy round (agent E)
+    this.hazards = new HazardSystem(this);
+    this.zoneBosses = new ZoneBossSystem(this);
     const ex = opts.extras ?? {};
     const loadPart = (name: string, fn: () => void): void => {
       try {
@@ -465,6 +475,7 @@ export class Game {
       t: Math.round(this.world.t * 1e5) / 1e5,
       bloodMoon: this.blood.isBloodDay(this.world.day),
       weather: this.weather.kind,
+      coastWeather: this.weather.coastKind,
       weatherLeft: Math.max(0, Math.round(this.weather.left)),
       env: Math.round(worldEnv(this) * 10) / 10,
       ...(nightSkipActive(this) ? { fastNight: true } : {}),
@@ -560,7 +571,7 @@ export class Game {
     } catch (err) {
       logError(`Could not give ${p.name} a house:`, err);
     }
-    ensureValidPosition(this.world, p);
+    ensureValidPosition(this.world, p, moverOf(p)); // a boat keeps them on water, their level on a gate
     p.danger = false;
     p.hunterAcc = 0;
     p.huntersSent = 0;
@@ -749,6 +760,11 @@ export class Game {
         return handleUse(this, s, p, m);
       case 'drink':
         return handleDrink(this, s, p);
+      // Zones (rework phase 5, waystones.ts)
+      case 'waystoneAttune':
+        return handleWaystoneAttune(this, s, p);
+      case 'waystoneTravel':
+        return handleWaystoneTravel(this, s, p, m);
       // Survival 2026-12-18 (survival.ts)
       case 'sleep':
         return handleSleep(this, s, p);
@@ -1178,9 +1194,11 @@ export class Game {
 
     this.weather.update(dt);
     updateVitals(this, dt);
+    this.hazards.tick(dt);
     this.beats.update(dt);
     this.blood.update();
     this.boss.update();
+    this.zoneBosses.update(dt);
     this.minions.update(dt);
     this.mobs.update(dt);
     this.events.update(dt); // agent W: world events

@@ -5,7 +5,7 @@
  * through core storage and swaps, the market refusing an upgraded item, and sanitizeSlots keeping lvl across save / load.
  * Stamina: slow regen after hits, food and the water flask (sold in the shop) restore it, drinking at water.
  */
-import { isSeaWater } from '../../shared/index';
+import { isSeaWater, zoneAt } from '../../shared/index';
 import {
   DRINK_COOLDOWN_SEC,
   DRINK_RANGE,
@@ -169,7 +169,14 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     admin.send({ t: 'admin', cmd: 'teleport', x, y, name: NAME });
     await shopper.waitFor('correct', (m) => Math.hypot(m.x - x, m.y - y) < 3, { since: mark });
   }
+  /** Living NPCs walk: stand next to where the trader is now. */
+  async function nearTrader(): Promise<void> {
+    const snap = await shopper.waitFor('snap', (m) => !!m.npcs?.some((x) => x.id === trader.id), { since: shopper.mark() });
+    const at = snap.npcs!.find((x) => x.id === trader.id)!;
+    if (Math.hypot(at.x - shopper.pos.x, at.y - shopper.pos.y) > 1.2) await teleportShopper(at.x + 0.6, at.y);
+  }
   async function openTrader(): Promise<Msg<'trader'>> {
+    await nearTrader();
     const mark = shopper.mark();
     shopper.send({ t: 'traderOpen', npc: trader.id });
     return shopper.waitFor('trader', (m) => m.npc === trader.id, { since: mark });
@@ -177,7 +184,9 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   const waterOf = (v: Msg<'trader'>) => v.stock.find((e) => e.item === 'water')!;
 
   await step('shop: refused away from a trader; next to one, buying costs traderBuyTotal and takes from its stock', async () => {
-    const t = shopperWelcome.npcs?.find((n) => n.role === 'trader');
+    // Rework phase 5: prefer a start-zone trader (outpost traders sit in level-gated zones).
+    const traders = shopperWelcome.npcs?.filter((n) => n.role === 'trader') ?? [];
+    const t = traders.find((n) => zoneAt(n.x, n.y, shopperWelcome.w, shopperWelcome.h) === 'start') ?? traders[0];
     assert(t, 'the shopper knows no trader');
     trader = t;
     await give('coin', 100);
@@ -194,7 +203,11 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     const coins0 = count('coin');
     const water0 = count('water');
     const mark = shopper.mark();
-    const text = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 2, npc: trader.id }), 'Đã mua');
+    const text = await expectOk(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 2, npc: trader.id }), 'Đã mua').catch(async (err) => {
+      const sn = await shopper.waitFor('snap', () => true, { since: shopper.mark() });
+      const tn = sn.npcs?.find((x) => x.id === trader.id);
+      throw new Error(`${(err as Error).message}; shopper ${shopper.pos.x.toFixed(1)},${shopper.pos.y.toFixed(1)} trader ${tn ? `${tn.x.toFixed(1)},${tn.y.toFixed(1)}` : 'not in snap'} (welcome ${trader.x},${trader.y})`);
+    });
     await shopper.waitMe((me) => countItem(me.inv, 'coin') === coins0 - cost && countItem(me.inv, 'water') === water0 + 2, { since: mark });
     const v2 = await shopper.waitFor('trader', (m) => m.npc === trader.id && waterOf(m).stock === w.stock - 2, { since: mark });
     const refused = await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: SHOP_MAX_QTY, npc: trader.id }), /chỉ còn/);

@@ -17,6 +17,7 @@
  */
 import {
   lairLevel,
+  lairLevelAt,
   rewardMult,
   MASTERY_XP,
   DUNGEON_FLOORS,
@@ -107,9 +108,9 @@ export function lairGear(danger: number): 'dungeon_boss' | 'boss' | 'final_boss'
  * (scrollTiers, chance × scroll_seeker), an evolution scroll (rollEvoScroll 'nest_boss'), a blueprint
  * (blueprintTiers), an equipment piece (lairGear), a smithing plan and rare materials (worldLevel.ts); coins and XP × rewardMult) + LAIR_THEMES.extra, and the story lair's lab_keycard unless `hasKeycard`.
  */
-export function rollLairClaim(site: LairSite, p: Player, hasKeycard: boolean, rand: () => number = Math.random): LairClaimRoll {
+export function rollLairClaim(site: LairSite, p: Player, hasKeycard: boolean, rand: () => number = Math.random, lairLv?: number): LairClaimRoll {
   const r = lairReward(site.danger);
-  const level = lairLevel(site.danger);
+  const level = lairLv ?? lairLevel(site.danger); // rework phase 5: lairLevelAt (zone of the lair) from the server
   const k = rewardMult(p.level, level);
   const slots: Slot[] = [];
   const add = (item: ItemId, qty: number) => {
@@ -498,7 +499,7 @@ export class LairSystem {
       game.toast(s, 'Hãy đến lối vào ổ quái để nhận thưởng', 'error');
       return;
     }
-    const roll = rollLairClaim(site, p, p.inv.some((x) => x?.item === 'lab_keycard'));
+    const roll = rollLairClaim(site, p, p.inv.some((x) => x?.item === 'lab_keycard'), Math.random, lairLevelAt(site.danger, site.x + 0.5, site.y + 0.5, this.game.world.w, this.game.world.h));
     // All or nothing: the whole reward must fit (nothing is ever lost to a full bag; the claim stays open).
     const copy = p.inv.map((x) => (x ? { ...x } : null));
     if (roll.slots.some((sl) => putRolled(copy, sl) > 0)) {

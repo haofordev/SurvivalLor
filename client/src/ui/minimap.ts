@@ -28,7 +28,15 @@ import {
   Terrain,
   getBit,
   regionAt,
+  CELESTIAL_RADIUS,
+  RING_ORDER,
+  START_FRAC,
+  ZONES,
+  gateLevelAt,
+  zoneAt,
 } from '../../../shared/index';
+import { PALETTES, ZONE_TERRAIN_MAP, zoneGrid, zoneOfTile } from '../game/zonePalette';
+import { ZONE_ORDER as ZONE_ORDER_IDS } from '../../../shared/index';
 import type { BiomeId, DungeonView, LairState, LocationKind, MapLocation, NpcState, QuestView } from '../../../shared/index';
 import { gateLeft, type Scene } from '../game/render';
 import { emojiSprite } from '../game/sprites';
@@ -45,14 +53,18 @@ import './atlas.css';
 /** What the map reads from the game (Game satisfies it; `atlas` is C1's game.atlas, missing on old builds). */
 export type MapScene = Pick<
   Scene,
-  'world' | 'self' | 'players' | 'landmarks' | 'time' | 'username' | 'townId' | 'home' | 'nameOf' | 'dungeon' | 'landmarkAt'
+  'world' | 'self' | 'players' | 'landmarks' | 'time' | 'username' | 'townId' | 'home' | 'nameOf' | 'dungeon' | 'landmarkAt' | 'zone'
 > & { readonly atlas?: ClientAtlas | null; readonly live?: LiveNpcs };
 
 type RGB = [number, number, number];
 type G = CanvasRenderingContext2D;
 
-/** Pixels per tile of the pre-rendered terrain. */
+/** Pixels per tile of the pre-rendered terrain (big worlds: fewer, 768² × 2² px ≈ 9 MB instead of 38 MB). */
 const BASE_PX = 4;
+const BASE_PX_BIG = 2;
+function basePx(world: { w: number; h: number }): number {
+  return Math.max(world.w, world.h) > 512 ? BASE_PX_BIG : BASE_PX;
+}
 const REDRAW_MS = 100;
 /** Big map zoom, CSS px per tile. */
 const MAX_PPT = 12;
@@ -190,7 +202,8 @@ export class Minimap {
     if (now - this.lastDraw < REDRAW_MS) return;
     this.lastDraw = now;
     const self = this.sc.self;
-    const ct = `${Math.floor(self.x)}, ${Math.floor(self.y)}`;
+    const zi = this.sc.dungeon || !zoneGrid(this.sc.world) ? null : ZONES[zoneOfTile(this.sc.world, Math.floor(self.x), Math.floor(self.y))];
+    const ct = `${zi ? `${zi.icon} ` : ''}${Math.floor(self.x)}, ${Math.floor(self.y)}`;
     if (ct !== this.coordText) {
       this.coordText = ct;
       this.coords.textContent = ct;
@@ -253,7 +266,7 @@ export class Minimap {
     g.fillStyle = sc.dungeon ? '#0b0a10' : SEA;
     g.fillRect(0, 0, cam.W, cam.H);
     g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = cssPpt > BASE_PX ? 'low' : 'high';
+    g.imageSmoothingQuality = cssPpt > basePx(world) ? 'low' : 'high';
     worldMatrix(g, cam);
     g.drawImage(this.base, 0, 0, world.w, world.h);
     const fog = this.fogCanvas();
@@ -272,6 +285,9 @@ export class Minimap {
       return;
     }
     const atlas = sc.atlas ?? null;
+    /** p: priority when labels collide (higher wins; lower ones are skipped). */
+    const labels: { x: number; y: number; t: string; sub?: string; color: string; size: number; p?: number }[] = [];
+    if (zoneGrid(world)) drawZoneOverlay(g, cam, u, full, cssPpt, world, labels);
 
     // Own core: claim circle; days 1..EARLY_DAYS also the safe ring.
     const home = sc.home;
@@ -298,8 +314,6 @@ export class Minimap {
     }
 
     // Broken bridges.
-    /** p: priority when labels collide (higher wins; lower ones are skipped). */
-    const labels: { x: number; y: number; t: string; sub?: string; color: string; size: number; p?: number }[] = [];
     if (atlas) {
       for (const b of atlas.bridges.values()) {
         if (!b.broken) continue;
@@ -343,8 +357,12 @@ export class Minimap {
           g.fill();
           g.stroke();
         }
-        g.fillStyle = loc.friendly ? 'rgba(20,60,24,0.82)' : loc.hostile ? 'rgba(70,14,10,0.82)' : 'rgba(20,16,10,0.78)';
-        g.strokeStyle = loc.friendly ? '#8be07a' : loc.hostile ? '#ff6a50' : 'rgba(255,240,200,0.75)';
+        // Zone places (rework phase 5): an attuned waystone glows blue, a gate is red / teal by the own level.
+        const ws = loc.kind === 'waystone' ? sc.zone.attuned.has(zoneAt(loc.x + 0.5, loc.y + 0.5, world.w, world.h)) : null;
+        const gateNeed = loc.kind === 'zone_gate' ? gateLevelAt(loc.x, loc.y, world.w, world.h) : 0;
+        const gateOk = loc.kind === 'zone_gate' ? sc.zone.level >= gateNeed : null;
+        g.fillStyle = ws ? 'rgba(14,40,70,0.9)' : loc.friendly ? 'rgba(20,60,24,0.82)' : loc.hostile ? 'rgba(70,14,10,0.82)' : 'rgba(20,16,10,0.78)';
+        g.strokeStyle = ws ? '#7ac8ff' : gateOk === false ? '#ff6a50' : gateOk ? '#6ae0c0' : loc.friendly ? '#8be07a' : loc.hostile ? '#ff6a50' : 'rgba(255,240,200,0.75)';
         g.lineWidth = 1.2 * u;
         g.beginPath();
         g.arc(lx, ly, size * 0.62, 0, Math.PI * 2);
@@ -352,7 +370,10 @@ export class Minimap {
         g.stroke();
         emoji(g, kd.icon, lx, ly, size * 0.92);
         if (hits) hits.push({ x: lx, y: ly, r: size * 0.62, kind: 'loc', id: loc.id });
-        if (full && kd.rank >= minRank) {
+        if (ws !== null && full && cssPpt >= 1.2) labels.push({ x: lx, y: ly + size * 0.62 + 24 * u, t: ws ? '✨ đã kết nối' : 'chưa kết nối', color: ws ? '#a8dcff' : '#bdb4a4', size: 10 * u, p: 30 });
+        if (loc.kind === 'zone_gate') {
+          if (full && cssPpt >= 2) labels.push({ x: lx, y: ly + size * 0.62 + 11 * u, t: `Cấp ${gateNeed}`, color: gateOk ? '#a8ffe8' : '#ff9a8a', size: (full ? 11 : 9) * u, p: 75 });
+        } else if (full && kd.rank >= minRank) {
           labels.push({ x: lx, y: ly + size * 0.62 + 12 * u, t: loc.name, color: loc.friendly ? '#c8f5b8' : loc.hostile ? '#ffc0b0' : '#f6ecd4', size: (kd.rank >= 4 ? 13 : 11) * u, p: 20 + kd.rank * 10 });
         }
       }
@@ -992,6 +1013,18 @@ function locationCard(l: MapLocation, a: ClientAtlas, s: MapScene): HTMLElement[
     const p = a.locations.get(l.parent);
     if (p) out.push(row('Thuộc', p.name));
   }
+  if (zoneGrid(s.world)) {
+    const z = ZONES[zoneAt(l.x + 0.5, l.y + 0.5, s.world.w, s.world.h)];
+    out.push(row('Vùng', `${z.icon} ${z.name} · cấp ${z.min}–${z.max}`));
+    if (l.kind === 'waystone') {
+      const on = s.zone.attuned.has(z.id);
+      out.push(row('Cột dịch chuyển', on ? '✨ Đã kết nối' : s.zone.level < z.gate ? `🔒 Cần cấp ${z.gate}` : 'Chưa kết nối: tới gần bấm E', on ? 'good' : ''));
+    }
+    if (l.kind === 'zone_gate') {
+      const need = gateLevelAt(l.x, l.y, s.world.w, s.world.h);
+      out.push(row('Cổng vùng', s.zone.level >= need ? `✔ Cấp ${need}: bạn đi qua được` : `🔒 Cần cấp ${need} (bạn cấp ${s.zone.level})`, s.zone.level >= need ? 'good' : 'bad'));
+    }
+  }
   if (l.friendly) out.push(row('Người', '🤝 Có người sống sót', 'good'));
   if (l.hostile) out.push(row('Quái', '⚠ Nhiều quái', 'bad'));
   const dist = Math.round(Math.hypot(l.x + 0.5 - s.self.x, l.y + 0.5 - s.self.y));
@@ -1115,7 +1148,17 @@ function legend(): HTMLElement[] {
       el('span', {}, [swatch(MAP_PAL[Terrain.Wall]), 'Nhà cửa']),
       el('span', {}, [swatch(MAP_PAL[Terrain.Farmland]), 'Ruộng']),
       el('span', {}, [swatch(MAP_PAL[Terrain.Sand]), 'Cát']),
+      el('span', {}, [swatch(ZONE_TERRAIN_MAP[Terrain.Lava]), 'Dung nham']),
+      el('span', {}, [swatch(ZONE_TERRAIN_MAP[Terrain.Bog]), 'Bùn đầm']),
+      el('span', {}, [swatch(ZONE_TERRAIN_MAP[Terrain.ZoneGate]), 'Cổng vùng']),
     ]),
+    el('h4', { text: 'Vùng' }),
+    el(
+      'div',
+      { class: 'legend-kinds' },
+      ZONE_ORDER_IDS.map((id) => el('span', { title: ZONES[id].desc }, [el('span', { class: 'legend-emoji', text: ZONES[id].icon }), `${ZONES[id].name} ${ZONES[id].min}–${ZONES[id].max}`])),
+    ),
+    el('div', { class: 'legend-sub', text: 'Đường nét đứt: ranh giới vùng. ⛩️ Cổng vùng chỉ mở cho người đủ cấp (đỏ: chưa đủ). 🗿 viền xanh: cột dịch chuyển đã kết nối.' }),
     el('div', { class: 'legend-sub legend-foot', text: 'Kéo để di chuyển · lăn chuột / chụm 2 ngón để phóng to · bấm một địa điểm để xem · M hoặc Esc để đóng' }),
   ];
 }
@@ -1359,7 +1402,8 @@ function selfArrow(g: G, x: number, y: number, a: number, s: number, u: number, 
 function renderTerrain(world: MapScene['world']): HTMLCanvasElement {
   const W = world.w;
   const H = world.h;
-  const K = BASE_PX;
+  const K = basePx(world);
+  const zg = zoneGrid(world);
   const c = document.createElement('canvas');
   c.width = W * K;
   c.height = H * K;
@@ -1375,7 +1419,8 @@ function renderTerrain(world: MapScene['world']): HTMLCanvasElement {
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       const t = ter[i];
-      let rgb: RGB = MAP_PAL[t] ?? MAP_PAL[Terrain.Grass];
+      const zp = zg ? ZONES[ZONE_ORDER_IDS[zg[i]]].palette : 'start';
+      let rgb: RGB = t === Terrain.ZoneGate && zp === 'sky' ? PALETTES.sky.ground[Terrain.Sand] ?? [236, 226, 196] : ZONE_TERRAIN_MAP[t] ?? (zp !== 'start' ? PALETTES[zp].ground[t] : undefined) ?? MAP_PAL[t] ?? MAP_PAL[Terrain.Grass];
       let shore = 0;
       let relief = 1;
       if (t === Terrain.Water) {
@@ -1385,7 +1430,7 @@ function renderTerrain(world: MapScene['world']): HTMLCanvasElement {
             if (!water(x + dx, y + dy)) near = Math.min(near, Math.max(Math.abs(dx), Math.abs(dy)));
           }
         }
-        if (near === 3) rgb = DEEP_WATER;
+        if (near === 3) rgb = zp !== 'start' && PALETTES[zp].ground[Terrain.Water] ? darker(PALETTES[zp].ground[Terrain.Water]!) : DEEP_WATER;
         else if (near === 1) shore = 0.22;
         else shore = 0.08;
       } else if (t === Terrain.Mountain) {
@@ -1425,3 +1470,96 @@ function renderTerrain(world: MapScene['world']): HTMLCanvasElement {
   return c;
 }
 
+
+
+function darker(c: RGB): RGB {
+  return [Math.round(c[0] * 0.78), Math.round(c[1] * 0.8), Math.round(c[2] * 0.85)];
+}
+
+/**
+ * Zone borders and names (rework phase 5, zones.ts zoneAt): the start square, the eight ring sectors (rays between
+ * them) and the celestial circle; big map labels "Rừng Xanh Thẳm 10–20" at each zone's middle.
+ */
+function drawZoneOverlay(
+  g: G,
+  cam: Cam,
+  u: number,
+  full: boolean,
+  cssPpt: number,
+  world: { w: number; h: number },
+  labels: { x: number; y: number; t: string; sub?: string; color: string; size: number; p?: number }[],
+): void {
+  const W = world.w;
+  const H = world.h;
+  const cx = W / 2;
+  const cy = H / 2;
+  const half = (W * START_FRAC) / 2;
+  const R = CELESTIAL_RADIUS * W;
+  const X = (x: number, y: number) => sx(cam, x, y);
+  const Y = (x: number, y: number) => sy(cam, x, y);
+  const path = (pts: [number, number][], close = false) => {
+    g.beginPath();
+    pts.forEach(([x, y], i) => (i ? g.lineTo(X(x, y), Y(x, y)) : g.moveTo(X(x, y), Y(x, y))));
+    if (close) g.closePath();
+  };
+  const stroke = (color: string, w: number, dash: number[] = []) => {
+    g.setLineDash(dash.map((d) => d * u));
+    g.strokeStyle = 'rgba(0,0,0,0.55)';
+    g.lineWidth = (w + 2) * u;
+    g.stroke();
+    g.strokeStyle = color;
+    g.lineWidth = w * u;
+    g.stroke();
+    g.setLineDash([]);
+  };
+  const lw = full ? 1.6 : 1.1;
+  // Start square.
+  path([[cx - half, cy - half], [cx + half, cy - half], [cx + half, cy + half], [cx - half, cy + half]], true);
+  stroke('rgba(255,236,180,0.8)', lw);
+  // Sector rays (boundaries at 157.5° + 45° k, screen angle, y down) from the square to the circle.
+  for (let k = 0; k < 8; k++) {
+    const a = ((157.5 + 45 * k) * Math.PI) / 180;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    const t0 = half / Math.max(Math.abs(c), Math.abs(sn));
+    path([[cx + c * t0, cy + sn * t0], [cx + c * R, cy + sn * R]]);
+    stroke('rgba(255,236,180,0.65)', lw * 0.85, [6, 4]);
+  }
+  // Celestial circle.
+  const ring: [number, number][] = [];
+  for (let i = 0; i <= 128; i++) {
+    const a = (i / 128) * Math.PI * 2;
+    ring.push([cx + Math.cos(a) * R, cy + Math.sin(a) * (R * H) / W]);
+  }
+  path(ring);
+  stroke('rgba(190,215,255,0.75)', lw);
+  if (!full && cssPpt < 1) return;
+  // Names: ring sectors at their middle, the start zone near its top corner, the islands in the four corners.
+  const size = (full ? Math.max(12, Math.min(17, 10 + cssPpt * 2)) : 10) * u;
+  const put = (id: (typeof RING_ORDER)[number] | 'start' | 'celestial', x: number, y: number) => {
+    const z = ZONES[id];
+    const lx = X(x, y);
+    const ly = Y(x, y);
+    if (!onCanvas(cam, lx, ly, 80 * u)) return;
+    labels.push({ x: lx, y: ly, t: `${z.icon} ${z.name} ${z.min}–${z.max}`, color: tintText(z.color), size, p: 90 });
+    if (full && z.gate) labels.push({ x: lx, y: ly + size * 1.15, t: `⛩️ cổng cấp ${z.gate}`, color: '#e8dcc0', size: size * 0.72, p: 88 });
+  };
+  RING_ORDER.forEach((id, k) => {
+    const a = ((180 + 45 * k) * Math.PI) / 180;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    const t0 = half / Math.max(Math.abs(c), Math.abs(sn));
+    const t = (t0 + R) / 2;
+    put(id, cx + c * t, cy + sn * t);
+  });
+  put('start', cx - half * 0.72, cy - half * 0.72);
+  const k = W * 0.07;
+  for (const [x, y] of [[k, k], [W - k, H - k], [W - k, k], [k, H - k]] as const) put('celestial', x, y);
+}
+
+/** A readable light label color from a zone color. */
+function tintText(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (v: number) => Math.round(v + (255 - v) * 0.55);
+  return `rgb(${mix((n >> 16) & 255)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
+}

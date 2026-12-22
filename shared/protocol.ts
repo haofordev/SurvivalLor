@@ -92,6 +92,7 @@ import type { Tier } from './tiers';
 import type { SpinStage } from './wheel';
 import type { BlueprintId, ProcState, StructOp, SurvivalCond, WeatherKind } from './survival';
 import type { EqPart } from './equipment';
+import type { HazardKind, ZoneId } from './zones';
 import type { PlanId } from './smithing';
 import type { FixtureState, NpcLive, SettlementAlert } from './npcAi';
 import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView, RegionId } from './atlas';
@@ -184,6 +185,8 @@ export interface MonsterState {
   mods?: MonsterMod[];
   /** Level shown on the name plate (monsterLevel). */
   lv?: number;
+  /** Own name instead of MONSTERS[kind].name (rework phase 5: regional bosses, ZONES[].boss). */
+  name?: string;
   /** Active statuses (status.ts), for icons and tints. */
   st?: StatusId[];
   /** Boss phase 1..3 (bosses only; phases change attack patterns, see the server's boss code). */
@@ -328,6 +331,10 @@ export interface SelfState {
   empower?: { id: SkillId; sec: number };
   /** Own minions: slots used / allowed and whether they defend only (skill `minion: 'command'`). Missing = none and no summon skill. */
   minions?: { used: number; max: number; defend?: boolean };
+  /** Zones whose waystone this character has attuned (rework phase 5, zones.ts). */
+  waystones?: ZoneId[];
+  /** Hazard wards active: hazard kind → seconds left (zones.ts HAZARDS[].ward). */
+  wards?: Partial<Record<HazardKind, number>>;
   /** Passive bonuses from minion auras near (computePower `extra`); missing = none. */
   auras?: PassiveMods[];
   /** Class rank F..SSS rolled by the wheel at the awakening (awakening.ts RANK_EFFECTS); null before it. Not level, not stage. */
@@ -394,6 +401,8 @@ export interface TimeState {
   /** Survival 2026-12-18: current weather and seconds until it may change; environment °C before clothing. */
   weather: WeatherKind;
   weatherLeft: number;
+  /** Rework phase 5 (server/src/hazards.ts): the coast zone's own, stormier weather; players in the coast live in it. */
+  coastWeather?: WeatherKind;
   env: number;
   /** The night is passing faster because every player is asleep (survival.ts SLEEP_TIME_MULT). */
   fastNight?: boolean;
@@ -825,6 +834,10 @@ export type C2S =
    * alive, out of combat CLASS_CHANGE_COMBAT_SEC. Takes the cost; rank, mastery, skills and points stay; the trial starts again.
    */
   | { t: 'evolve'; to: string }
+  /** Rework phase 5 (zones.ts): attune the waystone within WAYSTONE_RANGE (needs level >= zone gate). */
+  | { t: 'waystoneAttune' }
+  /** Travel from an attuned waystone within WAYSTONE_RANGE to another attuned one; costs waystoneCost(to) xu; out of combat. Server answers S2C correct + toast. */
+  | { t: 'waystoneTravel'; to: ZoneId }
   /** Change the look (free, anywhere). The first one also sets SelfState.lookSet (first-login look picker). */
   | { t: 'look'; look: Look }
   /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */

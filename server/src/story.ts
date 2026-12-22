@@ -3,7 +3,7 @@
  * Completing a goal pays its reward (XP + coins) and starts the next one; goals that are
  * already met when they start complete at once.
  */
-import { BLUEPRINTS, EQ_BASES, ITEMS, STORY, addItem, countItem, eqOf, ownsItem, type BuildingType, type ItemId, type StoryGoal } from '../../shared/index';
+import { BLUEPRINTS, EQ_BASES, ITEMS, STORY, addItem, countItem, eqOf, ownsItem, zoneAt, zonedMap, type BuildingType, type ItemId, type StoryGoal } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
 import type { Player } from './players';
@@ -150,6 +150,10 @@ export class StorySystem {
         return this.owned(p).some((i) => (eqOf(i)?.tier ?? 0) >= c.tier);
       case 'level':
         return p.level >= c.level;
+      case 'zone': {
+        const w = this.game.world;
+        return !zonedMap(w.w, w.h) || (!p.dungeon && zoneAt(p.x, p.y, w.w, w.h) === c.zone);
+      }
       default:
         return ev?.kind === c.kind;
     }
