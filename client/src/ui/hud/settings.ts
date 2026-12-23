@@ -3,7 +3,7 @@
  * is saved per player (prefs.ts); "Mặc định" restores the defaults.
  */
 import { el } from '../../util/dom';
-import { hudPrefs, resetHudPrefs, setHudPref, type HudPrefs, type MinimapSize } from './prefs';
+import { NEWS_MODES, hudPrefs, resetHudPrefs, setHudPref, type HudPrefs, type MinimapSize } from './prefs';
 
 type BoolKey = { [K in keyof HudPrefs]: HudPrefs[K] extends boolean ? K : never }[keyof HudPrefs];
 
@@ -75,12 +75,17 @@ export class HudSettings {
       setHudPref('minimap', s.v);
       this.render();
     } })));
+    const news = el('div', { class: 'hs-seg' }, NEWS_MODES.map((m) => el('button', { type: 'button', class: p.news === m.v ? 'on' : '', text: m.label, onclick: () => {
+      setHudPref('news', m.v);
+      this.render();
+    } })));
     this.root.replaceChildren(
       el('div', { class: 'hs-head' }, [el('b', { text: '🖥️ Giao diện HUD' }), el('button', { class: 'qt-btn', type: 'button', text: '✕', title: 'Đóng (Esc)', onclick: () => this.close() })]),
       range('Cỡ HUD', 'scale', 0.8, 1.3, 0.05, (v) => `${Math.round(v * 100)}%`),
       range('Độ đậm nền', 'opacity', 0.4, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
       range('Âm thanh', 'volume', 0, 1, 0.05, (v) => (v ? `${Math.round(v * 100)}%` : 'Tắt')),
       el('div', { class: 'hs-row' }, [el('span', { text: 'Bản đồ nhỏ' }), mm]),
+      el('div', { class: 'hs-row' }, [el('span', { text: '📢 Tin thế giới' }), news]),
       ...TOGGLES.map((t) => {
         const c = el('input', { type: 'checkbox', checked: !!p[t.k] });
         c.addEventListener('change', () => setHudPref(t.k, c.checked));

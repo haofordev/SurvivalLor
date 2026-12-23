@@ -2260,3 +2260,129 @@ body:not(.panel-open):has(.hud .target-bar:not(.hidden), .hud .boss-bar:not(.hid
 .game-stage.touch .game:has(.hud[data-mode='build']) .chat-log {
   display: none;
 }
+
+/* ------------------------------------------------------------ world news: 📢 and one short line (ui/chat.ts) */
+
+.news-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.news-btn {
+  position: relative;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+  opacity: 0.55;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.news-btn:hover,
+.news-btn.unread,
+.chat-overlay.reading .news-btn {
+  opacity: 1;
+}
+.news-btn.unread::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffcf4a;
+}
+.news-line {
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffe066;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.news-line.show {
+  opacity: 1;
+}
+.chat-overlay.news-full:not(.reading) .news-row {
+  display: none;
+}
+.news-card {
+  width: min(300px, 80cqw);
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(16, 15, 20, 0.92);
+  pointer-events: auto;
+}
+.news-card button {
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.news-head .qt-btn {
+  width: 24px;
+  height: 24px;
+}
+.news-card .hs-seg {
+  display: flex;
+  gap: 4px;
+}
+.news-card .hs-seg button {
+  flex: 1;
+  padding: 5px 0;
+}
+.news-card .hs-seg button.on {
+  background: var(--accent);
+  color: #1b1408;
+}
+.news-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.news-list {
+  max-height: min(220px, 34cqh);
+  margin: 6px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.news-item {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.news-item small {
+  flex: none;
+  color: var(--muted);
+}
+.game-stage.touch .news-btn {
+  width: 32px;
+  height: 32px;
+}
+@media (orientation: landscape) {
+  .game-stage.touch .news-list {
+    max-height: 60px;
+  }
+  .game-stage.touch .game .chat-overlay.reading {
+    z-index: 30;
+  }
+}

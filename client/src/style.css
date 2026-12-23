@@ -796,19 +796,23 @@ canvas.view.mode-demolish {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: opacity 1s;
   pointer-events: none;
 }
 
-.chat-overlay.idle {
+.chat-overlay.idle .chat-log {
   opacity: 0;
 }
 
-.chat-overlay.active {
+.chat-overlay.active .chat-log {
   opacity: 1;
 }
 
+.chat-overlay.reading .chat-log {
+  display: none;
+}
+
 .chat-log {
+  transition: opacity 1s;
   display: flex;
   flex-direction: column;
   gap: 2px;

@@ -4,6 +4,12 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-23 · Tin thế giới gọn hơn
+
+- Tin hệ thống (ai vào game, thời tiết, boss, sự kiện) không còn chiếm khung chat: chỉ hiện **một dòng nhỏ trong 5 giây** cạnh nút 📢 ở góc dưới trái.
+- Bấm 📢 để xem lại các tin đã qua. Có chấm vàng là có tin mới.
+- Chọn **Ẩn**, **Thu gọn** hoặc **Hiện hết** ngay trong bảng đó, hoặc ở ☰ → 🖥️ Giao diện HUD.
+
 ## 2026-12-23 · Dân làng sống như thật
 
 - **Không còn ai ngủ dưới đất:** tối đến NPC ngồi ở mép giường một lúc rồi lên giường đắp chăn ngủ. Nhà nào thiếu giường thì trải đệm.

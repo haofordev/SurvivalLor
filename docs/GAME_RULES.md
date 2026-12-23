@@ -1207,6 +1207,7 @@ Cầm vũ khí nào là có kỹ năng của loại đó, không cần cuộn, k
 - **Cảnh báo bằng biểu tượng** dưới đồng hồ (rê chuột hoặc chạm để xem): bị săn, xác sống săn đêm, nhà bị tấn công, tường bị phá, boss gần, thiếu trạm chế tạo; viền đỏ khi nguy hiểm. Cảnh báo sinh tồn nguy hiểm (khát, đói, rét, kiệt sức, nhiễm trùng) ở lại tới khi hết.
 - **Thông báo** gom dưới ☰, trùng thì gộp (×N). Lỗi ngắn hiện trên thanh công cụ, 2 giây, tối đa 3 cái.
 - **Điện thoại và iPad** (`pointer: coarse`, ép bằng `localStorage.wso_touch` = `1` / `0`): khung phủ cả màn hình; joystick bên trái; nút ⚔️ đánh, 🛡️ đỡ, 💨 lộn né, ✋ tương tác (giữ: thu thập), 🔧 sửa, kỹ năng vũ khí và các ô kỹ năng đã gắn bên phải; 🗺 🎒 💬 🏃 hàng trên; không có chuột nên đòn đánh nhắm quái gần nhất trong tầm; chạm = chuột trái, hai ngón = zoom, giữ lâu trong bảng = chuột phải. Minimap và menu phải ẩn.
+- **📢 Tin thế giới:** tin hệ thống của kênh Tất cả và Chợ không nằm trong khung chat. Ba chế độ (bảng 📢 hoặc Giao diện HUD): Thu gọn (mặc định: một dòng trong 5 giây), Ẩn (chỉ chấm vàng trên nút 📢), Hiện hết (trong khung chat như cũ). Bấm 📢 xem 40 tin gần nhất. Tin của thị trấn và tổ đội vẫn ở khung chat.
 - Chat dài tối đa 200 ký tự, 0,5 giây một tin.
 
 ## 31. Admin

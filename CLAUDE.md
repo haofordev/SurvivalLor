@@ -202,6 +202,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 - Hành động của NPC, người dùng yêu cầu ngày 2026-12-23 ("why the NPC sleep on the ground, we should rework NPC action"; luật ở đầu `shared/npcAi.ts`, GAME_RULES §32): NPC nằm trên giường, ngồi trên ghế, làm việc theo món đồ trước mặt. Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiếu giường thì mượn giường trống trong khu hoặc trải đệm; ngồi mép giường 19:30–21:00; ai buổi tối ở quảng trường thì trưa ăn ở quán và ngược lại; người chơi ngủ cũng được vẽ trên giường (chỉ là hình vẽ).
 
+- Tin hệ thống trong chat chiếm chỗ, người dùng yêu cầu ngày 2026-12-23 ("only appear somewhere or hidden and can turn on because it took too much space"): `hudPrefs.news` (`compact` / `off` / `full`), nút 📢 trong `client/src/ui/chat.ts`. Do tôi (Claude) tự chọn, người dùng chưa duyệt: mặc định Thu gọn, 5 giây, tin thị trấn và tổ đội vẫn ở khung chat.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.

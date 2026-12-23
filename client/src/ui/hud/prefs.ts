@@ -5,6 +5,13 @@
  */
 
 export type MinimapSize = 'small' | 'medium' | 'large';
+/** World news (system chat lines): one short line next to 📢, only the 📢 button, or every line in the chat. */
+export type NewsMode = 'compact' | 'off' | 'full';
+export const NEWS_MODES: { v: NewsMode; label: string }[] = [
+  { v: 'off', label: 'Ẩn' },
+  { v: 'compact', label: 'Thu gọn' },
+  { v: 'full', label: 'Hiện hết' },
+];
 
 export interface HudPrefs {
   /** HUD scale, 0.8 … 1.3. */
@@ -23,6 +30,7 @@ export interface HudPrefs {
   /** Hunger, thirst, rest as full bars (false: small meters that grow when low). */
   survivalExpanded: boolean;
   notifications: boolean;
+  news: NewsMode;
   damageNumbers: boolean;
   enemyBars: boolean;
   /** Pinned quick-access icons next to the menu button. */
@@ -46,6 +54,7 @@ export const HUD_DEFAULTS: Readonly<HudPrefs> = Object.freeze({
   survival: true,
   survivalExpanded: false,
   notifications: true,
+  news: 'compact',
   damageNumbers: true,
   enemyBars: true,
   quickPins: true,
@@ -79,6 +88,7 @@ function sanitize(raw: Partial<HudPrefs>): HudPrefs {
     survival: bool('survival'),
     survivalExpanded: bool('survivalExpanded'),
     notifications: bool('notifications'),
+    news: NEWS_MODES.some((m) => m.v === raw.news) ? raw.news! : d.news,
     damageNumbers: bool('damageNumbers'),
     enemyBars: bool('enemyBars'),
     quickPins: bool('quickPins'),
