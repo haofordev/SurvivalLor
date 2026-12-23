@@ -4,6 +4,14 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-23 · Dân làng sống như thật
+
+- **Không còn ai ngủ dưới đất:** tối đến NPC ngồi ở mép giường một lúc rồi lên giường đắp chăn ngủ. Nhà nào thiếu giường thì trải đệm.
+- **Giờ ăn ở quán trọ:** buổi trưa và buổi tối nhiều người vào quán, ngồi ghế ăn uống. Người khác ra quảng trường trò chuyện với nhau.
+- **Làm việc đúng chỗ:** đứng trước bàn thì đọc sổ, trước lò thì gõ búa, trước bếp hay quầy thì nấu nướng, sắp đồ.
+- **Bạn cũng nằm lên giường** khi ngủ trong nhà, thay vì nằm cạnh giường.
+- Nói chuyện với người đang ngủ thì họ ra khỏi giường; người đang ngồi thì cứ ngồi nói chuyện.
+
 ## 2026-12-23 · Đánh nhau kiểu mới
 
 Phím đã đổi. Muốn đổi lại: ☰ → ⌨️ Phím điều khiển, có sẵn "Kiểu cũ".

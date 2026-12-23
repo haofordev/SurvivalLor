@@ -79,6 +79,7 @@ import { zoneOfTile } from './zonePalette';
 import type { LiveNpcs } from './npcs';
 import { ICON, itemIcon } from './art/icons';
 import { FIXTURE_TOP, PROP_K, fixtureSprite, fixtureStage, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
+import { furnSprite } from './art/furniture';
 import { minionHalfW, minionTop } from './art/minions';
 import { beastIcon } from './art/beasts';
 import { tintOf, type PixelSprite } from './art/raster';
@@ -1580,6 +1581,44 @@ export class Renderer implements EyeSink {
     this.pushBox('lair', l.id, ax - 0.65 * s, ay - h, ax + 0.65 * s, ay + 0.35 * s);
   }
 
+  /**
+   * Somebody asleep, tucked in: `quarter` = which way the feet point (0 +x, 1 +y, 2 −x, 3 −y) from the middle (x, y) of the bed; without a
+   * bed on a bedroll.
+   */
+  protected drawSleeper(v: PlayerView, own: boolean, now: number, x: number, y: number, quarter: number, bed: { w: number; h: number; seed: number; kind: 'bed' | 'art' } | null): void {
+    const rot = [3, 0, 1, 2][quarter];
+    const look = { w: bed?.w ?? 1, h: bed?.h ?? 2, rot, stage: 0, lit: true, seed: bed?.seed ?? 0 };
+    const cx = this.dx(x, y);
+    const cy = this.dy(x, y);
+    if (!bed) this.blitPixel(furnSprite('bedroll', look), cx, cy, 1);
+    // the foot point of the lying figure: the head comes to rest on the pillow
+    const a = (quarter * Math.PI) / 2;
+    const fx = x + Math.cos(a) * 0.36;
+    const fy = y + Math.sin(a) * 0.36;
+    const a0 = v.a;
+    v.a = a;
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const figure = (): void => {
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.figures.drawPlayer(this.ctx, v, now, this.dx(fx, fy), this.dy(fx, fy, (bed ? 0.5 : 0.12) * PROP_K), this.s, undefined, own);
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    };
+    figure();
+    if (bed?.kind !== 'art') this.blitPixel(furnSprite(bed ? 'bed_cover' : 'bedroll_cover', look), cx, cy, 1);
+    if (rot === 1 || rot === 2) {
+      // the head is on the near side: it shows in front of the quilt
+      const hx = x - Math.cos(a) * 0.76;
+      const hy = y - Math.sin(a) * 0.76;
+      this.ctx.save();
+      this.ctx.beginPath();
+      this.ctx.arc(this.dx(hx, hy), this.dy(hx, hy, (bed ? 0.55 : 0.17) * PROP_K), 0.31 * this.s, 0, Math.PI * 2);
+      this.ctx.clip();
+      figure();
+      this.ctx.restore();
+    }
+    v.a = a0;
+  }
+
   protected drawNpc(sc: Scene, n: NpcState, now: number): void {
     const v = sc.live.view(n);
     const ax = this.dx(v.x, v.y);
@@ -1587,7 +1626,8 @@ export class Renderer implements EyeSink {
     const s = this.s;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.figures.drawPlayer(ctx, v, now, ax, ay, s);
+    if (v.state.sleep && !v.on) this.drawSleeper(v, false, now, v.x, v.y, ((Math.round(v.a / (Math.PI / 2)) % 4) + 4) % 4, null);
+    else this.figures.drawPlayer(ctx, v, now, ax, ay, s);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (v.state.dead || v.state.sleep) this.pushBox('npc', n.id, ax - 0.6 * s, ay - 0.5 * s, ax + 0.6 * s, ay + 0.3 * s);
     else this.pushBox('npc', n.id, ax - 0.3 * s, ay - PLAYER_TOP * ISO_LIFT * s, ax + 0.3 * s, ay + 0.1 * s);

@@ -72,11 +72,12 @@ export interface NpcDeps {
 }
 
 const ACT_TEXT: Partial<Record<NpcAct, string>> = {
-  hammer: 'Đang gõ búa', farm: 'Đang làm ruộng', carry: 'Đang khuân đồ', sit: 'Đang ngồi nghỉ', sleep: 'Đang ngủ', cast: 'Đang cứu chữa', attack: 'Đang chiến đấu', shoot: 'Đang bắn cung',
+  hammer: 'Đang gõ búa', farm: 'Đang làm ruộng', carry: 'Đang khuân đồ', sit: 'Đang ngồi nghỉ', sleep: 'Đang ngủ', cast: 'Đang làm phép', talk: 'Đang tán gẫu', read: 'Đang đọc sổ sách', tend: 'Đang bận tay', eat: 'Đang ăn', attack: 'Đang chiến đấu', shoot: 'Đang bắn cung',
 };
 /** What the NPC is doing, in words ('TRADE' = with you). */
 function activityText(l: NpcLive): string {
   if (l.act === 'sit' && (l.st === 'ALERT' || l.st === 'FLEE')) return 'Đang trú ẩn';
+  if (l.st === 'HEAL') return 'Đang cứu chữa';
   return (l.act && ACT_TEXT[l.act]) || NPC_STATES[l.st]?.name || '';
 }
 

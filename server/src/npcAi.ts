@@ -63,6 +63,7 @@ import {
   type NpcLive,
   type NpcRole,
   type NpcRoleDef,
+  type PropKind,
   type ScheduleEntry,
   type SettlementAlert,
 } from '../../shared/index';
@@ -75,14 +76,25 @@ import { isPassive, monsterRadius, type Monster } from './monsters';
 import type { Player } from './players';
 import { sitePlan } from './roomgen';
 import { SettlementRaids } from './settlementRaids';
-import { RoomGrid, SettlementGrid, planSettlements, type NpcPlaces, type SettlementPlan, type Spot, type WalkGrid } from './settlements';
+import { RoomGrid, SettlementGrid, planSettlements, type NpcPlaces, type Pose, type SettlementPlan, type Spot, type WalkGrid } from './settlements';
 import { round2 } from './util';
 
-/** What people at their workplace are seen doing (missing = just standing there). */
-const WORK_ACT: Partial<Record<NpcRole, NpcAct>> = {
-  smith: 'hammer', engineer: 'hammer', carpenter: 'hammer', farmer: 'farm', innkeeper: 'carry', trader: 'carry', cook: 'carry', alchemist: 'carry', captain: 'carry',
-  enchanter: 'cast', summoner: 'cast', instructor: 'attack', // the instructor practises strokes
+/** What people do with the thing in front of them at work (missing = they stand by it). */
+const PROP_ACT: Partial<Record<PropKind, NpcAct>> = {
+  anvil: 'hammer', furnace: 'hammer', workbench: 'hammer', saw_table: 'hammer', machine: 'hammer',
+  stove: 'tend', cauldron: 'tend', counter: 'tend', alchemy_table: 'tend', medicine_cabinet: 'tend', medical_bed: 'tend', loom: 'tend', console: 'tend', shelf: 'tend',
+  shop_shelf: 'tend', crate: 'tend', barrel: 'tend', sack: 'tend', keg: 'tend', plant: 'tend', armor_stand: 'tend', weapon_rack: 'tend', hay: 'tend', locker: 'tend', wardrobe: 'tend',
+  desk: 'read', map_table: 'read', bookshelf: 'read', blackboard: 'read', table: 'read',
+  altar: 'cast', enchant_circle: 'cast', training_dummy: 'attack',
 };
+/** Outdoors, without a workplace of their own. */
+const FIELD_ACT: Partial<Record<NpcRole, NpcAct>> = { farmer: 'farm' };
+/** Bring goods along from one spot of the workplace to the next. */
+const CARRIERS = new Set<NpcRole>(['innkeeper', 'trader', 'cook', 'alchemist', 'captain', 'farmer', 'carpenter']);
+/** Seconds to sit or lie down, and to get up. */
+const SETTLE_SEC = 0.4;
+/** Idle people this close to each other chat. */
+const CHAT_RANGE = 2.6;
 /** Range checks of help / repair may lag by this much. */
 const RANGE_SLACK = 0.6;
 /** Seconds the attack / heal animation (NpcAct) shows after the blow. */
@@ -158,6 +170,8 @@ export interface Npc {
   patient?: { npc?: Npc; player?: Player };
   fixture?: Fixture;
   goal?: Spot;
+  /** On a bed or chair: x, y slide from the free tile `from` onto it (k 0..1). */
+  seat?: { pose: Pose; from: { x: number; y: number }; k: number };
   run: boolean;
   /** Fighter falling back until NPC_REJOIN_HP. */
   retreating: boolean;
@@ -274,6 +288,7 @@ export class NpcAiSystem {
       if (n.hp > 0) continue;
       n.state = 'DEAD';
       n.act = 'down';
+      if (n.goal) this.put(n, n.goal); // beside the bed, not in it
       n.goal = undefined;
       const until = typeof v[1] === 'number' && Number.isFinite(v[1]) ? v[1] : 0;
       n.downUntil = Math.min(until, this.now + NPC_RECOVER_SEC);
@@ -332,10 +347,12 @@ export class NpcAiSystem {
 
   /** Distance on the same map; Infinity when one of them is behind a door. */
   private gap(n: Npc, o: Spot): number {
-    return n.room === o.room ? Math.hypot(o.x - n.x, o.y - n.y) : Infinity;
+    const p = n.seat?.from ?? n; // on furniture: measured from the tile next to it
+    return n.room === o.room ? Math.hypot(o.x - p.x, o.y - p.y) : Infinity;
   }
 
   private put(n: Npc, at: Spot): void {
+    n.seat = undefined;
     n.room = at.room;
     n.x = at.x;
     n.y = at.y;
@@ -422,7 +439,7 @@ export class NpcAiSystem {
   live(n: Npc): NpcLive {
     const held = this.held(n);
     return {
-      id: n.id, x: round2(n.x), y: round2(n.y), a: round2(n.a), st: n.state, ...(n.act ? { act: n.act } : {}),
+      id: n.id, x: round2(n.x), y: round2(n.y), a: round2(n.a), st: n.state, ...(n.act ? { act: n.act } : {}), ...(n.seat && n.seat.k >= 0.5 ? { on: n.seat.pose.k } : {}),
       hp: Math.ceil(n.hp), maxHp: Math.round(n.maxHp), ...(held ? { held } : {}),
     };
   }
@@ -590,11 +607,48 @@ export class NpcAiSystem {
     this.put(n, at);
     n.goal = at;
     n.state = e.state;
+    const pose = this.poseAt(n, e);
+    if (pose) {
+      n.seat = { pose, from: { x: at.x, y: at.y }, k: 1 };
+      [n.x, n.y, n.a] = [pose.x, pose.y, pose.a];
+    } else if (at.face !== undefined) n.a = at.face;
     this.idleAct(n, e);
+  }
+
+  /** The furniture used at the spot of entry e now: sitting on the bed in the evening, in it at night, the chair in the inn. */
+  private poseAt(n: Npc, e: ScheduleEntry): Pose | undefined {
+    const at = n.goal;
+    if (!at?.on || (at.on.k === 'bed' && e.state !== 'REST')) return undefined;
+    return e.state === 'REST' && this.sitsUp() && at.edge ? at.edge : at.on;
+  }
+
+  /** The hour before sleep. */
+  private sitsUp(): boolean {
+    return this.hour >= 19 && this.hour < 21;
+  }
+
+  /** Slides onto / off the furniture; true = busy with it, or staying there. */
+  private settle(n: Npc, dt: number): boolean {
+    const o = n.seat;
+    if (!o) return false;
+    let stay = false;
+    if (n.state === 'TRADE') stay = o.pose.k === 'seat';
+    else if (n.state === 'REST' || n.state === 'IDLE' || n.state === 'WORK') stay = this.poseAt(n, this.entry(n)) === o.pose;
+    o.k = Math.max(0, Math.min(1, o.k + ((stay ? 1 : -1) * dt) / SETTLE_SEC));
+    n.x = o.from.x + (o.pose.x - o.from.x) * o.k;
+    n.y = o.from.y + (o.pose.y - o.from.y) * o.k;
+    if (o.k >= 0.5) n.a = o.pose.a;
+    if (stay) return true;
+    n.act = undefined;
+    n.actUntil = 0;
+    if (o.k > 0) return true;
+    n.seat = undefined;
+    return false;
   }
 
   /** The spot of a schedule entry. */
   spotOf(n: Npc, e: ScheduleEntry): Spot {
+    if (e.at === 'square' && n.places.lunch) return n.places.lunch;
     if (e.at === 'patrol') {
       const loop = n.set.plan.patrol;
       return loop[n.patrolI % loop.length] ?? n.places.post;
@@ -628,6 +682,11 @@ export class NpcAiSystem {
     if (n.actUntil && now >= n.actUntil) {
       n.act = undefined;
       n.actUntil = 0;
+    }
+    if (this.settle(n, dt)) {
+      if (n.state === 'TRADE') n.act = 'sit';
+      else if (n.seat!.k >= 1) this.idleAct(n, this.entry(n));
+      return;
     }
     switch (n.state) {
       case 'COMBAT':
@@ -760,12 +819,26 @@ export class NpcAiSystem {
   /** What an NPC at its scheduled spot is seen doing. */
   private idleAct(n: Npc, e: ScheduleEntry): void {
     let act: NpcAct | undefined;
-    if (e.state === 'REST') act = this.hour >= 19 && this.hour < 21 ? 'sit' : 'sleep';
-    else if (e.state === 'WORK') {
-      act = WORK_ACT[n.role];
-    } else if (e.state === 'IDLE' && e.at === 'square' && !n.def.fighter) act = 'sit';
+    if (e.state === 'REST') act = !this.sitsUp() ? 'sleep' : n.seat ? 'sit' : undefined;
+    else if (n.seat) act = Math.floor(this.now / 9 + n.places.patrolFrom) % 3 ? 'eat' : 'sit';
+    else if (e.state === 'WORK') act = n.goal?.prop ? PROP_ACT[n.goal.prop] : n.room ? undefined : FIELD_ACT[n.role];
+    else if (e.state === 'IDLE') act = this.chat(n);
     n.act = act;
     n.actUntil = 0;
+  }
+
+  /** Turns to the nearest other idle person: they talk. */
+  private chat(n: Npc): NpcAct | undefined {
+    let best: Npc | undefined;
+    let bd = CHAT_RANGE;
+    for (const o of n.set.npcs) {
+      if (o === n || o.room !== n.room || o.state !== 'IDLE' || !o.goal || this.gap(o, o.goal) > 0.6) continue;
+      const d = Math.hypot(o.x - n.x, o.y - n.y);
+      if (d < bd) [bd, best] = [d, o];
+    }
+    if (!best) return undefined;
+    n.a = Math.atan2(best.y - n.y, best.x - n.x);
+    return 'talk';
   }
 
   /** Schedule / ALERT / FLEE walking: to the goal, then act out the entry; patrols go from point to point. */
@@ -773,9 +846,10 @@ export class NpcAiSystem {
     if (!n.goal) return;
     const emergency = n.state === 'FLEE' || n.state === 'ALERT';
     if (!this.walk(n, n.goal, (emergency && n.run ? n.def.run : n.def.walk) * dt)) {
-      n.act = undefined;
+      n.act = n.state === 'WORK' && n.goal.room && n.goal.room === n.room && CARRIERS.has(n.role) ? 'carry' : undefined;
       return;
     }
+    if (n.act === 'carry') n.act = undefined;
     if (emergency || n.state === 'RETURN_HOME') return;
     const e = this.entry(n);
     if (e.at === 'patrol') {
@@ -788,10 +862,15 @@ export class NpcAiSystem {
       }
       return;
     }
-    if (n.act !== undefined && !(n.act === 'sit' && e.state === 'REST')) return; // sitting up a while, then to sleep
+    const pose = this.poseAt(n, e);
+    if (pose) {
+      n.seat = { pose, from: { x: n.x, y: n.y }, k: 0 };
+      return;
+    }
+    if (n.act !== undefined && e.state === 'WORK') return;
     this.idleAct(n, e);
     if (e.at === 'gate') n.a = Math.atan2(n.y - n.set.plan.cy, n.x - n.set.plan.cx); // look outward
-    else if (n.goal.face !== undefined) n.a = n.goal.face;
+    else if (n.act !== 'talk' && n.goal.face !== undefined) n.a = n.goal.face;
   }
 
   // ---------------------------------------------------------------- Choices
@@ -1145,7 +1224,7 @@ export class NpcAiSystem {
       if (a.state === 'DEAD') continue;
       for (let j = i + 1; j < s.npcs.length; j++) {
         const b = s.npcs[j]!;
-        if (a.room !== b.room) continue;
+        if (a.room !== b.room || a.seat || b.seat) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         if (b.state === 'DEAD' || Math.abs(dx) > MIN || Math.abs(dy) > MIN) continue;

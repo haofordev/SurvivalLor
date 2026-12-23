@@ -112,6 +112,7 @@ export class LiveNpcs {
       if (!down) v.deadAt = -1e9;
       st.dead = down;
       st.sleep = !down && l.act === 'sleep' ? true : undefined;
+      v.on = down ? undefined : l.on;
       v.npc.act = l.act ?? null;
       if (prev) {
         if (l.hp < prev.hp) {
@@ -129,7 +130,7 @@ export class LiveNpcs {
       v.live = null;
       v.npc.act = null;
       v.state.dead = false;
-      v.state.sleep = undefined;
+      v.state.sleep = v.on = undefined;
       v.state.held = heldOf(v.npc.role, null);
       const p = this.places.get(id);
       const n = npcs.get(id);

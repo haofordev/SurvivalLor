@@ -7,10 +7,10 @@
  * target tile) shared by every NPC and raider going to the same place, so path searches stay few. RoomGrid is the same for
  * the inside of a building.
  */
-import { NPC_PURSUIT_MAX, NPC_ROLE_DEFS, Terrain, siteRoom, tileBlocked, type CollisionWorld, type FixtureKind, type MapLocation } from '../../shared/index';
+import { NPC_PURSUIT_MAX, NPC_ROLE_DEFS, Terrain, siteRoom, tileBlocked, type CollisionWorld, type FixtureKind, type MapLocation, type PropKind } from '../../shared/index';
 import type { NpcSite, Tile } from './atlasTypes';
 import { sitePlan } from './roomgen';
-import { zoneOfRoom, type SiteRoomPlan } from './roomTypes';
+import { zoneOfRoom, type PlanSeat, type SiteRoomPlan } from './roomTypes';
 import type { World } from './world';
 
 /** A standing spot: float tile centre, outdoors or (with `room`, a room id) inside a building. */
@@ -20,6 +20,19 @@ export interface Spot {
   room?: string;
   /** Facing (radians) of a work spot. */
   face?: number;
+  /** What stands there to work on. */
+  prop?: PropKind;
+  /** The bed or chair used from here (x, y stay the free tile next to it); `edge` = sitting on the bed. */
+  on?: Pose;
+  edge?: Pose;
+}
+
+/** A body on a piece of furniture. */
+export interface Pose {
+  x: number;
+  y: number;
+  a: number;
+  k: 'bed' | 'seat';
 }
 
 export interface FixtureSite {
@@ -41,6 +54,8 @@ export interface NpcPlaces {
   square: Spot;
   /** After work: in the inn, or the square. */
   evening: Spot;
+  /** A chair in the inn at noon, for those who spend the evening on the square (missing = the square). */
+  lunch?: Spot;
   safe: Spot;
   gate: Spot;
   /** A second place by the entrance, to pace to and fro. */
@@ -79,6 +94,36 @@ const center = (t: Tile): Spot => ({ x: t.x + 0.5, y: t.y + 0.5 });
 /** Walkable by terrain alone (nodes and buildings change; settlement grounds have none). */
 function terrainWalk(world: World, x: number, y: number): boolean {
   return !tileBlocked({ w: world.w, h: world.h, terrainAt: (a, b) => world.terrainAt(a, b), nodeAt: () => null, buildingAt: () => null }, x, y, true);
+}
+
+/** The beds of a building as spots. */
+function bedsOf(plan: SiteRoomPlan | null): (Tile & Pick<Spot, 'on' | 'edge'>)[] {
+  return (plan?.beds ?? []).map((q: PlanSeat) => {
+    const sx = q.at.x + 0.5 - q.x;
+    const sy = q.at.y + 0.5 - q.y;
+    // The long side the spot is at; from the foot end the nearer side does as well.
+    const along = Math.abs(Math.cos(q.a)) > 0.5;
+    const side = Math.sign(along ? sy : sx) * (Math.abs(along ? sy : sx) > 0.6 ? 1 : 0) || 0;
+    const a = side ? (along ? (side * Math.PI) / 2 : side > 0 ? 0 : Math.PI) : q.a;
+    const reach = side ? 0.2 : 0.72;
+    return { ...q.at, on: { x: q.x, y: q.y, a: q.a, k: 'bed' as const }, edge: { x: q.x + Math.cos(a) * reach, y: q.y + Math.sin(a) * reach, a, k: 'seat' as const } };
+  });
+}
+
+/** Spare tiles of a workplace: what stands next to them is what gets done there. */
+function spare(plan: SiteRoomPlan): (Tile & Pick<Spot, 'face' | 'prop'>)[] {
+  const near = (t: Tile) => {
+    for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]] as const) {
+      const p = plan.props.find((q) => q.solid && t.x + dx >= q.x && t.x + dx < q.x + q.w && t.y + dy >= q.y && t.y + dy < q.y + q.h);
+      if (p) return { ...t, face: Math.atan2(dy, dx), prop: p.k };
+    }
+    return t;
+  };
+  const beds = new Set(plan.beds.map((b) => b.at.y * plan.w + b.at.x));
+  // By a piece of furniture first, never by a bed while anything else is free.
+  const all = [...plan.rest].reverse().map(near);
+  const rank = (t: Tile & Pick<Spot, 'prop'>) => (beds.has(t.y * plan.w + t.x) ? 2 : t.prop && t.prop !== 'bed' ? 0 : 1);
+  return all.sort((a, b) => rank(a) - rank(b));
 }
 
 /** The settlements of a world, in atlas order (fixture ids are numbered across all of them). */
@@ -221,7 +266,7 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
 
   // Indoors: every tile of a room plan is given out once.
   const taken = new Map<string, Set<number>>();
-  const roomSpot = (site: string, list: readonly (Tile & { face?: number })[]): Spot | null => {
+  const roomSpot = (site: string, list: readonly (Tile & Pick<Spot, 'face' | 'prop' | 'on' | 'edge'>)[]): Spot | null => {
     const plan = sitePlan(atlas, site, world.seed);
     if (!plan) return null;
     let used = taken.get(site);
@@ -229,7 +274,8 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
     const t = list.find((q) => !used.has(q.y * plan.w + q.x));
     if (!t) return null;
     used.add(t.y * plan.w + t.x);
-    return { ...center(t), room: siteRoom(site), ...(t.face !== undefined ? { face: t.face } : {}) };
+    const { x: _x, y: _y, ...rest } = t;
+    return { ...rest, ...center(t), room: siteRoom(site) };
   };
   const planOf = (id: string | undefined) => (id ? sitePlan(atlas, id, world.seed) : null);
   const plaza = [...outdoor].filter((t) => dc(t) >= 1.2).sort((a, b) => dc(a) - dc(b));
@@ -238,22 +284,28 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
   const workAt = sites.map((site): Spot[] => {
     const plan = planOf(site.work);
     if (!plan) return [];
-    const jobs = plan.work.map((q) => ({ ...q.at, face: q.face, role: q.role }));
-    const main = roomSpot(site.work!, [...jobs.filter((j) => j.role === site.role), ...jobs, ...[...plan.rest].reverse()]);
+    const jobs = plan.work.map((q) => ({ ...q.at, face: q.face, prop: q.prop }));
+    const main = roomSpot(site.work!, [...jobs.filter((_, k) => plan.work[k]!.role === site.role), ...jobs, ...spare(plan)]);
     return main ? [main] : [];
   });
-  const homeAt = sites.map((site) => (site.home ? roomSpot(site.home, planOf(site.home)?.rest ?? []) : null));
+  const inn = sites.find((n) => n.role === 'innkeeper' && n.work)?.work;
+  // A bed for everybody: the own building's, then a free one elsewhere (the inn first), else a bedroll on a spare tile at home.
+  const homeAt = sites.map((site) => (site.home ? roomSpot(site.home, bedsOf(planOf(site.home))) : null));
+  const lodgings = [...new Set([inn, ...sites.map((n) => n.home)])].filter((id): id is string => !!id);
+  sites.forEach((site, i) => {
+    for (const id of lodgings) homeAt[i] ??= roomSpot(id, bedsOf(planOf(id)));
+    if (site.home) homeAt[i] ??= roomSpot(site.home, planOf(site.home)?.rest ?? []);
+  });
   sites.forEach((site, i) => {
     const plan = planOf(site.work);
     if (!plan || !workAt[i]!.length) return;
     while (workAt[i]!.length < WORK_SPOTS) {
-      const s = roomSpot(site.work!, [...plan.work.map((q) => ({ ...q.at, face: q.face })), ...[...plan.rest].reverse()]);
+      const s = roomSpot(site.work!, [...plan.work.map((q) => ({ ...q.at, face: q.face, prop: q.prop })), ...spare(plan)]);
       if (!s) break;
       workAt[i]!.push(s);
     }
   });
-  const inn = sites.find((n) => n.role === 'innkeeper' && n.work)?.work;
-  const innRest = [...(planOf(inn)?.rest ?? [])].reverse();
+  const innSeats = [...(planOf(inn)?.seats.map((q) => ({ ...q.at, on: { x: q.x, y: q.y, a: q.a, k: 'seat' as const } })) ?? []), ...[...(planOf(inn)?.rest ?? [])].reverse()];
 
   const npcs: NpcPlaces[] = sites.map((site, i) => {
     const def = NPC_ROLE_DEFS[site.role];
@@ -284,7 +336,7 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
       home,
       work,
       square: sq,
-      evening: (inn && !def.fighter && i % 2 ? roomSpot(inn, innRest) : null) ?? sq,
+      evening: (inn && !def.fighter && i % 2 ? roomSpot(inn, innSeats) : null) ?? sq,
       safe,
       gate,
       gate2: gate,
@@ -292,6 +344,9 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
       patrolDir: i % 2 ? -1 : 1,
     };
   });
+  // At noon the chairs of the evening guests go to the others, so everybody is seen outside and the inn is never empty.
+  const chairs = npcs.map((n) => n.evening).filter((q) => q.on);
+  for (const n of npcs) if (!NPC_ROLE_DEFS[n.site.role].fighter && !n.evening.on && n.site.work !== inn && chairs.length) n.lunch = chairs.shift();
   // Guards of one place spread over its entrances in turn (sites order mixes roles).
   let gi = 0;
   for (const n of npcs) {

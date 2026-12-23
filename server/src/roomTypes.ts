@@ -7,13 +7,20 @@
  * reads p.dungeon already holds) and zoneOf(p) = `${roomId}:0` = zoneOfRoom(roomId). p.x, p.y are room coordinates; backX, backY
  * the apron tile outside, kept right by RoomSystem. roomOf(p) tells rooms from dungeon floors.
  */
-import type { FloorStyle, NpcRole, RoomProp, SiteBuilding, WallStyle } from '../../shared/index';
+import type { FloorStyle, NpcRole, PropKind, RoomProp, SiteBuilding, WallStyle } from '../../shared/index';
 import type { Tile } from './atlasTypes';
 import type { DungeonFloorMap } from './dungeonmap';
 import type { Player } from './players';
 import type { Building } from './world';
 
 export const zoneOfRoom = (roomId: string): string => `${roomId}:0`;
+
+export interface PlanSeat {
+  at: Tile;
+  x: number;
+  y: number;
+  a: number;
+}
 
 /** What generateSiteRoom(site, seed) returns: deterministic, all coordinates are room tiles. */
 export interface SiteRoomPlan {
@@ -28,8 +35,11 @@ export interface SiteRoomPlan {
   exit: Tile;
   props: RoomProp[];
   /** Free, reachable tiles where an NPC of that role works, and bed / rest tiles, in order of use. */
-  work: { role: NpcRole; at: Tile; face: number }[];
+  work: { role: NpcRole; at: Tile; face: number; prop?: PropKind }[];
   rest: Tile[];
+  /** Beds people sleep in, and chairs / benches: `at` = the free tile next to it (a chair: its own tile), x, y, a = the middle and the way a body on it looks (bed: from the head to the feet). */
+  beds: PlanSeat[];
+  seats: PlanSeat[];
   /** Free, reachable tiles for loot chests (city buildings) and notes. */
   chests: Tile[];
 }

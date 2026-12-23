@@ -122,6 +122,8 @@ export interface PlayerView extends Pose {
   act: ActAnim | null;
   /** Settlement NPC: profession outfit and action (game/npcs.ts). */
   npc?: NpcFigure;
+  /** Lies in a bed / sits on a chair: x, y, a are the place on it. */
+  on?: 'bed' | 'seat';
 }
 
 export interface RemotePlayer extends PlayerView {

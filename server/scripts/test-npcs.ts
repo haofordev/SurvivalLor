@@ -379,6 +379,7 @@ function testSeed(seed: number): void {
         n.hp = n.maxHp;
         n.state = 'IDLE';
         n.act = undefined;
+        n.seat = undefined;
         n.lastHurt = -Infinity;
         n.stuck = 0;
         const at = ai.spotOf(n, ai.entry(n));
@@ -451,6 +452,28 @@ function testSeed(seed: number): void {
     return `${town.npcs.length} NPCs, 10 hours, ${inside.size} of them in buildings at some time`;
   });
 
+  check(`${tag} nobody lies or sits on the floor: beds at night, chairs in the inn; a sleeper gets up to talk`, () => {
+    reset(23);
+    sim(4);
+    const civil = town.npcs.filter((n) => !n.def.fighter);
+    const floor = town.npcs.filter((n) => n.act === 'sleep' && n.seat?.pose.k !== 'bed' && n.places.home.on);
+    assert(!floor.length, `asleep beside the bed: ${floor.map((n) => n.role)}`);
+    const beds = civil.filter((n) => n.act === 'sleep' && n.seat);
+    assert(beds.length >= civil.length * 0.8, `only ${beds.length} of ${civil.length} in bed`);
+    assert(new Set(beds.map((n) => `${n.room} ${n.seat!.pose.x},${n.seat!.pose.y}`)).size === beds.length, 'two people in one bed');
+    const z = beds[0]!;
+    standAt(game, A.p, { x: z.seat!.from.x, y: z.seat!.from.y, room: z.room });
+    game.npcs.handleTalk(A.s, A.p, { id: z.id });
+    sim(1.5);
+    assert(z.state === 'TRADE' && !z.seat && z.act !== 'sleep', `talking: ${z.state} ${z.act}`);
+    A.p.dungeon = undefined;
+    reset(18.5);
+    sim(4);
+    const seated = civil.filter((n) => n.act === 'eat' || n.act === 'sit');
+    assert(seated.length >= 3 && seated.every((n) => n.seat?.pose.k === 'seat'), `on the floor in the evening: ${seated.filter((n) => !n.seat).map((n) => n.role)}`);
+    return `${beds.length} in bed, ${seated.length} at the tables`;
+  });
+
   check(`${tag} patrols walk around the settlement`, () => {
     reset(11);
     const g = of('guard');
@@ -466,8 +489,9 @@ function testSeed(seed: number): void {
     assert(ai.block(tr.id, true) === null, `trader closed by day: ${ai.block(tr.id, true)}`);
     assert(tr.room, 'the trader is not in the shop');
     standAt(game, A.p, ai.out(tr));
+    const before = A.msgs.length;
     game.npcs.handleTalk(A.s, A.p, { id: tr.id });
-    assert(!A.msgs.some((m) => m.t === 'npcDialog'), 'talked through the wall');
+    assert(!A.msgs.slice(before).some((m) => m.t === 'npcDialog'), 'talked through the wall');
     standAt(game, A.p, tr, 1);
     let from = A.msgs.length;
     game.npcs.handleTalk(A.s, A.p, { id: tr.id });
@@ -525,7 +549,7 @@ function testSeed(seed: number): void {
       assert(guards.some((n) => n.state !== 'REST'), `all ${guards.length} guards rest at ${h % 24}h`);
     }
     reset(7);
-    sim(20);
+    sim(60); // the bed may be across the place
     const asleep = town.npcs.filter((n) => n.role === 'guard' && n.state === 'REST');
     assert(asleep.length, 'nobody of shift A rests at 07:00');
     spawn('zombie', 3, 1e6);
@@ -945,7 +969,7 @@ function testSeed(seed: number): void {
     sim(2);
     for (const n of town.npcs) {
       const at = ai.spotOf(n, ai.entry(n));
-      assert(isAt(n, at, 1e-6) || n.places.work.some((p) => isAt(n, p, 1e-6)) || isAt(n, n.places.gate, 1e-6) || isAt(n, n.places.gate2, 1e-6), `${n.role} not placed`);
+      assert(isAt(n, at, 1e-6) || (n.seat && n.room === at.room && Math.hypot(n.seat.from.x - at.x, n.seat.from.y - at.y) < 1e-6) || n.places.work.some((p) => isAt(n, p, 1e-6)) || isAt(n, n.places.gate, 1e-6) || isAt(n, n.places.gate2, 1e-6), `${n.role} not placed`);
     }
   });
 

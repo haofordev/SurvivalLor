@@ -23,7 +23,9 @@ export interface FurnLook {
   seed: number;
 }
 
-export type FurnKind = PropKind | BuildingType;
+export type FurnKind = PropKind | BuildingType | FurnPart;
+/** Pieces drawn over a body on the furniture (renderRoom.ts), and the bedroll. */
+export type FurnPart = 'bed_cover' | 'bedroll' | 'bedroll_cover' | 'chair_back';
 type V3 = [number, number, number];
 
 /** Local shader sample: position and normal in the piece's own axes. */
@@ -288,8 +290,44 @@ const bed: Draw = (p, L) => {
     return k - Math.floor(k) < 0.14 || (s.nu < 0.5 && s.u < 0.235) ? bd : undefined;
   });
   p.cap(-w * 0.22, y0 + 0.24, 0.46, w * 0.22, y0 + 0.24, 0.46, 0.1, C.cream);
-  p.box(x0 - 0.05, x1 + 0.05, y0 - 0.05, y0 + 0.03, 0, 0.86, C.oakD, (s) => (s.u > 0.78 ? C.oakL : Math.abs(s.x) < w * 0.3 && s.u > 0.5 && s.u < 0.7 ? C.oak : undefined));
-  for (const x of [x0 - 0.02, x1 + 0.02]) p.ball(x, y0 - 0.01, 0.92, 0.055, C.oakL);
+  bedHead(p, w, x0, x1, y0);
+};
+
+/** What lies over the sleeper of a bed: the quilt with a body under it, and the headboard when it is on the near side. */
+const bed_cover: Draw = (p, L) => {
+  const { w, h } = L;
+  const x0 = -w / 2 + 0.07;
+  const x1 = w / 2 - 0.07;
+  const y0 = -h / 2 + 0.06;
+  const y1 = h / 2 - 0.08;
+  const [bl, bd] = [[C.red, C.redD], [C.blue, C.blueD], [C.green, C.greenD], [C.purple, C.purpleD]][Math.floor(L.seed * 4) % 4];
+  const f = y0 + 0.66;
+  const quilt: LFx = (s) => {
+    if (s.u < 0.2) return null;
+    if (s.y < f + 0.12) return C.cream;
+    const k = (s.y + 10) / 0.24;
+    return k - Math.floor(k) < 0.14 ? bd : undefined;
+  };
+  p.box(x0 - 0.015, x1 + 0.015, f, y1 - 0.01, 0.2, 0.46, bl, quilt);
+  p.cap(0, f + 0.2, 0.42, 0, y1 - 0.34, 0.4, 0.23, bl, 0.17, quilt); // body and legs
+  p.cap(-0.08, y1 - 0.2, 0.45, 0.08, y1 - 0.2, 0.45, 0.12, bl, 0.12, quilt); // feet
+  if (p.rot === 1 || p.rot === 2) bedHead(p, w, x0, x1, y0);
+};
+function bedHead(p: Pen, w: number, x0: number, x1: number, y0: number): void {
+  const top = p.rot === 1 || p.rot === 2 ? 0.46 : 0.86; // low on the near side, or it would hide who lies there
+  p.box(x0 - 0.05, x1 + 0.05, y0 - 0.05, y0 + 0.03, 0, top, C.oakD, (s) => (s.u > 0.78 ? C.oakL : Math.abs(s.x) < w * 0.3 && s.u > 0.5 && s.u < 0.7 ? C.oak : undefined));
+  for (const x of [x0 - 0.02, x1 + 0.02]) p.ball(x, y0 - 0.01, top + 0.06, 0.055, C.oakL);
+}
+/** A mat with a pillow and a blanket for who has no bed; and what lies over the sleeper on it. */
+const bedroll: Draw = (p) => {
+  p.box(-0.32, 0.32, -0.8, 0.8, 0, 0.05, C.linenD, (s) => (Math.abs(s.x) > 0.27 || Math.abs(s.y) > 0.75 ? C.leather : undefined));
+  p.cap(-0.13, -0.6, 0.1, 0.13, -0.6, 0.1, 0.09, C.cream);
+};
+const bedroll_cover: Draw = (p) => {
+  const fx: LFx = (s) => (s.u < 0 ? null : s.y < -0.2 ? C.linen : undefined);
+  p.box(-0.3, 0.3, -0.28, 0.76, 0.02, 0.1, C.greenD, fx);
+  p.cap(0, -0.1, 0.1, 0, 0.45, 0.08, 0.21, C.greenD, 0.15, fx);
+  p.cap(-0.07, 0.6, 0.11, 0.07, 0.6, 0.11, 0.1, C.greenD, 0.1, fx);
 };
 
 const table: Draw = (p, { w, h }) => {
@@ -307,10 +345,14 @@ const table: Draw = (p, { w, h }) => {
   }
 };
 
-const chair: Draw = (p) => {
+const chair: Draw = (p, L) => {
   legs(p, 0.52, 0.5, 0.32, C.oakD, 0.032, 0.04);
   p.box(-0.26, 0.26, -0.25, 0.25, 0.32, 0.37, C.oak, oakX);
   p.box(-0.2, 0.2, -0.18, 0.2, 0.37, 0.41, C.red, (s) => (Math.abs(s.x) > 0.16 || s.y > 0.16 ? C.redD : undefined));
+  chairBack(p, L);
+};
+/** Also alone: over somebody who sits with the back to the camera. */
+const chairBack: Draw = (p) => {
   for (const x of [-0.23, 0.23]) p.box(x - 0.03, x + 0.03, -0.27, -0.21, 0.32, 0.86, C.oakD);
   for (const u of [0.52, 0.72]) p.box(-0.22, 0.22, -0.265, -0.225, u, u + 0.09, C.oak);
 };
@@ -1150,7 +1192,7 @@ const torch: Draw = (p) => {
 
 const furnace: Draw = (p, L) => forge(p, { ...L, h: Math.min(L.h, 1) });
 const MODELS: Partial<Record<FurnKind, Draw>> = {
-  bed, table, chair, shelf: shelves(1.3), shop_shelf: shelves(1.45), bookshelf, wardrobe, rug, lamp, plant, plant_pot: plant, painting, trophy, fireplace,
+  bed, bed_cover, bedroll, bedroll_cover, chair_back: chairBack, table, chair, shelf: shelves(1.3), shop_shelf: shelves(1.45), bookshelf, wardrobe, rug, lamp, plant, plant_pot: plant, painting, trophy, fireplace,
   home_chest: chestOf(true), chest: chestOf(false), crate, barrel, sack, keg,
   workbench, saw_table, carpenter_shop: saw_table, loom, tailor_shop, alchemy_table: alchemy_lab, alchemy_lab, stove: cook_station, cook_station, forge, furnace, anvil,
   enchant_table, enchant_circle, summon_altar, altar, jewel_bench, counter, cauldron, weapon_rack, armor_stand, map_table,

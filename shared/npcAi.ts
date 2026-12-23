@@ -16,6 +16,11 @@
  * few spots of their workplace, guards pace at the gate. Monsters never go into site buildings: civilians run inside when the
  * bell rings and stay until it is over, fighters and the medic come out.
  *
+ * What people are seen doing (2026-12-23): it follows from the place, never from the role alone. They sleep IN a bed (their own, else
+ * a free one in the settlement, the inn's first; without any on a bedroll), sit on the edge of it before sleeping, eat on a chair of the
+ * inn, work on the thing in front of them (hammer at the anvil, stir at the stove, read at the desk), carry goods between the
+ * spots of their workplace, and chat with whoever stands next to them on the square. Nobody sits or lies on a bare floor except in hiding.
+ *
  * Fixtures (SettlementFixture) are the settlement's damageable, repairable structures. They never block movement (the
  * terrain and collision are unchanged) but occupy a no-build tile. Raiding monsters smash them. A fixture at 0 hp is
  * wrecked (drawn as rubble, not removed) and its effect stops until repaired (> 0 hp by engineers after the fight, or by
@@ -93,7 +98,7 @@ export const NPC_STATES: Record<NpcAiState, { name: string; icon: string }> = {
 };
 
 /** What the NPC is visibly doing this moment (client animation). */
-export type NpcAct = 'attack' | 'shoot' | 'cast' | 'hammer' | 'farm' | 'carry' | 'sit' | 'sleep' | 'down';
+export type NpcAct = 'attack' | 'shoot' | 'cast' | 'hammer' | 'farm' | 'carry' | 'sit' | 'sleep' | 'down' | 'talk' | 'read' | 'tend' | 'eat';
 
 /** evening = the inn or the square after work. Homes and most workplaces are inside buildings (interiors.ts). */
 export type NpcPlace = 'home' | 'work' | 'patrol' | 'gate' | 'square' | 'evening' | 'safe';
@@ -303,6 +308,8 @@ export interface NpcLive {
   a: number;
   st: NpcAiState;
   act?: NpcAct;
+  /** On a piece of furniture: x, y, a are its lying / sitting place. Asleep without it = on a bedroll. */
+  on?: 'bed' | 'seat';
   hp: number;
   maxHp: number;
   /** Held weapon while it is drawn (ALERT / COMBAT) or tool (WORK / REPAIR). */

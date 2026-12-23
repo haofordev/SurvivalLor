@@ -275,12 +275,13 @@ export class RoomRenderer extends Renderer {
     sb.x1 = sx + 0.2 * this.s;
     sb.y0 = sy - 0.9 * this.s;
     sb.y1 = sy - 0.15 * this.s;
-    this.mover(P_PLAYER, self, self.x, self.y, 1);
-    for (const p of sc.players.values()) this.mover(P_PLAYER, p, p.x, p.y);
+    this.bodies.clear();
+    if (!this.toBed(self)) this.mover(P_PLAYER, self, self.x, self.y, 1);
+    for (const p of sc.players.values()) if (!this.toBed(p)) this.mover(P_PLAYER, p, p.x, p.y);
     if (sc.atlas) {
       for (const n of sc.atlas.npcs.values()) {
         const nv = sc.live.view(n);
-        this.mover(P_NPC, n, nv.x, nv.y);
+        if (!nv.on || !this.seatOn(nv, n)) this.mover(P_NPC, n, nv.x, nv.y);
       }
       for (const n of sc.atlas.notes.values()) this.part(P_NOTE, n, n.x + 0.3, n.y + 0.3, n.x + 0.7, n.y + 0.7);
     }
@@ -313,6 +314,7 @@ export class RoomRenderer extends Renderer {
           break;
         case P_PROP:
           this.drawFurn(p.ref as Furn, now, p, self);
+          this.drawBodies(sc, p.ref as Furn, now);
           break;
         case P_PLAYER:
           this.drawFigure(p.ref as PlayerView, p.f === 1, now);
@@ -370,6 +372,55 @@ export class RoomRenderer extends Renderer {
     sc.fx.draw(ctx, this.projectFn, now);
     this.drawLabels(sc, now);
     this.drawStructMarks(sc, now);
+  }
+
+  // ---------------------------------------------------------------- people on furniture
+
+  /** Who lies or sits on a piece this frame: drawn right after it. */
+  private readonly bodies = new Map<Furn, { v: PlayerView; npc: NpcState | null }[]>();
+
+  private onto(f: Furn, v: PlayerView, npc: NpcState | null): true {
+    const l = this.bodies.get(f);
+    if (l) l.push({ v, npc });
+    else this.bodies.set(f, [{ v, npc }]);
+    return true;
+  }
+  /** The bed or chair under an NPC. */
+  private seatOn(v: PlayerView, n: NpcState): boolean {
+    for (const f of this.furn) {
+      if (f.kind !== 'bed' && f.kind !== 'chair' && f.kind !== 'bench') continue;
+      if (v.x >= f.x && v.x <= f.x + f.w && v.y >= f.y && v.y <= f.y + f.h) return this.onto(f, v, n);
+    }
+    return false;
+  }
+  /** A sleeping player lies in the nearest free bed (the server only knows them next to it). */
+  private toBed(v: PlayerView): boolean {
+    if (!v.state.sleep || v.state.dead) return false;
+    let best: Furn | null = null;
+    let bd = 3;
+    for (const f of this.furn) {
+      if (f.kind !== 'bed' || this.bodies.has(f)) continue;
+      const d = Math.hypot(f.x + f.w / 2 - v.x, f.y + f.h / 2 - v.y);
+      if (d < bd) [bd, best] = [d, f];
+    }
+    return !!best && this.onto(best, v, null);
+  }
+  private drawBodies(sc: Scene, f: Furn, now: number): void {
+    const list = this.bodies.get(f);
+    if (!list) return;
+    for (const { v, npc } of list) {
+      if (f.kind === 'bed' && v.state.sleep) {
+        this.drawSleeper(v, v === sc.self, now, f.x + f.w / 2, f.y + f.h / 2, [1, 2, 3, 0][f.rot & 3], { w: f.w0, h: f.h0, seed: f.seed, kind: hasArt('furniture/bed') ? 'art' : 'bed' });
+        if (npc) {
+          const [x, y] = [this.dx(v.x, v.y), this.dy(v.x, v.y)];
+          this.pushBox('npc', npc.id, x - 0.6 * this.s, y - 0.7 * this.s, x + 0.6 * this.s, y + 0.3 * this.s);
+        }
+      } else if (npc) this.drawNpc(sc, npc, now);
+    }
+    // the back of a chair turned away from the camera
+    if (f.kind === 'chair' && (f.rot === 1 || f.rot === 2) && !hasArt('furniture/chair')) {
+      this.blitPixel(furnSprite('chair_back', { w: 1, h: 1, rot: f.rot, stage: 0, lit: true, seed: 0 }), this.dx(f.x + 0.5, f.y + 0.5), this.dy(f.x + 0.5, f.y + 0.5), 1);
+    }
   }
 
   // ---------------------------------------------------------------- shell

@@ -119,7 +119,7 @@ export function monsterTop(kind: MonsterKind, tier?: string): number {
 
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
-const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9, back: 10, sweep: 11, chop: 12, thrust: 13, dodge: 14, guard: 15 };
+const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9, back: 10, sweep: 11, chop: 12, thrust: 13, dodge: 14, guard: 15, seat: 16, eat: 17, talk: 18, tend: 19 };
 /** First number of each animation when all frames of all animations are counted through (one digit of humanKey). */
 const HUMAN_FRAME_BASE = new Map<HumanAnim, number>();
 let humanFramesN = 0;
@@ -323,7 +323,8 @@ export class Figures {
       if (act === 'hammer') spec.weapon = 'mallet';
       else if (act === 'farm') spec.weapon = 'hoe';
       else if (act === 'carry') spec.weapon = 'sack';
-      else if (act === 'sit') spec.weapon = 'none';
+      else if (act === 'read') spec.weapon = 'grimoire';
+      else if (act === 'sit' || act === 'eat' || act === 'talk' || act === 'tend') spec.weapon = 'none';
     }
     if (doing?.k === 'gather') {
       // The tool comes out of the bag for the stroke.
@@ -392,8 +393,11 @@ export class Figures {
       const n = HUMAN_FRAMES[anim];
       frame = (((Math.floor((ph / (Math.PI * 2)) * n) % n) + n) % n);
     } else if (act === 'sit') {
-      anim = 'sit';
-      frame = Math.floor(now / 1100 + a.ph) % HUMAN_FRAMES.sit;
+      anim = p.on === 'seat' ? 'seat' : 'sit';
+      frame = Math.floor(now / 1100 + a.ph) % HUMAN_FRAMES[anim];
+    } else if (act === 'eat' || act === 'talk' || act === 'tend') {
+      anim = act;
+      frame = Math.floor(now / (act === 'tend' ? 260 : 380) + a.ph) % HUMAN_FRAMES[anim];
     } else {
       anim = 'idle';
       frame = Math.floor((now / 420 + a.ph) % HUMAN_FRAMES.idle);

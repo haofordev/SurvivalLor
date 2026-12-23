@@ -200,6 +200,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 - Chiến đấu hành động, tách khỏi thu thập, người dùng yêu cầu ngày 2026-12-23 (bản "Combat System Rework — Separate Action Combat from Gathering", nguyên văn `docs/COMBAT_SPEC.md`; luật ở đầu `shared/action.ts`, GAME_RULES §6): đánh theo hướng, Cách = lộn né, chuột phải = đỡ / ngắm, Q kỹ năng vũ khí, E và 1–4 kỹ năng, F tương tác và thu thập, mọi phím đổi được. Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số; kiểu phím "Kiểu cũ"; thanh công cụ 5–0; thu thập tự lấy dụng cụ trong túi; X đổi vũ khí; cận chiến không bị tường chặn; đạn bay qua công trình người chơi; con thứ hai trong nhát chém ×0,6; 13 kỹ năng vũ khí; nét riêng 5 lớp; ô kỹ năng thứ 5.
 
+- Hành động của NPC, người dùng yêu cầu ngày 2026-12-23 ("why the NPC sleep on the ground, we should rework NPC action"; luật ở đầu `shared/npcAi.ts`, GAME_RULES §32): NPC nằm trên giường, ngồi trên ghế, làm việc theo món đồ trước mặt. Do tôi (Claude) tự chọn, người dùng chưa duyệt: thiếu giường thì mượn giường trống trong khu hoặc trải đệm; ngồi mép giường 19:30–21:00; ai buổi tối ở quảng trường thì trưa ăn ở quán và ngược lại; người chơi ngủ cũng được vẽ trên giường (chỉ là hình vẽ).
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -470,6 +472,8 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Luật `shared/action.ts` (bảng chuyển trạng thái `canStart` dùng chung hai phía), `shared/weaponArts.ts`. Server: `action.ts`, `gather.ts`. Client: `game/combat.ts` (dự đoán), `bindings.ts` (nơi DUY NHẤT gán phím; chữ trong game ghi phím bằng `[[tên hành động]]`), `telegraph.ts`, `ui/hud/controls.ts`. C2S `hit` đã bỏ, thay bằng `attack`, `gather`, `dodge`, `guard`: server và client phải lên cùng lúc, mọi người F5. File thế giới không đổi.
 - Kiểm tra: typecheck, mọi bộ test-* (mới: test-action), check-emoji, smoke đủ 15 phần; Chrome headless: lộn né 8 hướng, 13 vũ khí, đỡ, phản đòn, ngắm, 5 lớp, chết rồi hồi sinh, đổi phím, cảm ứng giả lập, hai người chơi cùng đánh một con.
 - Hạn chế: chưa thử điện thoại thật và tay người chơi thật (độ khó phản đòn, né); chưa chơi hết trận boss trong trình duyệt; class-balance chỉ là mô phỏng.
+
+**Hành động của NPC: xong, đã kiểm tra ngày 2026-12-23; đã push lên `ether`; CHƯA lên server thật.** Không đổi file thế giới. `NpcLive.on` = đang nằm / ngồi trên đồ (x, y là chỗ trên món đồ); `Npc.seat` trên server; `SiteRoomPlan.beds`, `seats`, `work[].prop` tính từ đồ trong phòng, không dùng thêm số ngẫu nhiên. Vẽ: `drawSleeper` trong `render.ts`, `drawBodies` trong `renderRoom.ts`. Chưa thử điện thoại thật.
 
 **Chủng tộc và các tầng thế giới: đang làm dở ở nhánh local `races-wip` (chưa push).** Từ 10:55 ngày 2026-12-23 người dùng yêu cầu làm lần lượt từng phần, không chạy nhiều agent nữa. Sau đó tới bản tối ưu hiệu năng, nguyên văn ở `docs/OPTIMIZATION_SPEC.md` (người dùng: "when we finish all of those").
 

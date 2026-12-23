@@ -10,7 +10,7 @@
  */
 import { Terrain, ringWalls, type BuildingPurpose, type FloorStyle, type NpcRole, type PropKind, type RoomProp, type SiteBuilding, type WallStyle } from '../../shared/index';
 import type { Atlas, Tile } from './atlasTypes';
-import type { SiteRoomPlan } from './roomTypes';
+import type { PlanSeat, SiteRoomPlan } from './roomTypes';
 
 /** What the plan depends on (the map generator calls it before names exist). */
 export type RoomSite = Pick<SiteBuilding, 'id' | 'purpose' | 'role' | 'w' | 'h' | 'look'>;
@@ -23,6 +23,8 @@ interface Rect {
   y1: number;
 }
 const FACE: Record<Side, 0 | 1 | 2 | 3> = { N: 0, E: 1, S: 2, W: 3 };
+/** Where a body on a bed / chair with this rot looks (its back or head is at the wall side). */
+const LOOK = [Math.PI / 2, Math.PI, -Math.PI / 2, 0] as const;
 /** Lie on the floor (other things may stand on them). */
 const FLAT = new Set<PropKind>(['rug', 'enchant_circle']);
 /** Walked through: small or hanging things. */
@@ -49,6 +51,7 @@ class Room {
   props: RoomProp[] = [];
   work: SiteRoomPlan['work'] = [];
   rest: Tile[] = [];
+  beds: PlanSeat[] = [];
   exit: Tile = { x: 0, y: 0 };
   main!: Rect;
   north: Rect[] = [];
@@ -260,14 +263,33 @@ class Room {
     const b = this.beside(p, side);
     if (!b) return;
     this.keep(b.at.x, b.at.y);
-    this.work.push({ role, at: b.at, face: face ?? b.face });
+    this.work.push({ role, at: b.at, face: face ?? b.face, prop: p!.k });
   }
   bed(r: Rect, k: PropKind = 'bed'): void {
     const b = this.wall(r, 'NWE', k, 1, 2) ?? this.wall(r, 'NWE', k, 2, 1);
+    if (!b) return;
+    if ((b.w > b.h) !== (b.rot % 2 === 1)) b.rot = b.w > b.h ? 3 : 0; // along the wall: the head at an end
     const s = this.beside(b, 'E');
     if (!s) return;
+    this.beds.push({ at: s.at, x: b.x + b.w / 2, y: b.y + b.h / 2, a: LOOK[b.rot] });
     this.keep(s.at.x, s.at.y);
     this.rest.push(s.at);
+  }
+
+  /** Every place on a chair or bench (after the furnishing, takes nothing). */
+  seats(): PlanSeat[] {
+    const out: PlanSeat[] = [];
+    for (const p of this.props) {
+      if (p.k !== 'chair' && p.k !== 'bench') continue;
+      const a = LOOK[p.rot];
+      for (let y = p.y; y < p.y + p.h; y++) {
+        for (let x = p.x; x < p.x + p.w; x++) {
+          const at = p.solid ? { x: x + Math.round(Math.cos(a)), y: y + Math.round(Math.sin(a)) } : { x, y };
+          if (this.free(at.x, at.y)) out.push({ at, x: x + 0.5, y: y + 0.5, a });
+        }
+      }
+    }
+    return out;
   }
 
   /** Free tiles against walls or furniture, spaced, away from the exit; `edge` false = anywhere. */
@@ -789,7 +811,7 @@ export function generateSiteRoom(site: RoomSite, seed: number): SiteRoomPlan {
   const plan: SiteRoomPlan = {
     w: R.w, h: R.h, terrain: R.t, floorStyle, wallStyle,
     light: Math.round(Math.min(1, tpl.light + (rng() - 0.5) * 0.12) * 100) / 100,
-    exit: R.exit, props: R.props, work: R.work, rest: R.rest, chests,
+    exit: R.exit, props: R.props, work: R.work, rest: R.rest, beds: R.beds, seats: R.seats(), chests,
   };
   if (rng() < 0.5) mirror(plan);
   return plan;
@@ -805,6 +827,11 @@ function mirror(p: SiteRoomPlan): void {
   for (const e of p.work) {
     e.at = m(e.at);
     e.face = Math.atan2(Math.sin(e.face), -Math.cos(e.face));
+  }
+  for (const q of [...p.beds, ...p.seats]) {
+    q.at = m(q.at);
+    q.x = w - q.x;
+    q.a = Math.atan2(Math.sin(q.a), -Math.cos(q.a));
   }
   for (const q of p.props) {
     q.x = w - q.x - q.w;

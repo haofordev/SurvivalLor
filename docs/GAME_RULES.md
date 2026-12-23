@@ -1228,7 +1228,7 @@ Cầm vũ khí nào là có kỹ năng của loại đó, không cần cuộn, k
 
 ### Lịch trong ngày
 
-- Người dân: 07–12 và 13–18 làm việc trong xưởng, tiệm của mình (đổi chỗ đứng 20 giây một lần), trưa ra quảng trường, từ 18:00 khoảng một nửa vào quán trọ, từ 21:00 ngủ ở nhà. Muốn nói chuyện hay dùng dịch vụ thì vào cùng phòng với họ. NPC ở trong nhà không bị quái đánh. Lính gác đi tuần ban ngày, giữ cổng từ 18:00, chia ca nghỉ nên luôn có người thức.
+- Người dân: 07–12 và 13–18 làm việc trong xưởng, tiệm của mình (đổi chỗ đứng 20 giây một lần), trưa (12–13) một phần vào quán trọ ngồi ăn, còn lại ra quảng trường trò chuyện, từ 18:00 khoảng một nửa vào quán trọ, 19:30 về nhà, ngồi ở mép giường, từ 21:00 ngủ trên giường (thiếu giường thì trải đệm). Khi làm việc họ làm đúng việc của món đồ trước mặt: đọc sổ, gõ búa, nấu nướng, sắp đồ. Nói chuyện thì người đang ngủ ra khỏi giường, người đang ngồi vẫn ngồi. Muốn nói chuyện hay dùng dịch vụ thì vào cùng phòng với họ. NPC ở trong nhà không bị quái đánh. Lính gác đi tuần ban ngày, giữ cổng từ 18:00, chia ca nghỉ nên luôn có người thức.
 - Thương nhân và thợ rèn đóng cửa 19:30–06:00. Thầy thuốc và trinh sát luôn phục vụ. NPC đang đánh nhau, chạy trốn hoặc gục ngã thì không nói chuyện được; dưới 30% máu thì không phục vụ.
 
 ### Khi có quái

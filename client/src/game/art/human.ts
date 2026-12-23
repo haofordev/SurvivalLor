@@ -16,11 +16,11 @@ export type WeaponKind = 'none' | 'sword' | 'greatsword' | 'knife' | 'spear' | '
 /** sleep (survival 2026-12-18): lying on the back, breathing (2 frames). */
 /**
  * back / sweep / chop / thrust (combat rework 2026-12-23): the other swings of shared/action.ts MOVESET, with whatever weapon is held; 'attack' is
- * the weapon's own first motion. dodge: a low lunge. guard: the weapon, shield or staff raised.
+ * the weapon's own first motion. seat / eat: on a chair (hips at its seat, the foot point under it). talk / tend: standing people's gestures. dodge: a low lunge. guard: the weapon, shield or staff raised.
  */
-export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep' | 'sit' | 'back' | 'sweep' | 'chop' | 'thrust' | 'dodge' | 'guard';
-export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep', 'sit', 'back', 'sweep', 'chop', 'thrust', 'dodge', 'guard'];
-export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4, sleep: 2, sit: 2, back: 6, sweep: 6, chop: 6, thrust: 6, dodge: 4, guard: 1 };
+export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep' | 'sit' | 'back' | 'sweep' | 'chop' | 'thrust' | 'dodge' | 'guard' | 'seat' | 'eat' | 'talk' | 'tend';
+export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep', 'sit', 'back', 'sweep', 'chop', 'thrust', 'dodge', 'guard', 'seat', 'eat', 'talk', 'tend'];
+export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4, sleep: 2, sit: 2, back: 6, sweep: 6, chop: 6, thrust: 6, dodge: 4, guard: 1, seat: 2, eat: 4, talk: 4, tend: 4 };
 /** Swings: e runs 0..1 over their frames; wind-up up to about 0.3, the blow around 0.55, then the recovery. */
 const SWINGS = new Set<HumanAnim>(['attack', 'back', 'sweep', 'chop', 'thrust']);
 
@@ -544,6 +544,40 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
       p.nod = 0.15;
       break;
     }
+    case 'seat':
+    case 'eat': {
+      // hips on the seat, thighs forward, feet on the floor
+      p.bob = -0.05 + 0.004 * Math.sin(ph);
+      p.fl = [0.26, -0.085, 0];
+      p.fr = [0.26, 0.085, 0];
+      p.hl = [0.2, -0.11, 0.44];
+      p.hr = [0.2, 0.11, 0.44];
+      p.nod = 0.1;
+      if (anim === 'eat') {
+        const up = 0.5 - 0.5 * Math.cos(ph); // plate to mouth
+        p.hr = [0.24 - 0.06 * up, 0.12 - 0.09 * up, 0.5 + 0.26 * up];
+        p.hl = [0.25, -0.1, 0.48];
+        p.nod = 0.3 - 0.2 * up;
+      }
+      break;
+    }
+    case 'talk': {
+      const b = Math.sin(ph);
+      p.bob = -0.006 * (0.5 + 0.5 * b);
+      p.hr = [0.2 + 0.03 * b, 0.2 + 0.05 * Math.cos(ph), 0.56 + 0.07 * b];
+      p.hl = [0.12, -0.18, 0.47 - 0.03 * b];
+      p.nod = 0.12 * b;
+      p.sway = 0.05;
+      break;
+    }
+    case 'tend': {
+      // both hands busy at the height of a table
+      p.lean = 0.07;
+      p.hr = [0.28 + 0.05 * Math.cos(ph), 0.1 + 0.07 * Math.sin(ph), 0.54];
+      p.hl = [0.27, -0.12, 0.5 + 0.02 * Math.sin(ph)];
+      p.nod = 0.3;
+      break;
+    }
     case 'death': {
       const t = smooth(Math.min(1, e * 1.25));
       p.fall = t * (Math.PI / 2) * 0.97;
@@ -726,7 +760,8 @@ export function buildHuman(spec: HumanSpec, dir: number, anim: HumanAnim, frame:
   const e = anim === 'death' ? frame / (n - 1) : frame / n;
   const pose = poseOf(anim, SWINGS.has(anim) || anim === 'reach' || anim === 'dodge' ? frame / (n - 1) : e, spec.weapon, spec);
   const R = RASTER;
-  R.begin(HUMAN_W, HUMAN_H, HUMAN_AX, HUMAN_AY, dirAngle(dir), 1, pose.fall);
+  // who lies with the head toward the viewer needs room below the foot point
+  R.begin(HUMAN_W, HUMAN_H + (pose.fall ? 22 : 0), HUMAN_AX, HUMAN_AY, dirAngle(dir), 1, pose.fall);
   drawHumanInto(R, spec, pose);
   return R.finish();
 }
