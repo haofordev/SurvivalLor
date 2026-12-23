@@ -1,10 +1,10 @@
 /**
  * QuestTracker (left-middle, HUD redesign 2026-12-22). Folded: "🎯 3/32 · Bàn chế tạo  0/1" and a thin progress line;
- * open: chapter, what to do and the reward. At most two objectives: the story goal and the class trial of the next
- * evolution. A new goal flashes, posts a "quest" notification and folds the card again; ✕ untracks (HUD settings or
+ * open: chapter, what to do and the reward. At most three objectives: the story goal, the class trial of the next
+ * evolution and the running party quest. A new goal flashes, posts a "quest" notification and folds the card again; ✕ untracks (HUD settings or
  * the quest menu bring it back).
  */
-import type { NeedLine } from '../../../../shared/index';
+import type { NeedLine, PartyQuestView } from '../../../../shared/index';
 import { el } from '../../util/dom';
 import { notifier } from './notify';
 import { hudPrefs, setHudPref } from './prefs';
@@ -31,9 +31,12 @@ export class QuestTracker {
   private readonly close = el('button', { class: 'qt-btn', type: 'button', text: '✕', title: 'Ẩn theo dõi nhiệm vụ (bật lại ở ☰ → Giao diện HUD)' });
   private storySig = '';
   private trialSig = '';
+  private readonly party = el('div', { class: 'qt-goal qt-party hidden' });
+  private partySig = '';
   private lastIndex = -1;
 
-  constructor(onOpenLog: () => void) {
+  constructor(onOpenLog: () => void, onOpenParty: () => void) {
+    this.party.addEventListener('click', onOpenParty);
     this.fold.addEventListener('click', (e) => {
       e.stopPropagation();
       setHudPref('questExpanded', !hudPrefs.questExpanded);
@@ -46,7 +49,7 @@ export class QuestTracker {
     head.addEventListener('click', () => setHudPref('questExpanded', !hudPrefs.questExpanded));
     head.addEventListener('dblclick', () => onOpenLog());
     this.story.append(head, el('div', { class: 'qt-track' }, [this.sFill]), this.sMore);
-    this.root = el('div', { class: 'hud-card qt' }, [el('div', { class: 'qt-tools' }, [this.fold, this.close]), this.story, this.trial]);
+    this.root = el('div', { class: 'hud-card qt' }, [el('div', { class: 'qt-tools' }, [this.fold, this.close]), this.story, this.trial, this.party]);
     this.root.addEventListener('mousedown', (e) => e.stopPropagation());
   }
 
@@ -95,6 +98,24 @@ export class QuestTracker {
     this.sync();
   }
 
+  /** The running party quest (null hides it). */
+  setParty(q: PartyQuestView | null): void {
+    const sig = q ? `${q.def.id}|${q.def.title}|${q.progress}|${q.def.count}` : '';
+    if (sig === this.partySig) return;
+    this.partySig = sig;
+    this.party.classList.toggle('hidden', !q);
+    if (q) {
+      const fill = el('i');
+      fill.style.width = `${Math.min(100, (q.progress / Math.max(1, q.def.count)) * 100)}%`;
+      this.party.title = 'Nhiệm vụ nhóm: bấm để xem ai đã góp gì';
+      this.party.replaceChildren(
+        el('div', { class: 'qt-head' }, [el('span', { class: 'qt-ico', text: '🚩' }), el('span', { class: 'qt-title', text: q.def.title }), el('b', { class: 'qt-count', text: `${q.progress}/${q.def.count}` })]),
+        el('div', { class: 'qt-track' }, [fill]),
+      );
+    }
+    this.sync();
+  }
+
   applyPrefs(): void {
     this.root.classList.toggle('open', hudPrefs.questExpanded);
     this.fold.textContent = hudPrefs.questExpanded ? '▴' : '▾';
@@ -103,7 +124,7 @@ export class QuestTracker {
   }
 
   private sync(): void {
-    const any = !this.story.classList.contains('hidden') || !this.trial.classList.contains('hidden');
+    const any = !this.story.classList.contains('hidden') || !this.trial.classList.contains('hidden') || !this.party.classList.contains('hidden');
     this.root.classList.toggle('hidden', !any || !hudPrefs.questTracker);
   }
 }

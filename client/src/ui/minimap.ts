@@ -38,6 +38,7 @@ import {
 import { PALETTES, ZONE_TERRAIN_MAP, zoneGrid, zoneOfTile } from '../game/zonePalette';
 import { ZONE_ORDER as ZONE_ORDER_IDS } from '../../../shared/index';
 import type { BiomeId, DungeonView, LairState, LocationKind, MapLocation, NpcState, QuestView } from '../../../shared/index';
+import { PARTY_COLOR, partySpots } from '../game/party';
 import { gateLeft, type Scene } from '../game/render';
 import { emojiSprite } from '../game/sprites';
 import { TIER_COLOR, type Treasures } from '../game/treasures';
@@ -53,7 +54,7 @@ import './atlas.css';
 /** What the map reads from the game (Game satisfies it; `atlas` is C1's game.atlas, missing on old builds). */
 export type MapScene = Pick<
   Scene,
-  'world' | 'self' | 'players' | 'landmarks' | 'time' | 'username' | 'townId' | 'home' | 'nameOf' | 'dungeon' | 'landmarkAt' | 'zone'
+  'world' | 'self' | 'players' | 'landmarks' | 'time' | 'username' | 'townId' | 'home' | 'nameOf' | 'dungeon' | 'landmarkAt' | 'zone' | 'party' | 'partyKeys'
 > & { readonly atlas?: ClientAtlas | null; readonly live?: LiveNpcs };
 
 type RGB = [number, number, number];
@@ -587,6 +588,7 @@ export class Minimap {
     const mates = new Set<string>();
     if (sc.townId) for (const b of sc.world.cores.values()) if (b.town === sc.townId) mates.add(b.owner);
     for (const p of sc.players.values()) {
+      if (!p.npc && sc.partyKeys.has(p.state.name.toLowerCase())) continue; // drawn as a party member below
       const cx = X(p.x, p.y);
       const cy = Y(p.x, p.y);
       if (!onCanvas(cam, cx, cy, 20 * u)) continue;
@@ -601,6 +603,31 @@ export class Minimap {
       g.stroke();
       if (full) text(g, p.state.nick || p.state.name, cx + r + 3 * u, cy + 4 * u, mate ? '#c8f5b8' : '#ffffff', 11 * u, 600, 'left');
     }
+    // Party members: wherever they are; kept on the edge of the corner minimap.
+    if (!sc.world.room)
+      for (const m of partySpots(sc, !!sc.dungeon)) {
+        let mx = X(m.x, m.y);
+        let my = Y(m.x, m.y);
+        const pad = 7 * u;
+        if (!onCanvas(cam, mx, my, full ? 20 * u : -pad)) {
+          if (full) continue;
+          const k = Math.min((cam.W / 2 - pad) / Math.max(1, Math.abs(mx - cam.W / 2)), (cam.H / 2 - pad) / Math.max(1, Math.abs(my - cam.H / 2)));
+          mx = cam.W / 2 + (mx - cam.W / 2) * k;
+          my = cam.H / 2 + (my - cam.H / 2) * k;
+        }
+        const r = (full ? 6 : 3.8) * u;
+        g.fillStyle = m.dead ? '#8a8a8a' : PARTY_COLOR;
+        g.strokeStyle = '#06302b';
+        g.lineWidth = 1.6 * u;
+        g.beginPath();
+        g.arc(mx, my, r, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+        if (full) {
+          text(g, `${m.dead ? '💀 ' : ''}${m.name}`, mx, my - r - 4 * u, '#a8fff0', 12 * u, 800);
+          if (m.place) text(g, m.place, mx, my + r + 12 * u, '#d8fff6', 10 * u, 600);
+        }
+      }
     const self = sc.self;
     selfArrow(g, X(self.x, self.y), Y(self.x, self.y), self.a + Math.PI / 4, (full ? 10 : 6.5) * u, u, now, self.state.dead);
   }

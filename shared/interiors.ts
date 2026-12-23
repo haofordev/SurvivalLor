@@ -124,6 +124,8 @@ export interface InteriorView {
   stairs?: { x: number; y: number; to: number }[];
   /** What the receiver may do here. */
   can?: HouseRight[];
+  /** Fund of the house's next level (party.ts), for whoever has 'use' here. */
+  fund?: Cost;
   // ---- sites only
   site?: string;
   purpose?: BuildingPurpose;

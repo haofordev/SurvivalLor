@@ -15,9 +15,10 @@ import {
   attrPointsForLevel, classAttrs, classNeeds, countItem, dropEqTier, dungeonLevel, emptyInventory, eqTierAt, homeLevel, hpMax, killXpMult, levelScale, lootLevel, milestoneAt,
   milestoneTitle, monsterScale, pathTo, placeLevel, planTiers, rankSkillMaxLevel, rewardMult, rollMaterials, rollPlan, staminaMax, ultimatesPerBar, worldMonster, xpToNext,
   type PlanSource, type S2C, type SmithMaterialId,
-  zonedMap,
+  ZONES, partyXpShare, zonedMap,
 } from '../../shared/index';
 import { ARCHETYPES, hitsToDie, refPlayer, ttk, UPTIME } from './balanceLib';
+import { RING_ZONES, kindRows, minutesPerLevel, skilled, survives, worldBoss, xpPerMin, zoneAvg, zoneBoss } from './balanceZones';
 import { REF_DAMAGE, REF_HP, SIM_LEVELS, simRow, totalHours, totalXp } from './balance-sim';
 
 let passed = 0;
@@ -90,6 +91,83 @@ await check('levels 3–9: normal 1.5–9 s, ≥ 4 hits', () => {
     assert(r.hits >= 4, `${a} ${l}: ${r.hits} hits`);
   }
   return range(t);
+});
+
+// ---------------------------------------------------------------- Zone monsters, zone bosses, parties (balanceZones.ts)
+
+/** Inner edge, middle and outer edge of a zone. */
+const zoneLevels = (z: (typeof RING_ZONES)[number]) => [ZONES[z].min, Math.round((ZONES[z].min + ZONES[z].max) / 2), ZONES[z].max];
+
+await check('zone monsters: 4–14 s on average per zone for the bare reference (2–6 s with skills), none above 28 s for any archetype', () => {
+  const t: number[] = [];
+  for (const z of RING_ZONES) for (const l of zoneLevels(z)) {
+    const rows = kindRows(z, l);
+    const a = zoneAvg(rows);
+    t.push(a);
+    inside(a, 4, 14, `${z} ${l}`);
+    inside(a / skilled(l), 2, 6, `${z} ${l} with skills`);
+    for (const r of rows) inside(r.max, 1.5, 28, `${r.kind} ${l} slowest archetype`);
+  }
+  return range(t);
+});
+await check('zone elites: 12–40 s on average per zone, 5–17 s with skills; everyone can kill every one (regeneration never wins)', () => {
+  const t: number[] = [];
+  for (const z of RING_ZONES) for (const l of zoneLevels(z)) {
+    const rows = kindRows(z, l);
+    const a = zoneAvg(rows, (r) => r.elite);
+    t.push(a);
+    inside(a, 12, 40, `${z} ${l}`);
+    inside(a / skilled(l), 5, 17, `${z} ${l} with skills`);
+    for (const r of rows) assert(r.elite < 75, `${r.kind} ${l}: ${r.elite.toFixed(0)} s`);
+  }
+  return range(t);
+});
+await check('zone monsters: 6–13 hits survived on average per zone, ≥ 5 from the heaviest for every archetype', () => {
+  const t: number[] = [];
+  for (const z of RING_ZONES) for (const l of zoneLevels(z)) {
+    const rows = kindRows(z, l);
+    const a = zoneAvg(rows, (r) => r.hits);
+    t.push(a);
+    inside(a, 6, 13, `${z} ${l}`);
+    for (const r of rows) for (const arch of ARCHETYPES) assert(survives(arch, l, r.kind) >= 5, `${arch} ${l}: ${survives(arch, l, r.kind)} hits of ${r.kind}`);
+  }
+  return range(t);
+});
+await check('zone bosses: 4–8 min for a party of 3; alone 5–16 min for every archetype with 3–5 hits survived; more players are always faster', () => {
+  const t: number[] = [];
+  for (const z of RING_ZONES) {
+    const f = [1, 2, 3, 5].map((n) => zoneBoss(z, n));
+    inside(f[2].sec / 60, 4, 8, `${z} party of 3`);
+    t.push(f[2].sec / 60);
+    for (let i = 1; i < f.length; i++) assert(f[i].sec < f[i - 1].sec, `${z}: a bigger party is slower`);
+    for (const a of ARCHETYPES) {
+      const solo = zoneBoss(z, 1, a);
+      inside(solo.sec / 60, 5, 16, `${z} alone ${a}`);
+      inside(solo.hits, 3, 5, `${z} hits ${a}`);
+    }
+  }
+  return `party of 3: ${range(t)} min`;
+});
+await check('world boss: 4–8 min for a party of 3 and of 5', () => {
+  for (const n of [3, 5]) inside(worldBoss(n).sec / 60, 4, 8, `party of ${n}`);
+  return [3, 5].map((n) => (worldBoss(n).sec / 60).toFixed(1)).join(' / ');
+});
+await check('XP in the zones: a later zone never pays less than 75 % of the one before; a party member gets 70–125 % of hunting alone, the party together more', () => {
+  const order = [...RING_ZONES].sort((a, b) => ZONES[a].max - ZONES[b].max);
+  order.forEach((z, i) => {
+    if (i) assert(xpPerMin(z, ZONES[z].max) >= 0.75 * xpPerMin(order[i - 1], ZONES[order[i - 1]].max), `${z} pays less than ${order[i - 1]}`);
+    for (const l of [ZONES[z].min, Math.min(99, ZONES[z].max)]) {
+      const solo = xpPerMin(z, l);
+      for (const n of [2, 3, 5]) {
+        const r = xpPerMin(z, l, n) / solo;
+        inside(r * 100, 70, 125, `${z} ${l} party of ${n} (%)`);
+        assert(r * n > 1.3, `${z} ${l}: party of ${n} together`);
+      }
+      inside(minutesPerLevel(z, l), 2, 45, `${z} ${l} minutes per level`);
+    }
+  });
+  assert(partyXpShare(1) === 1, 'alone = unchanged');
+  return order.map((z) => `${z} ${Math.round(xpPerMin(z, ZONES[z].max))}`).join(', ');
 });
 
 // ---------------------------------------------------------------- Curves

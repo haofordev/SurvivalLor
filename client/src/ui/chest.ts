@@ -4,6 +4,7 @@ import type { Inventory, Slot } from '../../../shared/index';
 import { el } from '../util/dom';
 import { itemTip, renderSlot, showInvCell } from './items';
 import { Panel } from './panel';
+import { ShareBox, type ShareDeps } from './share';
 import { bindTip } from './tooltip';
 
 export interface ChestDeps {
@@ -12,6 +13,7 @@ export interface ChestDeps {
   take(chestId: string, chestSlot: number): void;
   /** Player closed the panel: send chestClose. */
   closed(chestId: string): void;
+  share: ShareDeps;
 }
 
 interface Cell {
@@ -39,12 +41,14 @@ export class ChestPanel extends Panel {
   private readonly invCells: Cell[] = [];
   private sig = '';
   private notify = true;
+  private readonly share: ShareBox;
 
   constructor(
     private readonly deps: ChestDeps,
     onClose: () => void,
   ) {
     super('📦 Kho đồ', 'panel-chest', onClose);
+    this.share = new ShareBox(deps.share);
     const invGrid = el('div', { class: 'inv-grid' });
     for (let i = 0; i < INV_MAX; i++) {
       const c = makeCell(
@@ -61,6 +65,7 @@ export class ChestPanel extends Panel {
         el('div', { class: 'chest-side' }, [this.title, this.loading, this.chestGrid]),
         el('div', { class: 'chest-side' }, [el('div', { class: 'chest-title', text: '🎒 Túi đồ của bạn' }), invGrid]),
       ]),
+      this.share.root,
       el('div', { class: 'hint', text: 'Bấm ô trong túi để cất vào kho · Bấm ô trong kho để lấy ra' }),
     );
   }
@@ -77,6 +82,7 @@ export class ChestPanel extends Panel {
     this.chestGrid.replaceChildren();
     this.chestCells = [];
     this.loading.classList.remove('hidden');
+    this.share.set(id);
     this.show();
   }
 
@@ -118,6 +124,7 @@ export class ChestPanel extends Panel {
 
   refresh(force = false): void {
     if (!this.isOpen) return;
+    this.share.refresh();
     const inv = this.deps.getInv();
     const sig = JSON.stringify(inv) + JSON.stringify(this.slots);
     if (!force && sig === this.sig) return;

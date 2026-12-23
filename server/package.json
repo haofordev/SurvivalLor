@@ -31,6 +31,7 @@
     "test-rooms": "tsx scripts/test-rooms.ts",
     "test-lines": "tsx scripts/test-lines.ts",
     "test-social": "tsx scripts/test-social.ts",
+    "test-party": "tsx scripts/test-party.ts",
     "test-traders": "tsx scripts/test-traders.ts",
     "test-lifecycle": "tsx scripts/test-lifecycle.ts",
     "balance": "tsx scripts/balance-sim.ts",
@@ -40,6 +41,7 @@
     "test-balance": "tsx scripts/test-balance.ts",
     "test-equipment": "tsx scripts/test-equipment.ts",
     "test-crafting": "tsx scripts/test-crafting.ts",
+    "load-test": "tsx scripts/load-test.ts",
     "check-emoji": "tsx scripts/check-emoji.ts"
   },
   "dependencies": {

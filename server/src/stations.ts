@@ -1,8 +1,8 @@
 /**
  * Crafting buildings on the server (rework phase 2, 2026-12-21; rules in shared/stations.ts and shared/crafting.ts).
  *
- * - levelNear / craftView: the best level of each of the nine buildings within STATION_RANGE that the player may use (own or a
- *   shared with them); nothing in a dungeon, in a room its own furniture. Every craft, smithing job, scroll, upgrade, repair and reforge asks here.
+ * - levelNear / craftView: the best level of each of the nine buildings within STATION_RANGE that the player may use (own, or
+ *   shared with them: share.ts canUse); nothing in a dungeon, in a room its own furniture. Every craft, smithing job, scroll, upgrade, repair and reforge asks here.
  *   A rented NPC workshop (social.ts workshopNear) counts like a building of its level.
  * - canWorkOn: where an existing item is upgraded, repaired and reforged (crafting.ts itemStation, or a smith NPC).
  * - handleStationUpgrade (C2S stationUpgrade): one level, in place, all or nothing. What was paid joins Building.paid, so
@@ -14,11 +14,9 @@ import {
   ITEMS,
   STATIONS,
   STATION_RANGE,
-  canAfford,
   countItem,
   isCraftStation,
   itemStation,
-  removeCost,
   stationLevel,
   stationMaxHp,
   stationNeedText,
@@ -34,12 +32,12 @@ import {
   type SmithBlock,
 } from '../../shared/index';
 import { noteNoStation } from './alerts';
-import { sharedWith } from './buildings';
 import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
-import { refreshPower, type Player } from './players';
+import type { Player } from './players';
 import { buildingDist, inRangeOf, sameMap } from './rooms';
+import { canUse, payWithFund } from './share';
 import type { Building } from './world';
 
 type Msg = Record<string, unknown>;
@@ -48,7 +46,7 @@ type Msg = Record<string, unknown>;
 function stationsNear(game: Game, p: Player): Building[] {
   return game.rooms
     .buildingsAround(p, STATION_RANGE)
-    .filter((b) => isCraftStation(b.type) && sharedWith(game, b, p.key))
+    .filter((b) => isCraftStation(b.type) && canUse(game, b, p.key))
     .sort((a, b) => buildingDist(a, p.x, p.y) - buildingDist(b, p.x, p.y));
 }
 
@@ -95,7 +93,7 @@ export function servingStation(game: Game, p: Player, at: MadeAt): string | unde
 export function stationHolds(game: Game, p: Player, station: string, at?: MadeAt): boolean {
   if (station.startsWith(NPC_STATION)) return !at || !!workshopServes(game, p, at, station.slice(NPC_STATION.length));
   const b = game.world.buildings.get(station);
-  return !!b && sameMap(p, b) && sharedWith(game, b, p.key) && (!at || buildingServes(b, at));
+  return !!b && sameMap(p, b) && canUse(game, b, p.key) && (!at || buildingServes(b, at));
 }
 
 export const itemName = (item: string): string => ITEMS[item as ItemId]?.name ?? item;
@@ -134,7 +132,7 @@ export function canWorkOn(game: Game, s: Session, p: Player, item: ItemId, refor
 export function needsError(game: Game, p: Player, type: BuildingType): string | null {
   const need = BUILDINGS[type].needs;
   if (!need) return null;
-  for (const b of game.world.byType(need.station)) if (b.lvl >= need.lv && sharedWith(game, b, p.key)) return null;
+  for (const b of game.world.byType(need.station)) if (b.lvl >= need.lv && canUse(game, b, p.key)) return null;
   const d = STATIONS[need.station];
   return `Cần có ${d.icon} ${d.name}${need.lv > 1 ? ` cấp ${need.lv}` : ''} trước khi dựng ${BUILDINGS[type].name}`;
 }
@@ -148,16 +146,15 @@ export function handleStationUpgrade(game: Game, s: Session, p: Player, m: Msg):
   const type = b.type;
   if (!isCraftStation(type)) return err('Công trình này không nâng cấp được');
   const def = STATIONS[type];
-  if (!sharedWith(game, b, p.key)) return err('Đây không phải công trình của bạn');
+  if (!canUse(game, b, p.key)) return err('Đây không phải công trình của bạn');
   if (!inRangeOf(p, b, STATION_RANGE)) return err(`Đứng gần ${def.name} hơn để nâng cấp`);
   const to = b.lvl + 1;
   const cost = stationUpgradeCost(type, to) as Cost | null;
   if (!cost) return err(`${def.name} đã đạt cấp tối đa (${def.maxLevel})`);
   const need = stationUpgradeLevel(type, to);
   if (p.level < need) return err(`Cần nhân vật cấp ${need} để nâng ${def.name} lên cấp ${to} (bạn đang cấp ${p.level})`);
-  if (!canAfford(p.inv, cost)) return err(`Thiếu nguyên liệu: cần ${costLabel(cost)}`);
-  removeCost(p.inv, cost);
-  refreshPower(p);
+  const missing = payWithFund(p, b, cost);
+  if (missing) return err(`Thiếu nguyên liệu: cần ${b.fund ? 'thêm ' : ''}${costLabel(missing)}`);
   for (const [item, n] of Object.entries(cost) as [ItemId, number][]) b.paid[item] = (b.paid[item] ?? 0) + n;
   const share = b.maxHp > 0 ? b.hp / b.maxHp : 1;
   b.lvl = stationLevel(type, to);

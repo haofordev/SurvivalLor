@@ -66,6 +66,9 @@ export interface NpcDeps {
   openTree(id?: string): void;
   /** The rented workshop of this NPC (already paid). */
   openWorkshop(): void;
+  /** Party quests of a quest giver (party.ts): offers or the running one; null = no party. */
+  partyQuests(): { n: number; running: string | null } | null;
+  openParty(): void;
 }
 
 const ACT_TEXT: Partial<Record<NpcAct, string>> = {
@@ -357,8 +360,12 @@ export class NpcPanel extends Panel {
     const activeN = (me.quests ?? []).length;
     const off = relDiscount(d.social.points);
     const talk = d.actions.topics.map((t) => this.topicBtn(d.npc, t.id, !!t.fresh));
+    const pq = d.role === 'quest' ? this.deps.partyQuests() : null;
     return [
       d.quests.length ? this.sec('📜 Nhiệm vụ', '', d.quests.map((q) => this.questRow(q, me, activeN))) : null,
+      pq && (pq.n || pq.running)
+        ? this.sec('🚩 Nhiệm vụ nhóm', 'cho cả tổ đội', [this.btn('🚩', pq.running ? 'Xem nhiệm vụ đang làm' : 'Xem việc cho tổ đội', { note: pq.running ?? `${pq.n} việc đang chờ`, on: () => this.deps.openParty() })])
+        : null,
       d.services.length ? this.sec('🤝 Dịch vụ', off ? `bớt ${Math.round(off * 100)}% vì là ${REL_LEVELS[relLevel(d.social.points)].name.toLowerCase()}` : '', [el('div', { class: 'npc-grid' }, d.services.map((s) => this.serviceBtn(d, s, me, pass)))]) : null,
       d.ferry?.length ? this.sec('⚓ Đi thuyền', 'tới bến khác ngay', [el('div', { class: 'npc-grid' }, d.ferry.map((f) => this.ferryBtn(d.npc, f, me)))]) : null,
       talk.length ? this.sec('💬 Trò chuyện', '', [el('div', { class: 'npc-chips' }, talk)]) : null,

@@ -499,11 +499,11 @@ await check(`registration modes over HTTP (port ${HTTP_PORT}): open, closed, inv
     game.handleMessage(admin.s, { t: 'admin', cmd: 'registrationMode', mode: 'bogus' });
     assert(cfg.registration === 'invite', 'bad mode accepted');
     game.handleMessage(admin.s, { t: 'admin', cmd: 'inviteCreate', maxUses: 3, days: 7 });
-    await tick();
+    for (let i = 0; i < 200 && !msgsOf(admin, 'adminAccounts').at(-1)?.invites.length; i++) await tick();
     const last = msgsOf(admin, 'adminAccounts').at(-1)!;
     assert(last.mode === 'invite' && last.invites.length === 1 && last.invites[0].maxUses === 3 && last.invites[0].expiresAt, `list ${JSON.stringify(last)}`);
     game.handleMessage(admin.s, { t: 'admin', cmd: 'inviteRevoke', code: last.invites[0].code });
-    await tick();
+    for (let i = 0; i < 200 && msgsOf(admin, 'adminAccounts').at(-1)!.invites.length; i++) await tick();
     assert(msgsOf(admin, 'adminAccounts').at(-1)!.invites.length === 0, 'revoke');
     await accounts.createAccount('newbie', 'pass1234', '', { pending: true });
     game.handleMessage(admin.s, { t: 'admin', cmd: 'accounts' });

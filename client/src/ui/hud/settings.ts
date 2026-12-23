@@ -11,6 +11,7 @@ const TOGGLES: { k: BoolKey; label: string }[] = [
   { k: 'survival', label: 'Chỉ số sinh tồn' },
   { k: 'survivalExpanded', label: 'Chỉ số sinh tồn đầy đủ' },
   { k: 'questTracker', label: 'Theo dõi nhiệm vụ' },
+  { k: 'party', label: 'Khung tổ đội' },
   { k: 'notifications', label: 'Thông báo' },
   { k: 'damageNumbers', label: 'Số sát thương' },
   { k: 'enemyBars', label: 'Thanh máu quái' },

@@ -318,7 +318,7 @@ export type TalentId =
 /** Owned talents and their tier (progression.ts); missing = not owned. */
 export type TalentTiers = Partial<Record<TalentId, Tier>>;
 
-export type ChatChannel = 'all' | 'trade' | 'town';
+export type ChatChannel = 'all' | 'trade' | 'town' | 'party';
 
 export interface Slot {
   item: ItemId;

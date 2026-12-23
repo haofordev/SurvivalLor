@@ -321,6 +321,7 @@ export class ExploreSystem {
     const self = circle.find((c) => c.p === p);
     if (self) this.sendFound(self.s, p, loc);
     for (const c of before) this.sendFound(c.s, c.p, loc, p.display);
+    this.tellParty(p, loc.id, (q, s) => this.sendFound(s, q, loc, p.display));
     log(`${p.name} discovered ${loc.name} (${loc.id}), found ${p.found}`);
   }
 
@@ -335,13 +336,36 @@ export class ExploreSystem {
       this.state(c.s).lairs.add(site.id);
       this.game.send(c.s, { t: 'lair', lair: v });
     }
+    this.tellParty(p, site.id, (q, s) => {
+      const v = lairs?.viewsFor(q).find((l) => l.id === site.id);
+      if (!v) return;
+      this.state(s).lairs.add(site.id);
+      this.game.send(s, { t: 'lair', lair: v });
+    });
   }
 
-  /** Marks the cells around p; returns the newly explored ones (own bitset). */
-  markCells(p: Player): number[] {
+  /**
+   * What `p` found is known to their whole party for good; it counts as found for those together with them. `send` tells a member
+   * outdoors who did not know it (the others get it with their next welcome).
+   */
+  private tellParty(p: Player, id: string, send: (q: Player, s: Session) => void): void {
+    const near = this.game.party.together(p, undefined, p.x, p.y);
+    for (const m of this.game.party.partyOf(p.key)?.members ?? []) {
+      const q = this.game.players.get(m.key);
+      if (!q || q === p || q.known.has(id)) continue;
+      const knew = this.knows(q, id);
+      q.known.add(id);
+      if (near.includes(q) && this.atlas?.locationById.has(id)) q.found++;
+      const s = this.game.sessionOf(m.key);
+      if (!knew && s?.inWorld && s.player === q && !q.dungeon) send(q, s);
+    }
+  }
+
+  /** Marks the cells around p; returns the newly explored ones (own bitset); `at` = around somebody else. */
+  markCells(p: Player, at: { x: number; y: number } = p): number[] {
     const bits = this.bits(p);
     const out: number[] = [];
-    for (const i of cellsAround(p.x, p.y, this.cellsW, this.cellsH)) if (setBit(bits, i)) out.push(i);
+    for (const i of cellsAround(at.x, at.y, this.cellsW, this.cellsH)) if (setBit(bits, i)) out.push(i);
     return out;
   }
 
@@ -397,6 +421,12 @@ export class ExploreSystem {
       }
       const cells = this.markCells(p);
       if (cells.length) for (const c of this.circle(p)) this.game.send(c.s, { t: 'explore', cells });
+      // What party members together see is explored for this player too.
+      for (const q of this.game.party.together(p, undefined, p.x, p.y)) {
+        if (q === p) continue;
+        const theirs = this.markCells(p, q);
+        if (theirs.length) for (const c of this.circle(p)) this.game.send(c.s, { t: 'explore', cells: theirs });
+      }
       this.checkDiscovery(p);
     }
   }

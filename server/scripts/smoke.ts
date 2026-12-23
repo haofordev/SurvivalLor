@@ -52,6 +52,7 @@ import { tradeMode } from './smoke-trade';
 import { houseMode } from './smoke-v3';
 import { zonesMode } from './smoke-zones';
 import { socialMode } from './smoke-social';
+import { partyMode } from './smoke-party';
 
 async function main(): Promise<void> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-smoke-'));
@@ -335,6 +336,8 @@ async function main(): Promise<void> {
     if (want('zones')) await zonesMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
     // NPC relationships and services (smoke-social.ts): talk, gift, workshop, ferry, kept over a reconnect.
     if (want('social')) await socialMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients });
+    // Playing together (smoke-party.ts): party, shared chest, house fund, shared XP, the lead passes on.
+    if (want('party')) await partyMode({ clients });
     // World reset (smoke-reset.ts) LAST: it wipes the world. houseMode left the server on its last temp data dir.
     if (want('reset')) await resetMode({ dataDir: extraDirs.at(-1) ?? dataDir, clients, player: { username: 'tester', password: 'pass1234' } });
     // Permadeath and invite registration (smoke-lifecycle.ts, agent T): restarts on a fresh dir with PERMADEATH=1.

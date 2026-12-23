@@ -192,6 +192,11 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Môi trường và nhà có bên trong, người dùng yêu cầu ngày 2026-12-23 (bản "World Environment and Interior Building System Rework", 9 mục; luật ở đầu `shared/interiors.ts`):
   - Người dùng chọn: hình vẽ bằng code trước, chừa chỗ để thay bằng ảnh (`docs/ART.md`); quái phá nhà làm tụt máu nhà, tụt tới một mức thì vào được trong nếu có người ở trong, không có ai thì bỏ đi, công trình khác ở ngoài phá được; reset sạch thêm một lần, giữ tài khoản; từ file thế giới bản 7 trở đi phải chuyển dữ liệu, không reset nữa.
   - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số trong `shared/interiors.ts` (8 cấp nhà, máu, giá, mức vào nhà 40%, 45 giây), đồ trong nhà không bị phá, vỏ nhà giữ nguyên cỡ khi nâng cấp, cửa chỉ ở mặt nam hoặc đông, thoát game thì ra trước cửa, quyền khách 3 mức, chuồng gà, 14 món nội thất.
+- Thế giới nhiều chủng tộc, nhiều tầng, người dùng yêu cầu ngày 2026-12-23 (hai bản "Fantasy World Expansion and Multiracial Civilization Rework" và "Atlantis, Lamia and Divine Civilization Expansion"; luật ở đầu `shared/layers.ts`, `races.ts`, `factions.ts`, `underwater.ts`, `gods.ts`):
+  - Người dùng chọn: biến 10 vùng hiện có thành vương quốc, thêm các tầng, giữ lộ trình cấp 1–100 và boss đã làm; người chơi chọn chủng tộc lúc tạo nhân vật, khác nhau nhẹ; bản đồ mới nhưng giữ nhân vật (cấp, lớp, kỹ năng, túi đồ, nhà và nội thất) cho thế giới từ bản 7; người dùng tự cung cấp ảnh chân dung, Claude viết mô tả và prompt kèm biểu cảm, chưa có ảnh thì dùng hình vẽ tạm; chạy nhiều agent hơn.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: một lưới 768 × 2048 với các tầng nằm dưới mặt đất trong cùng lưới; 12 vùng tầng mới và cấp của chúng; Lãnh Địa Huyết Sắc (ma cà rồng) đặt ở Cao Nguyên Băng Giá, Lamia ở Sa Mạc; 12 phe và quan hệ đồng minh / đối địch; Succubus và Incubus thuộc quỷ tộc, người cá thuộc Atlantis; Thiên tộc và người chết không hẹn hò; danh tiếng mất khi chết; 8 vị thần, 3 thần sa ngã, mọi con số.
+
+- Chơi nhóm (giai đoạn 8 của "Major Game System Rework"; `shared/party.ts`, GAME_RULES §10a). Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (5 người, 40 ô, chia XP 70 / 58 / 51 / 46%, 3 nhiệm vụ nhóm mỗi ngày, 30% phần góp, 20 khách, XP góp); trưởng nhóm mất mạng là chuyển quyền ngay; cuộn và thiên phú khi hạ quái thuộc người hạ; "Chỉ mình tôi" mạnh hơn quyền nhà; người được dùng thì nâng cấp công trình được; tổ đội không lưu. Cân bằng quái vùng 10–100, chúa vùng và 5 lớp lệch: mốc quái thường 4–14 giây, tinh anh 12–40 giây khi không dùng kỹ năng.
 
 ## Trạng thái
 
@@ -451,6 +456,15 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Kiểm tra: typecheck sạch; 30 bộ test-* qua (mới: test-house, test-rooms); check-emoji OK; smoke đủ 14 phần; Chrome headless với server thật: ra vào, tầng, nâng cấp 1–8, đặt gần hết nội thất, khách từ trình duyệt thứ hai, khởi động lại khi đang ở trong, quái vào nhà, ổ quái, cỡ điện thoại.
 - Hạn chế: chưa thử điện thoại thật; nút "✔ Đặt" trên cảm ứng chưa thử đặt thật; chưa thử nhiều người giữ một nhà khi bị phá; nhân vật, đồ nội thất và thảo dược vẫn kiểu pixel cạnh cảnh vẽ mềm; nhà dùng ảnh thay thế không có cửa sổ sáng, khói hay vết hư; lần vẽ đầu sau khi dịch chuyển mất 0,3–1,3 giây.
 - Ngày 2026-12-23 khoảng 09:35 ổ C đầy (0 byte): kiểm tra file lưu của server thật ("Lưu ngay") và dọn ổ đĩa.
+
+**Đại tu hệ thống, giai đoạn 8 (chơi nhóm, cân bằng, thử tải): xong, đã kiểm tra ngày 2026-12-23; đã push lên `ether`; CHƯA lên server thật.**
+- Luật ở `shared/party.ts`, GAME_RULES §10a. Server: `party.ts`, `partyQuests.ts`, `kills.ts` (mọi phần thưởng hạ quái đi qua đây), `share.ts`. Client: `ui/party.ts`, `ui/share.ts`, `ui/fund.ts`, `ui/hud/party.ts`, `game/party.ts`. Không đổi bản file thế giới (vẫn bản 7, chỉ thêm trường tùy chọn).
+- Sửa kèm: người chạy nhanh bị kéo lùi khi hai tin vị trí tới cùng lúc (`handlePos`, để dành tối đa 0,3 giây chưa dùng). Server khựng lâu hơn 0,3 giây thì vẫn có thể bị kéo lùi.
+- Thử tải: `npm run load-test -w server -- <người> <giây>` (mỗi lúc một lượt, cổng 3945). 25 người: tick trung bình 7,2 ms, p95 15,5 ms, cao nhất 102 ms (lúc chuyển sang đêm); 92 KB/giây snapshot mỗi người; 21% một nhân CPU.
+- Kiểm tra: typecheck, mọi bộ test-*, check-emoji, đủ 15 phần smoke (mới: `party`); hai Chrome headless trên server thử (mời, chat, giao quyền, nhiệm vụ nhóm, chia sẻ, góp, nâng nhà bằng quỹ).
+- Hạn chế: chưa thử điện thoại thật và từ ba người thật; chưa bấm thử nút đuổi và hoàn tất một nhiệm vụ nhóm trong trình duyệt; ở cấp 60 các lớp Quỷ vương, Mắt tử thần, Thợ săn thú còn mạnh hơn mức chung 36–57%; `FIT=1 class-balance` sẽ ghi đè các số sửa tay trong `tune.ts`; mũi tên chỉ nhà và chỉ boss có thể chồng nhau.
+
+**Chủng tộc và các tầng thế giới: đang làm dở ở nhánh local `races-wip` (chưa push).** Từ 10:55 ngày 2026-12-23 người dùng yêu cầu làm lần lượt từng phần, không chạy nhiều agent nữa. Sau đó tới bản tối ưu hiệu năng, nguyên văn ở `docs/OPTIMIZATION_SPEC.md` (người dùng: "when we finish all of those").
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

@@ -141,8 +141,11 @@ import {
   isFreshWaterTerrain,
   setBit,
   terrainSpeed,
+  HOUSE_MAX_LEVEL,
 } from '../../../shared/index';
 import type {
+  PartyMemberView,
+  PartyView,
   ClassStage,
   MonsterKind,
   OwnSkill,
@@ -229,6 +232,8 @@ import { toast } from '../ui/toast';
 import { hideTip } from '../ui/tooltip';
 import { TownPanel, type PendingInvite } from '../ui/town';
 import { TradePanel } from '../ui/trade';
+import type { PartyInviteView } from '../ui/party';
+import { shareable, type ShareDeps } from '../ui/share';
 import { el, isTyping } from '../util/dom';
 import { readPref, writePref } from '../util/session';
 import { INTERP_DELAY_MS, newMonster, newRemotePlayer, syncMinions, type MinionView, type MonsterView, type PlayerView, type RemotePlayer } from './entities';
@@ -287,6 +292,8 @@ export type GameMsg = Extract<
       | 'fixtures' // living NPC round (settlement defense visuals)
       | 'settlementAlert' // living NPC round
       | 'smithDone' // blacksmithing
+      | 'party' // rework phase 8 (party.ts)
+      | 'partyInvite'
       | 'trader' // economy round (agent E)
       | 'death' // lifecycle (agent T)
       | 'raidReport' // lifecycle (agent T)
@@ -311,6 +318,8 @@ export interface GameCarry {
   wheelLater: boolean;
   lastCombatAt: number;
   alerts: Map<string, SettlementAlert>;
+  party: PartyView | null;
+  partyInvites: PartyInviteView[];
 }
 
 /** A door in reach outdoors: a building of the map, or a player house. */
@@ -390,7 +399,10 @@ const MAX_DT = 0.1;
 const POS_INTERVAL = 1 / POS_SEND_HZ;
 const SEL_GRACE_MS = 600;
 /** A player seen in a snapshot this recently counts as online (town member list). */
+const PARTY_SILENT_MS = 15000;
 const SEEN_MS = 15000;
+/** Added to the distance of a building that is not shared with us, so E prefers anything else (tiles). */
+const LOCKED_LAST = 100;
 /** E at the dungeon exit must be pressed twice within this time (players arrive standing on the exit). */
 const LEAVE_E_MS = 3000;
 
@@ -420,6 +432,11 @@ export class Game implements Scene {
   readonly atlas: ClientAtlas;
   /** Read lore ids (SelfState.lore), for the note glow. */
   loreRead: ReadonlySet<string> = new Set();
+  /** Own party (S2C party, about once a second), the other members and everybody's key (Scene), unanswered invitations. */
+  private partyView: PartyView | null = null;
+  party: readonly PartyMemberView[] = [];
+  partyKeys: ReadonlySet<string> = new Set();
+  private partyInvites: PartyInviteView[] = [];
   /** Placement mode or standing in a claim: the renderer draws home claims. */
   get showClaims(): boolean {
     return !!this.placing;
@@ -613,6 +630,7 @@ export class Game implements Scene {
   constructor(parent: HTMLElement, w: Welcome, deps: GameDeps, carry?: GameCarry) {
     this.deps = deps;
     this.status = deps.status;
+    this.shareDeps.username = deps.status.username;
     this.world = new ClientWorld(w.w, w.h, w.terrain);
     if (w.interior) this.world.setRoom(w.interior); // before the furniture: its tiles depend on it
     this.world.setSites(w.sites);
@@ -686,6 +704,8 @@ export class Game implements Scene {
       onRespawn: () => this.deps.send({ t: 'respawn' }),
       onMenu: (id: MenuId) => this.openMenu(id),
       onWake: () => this.wake(),
+      onParty: () => this.openParty(),
+      onFund: () => this.openHouseVisit(),
       onAwaken: () => (this.me.spin ? this.openWheel() : this.me.awakenReady ? this.openAwaken() : this.openTree()),
     }, this.status.username);
     this.chat = new ChatOverlay(deps.chat, (text, channel: ChatChannel) => this.deps.send({ t: 'chat', text, channel }));
@@ -700,11 +720,24 @@ export class Game implements Scene {
         put: (id, invSlot) => this.deps.send({ t: 'chestPut', id, invSlot }),
         take: (id, chestSlot) => this.deps.send({ t: 'chestTake', id, chestSlot }),
         closed: () => this.deps.send({ t: 'chestClose' }),
+        share: this.shareDeps,
       },
       close,
     );
     this.marketPanel = new MarketPanel({ username: this.status.username, getInv, send, orderLimit: () => marketOrderLimit(this.talents) }, close);
-    this.playersPanel = new PlayersPanel({ username: this.status.username, send }, close);
+    this.playersPanel = new PlayersPanel(
+      {
+        username: this.status.username,
+        send,
+        party: {
+          getParty: () => this.partyView,
+          getInvites: () => this.livePartyInvites(),
+          answer: (id, yes) => this.answerParty(id, yes),
+          level: () => this.me.level,
+        },
+      },
+      close,
+    );
     this.tradePanel = new TradePanel({ getInv, send }, close);
     this.waystonePanel = new WaystonePanel(
       {
@@ -817,6 +850,7 @@ export class Game implements Scene {
           this.deps.send({ t: 'chestOpen', id: b.id });
         },
         nameOf: (u) => this.nameOf(u),
+        share: this.shareDeps,
       },
       close,
     );
@@ -830,6 +864,7 @@ export class Game implements Scene {
         dist: (b) => this.distTo(b),
         nameOf: (u) => this.nameOf(u),
         pass: () => this.workshopPass(),
+        share: this.shareDeps,
       },
       close,
     );
@@ -914,6 +949,12 @@ export class Game implements Scene {
             if (h) openMap(this, { x: h.x, y: h.y });
           },
           repairMult: () => this.effects.repairCostMult,
+          share: this.shareDeps,
+          shareables: () => [...this.world.buildings.values()].filter((b) => b.owner === this.status.username && shareable(b.type)),
+          visiting: () => {
+            const r = this.visitedHouse();
+            return r ? { core: r.core!, owner: this.nameOf(r.owner ?? ''), level: houseLevel(r.level), fund: r.fund } : null;
+          },
         },
         close,
       ),
@@ -979,6 +1020,12 @@ export class Game implements Scene {
     parent.append(this.root);
     this.layoutView();
 
+    if (carry) {
+      this.partyInvites = carry.partyInvites;
+      if (carry.party) this.setParty(carry.party);
+      for (const i of this.livePartyInvites()) this.showPartyInvite(i);
+    }
+
     this.renderer = this.world.room ? new RoomRenderer(this.canvas, this.world) : new Renderer(this.canvas, this.world, !!this.dungeon);
     this.refreshMover();
     this.input = new Input(this.canvas, {
@@ -1035,7 +1082,7 @@ export class Game implements Scene {
 
   /** For the next Game after a map switch. */
   carry(): GameCarry {
-    return { quests: this.atlas.quests, nicks: this.nicks, seenAt: this.seenAt, wheelLater: this.wheelLater, lastCombatAt: this.lastCombatAt, alerts: this.live.alerts };
+    return { quests: this.atlas.quests, nicks: this.nicks, seenAt: this.seenAt, wheelLater: this.wheelLater, lastCombatAt: this.lastCombatAt, alerts: this.live.alerts, party: this.partyView, partyInvites: this.partyInvites };
   }
 
   /** Freeze input while the socket is reconnecting (the frame keeps rendering under the overlay). */
@@ -1181,6 +1228,12 @@ export class Game implements Scene {
       case 'players':
         this.playersPanel.setList(m.list ?? []);
         break;
+      case 'party':
+        this.setParty(m.party);
+        break;
+      case 'partyInvite':
+        this.addPartyInvite({ id: m.id, from: m.from, members: m.members, until: now + m.sec * 1000 });
+        break;
       case 'tradeInvite':
         this.showTradeInvite(m.id, m.from, m.fromName);
         break;
@@ -1282,6 +1335,8 @@ export class Game implements Scene {
       me: () => this.me,
       npcLive: (id) => this.live.live(id),
       closePanels: () => this.closePanels(),
+      partyQuests: () => (this.partyView ? { n: this.partyView.offers.length, running: this.partyView.quest?.def.title ?? null } : null),
+      openParty: () => this.openParty(),
       openSmith: (npc, name) => {
         this.closePanels();
         this.smithPanel.setNpc(npc, name);
@@ -1353,10 +1408,104 @@ export class Game implements Scene {
     this.stationPanel.openPass();
   }
 
-  /** Own building or a town member's (the server's sharedWith). */
+  /** Own building, or one the server says we may use: house rights, town, party, guest list (party.ts mayUse). */
   private sharedBuilding(b: BuildingState): boolean {
-    if (this.world.room) return !!this.world.room.can?.includes('use');
-    return b.owner === this.status.username || !!this.town?.members.includes(b.owner);
+    return b.owner === this.status.username || !!b.use;
+  }
+
+  /** Opens with E, but not for us. */
+  private locked(b: BuildingState): boolean {
+    return b.type !== 'core' && !this.sharedBuilding(b) && !(this.status.isAdmin && !isCraftStation(b.type));
+  }
+
+  /** Scene: a word about somebody else's building ('' for own ones). */
+  useNote(b: BuildingState): string {
+    if (b.owner === this.status.username || !b.owner || b.type === 'core') return '';
+    return this.locked(b) ? `🔒 của ${this.nameOf(b.owner)}, chưa chia sẻ với bạn` : `🤝 của ${this.nameOf(b.owner)}, bạn dùng được`;
+  }
+
+  private readonly shareDeps: ShareDeps = {
+    building: (id) => this.world.buildings.get(id),
+    username: '',
+    players: () => this.playersPanel.known(),
+    inParty: () => !!this.partyView,
+    send: (m) => this.deps.send(m),
+  };
+
+  /** The house of somebody else we are in and may use (its fund takes our materials). */
+  private visitedHouse(): InteriorView | null {
+    const r = this.world.room;
+    return r && r.kind === 'house' && r.core && r.owner !== this.status.username && r.can?.includes('use') ? r : null;
+  }
+
+  private openHouseVisit(): void {
+    if (this.tradeBusy() || !this.visitedHouse()) return;
+    this.cancelPlace();
+    this.closePanels();
+    (this.panels.house as HousePanel).openVisit();
+  }
+
+  // ---------------------------------------------------------------- party
+
+  /** performance.now() of the last S2C party: it comes every second, so silence means the party ended while we were away. */
+  private partyAt = 0;
+
+  private setParty(p: PartyView | null): void {
+    this.partyAt = performance.now();
+    const me = this.status.username.toLowerCase();
+    this.partyView = p;
+    this.party = p ? p.members.filter((m) => m.key !== me) : [];
+    this.partyKeys = new Set(this.party.map((m) => m.key));
+    if (p && this.partyInvites.length) {
+      this.partyInvites = [];
+      this.hud.clearInvites('party');
+    }
+    this.hud.setParty(p, me);
+    this.chat.setPartyAvailable(!!p);
+    this.playersPanel.refresh();
+  }
+
+  /** The party tab of the player list; a second press closes it. */
+  private openParty(): void {
+    if (this.tradeBusy()) return;
+    this.cancelPlace();
+    const was = this.playersPanel.isOpen;
+    this.closePanels();
+    if (was) return;
+    this.playersPanel.setTab('party');
+    this.playersPanel.show();
+  }
+
+  private livePartyInvites(): PartyInviteView[] {
+    const now = performance.now();
+    return this.partyInvites.filter((i) => i.until > now);
+  }
+
+  private addPartyInvite(i: PartyInviteView): void {
+    this.partyInvites = [...this.livePartyInvites().filter((x) => x.id !== i.id && x.from !== i.from), i];
+    this.showPartyInvite(i);
+    this.playersPanel.refresh(true);
+  }
+
+  private showPartyInvite(i: PartyInviteView): void {
+    const ms = i.until - performance.now();
+    if (ms < 1000) return;
+    this.hud.showInvite({
+      kind: 'party',
+      key: `party:${i.id}`,
+      title: '🚩 Lời mời vào tổ đội',
+      body: [el('b', { text: this.nameOf(i.from) }), ` rủ bạn vào nhóm (${i.members} người)`],
+      ttlMs: ms,
+      onAccept: () => this.answerParty(i.id, true),
+      onDecline: () => this.answerParty(i.id, false),
+    });
+  }
+
+  private answerParty(id: string, yes: boolean): void {
+    this.deps.send({ t: 'partyAnswer', id, yes });
+    this.partyInvites = this.partyInvites.filter((i) => i.id !== id);
+    this.hud.clearInvites('party', `party:${id}`);
+    this.playersPanel.refresh(true);
   }
 
   /** Best level of an own / town crafting building of this kind within STATION_RANGE (0 = none). Same rule as the server. */
@@ -2141,6 +2290,7 @@ export class Game implements Scene {
       combat: !!boss || !!tv || now - this.lastCombatAt < COMBAT_HUD_MS,
     });
     this.chat.setTownAvailable(!!me.townId);
+    if (this.partyView && !this.paused && now - this.partyAt > PARTY_SILENT_MS) this.setParty(null);
     // Panels: cheap signature checks; some depend on position (stations, house / chest range), so tick a few times a second.
     if (now - this.lastPanelTick > 200) {
       this.lastPanelTick = now;
@@ -2252,11 +2402,8 @@ export class Game implements Scene {
   private canInteract(b: BuildingState): boolean {
     if (b.type === 'core') return true; // a closed one says so
     const d = BUILDINGS[b.type];
-    if (isCraftStation(b.type)) return true; // a stranger's: its panel says so
-    if (!d.container && !d.place && b.type !== 'home_chest') return false;
-    if (this.world.room) return !!this.world.room.can?.includes('use');
-    if (b.owner === this.status.username || this.status.isAdmin) return true;
-    return !!this.town && this.town.members.includes(b.owner);
+    // Those we may not use too: the prompt says so before E.
+    return isCraftStation(b.type) || !!d.container || !!d.place || b.type === 'home_chest';
   }
 
   /**
@@ -2490,8 +2637,10 @@ export class Game implements Scene {
       for (let tx = cx - r; tx <= cx + r; tx++) {
         const b = this.world.buildingOnTile(tx, ty);
         if (!b || b.type === 'core' || !this.canInteract(b)) continue;
-        const d = this.distTo(b);
-        if (d <= INTERACT_RANGE && (!best || d < best.dist)) best = { b, dist: d };
+        if (this.distTo(b) > INTERACT_RANGE) continue;
+        // A locked one only when there is nothing else to use.
+        const d = this.distTo(b) + (this.locked(b) ? LOCKED_LAST : 0);
+        if (!best || d < best.dist) best = { b, dist: d };
       }
     }
     return best;
@@ -2578,7 +2727,7 @@ export class Game implements Scene {
       if (d <= INTERACT_RANGE) out.push({ dist: d, line: { key: 'E', verb: 'Đọc ghi chép', name: '📜' }, run: () => this.deps.send({ t: 'noteRead', id: n.id }) });
     }
     const near = this.nearestInteractable();
-    if (near) out.push({ dist: near.dist, line: { key: 'E', verb: this.buildingVerb(near.b), name: this.buildingName(near.b) }, run: () => this.openBuilding(near.b) });
+    if (near) out.push({ dist: near.dist, line: this.buildingLine(near.b), run: () => this.openBuilding(near.b) });
     const tr = this.treasures.nearest(this.px, this.py);
     if (tr) out.push({ dist: tr.dist, line: { key: 'E', verb: 'Mở', name: HUD_TREASURES[tr.tier]?.name ?? 'Rương' }, run: () => this.deps.send({ t: 'treasureOpen', id: tr.id }) });
     return out.sort((a, b) => a.dist - b.dist);
@@ -2589,7 +2738,7 @@ export class Game implements Scene {
     const ht = this.hoverTreasure ? this.treasures.visible.get(this.hoverTreasure) : undefined;
     if (ht && this.distToTile(ht.x, ht.y) <= INTERACT_RANGE) return { line: { key: 'E', verb: 'Mở', name: HUD_TREASURES[ht.tier]?.name ?? 'Rương' }, run: () => this.deps.send({ t: 'treasureOpen', id: ht.id }) };
     const h = this.hover;
-    if (h?.kind === 'building' && h.inRange) return { line: { key: 'E', verb: this.buildingVerb(h.b), name: this.buildingName(h.b) }, run: () => this.openBuilding(h.b) };
+    if (h?.kind === 'building' && h.inRange) return { line: this.buildingLine(h.b), run: () => this.openBuilding(h.b) };
     return null;
   }
 
@@ -3405,6 +3554,10 @@ export class Game implements Scene {
       this.useDoor({ dist: 0, core: b });
       return;
     }
+    if (this.locked(b)) {
+      this.warn(`🔒 ${BUILDINGS[b.type].name} của ${this.nameOf(b.owner)}: chủ chưa chia sẻ với bạn`);
+      return;
+    }
     if (b.type === 'bed') {
       this.sleep();
       return;
@@ -3706,12 +3859,19 @@ export class Game implements Scene {
     const ht = this.hoverTreasure ? this.treasures.visible.get(this.hoverTreasure) : undefined;
     if (ht) return { key: 'E', verb: 'Mở', name: HUD_TREASURES[ht.tier]?.name ?? 'Rương', ok: this.distToTile(ht.x, ht.y) <= R, note: this.distToTile(ht.x, ht.y) <= R ? undefined : 'lại gần hơn' };
     const h = this.hover;
-    if (h && h.kind === 'building' && h.b.type !== 'core') return { key: 'E', verb: this.buildingVerb(h.b), name: this.buildingName(h.b), ok: h.inRange, note: h.inRange ? undefined : 'lại gần hơn' };
+    if (h && h.kind === 'building' && h.b.type !== 'core') return h.inRange ? this.buildingLine(h.b) : { ...this.buildingLine(h.b), ok: false, note: 'lại gần hơn' };
     const near = this.nearestInteractable();
     const tr = this.treasures.nearest(this.px, this.py);
     if (tr && (!near || tr.dist < near.dist)) return { key: 'E', verb: 'Mở', name: HUD_TREASURES[tr.tier]?.name ?? 'Rương' };
-    if (near) return { key: 'E', verb: this.buildingVerb(near.b), name: this.buildingName(near.b) };
+    if (near) return this.buildingLine(near.b);
     return null;
+  }
+
+  /** The E line of a building; one that is not shared with us says so. */
+  private buildingLine(b: BuildingState): PromptLine {
+    const locked = this.locked(b);
+    const foreign = b.owner && b.owner !== this.status.username;
+    return { key: 'E', verb: this.buildingVerb(b), name: this.buildingName(b), ok: locked ? false : undefined, note: locked ? '🔒 chưa chia sẻ với bạn' : foreign ? '🤝 dùng chung' : undefined };
   }
 
   private buildingName(b: BuildingState): string {
@@ -3778,6 +3938,7 @@ export class Game implements Scene {
       hp: own ? { now: h!.hp, max: h!.maxHp, hurt, breached: h!.breached } : undefined,
       manage: own,
       build: !!r.can?.includes('build'),
+      fund: !!this.visitedHouse() && houseLevel(r.level) < HOUSE_MAX_LEVEL,
     };
   }
 

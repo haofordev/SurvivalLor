@@ -3,7 +3,8 @@
  * - head: picture, level, hp, and what the next level opens with its cost, character level and the upgrade button;
  * - tab "Chế tạo": search, category / tier / "only what I can make" filters, the recipes by building level (locked ones dimmed
  *   with the reason) and the detail of the picked one with every missing requirement (crafting.ts entryBlocks);
- * - tab "Nâng cấp & sửa đồ": the items this building made (ui/upgrade.ts).
+ * - tab "Nâng cấp & sửa đồ": the items this building made (ui/upgrade.ts);
+ * - tab "Góp & chia sẻ": materials for its next level (ui/fund.ts) and, for the owner, who may use it (ui/share.ts).
  * It also shows a rented NPC workshop (SelfState.workshop, npcSocial.ts): no building behind it, so no hp, upgrade or demolish.
  * Rows and controls are created once per opening and only their texts change afterwards, so typing, scrolling and pressing
  * are never interrupted by the 10 Hz state. The server decides everything.
@@ -52,6 +53,8 @@ import { tierBadge } from './tier';
 import { bindTip } from './tooltip';
 import type { TipContent } from './tooltip';
 import { UpgradeList } from './upgrade';
+import { FundBox, withFund } from './fund';
+import { ShareBox, type ShareDeps } from './share';
 import { fold } from './where';
 import './station.css';
 
@@ -65,6 +68,7 @@ export interface StationDeps {
   nameOf(username: string): string;
   /** The rented NPC workshop, whose it is and how far; null = none. */
   pass(): { pass: WorkshopPass; name: string; dist: number } | null;
+  share: ShareDeps;
 }
 
 /** Walked this far away: the panel closes (nearer it only says to come closer). */
@@ -83,6 +87,7 @@ interface Row {
   tier: number;
   state: RowState | null;
 }
+type StTab = 'craft' | 'work' | 'share';
 interface Group {
   lv: number;
   root: HTMLElement;
@@ -111,7 +116,7 @@ export class StationPanel extends Panel {
   /** Showing the rented workshop of this NPC ('' = a building). */
   private passNpc = '';
   private type: CraftStation = 'workbench';
-  private tab: 'craft' | 'work' = 'craft';
+  private tab: StTab = 'craft';
   private readonly views = new Map<CraftStation, View>();
   private readonly title = this.root.querySelector('.panel-title') as HTMLElement;
 
@@ -133,7 +138,7 @@ export class StationPanel extends Panel {
 
   // craft tab
   private readonly tabs = el('div', { class: 'craft-tabs st-tabs' });
-  private readonly tabBtns: Record<'craft' | 'work', HTMLButtonElement>;
+  private readonly tabBtns: Record<StTab, HTMLButtonElement>;
   private readonly search = el('input', { type: 'search', class: 'st-search', placeholder: '🔍 Tìm món…', autocomplete: 'off', spellcheck: false });
   private readonly tierSel = el('select', { class: 'st-tier', title: 'Lọc theo bậc trang bị' });
   private readonly canBtn = el('button', { class: 'st-chip st-can', text: '✔ Chỉ món làm được' });
@@ -142,6 +147,9 @@ export class StationPanel extends Panel {
   private readonly none = el('div', { class: 'st-none muted hidden', text: 'Không có món nào khớp.' });
   private readonly craftView: HTMLElement;
   private readonly work: UpgradeList;
+  private readonly fund: FundBox;
+  private readonly share: ShareBox;
+  private readonly together: HTMLElement;
   private rows: Row[] = [];
   private groups: Group[] = [];
 
@@ -176,9 +184,12 @@ export class StationPanel extends Panel {
     super('Công trình', 'panel-station', onClose);
     this.job = new JobBar((m) => deps.smith.send(m));
     this.work = new UpgradeList(deps.smith);
-    const tab = (id: 'craft' | 'work', text: string) => el('button', { class: 'mk-tab', 'data-tab': id, text, onclick: () => this.setTab(id) });
-    this.tabBtns = { craft: tab('craft', '🛠️ Chế tạo'), work: tab('work', '⬆️ Nâng cấp & sửa đồ') };
-    this.tabs.append(this.tabBtns.craft, this.tabBtns.work);
+    this.fund = new FundBox({ getInv: () => deps.smith.me().inv, send: (m) => deps.smith.send(m) });
+    this.share = new ShareBox(deps.share, false);
+    this.together = el('div', { class: 'st-together' }, [el('section', {}, [el('h4', { text: '🤝 Góp nguyên liệu' }), this.fund.root]), this.share.root]);
+    const tab = (id: StTab, text: string) => el('button', { class: 'mk-tab', 'data-tab': id, text, onclick: () => this.setTab(id) });
+    this.tabBtns = { craft: tab('craft', '🛠️ Chế tạo'), work: tab('work', '⬆️ Nâng cấp & sửa đồ'), share: tab('share', '') };
+    this.tabs.append(this.tabBtns.craft, this.tabBtns.work, this.tabBtns.share);
 
     this.search.addEventListener('input', () => {
       this.view.search = this.search.value;
@@ -235,6 +246,7 @@ export class StationPanel extends Panel {
       this.job.root,
       this.craftView,
       this.work.root,
+      this.together,
     );
   }
 
@@ -286,6 +298,7 @@ export class StationPanel extends Panel {
     this.shownLvl = 0;
     this.cardSig = this.matSig = this.whySig = this.factSig = this.headSig = this.listSig = '';
     const scroll = this.view.scroll;
+    this.share.set(id);
     this.build();
     this.show();
     this.list.scrollTop = scroll;
@@ -302,7 +315,7 @@ export class StationPanel extends Panel {
     if (this.openId === id) this.hide();
   }
 
-  setTab(t: 'craft' | 'work'): void {
+  setTab(t: StTab): void {
     this.tab = t;
     this.refresh(true);
   }
@@ -476,7 +489,7 @@ export class StationPanel extends Panel {
       }
       usable = this.deps.usable(b);
       far = dist > STATION_RANGE;
-      setText(this.notice, usable ? '🚶 Lại gần công trình để dùng.' : `🔒 Công trình của ${this.deps.nameOf(b.owner)}. Chỉ chủ và người cùng thị trấn dùng được.`);
+      setText(this.notice, usable ? '🚶 Lại gần công trình để dùng.' : `🔒 Công trình của ${this.deps.nameOf(b.owner)}. Chủ chưa chia sẻ với bạn.`);
       this.renderHead(b, usable, far);
     }
     this.notice.classList.toggle('hidden', usable && !far);
@@ -484,9 +497,23 @@ export class StationPanel extends Panel {
     this.tabs.classList.toggle('hidden', !usable);
     this.craftView.classList.toggle('hidden', !usable || this.tab !== 'craft');
     this.work.root.classList.toggle('hidden', !usable || this.tab !== 'work');
+    if (this.passNpc && this.tab === 'share') this.tab = 'craft';
+    this.together.classList.toggle('hidden', !usable || this.tab !== 'share');
+    this.tabBtns.share.classList.toggle('hidden', !!this.passNpc);
     this.root.classList.toggle('st-foreign', !usable);
-    for (const t of ['craft', 'work'] as const) this.tabBtns[t].classList.toggle('active', this.tab === t);
+    for (const t of ['craft', 'work', 'share'] as const) this.tabBtns[t].classList.toggle('active', this.tab === t);
     if (!usable) return;
+    const b = this.passNpc ? undefined : this.deps.building(this.id);
+    if (b) {
+      const own = b.owner === this.deps.share.username;
+      setText(this.title, `${STATIONS[this.type].icon} ${STATIONS[this.type].name}${own ? '' : ` · 🤝 của ${this.deps.nameOf(b.owner)}`}`);
+      setText(this.tabBtns.share, own ? '👥 Góp & chia sẻ' : '🤝 Góp nguyên liệu');
+      if (this.tab === 'share') {
+        this.fund.set({ id: b.id, to: this.lvl + 1, cost: stationUpgradeCost(this.type, this.lvl + 1), fund: b.fund, own, why: far ? 'Lại gần công trình để góp.' : '' });
+        this.share.refresh();
+        return;
+      }
+    }
     if (this.tab === 'work') {
       this.work.setStation(this.type);
       this.work.refresh(force);
@@ -518,9 +545,11 @@ export class StationPanel extends Panel {
     const to = lvl + 1;
     const cost = stationUpgradeCost(this.type, to) as Partial<Record<ItemId, number>> | null;
     const need = stationUpgradeLevel(this.type, to);
+    const bag = withFund(me.inv, b?.fund);
+    const got = (i: ItemId) => countItem(bag, i);
     const sm = me.smith ?? { level: 1, xp: 0, next: 0 };
     const items = Object.entries(cost ?? {}) as [ItemId, number][];
-    const sig = `${this.passNpc}|${lvl}|${b?.hp}/${b?.maxHp}|${usable}|${far}|${me.level}|${sm.level}|${Math.floor(sm.xp)}|${items.map(([i]) => this.have(i)).join()}|${this.have('skill_fragment')}`;
+    const sig = `${this.passNpc}|${lvl}|${b?.hp}/${b?.maxHp}|${usable}|${far}|${me.level}|${sm.level}|${Math.floor(sm.xp)}|${items.map(([i]) => got(i)).join()}|${JSON.stringify(b?.fund ?? 0)}|${this.have('skill_fragment')}`;
     if (sig === this.headSig) return;
     this.headSig = sig;
     if (this.shownLvl !== lvl) {
@@ -551,8 +580,8 @@ export class StationPanel extends Panel {
       return;
     }
     this.upNext.replaceChildren(el('small', { text: `Cấp ${to} mở` }), ` ${def.levels[to - 1]}`);
-    this.upCost.replaceChildren(...items.map(([i, n]) => el('span', { class: `chip ${this.have(i) >= n ? 'ok' : 'bad'}`, title: nameOf(i) }, [inlineIcon(i), ` ${this.have(i)}/${n}`])));
-    const lack = items.filter(([i, n]) => this.have(i) < n).map(([i, n]) => `${n - this.have(i)} ${nameOf(i)}`);
+    this.upCost.replaceChildren(...items.map(([i, n]) => el('span', { class: `chip ${got(i) >= n ? 'ok' : 'bad'}`, title: `${nameOf(i)}${b.fund?.[i] ? ` (trong quỹ góp: ${b.fund[i]})` : ''}` }, [inlineIcon(i), ` ${got(i)}/${n}${b.fund?.[i] ? ' 🤝' : ''}`])));
+    const lack = items.filter(([i, n]) => got(i) < n).map(([i, n]) => `${n - got(i)} ${nameOf(i)}`);
     const why = [far ? 'Lại gần công trình' : '', me.level < need ? `Cần nhân vật cấp ${need} (bạn cấp ${me.level})` : '', lack.length ? `Thiếu ${lack.join(', ')}` : ''].filter(Boolean).join(' · ');
     setText(this.upBtn, `⬆️ Nâng lên cấp ${to}`);
     this.upBtn.disabled = !!why;

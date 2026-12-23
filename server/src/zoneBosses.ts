@@ -213,17 +213,17 @@ export class ZoneBossSystem {
     const z = ZONES[b.zone];
     b.bossId = null;
     b.deadUntil = game.world.simTime + (b.world ? WORLD_BOSS_RESPAWN_SEC : ZONE_BOSS_RESPAWN_SEC);
-    const ranked = [...b.damage].sort((x, y) => y[1] - x[1]);
+    const ranked = game.party.shares(b.damage, BOSS_LOOT_MIN_SHARE * m.maxHp, undefined, m.x, m.y);
     b.damage.clear();
     const names: string[] = [];
-    for (const [key, dealt] of ranked) {
-      if (dealt < BOSS_LOOT_MIN_SHARE * m.maxHp) continue;
+    for (const key of ranked) {
       const p = game.players.get(key);
       if (!p) continue;
       names.push(p.display);
       this.reward(p, b.zone);
       if (b.world) this.rewardWorld(p);
     }
+    if (!b.world) game.party.quests.onZoneBoss(ranked, b.zone);
     if (b.world) {
       game.systemChat(`🐉 ${MONSTERS[b.kind].name} đã bị hạ${names.length ? ` bởi ${names.join(', ')}` : ''}! Nó sẽ trở lại sau ${Math.round(WORLD_BOSS_RESPAWN_SEC / 60)} phút.`);
       log(`World boss ${b.kind} defeated by ${names.join(', ') || 'nobody'}`);

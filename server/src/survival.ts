@@ -90,7 +90,7 @@ import {
   type SurvivalCond,
   type WeatherKind,
 } from '../../shared/index';
-import { sharedWith } from './buildings';
+import { canUse } from './share';
 import { pushContainer } from './chests';
 import { damagePlayer } from './combat';
 import { wearWeapon } from './durability';
@@ -388,7 +388,7 @@ export function wake(game: Game, p: Player, why?: string): void {
 
 /** Within INTERACT_RANGE of a bed the player may use. */
 function bedSpot(game: Game, p: Player): boolean {
-  return game.rooms.buildingsAround(p, INTERACT_RANGE).some((b) => b.type === 'bed' && sharedWith(game, b, p.key));
+  return game.rooms.buildingsAround(p, INTERACT_RANGE).some((b) => b.type === 'bed' && canUse(game, b, p.key));
 }
 
 function hasTent(p: Player): boolean {

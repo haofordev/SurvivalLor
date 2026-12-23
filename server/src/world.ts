@@ -26,6 +26,10 @@ import {
   parseRoom,
   DEFAULT_ACCESS,
   HOUSE_GUESTS_MAX,
+  SHARE_GUESTS_MAX,
+  SHARE_MODE_NAME,
+  type BuildingShare,
+  type ShareMode,
   type BiomeId,
   type HouseAccess,
   type BuildingState,
@@ -73,6 +77,10 @@ export interface Building {
   rot?: number;
   /** Cores: who may come in and use things (interiors.ts HouseAccess). Missing = DEFAULT_ACCESS. */
   access?: HouseAccess;
+  /** Who may use it besides the house rights (shared/party.ts, share.ts); missing = the house rights decide. */
+  share?: BuildingShare;
+  /** Houses and crafting buildings: materials put in for the next level (share.ts). */
+  fund?: Cost;
   /** Owner display name. */
   owner: string;
   /** Owner account key (lower-case). */
@@ -106,6 +114,8 @@ export interface BuildingSave {
   room?: string;
   rot?: number;
   access?: HouseAccess;
+  share?: BuildingShare;
+  fund?: Cost;
 }
 
 /** World part of world.json (players and other systems are added by persist.ts). */
@@ -145,6 +155,8 @@ export interface AddBuildingOptions {
   room?: string;
   rot?: number;
   access?: HouseAccess;
+  share?: BuildingShare;
+  fund?: Cost;
 }
 
 export class World implements CollisionWorld {
@@ -304,6 +316,8 @@ export class World implements CollisionWorld {
         room: b.room,
         rot: isInt(b.rot) ? b.rot & 3 : undefined,
         access: b.access ? sanitizeAccess(b.access) : undefined,
+        share: b.share ? sanitizeShare(b.share, b.owner.toLowerCase()) : undefined,
+        fund: sanitizeCost(b.fund) ?? undefined,
       });
     }
     return world;
@@ -337,6 +351,8 @@ export class World implements CollisionWorld {
         if (b.room) out.room = b.room;
         if (b.rot) out.rot = b.rot;
         if (b.access) out.access = b.access;
+        if (b.share) out.share = b.share;
+        if (b.fund) out.fund = b.fund;
         return out;
       }),
     };
@@ -542,6 +558,8 @@ export class World implements CollisionWorld {
       if (opts.access) b.access = opts.access;
       b.slots = sanitizeSlots(opts.slots, HOME_STORAGE);
     } else if (def.container) b.slots = sanitizeSlots(opts.slots, def.container);
+    if (!isCore && opts.share) b.share = opts.share;
+    if ((isCore || isCraftStation(type)) && opts.fund && Object.keys(opts.fund).length) b.fund = opts.fund;
     if (def.place && (def.process || def.rain || def.produce || def.farm || def.power)) b.proc = opts.proc ?? {}; // power: agent S
     this.buildings.set(bid, b);
     if (opts.room) {
@@ -593,6 +611,18 @@ export function sanitizeAccess(raw: unknown): HouseAccess {
     if (/^[a-z0-9_]{1,32}$/.test(k) && k !== '__proto__' && (v === 'visit' || v === 'use' || v === 'build')) guests[k] = v;
   }
   return { visit: r.visit === 'all' || r.visit === 'guests' ? r.visit : DEFAULT_ACCESS.visit, town: typeof r.town === 'boolean' ? r.town : DEFAULT_ACCESS.town, guests };
+}
+
+/** Saved share of a building, cleaned; undefined = nothing special. */
+export function sanitizeShare(raw: unknown, ownerKey: string): BuildingShare | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Partial<BuildingShare>;
+  const mode = hasKey(SHARE_MODE_NAME, r.mode) ? (r.mode as ShareMode) : 'house';
+  const guests: string[] = [];
+  for (const k of Array.isArray(r.guests) ? r.guests : []) {
+    if (guests.length < SHARE_GUESTS_MAX && typeof k === 'string' && /^[a-z0-9_]{1,32}$/.test(k) && k !== ownerKey && !guests.includes(k)) guests.push(k);
+  }
+  return mode === 'house' && !guests.length ? undefined : { mode, guests };
 }
 
 /** A saved structure state, cleaned (bad stacks, numbers, crops dropped). */

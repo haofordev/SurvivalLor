@@ -11,6 +11,7 @@ import type { BuildingDef, BuildingState, Inventory, ItemId, ProcState, StructOp
 import { el } from '../util/dom';
 import { costText, invCountsSig } from './items';
 import { Panel } from './panel';
+import { ShareBox, type ShareDeps } from './share';
 import { toast } from './toast';
 import './survival.css';
 
@@ -71,6 +72,7 @@ export interface StructureDeps {
   /** Water barrel: open its storage in the chest UI. */
   openStorage(b: BuildingState): void;
   nameOf(username: string): string;
+  share: ShareDeps;
 }
 
 export class StructurePanel extends Panel {
@@ -78,13 +80,15 @@ export class StructurePanel extends Panel {
   private sig = '';
   private pickupAt = 0;
   private readonly content = el('div', { class: 'struct-content' });
+  private readonly share: ShareBox;
 
   constructor(
     private readonly deps: StructureDeps,
     onClose: () => void,
   ) {
     super('🏗 Công trình', 'panel-struct', onClose);
-    this.body.append(this.content);
+    this.share = new ShareBox(deps.share);
+    this.body.append(this.content, this.share.root);
   }
 
   get openId(): string | null {
@@ -94,6 +98,7 @@ export class StructurePanel extends Panel {
   openFor(id: string): void {
     this.id = id;
     this.pickupAt = 0;
+    this.share.set(id);
     this.show();
   }
 
@@ -114,6 +119,7 @@ export class StructurePanel extends Panel {
       this.hide();
       return;
     }
+    this.share.refresh();
     const inv = this.deps.getInv();
     const pickArmed = performance.now() - this.pickupAt < 4000;
     const sig = `${b.id}|${b.type}|${JSON.stringify(b.proc ?? {})}|${invCountsSig(inv)}|${pickArmed}`;
@@ -134,7 +140,7 @@ export class StructurePanel extends Panel {
     out.push(
       el('div', { class: 'struct-head' }, [
         el('div', { class: 'struct-icon', text: def.icon }),
-        el('div', {}, [el('div', { class: 'struct-name', text: def.name }), el('div', { class: 'muted', text: mine ? 'Của bạn' : `Của ${this.deps.nameOf(b.owner)}` })]),
+        el('div', {}, [el('div', { class: 'struct-name', text: def.name }), el('div', { class: 'muted', text: mine ? 'Của bạn' : `🤝 Của ${this.deps.nameOf(b.owner)}, bạn được dùng chung` })]),
       ]),
     );
 

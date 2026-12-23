@@ -22,7 +22,6 @@ import {
   MASTERY_XP,
   MONSTERS,
   MONSTER_TIERS,
-  addItem,
   critChance,
   hasDebuff,
   isNight,
@@ -70,13 +69,12 @@ import { minionsOf, minionTakes } from './minions';
 import { resourceEvent, resourceEventOnce, resourceHurt, stillSec } from './resource';
 import { trialAdd } from './trial';
 import { giveScrollDrop, killSource } from './scrollDrops';
-import { giveMastery } from './mastery';
+import { KillPay } from './kills';
 import { absorb, addHp, applyStatus, dropMonsterStatus, hasStatusOf, selfPower, statusOnMonster } from './status';
 import { onTalentKill, rollMonsterDrops, talentBossMult, talentCoins, talentCritBonus, talentDropChance } from './talentHooks';
-import { putSlot, round2 } from './util';
+import { round2 } from './util';
 import type { Building } from './world';
-import { giveXp, giveXpWithFx } from './xp';
-import { baseLevel, giveSlots, killXp, levelEquipment, levelExtras } from './worldLevel';
+import { baseLevel, levelEquipment, levelExtras } from './worldLevel';
 
 /** Who dealt the damage: a player (drops + XP to them) or a house turret (XP to its owner, drops lost). */
 export type Attacker = { player: Player; session: Session | null; /** The hit is a skill's (class trial skillKill). */ skill?: boolean } | { towerOwner: string };
@@ -353,6 +351,7 @@ export function damagePlayer(
   if (!(dmg > 0)) return 0;
   if (opts.fromMonster) {
     p.lastCombatSim = now;
+    game.party.noteSupport(p.key);
     game.treasures.onPlayerDamaged(p);
     const share = Math.min(MINION_SHARE_MAX, p.power.mods.minionShare ?? 0);
     if (share > 0) dmg -= minionTakes(game, p, dmg * share);
@@ -452,32 +451,19 @@ export function rollTierDrop(tier: MonsterTier, place: number, p: Pick<Player, '
 /**
  * Extra rewards of an elite / champion killed by a player: XP × (MONSTER_TIERS.xp − 1) of the kind's XP (the base is
  * paid by the normal kill path), coins, and a gearChance roll for a rolled item. Minions give nothing here.
- * `parts` collects the "+N 🟡" texts. Returns whether the bag overflowed.
  */
-export function tierKillBonus(game: Game, m: Monster, player: Player, parts: string[]): boolean {
-  if (!m.tier || m.minionOf) return false;
+function tierKillBonus(m: Monster, pay: KillPay): void {
+  if (!m.tier || m.minionOf) return;
   const T = MONSTER_TIERS[m.tier];
   const def = MONSTERS[m.kind];
-  let overflow = false;
-  const extraXp = killXp(m, player.level, def.xp * (T.xp - 1));
-  if (extraXp > 0) {
-    giveXp(game, player, extraXp);
-    parts.push(`· +${extraXp} XP ${T.name}`);
-  }
-  const coins = talentCoins(player, T.coins);
-  if (coins > 0) {
-    const got = coins - addItem(player.inv, 'coin', coins);
-    if (got > 0) parts.push(`+${got} ${ITEMS.coin.icon}`);
-    if (got < coins) overflow = true;
-  }
-  if (Math.random() < talentDropChance(player, T.gearChance)) {
-    const slot = rollTierDrop(m.tier, baseLevel(m), player);
-    if (putSlot(player.inv, slot)) parts.push(`+ ${ITEMS[slot.item].icon} ${ITEMS[slot.item].name}`);
-    else overflow = true;
-  }
+  pay.xp(def.xp * (T.xp - 1), ` ${T.name}`)();
+  const p = pay.looter;
+  const coins = talentCoins(p, T.coins);
+  if (coins > 0) pay.drop([{ slot: { item: 'coin', qty: coins } }]);
+  if (Math.random() < talentDropChance(p, T.gearChance)) pay.drop([{ slot: rollTierDrop(m.tier, baseLevel(m), p), named: true }]);
   // Smithing: mana crystals (dungeon floors: dungeons.ts adds its own) and tier-3 plans.
-  if (giveSlots(player, levelExtras(player, { from: 'kill', kind: m.kind, tier: m.tier, level: Math.max(8, baseLevel(m)) }, { source: m.tier, level: baseLevel(m) }), parts)) overflow = true;
-  return overflow;
+  const extra = levelExtras(p, { from: 'kill', kind: m.kind, tier: m.tier, level: Math.max(8, baseLevel(m)) }, { source: m.tier, level: baseLevel(m) });
+  pay.drop(extra.map((slot) => ({ slot, named: true })));
 }
 
 /**
@@ -507,7 +493,10 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   m.lastHurt = game.world.simTime;
   if (m.hidden) m.hidden = false; // a hit ambusher is revealed
   if (amount >= FREEZE_BREAK_FRAC * m.maxHp && hasStatus(m.status, 'freeze', m.lastHurt)) dropMonsterStatus(m, 'freeze');
-  if (attacker && 'player' in attacker) attacker.player.lastCombatSim = game.world.simTime;
+  if (attacker && 'player' in attacker) {
+    attacker.player.lastCombatSim = game.world.simTime;
+    game.party.noteSupport(attacker.player.key);
+  }
   if (def.boss && attacker && 'player' in attacker) game.boss.recordDamage(attacker.player.key, dealt);
   if (m.zone && attacker && 'player' in attacker) game.lairs.recordDamage(m, attacker.player.key, dealt); // lair eligibility (lairs.ts)
   if (def.dungeonBoss && attacker && 'player' in attacker) game.dungeons.recordDamage(m, attacker.player.key, dealt);
@@ -554,17 +543,18 @@ function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker
   if (attacker && 'player' in attacker && !m.minionOf && !def.boss && !def.nestBoss && !def.dungeonBoss) {
     giveScrollDrop(game, attacker.player, killSource(m.tier));
   }
+  // The killer (or tower owner) and the party members together with them (kills.ts).
+  const pay = killerP ? new KillPay(game, m, killerP) : null;
+  if (pay && attacker) game.party.quests.onKill(pay.team, m);
   // Class mastery (awakening.ts MASTERY_XP): kills; minions count half; bosses pay their contributors instead.
-  if (attacker && 'player' in attacker && !def.boss && !def.nestBoss && !def.dungeonBoss) {
-    giveMastery(game, attacker.player, MASTERY_XP.kill * (m.minionOf ? def.xp / 2 : def.xp));
+  if (pay && attacker && 'player' in attacker && !def.boss && !def.nestBoss && !def.dungeonBoss) {
+    pay.mastery(MASTERY_XP.kill * (m.minionOf ? def.xp / 2 : def.xp));
   }
   // A raider killed inside a house pays like one outside; floors of dungeons and lairs have their own rules.
   if (m.zone && !game.rooms.byZone(m.zone)) {
-    if (attacker && 'player' in attacker && m.tier && !m.minionOf) {
-      const parts: string[] = [];
-      const overflow = tierKillBonus(game, m, attacker.player, parts);
-      if (attacker.session && parts.length) game.send(attacker.session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y - 0.6), text: parts.join(' ') });
-      if (attacker.session && overflow) game.toast(attacker.session, 'Túi đồ đã đầy', 'error');
+    if (pay && attacker && 'player' in attacker && m.tier && !m.minionOf) {
+      tierKillBonus(m, pay);
+      pay.show(0.6);
     }
     game.dungeons.onMonsterDeath(m, attacker);
     return;
@@ -575,46 +565,31 @@ function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker
   }
   // Zone bosses (rework phase 5, zoneBosses.ts) reward every contributor.
   if (game.zoneBosses?.onDeath(m)) {
-    if (attacker && 'player' in attacker) game.story.onKill(attacker.player);
+    if (attacker && 'player' in attacker) pay?.story();
     return;
   }
   if (def.nestBoss) {
     // Nest boss: the nest rewards every helper (NEST_REWARD); the killer still counts a kill.
-    if (attacker && 'player' in attacker) game.story.onKill(attacker.player);
+    if (attacker && 'player' in attacker) pay?.story();
     return;
   }
-  if (!attacker) return;
+  if (!attacker || !pay) return;
   // Side quests (quests.ts, N): a kill credited to a player or a tower owner.
-  const killer = 'towerOwner' in attacker ? game.players.get(attacker.towerOwner) : attacker.player;
-  if (killer) (game as unknown as { quests?: { onKill?(p: Player, kind: MonsterKind, x: number, y: number): void } }).quests?.onKill?.(killer, m.kind, m.x, m.y);
+  for (const p of pay.team) game.quests.onKill(p, m.kind, m.x, m.y);
   // Summoned minions (necromancer, bosses): half XP, no drops.
-  const xp = killer ? killXp(m, killer.level, m.minionOf ? Math.floor(def.xp / 2) : def.xp) : 0;
+  const base = m.minionOf ? Math.floor(def.xp / 2) : def.xp;
   if ('towerOwner' in attacker) {
-    const owner = game.players.get(attacker.towerOwner);
-    if (owner) {
-      giveXpWithFx(game, owner, xp);
-      game.story.onKill(owner);
-    }
+    pay.xpAtPlayers(base);
+    pay.story();
     return;
   }
-  const { player, session } = attacker;
-  const parts: string[] = [];
-  let overflow = false;
-  if (!m.minionOf) {
-    // Talents (scavenger, coin_finder) through rollMonsterDrops.
-    const drops = rollMonsterDrops(player, def.drops);
-    for (const drop of drops) {
-      const got = drop.qty - addItem(player.inv, drop.item, drop.qty);
-      if (got > 0) parts.push(`+${got} ${ITEMS[drop.item].icon}`);
-      if (got < drop.qty) overflow = true;
-    }
-  }
-  if (xp > 0) parts.push(`· +${xp} XP`);
-  if (tierKillBonus(game, m, player, parts)) overflow = true;
-  if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
-  if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
-  giveXp(game, player, xp);
-  game.story.onKill(player);
+  // Talents (scavenger, coin_finder) through rollMonsterDrops.
+  if (!m.minionOf) pay.drop(rollMonsterDrops(pay.looter, def.drops).map((slot) => ({ slot })));
+  const give = pay.xp(base);
+  tierKillBonus(m, pay);
+  pay.show();
+  give();
+  pay.story();
 }
 
 /**

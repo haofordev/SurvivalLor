@@ -17,6 +17,8 @@ export interface HudPrefs {
   questTracker: boolean;
   /** Quest tracker folded to one line (the default). */
   questExpanded: boolean;
+  /** Party frames (party.ts). */
+  party: boolean;
   survival: boolean;
   /** Hunger, thirst, rest as full bars (false: small meters that grow when low). */
   survivalExpanded: boolean;
@@ -38,6 +40,7 @@ export const HUD_DEFAULTS: Readonly<HudPrefs> = Object.freeze({
   minimapCollapsed: false,
   questTracker: true,
   questExpanded: false,
+  party: true,
   survival: true,
   survivalExpanded: false,
   notifications: true,
@@ -69,6 +72,7 @@ function sanitize(raw: Partial<HudPrefs>): HudPrefs {
     minimapCollapsed: bool('minimapCollapsed'),
     questTracker: bool('questTracker'),
     questExpanded: bool('questExpanded'),
+    party: bool('party'),
     survival: bool('survival'),
     survivalExpanded: bool('survivalExpanded'),
     notifications: bool('notifications'),

@@ -1,17 +1,20 @@
 /**
  * Player list (key P): every character of the world, online ones first (S2C `players`), re-requested every
- * PLAYER_LIST_REFRESH_SEC while open. Online players other than yourself can be invited to trade.
+ * PLAYER_LIST_REFRESH_SEC while open. Online players other than yourself can be invited to trade and to the own party; the
+ * second tab is the party (party.ts).
  */
-import { BIOMES, CLASSES, PLAYER_LIST_REFRESH_SEC, TRADE_INVITE_COOLDOWN_SEC } from '../../../shared/index';
+import { BIOMES, CLASSES, PARTY_MAX, PLAYER_LIST_REFRESH_SEC, TRADE_INVITE_COOLDOWN_SEC } from '../../../shared/index';
 import type { C2S, PlayerListEntry } from '../../../shared/index';
 import { nameColor } from '../util/color';
 import { el } from '../util/dom';
 import { Panel } from './panel';
+import { PartyTab, type PartyDeps } from './party';
 import './trade.css';
 
 export interface PlayersDeps {
   username: string;
   send(msg: C2S): void;
+  party: Omit<PartyDeps, 'me' | 'send' | 'showPlayers'>;
 }
 
 /** The invite button stays disabled this long after a click (the server refuses faster repeats anyway). */
@@ -22,6 +25,7 @@ interface Row {
   main: HTMLElement;
   dist: HTMLElement;
   btn: HTMLButtonElement;
+  pbtn: HTMLButtonElement;
   sig: string;
 }
 
@@ -33,6 +37,11 @@ export class PlayersPanel extends Panel {
   private readonly rows = new Map<string, Row>();
   /** username → performance.now() of the last invite sent from this panel. */
   private readonly invitedAt = new Map<string, number>();
+  private readonly partyAt = new Map<string, number>();
+  private readonly partyTab: PartyTab;
+  private readonly tabs = new Map<'players' | 'party', HTMLButtonElement>();
+  private readonly pages: Record<'players' | 'party', HTMLElement>;
+  private tab: 'players' | 'party' = 'players';
   private timer = 0;
   private sig = '';
 
@@ -41,7 +50,17 @@ export class PlayersPanel extends Panel {
     onClose: () => void,
   ) {
     super('👥 Người chơi', 'panel-players', onClose);
-    this.body.append(
+    this.partyTab = new PartyTab({ ...deps.party, me: deps.username.toLowerCase(), send: deps.send, showPlayers: () => this.setTab('players') });
+    const bar = el('div', { class: 'pl-tabs' });
+    for (const id of ['players', 'party'] as const) {
+      const b = el('button', { class: 'pl-tab', type: 'button', onclick: () => this.setTab(id) });
+      this.tabs.set(id, b);
+      bar.append(b);
+    }
+    const list = el('div', { class: 'pl-page' });
+    this.pages = { players: list, party: this.partyTab.root };
+    this.body.append(bar, list, this.partyTab.root);
+    list.append(
       this.head,
       this.rowsEl,
       el('div', {
@@ -56,6 +75,11 @@ export class PlayersPanel extends Panel {
     this.request();
     window.clearInterval(this.timer);
     this.timer = window.setInterval(() => this.request(), PLAYER_LIST_REFRESH_SEC * 1000);
+  }
+
+  setTab(id: 'players' | 'party'): void {
+    this.tab = id;
+    this.refresh(true);
   }
 
   hide(): void {
@@ -80,13 +104,23 @@ export class PlayersPanel extends Panel {
 
   refresh(force = false): void {
     if (!this.isOpen) return;
+    const party = this.deps.party.getParty();
+    const invites = party ? 0 : this.deps.party.getInvites().length;
+    for (const [id, b] of this.tabs) {
+      const text = id === 'players' ? '👥 Mọi người' : `🚩 Tổ đội${party ? ` (${party.members.length}/${PARTY_MAX})` : invites ? ' ❗' : ''}`;
+      if (b.textContent !== text) b.textContent = text;
+      b.classList.toggle('on', id === this.tab);
+      this.pages[id].classList.toggle('hidden', id !== this.tab);
+    }
+    if (this.tab === 'party') return this.partyTab.refresh();
     const now = performance.now();
+    for (const [name, at] of this.partyAt) if (now - at >= INVITE_LOCK_MS) this.partyAt.delete(name);
     let locks = '';
     for (const [name, at] of this.invitedAt) {
       if (now - at < INVITE_LOCK_MS) locks += `${name},`;
       else this.invitedAt.delete(name);
     }
-    const sig = `${this.list ? JSON.stringify(this.list) : '-'}|${locks}`;
+    const sig = `${this.list ? JSON.stringify(this.list) : '-'}|${locks}|${[...this.partyAt.keys()]}|${party ? `${party.leader}${party.members.map((m) => m.key)}` : ''}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
 
@@ -129,14 +163,20 @@ export class PlayersPanel extends Panel {
     const main = el('div', { class: 'pl-main' });
     const dist = el('span', { class: 'pl-dist' });
     const btn = el('button', { class: 'btn btn-primary btn-small', text: '🤝 Giao dịch', onclick: () => this.invite(name) });
-    const root = el('div', { class: 'pl-row' }, [el('span', { class: 'online-dot' }), main, dist, el('div', { class: 'pl-action' }, [btn])]);
-    return { root, main, dist, btn, sig: '' };
+    const pbtn = el('button', { class: 'btn btn-small pl-party', text: '🚩 Mời nhóm', onclick: () => this.inviteParty(name) });
+    const root = el('div', { class: 'pl-row' }, [el('span', { class: 'online-dot' }), main, dist, el('div', { class: 'pl-action' }, [pbtn, btn])]);
+    return { root, main, dist, btn, pbtn, sig: '' };
   }
 
   private fillRow(r: Row, p: PlayerListEntry, now: number): void {
     const self = p.name === this.deps.username;
     const locked = now - (this.invitedAt.get(p.name) ?? -1e9) < INVITE_LOCK_MS;
-    const sig = `${JSON.stringify(p)}|${locked ? 1 : 0}`;
+    const party = this.deps.party.getParty();
+    const inParty = !!party?.members.some((m) => m.key === p.name.toLowerCase());
+    // Only the leader invites; alone, the first accepted invitation makes the party.
+    const mayParty = p.online && !self && !inParty && (!party || (party.leader === this.deps.username.toLowerCase() && party.members.length < PARTY_MAX));
+    const asked = this.partyAt.has(p.name);
+    const sig = `${JSON.stringify(p)}|${locked ? 1 : 0}|${mayParty}|${asked}|${inParty}`;
     if (sig === r.sig) return;
     r.sig = sig;
 
@@ -163,6 +203,7 @@ export class PlayersPanel extends Panel {
         p.nick ? el('span', { class: 'pl-user', text: p.name }) : null,
         self ? el('span', { class: 'muted', text: '(bạn)' }) : null,
         p.admin ? el('span', { class: 'pl-badge admin', text: 'Admin' }) : null,
+        inParty && !self ? el('span', { class: 'pl-badge party', text: '🚩 cùng tổ đội' }) : null,
         p.trading ? el('span', { class: 'pl-badge trading', text: '🤝 đang giao dịch' }) : null,
       ]),
       meta,
@@ -192,6 +233,17 @@ export class PlayersPanel extends Panel {
     r.btn.disabled = locked;
     r.btn.textContent = locked ? '✔ Đã mời' : '🤝 Giao dịch';
     r.btn.title = locked ? 'Đã gửi lời mời, chờ trả lời' : `Mời ${p.nick || p.name} giao dịch`;
+    r.pbtn.classList.toggle('hidden', !mayParty);
+    r.pbtn.disabled = asked;
+    r.pbtn.textContent = asked ? '✔ Đã mời' : '🚩 Mời nhóm';
+    r.pbtn.title = asked ? 'Đã gửi lời mời, chờ trả lời' : `Mời ${p.nick || p.name} vào tổ đội`;
+  }
+
+  private inviteParty(name: string): void {
+    if (this.partyAt.has(name)) return;
+    this.deps.send({ t: 'partyInvite', name });
+    this.partyAt.set(name, performance.now());
+    this.refresh(true);
   }
 
   private invite(name: string): void {

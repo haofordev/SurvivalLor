@@ -35,6 +35,7 @@ import {
   type WallStyle,
 } from '../../shared/index';
 import { sharedWith } from './buildings';
+import { usableBy } from './share';
 import { closeChestFor } from './chests';
 import { DungeonFloorMap } from './dungeonmap';
 import type { Game, Session } from './game';
@@ -223,6 +224,7 @@ export class RoomSystem implements RoomSystemLike {
         floor,
         stairs: houseStairs(core.lvl, floor),
         can: rights.filter((r) => p.isAdmin || sharedWith(this.game, core, p.key, r)),
+        ...(core.fund && usableBy(this.game, core, p) ? { fund: core.fund } : {}),
       };
     }
     return {

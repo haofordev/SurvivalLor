@@ -48,6 +48,7 @@ import { furnitureInTheWay, handleHouseRepair, repairableHouse } from './playerH
 import { tileHasEntity, type Player } from './players';
 import type { RoomInfo } from './roomTypes';
 import { inRangeOf } from './rooms';
+import { canUse, openInside } from './share';
 import { needsError } from './stations';
 import { hasKey, isInt } from './util';
 import type { Building } from './world';
@@ -76,7 +77,8 @@ export function claimCores(game: Game, builder?: string): ClaimCore[] {
 export function sharedWith(game: Game, b: Building, key: string, right: HouseRight = 'use'): boolean {
   if (b.ownerKey === key) return true;
   const town = game.towns.townOf(key);
-  return hasRight(game.world.coreOf(b.ownerKey)?.access, b.ownerKey, key, !!town && town.members.includes(b.ownerKey), right);
+  if (hasRight(game.world.coreOf(b.ownerKey)?.access, b.ownerKey, key, !!town && town.members.includes(b.ownerKey), right)) return true;
+  return right === 'visit' && b.type === 'core' && openInside(game, b, key); // something inside is shared with them (share.ts)
 }
 
 /** Own buildings and furniture except the house and its home chest (BUILD_LIMIT, SelfState.built). */
@@ -242,7 +244,8 @@ export function handleDemolish(game: Game, s: Session, p: Player, m: Msg): void 
   let lost = false;
   const back: string[] = [];
   if (!s.isAdmin || b.ownerKey === p.key) {
-    for (const [item, qty] of Object.entries(b.paid) as [ItemId, number][]) {
+    // The fund of the next level (share.ts) comes back like the price.
+    for (const [item, qty] of [...Object.entries(b.paid), ...Object.entries(b.fund ?? {})] as [ItemId, number][]) {
       const refund = Math.floor(qty * DEMOLISH_REFUND);
       if (refund <= 0) continue;
       const left = addItem(p.inv, item, refund);
@@ -256,10 +259,15 @@ export function handleDemolish(game: Game, s: Session, p: Player, m: Msg): void 
   if (lost) game.toast(s, 'Túi đồ đã đầy, một phần vật liệu bị mất', 'error');
 }
 
+/** Repairing: whoever has the 'use' right with the owner's things, or may use this one. */
+function mayRepair(game: Game, b: Building, key: string): boolean {
+  return sharedWith(game, b, key) || canUse(game, b, key);
+}
+
 /** Damaged own / shared buildings within REPAIR_RANGE (the house when `p` stands at its door), most damaged first. */
 function repairable(game: Game, p: Player): Building[] {
   const house = repairableHouse(game, p);
-  const list = game.rooms.buildingsAround(p, REPAIR_RANGE).filter((b) => b.type !== 'core' && b.hp < b.maxHp && sharedWith(game, b, p.key));
+  const list = game.rooms.buildingsAround(p, REPAIR_RANGE).filter((b) => b.type !== 'core' && b.hp < b.maxHp && mayRepair(game, b, p.key));
   if (house && house.hp < house.maxHp && sharedWith(game, house, p.key)) list.push(house);
   return list.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
 }
@@ -281,7 +289,7 @@ export function handleBuildRepair(game: Game, s: Session, p: Player, m: Msg): vo
     b = game.world.buildings.get(m.id);
     if (!b) return;
     if (b.type === 'core') return handleHouseRepair(game, s, p);
-    if (!sharedWith(game, b, p.key)) {
+    if (!mayRepair(game, b, p.key)) {
       game.toast(s, 'Đây không phải công trình của bạn', 'error');
       return;
     }

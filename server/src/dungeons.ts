@@ -86,9 +86,10 @@ import type { RoomInfo } from './roomTypes';
 import { DungeonFloorMap, generateFloor, generateLair, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import { giveBlueprintDrop } from './structures';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
+import { KillPay } from './kills';
 import { giveMastery } from './mastery';
 import { trialAdd } from './trial';
-import { giveSlots, killXp, levelEquipment, levelExtras } from './worldLevel';
+import { giveSlots, levelEquipment, levelExtras } from './worldLevel';
 import { rollMonsterDrops, talentCoins } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -194,6 +195,8 @@ export interface LairRun {
   damage: Map<string, number>;
   /** Accounts that hit anything in this instance. */
   hitters: Set<string>;
+  /** Where the last hit landed: party members together there share (party.ts shares). */
+  at?: { zone: string; x: number; y: number };
   /** Cleared (once): the instance stops; everyone is sent out at exitAt. */
   cleared: boolean;
 }
@@ -369,6 +372,7 @@ export class DungeonSystem {
     const run = f?.lair;
     if (!f || !run || run.cleared) return;
     run.hitters.add(key);
+    run.at = { zone: f.zone, x: m.x, y: m.y };
     if ((run.targets.has(m.id) || m.id === f.bossId) && amount > 0) run.damage.set(key, (run.damage.get(key) ?? 0) + amount);
   }
 
@@ -748,23 +752,13 @@ export class DungeonSystem {
     run.targets.delete(m.id);
     run.totems.delete(m.id);
     if (killer) {
-      const { player, session } = killer;
       const def = MONSTERS[m.kind];
-      const parts: string[] = [];
-      let overflow = false;
-      if (!m.minionOf && !wasBoss) {
-        for (const g of rollMonsterDrops(player, def.drops)) {
-          const n = g.qty - addItem(player.inv, g.item, g.qty);
-          if (n > 0) parts.push(`+${n} ${ITEMS[g.item].icon}`);
-          if (n < g.qty) overflow = true;
-        }
-      }
-      const xp = killXp(m, player.level, def.xp * (m.minionOf ? 0.5 : 1) * (wasBoss ? lairPower(run.site.danger) : 1));
-      if (xp > 0) parts.push(`· +${xp} XP`);
-      if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
-      if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
-      giveXp(game, player, xp);
-      game.story.onKill(player);
+      const pay = new KillPay(game, m, killer.player);
+      if (!m.minionOf && !wasBoss) pay.drop(rollMonsterDrops(pay.looter, def.drops).map((slot) => ({ slot })));
+      const give = pay.xp(def.xp * (m.minionOf ? 0.5 : 1) * (wasBoss ? lairPower(run.site.danger) : 1));
+      pay.show();
+      give();
+      pay.story();
     }
     if (!run.cleared && run.targets.size === 0 && !f.bossId) this.clearRun(d, f, run);
     else if (run.targets.has(m.id) || wasBoss || MONSTERS[m.kind].behavior === 'static') this.changed(d);
@@ -1525,38 +1519,28 @@ export class DungeonSystem {
     }
     if (m.id === f.bossId) {
       this.bossDefeated(d, f, m);
-      if (killer) this.game.story.onKill(killer.player);
+      if (killer) new KillPay(this.game, m, killer.player).story();
       this.pushViews(d);
       return;
     }
     if (killer) {
-      const game = this.game;
-      const { player, session } = killer;
       const def = MONSTERS[m.kind];
       const bonus = dungeonKillBonus(f.n);
-      const got: { item: ItemId; qty: number }[] = [];
+      const pay = new KillPay(this.game, m, killer.player);
       // Summoned minions (boss / necromancer skeletons): half XP, no drops, coins or relics (as in the open world).
-      const minion = !!m.minionOf;
-      if (!minion) {
+      if (!m.minionOf) {
+        const p = pay.looter;
         // Round B: scavenger / coin_finder talents (talentHooks rollMonsterDrops, talentCoins).
-        got.push(...rollMonsterDrops(player, def.drops));
-        if (bonus.coins > 0) got.push({ item: 'coin', qty: talentCoins(player, bonus.coins) });
+        const got: Slot[] = rollMonsterDrops(p, def.drops);
+        if (bonus.coins > 0) got.push({ item: 'coin', qty: talentCoins(p, bonus.coins) });
         if (Math.random() < bonus.relicChance) got.push({ item: 'relic', qty: 1 });
-        got.push(...levelExtras(player, { from: 'kill', kind: m.kind, level: f.level, floor: f.n }, null));
+        got.push(...levelExtras(p, { from: 'kill', kind: m.kind, level: f.level, floor: f.n }, null));
+        pay.drop(got.map((slot) => ({ slot })));
       }
-      const parts: string[] = [];
-      let overflow = false;
-      for (const g of got) {
-        const n = g.qty - addItem(player.inv, g.item, g.qty);
-        if (n > 0) parts.push(`+${n} ${ITEMS[g.item].icon}`);
-        if (n < g.qty) overflow = true;
-      }
-      const xp = killXp(m, player.level, def.xp * bonus.xpMult * (minion ? 0.5 : 1));
-      if (xp > 0) parts.push(`· +${xp} XP`);
-      if (session && parts.length) game.send(session, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y), text: parts.join(' ') });
-      if (session && overflow) game.toast(session, 'Túi đồ đã đầy', 'error');
-      giveXp(game, player, xp);
-      game.story.onKill(player);
+      const give = pay.xp(def.xp * bonus.xpMult * (m.minionOf ? 0.5 : 1));
+      pay.show();
+      give();
+      pay.story();
     }
     this.pushViews(d);
   }
@@ -1565,7 +1549,7 @@ export class DungeonSystem {
   private bossDefeated(d: Dungeon, f: Floor, m: Monster): void {
     const game = this.game;
     const reward = dungeonBossReward(f.n, d.rank);
-    const ranked = [...f.damage].sort((a, b) => b[1] - a[1]).filter(([, dealt]) => dealt >= DUNGEON_LOOT_MIN_SHARE * m.maxHp);
+    const ranked = game.party.shares(f.damage, DUNGEON_LOOT_MIN_SHARE * m.maxHp, f.zone, m.x, m.y);
     f.damage.clear();
     f.bossId = null;
     f.cleared = true;
@@ -1573,7 +1557,7 @@ export class DungeonSystem {
     f.charge = null;
     const names: string[] = [];
     const last = f.n >= DUNGEON_FLOORS;
-    for (const [key] of ranked) {
+    for (const key of ranked) {
       const p = game.players.get(key);
       if (!p) continue;
       names.push(p.display);

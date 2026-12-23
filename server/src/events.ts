@@ -72,6 +72,8 @@ export interface WorldEvent {
   /** Highest level of its monsters (worldLevel.ts): rewards. */
   level: number;
   damage: Map<string, number>;
+  /** Where a player last hit one of its monsters: party members together there share the reward. */
+  hitAt?: { x: number; y: number };
   /** Spot the guards keep to (outbreak, infected). */
   center?: Tile;
   /** Road route (elites, boss) and the index of the route point the group walks to. */
@@ -558,13 +560,15 @@ export class EventSystem {
     const e = this.byMob.get(m.id);
     if (!e || !(dealt > 0)) return;
     e.damage.set(key, (e.damage.get(key) ?? 0) + dealt);
+    e.hitAt = { x: m.x, y: m.y };
     if (e.bossId === m.id) e.hpTotal = Math.max(e.hpTotal, m.maxHp); // boss HP scales with the players around it
   }
 
   /** Contributors of e (≥ EVENT_MIN_SHARE of its monsters' HP), best first. */
   contributors(e: WorldEvent): string[] {
     const need = EVENT_MIN_SHARE * e.hpTotal;
-    return [...e.damage].filter(([, d]) => d >= need).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    const at = e.hitAt ?? e;
+    return this.game.party.shares(e.damage, need, undefined, at.x, at.y);
   }
 
   /** Gives every contributor its reward once; returns their display names. */

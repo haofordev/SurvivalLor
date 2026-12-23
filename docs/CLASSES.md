@@ -37,7 +37,7 @@ Kỹ năng: 💥 Trọng kích F, 🌀 Lốc xoáy E, 🐂 Xông tới E, 📣 H
 | Lớp | Tiến hóa từ | Nội tại | Kỹ năng mới |
 |---|---|---|---|
 | 🌸 Kiếm tôn | Kiếm sĩ | Tốc độ đánh +5%, xuyên 10 giáp. | 🌸 Liên hoa trảm B, 🍃 Kiếm lá A |
-| ⛩️ Kiếm thánh | Kiếm sĩ | Sát thương chí mạng +15%, 8% cơ hội đỡ đòn khi có khiên hoặc vũ khí hai tay cận chiến. | 🧘 Nhất niệm B, ⚔️ Phán quyết đại ngàn A |
+| ⛩️ Kiếm thánh | Kiếm sĩ | Sát thương chí mạng +5%, 8% cơ hội đỡ đòn khi có khiên hoặc vũ khí hai tay cận chiến. | 🧘 Nhất niệm B, ⚔️ Phán quyết đại ngàn A |
 | 🧛 Huyết cuồng | Cuồng chiến binh | Hồi 3% sát thương gây ra, máu tối đa −5%. Càng mất máu đánh càng đau, tối đa thêm +15%. | 💉 Nhát chém máu B, 🌧️ Huyết vũ A |
 | 🌋 Kẻ hủy diệt | Cuồng chiến binh, Thợ khai thác | Cận chiến +8%, máu tối đa +8%, hiệu ứng gây lên quái lâu hơn 15%, tốc độ đánh −5%. | 🕳️ Nứt đất B, 🌋 Địa chấn A |
 | 🦔 Thiết vệ | Hộ vệ, Thợ khai thác | Dội lại 15% sát thương của mỗi đòn nhận. Thủ +6. | 🔁 Phản đòn B, 🦔 Bung gai A |

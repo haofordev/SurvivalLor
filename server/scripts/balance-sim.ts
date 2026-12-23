@@ -4,6 +4,7 @@
  */
 import { DUNGEON_BOSS, DUNGEON_FINAL_BOSS, GUARDIAN_LEVEL, LAIR_BOSS_HP, MAX_LEVEL, MONSTERS, MONSTER_TIERS, guardianScale, killXpMult, levelScale, xpToNext } from '../../shared/index';
 import { ARCHETYPES, UPTIME, hitsToDie, refPlayer, ttk, type Archetype } from './balanceLib';
+import { printZones } from './balanceZones';
 
 /** Reference normal monster: zombie hp, damage between wolf and zombie, no armor. */
 export const REF_HP = MONSTERS.zombie.maxHp;
@@ -77,5 +78,6 @@ function main(): void {
     const t = ARCHETYPES.map((a) => ttk(refPlayer(a, lv), hp, 0, UPTIME[a].long) / n);
     console.log(`guardian (level ${GUARDIAN_LEVEL}): ${n} × level ${lv}: ${t.map((x) => x.toFixed(0)).join(' / ')} s`);
   }
+  printZones();
 }
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('balance-sim.ts')) main();

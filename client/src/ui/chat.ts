@@ -1,6 +1,6 @@
 /**
  * Chat: one shared store, rendered as a fading overlay in game (with channel tabs) and as a box on the waiting screen.
- * Channels: all (Tất cả), trade (Chợ, amber), town (Thành, green). System lines stay yellow.
+ * Channels: all (Tất cả), trade (Chợ, amber), town (Thành, green), party (Tổ đội, aqua). System lines stay yellow.
  */
 import { CHAT_MAX_LEN } from '../../../shared/index';
 import type { ChatChannel } from '../../../shared/index';
@@ -34,11 +34,12 @@ export class ChatStore {
   }
 }
 
-const CHANNEL_TAG: Record<ChatChannel, string> = { all: '', trade: 'Chợ', town: 'Thành' };
+const CHANNEL_TAG: Record<ChatChannel, string> = { all: '', trade: 'Chợ', town: 'Thành', party: 'Tổ đội' };
 const TABS: { id: ChatChannel; label: string }[] = [
   { id: 'all', label: 'Tất cả' },
   { id: 'trade', label: '🏪 Chợ' },
   { id: 'town', label: '🏘️ Thành' },
+  { id: 'party', label: '🚩 Tổ đội' },
 ];
 
 function renderLine(line: ChatLine): HTMLElement {
@@ -66,6 +67,7 @@ const PLACEHOLDER: Record<ChatChannel, string> = {
   all: 'Nhắn mọi người… (Enter gửi, Tab đổi kênh, Esc hủy)',
   trade: 'Nhắn kênh Chợ… (Enter gửi, Tab đổi kênh)',
   town: 'Nhắn trong thành… (Enter gửi, Tab đổi kênh)',
+  party: 'Nhắn tổ đội… (Enter gửi, Tab đổi kênh)',
 };
 
 /** In-game overlay: last few lines bottom-left, fades when idle; Enter opens the input with channel tabs. */
@@ -79,6 +81,7 @@ export class ChatOverlay {
   private idleTimer = 0;
   private channel: ChatChannel = 'all';
   private townAvailable = false;
+  private partyAvailable = false;
 
   constructor(
     private readonly store: ChatStore,
@@ -101,6 +104,7 @@ export class ChatOverlay {
     this.root = el('div', { class: 'chat-overlay' }, [this.log, this.tabs, this.input]);
     this.setChannel('all');
     this.setTownAvailable(false);
+    this.setPartyAvailable(false);
     this.unsub = store.subscribe((line) => this.push(line));
     this.input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -156,6 +160,16 @@ export class ChatOverlay {
     if (!v && this.channel === 'town') this.setChannel('all');
   }
 
+  /** The Tổ đội tab needs a party. */
+  setPartyAvailable(v: boolean): void {
+    const b = this.tabBtns.get('party')!;
+    if (v === this.partyAvailable && b.disabled === !v) return;
+    this.partyAvailable = v;
+    b.disabled = !v;
+    b.title = v ? '' : 'Bạn chưa có tổ đội (phím P)';
+    if (!v && this.channel === 'party') this.setChannel('all');
+  }
+
   destroy(): void {
     this.unsub();
     window.clearTimeout(this.idleTimer);
@@ -172,7 +186,9 @@ export class ChatOverlay {
   }
 
   private cycleChannel(): void {
-    const order: ChatChannel[] = this.townAvailable ? ['all', 'trade', 'town'] : ['all', 'trade'];
+    const order: ChatChannel[] = ['all', 'trade'];
+    if (this.townAvailable) order.push('town');
+    if (this.partyAvailable) order.push('party');
     this.setChannel(order[(order.indexOf(this.channel) + 1) % order.length]);
   }
 

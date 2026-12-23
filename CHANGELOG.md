@@ -4,6 +4,16 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-23 · Chơi cùng nhau
+
+- **Tổ đội tối đa 5 người:** phím P, thẻ Tổ đội. Ở gần nhau thì cùng nhận XP, cùng tính nhiệm vụ; thấy máu và vị trí của đồng đội.
+- **Người chữa máu, đỡ đòn cũng có thưởng** khi nhóm hạ boss, không cần tự gây đủ sát thương.
+- **Nhiệm vụ nhóm** mỗi ngày: săn quái, săn tinh anh, dọn ổ, hạ chúa vùng, gom tài nguyên.
+- **Chia sẻ từng công trình:** chỉ mình bạn, tổ đội, mọi người, hoặc từng người bạn chọn.
+- **Góp nguyên liệu** để cùng nâng nhà và công trình chế tạo.
+- **Cân bằng:** quái thường và tinh anh ở các vùng xa bớt trâu; chúa vùng đánh nhóm lâu hơn; Hydra đánh một mình cũng thắng được; vài lớp quá mạnh hoặc quá yếu được chỉnh lại.
+- Sửa lỗi đang chạy nhanh thì đôi khi bị giật lùi.
+
 ## 2026-12-23 · Nhà có bên trong, cảnh vật mới
 
 - **Thế giới vẽ lại:** mặt đất, cây, đá, núi, nước của cả 10 vùng, đêm có trăng và ánh đèn ấm.

@@ -96,6 +96,7 @@ import { circle, drawEmoji, drawFlame, ellipse, rrect } from './sprites';
 import { TerrainLayer, type ViewRect } from './terrain';
 import { CHEST_BOX, drawTreasure, type Treasures } from './treasures';
 import type { ClientWorld } from './world';
+import { PARTY_COLOR, partySpots, type PartyScene } from './party';
 import { hudPrefs } from '../ui/hud/prefs';
 
 /** Why a monster in reach cannot be hit: a bow without arrows. (Fences are gone, 2026-12-18.) */
@@ -116,7 +117,7 @@ export interface Picked {
 }
 
 /** Everything the renderer reads from the game. */
-export interface Scene {
+export interface Scene extends PartyScene {
   readonly world: ClientWorld;
   readonly self: PlayerView;
   readonly players: ReadonlyMap<string, RemotePlayer>;
@@ -153,6 +154,8 @@ export interface Scene {
   readonly careHint: { id: string; text: string; ok: boolean } | null;
   /** Lore ids already read (SelfState.lore): read notes stop glowing. */
   readonly loreRead: ReadonlySet<string>;
+  /** Somebody else's building: whose, and whether we may use it ('' for own ones). */
+  useNote(b: BuildingState): string;
   /** Site or core id of the door E would use now. */
   readonly doorHint?: string | null;
   /** Draw home claims (placing a building, or standing in a claim). */
@@ -2107,6 +2110,9 @@ export class Renderer implements EyeSink {
     ctx.fillText(text, x, y);
   }
 
+  /** Keys of the own party (name colour). */
+  private mates: ReadonlySet<string> = new Set();
+
   /** Health (when hurt, or with the name) and name plate. The own character's name is never shown: it is in the HUD. */
   protected drawPlayerLabel(p: PlayerView, named = true): void {
     if (!this.visible(p.x, p.y, 2)) return;
@@ -2132,7 +2138,7 @@ export class Renderer implements EyeSink {
     ctx.textAlign = 'left';
     const mile = p.npc ? null : milestoneAt(p.state.level ?? 1);
     this.label(lv, left, baseY, mile && mile.level >= 20 ? mile.color : '#8fd0ff', 10, 700);
-    this.label(name, left + lvW + 4, baseY, p.state.dead ? '#aaaaaa' : p.state.admin ? '#ffd76a' : '#ffffff');
+    this.label(name, left + lvW + 4, baseY, p.state.dead ? '#aaaaaa' : !p.npc && this.mates.has(p.state.name.toLowerCase()) ? PARTY_COLOR : p.state.admin ? '#ffd76a' : '#ffffff');
     ctx.textAlign = 'center';
     if (p.state.town) this.label(`«${p.state.town}»`, x, baseY - 14, '#9be08a', 10, 600);
     // Level milestones from 20 on carry a title.
@@ -2247,6 +2253,7 @@ export class Renderer implements EyeSink {
       const [x, y] = this.project(m.x, m.y, minionTop(m.state.kind));
       this.bar(x - 11, y - 6, 22, m.state.hp, own ? '#6ee07a' : '#8ab890');
     }
+    this.mates = sc.partyKeys;
     for (const p of sc.players.values()) this.drawPlayerLabel(p, Math.hypot(p.x - sc.self.x, p.y - sc.self.y) <= PLAYER_NAME_RANGE);
     this.drawPlayerLabel(sc.self, false);
     sc.treasures.drawScreen(ctx, this, sc.self, now);
@@ -2269,7 +2276,9 @@ export class Renderer implements EyeSink {
         let text = `${BUILDINGS[h.b.type].icon} ${BUILDINGS[h.b.type].name}`;
         if (isCraftStation(h.b.type)) text += ` · Cấp ${stationLevel(h.b.type, h.b.lvl)}`;
         const [x, y] = this.project(h.b.x + 0.5, h.b.y + 0.5, this.buildingTop(h.b));
-        this.label(text, x, y - 12, h.inRange ? '#ffe9a8' : '#ffb0b0', 11);
+        const note = sc.useNote(h.b);
+        this.label(text, x, y - (note ? 25 : 12), h.inRange ? '#ffe9a8' : '#ffb0b0', 11);
+        if (note) this.label(note, x, y - 12, note.startsWith('🔒') ? '#ffb0b0' : '#a8f0dc', 10.5);
       }
     }
   }
@@ -2470,6 +2479,16 @@ export class Renderer implements EyeSink {
    * attacking the own home (red, pulsing) so you know where the raid comes from.
    */
   protected drawCompass(sc: Scene): void {
+    this.badges = [];
+    this.goalArrows(sc);
+    // Last, so they make room for the others.
+    if (!sc.world.room) this.partyArrows(sc, !!sc.dungeon);
+  }
+
+  /** Edge badges drawn this frame (CSS px). */
+  private badges: [number, number][] = [];
+
+  private goalArrows(sc: Scene): void {
     const dg = sc.dungeon;
     if (dg) {
       // Open stairs (or, once the last floor is cleared, the exit) when off-screen.
@@ -2495,7 +2514,13 @@ export class Renderer implements EyeSink {
     }
   }
 
-  protected edgeArrow(sc: Scene, wx: number, wy: number, emoji: string, color: string, prefix: string): void {
+  /** Party members off-screen: a small badge at the edge with name and distance, pushed apart when two would cover each other. */
+  private partyArrows(sc: Scene, sameMap: boolean): void {
+    for (const m of partySpots(sc, sameMap)) this.edgeArrow(sc, m.x, m.y, m.dead ? '💀' : m.icon, m.dead ? '#b8b8b8' : PARTY_COLOR, '', m.name);
+  }
+
+  /** `mate`: name of a party member (small badge). */
+  protected edgeArrow(sc: Scene, wx: number, wy: number, emoji: string, color: string, prefix: string, mate?: string): void {
     const ctx = this.ctx;
     const W = this.cssW;
     const H = this.cssH;
@@ -2524,14 +2549,24 @@ export class Renderer implements EyeSink {
     // ...but never onto the player itself.
     const kMin = Math.min(k, 72 / Math.max(1, Math.hypot(dx, dy)));
     while (k > kMin && blocked(cx + dx * k, cy + dy * k)) k = Math.max(kMin, k * 0.95);
-    const px = cx + dx * k;
+    let px = cx + dx * k;
     let py = cy + dy * k;
     // Small view: the story card reaches almost to the player; go below it.
     const [, , cardR, cardB] = avoid[0];
     if (px < cardR && py < cardB + 24 && cardB + 24 < H - 180) py = cardB + 24;
     const dist = Math.round(Math.hypot(wx - sc.self.x, wy - sc.self.y));
+    const s = mate ? 0.72 : 1;
+    if (mate) {
+      const hit = () => this.badges.some(([ox, oy]) => Math.abs(ox - px) < 66 && Math.abs(oy - py) < 58);
+      // Along the edge it sits on: sideways at the top and bottom, toward the middle at the sides.
+      const flat = my * Math.abs(dx) < mx * Math.abs(dy);
+      const step = flat ? (dx < 0 ? -33 : 33) : py < H / 2 ? 29 : -29;
+      for (let i = 0; i < 6 && hit(); i++) flat ? (px += step) : (py += step);
+    }
+    this.badges.push([px, py]);
     ctx.save();
     ctx.translate(px, py);
+    ctx.scale(s, s);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     circle(ctx, 0, 0, 19);
     ctx.fill();
@@ -2547,10 +2582,13 @@ export class Renderer implements EyeSink {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-    drawEmoji(ctx, emoji, px, py, 22);
+    drawEmoji(ctx, emoji, px, py, 22 * s);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    this.label(`${prefix}${dist} m`, px, py + 34, color, 11, 700);
+    if (mate) {
+      this.label(mate.length > 14 ? `${mate.slice(0, 13)}…` : mate, px, py + 26, color, 10.5, 700);
+      this.label(`${dist} m`, px, py + 38, '#d8fff6', 10, 600);
+    } else this.label(`${prefix}${dist} m`, px, py + 34, color, 11, 700);
   }
 }
 

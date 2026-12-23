@@ -57,7 +57,9 @@ import { Market } from './market';
 import { MinionSystem } from './minions';
 import { MonsterSystem, monsterState, type Monster } from './monsters';
 import { LairSystem } from './lairs';
+import { PartySystem } from './party';
 import { ProjectileSystem } from './projectiles';
+import { handleBuildingShare, handleFundGive, shareView, usableBy } from './share';
 import { handleScrollCraft, handleSkill, handleSkillBar, handleSkillUpgrade, skillSelfState } from './skills';
 import { serializeWorld, type WorldExtras } from './persist';
 import {
@@ -199,6 +201,8 @@ export class Game {
   /** Units summoned by players (minions.ts). */
   readonly minions: MinionSystem;
   readonly towns: TownSystem;
+  /** Parties (rework phase 8, party.ts). */
+  readonly party: PartySystem;
   readonly market: Market;
   readonly blood: BloodMoon;
   readonly boss: BossSystem;
@@ -251,6 +255,7 @@ export class Game {
     this.mobs = new MonsterSystem(this);
     this.minions = new MinionSystem(this);
     this.towns = new TownSystem(this);
+    this.party = new PartySystem(this);
     this.market = new Market(this);
     this.blood = new BloodMoon(this);
     this.boss = new BossSystem(this);
@@ -438,8 +443,15 @@ export class Game {
 
   /** Building state as sent to `p` (houses: the owner's town, breached, people inside, whether `p` may come in). */
   bState(b: Building, p?: Player | null): BuildingState {
-    if (b.type !== 'core') return buildingState(b, null);
-    const st = buildingState(b, this.towns.townIdOf(b.ownerKey));
+    const st = buildingState(b, b.type === 'core' ? this.towns.townIdOf(b.ownerKey) : null);
+    // Who may use it (share.ts): the owner sees the sharing, others only their own answer; the fund only those who may use it.
+    const own = b.ownerKey === p?.key;
+    const use = !!p && usableBy(this, b, p);
+    const share = own ? shareView(this, b) : undefined;
+    if (share) st.share = share;
+    if (use && !own) st.use = true;
+    if (use && b.fund) st.fund = b.fund;
+    if (b.type !== 'core') return st;
     if (isBreached(b)) st.breached = true;
     const inside = this.rooms.peopleIn(b).length;
     if (inside) st.inside = inside;
@@ -454,8 +466,16 @@ export class Game {
   }
 
   broadcastBuilding(b: Building): void {
-    if (b.type !== 'core') return this.sendToViewers(b, { t: 'building', b: this.bState(b) });
-    for (const s of this.sessions.values()) if (s.inWorld && s.player && !s.player.dungeon) this.send(s, { t: 'building', b: this.bState(b, s.player) });
+    // One text per kind of receiver: the owner, who may use it, everybody else (a house: per receiver, it says who may come in).
+    const texts = new Map<string, string>();
+    for (const s of this.sessions.values()) {
+      const p = s.player;
+      if (!s.inWorld || !p || p.dungeon?.id !== b.room || s.ws.readyState !== 1) continue;
+      const kind = b.type === 'core' ? s.key : p.key === b.ownerKey ? 'own' : usableBy(this, b, p) ? 'use' : 'no';
+      let text = texts.get(kind);
+      if (!text) texts.set(kind, (text = JSON.stringify({ t: 'building', b: this.bState(b, p) } satisfies S2C)));
+      s.ws.send(text);
+    }
   }
 
   selfStateFor(p: Player): SelfState {
@@ -557,6 +577,7 @@ export class Game {
     s.inWorld = false;
     s.openChest = null;
     this.trades.onLeave(s.key);
+    this.party.onDisconnect(s.key);
     log(`${s.name} left - ${this.sessions.size} online`);
     this.broadcastStatus();
     this.systemChat(`${s.display} đã rời game`);
@@ -617,6 +638,7 @@ export class Game {
     this.sendWelcome(s, p);
     payMilestones(this, p); // milestones.ts: rewards not paid yet (old characters, a bag that was full)
     onEnterWorld(this, s, p); // lifecycle.ts (agent T): pending raid reports, the death screen, birth day
+    this.party.onEnter(s.key);
     if (newHouse) {
       this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Bấm E ở cửa để vào: bên trong có giường và kho. Thu gỗ, đá, đặt bàn chế tạo trong nhà, rồi xây tường bên ngoài trước khi trời tối.');
       const biome = this.world.coreOf(p.key)?.biome;
@@ -657,7 +679,7 @@ export class Game {
         h: room.map.h,
         terrain: room.map.terrainString,
         nodes: [],
-        buildings: this.rooms.furniture(room.id).map((b) => this.bState(b)),
+        buildings: this.rooms.furniture(room.id).map((b) => this.bState(b, p)),
         landmarks: [],
         npcs: this.npcs.views(p),
         interior: this.rooms.view(room, p),
@@ -665,6 +687,7 @@ export class Game {
       this.npcs.resetSession(s, p);
       this.social.sendFull(s, p);
       sendHouse(this, s, p);
+      this.party.sendTo(s, p);
       return;
     }
     const floor = p.dungeon ? this.dungeons.welcomeFloor(p) : null;
@@ -672,6 +695,7 @@ export class Game {
       this.send(s, { ...base, w: floor.w, h: floor.h, terrain: floor.terrain, nodes: [], buildings: [], landmarks: [], dungeon: floor.view });
       this.social.sendFull(s, p);
       sendHouse(this, s, p);
+      this.party.sendTo(s, p);
       return;
     }
     this.send(s, {
@@ -687,6 +711,7 @@ export class Game {
     this.npcs.ai.sendFixtures(s, p); // living NPCs 2026-12-21
     this.social.sendFull(s, p);
     sendHouse(this, s, p);
+    this.party.sendTo(s, p);
   }
 
   // ---------------------------------------------------------------- Open / close
@@ -931,6 +956,25 @@ export class Game {
         return this.towns.handleLeave(s, p);
       case 'townKick':
         return this.towns.handleKick(s, p, m);
+      // Parties, sharing a building, building together (rework phase 8)
+      case 'partyInvite':
+        return this.party.handleInvite(s, p, m);
+      case 'partyAnswer':
+        return this.party.handleAnswer(s, p, m);
+      case 'partyLeave':
+        return this.party.handleLeave(s, p);
+      case 'partyKick':
+        return this.party.handleKick(s, p, m);
+      case 'partyLead':
+        return this.party.handleLead(s, p, m);
+      case 'partyLoot':
+        return this.party.handleLoot(s, p, m);
+      case 'partyQuest':
+        return this.party.handleQuest(s, p, m);
+      case 'buildingShare':
+        return handleBuildingShare(this, s, p, m);
+      case 'fundGive':
+        return handleFundGive(this, s, p, m);
       // Player list and direct trade
       case 'players':
         return this.trades.handlePlayers(s, p);
@@ -1341,6 +1385,7 @@ export class Game {
     this.social.tick(dt);
     this.traders.tick(dt); // economy round (agent E): restock in active time
     this.quests.tick(dt);
+    this.party.tick(dt);
 
     if (++this.tickCount % SNAPSHOT_EVERY_TICKS === 0) {
       this.sendSnapshots();

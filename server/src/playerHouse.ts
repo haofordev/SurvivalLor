@@ -50,7 +50,8 @@ import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log, warn } from './log';
 import type { Monster } from './monsters';
-import { refreshPower, type Player } from './players';
+import type { Player } from './players';
+import { payWithFund, withAccess } from './share';
 import { addSlot, isInt, sanitizeSlots } from './util';
 import { sanitizeProc, type Building, type BuildingSave, type World } from './world';
 import { giveXp } from './xp';
@@ -79,6 +80,7 @@ export function houseState(game: Game, core: Building): HouseState {
     access: { visit: access.visit, town: access.town, guests: { ...access.guests } },
     names,
     inside: game.rooms.peopleIn(core).map((p) => p.display),
+    ...(core.fund ? { fund: core.fund } : {}),
   };
 }
 
@@ -182,7 +184,7 @@ export function recoverLost(world: World, players: Map<string, Player>): number 
   for (const b of lost) {
     const key = String(b.owner ?? '').toLowerCase();
     const items: Slot[] = [];
-    for (const [item, qty] of Object.entries(b.paid ?? {}) as [ItemId, number][]) if (ITEMS[item] && qty > 0) items.push({ item, qty });
+    for (const [item, qty] of [...Object.entries(b.paid ?? {}), ...Object.entries(b.fund ?? {})] as [ItemId, number][]) if (ITEMS[item] && qty > 0) items.push({ item, qty });
     const pr = sanitizeProc(b.proc);
     if (pr?.in) items.push({ ...pr.in });
     if (pr?.out) items.push({ ...pr.out });
@@ -202,7 +204,7 @@ export function recoverLost(world: World, players: Map<string, Player>): number 
 // ---------------------------------------------------------------- Upgrade, repair, access
 
 /** At the front door outside, or on any floor inside. */
-function atHouse(game: Game, p: Player, core: Building): boolean {
+export function atHouse(game: Game, p: Player, core: Building): boolean {
   const info = game.rooms.roomOf(p);
   if (p.dungeon) return info?.core?.id === core.id;
   const a = houseApron(core);
@@ -219,9 +221,8 @@ export function handleHouseUpgrade(game: Game, s: Session, p: Player): void {
   if (core.lvl >= HOUSE_MAX_LEVEL) return err('Nhà đã đạt cấp tối đa');
   const next = HOUSE_LEVELS[core.lvl + 1];
   if (p.level < next.level) return err(`Cần nhân vật cấp ${next.level} để nâng lên ${next.name}`);
-  if (!canAfford(p.inv, next.cost)) return err(`Thiếu nguyên liệu: cần ${costLabel(next.cost)}`);
-  removeCost(p.inv, next.cost);
-  refreshPower(p);
+  const missing = payWithFund(p, core, next.cost); // the fund first (share.ts)
+  if (missing) return err(`Thiếu nguyên liệu: cần ${core.fund ? 'thêm ' : ''}${costLabel(missing)}`);
   core.lvl++;
   core.hp = Math.min(next.hp, core.hp + (next.hp - core.maxHp));
   core.maxHp = next.hp;
@@ -301,15 +302,7 @@ export function handleHouseAccess(game: Game, s: Session, p: Player, m: Msg): vo
       next.guests[name] = right;
     }
   }
-  core.access = next;
-  for (const q of game.rooms.peopleIn(core, true)) {
-    const qs = game.sessionOf(q.key);
-    if (q.isAdmin || sharedWith(game, core, q.key, 'visit')) continue;
-    game.rooms.takeOut(q);
-    if (qs) game.toast(qs, 'Chủ nhà không cho bạn ở lại');
-  }
-  game.rooms.pushViews(core, false);
-  houseChanged(game, core);
+  withAccess(game, [p.key], () => (core.access = next));
 }
 
 // ---------------------------------------------------------------- Breach

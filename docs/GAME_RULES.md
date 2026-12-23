@@ -397,6 +397,22 @@ Luật ở đầu `shared/interiors.ts`; server `rooms.ts`, `playerHouse.ts`.
 - Thị trưởng mời người đang online (lời mời hết hạn sau 2 phút) và đuổi được thành viên. Thị trưởng rời thì người vào sớm nhất lên thay. Hết người thì giải tán.
 - Quyền lợi: kênh chat Thành; mở kho nhà và dùng công trình của nhau; xây trên đất riêng của nhau; chung mạng điện; chung sương mù bản đồ; được tính là người canh nhà của nhau (quái phá nhà, trăng máu).
 
+## 10a. Tổ đội
+
+Luật ở đầu `shared/party.ts`; server `party.ts`, `partyQuests.ts`, `kills.ts`, `share.ts`.
+
+- **Lập tổ đội:** phím P, thẻ Tổ đội; mời từ danh sách người chơi, ở đâu cũng được. Tối đa **5 người**, lời mời hết hạn sau 60 giây. Trưởng nhóm đuổi người, giao quyền, chọn cách chia đồ. Mất mạng thì giữ chỗ 5 phút (quyền trưởng nhóm chuyển ngay). Còn một người thì tan. Không lưu: khởi động lại server là mất tổ đội và nhiệm vụ nhóm đang làm.
+- **Ở cùng nhau** = cùng bản đồ, cách nhau dưới 40 ô, còn sống.
+  - XP và thông thạo mỗi lần hạ quái, tính theo cấp từng người: 2 người mỗi người 70%, 3 người 58%, 4 người 51%, 5 người 46%.
+  - Quái hạ được tính nhiệm vụ cho mọi người ở cùng nhau. Cuộn, thử thách tiến hóa, thiên phú khi hạ quái vẫn của người hạ.
+  - Chia đồ: "Ai hạ người đó nhặt" hoặc "Chia lần lượt" (túi đầy thì tới người kế).
+  - Boss, ổ, hầm, sự kiện: cả nhóm cộng sát thương để đạt mức 5%; ai có đánh, chữa, che chắn hoặc bị đánh trong 30 giây cuối đều được thưởng.
+  - Nơi một người tìm thấy thì cả nhóm biết. Vùng bản đồ đi cùng nhau được mở cho mọi người.
+- Chat kênh Tổ đội. Đồng đội hiện ở khung bên trái, trên bản đồ, và mũi tên ở mép màn hình.
+- **Nhiệm vụ nhóm:** 3 lời mời mỗi ngày (săn quái, săn tinh anh, dọn ổ, hạ chúa vùng, gom tài nguyên), cần ít nhất 2 người đang online để bắt đầu, mỗi lúc một nhiệm vụ, hạn 3 ngày. Ai góp ít nhất 30% của một phần chia đều thì được thưởng theo cấp mình, tối đa 3 lần mỗi ngày. Nhận rồi bỏ thì hôm đó không nhận lại được. Chết thì giữ chỗ trong nhóm nhưng mất phần đã góp.
+- **Chia sẻ từng công trình** (công trình chế tạo, kho, giường, bếp, nước, chuồng, ruộng): theo quyền nhà (mặc định), chỉ mình tôi, thêm tổ đội, hoặc mọi người; cộng tối đa 20 khách riêng. Người được dùng không phá, dời hay chia sẻ lại được, nhưng nâng cấp công trình chế tạo thì được. "Chỉ mình tôi" mạnh hơn quyền nhà.
+- **Góp nguyên liệu:** nhà và công trình chế tạo có quỹ cho cấp kế tiếp; ai được dùng thì góp được. Nâng cấp lấy từ quỹ trước rồi mới tới túi. Góp cho người khác được ⌈số món / 4⌉ XP (xu không tính). Không lấy lại được; phá công trình thì trả nửa quỹ cho chủ.
+
 ## 11. Chợ, thương nhân, giao dịch
 
 ### Thương nhân (NPC)
@@ -1081,10 +1097,10 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 | M | Bản đồ (góc màn hình luôn có minimap) |
 | B | Cửa hàng thương nhân (đứng gần) |
 | K | Chợ |
-| P | Người chơi, giao dịch |
+| P | Người chơi, giao dịch, tổ đội |
 | G | Thị trấn |
 | H | Hướng dẫn; 📰 Có gì mới đọc `CHANGELOG.md` |
-| Enter | Chat (Tab đổi kênh: Tất cả, Chợ, Thành) |
+| Enter | Chat (Tab đổi kênh: Tất cả, Chợ, Thành, Tổ đội) |
 | Con lăn chuột | Zoom 8–18 ô ngang |
 | Y | Sổ quái |
 | U | Quan hệ với NPC |

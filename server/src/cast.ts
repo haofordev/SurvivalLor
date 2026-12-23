@@ -386,6 +386,7 @@ function support(c: Cast, x: number, y: number, r: number, first: boolean): void
   }
   if (d.shield && first) {
     const k = d.mult?.length || d.heal ? skillLevelMult(d, rank) : c.boost;
+    if (wide && near.some((q) => q !== p)) game.party.noteSupport(p.key);
     for (const q of wide ? near : [p]) addShield(game, q, atRank(d.shield.frac, rank) * k * q.eff.maxHp, d.shield.sec, d.fx);
   }
 }

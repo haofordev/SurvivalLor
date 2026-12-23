@@ -62,6 +62,9 @@ export interface AtlasHost {
   openTree(id?: string): void;
   /** The rented NPC workshop's crafting panel (SelfState.workshop); `soon` = opens once the server confirms. */
   openWorkshop(soon?: string): void;
+  /** Own party's quests (null = no party) and the party tab. */
+  partyQuests(): { n: number; running: string | null } | null;
+  openParty(): void;
   /** The smith NPC's window: repair, forge, upgrade (ui/smith.ts). */
   openSmith(npc: string, name: string): void;
 }
@@ -122,6 +125,8 @@ export function atlasPanels(game: AtlasGame, host: AtlasHost): { npc: Panel; que
       night: () => host.night(),
       openTree: (id) => host.openTree(id),
       openWorkshop: () => host.openWorkshop(),
+      partyQuests: () => host.partyQuests(),
+      openParty: () => host.openParty(),
     },
     close,
   );

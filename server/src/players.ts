@@ -61,6 +61,7 @@ import {
   tileBlocked,
   BOAT_ITEM,
   type Mover,
+  PARTY_QUEST_PER_DAY,
   weaponStats,
   xpToNext,
   itemLevelReq,
@@ -347,6 +348,8 @@ export interface Player {
   // ---- Zones (rework phase 5, waystones.ts, hazards.ts). Saved; a new life (permadeath) starts without them.
   /** Zones whose waystone this character attuned. */
   waystones: ZoneId[];
+  /** Party quests paid on a world day (partyQuests.ts, at most PARTY_QUEST_PER_DAY). Saved. */
+  partyPaid?: { day: number; n: number };
   /** Relationships with NPCs (rework phase 7, social.ts). Saved; a new life starts with none. */
   social: PlayerSocial;
   /** Rented NPC workshop (runtime only). */
@@ -467,6 +470,7 @@ export interface PlayerSave {
   /** Zones (rework phase 5): attuned waystones and ward seconds left. */
   waystones?: string[];
   social?: SocialSave;
+  partyPaid?: { day: number; n: number };
   wards?: Record<string, number>;
   /** Lifecycle (agent T, lifecycle.ts): birth day, kills of this life, unread raid reports, the death screen. */
   life?: LifeSave;
@@ -693,6 +697,8 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.plans = new Set((Array.isArray(raw.plans) ? raw.plans : []).filter(isPlanId));
   p.waystones = sanitizeWaystones(raw.waystones);
   p.social = sanitizeSocial(raw.social);
+  const paid = raw.partyPaid;
+  if (paid && isInt(paid.day) && isInt(paid.n) && paid.n > 0) p.partyPaid = { day: paid.day, n: Math.min(PARTY_QUEST_PER_DAY, paid.n) };
   p.wards = sanitizeWards(raw.wards);
   p.talentBase = sanitizeTalentTiers(raw.talentBase);
   p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
@@ -768,6 +774,7 @@ export function playerToSave(p: Player): PlayerSave {
     owed: [...p.owed, ...(p.smithJob?.taken ?? [])],
     waystones: [...p.waystones],
     social: socialToSave(p.social),
+    ...(p.partyPaid ? { partyPaid: p.partyPaid } : {}),
     wards: { ...p.wards },
   };
 }
@@ -1015,6 +1022,10 @@ function pathCrossesSolid(world: PlayerMap, x0: number, y0: number, x1: number, 
   return false;
 }
 
+/** Speed check: a move may be this much faster than the character, and at most this much unused time is kept for the next one. */
+const MOVE_TOLERANCE = 1.25;
+const MOVE_BANK_MS = 300;
+
 export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   const { x, y, a } = m;
   if (!isNum(x) || !isNum(y)) return;
@@ -1029,12 +1040,13 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   const moved = Math.hypot(x - p.x, y - p.y);
   // Boats, door keys and zone gates (rework phase 5): the same Mover as the client, so they work server-side too.
   const mover = moverOf(p);
+  const speed = PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * sprintCapMult(game, p, m);
   const ok =
     x > 0 &&
     y > 0 &&
     x < world.w &&
     y < world.h &&
-    moved <= PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * sprintCapMult(game, p, m) * elapsed * 1.25 + 0.25 &&
+    moved <= speed * elapsed * MOVE_TOLERANCE + 0.25 &&
     !circleBlocked(world, x, y, PLAYER_RADIUS, false, mover) &&
     !pathCrossesSolid(world, p.x, p.y, x, y, mover);
   if (!ok) {
@@ -1048,9 +1060,11 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   }
   p.x = x;
   p.y = y;
-  p.lastPosAt = now;
+  // Only the time this move needed is used up: two messages that arrive together (Wi-Fi, phones) are both fine.
+  const used = speed > 0 ? moved / speed : elapsed;
+  p.lastPosAt = Math.max(now - MOVE_BANK_MS, Math.min(now, p.lastPosAt + (used / MOVE_TOLERANCE) * 1000));
   if (moved > 0.01) p.movedSim = game.world.simTime;
-  sprintDrain(game, p, m, elapsed, moved); // agent W: sprint stamina
+  sprintDrain(game, p, m, Math.min(1, used), moved); // agent W: sprint stamina
 }
 
 function spendStamina(game: Game, s: Session, p: Player, now: number, cost = HIT_STAMINA_COST): boolean {
@@ -1167,6 +1181,7 @@ export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
       game.broadcastWorld({ t: 'node', node: nodeState(node) });
     }
     giveXp(game, p, xp);
+    game.party.quests.onGather(p, node.kind, units, node.x, node.y);
     return;
   }
 
@@ -1479,7 +1494,7 @@ export function handleDiscard(game: Game, s: Session, p: Player, m: Msg): void {
 
 export function handleChat(game: Game, s: Session, m: Msg): void {
   if (typeof m.text !== 'string') return;
-  const channel: ChatChannel = m.channel === 'trade' || m.channel === 'town' ? m.channel : 'all';
+  const channel: ChatChannel = m.channel === 'trade' || m.channel === 'town' || m.channel === 'party' ? m.channel : 'all';
   // eslint-disable-next-line no-control-regex
   const text = m.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, CHAT_MAX_LEN).trim();
   if (!text) return;
@@ -1509,6 +1524,11 @@ export function handleChat(game: Game, s: Session, m: Msg): void {
     }
     s.lastChatAt = now;
     game.sendToKeys(town.members, { t: 'chat', from: s.display, text, channel: 'town' });
+    return;
+  }
+  if (channel === 'party') {
+    if (game.party.chat(s, text)) s.lastChatAt = now;
+    else game.toast(s, 'Bạn chưa ở trong tổ đội nào', 'error');
     return;
   }
   s.lastChatAt = now;

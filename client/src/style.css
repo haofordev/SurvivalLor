@@ -1491,6 +1491,11 @@ select option {
   color: #a8f08e;
 }
 
+.chat-tab.tab-party.active {
+  border-color: #5fe0d0;
+  color: #a8fff0;
+}
+
 .chat-tab:disabled {
   opacity: 0.4;
   cursor: not-allowed;
@@ -1511,6 +1516,11 @@ select option {
   color: #8fe07a;
 }
 
+.chat-line.ch-party .chat-tag,
+.chat-line.ch-party .chat-text {
+  color: #7ff0e0;
+}
+
 .chat-line.system,
 .chat-line.system .chat-tag {
   color: #ffe066;
@@ -1518,6 +1528,10 @@ select option {
 
 .chat-input[data-channel='trade'] {
   border-color: rgba(232, 169, 72, 0.7);
+}
+
+.chat-input[data-channel='party'] {
+  border-color: rgba(95, 224, 208, 0.7);
 }
 
 .chat-input[data-channel='town'] {

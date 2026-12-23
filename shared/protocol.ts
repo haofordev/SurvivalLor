@@ -77,6 +77,7 @@ import type {
   StatusId,
   BuildingType,
   ChatChannel,
+  Cost,
   Equipment,
   GearPart,
   ItemId,
@@ -97,6 +98,7 @@ import type { PlanId } from './smithing';
 import type { FixtureState, NpcLive, SettlementAlert } from './npcAi';
 import type { DatePlanId, DateSceneView, FerryStop, NpcMood, NpcTopic, SocialActions, SocialEntry, WorkshopPass } from './npcSocial';
 import type { HouseAccess, HouseRight, InteriorView, SiteBuilding } from './interiors';
+import type { BuildingShare, PartyLoot, PartyView, ShareMode } from './party';
 import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView, RegionId } from './atlas';
 import type { TraderStockEntry } from './traders';
 import type { AlertId } from './build';
@@ -161,6 +163,12 @@ export interface BuildingState {
   /** Core only: the receiver may come in / its people inside right now. */
   open?: boolean;
   inside?: number;
+  /** Party round (party.ts): who may use it, only sent to the owner (missing = 'house' without guests). */
+  share?: BuildingShare & { names: Record<string, string> };
+  /** The receiver may use it (missing = no; only for buildings of somebody else). */
+  use?: boolean;
+  /** Materials put in for the next level (house, crafting buildings). */
+  fund?: Cost;
   /** Survival structure state (survival.ts ProcState); re-sent when it changes (at most once a second per structure). */
   proc?: ProcState;
 }
@@ -177,6 +185,8 @@ export interface HouseState {
   names: Record<string, string>;
   /** Display names of the people inside. */
   inside: string[];
+  /** Materials put in for the next level (party.ts). */
+  fund?: Cost;
 }
 
 /** A hidden treasure chest, only sent to players within TREASURE_SEE_RANGE. Id prefix "t". */
@@ -1000,7 +1010,20 @@ export type C2S =
   | { t: 'houseRepair' }
   | { t: 'houseAccess'; visit?: HouseAccess['visit']; town?: boolean; guest?: { name: string; right: HouseRight | null } }
   /** Move a piece of furniture of this floor ('build' right). */
-  | { t: 'furnMove'; id: string; x: number; y: number; rot: number };
+  | { t: 'furnMove'; id: string; x: number; y: number; rot: number }
+  // --- playing together (party.ts)
+  | { t: 'partyInvite'; name: string }
+  | { t: 'partyAnswer'; id: string; yes: boolean }
+  | { t: 'partyLeave' }
+  /** Leader only. */
+  | { t: 'partyKick'; key: string }
+  | { t: 'partyLead'; key: string }
+  | { t: 'partyLoot'; loot: PartyLoot }
+  | { t: 'partyQuest'; id: string | null } // start an offer; null = drop the running one
+  /** Owner only; `guest` adds (on) or removes an account by name. */
+  | { t: 'buildingShare'; id: string; mode?: ShareMode; guest?: { name: string; on: boolean } }
+  /** Put `qty` of an item the next level still needs into the fund of a house (core id) or crafting building in range. */
+  | { t: 'fundGive'; id: string; item: ItemId; qty: number };
 
 // ---------------------------------------------------------------- Server -> Client
 
@@ -1125,6 +1148,8 @@ export type S2C =
   | { t: 'town'; town: TownInfo | null }
   /** Invitation to join a town. */
   | { t: 'townInvite'; id: string; name: string; from: string }
+  | { t: 'party'; party: PartyView | null }
+  | { t: 'partyInvite'; id: string; from: string; members: number; sec: number }
   // --- player list and trade
   /** The player list: online players first (nearest first), then offline ones by name. Includes yourself. */
   | { t: 'players'; list: PlayerListEntry[] }

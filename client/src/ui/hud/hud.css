@@ -652,6 +652,125 @@
   pointer-events: none;
 }
 
+/* Party quest line of the tracker. */
+.hud .qt-party .qt-track i {
+  background: linear-gradient(90deg, #2fae9f, #7cf0df);
+}
+
+.hud .qt-party .qt-count {
+  color: #8ff0e2;
+}
+
+/* ------------------------------------------------------------ PartyFrames */
+
+.hud .pf {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 4px;
+  cursor: pointer;
+}
+
+.hud .pf.hidden {
+  display: none;
+}
+
+.hud .pf-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 3px;
+  border-radius: var(--r-s);
+  pointer-events: auto;
+}
+
+.hud .pf-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.hud .pf-ico {
+  flex: none;
+  width: 17px;
+  text-align: center;
+  font-family: var(--emoji);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.hud .pf-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hud .pf-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.hud .pf-name {
+  flex: 0 1 auto;
+  min-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: #8ff0e2;
+}
+
+.hud .pf-info {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--txt-2);
+}
+
+.hud .pf-track {
+  height: 4px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.hud .pf-track i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(#f0645a, var(--c-hp-2));
+  transition: width 0.3s ease-out;
+}
+
+.hud .pf-row.low .pf-track {
+  box-shadow: 0 0 0 1px rgba(255, 90, 70, 0.8);
+}
+
+.hud .pf-row.far .pf-track {
+  opacity: 0.55;
+}
+
+.hud .pf-row.off,
+.hud .pf-row.dead {
+  opacity: 0.65;
+}
+
+.hud .pf-row.dead .pf-info {
+  color: var(--c-bad);
+}
+
+.hud .pf-row.off .pf-name,
+.hud .pf-row.dead .pf-name {
+  color: var(--txt-2);
+}
+
 /* ------------------------------------------------------------ WorldStatusHUD + warnings */
 
 .hud .ws {
@@ -1586,6 +1705,10 @@ body:not(.panel-open):has(.hud .target-bar:not(.hidden), .hud .boss-bar:not(.hid
 
 /* Building: the build bar and the hotbar; no skills, quests or prompts. */
 .hud[data-mode='build'] .r-lm,
+.hud[data-mode='build'] .pf,
+.hud[data-mode='craft'] .pf,
+.hud[data-mode='dialogue'] .pf,
+.hud.minimal .pf,
 .hud[data-mode='build'] .dock-skills,
 .hud[data-mode='build'] .dock-sep,
 .hud[data-mode='build'] .class-row,
@@ -1764,6 +1887,34 @@ body:not(.panel-open):has(.hud .target-bar:not(.hidden), .hud .boss-bar:not(.hid
   }
   .game .hud .qm-card {
     max-height: calc(100cqh - 56px);
+  }
+  /* Two members a line, above the joystick; the chat line moves beside the column. */
+  .game .hud .pf:not(.hidden) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .game .hud .pf-row {
+    padding: 1px 2px;
+    gap: 3px;
+  }
+  .game .hud .pf-row:not(.off, .dead, .away) .pf-info,
+  .game .hud .pf-row:is(.off, .dead, .away) .pf-track {
+    display: none;
+  }
+  .game .hud .pf-row .pf-line {
+    flex-direction: column;
+    gap: 0;
+  }
+  .game .hud .pf-row .pf-name,
+  .game .hud .pf-row .pf-info {
+    flex: none;
+    max-width: 100%;
+    font-size: 10px;
+    text-align: left;
+  }
+  .game-stage.touch .game:has(.pf:not(.hidden)) .chat-overlay:not(.active) {
+    left: 204px;
+    width: 210px;
   }
 }
 

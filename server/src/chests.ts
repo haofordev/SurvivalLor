@@ -3,19 +3,19 @@
  * Access rules, open-container viewers, put / take.
  */
 import { BUILDINGS, INTERACT_RANGE, ITEMS, type Slot } from '../../shared/index';
-import { sharedWith } from './buildings';
 import type { Game, Session } from './game';
 import { parseRoomCore } from './playerHouse';
 import type { Player } from './players';
 import { inRangeOf } from './rooms';
+import { canUse } from './share';
 import { addSlot, isInt } from './util';
 import type { Building } from './world';
 
 type Msg = Record<string, unknown>;
 
-/** The owner, whoever has the 'use' right with the owner's things (town, guests), and the admin. */
+/** The owner, whoever may use it (house rights, sharing: share.ts), and the admin. */
 export function canAccessContainer(game: Game, s: Session, b: Building): boolean {
-  return s.isAdmin || sharedWith(game, b, s.key);
+  return s.isAdmin || canUse(game, b, s.key);
 }
 
 /** What a container building opens: its own slots, the home chest the storage of its house. */

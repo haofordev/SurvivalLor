@@ -1,9 +1,9 @@
 /** Towns: creation, invites, membership, town info broadcasts, persistence. */
 import { TOWN_MAX_MEMBERS, TOWN_MIN_LEVEL, TOWN_NAME_RE, type S2C, type TownInfo } from '../../shared/index';
-import { checkChestViewers } from './chests';
 import type { Game, Session } from './game';
 import { log } from './log';
 import type { Player } from './players';
+import { withAccess } from './share';
 import { idNumber, isInt } from './util';
 
 export interface Town {
@@ -221,10 +221,11 @@ export class TownSystem {
       return;
     }
     for (const [id, inv] of this.invites) if (inv.targetKey === p.key) this.invites.delete(id);
-    t.members.push(p.key);
-    this.byMember.set(p.key, t);
+    withAccess(this.game, [...t.members, p.key], () => {
+      t.members.push(p.key);
+      this.byMember.set(p.key, t);
+    });
     this.sendTown(t);
-    this.rebroadcastCore(p.key);
     this.townChat(t, `${p.display} đã gia nhập thị trấn`);
     log(`${p.name} joined town "${t.name}"`);
   }
@@ -267,10 +268,11 @@ export class TownSystem {
 
   /** Removes a member; hands the town to the oldest member if the mayor left; deletes empty towns. */
   private removeMember(t: Town, key: string, note: string): void {
-    t.members = t.members.filter((k) => k !== key);
-    this.byMember.delete(key);
+    withAccess(this.game, [...t.members], () => {
+      t.members = t.members.filter((k) => k !== key);
+      this.byMember.delete(key);
+    });
     this.game.sendToKeys([key], { t: 'town', town: null });
-    this.rebroadcastCore(key);
     if (!t.members.length) {
       this.towns.delete(t.id);
       for (const [id, inv] of this.invites) if (inv.townId === t.id) this.invites.delete(id);
@@ -284,6 +286,5 @@ export class TownSystem {
       this.townChat(t, note);
       log(`${note} (${t.name})`);
     }
-    checkChestViewers(this.game); // access to each other's chests may be gone
   }
 }

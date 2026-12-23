@@ -33,6 +33,7 @@ import type { Game, Session } from './game';
 import { log, logError } from './log';
 import type { Monster } from './monsters';
 import { createPlayer, worldSpawnPoint, type Player } from './players';
+import { forgetGuest } from './share';
 import { isInt } from './util';
 import type { Building } from './world';
 
@@ -273,6 +274,7 @@ export function wipeFootprint(game: Game, key: string): { buildings: number } {
   }
   game.sites.release(key);
   game.trades.onLeave(key);
+  game.party.quests.forgetCredit(key); // stays in the party, without credit for its quest
   logsOf(game).delete(key);
   try {
     const t = game.towns.townOf(key);
@@ -354,6 +356,7 @@ export function permadeathRestart(game: Game, s: Session, p: Player): boolean {
   const fresh = createPlayer(p.key, s.name, spot.x, spot.y);
   fresh.display = s.display;
   fresh.isAdmin = s.isAdmin;
+  if (p.partyPaid) fresh.partyPaid = p.partyPaid; // the daily cap is the player's, not the character's
   lifeOf(fresh).bornDay = game.world.day;
   game.players.set(p.key, fresh);
   s.player = null;
@@ -443,6 +446,11 @@ export function handleLifecycleAdmin(game: Game, s: Session, m: Record<string, u
       const name = typeof m.username === 'string' ? m.username.trim() : '';
       void game.accounts.decidePending(name, approve).then((r) => {
         if (!r.ok) return game.toast(s, r.error, 'error');
+        if (!approve) {
+          const key = r.account.username.toLowerCase();
+          game.party.forget(key);
+          forgetGuest(game, key); // no guest list keeps a deleted account
+        }
         log(`Account ${r.account.username} ${approve ? 'approved' : 'rejected (deleted)'} by ${s.name}`);
         game.toast(s, approve ? `Đã duyệt ${r.account.username}` : `Đã từ chối và xóa ${r.account.username}`);
         refresh();

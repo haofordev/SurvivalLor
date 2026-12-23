@@ -16,6 +16,10 @@ import {
   EQ_TIERS,
   EQ_TIER_IDS,
   MAX_LEVEL,
+  PARTY_MAX,
+  PARTY_QUEST_PER_DAY,
+  PARTY_RANGE,
+  partyXpShare,
   STAGE_LEVEL,
   STAGE_NAMES,
   MILESTONES,
@@ -314,6 +318,11 @@ export class HelpPanel extends Panel {
         el('div', {
           text: '🤝 Giao dịch (P): mời người đang online, ở đâu trên bản đồ cũng được. Mỗi bên chọn đồ đưa ra; giao dịch chỉ xong khi cả hai cùng bấm Sẵn sàng (đổi gì cũng phải bấm lại). Đồ đã nâng cấp giữ nguyên cấp.',
         }),
+        el('div', {
+          text: `🚩 Tổ đội (P, thẻ Tổ đội): rủ tối đa ${PARTY_MAX - 1} người. Cùng bản đồ và cách nhau dưới ${PARTY_RANGE} ô thì chia XP (2 người mỗi người ${pct(partyXpShare(2))}, đủ ${PARTY_MAX} người mỗi người ${pct(partyXpShare(PARTY_MAX))}) và quái hạ được tính nhiệm vụ cho mọi người. Đồng đội hiện ở khung bên trái, trên bản đồ và mũi tên ở mép màn hình; kênh chat Tổ đội (Tab khi đang nhập). Trưởng nhóm chọn cách chia đồ và nhận nhiệm vụ nhóm: cả nhóm cùng góp, ai góp đủ phần thì được thưởng (tối đa ${PARTY_QUEST_PER_DAY} lần mỗi ngày).`,
+        }),
+        el('div', { text: '👥 Chia sẻ: mở công trình của bạn (E) để chọn ai được dùng nó: theo quyền nhà, chỉ mình bạn, thêm tổ đội, mọi người, hoặc khách riêng theo tên. Giường và mọi món trong nhà: 🏠 Quản lý, thẻ Khách. Công trình có 🔒 là chủ chưa chia sẻ với bạn; có 🤝 là bạn được dùng chung. Người dùng chung không dỡ hay dời được đồ của bạn.' }),
+        el('div', { text: '🤝 Góp nguyên liệu: nhà và công trình chế tạo có quỹ cho cấp kế tiếp. Ai được dùng thì góp được (trong công trình, hoặc nút 🤝 Góp khi ở trong nhà người khác) và được ít XP; đồ đã góp không lấy lại được. Khi nâng cấp, quỹ được dùng trước.' }),
         el('div', { text: '⬆️ Nâng cấp công cụ, vũ khí, trang bị ở công trình làm ra món đó (E, thẻ Nâng cấp & sửa đồ) hoặc ở thợ rèn: tối đa +5, mỗi cấp mạnh thêm.' }),
         el('div', { text: '🛠️ Rìu, cuốc và áo khoác mỗi loại chỉ chế tạo một lần: đã có thì chỉ nâng cấp được. Vũ khí, giáp, trang sức rèn bao nhiêu cũng được.' }),
         el('div', { text: '🧰 Rương báu giấu khắp bản đồ, chỉ hiện khi đến thật gần. Bấm E để mở.' }),

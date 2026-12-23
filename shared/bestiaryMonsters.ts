@@ -65,25 +65,25 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Zone boss: roots the ground under you, calls walking mushrooms, slams; regrows bark unless burnt.
   ancient_treant: {
-    kind: 'ancient_treant', name: 'Vua Rừng Già', maxHp: 1200, speed: 2.0, damage: 17, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.85,
-    drops: [], color: '#4a6a2a', nestBoss: true, zoneBoss: true, regen: 0.004, family: 'plant', element: 'nature', resist: { fire: 1.6, nature: 0.3, physical: 0.85 },
+    kind: 'ancient_treant', name: 'Vua Rừng Già', maxHp: 2300, speed: 2.0, damage: 17, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.85,
+    drops: [], color: '#4a6a2a', nestBoss: true, zoneBoss: true, regen: 0.0007, family: 'plant', element: 'nature', resist: { fire: 1.6, nature: 0.3, physical: 0.85 },
     art: { shape: 'treant', color: '#4a6a2a', accent: '#7a5a3a', glow: '#9fe06a', scale: 2.2 },
   },
 
   // ================================================================ Núi Đá Lở (stonefall)
-  // Plated golem: its stone front blocks most damage (×0.4), its back cracks (×1.25); slow area slam.
+  // Plated golem: its stone front blocks a good part (×0.6), its back cracks (×1.25); slow area slam.
   stone_golem: {
-    kind: 'stone_golem', name: 'Người đá núi', maxHp: 200, speed: 1.4, damage: 19, attackCooldown: 1.8, aggroRange: 7, nightOnly: false, xp: 60, radius: 0.55, armor: 25, buildingMult: 2,
+    kind: 'stone_golem', name: 'Người đá núi', maxHp: 90, speed: 1.4, damage: 16, attackCooldown: 1.8, aggroRange: 7, nightOnly: false, xp: 60, radius: 0.55, armor: 15, buildingMult: 2,
     drops: [{ item: 'stone', qty: 8 }, { item: 'golem_core', qty: 1, chance: 0.5 }, { item: 'silver_ore', qty: 1, chance: 0.1 }, coin(4)], color: '#8a8278',
-    behavior: 'brute', slam: { every: 6, range: 2.2, r: 2.2, warn: 1.1, mult: 1.4 }, shield: { front: 0.4, back: 1.25 }, family: 'construct',
-    resist: { lightning: 1.5, physical: 0.7, poison: 0 },
+    behavior: 'brute', slam: { every: 6, range: 2.2, r: 2.2, warn: 1.1, mult: 1.4 }, shield: { front: 0.6, back: 1.25 }, family: 'construct',
+    resist: { lightning: 1.5, physical: 0.8, poison: 0 },
     art: { shape: 'golem', color: '#8a8278', accent: '#5a544c', scale: 1.4 },
   },
-  // Regenerating troll: heals 1.5 %/s unless a fire hit landed in the last 4 s; heavy club.
+  // Regenerating troll: heals 0.4 %/s unless a fire hit landed in the last 4 s; heavy club.
   mountain_troll: {
-    kind: 'mountain_troll', name: 'Quỷ núi', maxHp: 170, speed: 2.2, damage: 16, attackCooldown: 1.5, aggroRange: 8, nightOnly: false, xp: 55, radius: 0.55,
+    kind: 'mountain_troll', name: 'Quỷ núi', maxHp: 140, speed: 2.2, damage: 15, attackCooldown: 1.5, aggroRange: 8, nightOnly: false, xp: 55, radius: 0.55,
     drops: [{ item: 'troll_blood', qty: 1, chance: 0.6 }, { item: 'hide', qty: 2 }, { item: 'silver_ore', qty: 1, chance: 0.1 }, coin(4)], color: '#6a7a5a',
-    behavior: 'melee', regen: 0.015, windup: 0.45, family: 'giant', resist: { fire: 1.5, physical: 0.85 },
+    behavior: 'melee', regen: 0.004, windup: 0.45, family: 'giant', resist: { fire: 1.5, physical: 0.85 },
     art: { shape: 'troll', color: '#6a7a5a', accent: '#a89070', scale: 1.45 },
   },
   // Crystal shard sniper: shots slow you; shatters easily on blows, shrugs off magic.
@@ -103,7 +103,7 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Zone boss: long charges that knock you flat, earth-shaking slams, rocks.
   mountain_ogre: {
-    kind: 'mountain_ogre', name: 'Người Khổng Lồ Đá', maxHp: 1300, speed: 2.3, damage: 20, attackCooldown: 1.4, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.9, buildingMult: 2,
+    kind: 'mountain_ogre', name: 'Người Khổng Lồ Đá', maxHp: 2300, speed: 2.3, damage: 20, attackCooldown: 1.4, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.9, buildingMult: 2,
     drops: [], color: '#7a6a58', nestBoss: true, zoneBoss: true, armor: 15, family: 'giant', resist: { lightning: 1.4, physical: 0.85 },
     art: { shape: 'ogre', color: '#7a6a58', accent: '#4a3a2a', scale: 2.3 },
   },
@@ -111,36 +111,36 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   // ================================================================ Đầm Lầy Thì Thầm (swamp)
   // Splitter: on death bursts into 3 slimelings; soft to fire, rubbery against blows.
   poison_slime: {
-    kind: 'poison_slime', name: 'Chất nhờn độc', maxHp: 70, speed: 1.9, damage: 8, attackCooldown: 1.2, aggroRange: 7, nightOnly: false, xp: 18, radius: 0.45,
+    kind: 'poison_slime', name: 'Chất nhờn độc', maxHp: 70, speed: 1.9, damage: 8, attackCooldown: 1.2, aggroRange: 7, nightOnly: false, xp: 24, radius: 0.45,
     drops: [{ item: 'slime_gel', qty: 2, chance: 0.8 }, { item: 'bog_resin', qty: 1, chance: 0.08 }, coin(1)], color: '#7ac03a',
     behavior: 'splitter', split: { kind: 'slimeling', n: 3 }, onHit: { id: 'poison', chance: 0.4, dur: 4, power: 0.3 }, family: 'slime', element: 'poison',
-    resist: { physical: 0.6, fire: 1.5, poison: 0 },
+    resist: { physical: 0.75, fire: 1.5, poison: 0 },
     art: { shape: 'slime', color: '#7ac03a', accent: '#d8ff9a', scale: 1 },
   },
   // Slimeling: a small fast piece of a slime; never splits again.
   slimeling: {
     kind: 'slimeling', name: 'Nhờn con', maxHp: 16, speed: 2.8, damage: 4, attackCooldown: 0.9, aggroRange: 9, nightOnly: false, xp: 4, radius: 0.28,
     drops: [{ item: 'slime_gel', qty: 1, chance: 0.3 }], color: '#9ad050',
-    behavior: 'melee', family: 'slime', element: 'poison', resist: { physical: 0.6, fire: 1.5, poison: 0 },
+    behavior: 'melee', family: 'slime', element: 'poison', resist: { physical: 0.75, fire: 1.5, poison: 0 },
     art: { shape: 'slime', color: '#9ad050', accent: '#e6ffb0', scale: 0.5 },
   },
   // Bog lurker: hides under the mud and leaps out; poison bite.
   swamp_lizard: {
-    kind: 'swamp_lizard', name: 'Thằn lằn đầm', maxHp: 65, speed: 3.0, damage: 10, attackCooldown: 0.9, aggroRange: 8, nightOnly: false, xp: 26, radius: 0.42,
+    kind: 'swamp_lizard', name: 'Thằn lằn đầm', maxHp: 65, speed: 3.0, damage: 10, attackCooldown: 0.9, aggroRange: 8, nightOnly: false, xp: 30, radius: 0.42,
     drops: [{ item: 'hide', qty: 2 }, { item: 'venom_sac', qty: 1, chance: 0.4 }, { item: 'bog_resin', qty: 1, chance: 0.08 }, coin(2)], color: '#4a6a3a',
     behavior: 'ambush', ambushRange: 4.5, leap: 4.5, onHit: { id: 'poison', chance: 0.35, dur: 4, power: 0.3 }, family: 'beast', resist: { poison: 0.5, ice: 1.4 },
     art: { shape: 'lizard', color: '#4a6a3a', accent: '#b0c070', scale: 1.05 },
   },
   // Shield-and-sword dead: blocks from the front, rises at night stronger (night buff), weak to holy.
   undead_soldier: {
-    kind: 'undead_soldier', name: 'Lính xác sống', maxHp: 80, speed: 2.2, damage: 11, attackCooldown: 1.1, aggroRange: 9, nightOnly: true, xp: 28, radius: 0.42, armor: 10,
+    kind: 'undead_soldier', name: 'Lính xác sống', maxHp: 70, speed: 2.2, damage: 11, attackCooldown: 1.1, aggroRange: 9, nightOnly: true, xp: 34, radius: 0.42, armor: 10,
     drops: [{ item: 'bone_dust', qty: 1, chance: 0.6 }, { item: 'scrap_metal', qty: 1, chance: 0.3 }, coin(3)], color: '#6a7a6a',
-    behavior: 'melee', shield: { front: 0.45, back: 1.2 }, nightBuff: true, family: 'undead', element: 'shadow', resist: { holy: 1.6, shadow: 0.5, poison: 0 },
+    behavior: 'melee', shield: { front: 0.6, back: 1.2 }, nightBuff: true, family: 'undead', element: 'shadow', resist: { holy: 1.6, shadow: 0.5, poison: 0 },
     art: { shape: 'soldier', color: '#6a7a6a', accent: '#8a8070', scale: 1 },
   },
   // Caster: poison bolts from afar and calls slimelings out of the bog.
   marsh_witch: {
-    kind: 'marsh_witch', name: 'Phù thủy đầm', maxHp: 75, speed: 2.2, damage: 10, attackCooldown: 1.8, aggroRange: 11, nightOnly: false, xp: 40, radius: 0.4,
+    kind: 'marsh_witch', name: 'Phù thủy đầm', maxHp: 75, speed: 2.2, damage: 10, attackCooldown: 1.8, aggroRange: 11, nightOnly: false, xp: 44, radius: 0.4,
     drops: [{ item: 'herb', qty: 2 }, { item: 'venom_sac', qty: 1, chance: 0.5 }, { item: 'bog_resin', qty: 1, chance: 0.15 }, coin(5)], color: '#5a4a6a',
     behavior: 'caster', ranged: { range: 7, speed: 7, keepAway: 5 }, summon: { kind: 'slimeling', n: 2, every: 11, max: 4 }, onHit: { id: 'poison', chance: 0.5, dur: 4, power: 0.3 },
     family: 'humanoid', element: 'poison', resist: { fire: 1.4, poison: 0.3 },
@@ -148,15 +148,15 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Leech: drains half of what it bites back as health, bleeds you; salted by fire.
   giant_leech: {
-    kind: 'giant_leech', name: 'Đỉa khổng lồ', maxHp: 85, speed: 2.0, damage: 9, attackCooldown: 1.0, aggroRange: 6, nightOnly: false, xp: 24, radius: 0.42,
+    kind: 'giant_leech', name: 'Đỉa khổng lồ', maxHp: 85, speed: 2.0, damage: 9, attackCooldown: 1.0, aggroRange: 6, nightOnly: false, xp: 30, radius: 0.42,
     drops: [{ item: 'slime_gel', qty: 1, chance: 0.5 }, { item: 'raw_meat', qty: 1 }, { item: 'bog_resin', qty: 1, chance: 0.08 }, coin(1)], color: '#5a2a3a',
     behavior: 'melee', lifesteal: 0.5, onHit: { id: 'bleed', chance: 0.5, dur: 4, power: 0.3 }, family: 'aquatic', resist: { fire: 1.5, physical: 0.8 },
     art: { shape: 'leech', color: '#5a2a3a', accent: '#a05060', scale: 1 },
   },
   // Zone boss: three heads bite in quick bursts; heads regrow (regen) unless burnt.
   hydra: {
-    kind: 'hydra', name: 'Mẹ Đầm Lầy', maxHp: 1300, speed: 2.2, damage: 18, attackCooldown: 1.2, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.9,
-    drops: [], color: '#3a6a4a', nestBoss: true, zoneBoss: true, regen: 0.008, onHit: { id: 'poison', chance: 0.4, dur: 5, power: 0.3 }, family: 'dragon', element: 'poison',
+    kind: 'hydra', name: 'Mẹ Đầm Lầy', maxHp: 2700, speed: 2.2, damage: 18, attackCooldown: 1.2, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.9,
+    drops: [], color: '#3a6a4a', nestBoss: true, zoneBoss: true, regen: 0.001, onHit: { id: 'poison', chance: 0.4, dur: 5, power: 0.3 }, family: 'dragon', element: 'poison',
     resist: { fire: 1.5, poison: 0, ice: 0.8 },
     art: { shape: 'hydra', color: '#3a6a4a', accent: '#b0d080', scale: 2.2 },
   },
@@ -179,42 +179,42 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Snowball thrower that regenerates (fire stops it); runs in to club when you get close.
   snow_troll: {
-    kind: 'snow_troll', name: 'Quỷ tuyết', maxHp: 160, speed: 2.1, damage: 14, attackCooldown: 1.9, aggroRange: 10, nightOnly: false, xp: 55, radius: 0.55,
+    kind: 'snow_troll', name: 'Quỷ tuyết', maxHp: 140, speed: 2.1, damage: 14, attackCooldown: 1.9, aggroRange: 10, nightOnly: false, xp: 55, radius: 0.55,
     drops: [{ item: 'troll_blood', qty: 1, chance: 0.6 }, { item: 'hide', qty: 2 }, { item: 'frost_shard', qty: 1, chance: 0.1 }, coin(4)], color: '#e0e8f0',
-    behavior: 'ranged', ranged: { range: 6, speed: 7, keepAway: 2.5 }, regen: 0.012, onHit: { id: 'slow', chance: 0.5, dur: 2, power: 0.35 }, family: 'giant', element: 'ice',
+    behavior: 'ranged', ranged: { range: 6, speed: 7, keepAway: 2.5 }, regen: 0.004, onHit: { id: 'slow', chance: 0.5, dur: 2, power: 0.35 }, family: 'giant', element: 'ice',
     resist: { fire: 1.5, ice: 0.3 },
     art: { shape: 'troll', color: '#e0e8f0', accent: '#8aa0b8', scale: 1.45 },
   },
   // Zone boss: freezing breath in a cone, takes off (untargetable) and dives at you.
   frost_wyvern: {
-    kind: 'frost_wyvern', name: 'Rồng Băng Cổ', maxHp: 1250, speed: 2.6, damage: 19, attackCooldown: 1.2, aggroRange: 11, nightOnly: false, xp: 150, radius: 0.9,
+    kind: 'frost_wyvern', name: 'Rồng Băng Cổ', maxHp: 2000, speed: 2.6, damage: 19, attackCooldown: 1.2, aggroRange: 11, nightOnly: false, xp: 150, radius: 0.9,
     drops: [], color: '#9ac8e8', nestBoss: true, zoneBoss: true, family: 'dragon', element: 'ice', resist: { ice: 0, fire: 1.5, lightning: 1.2 },
     art: { shape: 'wyvern', color: '#9ac8e8', accent: '#ffffff', glow: '#bfefff', scale: 2.2 },
   },
   // Ice golem: slow freezing slam, shatters into a frost burst on death; fire melts it.
   ice_golem: {
-    kind: 'ice_golem', name: 'Người băng', maxHp: 210, speed: 1.3, damage: 20, attackCooldown: 2.0, aggroRange: 7, nightOnly: false, xp: 60, radius: 0.58, armor: 20, buildingMult: 2,
+    kind: 'ice_golem', name: 'Người băng', maxHp: 120, speed: 1.3, damage: 16, attackCooldown: 2.0, aggroRange: 7, nightOnly: false, xp: 60, radius: 0.58, armor: 15, buildingMult: 2,
     drops: [{ item: 'frost_shard', qty: 2, chance: 0.3 }, { item: 'golem_core', qty: 1, chance: 0.4 }, coin(4)], color: '#a8d8f0',
     behavior: 'brute', slam: { every: 5.5, range: 2.4, r: 2.4, warn: 1.1, mult: 1.3, status: 'slow', statusDur: 3 },
     deathBurst: { r: 2.4, warn: 1.0, mult: 1.2, status: 'slow', statusDur: 3 }, family: 'construct', element: 'ice',
-    resist: { fire: 1.6, lightning: 1.3, physical: 0.6, ice: 0, poison: 0 },
+    resist: { fire: 1.6, lightning: 1.3, physical: 0.75, ice: 0, poison: 0 },
     art: { shape: 'golem', color: '#a8d8f0', accent: '#ffffff', glow: '#bfefff', scale: 1.45 },
   },
   // Frozen knight: frontal shield, every hit chills; holy and fire break it.
   frozen_knight: {
-    kind: 'frozen_knight', name: 'Hiệp sĩ băng', maxHp: 130, speed: 2.0, damage: 15, attackCooldown: 1.3, aggroRange: 9, nightOnly: false, xp: 48, radius: 0.48, armor: 20,
+    kind: 'frozen_knight', name: 'Hiệp sĩ băng', maxHp: 85, speed: 2.0, damage: 15, attackCooldown: 1.3, aggroRange: 9, nightOnly: false, xp: 48, radius: 0.48, armor: 10,
     drops: [{ item: 'frost_shard', qty: 1, chance: 0.15 }, { item: 'scrap_metal', qty: 2 }, coin(5)], color: '#7a9ab8',
-    behavior: 'melee', shield: { front: 0.4, back: 1.2 }, onHit: { id: 'slow', chance: 0.6, dur: 2.5, power: 0.4 }, family: 'undead', element: 'ice',
+    behavior: 'melee', shield: { front: 0.6, back: 1.2 }, onHit: { id: 'slow', chance: 0.6, dur: 2.5, power: 0.4 }, family: 'undead', element: 'ice',
     resist: { holy: 1.5, fire: 1.3, ice: 0.3, poison: 0 },
     art: { shape: 'knight', color: '#7a9ab8', accent: '#d8ecff', glow: '#bfefff', scale: 1.15 },
   },
 
   // ================================================================ Sa Mạc Thiêu Đốt (desert)
-  // Armored scorpion: claws in front block (×0.5), poison sting reaches far.
+  // Armored scorpion: claws in front block (×0.6), poison sting reaches far.
   sand_scorpion: {
-    kind: 'sand_scorpion', name: 'Bọ cạp cát', maxHp: 75, speed: 2.6, damage: 11, attackCooldown: 1.1, aggroRange: 8, nightOnly: false, xp: 30, radius: 0.45, armor: 15,
+    kind: 'sand_scorpion', name: 'Bọ cạp cát', maxHp: 65, speed: 2.6, damage: 11, attackCooldown: 1.1, aggroRange: 8, nightOnly: false, xp: 30, radius: 0.45, armor: 10,
     drops: [{ item: 'venom_sac', qty: 1, chance: 0.6 }, { item: 'sunstone', qty: 1, chance: 0.08 }, coin(2)], color: '#c8a060',
-    behavior: 'melee', shield: { front: 0.5, back: 1.3 }, onHit: { id: 'poison', chance: 0.5, dur: 5, power: 0.35 }, family: 'insect', element: 'poison',
+    behavior: 'melee', shield: { front: 0.6, back: 1.3 }, onHit: { id: 'poison', chance: 0.5, dur: 5, power: 0.35 }, family: 'insect', element: 'poison',
     resist: { poison: 0, ice: 1.4, fire: 0.6 },
     art: { shape: 'scorpion', color: '#c8a060', accent: '#7a4a2a', scale: 1.1 },
   },
@@ -243,23 +243,23 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Zone boss: sand storms that slow and cut, a sand shield (takes almost nothing for a few seconds), charges.
   desert_guardian: {
-    kind: 'desert_guardian', name: 'Thần Giữ Sa Mạc', maxHp: 1300, speed: 2.3, damage: 19, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.9, armor: 20,
+    kind: 'desert_guardian', name: 'Thần Giữ Sa Mạc', maxHp: 1900, speed: 2.3, damage: 19, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 150, radius: 0.9, armor: 20,
     drops: [], color: '#d8b060', nestBoss: true, zoneBoss: true, onHit: { id: 'poison', chance: 0.35, dur: 5, power: 0.3 }, family: 'construct', element: 'fire',
     resist: { ice: 1.4, fire: 0.5, poison: 0 },
     art: { shape: 'guardian', color: '#d8b060', accent: '#7a4a2a', glow: '#ffe066', scale: 2.2 },
   },
 
   // ================================================================ Bờ Biển Vực Thẳm (coast)
-  // Crab: shell in front (×0.3), soft behind (×1.5): walk around it. Lightning cooks it.
+  // Crab: shell in front (×0.5), soft behind (×1.5): walk around it. Lightning cooks it.
   reef_crab: {
-    kind: 'reef_crab', name: 'Cua rạn', maxHp: 80, speed: 2.1, damage: 11, attackCooldown: 1.2, aggroRange: 7, nightOnly: false, xp: 28, radius: 0.45, armor: 25,
+    kind: 'reef_crab', name: 'Cua rạn', maxHp: 65, speed: 2.1, damage: 11, attackCooldown: 1.2, aggroRange: 7, nightOnly: false, xp: 34, radius: 0.45, armor: 15,
     drops: [{ item: 'fish_raw', qty: 1 }, { item: 'pearl', qty: 1, chance: 0.08 }, coin(2)], color: '#c0503a',
-    behavior: 'melee', shield: { front: 0.3, back: 1.5 }, family: 'aquatic', resist: { lightning: 1.5, ice: 0.7, fire: 0.8 },
+    behavior: 'melee', shield: { front: 0.5, back: 1.5 }, family: 'aquatic', resist: { lightning: 1.5, ice: 0.7, fire: 0.8 },
     art: { shape: 'crab', color: '#c0503a', accent: '#f0a080', scale: 1 },
   },
   // Drowned crew: night only, comes in groups of 2–4, stronger at night, weak to holy.
   drowned_sailor: {
-    kind: 'drowned_sailor', name: 'Thủy thủ chết đuối', maxHp: 70, speed: 2.1, damage: 11, attackCooldown: 1.1, aggroRange: 9, nightOnly: true, xp: 26, radius: 0.42,
+    kind: 'drowned_sailor', name: 'Thủy thủ chết đuối', maxHp: 70, speed: 2.1, damage: 11, attackCooldown: 1.1, aggroRange: 9, nightOnly: true, xp: 30, radius: 0.42,
     drops: [{ item: 'bone_dust', qty: 1, chance: 0.5 }, { item: 'pearl', qty: 1, chance: 0.06 }, coin(4)], color: '#4a6a7a',
     behavior: 'melee', pack: { min: 2, max: 4 }, nightBuff: true, onHit: { id: 'slow', chance: 0.3, dur: 2, power: 0.3 }, family: 'undead', element: 'shadow',
     resist: { holy: 1.6, lightning: 1.3, ice: 0.6, poison: 0 },
@@ -275,14 +275,14 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Sea serpent: lunges along a warned line from a distance (charger), knocks you back.
   sea_serpent: {
-    kind: 'sea_serpent', name: 'Rắn biển', maxHp: 110, speed: 2.6, damage: 13, attackCooldown: 1.1, aggroRange: 10, nightOnly: false, xp: 42, radius: 0.5,
+    kind: 'sea_serpent', name: 'Rắn biển', maxHp: 110, speed: 2.6, damage: 13, attackCooldown: 1.1, aggroRange: 10, nightOnly: false, xp: 46, radius: 0.5,
     drops: [{ item: 'hide', qty: 2 }, { item: 'fish_raw', qty: 2 }, { item: 'pearl', qty: 1, chance: 0.1 }, coin(3)], color: '#2a6a8a',
     behavior: 'charger', charge: { every: 5, range: 8, speed: 10, mult: 1.6 }, family: 'aquatic', resist: { lightning: 1.5, ice: 0.6 },
     art: { shape: 'serpent', color: '#2a6a8a', accent: '#a0e0e0', scale: 1.3 },
   },
   // Zone boss: tentacles slam down around you in sequence, an ink wave, summons drowned sailors.
   abyss_kraken: {
-    kind: 'abyss_kraken', name: 'Thủy Quái Vực Sâu', maxHp: 1400, speed: 1.8, damage: 20, attackCooldown: 1.4, aggroRange: 11, nightOnly: false, xp: 150, radius: 1.0,
+    kind: 'abyss_kraken', name: 'Thủy Quái Vực Sâu', maxHp: 2100, speed: 1.8, damage: 20, attackCooldown: 1.4, aggroRange: 11, nightOnly: false, xp: 150, radius: 1.0,
     drops: [], color: '#3a2a5a', nestBoss: true, zoneBoss: true, family: 'aquatic', element: 'shadow', resist: { lightning: 1.5, ice: 0.5, fire: 0.8 },
     art: { shape: 'kraken', color: '#3a2a5a', accent: '#a05aa0', glow: '#6a4aff', scale: 2.4 },
   },
@@ -290,7 +290,7 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   // ================================================================ Núi Lửa Tro Tàn (volcano)
   // Fire elemental: fast burning bolts at range; ice douses it, fire heals nothing (immune).
   fire_elemental: {
-    kind: 'fire_elemental', name: 'Tinh linh lửa', maxHp: 70, speed: 2.4, damage: 12, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 34, radius: 0.45,
+    kind: 'fire_elemental', name: 'Tinh linh lửa', maxHp: 62, speed: 2.4, damage: 12, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 34, radius: 0.45,
     drops: [{ item: 'obsidian', qty: 1, chance: 0.1 }, { item: 'charcoal', qty: 2 }, { item: 'mana_crystal', qty: 1, chance: 0.05 }, coin(3)], color: '#ff7a3a',
     behavior: 'ranged', ranged: { range: 6.5, speed: 10, keepAway: 4 }, onHit: { id: 'burn', chance: 0.7, dur: 3, power: 0.3 }, family: 'elemental', element: 'fire',
     resist: { fire: 0, ice: 1.6, physical: 0.7, poison: 0 },
@@ -298,18 +298,18 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Lava slime: burns on touch and bursts into a lava pool when it dies — step away from the warning.
   lava_slime: {
-    kind: 'lava_slime', name: 'Nhờn dung nham', maxHp: 80, speed: 1.9, damage: 11, attackCooldown: 1.2, aggroRange: 7, nightOnly: false, xp: 28, radius: 0.48,
+    kind: 'lava_slime', name: 'Nhờn dung nham', maxHp: 72, speed: 1.9, damage: 11, attackCooldown: 1.2, aggroRange: 7, nightOnly: false, xp: 28, radius: 0.48,
     drops: [{ item: 'slime_gel', qty: 1, chance: 0.6 }, { item: 'obsidian', qty: 1, chance: 0.1 }, coin(2)], color: '#e0502a',
     behavior: 'melee', onHit: { id: 'burn', chance: 0.6, dur: 3, power: 0.35 }, deathBurst: { r: 2.2, warn: 1.0, mult: 1.3, status: 'burn', statusDur: 4 },
-    family: 'slime', element: 'fire', resist: { fire: 0, ice: 1.5, physical: 0.6 },
+    family: 'slime', element: 'fire', resist: { fire: 0, ice: 1.5, physical: 0.75 },
     art: { shape: 'slime', color: '#e0502a', accent: '#ffd060', glow: '#ff9a4a', scale: 1.05 },
   },
-  // Magma golem: molten front (×0.5), burning slam; ice cracks it.
+  // Magma golem: molten front (×0.65), burning slam; ice cracks it.
   magma_golem: {
-    kind: 'magma_golem', name: 'Người dung nham', maxHp: 220, speed: 1.4, damage: 20, attackCooldown: 1.9, aggroRange: 7, nightOnly: false, xp: 62, radius: 0.58, armor: 25, buildingMult: 2,
+    kind: 'magma_golem', name: 'Người dung nham', maxHp: 85, speed: 1.4, damage: 15, attackCooldown: 1.9, aggroRange: 7, nightOnly: false, xp: 62, radius: 0.58, armor: 15, buildingMult: 2,
     drops: [{ item: 'obsidian', qty: 2, chance: 0.3 }, { item: 'golem_core', qty: 1, chance: 0.5 }, { item: 'charcoal', qty: 3 }, coin(4)], color: '#5a2a1a',
-    behavior: 'brute', slam: { every: 5.5, range: 2.4, r: 2.4, warn: 1.1, mult: 1.4, status: 'burn', statusDur: 4 }, shield: { front: 0.5, back: 1.2 }, family: 'construct',
-    element: 'fire', resist: { fire: 0, ice: 1.5, physical: 0.7, poison: 0 },
+    behavior: 'brute', slam: { every: 5.5, range: 2.4, r: 2.4, warn: 1.1, mult: 1.4, status: 'burn', statusDur: 4 }, shield: { front: 0.65, back: 1.2 }, family: 'construct',
+    element: 'fire', resist: { fire: 0, ice: 1.5, physical: 0.8, poison: 0 },
     art: { shape: 'golem', color: '#5a2a1a', accent: '#ff7a3a', glow: '#ff9a4a', scale: 1.45 },
   },
   // Hellhound pack (3–5): fast, burning bites, strong together; holy burns them.
@@ -322,7 +322,7 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Fire drake: lobs fireballs that land on a warned circle and leave fire; ice weak.
   fire_drake: {
-    kind: 'fire_drake', name: 'Rồng lửa con', maxHp: 95, speed: 2.8, damage: 13, attackCooldown: 1.6, aggroRange: 11, nightOnly: false, xp: 44, radius: 0.5,
+    kind: 'fire_drake', name: 'Rồng lửa con', maxHp: 85, speed: 2.8, damage: 13, attackCooldown: 1.6, aggroRange: 11, nightOnly: false, xp: 44, radius: 0.5,
     drops: [{ item: 'drake_scale', qty: 1, chance: 0.6 }, { item: 'obsidian', qty: 1, chance: 0.1 }, coin(4)], color: '#c04a2a',
     behavior: 'ranged', ranged: { range: 7, speed: 9, keepAway: 4.5 }, slam: { every: 6, range: 8, r: 1.7, warn: 1.1, mult: 1.3, status: 'burn', statusDur: 3 },
     family: 'dragon', element: 'fire', resist: { fire: 0.2, ice: 1.5 },
@@ -330,7 +330,7 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Zone boss: lava pools around you, meteor slams, enrage.
   volcano_titan: {
-    kind: 'volcano_titan', name: 'Khổng Lồ Dung Nham', maxHp: 1450, speed: 2.0, damage: 21, attackCooldown: 1.5, aggroRange: 11, nightOnly: false, xp: 150, radius: 1.0, armor: 20,
+    kind: 'volcano_titan', name: 'Khổng Lồ Dung Nham', maxHp: 1750, speed: 2.0, damage: 21, attackCooldown: 1.5, aggroRange: 11, nightOnly: false, xp: 150, radius: 1.0, armor: 20,
     drops: [], color: '#6a2a1a', nestBoss: true, zoneBoss: true, onHit: { id: 'burn', chance: 0.4, dur: 4, power: 0.3 }, family: 'giant', element: 'fire',
     resist: { fire: 0, ice: 1.5, physical: 0.85 },
     art: { shape: 'titan', color: '#6a2a1a', accent: '#ff7a3a', glow: '#ff9a4a', scale: 2.5 },
@@ -370,15 +370,15 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   },
   // Death knight: frontal shield and a long warned charge; strongest at night.
   death_knight: {
-    kind: 'death_knight', name: 'Kỵ sĩ tử thần', maxHp: 180, speed: 2.3, damage: 18, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 70, radius: 0.52, armor: 25,
+    kind: 'death_knight', name: 'Kỵ sĩ tử thần', maxHp: 105, speed: 2.3, damage: 16, attackCooldown: 1.3, aggroRange: 10, nightOnly: false, xp: 70, radius: 0.52, armor: 15,
     drops: [{ item: 'shadow_essence', qty: 2, chance: 0.6 }, { item: 'soul_core', qty: 1, chance: 0.03 }, { item: 'void_shard', qty: 1, chance: 0.15 }, coin(8)], color: '#2a2a3a',
-    behavior: 'charger', charge: { every: 7, range: 8, speed: 9.5, mult: 1.5 }, shield: { front: 0.45, back: 1.2 }, nightBuff: true, family: 'undead', element: 'shadow',
+    behavior: 'charger', charge: { every: 7, range: 8, speed: 9.5, mult: 1.5 }, shield: { front: 0.6, back: 1.2 }, nightBuff: true, family: 'undead', element: 'shadow',
     resist: { holy: 1.6, shadow: 0, poison: 0 },
     art: { shape: 'knight', color: '#2a2a3a', accent: '#c03a3a', glow: '#9a2a4a', scale: 1.25 },
   },
   // Zone boss: raises skeletons, shadow novas around itself, and in its last phase hides its soul in a phylactery.
   lich_king: {
-    kind: 'lich_king', name: 'Chúa Tể Bóng Đêm', maxHp: 1350, speed: 2.1, damage: 20, attackCooldown: 1.5, aggroRange: 11, nightOnly: false, xp: 150, radius: 0.85,
+    kind: 'lich_king', name: 'Chúa Tể Bóng Đêm', maxHp: 2250, speed: 2.1, damage: 20, attackCooldown: 1.5, aggroRange: 11, nightOnly: false, xp: 150, radius: 0.85,
     drops: [], color: '#2a1a3a', nestBoss: true, zoneBoss: true, onHit: { id: 'curse', chance: 0.4, dur: 5, power: 0.25 }, family: 'undead', element: 'shadow',
     resist: { holy: 1.5, shadow: 0, poison: 0 },
     art: { shape: 'lich', color: '#2a1a3a', accent: '#9a7cc8', glow: '#b08ae8', scale: 2.1 },
@@ -387,31 +387,31 @@ export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
   // ================================================================ Quần Đảo Thiên Không (celestial)
   // Celestial guardian: shield in front, holy slam; shadow breaks it.
   celestial_guardian: {
-    kind: 'celestial_guardian', name: 'Vệ binh thiên giới', maxHp: 200, speed: 1.8, damage: 18, attackCooldown: 1.6, aggroRange: 8, nightOnly: false, xp: 64, radius: 0.55, armor: 30,
+    kind: 'celestial_guardian', name: 'Vệ binh thiên giới', maxHp: 80, speed: 1.8, damage: 15, attackCooldown: 1.6, aggroRange: 8, nightOnly: false, xp: 64, radius: 0.55, armor: 15,
     drops: [{ item: 'starshard', qty: 1, chance: 0.15 }, { item: 'golem_core', qty: 1, chance: 0.3 }, { item: 'star_metal', qty: 1, chance: 0.02 }, coin(6)], color: '#e8e0c0',
-    behavior: 'brute', slam: { every: 6, range: 2.4, r: 2.4, warn: 1.0, mult: 1.3 }, shield: { front: 0.4, back: 1.2 }, family: 'construct', element: 'holy',
-    resist: { shadow: 1.6, holy: 0, lightning: 0.6, poison: 0 },
+    behavior: 'brute', slam: { every: 6, range: 2.4, r: 2.4, warn: 1.0, mult: 1.3 }, shield: { front: 0.6, back: 1.2 }, family: 'construct', element: 'holy',
+    resist: { shadow: 1.6, holy: 0, lightning: 0.8, poison: 0 },
     art: { shape: 'guardian', color: '#e8e0c0', accent: '#ffd060', glow: '#fff3b0', scale: 1.4 },
   },
-  // Astral spirit: drifts and heals the island's guardians, star bolts; blows pass through it (×0.5).
+  // Astral spirit: drifts and heals the island's guardians, star bolts; blows half pass through it (×0.7).
   astral_spirit: {
-    kind: 'astral_spirit', name: 'Linh hồn tinh tú', maxHp: 75, speed: 2.8, damage: 13, attackCooldown: 1.6, aggroRange: 11, nightOnly: false, xp: 44, radius: 0.4,
+    kind: 'astral_spirit', name: 'Linh hồn tinh tú', maxHp: 68, speed: 2.8, damage: 13, attackCooldown: 1.6, aggroRange: 11, nightOnly: false, xp: 44, radius: 0.4,
     drops: [{ item: 'ectoplasm', qty: 1, chance: 0.6 }, { item: 'starshard', qty: 1, chance: 0.12 }, { item: 'mana_crystal', qty: 1, chance: 0.08 }, coin(5)], color: '#bcd3f2',
     behavior: 'healer', ranged: { range: 7.5, speed: 9, keepAway: 5.5 }, heal: { every: 4.5, r: 9, frac: 0.12 }, family: 'spirit', element: 'lightning',
-    resist: { physical: 0.5, shadow: 1.6, lightning: 0.3, poison: 0 },
+    resist: { physical: 0.7, shadow: 1.6, lightning: 0.3, poison: 0 },
     art: { shape: 'spirit', color: '#bcd3f2', accent: '#ffffff', glow: '#cfe4ff', scale: 1 },
   },
   // Divine sentinel: long-range light bolts, and a warned pillar of light on your spot every few seconds.
   divine_sentinel: {
-    kind: 'divine_sentinel', name: 'Lính canh thần thánh', maxHp: 120, speed: 2.4, damage: 15, attackCooldown: 1.5, aggroRange: 11, nightOnly: false, xp: 55, radius: 0.48, armor: 20,
+    kind: 'divine_sentinel', name: 'Lính canh thần thánh', maxHp: 90, speed: 2.4, damage: 14, attackCooldown: 1.5, aggroRange: 11, nightOnly: false, xp: 55, radius: 0.48, armor: 10,
     drops: [{ item: 'starshard', qty: 1, chance: 0.15 }, { item: 'scrap_metal', qty: 2 }, { item: 'star_metal', qty: 1, chance: 0.02 }, coin(6)], color: '#f0e8d0',
     behavior: 'ranged', ranged: { range: 8.5, speed: 12, keepAway: 5 }, slam: { every: 6, range: 9, r: 1.5, warn: 1.0, mult: 1.5 }, family: 'construct', element: 'holy',
-    resist: { shadow: 1.6, holy: 0, lightning: 0.5, poison: 0 },
+    resist: { shadow: 1.6, holy: 0, lightning: 0.7, poison: 0 },
     art: { shape: 'sentinel', color: '#f0e8d0', accent: '#ffd060', glow: '#fff3b0', scale: 1.2 },
   },
   // Zone boss: star fall all over the arena, a holy nova, summons guardians.
   celestial_titan: {
-    kind: 'celestial_titan', name: 'Thần Hộ Đảo', maxHp: 1500, speed: 2.1, damage: 22, attackCooldown: 1.4, aggroRange: 11, nightOnly: false, xp: 150, radius: 1.0, armor: 25,
+    kind: 'celestial_titan', name: 'Thần Hộ Đảo', maxHp: 1750, speed: 2.1, damage: 22, attackCooldown: 1.4, aggroRange: 11, nightOnly: false, xp: 150, radius: 1.0, armor: 25,
     drops: [], color: '#e8e0f0', nestBoss: true, zoneBoss: true, family: 'giant', element: 'holy', resist: { shadow: 1.5, holy: 0, lightning: 0.7 },
     art: { shape: 'titan', color: '#e8e0f0', accent: '#ffd060', glow: '#fff3b0', scale: 2.5 },
   },

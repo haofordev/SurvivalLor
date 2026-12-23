@@ -363,6 +363,26 @@ function testSeed(seed: number): void {
     return `walk cap ${fmt(walkCap)}, sprint cap ${fmt(sprintCap)}, drained ${fmt(st0 - 0)}→ok`;
   });
 
+  check(`${tag} sprint: two pos messages that arrive together are both accepted; a third step on top is not`, () => {
+    reset();
+    const p = A.p;
+    p.x = arena.x - 4;
+    p.y = arena.y;
+    p.stamina = p.eff.maxStamina;
+    const tick = 1 / 15;
+    const go = (dist: number): boolean => {
+      const before = A.msgs.length;
+      handlePos(game, A.s, p, { t: 'pos', x: p.x + dist, y: p.y, a: 0, sp: 1 });
+      return !A.msgs.slice(before).some((m) => m.t === 'correct');
+    };
+    p.lastPosAt = performance.now() - 2 * tick * 1000;
+    const st0 = p.stamina;
+    assert(go(SPRINT_SPEED * tick) && go(SPRINT_SPEED * tick), 'a pair was pulled back');
+    const drained = (st0 - p.stamina) / p.eff.maxStamina;
+    assert(Math.abs(drained - 0.07 * 2 * tick) < 0.003, `drained ${fmt(drained * 100)} %`);
+    assert(!go(0.6), 'a burst on top was accepted');
+  });
+
   // ---------------------------------------------------------------- Speeds
 
   check(`${tag} speeds: every normal open-world monster (champion + swift) ≤ ${OPEN_WORLD_SPEED_MAX} < sprint ${fmt(SPRINT_SPEED)}; dungeon normals ≤ ${DUNGEON_NORMAL_SPEED_MAX}`, () => {

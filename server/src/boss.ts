@@ -187,12 +187,12 @@ export class BossSystem {
     this.bossId = null;
     this.deadUntil = game.world.simTime + BOSS_RESPAWN_SEC;
     const ranked = [...this.damage].sort((a, b) => b[1] - a[1]);
+    const paid = game.party.shares(this.damage, BOSS_LOOT_MIN_SHARE * m.maxHp, undefined, m.x, m.y);
     this.damage.clear();
-    const names = ranked.map(([k]) => game.players.get(k)?.display ?? k);
+    const names = [...new Set([...ranked.map(([k]) => k), ...paid])].map((k) => game.players.get(k)?.display ?? k);
     game.bannerAll('boss', '⚔️ Hộ vệ cổ đại đã bị đánh bại!', names.length ? names.join(', ') : undefined);
     const topKey = ranked[0]?.[0];
-    for (const [key, dealt] of ranked) {
-      if (dealt < BOSS_LOOT_MIN_SHARE * m.maxHp) continue;
+    for (const key of paid) {
       const p = game.players.get(key);
       if (!p) continue;
       const k = rewardMult(p.level, GUARDIAN_LEVEL);

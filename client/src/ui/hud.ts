@@ -11,7 +11,7 @@
  * Game calls is kept; the components live in ui/hud/.
  */
 import { HOTBAR_SIZE, ITEMS, MONSTER_MODS, MONSTER_TIERS, STATUSES, countItem, rangedOf } from '../../../shared/index';
-import type { AlertId, ClassId, Inventory, ItemId, MonsterMod, MonsterTier, NeedLine, ResourceDef, StatusId, SurvivalCond, Tier, WeatherKind } from '../../../shared/index';
+import type { AlertId, ClassId, Inventory, ItemId, MonsterMod, MonsterTier, NeedLine, PartyView, ResourceDef, StatusId, SurvivalCond, Tier, WeatherKind } from '../../../shared/index';
 import { el } from '../util/dom';
 import { setItemIcon } from './itemCard';
 import { itemTip, renderSlot, slotExtraSig } from './items';
@@ -20,6 +20,7 @@ import { bindTip } from './tooltip';
 import { NotificationManager, setNotifier } from './hud/notify';
 import { hudPrefs, loadHudPrefs, onHudPrefs, setHudPref } from './hud/prefs';
 import { InteractionPrompt, type PromptLine } from './hud/prompt';
+import { PartyFrames } from './hud/party';
 import { QuestTracker } from './hud/quest';
 import { QuickMenu, type MenuEntry } from './hud/quickMenu';
 import { HudSettings } from './hud/settings';
@@ -55,6 +56,10 @@ export interface HudHandlers {
   onAwaken(): void;
   /** Sleeping overlay "Dậy" button (C2S wake). */
   onWake(): void;
+  /** Party frames, party quest line: the party tab. */
+  onParty(): void;
+  /** "🤝 Góp" in somebody else's house. */
+  onFund(): void;
 }
 
 /** Class mechanics above the skill bar (SelfState res, empower, minions). */
@@ -118,7 +123,7 @@ export interface StoryView {
   chapter?: string;
 }
 
-export type InviteKind = 'town' | 'trade';
+export type InviteKind = 'town' | 'trade' | 'party';
 
 /** An invitation card with Đồng ý / Từ chối (top-right). */
 export interface InviteCard {
@@ -200,6 +205,7 @@ export class Hud {
   private readonly world: WorldStatusHUD;
   private readonly menu: QuickMenu;
   private readonly quest: QuestTracker;
+  private readonly partyFrames: PartyFrames;
   private readonly prompt = new InteractionPrompt();
   private readonly settings = new HudSettings();
   private readonly roomBar: RoomBar;
@@ -276,7 +282,8 @@ export class Hud {
 
     this.status = new SurvivalStatusHUD({ onAwaken: () => h.onAwaken(), onCharacter: () => h.onMenu('character') });
     this.world = new WorldStatusHUD({ onPlayers: () => h.onMenu('players') });
-    this.quest = new QuestTracker(() => h.onMenu('quests'));
+    this.quest = new QuestTracker(() => h.onMenu('quests'), () => h.onParty());
+    this.partyFrames = new PartyFrames(() => h.onParty());
     this.menu = new QuickMenu((id) => {
       if (id === 'help') h.onHelp();
       else if (id === 'admin') h.onAdmin();
@@ -285,7 +292,7 @@ export class Hud {
       else h.onMenu(id);
     });
 
-    this.roomBar = new RoomBar({ onManage: () => h.onMenu('house'), onBuild: () => h.onMenu('build') });
+    this.roomBar = new RoomBar({ onManage: () => h.onMenu('house'), onBuild: () => h.onMenu('build'), onFund: () => h.onFund() });
     this.respawnBtn = el('button', {
       class: 'btn btn-primary btn-big',
       text: 'Hồi sinh',
@@ -337,7 +344,7 @@ export class Hud {
     // Left column: status card, its call, then the quest tracker (left-middle) in the same flow, so they never overlap.
     const lm = el('div', { class: 'r-lm' }, [this.quest.root, this.smithJob]);
     this.regions = {
-      tl: el('div', { class: 'hud-r r-tl' }, [this.status.root, this.status.awakenBtn, lm]),
+      tl: el('div', { class: 'hud-r r-tl' }, [this.status.root, this.status.awakenBtn, lm, this.partyFrames.root]),
       tc: el('div', { class: 'hud-r r-tc' }, [this.world.root, this.bossBar, this.targetBar, this.world.warnings]),
       tr: el('div', { class: 'hud-r r-tr' }, [this.menu.root, this.roomBar.root, this.invites, this.notes.events]),
       lm,
@@ -372,6 +379,7 @@ export class Hud {
     this.mmFold.title = p.minimapCollapsed ? 'Hiện bản đồ nhỏ (M: bản đồ lớn)' : 'Thu gọn bản đồ nhỏ';
     this.status.applyPrefs();
     this.quest.applyPrefs();
+    this.partyFrames.applyPrefs();
     this.menu.applyPrefs();
     this.settings.refresh();
   }
@@ -404,6 +412,12 @@ export class Hud {
   setRoom(v: RoomBarView | null, indoors: boolean): void {
     this.roomBar.set(v);
     this.root.classList.toggle('indoors', indoors);
+  }
+
+  /** Party frames and the running party quest. `me` = own account key. */
+  setParty(p: PartyView | null, me: string): void {
+    this.partyFrames.set(p, me);
+    this.quest.setParty(p?.quest ?? null);
   }
 
   /** Build mode bar (null hides it). */
@@ -752,8 +766,14 @@ export class Hud {
       root.classList.add('hide');
       window.setTimeout(() => root.remove(), 300);
     };
+    const ttl = card.ttlMs ?? INVITE_CARD_MS;
+    const left = el('small', { class: 'invite-left' });
+    const end = performance.now() + ttl;
+    const tick = () => (left.textContent = `còn ${Math.max(0, Math.ceil((end - performance.now()) / 1000))} giây`);
+    tick();
+    const timer = window.setInterval(() => (root.isConnected ? tick() : window.clearInterval(timer)), 500);
     root.append(
-      el('div', { class: 'invite-title', text: card.title }),
+      el('div', { class: 'invite-title' }, [card.title, left]),
       el('div', { class: 'invite-body' }, card.body),
       el('div', { class: 'invite-actions' }, [
         el('button', {
@@ -777,16 +797,16 @@ export class Hud {
     root.addEventListener('mousedown', (e) => e.stopPropagation());
     this.invites.append(root);
     while (this.invites.childElementCount > 3) this.invites.firstElementChild?.remove();
-    window.setTimeout(close, card.ttlMs ?? INVITE_CARD_MS);
+    window.setTimeout(close, ttl);
   }
 
   /** Removes the invitation cards of one kind (all when kind is missing). */
-  clearInvites(kind?: InviteKind): void {
+  clearInvites(kind?: InviteKind, key?: string): void {
     if (!kind) {
       this.invites.replaceChildren();
       return;
     }
-    for (const c of Array.from(this.invites.children)) if (c instanceof HTMLElement && c.dataset.kind === kind) c.remove();
+    for (const c of Array.from(this.invites.children)) if (c instanceof HTMLElement && c.dataset.kind === kind && (!key || c.dataset.key === key)) c.remove();
   }
 
   /** Red screen-edge flash when the own player takes damage. */

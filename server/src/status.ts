@@ -96,6 +96,7 @@ export function applyStatus(game: Game, target: StatusTarget, id: StatusId, dur:
     if (target.m.hp <= 0) return false;
     const by = game.players.get(src);
     if (by) {
+      game.party.noteSupport(by.key); // taunts, debuffs
       d *= Math.max(0.2, 1 + (by.power.mods.statusDur ?? 0));
       if (STATUSES[sid].kind === 'dot') pow *= Math.max(0, 1 + (by.power.mods.dot ?? 0));
     }
@@ -276,6 +277,7 @@ export function addHp(game: Game, healer: Player, target: Player, hp: number): n
   const gain = target.dead ? 0 : Math.min(target.eff.maxHp - target.hp, hp);
   if (!(gain > 0)) return 0;
   trialAdd(game, healer, 'healed', gain);
+  if (healer !== target) game.party.noteSupport(healer.key);
   target.hp += gain;
   if (gain >= 1) game.sendNear(target.x, target.y, { t: 'fx', kind: 'heal', x: round2(target.x), y: round2(target.y), amount: Math.round(gain) }, zoneOf(target));
   return gain;

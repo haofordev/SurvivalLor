@@ -399,6 +399,7 @@ export class LairSystem {
     const total = [...run.damage.values()].reduce((a, b) => a + b, 0);
     const eligible = new Set<string>();
     if (total > 0) for (const [key, dealt] of run.damage) if (dealt >= LAIR_REWARD_MIN_SHARE * total) eligible.add(key);
+    if (run.at) for (const key of game.party.shares(run.damage, LAIR_REWARD_MIN_SHARE * total, run.at.zone, run.at.x, run.at.y)) if (total > 0) eligible.add(key);
     for (const key of inside) if (run.hitters.has(key)) eligible.add(key);
     if (extraEligible) eligible.add(extraEligible);
     for (const k of eligible) {
@@ -416,6 +417,7 @@ export class LairSystem {
     const names = [...eligible].map((k) => game.players.get(k)?.display ?? k);
     game.systemChat(`🔥 ${site.name} đã bị dọn sạch${names.length ? ` bởi ${names.join(', ')}` : ''}! ${theme.icon} ${theme.dungeon} đã mở.`);
     (game as unknown as { quests?: QuestsLike }).quests?.onLairCleared(site.id, [...eligible]);
+    game.party.quests.onLairCleared([...eligible], site.danger);
     this.markDirty(site.id);
     log(`Lair ${site.id} (${site.name}) cleared; eligible: ${[...eligible].join(', ') || 'nobody'}`);
   }

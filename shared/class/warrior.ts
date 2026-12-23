@@ -161,11 +161,11 @@ const classes: ClassSpec[] = [
     strengths: ['Một nhát mạnh nhất dòng', 'Đỡ và phản đòn'], weaknesses: ['Đánh bầy đông rất chậm', 'Trượt chiêu lớn là mất hết Kiếm ý'],
     weapons: ['greatsword', 'sword'], gear: 'Sức mạnh, sát thương chí mạng, thủ',
     attrs: { str: 3, vit: 1, end: 1 }, growth: g(1.2, 0.3, 0.5, 0, 0.4),
-    passive: { name: 'Tâm tĩnh', icon: '🧘', desc: 'Sát thương chí mạng +15%, 8% cơ hội đỡ đòn khi có khiên hoặc vũ khí hai tay cận chiến.', mods: { critDmg: 0.15, block: 0.08 } },
+    passive: { name: 'Tâm tĩnh', icon: '🧘', desc: 'Sát thương chí mạng +5%, 8% cơ hội đỡ đòn khi có khiên hoặc vũ khí hai tay cận chiến.', mods: { critDmg: 0.05, block: 0.08 } },
     resourceMods: { gain: { block: 3 } },
     starts: ['saint_riposte'], skills: ['saint_riposte', 'verdant_judgment'],
     upgrades: [
-      { skill: 'sword_draw', mult: 1.25, desc: 'Rút kiếm: nhát kế tiếp mạnh hơn 25%.' },
+      { skill: 'sword_draw', mult: 1.1, desc: 'Rút kiếm: nhát kế tiếp mạnh hơn 10%.' },
       { skill: 'execution', mult: 1.15, cd: 0.8, desc: 'Kết liễu: sát thương +15%, hồi nhanh hơn 20%.' },
     ],
     needs: { trial: { kind: 'elite', n: 12 } },
@@ -565,8 +565,8 @@ const skills: SkillSpec[] = [
   },
   {
     id: 'verdant_judgment', tree: 'sword_saint', name: 'Phán quyết đại ngàn', icon: '⚔️', tier: 'A', kind: 'active', unlockLevel: 38, needs: 'melee', target: 'enemy',
-    desc: 'Tiêu hết Kiếm ý cho đúng một nhát ×2,4, mỗi Kiếm ý thêm 8% (10 điểm: ×4,3). Lên boss thêm ×1,2.',
-    cooldown: 16, stamina: 5, mult: 2.4, bossMult: 1.2, spend: { points: 'all', perPoint: 0.08 }, castMs: 600, fx: 'steel',
+    desc: 'Tiêu hết Kiếm ý cho đúng một nhát ×1,8, mỗi Kiếm ý thêm 8% (10 điểm: ×3,2). Lên boss thêm ×1,2.',
+    cooldown: 16, stamina: 5, mult: 1.8, bossMult: 1.2, spend: { points: 'all', perPoint: 0.08 }, castMs: 600, fx: 'steel',
   },
   // ---------------------------------------------------------------- blood berserker
   {

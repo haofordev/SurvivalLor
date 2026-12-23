@@ -22,10 +22,12 @@ import {
   houseLayout,
   houseStairs,
 } from '../../../shared/index';
-import type { BuildingType, C2S, Cost, HouseRight, HouseState, Inventory, ItemId, PlayerListEntry } from '../../../shared/index';
+import type { BuildingState, BuildingType, C2S, Cost, HouseRight, HouseState, Inventory, ItemId, PlayerListEntry } from '../../../shared/index';
 import { el } from '../util/dom';
+import { FundBox, withFund } from './fund';
 import { costChips } from './items';
 import { Panel } from './panel';
+import { ShareBox, shareSummary, type ShareDeps } from './share';
 import './house.css';
 
 export interface HouseDeps {
@@ -45,6 +47,11 @@ export interface HouseDeps {
   openBuild(): void;
   showOnMap(): void;
   repairMult(): number;
+  share: ShareDeps;
+  /** Own buildings here that can be shared one by one. */
+  shareables(): BuildingState[];
+  /** Somebody else's house we are in and may use. */
+  visiting(): { core: string; owner: string; level: number; fund: Cost | undefined } | null;
 }
 
 type Tab = 'home' | 'guests';
@@ -99,17 +106,33 @@ export class HousePanel extends Panel {
   private tab: Tab = 'home';
   private sig = '';
   private guestPick = '';
+  private sharePick = '';
+  /** Showing the fund of the house we visit instead of the own house. */
+  private visit = false;
+  private readonly fund: FundBox;
+  private readonly share: ShareBox;
+  private readonly title = this.root.querySelector('.panel-title') as HTMLElement;
 
   constructor(
     private readonly deps: HouseDeps,
     onClose: () => void,
   ) {
     super('🏠 Nhà của bạn', 'panel-house', onClose);
+    this.fund = new FundBox({ getInv: deps.getInv, send: deps.send });
+    this.share = new ShareBox(deps.share, false);
     this.body.append(this.content);
+  }
+
+  /** "🤝 Góp" in somebody else's house. */
+  openVisit(): void {
+    this.show();
+    this.visit = true;
+    this.refresh(true);
   }
 
   override show(): void {
     this.tab = 'home';
+    this.visit = false;
     super.show();
     this.deps.send({ t: 'players' }); // names for the guest list
     this.refresh(true);
@@ -117,12 +140,39 @@ export class HousePanel extends Panel {
 
   refresh(force = false): void {
     if (!this.isOpen) return;
-    const h = this.deps.getHouse();
     const inv = this.deps.getInv();
+    const v = this.visit ? this.deps.visiting() : null;
+    const title = v ? `🤝 Góp nâng cấp nhà ${v.owner}` : '🏠 Nhà của bạn';
+    if (this.title.textContent !== title) this.title.textContent = title;
+    if (this.visit) {
+      if (!v) return this.hide();
+      const to = v.level < HOUSE_MAX_LEVEL ? HOUSE_LEVELS[v.level + 1] : null;
+      this.fund.set({ id: v.core, to: v.level + 1, cost: to?.cost ?? null, fund: v.fund, own: false, why: '' });
+      const vs = `visit|${v.core}|${v.level}`;
+      if (!force && vs === this.sig) return;
+      this.sig = vs;
+      this.content.replaceChildren(
+        el('div', { class: 'hs-next-head' }, [el('b', { text: to ? `Cấp ${v.level + 1}: ${to.name}` : `Nhà cấp ${v.level}` }), to ? el('span', { class: 'muted', text: to.adds }) : null]),
+        this.fund.root,
+        el('div', {}, [el('button', { class: 'btn btn-small', text: '🏠 Xem nhà của tôi', onclick: () => {
+          this.visit = false;
+          this.refresh(true);
+        } })]),
+      );
+      return;
+    }
+    const h = this.deps.getHouse();
     const next = h && h.level < HOUSE_MAX_LEVEL ? HOUSE_LEVELS[h.level + 1] : null;
     const mats = [...Object.keys(next?.cost ?? {}), ...Object.keys(HOUSE_REPAIR)] as ItemId[];
     const have = mats.map((m) => inv.reduce((n, s) => n + (s?.item === m ? s.qty : 0), 0)).join();
-    const people = this.tab === 'guests' ? this.deps.players().map((p) => `${p.name}${p.nick ?? ''}${p.online ? 1 : 0}`).join() : '';
+    if (h) this.fund.set({ id: h.core, to: h.level + 1, cost: next?.cost ?? null, fund: h.fund, own: true, why: this.deps.here() ? '' : 'Đứng ở cửa nhà hoặc trong nhà để góp.' });
+    const shares = this.tab === 'guests' ? this.deps.shareables() : [];
+    if (shares.length) {
+      if (!shares.some((b) => b.id === this.sharePick)) this.sharePick = shares[0].id;
+      this.share.set(this.sharePick);
+      this.share.refresh();
+    }
+    const people = this.tab !== 'guests' ? '' : shares.map((b) => `${b.id}${shareSummary(b)}`).join() + this.deps.players().map((p) => `${p.name}${p.nick ?? ''}${p.online ? 1 : 0}`).join();
     const sig = `${JSON.stringify(h)}|${this.tab}|${have}|${this.deps.playerLevel()}|${this.deps.here()}|${this.deps.inside()}|${this.deps.built()}|${people}`;
     if (!force && sig === this.sig) return;
     // An open drop-down must not be rebuilt under the finger.
@@ -195,7 +245,8 @@ export class HousePanel extends Panel {
     );
     if (next) {
       const lowLevel = d.playerLevel() < next.level;
-      const poor = !canAfford(inv, next.cost);
+      const all = withFund(inv, h.fund);
+      const poor = !canAfford(all, next.cost);
       const unlocks = (Object.entries(HOUSE_NEED) as [BuildingType, number][]).filter(([, n]) => n === lv).map(([t]) => BUILDINGS[t].name);
       const why = !here ? 'Đứng ở cửa nhà hoặc trong nhà để nâng cấp' : lowLevel ? `Cần nhân vật cấp ${next.level}` : poor ? 'Chưa đủ nguyên liệu' : '';
       out.push(
@@ -206,12 +257,14 @@ export class HousePanel extends Panel {
             el('li', { text: `Máu nhà ${def.hp} → ${next.hp}` }),
             unlocks.length ? el('li', { text: `Đặt được: ${unlocks.join(', ')}` }) : null,
           ]),
-          el('div', { class: 'hs-cost' }, [costChips(next.cost, inv)]),
+          el('div', { class: 'hs-cost' }, [costChips(next.cost, all)]),
           el('div', { class: 'hs-row' }, [
             el('span', { class: 'hs-grow muted', text: why || 'Đồ đạc trong nhà giữ nguyên chỗ.' }),
             el('button', { class: 'btn btn-primary', text: '⬆️ Nâng cấp', disabled: !!why, onclick: () => d.send({ t: 'houseUpgrade' }) }),
           ]),
         ]),
+        el('div', { class: 'section-title', text: '🤝 Góp nguyên liệu' }),
+        this.fund.root,
       );
     } else out.push(el('div', { class: 'hs-next' }, [el('b', { text: '👑 Nhà đã đạt cấp cao nhất' })]));
     out.push(el('div', { class: 'hint', text: `Đất riêng ${HOME_CLAIM_RADIUS} ô quanh nhà: người lạ không xây được. Công trình: ${d.built()}/${BUILD_LIMIT}.` }));
@@ -269,6 +322,17 @@ export class HousePanel extends Panel {
       });
       out.push(el('div', { class: 'hs-guest' }, [pick, el('button', { class: 'btn btn-primary btn-small', text: '➕ Mời', onclick: () => d.send({ t: 'houseAccess', guest: { name: this.guestPick, right: 'use' } }) })]));
     } else if (!free.length) out.push(el('div', { class: 'hint', text: keys.length ? 'Đã mời hết mọi người.' : 'Chưa có người chơi nào khác để mời.' }));
+    const own = d.shareables();
+    if (own.length) {
+      const pick = el('select', { class: 'hs-grow hs-share-pick' }, own.map((b) => el('option', { value: b.id, text: `${BUILDINGS[b.type].name}${b.lvl && b.lvl > 1 ? ` cấp ${b.lvl}` : ''}: ${shareSummary(b)}`, selected: b.id === this.sharePick })));
+      pick.addEventListener('change', () => {
+        this.sharePick = pick.value;
+        pick.blur();
+        this.share.set(this.sharePick);
+        this.refresh(true);
+      });
+      out.push(el('div', { class: 'section-title', text: 'Chia sẻ từng món' }), el('div', { class: 'hs-guest' }, [pick]), this.share.root);
+    }
     out.push(el('div', { class: 'hint' }, (Object.keys(RIGHT_NAMES) as HouseRight[]).map((r) => el('div', { text: `${RIGHT_NAMES[r][0]}: ${RIGHT_NAMES[r][1]}.` }))));
     return out;
   }
