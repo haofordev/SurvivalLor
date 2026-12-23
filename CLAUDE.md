@@ -204,6 +204,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 - Tin hệ thống trong chat chiếm chỗ, người dùng yêu cầu ngày 2026-12-23 ("only appear somewhere or hidden and can turn on because it took too much space"): `hudPrefs.news` (`compact` / `off` / `full`), nút 📢 trong `client/src/ui/chat.ts`. Do tôi (Claude) tự chọn, người dùng chưa duyệt: mặc định Thu gọn, 5 giây, tin thị trấn và tổ đội vẫn ở khung chat.
 
+- Chỉ đường mất xu mà không thấy gì, người dùng báo ngày 2026-12-23: người chỉ đường đứng trong nhà, mà server chỉ báo cho người ở ngoài trời. Đã sửa; thêm mũi tên 📍 và nút "Dẫn đường tới đây" trên bản đồ M (`client/src/game/guide.ts`, lưu trong trình duyệt). Do tôi (Claude) tự chọn, người dùng chưa duyệt: mỗi lúc một nơi, tự tắt khi tới.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.

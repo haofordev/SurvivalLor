@@ -13,6 +13,7 @@
  * - On a dungeon / lair floor (scene.dungeon) the map is that floor: walls, floor, exit and stairs; no fog.
  * Hidden places are never drawn before they are in game.atlas (the server does not send them).
  */
+import { currentGuide, setGuide } from '../game/guide';
 import {
   DUNGEON_FLOORS,
   lairLevel,
@@ -992,7 +993,7 @@ export class MapPanel extends Panel {
     const s = this.mm.scene;
     const a = s.atlas;
     if (!sel || !a) return;
-    const sig = `${sel.kind}|${sel.id}|${a.version}`;
+    const sig = `${sel.kind}|${sel.id}|${a.version}|${currentGuide()?.id ?? ''}`;
     if (sig === this.cardSig) return;
     this.cardSig = sig;
     let content: HTMLElement[] | null = null;
@@ -1086,6 +1087,8 @@ function locationCard(l: MapLocation, a: ClientAtlas, s: MapScene): HTMLElement[
   const qs = questsAt(a, l.id, l.lairs ?? []);
   if (qs.length) out.push(el('div', { class: 'map-card-sub', text: '📜 Nhiệm vụ ở đây' }), ...qs.map(questLine));
   if (l.desc) out.push(el('div', { class: 'map-card-desc', text: l.desc }));
+  const led = currentGuide()?.id === l.id;
+  out.push(el('button', { class: 'btn btn-small', type: 'button', text: led ? '✖ Bỏ dẫn đường' : '📍 Dẫn đường tới đây', onclick: () => setGuide(led ? null : l) }));
   return out;
 }
 
@@ -1114,7 +1117,7 @@ function lairCard(lr: LairState, a: ClientAtlas, s: MapScene): HTMLElement[] {
   else if (cleared) out.push(row('Phần thưởng', 'Chỉ người góp sức khi phá ổ'));
   const qs = a.quests.filter((q) => q.status !== 'done' && q.target === lr.id);
   if (qs.length) out.push(el('div', { class: 'map-card-sub', text: '📜 Nhiệm vụ' }), ...qs.map(questLine));
-  out.push(el('div', { class: 'map-card-desc', text: cleared ? (th?.reveal ?? '') : 'E ở cửa ổ để vào. Hoàn thành mục tiêu và hạ Chúa ổ để phá ổ: ai góp sức đều nhận thưởng riêng.' }));
+  out.push(el('div', { class: 'map-card-desc', text: cleared ? (th?.reveal ?? '') : '[[interact]] ở cửa ổ để vào. Hoàn thành mục tiêu và hạ Chúa ổ để phá ổ: ai góp sức đều nhận thưởng riêng.' }));
   return out;
 }
 

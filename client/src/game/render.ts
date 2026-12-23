@@ -80,6 +80,7 @@ import type { LiveNpcs } from './npcs';
 import { ICON, itemIcon } from './art/icons';
 import { FIXTURE_TOP, PROP_K, fixtureSprite, fixtureStage, isPixelNode, isPixelProp, pixelNodeSprite, propLook, propsFrame, structureIdle, structureSprite } from './art/props';
 import { furnSprite } from './art/furniture';
+import { currentGuide } from './guide';
 import { minionHalfW, minionTop } from './art/minions';
 import { beastIcon } from './art/beasts';
 import { tintOf, type PixelSprite } from './art/raster';
@@ -2560,6 +2561,8 @@ export class Renderer implements EyeSink {
     for (const al of sc.live.alerts.values()) {
       if (Math.hypot(al.x - sc.self.x, al.y - sc.self.y) <= SETTLE_ARROW_RANGE) this.edgeArrow(sc, al.x, al.y, '🔔', al.kind === 'raid' ? '#ff5a46' : '#ffb04a', '');
     }
+    const to = currentGuide();
+    if (to) this.edgeArrow(sc, to.x + 0.5, to.y + 0.5, '📍', '#ffd24a', `${to.name.length > 18 ? `${to.name.slice(0, 17)}…` : to.name} · `);
     const home = sc.home;
     if (home) this.edgeArrow(sc, home.x + 0.5, home.y + 0.5, '🏠', '#7fe07a', 'Nhà · ');
     if (!home) return;

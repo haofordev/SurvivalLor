@@ -276,13 +276,13 @@ export class ExploreSystem {
   }
 
   /** Sends locationFound for `loc` to one session (its lairs and NPCs as that player sees them). */
-  private sendFound(s: Session, p: Player, loc: MapLocation, by?: string): void {
+  private sendFound(s: Session, p: Player, loc: MapLocation, by?: string, guide = false): void {
     const st = this.state(s);
     st.locs.add(loc.id);
     const lairs = this.lairViews(p, loc.id);
     for (const l of lairs) st.lairs.add(l.id);
     const npcs = this.game.npcs.views(p).filter((n) => n.loc === loc.id);
-    this.game.send(s, { t: 'locationFound', loc, ...(by ? { by } : {}), ...(lairs.length ? { lairs } : {}), ...(npcs.length ? { npcs } : {}) });
+    this.game.send(s, { t: 'locationFound', loc, ...(by ? { by } : {}), ...(guide ? { guide: true as const } : {}), ...(lairs.length ? { lairs } : {}), ...(npcs.length ? { npcs } : {}) });
     this.game.npcs.ai.sendFixtures(s, p, loc.id);
   }
 
@@ -300,13 +300,17 @@ export class ExploreSystem {
   /**
    * Makes a location known to p (scout, quest, Old map, admin): not counted as found. Notifies p and online town mates
    * who did not know it. Returns false when p already knew it (or it does not exist).
+   * `guide`: they were told the way (arrow). Somebody inside a building or a dungeon hears of the place only; its lairs and NPCs come with
+   * the next open-world welcome.
    */
-  reveal(p: Player, locId: string, by?: string): boolean {
+  reveal(p: Player, locId: string, by?: string, guide = false): boolean {
     const loc = this.atlas?.locationById.get(locId);
     if (!loc || this.knows(p, locId)) return false;
     const before = this.circle(p).filter((c) => !this.knows(c.p, locId));
     p.known.add(locId);
-    for (const c of before) this.sendFound(c.s, c.p, loc, c.p === p ? by : by ?? p.display);
+    for (const c of before) this.sendFound(c.s, c.p, loc, c.p === p ? by : by ?? p.display, guide && c.p === p);
+    const own = p.dungeon ? this.game.sessionOf(p.key) : undefined;
+    if (own?.inWorld) this.game.send(own, { t: 'locationFound', loc, ...(by ? { by } : {}), ...(guide ? { guide: true as const } : {}) });
     log(`${p.name} learned of ${loc.name} (${locId})${by ? ` from ${by}` : ''}`);
     return true;
   }
@@ -444,7 +448,7 @@ export class ExploreSystem {
     if (!slot || slot.item !== 'old_map') return;
     slot.qty -= 1;
     if (slot.qty <= 0) p.inv[slotIndex] = null;
-    this.reveal(p, loc.id, 'Bản đồ cũ');
+    this.reveal(p, loc.id, 'Bản đồ cũ', true);
     this.game.toast(s, `🗺️ Bản đồ cũ chỉ tới ${loc.name}, ${directionText(p.x, p.y, loc.x, loc.y)}`);
   }
 

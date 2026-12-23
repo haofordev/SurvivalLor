@@ -1187,7 +1187,7 @@ export type S2C =
   /** Newly explored cells (by the player or a town mate). */
   | { t: 'explore'; cells: number[] }
   /** A location became known (by: who found it when a town mate / NPC / map revealed it), with its lairs and NPCs. */
-  | { t: 'locationFound'; loc: MapLocation; by?: string; lairs?: LairState[]; npcs?: NpcState[] }
+  | { t: 'locationFound'; loc: MapLocation; by?: string; /** Told where it is (scout, Old map): the client points the way there. */ guide?: true; lairs?: LairState[]; npcs?: NpcState[] }
   /** A known lair changed (status, inside, left, claimable / claimed for this player). */
   | { t: 'lair'; lair: LairState }
   /** A bridge changed (repaired). */

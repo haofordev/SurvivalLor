@@ -236,6 +236,7 @@ import { SkillBar, SkillPanel, placeOnBar, skillCostText, type SkillSlotView } f
 import { TalentPanel } from '../ui/talents';
 import { TalentWheel } from '../ui/wheel';
 import { toast } from '../ui/toast';
+import { checkGuide, currentGuide, loadGuide } from './guide';
 import { hideTip } from '../ui/tooltip';
 import { TownPanel, type PendingInvite } from '../ui/town';
 import { TradePanel } from '../ui/trade';
@@ -709,6 +710,7 @@ export class Game implements Scene {
     this.skillCdAt = t0;
 
     loadBindings(this.status.username);
+    loadGuide(this.status.username);
     setTouchNames(isTouchDevice());
     this.combat = this.makeCombat();
     // DOM
@@ -2039,6 +2041,8 @@ export class Game implements Scene {
   private update(dt: number, now: number): void {
     const typing = isTyping();
     const keys = this.input.keys;
+    const led = currentGuide();
+    if (led && !this.world.room && !this.dungeon && checkGuide(this.self.x, this.self.y, this.atlas.locations)) toast(`📍 Đã tới ${led.name}`);
 
     // Movement prediction (same collision code as the server). Keys are screen directions (W = up the screen);
     // screenDirToWorld turns them into a unit world vector, so speed, collision and POS stay in world tiles.

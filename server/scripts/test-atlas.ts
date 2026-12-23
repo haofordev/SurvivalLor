@@ -593,7 +593,16 @@ check('scout reveal: costs coins, prefers a hidden place with an active lair', (
   msg(E, { t: 'npcService', npc: 'np3', service: 'reveal' });
   assert(E.p.known.has('L2'), `revealed ${[...E.p.known]}`);
   assert(countItem(E.p.inv, 'coin') === 0 && E.p.found === 0, 'cost / found');
-  assert(of(E, 'locationFound').some((m) => m.loc.id === 'L2' && m.by === 'Trinh sát Hùng'), 'no locationFound');
+  assert(of(E, 'locationFound').some((m) => m.loc.id === 'L2' && m.by === 'Trinh sát Hùng' && m.guide), 'no locationFound');
+  assert(of(E, 'npcDialog').some((m) => m.text.includes('đánh dấu lên bản đồ')), 'the scout says nothing');
+  // The same from inside a building (scouts work indoors): the buyer is told at once.
+  const more = game.npcs.revealCandidates(E.p)[0];
+  if (more) {
+    E.p.dungeon = { id: 'st_x', floor: 1, backX: 40.5, backY: 40.5 };
+    game.explore.reveal(E.p, more, 'Trinh sát Hùng', true);
+    E.p.dungeon = undefined;
+    assert(of(E, 'locationFound').some((m) => m.loc.id === more && m.guide), 'nothing sent to a buyer indoors');
+  }
   // Medic: costs level × MEDIC_COST_PER_LEVEL, full hp.
   E.p.hp = 1;
   give(E.p, [['coin', MEDIC_COST_PER_LEVEL * E.p.level]]);

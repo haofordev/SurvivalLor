@@ -4,6 +4,12 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-23 · Chỉ đường tới nơi bí mật
+
+- **Sửa lỗi:** trả xu cho trinh sát ở trong nhà mà không thấy gì xảy ra. Giờ họ nói rõ nơi đó ở đâu và có thông báo ngay. Những nơi bạn đã trả xu trước đây vẫn được đánh dấu trên bản đồ (M).
+- **Mũi tên 📍** ở mép màn hình dẫn tới nơi vừa được chỉ, kèm khoảng cách. Tới nơi thì tự tắt.
+- Trong bản đồ M, bấm một địa điểm bất kỳ rồi chọn **📍 Dẫn đường tới đây**, hoặc bỏ dẫn đường.
+
 ## 2026-12-23 · Tin thế giới gọn hơn
 
 - Tin hệ thống (ai vào game, thời tiết, boss, sự kiện) không còn chiếm khung chat: chỉ hiện **một dòng nhỏ trong 5 giây** cạnh nút 📢 ở góc dưới trái.

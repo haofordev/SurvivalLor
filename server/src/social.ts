@@ -533,7 +533,7 @@ export class SocialSystem {
     const hint = `${loc.name}, ${directionText(at.x, at.y, loc.x, loc.y)}`;
     if (relLevel(rec.points) < RUMOR_REVEAL_LEVEL || rec.rumorDay === this.day) return { hint, marked: false };
     rec.rumorDay = this.day;
-    return { hint, marked: this.game.explore.reveal(p, loc.id, n.name) };
+    return { hint, marked: this.game.explore.reveal(p, loc.id, n.name, true) };
   }
 
   handleGift(s: Session, p: Player, m: Msg): void {

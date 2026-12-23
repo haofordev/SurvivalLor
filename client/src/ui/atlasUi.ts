@@ -17,6 +17,7 @@
  * `game` is the Game: atlasUi reads `atlas` (ClientAtlas, `version` bumped on every change) and `self` (position).
  * It never writes game.atlas; it keeps its own copy of the last quest list.
  */
+import { setGuide } from '../game/guide';
 import { REGIONS } from '../../../shared/index';
 import type { BridgeState, C2S, LairState, MapLocation, NoteState, NpcLive, NpcState, QuestView, S2C, SelfState } from '../../../shared/index';
 import { el } from '../util/dom';
@@ -174,7 +175,7 @@ export function onQuests(game: AtlasGame, list: QuestView[]): void {
     s.qStatus.set(q.id, q.status);
     if (first || was === q.status) continue;
     if (q.status === 'ready') showCard(`✔ Xong nhiệm vụ: ${q.title}`, `Về gặp ${q.giverName} để nhận thưởng`, 'quest');
-    else if (q.status === 'active' && was === 'offer') showCard(`📜 Nhận nhiệm vụ: ${q.title}`, 'L: sổ nhiệm vụ', 'quest');
+    else if (q.status === 'active' && was === 'offer') showCard(`📜 Nhận nhiệm vụ: ${q.title}`, '[[quests]]: sổ nhiệm vụ', 'quest');
   }
   s.quests?.refresh(true);
   s.npc?.refresh(true);
@@ -193,7 +194,8 @@ export function onLocationFound(game: AtlasGame, msg: LocationFoundMsg): void {
   void game;
   const l = msg.loc;
   const rg = REGIONS[l.region];
-  showCard(`📍 Khám phá: ${l.name}`, `${rg ? `${rg.icon} ${rg.name}` : ''}${msg.by ? ` · ${msg.by} tìm thấy` : ''}`, 'found');
+  showCard(`📍 Khám phá: ${l.name}`, `${rg ? `${rg.icon} ${rg.name}` : ''}${msg.by ? ` · ${msg.by} ${msg.guide ? 'chỉ đường' : 'tìm thấy'}` : ''}${msg.guide ? ' · đi theo mũi tên 📍' : ''}`, 'found');
+  if (msg.guide) setGuide(l);
   for (const lr of msg.lairs ?? []) onLairEvent(game, lr);
 }
 
@@ -202,7 +204,7 @@ export function onLairEvent(game: AtlasGame, lair: LairState): void {
   const was = s.claim.get(lair.id);
   const now = !!lair.claimable;
   s.claim.set(lair.id, now);
-  if (now && was === false) showCard(`🎁 Phần thưởng ổ quái đang chờ bạn`, `ở cửa ${lair.name} (E để nhận)`, 'claim');
+  if (now && was === false) showCard(`🎁 Phần thưởng ổ quái đang chờ bạn`, `ở cửa ${lair.name} ([[interact]] để nhận)`, 'claim');
 }
 
 export function openQuestLog(game: AtlasGame): void {

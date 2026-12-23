@@ -285,8 +285,11 @@ export class NpcSystem {
     }
     const cost = this.price(p, n, SCOUT_REVEAL_COST);
     if (!this.pay(s, p, cost)) return;
-    this.game.explore.reveal(p, loc.id, n.name);
-    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(this.outdoor(n).x, this.outdoor(n).y, loc.x, loc.y)}." (−${cost} 🟡)`);
+    this.game.explore.reveal(p, loc.id, n.name, true);
+    const way = `${loc.name}, ${directionText(this.outdoor(n).x, this.outdoor(n).y, loc.x, loc.y)}`;
+    this.game.toast(s, `🧭 ${n.name}: "${way}." (−${cost} 🟡)`);
+    const { mood } = this.game.social.greeting(p, n);
+    this.game.send(s, this.dialog(n, p, { line: { text: `Tôi đánh dấu lên bản đồ cho rồi: ${way}. Ra ngoài cứ đi theo mũi tên 📍 là tới.`, mood } }));
   }
 
   /** The living NPCs, then S2C npcs again to sessions whose marks changed. */
