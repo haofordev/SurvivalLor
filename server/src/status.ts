@@ -333,9 +333,9 @@ export function monsterMoveMult(m: Monster, now: number): number {
   return statusMoveMult(m.status, now);
 }
 
-/** Stunned or frozen: cannot attack or move. */
+/** Stunned, frozen or staggered (action.ts): cannot attack or move. */
 export function monsterDisabled(m: Monster, now: number): boolean {
-  return statusDisabled(m.status, now);
+  return statusDisabled(m.status, now) || (m.stagUntil ?? 0) > now;
 }
 
 /** The player key a taunted monster must attack, while the taunt lasts. */

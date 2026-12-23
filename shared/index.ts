@@ -49,4 +49,6 @@ export * from './wheel'; // the two awakening wheels: slices and spin physics (2
 export * from './protection'; // protected time while creating a character / awakening (2026-12-21)
 export * from './zones'; // rework phase 5: ten world zones, gates, waystones, hazards
 export * from './npcSocial'; // rework phase 7: NPC personas, relationships, dating, workshops, ferry
+export * from './action'; // action combat 2026-12-23: action states, move sets, dodge, guard, stagger, perks
+export * from './weaponArts'; // one skill per weapon category (key Q)
 export * from './bestiary'; // rework phase 6: elements, monster families, zone fauna, zone bosses

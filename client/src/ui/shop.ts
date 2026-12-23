@@ -116,7 +116,7 @@ export class ShopPanel extends Panel {
       this.list,
       el('div', {
         class: 'hint',
-        text: `Mỗi thương nhân bán đồ của vùng mình: đi nhiều nơi để có giá tốt. Mỗi lần mua hoặc bán tối đa ${SHOP_MAX_QTY} cái. Mua bán với người chơi khác thì vào Chợ (K).`,
+        text: `Mỗi thương nhân bán đồ của vùng mình: đi nhiều nơi để có giá tốt. Mỗi lần mua hoặc bán tối đa ${SHOP_MAX_QTY} cái. Mua bán với người chơi khác thì vào Chợ ([[market]]).`,
       }),
     );
   }

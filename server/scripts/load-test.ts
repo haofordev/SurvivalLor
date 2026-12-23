@@ -260,7 +260,7 @@ async function play(b: Bot, home: { x: number; y: number }, gate: string, coreId
         else if (now >= nextHit) {
           nextHit = now + 650;
           b.hits++;
-          b.send({ t: 'hit', id: near.m.id });
+          b.send({ t: 'attack', a: b.dir });
         }
       } else b.walk(home, real, false, true);
       continue;

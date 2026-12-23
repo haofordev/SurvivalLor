@@ -155,7 +155,7 @@ await check('new character: no talents, no wheel, 0 essence, STARTER_SKILLS at l
 await check('save round trip: tiers, base, wheel, essence, skills; junk talents and skills dropped', () => {
   const p = playerFromSave('r', { name: 'r', level: 6, talents: { lumberjack: 'E', vitality: 'A', nope: 'A', miner: 3 }, talentBase: { vitality: 'A' }, wheel: { talent: 'vitality', tier: 'A' }, wheelSeen: true, essence: 9, line: ['warrior'], skills: { heavy_strike: 3, second_wind: 1, taunt: 1, nope: 1 }, skillBar: ['heavy_strike', 'taunt', null, null] } as never, world);
   assert(p.talents.lumberjack === 'E' && p.talents.vitality === 'A' && Object.keys(p.talents).length === 2 && p.essence === 9, `tiers ${JSON.stringify(p.talents)} ${p.essence}`);
-  assert(p.skills.heavy_strike === 3 && !p.skills.taunt && p.skills.second_wind === 1 && p.skillBar.join() === 'heavy_strike,,,', `skills ${JSON.stringify(p.skills)}`);
+  assert(p.skills.heavy_strike === 3 && !p.skills.taunt && p.skills.second_wind === 1 && p.skillBar.join() === 'heavy_strike,,,,', `skills ${JSON.stringify(p.skills)}`);
   assert(talentEffects(p.talents, p.level).maxHp > talentEffects({}, p.level).maxHp, 'vitality tier has no effect');
   const save = JSON.parse(JSON.stringify(playerToSave(p)));
   assert(!('talentV' in save) && !('storyV' in save) && !('innate' in save), `save ${JSON.stringify(save).slice(0, 120)}`);

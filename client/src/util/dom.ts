@@ -1,4 +1,5 @@
 /** Tiny DOM helpers (no framework). */
+import { withKeys } from '../game/bindings';
 
 type Child = Node | string | null | undefined | false;
 type Props = Record<string, unknown>;
@@ -17,7 +18,8 @@ export function el<K extends keyof HTMLElementTagNameMap>(
     const v = props[key];
     if (v === undefined || v === null || v === false) continue;
     if (key === 'class') e.className = String(v);
-    else if (key === 'text') e.textContent = String(v);
+    else if (key === 'text') e.textContent = withKeys(String(v)); // [[action]] = the player's key
+    else if (key === 'title') e.title = withKeys(String(v));
     else if (key.startsWith('on') && typeof v === 'function') e.addEventListener(key.slice(2), v as EventListener);
     else if (key in e) (e as unknown as Record<string, unknown>)[key] = v;
     else e.setAttribute(key, String(v));

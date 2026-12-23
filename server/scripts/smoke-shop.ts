@@ -132,7 +132,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     const drop: ItemId = kind === 'tree' ? 'wood' : 'stone';
     const before = count(drop);
     const mark = shopper.mark();
-    shopper.send({ t: 'hit', id: node.id });
+    shopper.send({ t: 'gather', id: node.id });
     const me = await shopper.waitMe((x) => countItem(x.inv, drop) > before, { since: mark });
     await sleep(800); // tool cooldown before any next hit
     return countItem(me.inv, drop) - before;
@@ -447,7 +447,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
       }
       await holdFor(n.kind);
       const held = shopper.me!.inv[shopper.me!.sel]?.item ?? null;
-      shopper.send({ t: 'hit', id: n.id });
+      shopper.send({ t: 'gather', id: n.id });
       await sleep(hitCooldown(held, eff(me)) * 1000 + 60);
     }
     const toasts = [...new Set(shopper.msgs.slice(spendMark).filter((m) => m.t === 'toast').map((m) => (m as { text: string }).text))];

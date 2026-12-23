@@ -542,7 +542,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       await mayor.waitMe((x) => x.sel === slot, { since: m1 });
       const arrows = countItem(mayor.me!.inv, 'arrow');
       const m2 = mayor.mark();
-      mayor.send({ t: 'hit', id: raider.id });
+      mayor.send({ t: 'attack', a: Math.atan2(raider.y - mayor.pos.y, raider.x - mayor.pos.x) });
       await mayor.waitFor('fx', (f) => f.kind === 'arrow' && (f.dur ?? 0) > 0, { since: m2 });
       await mayor.waitMe((x) => countItem(x.inv, 'arrow') === arrows - 1, { since: m2 });
       bow = `arrow at ${raider.id}`;

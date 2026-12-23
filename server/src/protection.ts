@@ -23,7 +23,7 @@ const STILL = 0.5;
 
 /** Messages that end the protection at once: whoever can do these is playing, not choosing. */
 export const ENDS_PROTECTION = new Set([
-  'hit', 'skill', 'build', 'buildRepair', 'demolish', 'place', 'struct', 'treasureOpen', 'chestTake', 'lairEnter', 'dungeonEnter', 'dungeonDown', 'fixtureRepair', 'bridgeRepair',
+  'attack', 'gather', 'skill', 'build', 'buildRepair', 'demolish', 'place', 'struct', 'treasureOpen', 'chestTake', 'lairEnter', 'dungeonEnter', 'dungeonDown', 'fixtureRepair', 'bridgeRepair',
 ]);
 
 export function protect(game: Game, p: Player, kind: ProtectKind, sec: number): void {

@@ -2,15 +2,12 @@
 import { sprintCapMult, sprintDrain } from './sprint'; // agent W (2026-12-18)
 import {
   CHAT_MAX_LEN,
-  HIT_RANGE,
-  HIT_STAMINA_COST,
   HOTBAR_SIZE,
   INV_SIZE,
   INV_MAX,
   invSizeFor,
   ITEMS,
   MAX_LEVEL,
-  NODES,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   RECIPES,
@@ -36,14 +33,11 @@ import {
   addItem,
   circleBlocked,
   circleHitsTile,
-  countItem,
   craftOnce,
   emptyInventory,
-  gatherPowerWith,
   gearStats,
   ownsItem,
   removeCost,
-  removeItem,
   slotLevel,
   staminaRegenPerSec,
   talentEffects,
@@ -62,11 +56,7 @@ import {
   BOAT_ITEM,
   type Mover,
   PARTY_QUEST_PER_DAY,
-  weaponStats,
   xpToNext,
-  itemLevelReq,
-  slotBlock,
-  slotBroken,
   smithNext,
   usableSlot,
   type PlanId,
@@ -82,7 +72,6 @@ import {
   type GearStats,
   type Inventory,
   type ItemId,
-  type NodeKind,
   type PlayerState,
   type SelfState,
   type Slot,
@@ -125,21 +114,19 @@ import {
   type StatusInst,
   ITEM_STATUS_SRC,
 } from '../../shared/index';
-import { wearWeapon } from './durability';
 import { sanitizeWaystones } from './waystones';
 import { newSocial, sanitizeSocial, socialToSave, type PlayerSocial, type SocialSave, type Workshop } from './social';
 import { sanitizeWards, useWard, wardView } from './hazards';
 import { deliverOwed, isPlanId, jobView, sanitizeSmith, usePlanItem, type SmithJob } from './smithing';
-import { afterAttack, afterHit, beginAttack, noteHeld } from './weaponTraits';
 import { craftView, itemName, refuseBlocks } from './stations';
-import { damagePlayer, knockbackHit, landHit, playerHit, type PlayerHitOpts } from './combat';
+import { damagePlayer } from './combat';
 import { tickResource } from './resource';
-import { applyStatus, cleanseStatus, selfStatusList, statusOnMonster, takeOpener, tickPlayerStatus, type Opener } from './status';
+import { applyStatus, cleanseStatus, selfStatusList, tickPlayerStatus } from './status';
 import { protectView, tickProtection, type Guard } from './protection';
+import { actView, dodgeAllowance, selfAct, useDodge } from './action';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { monsterRadius, type Monster } from './monsters';
-import { fireArrow } from './projectiles';
+import { monsterRadius } from './monsters';
 import { addSlot, hasKey, isInt, isNum, round1, round2, sanitizeSlotList, sanitizeSlots } from './util';
 import {
   clearActivity,
@@ -151,21 +138,20 @@ import {
   survToSave,
   tentSleep,
   tickSurvival,
-  survivalRandom,
   updateSpoilage,
   useBlueprintItem,
   waterNear,
   type SurvSave,
   type SurvState,
 } from './survival';
-import { craftIsFree, gatherYieldMult } from './talentHooks';
-import { classGatherPower, classGatherXp, classItemHeal } from './classes';
+import { craftIsFree } from './talentHooks';
+import { classItemHeal } from './classes';
 import { sanitizeTrial } from './trial';
-import { featAdd, sanitizeBiomeMask, sanitizeFeats, tickFeats } from './feats';
+import { sanitizeBiomeMask, sanitizeFeats, tickFeats } from './feats';
 import { atlasFromSave, atlasToSave, newAtlasFields } from './explore';
 import { lifeFromSave, lifeToSave, permadeathRestart, type LifeSave } from './lifecycle';
 import { useSkillScroll } from './skills';
-import { nodeState, World } from './world';
+import { World } from './world';
 import { giveXp } from './xp';
 
 // Vitals are fractions of the maxima (hunger / thirst fixed SURVIVAL_MAX, hp / stamina by level), so they take the same time at every level.
@@ -179,7 +165,6 @@ const REGEN_MIN_HUNGER = 0.5;
 const REGEN_DELAY_SEC = 5;
 /** Respawning tops hunger up to at least this fraction of its max. */
 const RESPAWN_MIN_HUNGER = 0.5;
-const HIT_TOLERANCE_MS = 50;
 const CHAT_INTERVAL_MS = 500;
 const NICK_INTERVAL_MS = 5000;
 const lastNickAt = new WeakMap<Session, number>();
@@ -247,8 +232,6 @@ export interface Player {
   stalkSafeSince: number;
   /** performance.now() of the last accepted `pos`. */
   lastPosAt: number;
-  /** performance.now() of the last accepted hit (cooldown). */
-  lastHitAt: number;
   /** simTime of the last hit (stamina regen). */
   lastHitSim: number;
   /** simTime of the last damage taken (hp regen). */
@@ -554,7 +537,6 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     stalkSent: 0,
     stalkSafeSince: -1e9,
     lastPosAt: 0,
-    lastHitAt: -1e9,
     lastHitSim: -1e9,
     lastDamageSim: -1e9,
     lastStaminaToastAt: -1e9,
@@ -797,6 +779,7 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
   const st = statusIds(p.status, now);
   const held = p.inv[p.sel];
   const wr = held && hasRarity(held.item) ? slotRarity(held) : 0;
+  const act = actView(p);
   return {
     id: p.id,
     name: p.name,
@@ -827,6 +810,7 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
     ...(p.equip.head ? { head: p.equip.head.item } : {}),
     ...(p.equip.bag ? { bag: p.equip.bag.item } : {}),
     ...(p.guard ? { guard: true as const } : {}),
+    ...(act ? { act } : {}),
   };
 }
 
@@ -836,6 +820,7 @@ export function selfState(
 ): SelfState {
   const now = base.now ?? 0;
   const status = selfStatusList(p, now);
+  const act = selfAct(p, now);
   return {
     id: p.id,
     hp: round1(p.hp),
@@ -858,6 +843,7 @@ export function selfState(
     ...(spinStage(p) ? { spin: { stage: spinStage(p)!, tier: p.wheelTier } } : {}),
     coreId: base.coreId,
     alerts: base.alerts ?? [],
+    ...(act ? { act } : {}),
     built: base.built ?? 0,
     townId: base.townId,
     goal: p.goal,
@@ -976,7 +962,6 @@ export function updateVitals(game: Game, dt: number): void {
       heldRef.set(p, held);
       refreshPower(p);
     }
-    noteHeld(p);
     tickProtection(game, p);
     tickPlayerStatus(game, p, now);
     tickResource(game, p, dt);
@@ -1041,12 +1026,13 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   // Boats, door keys and zone gates (rework phase 5): the same Mover as the client, so they work server-side too.
   const mover = moverOf(p);
   const speed = PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * sprintCapMult(game, p, m);
+  const dodge = dodgeAllowance(game, p); // a dodge moves faster than walking (action.ts)
   const ok =
     x > 0 &&
     y > 0 &&
     x < world.w &&
     y < world.h &&
-    moved <= speed * elapsed * MOVE_TOLERANCE + 0.25 &&
+    moved <= speed * elapsed * MOVE_TOLERANCE + 0.25 + dodge &&
     !circleBlocked(world, x, y, PLAYER_RADIUS, false, mover) &&
     !pathCrossesSolid(world, p.x, p.y, x, y, mover);
   if (!ok) {
@@ -1060,6 +1046,7 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   }
   p.x = x;
   p.y = y;
+  useDodge(p, moved - speed * elapsed * MOVE_TOLERANCE);
   // Only the time this move needed is used up: two messages that arrive together (Wi-Fi, phones) are both fine.
   const used = speed > 0 ? moved / speed : elapsed;
   p.lastPosAt = Math.max(now - MOVE_BANK_MS, Math.min(now, p.lastPosAt + (used / MOVE_TOLERANCE) * 1000));
@@ -1067,188 +1054,9 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   sprintDrain(game, p, m, Math.min(1, used), moved); // agent W: sprint stamina
 }
 
-function spendStamina(game: Game, s: Session, p: Player, now: number, cost = HIT_STAMINA_COST): boolean {
-  if (p.stamina < cost) {
-    if (now - p.lastStaminaToastAt > 1500) {
-      p.lastStaminaToastAt = now;
-      game.toast(s, 'Hết thể lực', 'error');
-    }
-    return false;
-  }
-  p.stamina -= cost;
-  p.lastHitAt = now;
-  p.lastHitSim = game.world.simTime;
-  p.swing++;
-  return true;
-}
-
-/** "Cần cầm 🪓 Rìu đá để chặt cây (phím 1)": the hint for a node the held item cannot gather (no tool). */
-export function needToolText(p: Player, kind: NodeKind): string {
-  const tool = NODES[kind].tool;
-  const verb = kind === 'tree' ? 'chặt cây' : kind === 'rock' ? 'đập đá' : `thu ${NODES[kind].name.toLowerCase()}`;
-  if (!tool) return `Không ${verb} được bằng món đang cầm`;
-  const inHand = p.inv[p.sel];
-  if (inHand && ITEMS[inHand.item].gather?.[kind] && slotBroken(inHand)) return `${ITEMS[inHand.item].icon} ${ITEMS[inHand.item].name} đã hỏng: sửa ở bàn chế tạo hoặc nhờ thợ rèn`;
-  const slot = p.inv.findIndex((sl, i) => i < HOTBAR_SIZE && !!sl && !!ITEMS[sl.item].gather?.[kind]);
-  const where = slot >= 0 ? ` (phím ${slot + 1})` : '';
-  return `Tay không không ${verb} được: cầm ${ITEMS[tool].icon} ${ITEMS[tool].name}${where}`;
-}
-
-/** Error toast for a refused hit, at most every 1.5 s (players hold the mouse button). */
-export function hitToast(game: Game, s: Session, p: Player, now: number, text: string): void {
-  if (now - p.lastHitToastAt <= 1500) return;
-  p.lastHitToastAt = now;
-  game.toast(s, text, 'error');
-}
-
 /** Attack cooldown multiplier: talents, AGI and passives (eff.cooldownMult), rage (× (1 − 0.5 × power)), haste; never below MIN_COOLDOWN_MULT. */
 export function attackCooldownMult(p: Player, now: number): number {
   return Math.max(MIN_COOLDOWN_MULT, p.eff.cooldownMult * (1 - 0.5 * statusPower(p.status, 'rage', now)) * statusCooldownMult(p.status, now));
-}
-
-/** Attacking with a broken or too-high-level item (it hits like bare hands): says so. */
-function unusableToast(game: Game, s: Session, p: Player, now: number): void {
-  const slot = p.inv[p.sel];
-  const why = slot && ITEMS[slot.item].damage ? slotBlock(slot, p.level) : null;
-  if (!why) return;
-  const d = ITEMS[slot!.item];
-  hitToast(game, s, p, now, why === 'broken' ? `${d.icon} ${d.name} đã hỏng, đánh như tay không: sửa trước đã` : `${d.icon} ${d.name} cần cấp ${itemLevelReq(slot!.item)}: chưa dùng được`);
-}
-
-export function handleHit(game: Game, s: Session, p: Player, m: Msg): void {
-  if (p.dead || typeof m.id !== 'string') return;
-  const now = performance.now();
-  noteHeld(p, now);
-  const slot = usableHeld(p);
-  const held = slot?.item ?? null;
-  const weapon = weaponStats(held);
-  const cooldownMs = weapon.cooldown * attackCooldownMult(p, game.world.simTime) * 1000;
-  if (now - p.lastHitAt < cooldownMs - HIT_TOLERANCE_MS) return;
-  const world = game.world;
-  const inDungeon = !!p.dungeon;
-
-  if (m.id.startsWith('n')) {
-    if (inDungeon) return; // no nodes in a dungeon (and open-world ids must not be gathered from down there)
-    const node = world.nodes.get(m.id);
-    if (!node) return;
-    const cx = node.x + 0.5;
-    const cy = node.y + 0.5;
-    if (Math.hypot(cx - p.x, cy - p.y) > HIT_RANGE + 0.5) return;
-    const def = NODES[node.kind];
-    // Class passives and the gather_boost status (classes.ts classGatherPower).
-    const power = classGatherPower(game, p, gatherPowerWith(held, node.kind, p.eff, heldLevel(p)));
-    if (power <= 0) {
-      // Trees and rocks need their tool (NodeDef.tool): bare hands and weapons do nothing.
-      hitToast(game, s, p, now, needToolText(p, node.kind));
-      return;
-    }
-    if (!spendStamina(game, s, p, now)) return;
-    p.a = Math.atan2(cy - p.y, cx - p.x);
-    const dmg = Math.min(power, node.hp);
-    const parts: string[] = [];
-    let units = 0;
-    let overflow = false;
-    // Round B: lucky_gather talent, a hit may pay twice (talentHooks gatherYieldMult; node hp loses dmg once).
-    const yieldMult = gatherYieldMult(p);
-    if (yieldMult > 1) parts.push('🍀');
-    for (const drop of def.drops) {
-      const qty = Math.floor(dmg * drop.perPower) * yieldMult;
-      if (qty <= 0) continue;
-      const got = qty - addItem(p.inv, drop.item, qty);
-      if (got > 0) parts.push(`+${got} ${ITEMS[drop.item].icon}`);
-      if (got < qty) overflow = true;
-      units += got;
-    }
-    // Survival 2026-12-18: bonus drops (gravel from rocks, seeds from bushes), one roll per hit.
-    for (const b of def.bonus ?? []) {
-      if (dmg <= 0 || survivalRandom() >= b.chance) continue;
-      const got = b.qty - addItem(p.inv, b.item, b.qty);
-      if (got > 0) parts.push(`+${got} ${ITEMS[b.item].icon}`);
-      if (got < b.qty) overflow = true;
-    }
-    const xp = classGatherXp(p, units * XP_REWARDS.gatherPerUnit);
-    if (xp > 0) parts.push(`· +${xp} XP`);
-    if (parts.length) game.send(s, { t: 'fx', kind: 'text', x: cx, y: cy, text: parts.join(' ') });
-    if (overflow) game.toast(s, 'Túi đồ đã đầy', 'error');
-    node.hp -= dmg;
-    if (held && ITEMS[held].gather?.[node.kind]) wearWeapon(game, p, slot); // tools wear on what they are made for
-    if (node.hp <= 0) {
-      world.removeNode(node);
-      if (node.kind === 'tree') featAdd(p, 'trees', 1); // feat counters (feats.ts)
-      else if (NODES[node.kind].tool === 'stone_pickaxe') featAdd(p, 'ores', 1);
-      game.broadcastWorld({ t: 'nodeGone', id: node.id });
-    } else {
-      game.broadcastWorld({ t: 'node', node: nodeState(node) });
-    }
-    giveXp(game, p, xp);
-    game.party.quests.onGather(p, node.kind, units, node.x, node.y);
-    return;
-  }
-
-  if (m.id.startsWith('m')) {
-    // A dungeon player can only hit monsters of their own floor; open-world players only open-world monsters.
-    const mon = inDungeon ? game.dungeons.monsterFor(p, m.id) : game.monsters.get(m.id);
-    if (!mon) return;
-    const dist = Math.hypot(mon.x - p.x, mon.y - p.y);
-    const ranged = weapon.ranged;
-    const readyFrom = p.lastHitAt + cooldownMs; // the charge clock starts when the weapon was ready again
-    // weaponStats: reach (spear 2.4) or bow range (+ ranger passive), stamina per hit (guardian sword 2), crit, knockback.
-    const range = ranged ? ranged.range + (ranged.magic ? 0 : p.power.rangeBonus) : weapon.range;
-    if (dist > range + monsterRadius(mon.kind)) return;
-    unusableToast(game, s, p, now);
-    if (ranged) {
-      // Bow: long range, one arrow per shot; the damage lands when the arrow arrives.
-      // Staff (ranged.magic, no ammo): a magic bolt.
-      const ammo = ranged.ammo;
-      if (ammo && countItem(p.inv, ammo) <= 0) {
-        hitToast(game, s, p, now, `Hết ${ITEMS[ammo].name.toLowerCase()}: làm thêm ở Bàn chế tạo hoặc Xưởng mộc`);
-        return;
-      }
-      if (!spendStamina(game, s, p, now, weapon.stamina)) return;
-      if (ammo) removeItem(p.inv, ammo, 1);
-      p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-      const atk = beginAttack(game, p, weapon, mon, m.charge, readyFrom, range, now);
-      const opener = takeOpener(game, p);
-      let landed = false;
-      atk.targets.forEach((t, i) => {
-        const hit = playerHit(game, p, 1, undefined, { target: t, traitMult: atk.multFor(t) * opener.mult });
-        fireArrow(game, p, t, { speed: ranged.speed, range, fx: i === 0, kind: ranged.magic ? 'bolt' : 'arrow' }, () => {
-          landHit(game, p, t, hit, { normal: true });
-          openerStatus(game, p, t, hit.amount, opener);
-          afterHit(game, p, weapon.trait, t, hit.amount);
-          if (landed) return;
-          landed = true; // once per shot, however many it pierced
-          afterAttack(game, p, weapon.trait, t);
-          wearWeapon(game, p, slot);
-        });
-      });
-      return;
-    }
-    if (!spendStamina(game, s, p, now, weapon.stamina)) return;
-    p.a = Math.atan2(mon.y - p.y, mon.x - p.x);
-    const atk = beginAttack(game, p, weapon, mon, m.charge, readyFrom, range, now);
-    const opener = takeOpener(game, p);
-    for (const t of atk.targets) {
-      const hit = meleeHit(game, p, t, { traitMult: atk.multFor(t) * opener.mult });
-      openerStatus(game, p, t, hit.amount, opener);
-      afterHit(game, p, weapon.trait, t, hit.amount);
-    }
-    afterAttack(game, p, weapon.trait, mon);
-    if (slot) wearWeapon(game, p, slot);
-  }
-}
-
-/** The status of an `empower` skill on what the empowered hit landed on. */
-function openerStatus(game: Game, p: Player, m: Monster, amount: number, o: Opener): void {
-  if (o.status) statusOnMonster(game, p, o.status, o.rank, m, amount);
-}
-
-/** A normal melee hit of `p` on `mon` (range and stamina are the caller's checks): damage, procs, the weapon's knockback. */
-export function meleeHit(game: Game, p: Player, mon: Monster, opts: PlayerHitOpts = {}): { amount: number; crit: boolean } {
-  const hit = playerHit(game, p, 1, undefined, { ...opts, target: mon });
-  landHit(game, p, mon, hit, { normal: true, melee: true });
-  knockbackHit(game, mon, p.x, p.y, weaponStats(usableHeld(p)?.item ?? null).knockback, p.a);
-  return hit;
 }
 
 export function cloneInventory(inv: Inventory): Inventory {
@@ -1325,7 +1133,7 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
   const def = ITEMS[slot.item];
   // Evolution scrolls (awakening.ts) are used up by C2S evolve only; the client opens the evolution panel.
   if (def.evoScroll) {
-    game.toast(s, `${def.icon} ${def.name}: mở bảng Nhân vật (O) để xem điều kiện và tiến hóa`);
+    game.toast(s, `${def.icon} ${def.name}: mở bảng Nhân vật ([[character]]) để xem điều kiện và tiến hóa`);
     return;
   }
   // Skill Scrolls (scrolls.ts): learn, or a duplicate turns into fragments (skills.ts).

@@ -12,19 +12,20 @@
  * Drawing is in device px: the caller passes the projected foot point (ax, ay) and the renderer scale s (device px per
  * view unit) and leaves ctx at the identity transform. Steady state allocates nothing per frame.
  */
-import { ASCENSION, CLASSES, CLASS_IDS, MINIONS, MONSTERS, MONSTER_TIERS, NPC_ROLES, RARITIES, milestoneAt, randomLook, weaponStats } from '../../../shared/index';
-import type { ClassId, ItemId, Look, MinionKind, MonsterKind, NpcRole, StatusId } from '../../../shared/index';
+import { ASCENSION, CLASSES, CLASS_IDS, MINIONS, MONSTERS, MONSTER_TIERS, MOVESET, NPC_ROLES, RARITIES, guardOf, milestoneAt, randomLook, weaponStats } from '../../../shared/index';
+import type { ClassId, ItemId, Look, MinionKind, MoveAnim, MonsterKind, NpcRole, StatusId } from '../../../shared/index';
 import { eqId, eqOf } from '../../../shared/equipment';
 import { hashString, nameHue, rng } from '../util/color';
 import { KeyPacker, SpriteCache } from './art/cache';
 import { ICON } from './art/icons';
-import { HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, weaponTier, type HumanAnim, type HumanSpec } from './art/human';
+import { HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, weaponTier, type HumanAnim, type HumanSpec, type WeaponKind } from './art/human';
 import { MONSTER_FRAMES, buildMonster, hasLegacyArt, monsterScale, type MonsterAnim } from './art/monsters';
 import { FALLBACK_ART, beastArt, beastFly, beastHalfW, beastScale, beastTop, buildBeast, isBossDef } from './art/beasts';
 import { MINION_FRAMES, buildMinion, minionHalfW, minionTop, type MinionAnim } from './art/minions';
 import { PPU, hexRgb, packRgb, tintOf, type PixelSprite } from './art/raster';
 import { SKINS, skinOfSkill, type Skin } from './art/skins';
-import type { MinionView, MonsterView, PlayerView } from './entities';
+import { moveCat } from './combat';
+import type { ActAnim, MinionView, MonsterView, PlayerView } from './entities';
 import { ISO_H, ISO_LIFT, ISO_W, dir8, screenDirToWorld } from './iso';
 
 /** View units per sprite pixel (a model unit of height is ISO_LIFT view units, PPU·cos30° sprite px). */
@@ -118,8 +119,45 @@ export function monsterTop(kind: MonsterKind, tier?: string): number {
 
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
-const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9 };
-const HUMAN_ANIMS_N = 10;
+const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9, back: 10, sweep: 11, chop: 12, thrust: 13, dodge: 14, guard: 15 };
+/** First number of each animation when all frames of all animations are counted through (one digit of humanKey). */
+const HUMAN_FRAME_BASE = new Map<HumanAnim, number>();
+let humanFramesN = 0;
+for (const an of (Object.keys(HUMAN_ANIM_INDEX) as HumanAnim[]).sort((a, b) => HUMAN_ANIM_INDEX[a] - HUMAN_ANIM_INDEX[b])) {
+  HUMAN_FRAME_BASE.set(an, humanFramesN);
+  humanFramesN += HUMAN_FRAMES[an];
+}
+/** Which body motion plays a move (shared/action.ts MoveAnim) with this weapon in the hand. */
+function swingAnim(m: MoveAnim, w: WeaponKind): HumanAnim {
+  switch (m) {
+    case 'overhead':
+    case 'smash':
+      return 'chop';
+    case 'backslash':
+      return 'back';
+    case 'spin':
+      return 'sweep';
+    case 'cross':
+      return w === 'dual' ? 'attack' : 'back';
+    case 'thrust':
+      return 'thrust';
+    case 'slash':
+      return w === 'sword' || w === 'greatsword' || w === 'knife' ? 'attack' : 'sweep';
+    default:
+      return 'attack'; // stab, draw, shoot, cast, punch: the weapon's own motion
+  }
+}
+/** Where a running swing is in its pose, 0..1: wind-up to 0.3, the blow to 0.65, then the recovery. Bows start drawn. */
+function swingPhase(act: ActAnim, now: number, w: WeaponKind): number {
+  const part = (a: number, b: number): number => (b > a ? Math.max(0, Math.min(1, (now - a) / (b - a))) : 1);
+  if (w === 'bow') return now < act.hitAt ? 0.5 : 0.64 + 0.36 * part(act.hitAt, act.end);
+  if (w === 'crossbow') return now < act.hitAt ? 0 : 0.2 + 0.8 * part(act.hitAt, act.end);
+  if (now < act.hitAt) return 0.3 * part(act.t0, act.hitAt);
+  if (now < act.hitEnd) return 0.4 + 0.25 * part(act.hitAt, act.hitEnd);
+  return 0.65 + 0.35 * part(act.hitEnd, act.end);
+}
+/** Length of a gathering stroke on the figure, ms. */
+const GATHER_MS = 420;
 /** Outfit → sprite-cache key index: 0 = survivor, classes, then NPC professions (8 bits hold 255). */
 const OUTFIT_INDEX = new Map<string, number>([...CLASS_IDS, ...(Object.keys(NPC_ROLES) as NpcRole[]).map((r) => `npc_${r}`)].map((c, i) => [c, i + 1]));
 const MINION_INDEX = new Map((Object.keys(MINIONS) as MinionKind[]).map((k, i) => [k, i]));
@@ -164,7 +202,7 @@ interface Anim {
 
 const statusHas = (st: StatusId[] | undefined, id: StatusId): boolean => !!st && st.includes(id);
 
-/** Packs everything a human sprite depends on (mixed radix, about 51 bits of the 53 a double holds exactly). */
+/** Packs everything a human sprite depends on (mixed radix, about 52 bits of the 53 a double holds exactly). */
 function humanKey(k: KeyPacker, spec: HumanSpec, dir: number, anim: HumanAnim, frame: number): number {
   return k
     .reset()
@@ -179,8 +217,7 @@ function humanKey(k: KeyPacker, spec: HumanSpec, dir: number, anim: HumanAnim, f
     .addSpan(spec.wt ?? 1, 11)
     .addSpan(spec.shield ?? 0, 11)
     .add(dir, 3)
-    .addSpan(HUMAN_ANIM_INDEX[anim], HUMAN_ANIMS_N)
-    .add(frame, 3)
+    .addSpan(HUMAN_FRAME_BASE.get(anim)! + frame, humanFramesN)
     .add(spec.cloak ?? 0, 2)
     .addSpan(spec.helm ?? 0, 11)
     .addSpan(spec.bag ?? 0, 11).key;
@@ -277,6 +314,7 @@ export class Figures {
     const sleeping = !dead && !!st.sleep;
     const fishing = !dead && !sleeping && !!st.fish;
     const act = p.npc?.act ?? null;
+    const doing = dead || sleeping || fishing || (p.act && now >= p.act.end) ? null : p.act;
     spec.npc = p.npc?.role ?? null;
     spec.weapon = sleeping ? 'none' : fishing ? 'rod' : weaponKind(held);
     spec.wt = spec.weapon === 'none' || spec.weapon === 'rod' ? 1 : weaponTier(held);
@@ -287,9 +325,19 @@ export class Figures {
       else if (act === 'carry') spec.weapon = 'sack';
       else if (act === 'sit') spec.weapon = 'none';
     }
+    if (doing?.k === 'gather') {
+      // The tool comes out of the bag for the stroke.
+      spec.weapon = weaponKind(doing.item);
+      spec.wt = spec.weapon === 'none' ? 1 : weaponTier(doing.item);
+    }
     if (dead && p.npc) spec.weapon = 'none';
     if (act) spec.wt = 1;
-    const dir = dir8(p.a);
+    let face = p.a;
+    if (doing?.k === 'attack') {
+      face = doing.a ?? p.a;
+      if (doing.move?.anim === 'spin' && now >= doing.hitAt) face += Math.min(1, (now - doing.hitAt) / Math.max(180, doing.hitEnd - doing.hitAt)) * Math.PI * 2;
+    } else if (doing?.k === 'dodge') face = doing.a ?? p.a;
+    const dir = dir8(face);
     const speed = dead ? 0 : p.speed;
     const ph = this.stride(a, speed, now, 3.6);
     const animMs = act === 'hammer' || act === 'farm' ? NPC_WORK_MS : weaponStats(held).animMs;
@@ -307,6 +355,12 @@ export class Figures {
     } else if (sleeping) {
       anim = 'sleep';
       frame = Math.floor(now / 1100 + a.ph) % HUMAN_FRAMES.sleep;
+    } else if (doing?.k === 'dodge') {
+      anim = 'dodge';
+      frame = Math.min(HUMAN_FRAMES.dodge - 1, Math.floor(((now - doing.t0) / Math.max(1, doing.hitEnd - doing.t0)) * HUMAN_FRAMES.dodge));
+    } else if (doing?.k === 'stagger') {
+      anim = 'hurt';
+      frame = 0;
     } else if (p.castSkill && ce >= 0 && ce < CAST_MS) {
       anim = 'cast';
       frame = Math.floor((ce / CAST_MS) * HUMAN_FRAMES.cast) % HUMAN_FRAMES.cast;
@@ -314,10 +368,22 @@ export class Figures {
       anim = spec.weapon === 'item' ? 'reach' : 'attack';
       const n = HUMAN_FRAMES[anim];
       frame = Math.min(n - 1, Math.floor((se / Math.max(160, animMs)) * n));
-    } else if (p.charge !== undefined) {
-      // Holding a charge weapon: the drawn bow / the raised greatsword, until the blow falls.
-      anim = 'attack';
-      frame = spec.weapon === 'bow' && p.charge > 0.3 ? Math.min(HUMAN_FRAMES.attack - 1, Math.floor(HUMAN_FRAMES.attack * 0.45)) : 0;
+    } else if (doing?.k === 'attack') {
+      anim = swingAnim(doing.move?.anim ?? 'punch', spec.weapon);
+      frame = Math.round(swingPhase(doing, now, spec.weapon) * (HUMAN_FRAMES[anim] - 1));
+    } else if (doing?.k === 'gather') {
+      anim = spec.weapon === 'none' || spec.weapon === 'item' ? 'reach' : 'attack';
+      const e = Math.min(1, (now - doing.t0) / GATHER_MS);
+      frame = Math.round((0.2 + 0.8 * e) * (HUMAN_FRAMES[anim] - 1));
+    } else if (doing?.k === 'guard') {
+      anim = 'guard';
+      frame = 0;
+    } else if (doing?.k === 'charge') {
+      // The blow held back: the drawn bow, the raised blade, the gathered spell.
+      const mv = MOVESET[moveCat(held)];
+      anim = swingAnim((mv.heavy ?? mv.moves[0]).anim, spec.weapon);
+      const t = now - doing.t0;
+      frame = spec.weapon === 'bow' ? (t > 240 ? 2 : 0) : anim === 'attack' && mv.moves[0].anim === 'cast' ? 2 : t > 160 ? 1 : 0;
     } else if (hurt > 0.35) {
       anim = 'hurt';
       frame = 0;
@@ -343,6 +409,7 @@ export class Figures {
     if (!dead && !p.npc && milestoneAt(st.level ?? 1).aura) levelAura(ctx, now);
     if (!dead && spec.asc && spec.cls) ascensionRing(ctx, classSkin(spec.cls), spec.asc, now);
     if (!dead && st.guard) guardRing(ctx, now);
+    if (doing?.k === 'guard' && !statusHas(sts, 'stealth')) guardFront(ctx, p.a, guardOf(moveCat(held), !!st.offhand)?.arc ?? 0, now - doing.t0);
     if (!dead && sts) underStatus(ctx, sts, now, 0.3);
     const casting = !dead && p.castSkill && ce >= 0 && ce < CAST_MS ? ce / CAST_MS : -1;
     const castRgb = casting >= 0 && p.castSkill ? skinOfSkill(p.castSkill).mid : null;
@@ -359,7 +426,16 @@ export class Figures {
     const hidden = !dead && statusHas(sts, 'stealth');
     const alpha0 = hidden ? base * (own ? 0.55 : 0.28) : base;
     ctx.globalAlpha = dead && !p.npc ? base * (0.85 - 0.3 * deathE) : alpha0;
-    if (!dead && statusHas(sts, 'evade')) {
+    if (doing?.k === 'dodge' && !hidden) {
+      // where it came from, fading
+      const [bx, by] = trail(face, s);
+      const img = tintOf(sp, '#dff1ff');
+      for (let i = 1; i <= 3; i++) {
+        ctx.globalAlpha = alpha0 * (0.42 - 0.11 * i);
+        ctx.drawImage(img, x - Math.round(bx * 0.3 * i), y - Math.round(by * 0.3 * i), w, h);
+      }
+      ctx.globalAlpha = alpha0;
+    } else if (!dead && statusHas(sts, 'evade')) {
       // afterimages
       ctx.globalAlpha = alpha0 * 0.25;
       ctx.drawImage(tintOf(sp, '#cfe8ff'), x - Math.round(4 * d), y, w, h);
@@ -386,7 +462,7 @@ export class Figures {
       if (spec.cls && !sleeping) classMotes(ctx, spec.cls, spec.asc, ax, ay, s, d, now, hashString(p.id));
       const wr = st.wr ?? 0;
       if (wr > 0 && sp.pts?.tip && sp.pts.grip) rarityGlow(ctx, x, y, d, sp.pts.grip, sp.pts.tip, RARITY_RGB[wr] ?? '255,255,255', wr, now);
-      this.glows(ctx, sp, x, y, d, anim === 'cast' || anim === 'attack' ? 1.5 : 1);
+      this.glows(ctx, sp, x, y, d, anim === 'cast' || anim === 'attack' || doing?.k === 'charge' || doing?.k === 'guard' ? 1.5 : 1);
       if (castRgb && sp.pts) castSparks(ctx, sp, x, y, d, castRgb, casting, now);
       if (sts) overStatus(ctx, sts, ax, ay, s, d, PLAYER_TOP, now, hashString(p.id));
       if (st.sh) shieldBubble(ctx, ax, ay, s, PLAYER_TOP, st.sh, now);
@@ -538,6 +614,28 @@ export class Figures {
     if (dying >= 0) {
       ctx.imageSmoothingEnabled = true;
       return;
+    }
+
+    if (st.stg && dying < 0) {
+      const hy = ay - (MONSTER_TOP[kind] ?? 1.1) * ts * ISO_LIFT * s - 0.05 * s;
+      ctx.fillStyle = '#ffe27a';
+      ctx.strokeStyle = 'rgba(60,40,0,0.8)';
+      ctx.lineWidth = Math.max(1, 0.015 * s);
+      for (let i = 0; i < 3; i++) {
+        const w = now * 0.006 + (i * Math.PI * 2) / 3;
+        const sx = ax + Math.cos(w) * 0.26 * s;
+        const sy = hy + Math.sin(w) * 0.09 * s;
+        const r = 0.05 * s;
+        ctx.beginPath();
+        for (let j = 0; j < 8; j++) {
+          const q = (j * Math.PI) / 4;
+          const rr = j % 2 ? r * 0.42 : r;
+          ctx.lineTo(sx + Math.cos(q) * rr, sy + Math.sin(q) * rr);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+      }
     }
 
     // --- over: wind-up glint, glows (eyes register for the night), statuses, champion embers
@@ -1043,6 +1141,35 @@ function regenTicks(ctx: CanvasRenderingContext2D, ax: number, ay: number, s: nu
     ctx.globalAlpha = 0.9;
     ctx.fillText('🔥', ax + half * 0.9 * s * ISO_W, ay - top * ISO_LIFT * s * 0.7);
   }
+  ctx.restore();
+}
+
+/** A raised guard on the ground: the covered side as a bright arc (wards: a full ring), flashing while it is new (parry). View units around the foot. */
+function guardFront(ctx: CanvasRenderingContext2D, a: number, deg: number, ageMs: number): void {
+  if (!deg) return;
+  const fresh = Math.max(0, 1 - ageMs / 260);
+  const half = (deg * Math.PI) / 360;
+  ctx.save();
+  // tile directions → view: the ground is the iso square, so the arc is drawn point by point
+  const n = Math.max(8, Math.round(deg / 12));
+  const r = 0.62;
+  ctx.beginPath();
+  for (let i = 0; i <= n; i++) {
+    const t = a - half + (2 * half * i) / n;
+    const c = Math.cos(t) * r;
+    const v = Math.sin(t) * r;
+    const x = ((c - v) * ISO_W) / 2;
+    const y = ((c + v) * ISO_H) / 2;
+    if (i) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+  }
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = `rgba(20,30,50,${(0.45 + 0.2 * fresh).toFixed(3)})`;
+  ctx.lineWidth = 0.11 + 0.05 * fresh;
+  ctx.stroke();
+  ctx.strokeStyle = deg >= 360 ? `rgba(170,150,255,${(0.75 + 0.25 * fresh).toFixed(3)})` : `rgba(${fresh > 0 ? '255,240,180' : '190,220,255'},${(0.75 + 0.25 * fresh).toFixed(3)})`;
+  ctx.lineWidth = 0.06 + 0.06 * fresh;
+  ctx.stroke();
   ctx.restore();
 }
 

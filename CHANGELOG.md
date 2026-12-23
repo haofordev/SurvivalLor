@@ -4,6 +4,21 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-23 · Đánh nhau kiểu mới
+
+Phím đã đổi. Muốn đổi lại: ☰ → ⌨️ Phím điều khiển, có sẵn "Kiểu cũ".
+
+- **Tự tay đánh:** chuột trái chém về phía con trỏ, bấm liên tiếp ra chuỗi đòn, giữ để tụ lực. Không còn tự chọn mục tiêu.
+- **Phím Cách là lộn né** theo hướng đang đi, tốn thể lực. Né đúng lúc được trả lại nửa thể lực.
+- **Chuột phải để đỡ đòn.** Giơ lên đúng lúc bị đánh là **phản đòn**: không mất máu, quái choáng, đòn kế tiếp mạnh hơn. Cung, nỏ thì ngắm bắn; trượng, đũa, ma thư thì giơ lá chắn phép.
+- **13 loại vũ khí đánh khác nhau** và mỗi loại có kỹ năng riêng ở phím Q.
+- **Kỹ năng lớp:** thêm một ô, giờ là E, 1, 2, 3, 4. Thanh công cụ là 5–0; đồ ăn, nước, thuốc bấm là dùng ngay.
+- **Thu thập riêng:** giữ F để chặt cây, đập đá, hái. Dụng cụ tự lấy từ túi, không cần cầm. F cũng là phím tương tác.
+- **Quái báo trước mọi đòn** bằng vùng màu trên đất. Đánh nhiều thì quái loạng choạng, boss có thể gục.
+- **5 lớp cơ bản** có nét chiến đấu riêng, xem ở bảng Nhân vật.
+- **Điện thoại:** thêm nút đỡ, lộn né và kỹ năng vũ khí.
+- Nhân vật, đồ và thế giới giữ nguyên.
+
 ## 2026-12-23 · Chơi cùng nhau
 
 - **Tổ đội tối đa 5 người:** phím P, thẻ Tổ đội. Ở gần nhau thì cùng nhận XP, cùng tính nhiệm vụ; thấy máu và vị trí của đồng đội.

@@ -1,5 +1,6 @@
 /** Remote entities (other players, monsters) rendered ~100 ms in the past from buffered snapshots. */
-import type { MinionState, MonsterState, PlayerState, SkillId } from '../../../shared/index';
+import { DODGE, HEAVY_MOVE, MOVESET, weaponStats, type ActView, type ActionState, type AttackMove, type ItemId, type MinionState, type MonsterState, type PlayerState, type SkillId } from '../../../shared/index';
+import { moveCat } from './combat';
 import type { NpcFigure } from './npcs';
 
 export const INTERP_DELAY_MS = 100;
@@ -65,6 +66,44 @@ export class Interp {
   }
 }
 
+/** A running action as the figure plays it; times in ms of performance.now(). end = Infinity: until the action changes. */
+export interface ActAnim {
+  k: 'attack' | 'charge' | 'dodge' | 'guard' | 'stagger' | 'gather';
+  move: AttackMove | null;
+  t0: number;
+  hitAt: number;
+  hitEnd: number;
+  end: number;
+  a?: number;
+  /** gather: the tool in use. */
+  item?: ItemId | null;
+  /** The trail and sound of this swing were shown. */
+  shown?: boolean;
+}
+
+export function ownAct(st: ActionState, move: AttackMove | null, item: ItemId | null): ActAnim | null {
+  if (st.kind === 'idle' || st.kind === 'cast' || st.kind === 'busy' || st.kind === 'dead') return null;
+  // The pose ends a moment after the blow, not with the weapon's cooldown.
+  const end = st.kind === 'attack' ? Math.min(st.end, st.hitEnd + 0.3) : st.end;
+  return { k: st.kind, move, t0: st.start * 1000, hitAt: st.hitAt * 1000, hitEnd: st.hitEnd * 1000, end: end * 1000, a: st.a, item };
+}
+
+/** What a snapshot says another player began just now. */
+export function remoteAct(v: ActView | undefined, held: ItemId | null, now: number): ActAnim | null {
+  if (!v) return null;
+  const base = { k: v.k, move: null, t0: now, hitAt: now, hitEnd: now, end: Infinity, a: v.a } satisfies ActAnim;
+  if (v.k === 'attack') {
+    const set = MOVESET[moveCat(held)];
+    const move = (v.m === HEAVY_MOVE ? set.heavy : set.moves[v.m ?? 0]) ?? set.moves[0];
+    const hitAt = now + move.windup * 1000;
+    const hitEnd = hitAt + move.active * 1000;
+    return { ...base, move, hitAt, hitEnd, end: hitEnd + 300 };
+  }
+  if (v.k === 'dodge') return { ...base, hitEnd: now + DODGE.sec * 1000, end: now + (DODGE.sec + 0.08) * 1000 };
+  if (v.k === 'gather') return { ...base, end: now + weaponStats(v.i ?? null).cooldown * 1000, item: v.i ?? null };
+  return base;
+}
+
 export interface PlayerView extends Pose {
   id: string;
   state: PlayerState;
@@ -79,8 +118,8 @@ export interface PlayerView extends Pose {
   speed: number;
   /** performance.now() when the player was seen dead (death animation); -1e9 while alive. */
   deadAt: number;
-  /** Own player holding a charge weapon: 0..1 (undefined = not charging). */
-  charge?: number;
+  /** Current action (shared/action.ts), null = none. */
+  act: ActAnim | null;
   /** Settlement NPC: profession outfit and action (game/npcs.ts). */
   npc?: NpcFigure;
 }
@@ -103,7 +142,7 @@ export interface MonsterView extends Pose {
 export function newRemotePlayer(p: PlayerState, now: number): RemotePlayer {
   const interp = new Interp();
   interp.push(now, p.x, p.y, p.a);
-  return { id: p.id, x: p.x, y: p.y, a: p.a, state: p, swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: -1e9, interp };
+  return { id: p.id, x: p.x, y: p.y, a: p.a, state: p, swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: -1e9, act: remoteAct(p.act, p.held, now), interp };
 }
 
 export function newMonster(m: MonsterState, now: number): MonsterView {

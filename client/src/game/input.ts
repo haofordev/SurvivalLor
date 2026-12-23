@@ -1,9 +1,17 @@
-/** Keyboard / mouse state for the game canvas. Keys are KeyboardEvent.code values. */
+/**
+ * Keyboard, mouse and touch state for the game canvas. Codes are KeyboardEvent.code, and Mouse0 / 1 / 2 for the mouse buttons; what they
+ * mean is decided in bindings.ts. Every press is followed by exactly one release (also when the window loses the focus).
+ */
 import { isTyping } from '../util/dom';
+import { codeOf, type Action } from './bindings';
 
 export interface InputHandlers {
-  keyDown(e: KeyboardEvent): void;
-  mouseDown(button: number): void;
+  /** A key or mouse button went down. `e` is missing for touch buttons; e.repeat while a key is held. */
+  press(code: string, e?: KeyboardEvent): void;
+  release(code: string): void;
+  /** A finger on the world (not on a button): down, then up. */
+  touchDown(): void;
+  touchUp(): void;
   wheel(deltaY: number): void;
   /** Two-finger zoom: multiply the tiles across the view by `ratio` (< 1 = zoom in). */
   pinch(ratio: number): void;
@@ -15,7 +23,6 @@ export class Input {
   mouseX = 0;
   mouseY = 0;
   mouseIn = false;
-  leftDown = false;
   /** Touch joystick (game/touch.ts), screen directions in -1..1 (x right, y down); 0 when released. */
   stickX = 0;
   stickY = 0;
@@ -26,7 +33,7 @@ export class Input {
   private pinch = 0;
   private readonly offs: (() => void)[] = [];
 
-  constructor(canvas: HTMLCanvasElement, h: InputHandlers) {
+  constructor(canvas: HTMLCanvasElement, private readonly h: InputHandlers) {
     const on = <K extends keyof WindowEventMap | keyof HTMLElementEventMap | keyof DocumentEventMap>(
       target: EventTarget,
       type: K,
@@ -41,12 +48,12 @@ export class Input {
       const e = ev as KeyboardEvent;
       if (isTyping()) return;
       this.keys.add(e.code);
-      h.keyDown(e);
+      h.press(e.code, e);
     });
-    on(window, 'keyup', (ev) => this.keys.delete((ev as KeyboardEvent).code));
+    on(window, 'keyup', (ev) => this.up((ev as KeyboardEvent).code));
     on(window, 'blur', () => this.reset());
     on(document, 'focusin', () => {
-      if (isTyping()) this.keys.clear();
+      if (isTyping()) this.reset();
     });
     on(canvas, 'mousemove', (ev) => {
       const e = ev as MouseEvent;
@@ -63,10 +70,9 @@ export class Input {
       // Clicking the world takes focus away from HUD inputs / buttons.
       const a = document.activeElement;
       if (a instanceof HTMLElement && a !== document.body) a.blur();
-      if (e.button === 0) this.leftDown = true;
-      h.mouseDown(e.button);
+      this.down(`Mouse${e.button}`);
     });
-    // Touch on the canvas: one finger = the left mouse at that point (tap or hold to hit / gather);
+    // Touch on the canvas: one finger = that point of the world (gather, talk, open, attack);
     // two fingers = zoom. preventDefault on pointerdown also stops the emulated mouse events.
     const touchPos = (e: PointerEvent): { x: number; y: number } => {
       const r = canvas.getBoundingClientRect();
@@ -85,10 +91,9 @@ export class Input {
         this.mouseX = p.x;
         this.mouseY = p.y;
         this.mouseIn = true;
-        this.leftDown = true;
-        h.mouseDown(0);
+        h.touchDown();
       } else {
-        this.leftDown = false;
+        h.touchUp();
         this.pinch = this.pinchDist();
       }
     });
@@ -111,16 +116,14 @@ export class Input {
       const e = ev as PointerEvent;
       if (!this.touches.delete(e.pointerId)) return;
       if (this.touches.size === 0) {
-        this.leftDown = false;
+        h.touchUp();
         this.mouseIn = false; // facing goes back to the walking direction
         this.pinch = 0;
       }
     };
     on(canvas, 'pointerup', touchEnd);
     on(canvas, 'pointercancel', touchEnd);
-    on(window, 'mouseup', (ev) => {
-      if ((ev as MouseEvent).button === 0) this.leftDown = false;
-    });
+    on(window, 'mouseup', (ev) => this.up(`Mouse${(ev as MouseEvent).button}`));
     on(canvas, 'contextmenu', (ev) => ev.preventDefault());
     on(
       canvas,
@@ -133,9 +136,24 @@ export class Input {
     );
   }
 
+  private down(code: string): void {
+    this.keys.add(code);
+    this.h.press(code);
+  }
+  private up(code: string): void {
+    if (this.keys.delete(code)) this.h.release(code);
+  }
+
+  /** A touch button of `a`: the same path as its key. */
+  hold(a: Action): void {
+    this.down(codeOf(a));
+  }
+  letGo(a: Action): void {
+    this.up(codeOf(a));
+  }
+
   reset(): void {
-    this.keys.clear();
-    this.leftDown = false;
+    for (const c of [...this.keys]) this.up(c);
     this.stickX = 0;
     this.stickY = 0;
   }

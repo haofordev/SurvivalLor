@@ -87,7 +87,7 @@ function addXp(game: Game, p: Player, gainedXp: number): void {
   refreshEffects(p);
   log(`${p.name} reached level ${p.level}`);
   const s = game.sessionOf(p.key);
-  const awaken = awakenReady(p) ? ' · ✨ Đã có thể Thức tỉnh: mở bảng Nhân vật (O)' : '';
+  const awaken = awakenReady(p) ? ' · ✨ Đã có thể Thức tỉnh: mở bảng Nhân vật ([[character]])' : '';
   if (s) game.banner(s, 'level', `Lên cấp ${p.level}!`, `+${gained * ESSENCE_PER_LEVEL} ✨ tinh hoa thiên phú · ❤ ${p.eff.maxHp} · ⚡ ${p.eff.maxStamina}${awaken}`);
 }
 

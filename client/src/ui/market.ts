@@ -137,7 +137,7 @@ export class MarketPanel extends Panel {
       el('div', { class: 'row' }, [this.postBtn]),
       this.postInfo,
       el('div', { class: 'hint', text: 'Vật phẩm bạn đưa được chợ giữ cho đến khi có người mua hoặc bạn hủy đơn. Khi bán xong, vào "Đơn của tôi" để nhận hàng.' }),
-      el('div', { class: 'hint', text: '💎 Chợ chỉ nhận đồ thường: chưa nâng cấp, không có độ hiếm hay chỉ số phụ. Đồ hiếm, đồ đã nâng cấp: giao dịch trực tiếp (P), giữ nguyên chỉ số.' }),
+      el('div', { class: 'hint', text: '💎 Chợ chỉ nhận đồ thường: chưa nâng cấp, không có độ hiếm hay chỉ số phụ. Đồ hiếm, đồ đã nâng cấp: giao dịch trực tiếp ([[players]]), giữ nguyên chỉ số.' }),
     ]);
 
     // --- mine

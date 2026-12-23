@@ -198,6 +198,8 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 - Chơi nhóm (giai đoạn 8 của "Major Game System Rework"; `shared/party.ts`, GAME_RULES §10a). Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số (5 người, 40 ô, chia XP 70 / 58 / 51 / 46%, 3 nhiệm vụ nhóm mỗi ngày, 30% phần góp, 20 khách, XP góp); trưởng nhóm mất mạng là chuyển quyền ngay; cuộn và thiên phú khi hạ quái thuộc người hạ; "Chỉ mình tôi" mạnh hơn quyền nhà; người được dùng thì nâng cấp công trình được; tổ đội không lưu. Cân bằng quái vùng 10–100, chúa vùng và 5 lớp lệch: mốc quái thường 4–14 giây, tinh anh 12–40 giây khi không dùng kỹ năng.
 
+- Chiến đấu hành động, tách khỏi thu thập, người dùng yêu cầu ngày 2026-12-23 (bản "Combat System Rework — Separate Action Combat from Gathering", nguyên văn `docs/COMBAT_SPEC.md`; luật ở đầu `shared/action.ts`, GAME_RULES §6): đánh theo hướng, Cách = lộn né, chuột phải = đỡ / ngắm, Q kỹ năng vũ khí, E và 1–4 kỹ năng, F tương tác và thu thập, mọi phím đổi được. Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số; kiểu phím "Kiểu cũ"; thanh công cụ 5–0; thu thập tự lấy dụng cụ trong túi; X đổi vũ khí; cận chiến không bị tường chặn; đạn bay qua công trình người chơi; con thứ hai trong nhát chém ×0,6; 13 kỹ năng vũ khí; nét riêng 5 lớp; ô kỹ năng thứ 5.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -463,6 +465,11 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Thử tải: `npm run load-test -w server -- <người> <giây>` (mỗi lúc một lượt, cổng 3945). 25 người: tick trung bình 7,2 ms, p95 15,5 ms, cao nhất 102 ms (lúc chuyển sang đêm); 92 KB/giây snapshot mỗi người; 21% một nhân CPU.
 - Kiểm tra: typecheck, mọi bộ test-*, check-emoji, đủ 15 phần smoke (mới: `party`); hai Chrome headless trên server thử (mời, chat, giao quyền, nhiệm vụ nhóm, chia sẻ, góp, nâng nhà bằng quỹ).
 - Hạn chế: chưa thử điện thoại thật và từ ba người thật; chưa bấm thử nút đuổi và hoàn tất một nhiệm vụ nhóm trong trình duyệt; ở cấp 60 các lớp Quỷ vương, Mắt tử thần, Thợ săn thú còn mạnh hơn mức chung 36–57%; `FIT=1 class-balance` sẽ ghi đè các số sửa tay trong `tune.ts`; mũi tên chỉ nhà và chỉ boss có thể chồng nhau.
+
+**Chiến đấu hành động (giai đoạn 8b): xong, đã kiểm tra ngày 2026-12-23; đã push lên `ether`; CHƯA lên server thật.**
+- Luật `shared/action.ts` (bảng chuyển trạng thái `canStart` dùng chung hai phía), `shared/weaponArts.ts`. Server: `action.ts`, `gather.ts`. Client: `game/combat.ts` (dự đoán), `bindings.ts` (nơi DUY NHẤT gán phím; chữ trong game ghi phím bằng `[[tên hành động]]`), `telegraph.ts`, `ui/hud/controls.ts`. C2S `hit` đã bỏ, thay bằng `attack`, `gather`, `dodge`, `guard`: server và client phải lên cùng lúc, mọi người F5. File thế giới không đổi.
+- Kiểm tra: typecheck, mọi bộ test-* (mới: test-action), check-emoji, smoke đủ 15 phần; Chrome headless: lộn né 8 hướng, 13 vũ khí, đỡ, phản đòn, ngắm, 5 lớp, chết rồi hồi sinh, đổi phím, cảm ứng giả lập, hai người chơi cùng đánh một con.
+- Hạn chế: chưa thử điện thoại thật và tay người chơi thật (độ khó phản đòn, né); chưa chơi hết trận boss trong trình duyệt; class-balance chỉ là mô phỏng.
 
 **Chủng tộc và các tầng thế giới: đang làm dở ở nhánh local `races-wip` (chưa push).** Từ 10:55 ngày 2026-12-23 người dùng yêu cầu làm lần lượt từng phần, không chạy nhiều agent nữa. Sau đó tới bản tối ưu hiệu năng, nguyên văn ở `docs/OPTIMIZATION_SPEC.md` (người dùng: "when we finish all of those").
 

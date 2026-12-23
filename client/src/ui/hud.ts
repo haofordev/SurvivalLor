@@ -24,6 +24,8 @@ import { PartyFrames } from './hud/party';
 import { QuestTracker } from './hud/quest';
 import { QuickMenu, type MenuEntry } from './hud/quickMenu';
 import { HudSettings } from './hud/settings';
+import { KeySettings } from './hud/controls';
+import { HOT_ACTIONS, keyShort, onBindings, withKeys } from '../game/bindings';
 import { SurvivalStatusHUD, tapTip } from './hud/status';
 import { WorldStatusHUD } from './hud/world';
 import { RoomBar, type RoomBarView } from './hud/roomBar';
@@ -207,7 +209,10 @@ export class Hud {
   private readonly quest: QuestTracker;
   private readonly partyFrames: PartyFrames;
   private readonly prompt = new InteractionPrompt();
-  private readonly settings = new HudSettings();
+  private readonly keySettings = new KeySettings();
+  private readonly settings = new HudSettings(() => this.keySettings.open());
+  private readonly hotKeys: HTMLElement[] = [];
+  private readonly offBindings: () => void;
   private readonly roomBar: RoomBar;
   readonly notes = new NotificationManager();
   private readonly regions: Record<'tl' | 'tc' | 'tr' | 'lm' | 'bc' | 'br', HTMLElement>;
@@ -270,7 +275,9 @@ export class Hud {
     for (let i = 0; i < HOTBAR_SIZE; i++) {
       const icon = el('span', { class: 'slot-icon' });
       const qty = el('span', { class: 'slot-qty' });
-      const root = el('div', { class: 'slot' }, [el('span', { class: 'slot-key', text: String(i + 1) }), icon, qty]);
+      const key = el('span', { class: 'slot-key', text: keyShort(HOT_ACTIONS[i]) });
+      this.hotKeys.push(key);
+      const root = el('div', { class: 'slot' }, [key, icon, qty]);
       root.addEventListener('mousedown', (e) => {
         e.stopPropagation();
         if (e.button === 0) h.onSlotClick(i);
@@ -288,6 +295,7 @@ export class Hud {
       if (id === 'help') h.onHelp();
       else if (id === 'admin') h.onAdmin();
       else if (id === 'hudSettings') this.settings.open();
+      else if (id === 'keys') this.keySettings.open();
       else if (id === 'minimal') setHudPref('minimal', !hudPrefs.minimal);
       else h.onMenu(id);
     });
@@ -329,7 +337,7 @@ export class Hud {
     tapTip(this.settleChip, () => ({
       title: `🔔 ${this.settle?.name ?? ''} ${this.settle?.raid ? 'bị tấn công' : 'có quái lảng vảng'}`,
       color: this.settle?.raid ? '#ff8a7a' : '#ffd27a',
-      lines: this.settle?.raid ? ['Hạ quái, băng bó người bị thương (E) và sửa công trình (R) để được thưởng khi làng giữ được.'] : ['Lính gác đang lo. Cẩn thận khi tới gần.'],
+      lines: this.settle?.raid ? ['Hạ quái, băng bó người bị thương ([[interact]]) và sửa công trình ([[repair]]) để được thưởng khi làng giữ được.'] : ['Lính gác đang lo. Cẩn thận khi tới gần.'],
     }), 3500);
     tapTip(this.hazardChip, () => this.hazardTip, 3000);
     this.mmFold.addEventListener('click', (e) => {
@@ -360,9 +368,14 @@ export class Hud {
       this.regions.bc,
       this.regions.br,
       this.settings.root,
+      this.keySettings.root,
       this.sleepOverlay,
       this.dead,
     ]);
+    this.offBindings = onBindings(() => {
+      this.hotKeys.forEach((k, i) => (k.textContent = keyShort(HOT_ACTIONS[i])));
+      this.menu.applyPrefs();
+    });
     this.offPrefs = onHudPrefs(() => this.applyPrefs());
   }
 
@@ -376,7 +389,7 @@ export class Hud {
     r.classList.toggle('no-survival', !p.survival);
     r.classList.toggle('mm-collapsed', p.minimapCollapsed);
     this.mmFold.textContent = p.minimapCollapsed ? '🗺️' : '–';
-    this.mmFold.title = p.minimapCollapsed ? 'Hiện bản đồ nhỏ (M: bản đồ lớn)' : 'Thu gọn bản đồ nhỏ';
+    this.mmFold.title = p.minimapCollapsed ? withKeys('Hiện bản đồ nhỏ ([[map]]: bản đồ lớn)') : 'Thu gọn bản đồ nhỏ';
     this.status.applyPrefs();
     this.quest.applyPrefs();
     this.partyFrames.applyPrefs();
@@ -457,6 +470,11 @@ export class Hud {
   /** "!" on the changelog entry while the changelog has an unseen version. */
   setChangelogNew(on: boolean): void {
     this.menu.setBadge('changelog', on ? 'mới' : '');
+  }
+
+  /** An attack or a dodge failed for stamina. */
+  blinkStamina(): void {
+    this.status.blinkStamina();
   }
 
   setBars(hp: number, maxHp: number, hunger: number, maxHunger: number, stamina: number, maxStamina: number, shield = 0): void {
@@ -744,9 +762,10 @@ export class Hud {
 
   /** Closes the ☰ card, the clock card and the HUD settings (Esc). */
   closePopups(): boolean {
-    const was = this.menu.isOpen || this.settings.isOpen;
+    const was = this.menu.isOpen || this.settings.isOpen || this.keySettings.isOpen;
     this.menu.close();
     this.settings.close();
+    this.keySettings.close();
     this.world.closeCard();
     return was;
   }
@@ -821,6 +840,8 @@ export class Hud {
     this.offPrefs();
     this.menu.destroy();
     this.settings.destroy();
+    this.keySettings.destroy();
+    this.offBindings();
     this.notes.destroy();
     setNotifier(null);
   }

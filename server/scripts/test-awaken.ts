@@ -326,7 +326,7 @@ await check('protected time: look picker, awakening, wheel; ends on time, on wal
   tick(PROTECT.AWAKEN_CALM_SEC + 1);
   send({ t: 'awakenOpen', open: true });
   assert(view()?.kind === 'awaken' && hit() === 0, 'awakening not protected');
-  send({ t: 'hit', x: q.x, y: q.y });
+  send({ t: 'attack', a: 0 });
   assert(!view(), 'attacking kept the protection');
   send({ t: 'awakenOpen', open: true });
   assert(!view(), 'protected again at once');
@@ -399,7 +399,7 @@ await check('awaken: class, mastery 1, the four basic skills on the bar, starter
   const sv = disk.saved;
   assert(sv && sv.wheel?.tier === w.tier && sv.rank === w.tier && sv.line?.join() === 'archer', `on disk ${JSON.stringify(sv)?.slice(0, 200)}`);
   assert(cls() === 'archer' && p.line.join() === 'archer' && p.rank === w.tier && p.talents[w.talent] === w.tier && p.talentBase[w.talent] === w.tier && !p.wheelSeen, 'state');
-  assert(p.mastery.level === 1 && CLASSES.archer.starts.length === 4 && p.skillBar.join() === CLASSES.archer.starts.join() && CLASSES.archer.starts.every((id) => p.skills[id] === 1), `mastery ${p.mastery.level} skills ${JSON.stringify(p.skills)}`);
+  assert(p.mastery.level === 1 && CLASSES.archer.starts.length === 4 && p.skillBar.slice(0, 4).join() === CLASSES.archer.starts.join() && CLASSES.archer.starts.every((id) => p.skills[id] === 1), `mastery ${p.mastery.level} skills ${JSON.stringify(p.skills)}`);
   assert(countItem(p.inv, 'eq_bow_t1') === 1 && countItem(p.inv, 'arrow') === CLASSES.archer.starterArrows, 'starter');
   assert(p.goal === goal + 1, `goal ${p.goal}`);
   const self = game.selfStateFor(p);
@@ -507,7 +507,7 @@ await check('evolve: pays exactly; rank, mastery, talents, points and skills kep
   assert(cls() === 'spearman' && p.line.join() === 'warrior,spearman', `${p.cls} ${t}`);
   assert(p.rank === 'D' && p.mastery.level === 5 && p.mastery.xp === 3 && p.alloc.str === 4 && p.talents.strength === 'C' && Object.keys(p.trial).length === 0, 'kept');
   assert(countItem(p.inv, 'coin') === 7 && countItem(p.inv, 'evo_2') === 0, 'cost not exact');
-  assert(p.skills.heavy_strike === 2 && p.skills.spear_thrust === 1 && p.skillBar.join() === 'second_wind,heavy_strike,spear_thrust,', `skills ${JSON.stringify(p.skills)} ${p.skillBar}`);
+  assert(p.skills.heavy_strike === 2 && p.skills.spear_thrust === 1 && p.skillBar.join() === 'second_wind,heavy_strike,spear_thrust,,', `skills ${JSON.stringify(p.skills)} ${p.skillBar}`);
   assert(skillAllowed('heavy_strike', p.line) && skillAllowed('spear_thrust', p.line) && !skillAllowed('piercing_arrow', p.line), 'skillAllowed');
   assert(countItem(p.inv, 'eq_spear_t1') === 1 && p.power.cls === 'spearman', 'starter / power');
   const banner = A.msgs.slice(m).filter((x) => x.t === 'banner');

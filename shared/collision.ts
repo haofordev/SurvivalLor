@@ -32,6 +32,11 @@ function solid(ter: Terrain): boolean {
   return ter === Terrain.DungeonWall || ter === Terrain.Mountain || ter === Terrain.Wall || ter === Terrain.Building || ter === Terrain.RoomWall || ter === Terrain.RoomVoid;
 }
 
+/** Stops arrows and bolts of players: rock and the walls of the map. They fly over water, trees and everything players build. */
+export function shotBlocked(world: CollisionWorld, tx: number, ty: number): boolean {
+  return tx < 0 || ty < 0 || tx >= world.w || ty >= world.h || solid(world.terrainAt(tx, ty));
+}
+
 export function tileBlocked(world: CollisionWorld, tx: number, ty: number, forMonster: boolean, mover?: Mover): boolean {
   if (tx < 0 || ty < 0 || tx >= world.w || ty >= world.h) return true;
   const ter = world.terrainAt(tx, ty);

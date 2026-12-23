@@ -175,6 +175,15 @@ export function resetBossSkills(m: Monster): void {
   states.delete(m);
 }
 
+/** The boss is broken (action.ts staggerMonster): what it announced does not land. */
+export function breakBossSkills(m: Monster): void {
+  const st = states.get(m);
+  if (!st || st.fly) return;
+  st.zones = [];
+  st.charge = null;
+  st.castUntil = 0;
+}
+
 /** Speed and attack-rate multipliers of an enraged boss (1 for everything else). */
 export function bossRage(m: Monster): { speed: number; rate: number } {
   const e = BOSS_SKILLS[m.kind]?.enrage;

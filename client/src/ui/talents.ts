@@ -107,7 +107,7 @@ export class TalentPanel extends Panel {
         this.points,
         this.levelInfo,
         el('span', { class: 'spacer' }),
-        deps.openSkills ? el('button', { class: 'btn btn-small', text: '⚔️ Kỹ năng (J)', onclick: () => deps.openSkills?.() }) : null,
+        deps.openSkills ? el('button', { class: 'btn btn-small', text: '⚔️ Kỹ năng ([[skills]])', onclick: () => deps.openSkills?.() }) : null,
         this.resetBtn,
       ]),
       this.wheelRow,

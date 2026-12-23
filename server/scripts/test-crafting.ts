@@ -82,6 +82,8 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
@@ -252,7 +254,7 @@ const reset = (level = 100) => {
   p.equip = {};
   p.sel = 0;
   p.status = [];
-  p.lastHitAt = -1e9;
+  resetAction(p);
   p.potionReadyAt = 0;
   refreshEffects(p);
   p.hp = p.eff.maxHp;

@@ -101,7 +101,7 @@ export class QuestLogPanel extends Panel {
     const done = byState('done');
     out.push(el('div', { class: 'quest-count muted', text: `Đang làm ${ready.length + active.length}/${QUEST_MAX_ACTIVE} nhiệm vụ phụ` }));
     if (!ready.length && !active.length && !offers.length) {
-      out.push(el('div', { class: 'quest-empty muted', text: 'Chưa có nhiệm vụ phụ. Tìm người có dấu ❗ trên đầu ở làng, trại, thị trấn và bấm E để nói chuyện.' }));
+      out.push(el('div', { class: 'quest-empty muted', text: 'Chưa có nhiệm vụ phụ. Tìm người có dấu ❗ trên đầu ở làng, trại, thị trấn và bấm [[interact]] để nói chuyện.' }));
     }
     if (ready.length) out.push(el('div', { class: 'quest-sec', text: '❓ Xong, về trả nhiệm vụ' }), ...ready.map((q) => this.card(q, me, 'ready')));
     if (active.length) out.push(el('div', { class: 'quest-sec', text: '⏳ Đang làm' }), ...active.map((q) => this.card(q, me, 'active')));

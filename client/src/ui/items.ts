@@ -145,10 +145,10 @@ function survivalLines(d: (typeof ITEMS)[keyof typeof ITEMS]): TipLine[] {
     out.push(`📘 Dạy: ${bp.name}${unlocks.length ? ` (${unlocks.join(', ')})` : ''}`);
     out.push(bp.desc);
     if (knownBlueprints().includes(d.blueprint)) out.push({ text: '✔ Đã biết: giữ lại để bán, giao dịch', cls: 'good' });
-    else out.push('F / chuột phải: học (mất vật phẩm)');
+    else out.push('Chuột phải (hoặc phím ô túi nhanh): học (mất vật phẩm)');
   }
-  if (d.rod) out.push('🎣 Cầm cần câu đứng sát hồ, bấm F và đứng yên chờ cá cắn câu');
-  if (d.tent) out.push('⛺ Ngủ ngoài hoang dã (F / chuột phải; ban ngày, không có quái gần). Không mất lều');
+  if (d.rod) out.push('🎣 Cầm cần câu đứng sát hồ, bấm [[interact]] và đứng yên chờ cá cắn câu');
+  if (d.tent) out.push('⛺ Ngủ ngoài hoang dã (chuột phải; ban ngày, không có quái gần). Không mất lều');
   return out;
 }
 
@@ -186,7 +186,7 @@ function evoLines(stage: ClassStage): TipLine[] {
     }
     if (!next.length) out.push({ text: pathStage(evo.line, evo.asc) >= stage ? 'Bạn đã qua giai đoạn này' : 'Lớp hiện tại chưa tới bước này', cls: 'muted' });
   }
-  out.push({ text: 'F / chuột phải: mở Cây lớp (cuộn chỉ mất khi tiến hóa)', cls: 'muted' });
+  out.push({ text: 'Chuột phải (hoặc phím ô túi nhanh): mở Cây lớp (cuộn chỉ mất khi tiến hóa)', cls: 'muted' });
   return out;
 }
 
@@ -210,8 +210,8 @@ function scrollLines(item: ItemId): TipLine[] {
     } else if (block === 'class') out.push({ text: `🔒 Cần lớp ${d.tree === 'common' ? '' : CLASSES[d.tree].name} trong con đường lớp của bạn`, cls: 'bad' });
     else if (block === 'level') out.push({ text: `🔒 Cần cấp ${d.unlockLevel}`, cls: 'bad' });
     else if (block === 'disabled') out.push({ text: '⛔ Kỹ năng đang tắt', cls: 'bad' });
-    else out.push({ text: 'F / chuột phải: học kỹ năng (cấp 1)', cls: 'good' });
-  } else out.push('F / chuột phải: học kỹ năng');
+    else out.push({ text: 'Chuột phải (hoặc phím ô túi nhanh): học kỹ năng (cấp 1)', cls: 'good' });
+  } else out.push('Chuột phải (hoặc phím ô túi nhanh): học kỹ năng');
   if (ITEMS[item].bound) out.push({ text: '🔒 Khóa với nhân vật: không giao dịch, không bán', cls: 'bad' });
   return out;
 }
@@ -348,7 +348,7 @@ function cardTip(slot: Slot, extra: string | undefined, opts: ItemTipOpts): TipC
   }
   const lines: TipLine[] = [];
   if (extra) lines.push(extra);
-  else if (d.gear) lines.push({ text: 'Mặc: chuột phải trong Túi đồ (I)', cls: 'muted' });
+  else if (d.gear) lines.push({ text: 'Mặc: chuột phải trong Túi đồ ([[inventory]])', cls: 'muted' });
   return { title: '', color: slotRarity(slot) > 0 ? rarityColor(slot) : undefined, node: cardEl, lines };
 }
 
@@ -365,7 +365,7 @@ function smithLines(item: ItemId): TipLine[] {
     { text: `Dạy rèn bậc ${tier} · ${EQ_TIERS[tier].name}: ${Object.values(EQ_BASES).filter((b) => b.family === fam).map((b) => b.name).join(', ')}`, color: EQ_TIERS[tier].color },
     `Nhóm ${PLAN_FAMILIES[fam].name} · cần thợ rèn cấp ${EQ_TIERS[tier].smith} để rèn`,
     { text: `Có từ: ${PLAN_SOURCES[tier] ?? '—'}`, cls: 'muted' },
-    known ? { text: '✔ Đã biết: giữ lại để bán, giao dịch', cls: 'good' } : { text: 'F / chuột phải: học (mất bản vẽ)', cls: 'good' },
+    known ? { text: '✔ Đã biết: giữ lại để bán, giao dịch', cls: 'good' } : { text: 'Chuột phải (hoặc phím ô túi nhanh): học (mất bản vẽ)', cls: 'good' },
   ];
 }
 
@@ -427,8 +427,8 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   const made = madeBy(slot.item);
   if (made && !opts.noCompare) lines.push({ text: `🛠️ Làm ở ${placeText(made)}`, cls: 'muted' });
   if (!opts.noCompare) lines.push(...compareLines(slot));
-  if (d.food || d.heal || d.stamina || d.thirst) lines.push(d.thirst && d.thirst > 0 && !d.food ? 'F / chuột phải: uống' : 'F / chuột phải: dùng');
-  if (slot.item === 'empty_bottle') lines.push('Cầm bình đứng sát hồ bấm F để múc nước (nước chưa lọc)');
+  if (d.food || d.heal || d.stamina || d.thirst) lines.push(d.thirst && d.thirst > 0 && !d.food ? 'Chuột phải (hoặc phím ô túi nhanh): uống' : 'Chuột phải (hoặc phím ô túi nhanh): dùng');
+  if (slot.item === 'empty_bottle') lines.push('Cầm bình đứng sát hồ bấm [[interact]] để múc nước (nước chưa lọc)');
   if (extra) lines.push(extra);
   const sub = hasRarity(slot.item)
     ? `${RARITIES[rar].name} ${RARITIES[rar].grade} · ${d.gear ? `Trang bị · ${GEAR_PART_INFO[d.gear.part].name}` : KIND_NAME[d.kind] ?? ''}`
@@ -451,7 +451,7 @@ export function gearTipLines(slot: Slot): string[] {
   const g = ITEMS[slot.item].gear;
   if (!g) return [];
   // Clothing (cloak); equipment pieces have their own card (itemCard.ts). Warmth / rain lines come from survivalLines.
-  return [`◆ Quần áo · ô ${GEAR_PART_INFO[g.part].name}`, gearStatText(gearPieceStats(slot)), 'Mặc / tháo: chuột phải trong Túi đồ (I)'];
+  return [`◆ Quần áo · ô ${GEAR_PART_INFO[g.part].name}`, gearStatText(gearPieceStats(slot)), 'Mặc / tháo: chuột phải trong Túi đồ ([[inventory]])'];
 }
 
 /**

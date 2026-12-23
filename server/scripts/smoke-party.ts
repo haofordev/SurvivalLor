@@ -167,7 +167,7 @@ export async function partyMode(ctx: { clients: Client[] }): Promise<void> {
       const near = A.lastSnap!.monsters.filter((m) => m.kind === 'wolf' && Math.hypot(m.x - A.pos.x, m.y - A.pos.y) < 6).sort((p, q) => Math.hypot(p.x - A.pos.x, p.y - A.pos.y) - Math.hypot(q.x - A.pos.x, q.y - A.pos.y))[0];
       if (near) {
         id = near.id;
-        A.send({ t: 'hit', id: near.id });
+        A.send({ t: 'attack', a: Math.atan2(near.y - A.pos.y, near.x - A.pos.x) });
       } else if (id) break;
       await sleep(200);
     }

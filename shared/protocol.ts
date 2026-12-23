@@ -63,6 +63,7 @@
  * revokeClass is gone, setRank / addMastery are new, resetWheel resets the whole awakening. computePower also needs
  * line, rank and mastery (level) from SelfState.
  */
+import type { ActView, SelfAct } from './action';
 import type { ProtectView } from './protection';
 import type { Feats } from './classes';
 import type { MinionKind, PassiveMods, SkillFx, SkillId } from './class/types';
@@ -213,6 +214,15 @@ export interface MonsterState {
   raid?: string;
   /** Seconds until this monster's winding-up melee hit lands (attack telegraph); missing = not winding up. */
   wind?: number;
+  /** With wind: total seconds of the wind-up, reach (tiles from its centre) and arc (degrees) of the hit; hv = heavy (breaks blocks). Facing = a. */
+  windT?: number;
+  wr?: number;
+  wa?: number;
+  hv?: true;
+  /** Staggered (action.ts POISE): it stands reeling; bosses: broken, takes more damage. */
+  stg?: true;
+  /** Bosses and tiers: poise left, 0..1 (thin bar under the hp bar); missing = full. */
+  ps?: number;
   /** Boss enraged (below its enrage threshold): clients show a red aura. */
   enraged?: boolean;
   /** Elite / champion (data.ts MONSTER_TIERS); missing = normal. */
@@ -295,6 +305,8 @@ export interface PlayerState {
   cloak?: ItemId;
   /** Protected time (protection.ts): drawn as a bubble. */
   guard?: true;
+  /** Action combat: what the player does right now (action.ts). */
+  act?: ActView;
 }
 
 /** Private state of the receiving player. */
@@ -329,7 +341,7 @@ export interface SelfState {
   spin?: { stage: SpinStage; tier: Tier | null };
   /** Owned skills: level 1..SKILL_MAX_LEVEL each, of common trees and every class of the line (skills.ts); capped by rankSkillMaxLevel(rank); missing = none. */
   skills?: SkillRanks;
-  /** The SKILL_BAR_SIZE skill bar slots (keys Q, Z, X, V); missing = all empty. */
+  /** The SKILL_BAR_SIZE skill bar slots (default keys E, 1–4); missing = all empty. */
   skillBar?: (SkillId | null)[];
   /** Seconds of cooldown left per skill (only skills still cooling down), counting the global cooldown. */
   skillCd?: Partial<Record<SkillId, number>>;
@@ -413,6 +425,8 @@ export interface SelfState {
   alloc: Attrs;
   /** Active statuses with seconds left and power (HUD timers; slow is also applied to the client's prediction). */
   status?: { id: StatusId; sec: number; power: number }[];
+  /** Action combat: own action on the server's clock (action.ts); missing = idle. */
+  act?: SelfAct;
   // ---- Atlas 2026-12-18 (atlas.ts). The boat (Mover.boat) comes from `inv` on both sides.
   /** Lore notes read (NoteState.lore ids), journal order. */
   lore: string[];
@@ -612,7 +626,9 @@ export type FxKind =
   | 'dmg' | 'crit' | 'heal' | 'text' | 'telegraph' | 'shot' | 'arrow' | 'rock' | 'slash' | 'burst' | 'summon'
   | 'bolt' | 'bone' | 'spirit' | 'dash' | 'roots' | 'poison' | 'aura' | 'heal_area' | 'status' | 'phase'
   | 'zone' | 'trap' | 'chain' | 'pull' | 'shield' | 'gain' | 'block' | 'minion_die'
-  | 'line' | 'burrow' | 'split';
+  | 'line' | 'burrow' | 'split'
+  // action combat: perfect dodge, parry (x, y = between the two), guard broken, monster staggered, weak point hit, reaction (text = its name)
+  | 'perfect' | 'parry' | 'guardbreak' | 'stagger' | 'weak' | 'reaction';
 /*
  * Bestiary 2026-12-22 kinds (server/src/monsterAiTraits.ts): line: a charge telegraph from x,y to x2,y2, half-width r, for dur
  * (then the monster rushes along it). burrow: dirt thrown up at x,y radius r (a burrower dives or comes up). split: a splitter
@@ -725,19 +741,16 @@ export type AdminCommand =
 export type C2S =
   /** Own position, sent ~POS_SEND_HZ while moving. Server validates speed + collision, replies `correct` if rejected. */
   | { t: 'pos'; x: number; y: number; a: number; /** Sprint held (movement.ts, agent W 2026-12-18). */ sp?: 1 }
-  /**
-   * Hit a node or monster by id with the held item. Server checks range, cooldown, stamina.
-   * Melee (held item without `ranged`, or bare hands): within HIT_RANGE, and never across an intact fence
-   * (fenceSeparates in house.ts); such a hit is refused with an error toast.
-   * Bow (ITEMS[held].ranged): monsters only, within ranged.range + monster radius, also across fences;
-   * each shot takes one ranged.ammo (no ammo: error toast) and the server sends fx 'shot' to nearby players.
-   * Nodes are always hit in melee range (a bow gathers like bare hands).
-   */
-  /**
-   * charge (equipment rework 2026-12-21): 0..1, how far a 'charge' trait weapon (greatsword, bow) was drawn. The server
-   * caps it by the time since the weapon was ready again / trait.sec. Missing = 0; ignored for other weapons.
-   */
-  | { t: 'hit'; id: string; charge?: number }
+  // --- action combat (action.ts, 2026-12-23); the server drops what canStart() does not allow, without a toast
+  /** Normal attack along `a` (radians, world). charge: 0..1 (charge trait); heavy: the held attack (MOVESET heavy), refused when held too shortly. */
+  | { t: 'attack'; a: number; charge?: number; heavy?: 1 }
+  /** The button is held down: the character draws / charges (animation, slower walk). Off is sent only without an attack following. */
+  | { t: 'charge'; on: boolean }
+  | { t: 'dodge'; a: number }
+  /** Right button: block, ward or aim (guardOf). `a` = facing; later turns come with pos. */
+  | { t: 'guard'; on: boolean; a?: number }
+  /** One gathering action on a node in reach, with the best tool of the bag (gatherTool). */
+  | { t: 'gather'; id: string }
   // --- blacksmithing (smithing.ts, 2026-12-21; not in dungeons)
   /**
    * Start a job: an equipment recipe (SMITH_RECIPES id, qty 1) or a refining one (REFINE_RECIPES id, qty 1..REFINE_MAX_QTY).
@@ -857,7 +870,7 @@ export type C2S =
   /** The awakening wheel (wheel.ts), when SelfState.spin is set: opened, pressed, released (answer: S2C wheel), put off. */
   | { t: 'spin'; do: 'open' | 'hold' | 'release' | 'close' }
   /**
-   * Cast the skill in skill bar `slot` (0..SKILL_BAR_SIZE-1) aimed at world point (x, y); `id` = targeted monster
+   * Cast the skill in skill bar `slot` (0..SKILL_BAR_SIZE-1; ART_SLOT = the weapon art, weaponArts.ts) aimed at world point (x, y); `id` = targeted monster
    * (optional, for 'enemy' skills). The server validates everything (skills.ts) and answers with fx / a toast.
    */
   | { t: 'skill'; slot: number; x: number; y: number; id?: string }
@@ -1113,7 +1126,7 @@ export type S2C =
    * telegraph: warning circle of radius r at x,y for dur seconds (boss slam), then the hit lands.
    * shot: projectile from x,y to x2,y2 (house turret or a player's bow).
    */
-  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number; /** Colours / shape family of a skill (class data SkillFx), on any kind. */ skin?: SkillFx; /** dmg / crit: element of the hit and how the target took it (bestiary). */ elem?: Element; eff?: 'weak' | 'resist' | 'immune' }
+  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number; /** Colours / shape family of a skill (class data SkillFx), on any kind. */ skin?: SkillFx; /** arrow / bolt: a straight shot that ends at the monster after this many (the client clips it at what it sees). */ free?: number; /** dmg / crit: element of the hit and how the target took it (bestiary). */ elem?: Element; eff?: 'weak' | 'resist' | 'immune' }
   /** Server moved the player (rejected move, respawn, admin): client must snap its local position here. */
   | { t: 'correct'; x: number; y: number }
   | { t: 'toast'; text: string; level?: 'info' | 'error' }

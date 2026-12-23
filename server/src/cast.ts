@@ -19,6 +19,7 @@ import {
   EMPOWER_SEC,
   HITS_GAP_SEC,
   PLAYER_RADIUS,
+  SKILL_POISE,
   STATUSES,
   atRank,
   circleBlocked,
@@ -35,6 +36,7 @@ import {
   type WeaponStats,
   elementOfFx,
 } from '../../shared/index';
+import { poiseHit } from './action';
 import { isBossKind, knockbackHit, landHit, monstersOfPlayer, playerHit } from './combat';
 import { wearWeapon } from './durability';
 import type { Game, Session } from './game';
@@ -230,6 +232,7 @@ function strike(c: Cast, m: Monster, k: number, x: number, y: number): void {
     const hit = playerHit(game, p, mult, undefined, { type: c.type, target: m, magicBase: c.type === 'magic', ignoreArmor: d.ignoreArmor, skill: true, slot: c.slot, element: d.fx ? elementOfFx(d.fx) : undefined });
     if (versus?.consume) dropMonsterStatus(m, versus.status);
     amount = hit.amount;
+    poiseHit(game, p, m, SKILL_POISE * mult);
     landHit(game, p, m, hit, { skill: true, melee: c.type === 'melee', leech: atRank(d.leech, rank) });
     // A weapon skill wears the weapon once per cast.
     if (!c.worn && c.slot && (c.type !== 'magic' || c.weapon.ranged?.magic)) {

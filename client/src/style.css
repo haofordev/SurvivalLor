@@ -2255,17 +2255,19 @@ select option {
   right: calc(14px + env(safe-area-inset-right));
   bottom: calc(14px + env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: repeat(3, var(--tc));
+  /* The big attack button under the thumb, what is used most around it, skills on top. */
+  grid-template-columns: repeat(4, var(--tc));
   grid-template-areas:
-    'q z x'
-    'r e atk'
-    'f v atk';
+    's4 s5 rep int'
+    's1 s2 s3 grd'
+    'art dod atk atk'
+    '. . atk atk';
   gap: 8px;
 }
 .tc-menu {
   position: absolute;
   right: calc(14px + env(safe-area-inset-right));
-  bottom: calc(14px + env(safe-area-inset-bottom) + var(--tc) * 3 + 32px);
+  bottom: calc(14px + env(safe-area-inset-bottom) + var(--tc) * 4 + 40px);
   display: flex;
   gap: 8px;
 }
@@ -2297,19 +2299,37 @@ select option {
   background: rgba(150, 40, 30, 0.6);
   border-color: rgba(255, 160, 140, 0.6);
 }
-.tc-e { grid-area: e; }
-.tc-f { grid-area: f; }
-.tc-r { grid-area: r; }
-.tc-q { grid-area: q; }
-.tc-z { grid-area: z; }
-.tc-x { grid-area: x; }
-.tc-v { grid-area: v; }
+.tc-guard { grid-area: grd; }
+.tc-dodge { grid-area: dod; }
+.tc-interact { grid-area: int; }
+.tc-repair { grid-area: rep; }
+.tc-art { grid-area: art; }
+.tc-s1 { grid-area: s1; }
+.tc-s2 { grid-area: s2; }
+.tc-s3 { grid-area: s3; }
+.tc-s4 { grid-area: s4; }
+.tc-s5 { grid-area: s5; }
+.tc-skill.empty {
+  visibility: hidden;
+}
+.tc-guard,
+.tc-dodge {
+  background: rgba(40, 90, 130, 0.65);
+  border-color: rgba(160, 215, 255, 0.55);
+}
+.tc-interact {
+  background: rgba(60, 110, 60, 0.65);
+  border-color: rgba(180, 235, 170, 0.55);
+}
+.tc-art {
+  border-color: rgba(255, 205, 120, 0.7);
+}
 .tc-skill {
   background: rgba(40, 60, 120, 0.6);
 }
 .tc-small {
-  width: calc(var(--tc) * 0.8);
-  height: calc(var(--tc) * 0.8);
+  width: calc(var(--tc) * 0.9);
+  height: calc(var(--tc) * 0.9);
   font-size: calc(var(--tc) * 0.36);
 }
 
@@ -2321,14 +2341,14 @@ select option {
 }
 @media (orientation: portrait) {
   .game-stage.touch {
-    --tcb: calc(var(--tc) * 3.8 + 62px); /* 3 button rows + the ☰ 🗺 🎒 💬 row */
+    --tcb: calc(var(--tc) * 4.8 + 62px); /* 4 button rows + the ☰ 🗺 🎒 💬 row */
   }
 }
 .game-stage.touch .chat-overlay {
   margin-bottom: var(--tcb);
 }
 .game-stage.touch .tc-menu {
-  bottom: calc(14px + env(safe-area-inset-bottom) + var(--tc) * 3 + 24px);
+  bottom: calc(14px + env(safe-area-inset-bottom) + var(--tc) * 4 + 32px);
 }
 
 /* Agent W (2026-12-18): touch sprint toggle 🏃 (shared/movement.ts) and the sprint HUD chip. */

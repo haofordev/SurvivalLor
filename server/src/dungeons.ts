@@ -1331,6 +1331,12 @@ export class DungeonSystem {
     this.engage(f, m, t.p, t.d, dt, DUNGEON_BOSS.reach, rate);
   }
 
+  /** The floor boss is broken (action.ts staggerMonster): its announced slam and charge are off. */
+  breakBoss(m: Monster): void {
+    const f = m.zone ? this.zones.get(m.zone) : undefined;
+    if (f) f.slam = f.charge = null;
+  }
+
   private telegraph(f: Floor, x: number, y: number, r: number, dur: number): void {
     this.game.sendNear(x, y, { t: 'fx', kind: 'telegraph', x: round2(x), y: round2(y), r, dur: round2(dur) }, f.zone);
   }
@@ -1605,7 +1611,7 @@ export class DungeonSystem {
     } else {
       for (const s of game.sessions.values()) {
         if (!s.inWorld || !s.player || zoneOf(s.player) !== f.zone) continue;
-        game.banner(s, 'victory', '⬇ Cầu thang đã mở', `Đến cầu thang và bấm E để xuống tầng ${f.n + 1}`);
+        game.banner(s, 'victory', '⬇ Cầu thang đã mở', `Đến cầu thang và bấm [[interact]] để xuống tầng ${f.n + 1}`);
       }
     }
     log(`Dungeon ${d.id}: floor ${f.n} boss defeated by ${names.join(', ') || 'nobody'}${last ? ' (dungeon conquered)' : ''}`);

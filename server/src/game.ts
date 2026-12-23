@@ -37,6 +37,8 @@ import { alertsFor } from './alerts';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
 import { handleStationUpgrade } from './stations';
 import { handleAttrAdd, handleAttrReset, handleLook, handleReforge } from './classes';
+import { handleAttack, handleCharge, handleDodge, handleGuard, updateActions } from './action';
+import { handleGather } from './gather';
 import { handleAwaken, handleEvolve } from './awaken';
 import { handleProgressionAdmin } from './progression';
 import { handleSpin, handleWheelSeen } from './spin';
@@ -69,7 +71,6 @@ import {
   handleChat,
   handleCraft,
   handleDrink,
-  handleHit,
   handlePos,
   handleRespawn,
   handleSelect,
@@ -170,7 +171,7 @@ const DUNGEON_BLOCKED = new Set([
 /** C2S messages refused in a room (rooms.ts); everything else checks the map it is on itself. */
 const ROOM_BLOCKED = new Set(['drink', 'fish']);
 /** C2S messages that wake a sleeping player (survival.ts) and stop fishing. */
-const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'stationUpgrade', 'repairItem', 'npcForge', 'enter', 'leave', 'stairs', 'furnMove']);
+const WAKING = new Set(['attack', 'dodge', 'gather', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'stationUpgrade', 'repairItem', 'npcForge', 'enter', 'leave', 'stairs', 'furnMove']);
 const STOP_FISHING = new Set([...WAKING, 'select', 'swap', 'sleep']);
 
 export interface GameOptions {
@@ -785,14 +786,24 @@ export class Game {
     if (p.guard && ENDS_PROTECTION.has(m.t as string)) endProtection(p); // protected time ends when they act
     // Survival: acting wakes a sleeper; acting or switching items stops fishing.
     if (typeof m.t === 'string') {
+      if (WAKING.has(m.t) && m.t !== 'treasureOpen') this.treasures.interrupt(p);
       if (p.surv.sleeping && WAKING.has(m.t)) wake(this, p, 'Bạn đã thức dậy');
       if (p.surv.fishing && STOP_FISHING.has(m.t)) stopFishing(this, p);
     }
     switch (m.t) {
       case 'pos':
         return handlePos(this, s, p, m);
-      case 'hit':
-        return handleHit(this, s, p, m);
+      // Action combat (action.ts, gather.ts)
+      case 'attack':
+        return handleAttack(this, s, p, m);
+      case 'charge':
+        return handleCharge(this, p, m);
+      case 'dodge':
+        return handleDodge(this, s, p, m);
+      case 'guard':
+        return handleGuard(this, p, m);
+      case 'gather':
+        return handleGather(this, s, p, m);
       case 'craft':
         return handleCraft(this, s, p, m);
       case 'itemUpgrade':
@@ -1206,7 +1217,7 @@ export class Game {
         }
         const d = this.dungeons.openGate(Math.floor(p.x), Math.floor(p.y), 0);
         log(`Dungeon gate ${d.id} opened by admin ${s.name} at ${d.x},${d.y}`);
-        this.toast(s, `Đã mở cổng hầm ngục tại (${d.x}, ${d.y}): đứng gần và bấm E để vào`);
+        this.toast(s, `Đã mở cổng hầm ngục tại (${d.x}, ${d.y}): đứng gần và bấm [[interact]] để vào`);
         return;
       }
       case 'spawnBoss': {
@@ -1371,6 +1382,7 @@ export class Game {
     this.dungeons.update(dt);
     updateBreaches(this); // raiders inside houses (playerHouse.ts)
     this.lairs.update(dt);
+    updateActions(this, dt); // swings, shots, dodges, guards
     this.projectiles.update();
     updateTurrets(this);
     updateStructures(this, dt);

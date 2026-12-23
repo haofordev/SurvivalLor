@@ -11,6 +11,8 @@
  * - Monsters: divert() inside their engage and monsterTick() when they have no player; never flying units in melee.
  * - Not saved; gone when the owner dies, leaves or loses the class. Mobile units change map with the owner, rooted ones stay behind.
  */
+import { COMBAT_PERKS } from '../../shared/index';
+import { isGuarding } from './action';
 import {
   COMBAT,
   MINIONS,
@@ -138,6 +140,8 @@ interface Squad {
   units: Unit[];
   defend: boolean;
   mark?: { m: Monster; until: number };
+  /** Summoner perk (action.ts leadMinions): what the owner hit last; the units go for it and hit it harder. */
+  led?: { m: Monster; until: number };
 }
 
 /** Bolt colours of ranged units by their look; missing = the plain magic bolt. */
@@ -335,6 +339,7 @@ export class MinionSystem {
   private squadTick(p: Player, sq: Squad, dt: number, now: number): void {
     const zone = zoneOf(p);
     if (sq.mark && (now >= sq.mark.until || !this.alive(sq.mark.m, zone))) sq.mark = undefined;
+    if (sq.led && (now >= sq.led.until || !this.alive(sq.led.m, zone))) sq.led = undefined;
     const list = [...sq.units];
     for (let i = 0; i < list.length; i++) {
       const u = list[i];
@@ -448,7 +453,9 @@ export class MinionSystem {
   private pick(p: Player, sq: Squad, u: Unit, now: number): Monster | undefined {
     if (p.guard) return undefined; // protected time: its units keep the peace too
     const free = (m: Monster): boolean => m !== u.ignored || now >= u.ignoreUntil;
+    const close = isGuarding(p); // the guard button of a summoner: everybody to me
     if (sq.mark && free(sq.mark.m)) return sq.mark.m;
+    if (sq.led && !close && free(sq.led.m)) return sq.led.m;
     const rooted = u.spec.speed <= 0;
     let best: Monster | undefined;
     let bestD = Infinity;
@@ -457,7 +464,7 @@ export class MinionSystem {
       const own = Math.hypot(m.x - p.x, m.y - p.y);
       const gap = Math.hypot(m.x - u.x, m.y - u.y) - monsterRadius(m.kind);
       if (rooted ? gap > u.spec.range : own > (m === u.target ? TARGET_LEASH : ATTACK_RANGE)) continue;
-      if (sq.defend && own > DEFEND_RANGE && m.windKey !== p.key && !this.fights(m, sq, now)) continue;
+      if ((sq.defend || close) && own > DEFEND_RANGE && m.windKey !== p.key && !this.fights(m, sq, now)) continue;
       const d = gap + own * 0.3 - (m === u.target ? 1 : 0);
       if (d >= bestD) continue;
       if (m !== u.target && !this.sight(u.zone, u.x, u.y, m.x, m.y) && (rooted || !this.sight(u.zone, p.x, p.y, m.x, m.y))) continue;
@@ -504,6 +511,7 @@ export class MinionSystem {
     if (!(k > 0) || !this.alive(m, u.zone)) return;
     const mods = p.power.mods;
     k *= 1 + (mods.minionDmg ?? 0);
+    if (this.squads.get(p.key)?.led?.m === m) k *= 1 + (COMBAT_PERKS.summoner.leadMinions?.bonus ?? 0);
     // Element of the unit's look (bestiary); a frontal shield faces the unit, not its owner.
     const element = u.fx ? elementOfFx(u.fx) : 'physical';
     const h = playerHit(this.game, p, k, undefined, { target: m, element, from: u, ...(u.spec.scale === 'weapon' ? {} : { type: 'magic' as const, magicBase: true }) });
@@ -627,6 +635,14 @@ export class MinionSystem {
         return true;
       }
     }
+  }
+
+  /** A hit of a summoner: the units go for `m` for a while. */
+  lead(p: Player, m: Monster): void {
+    const sq = this.squads.get(p.key);
+    if (!sq?.units.length || m.hp <= 0) return;
+    if (sq.led?.m !== m) for (const u of sq.units) u.nextPick = 0;
+    sq.led = { m, until: this.game.world.simTime + COMBAT_PERKS.summoner.leadMinions!.sec };
   }
 
   /** minionShare: the healthiest unit within SHARE_RANGE takes `amount` (its armor counts); returns what it took over. */

@@ -332,6 +332,12 @@ export class TreasureSystem {
     return Math.hypot(p.x - (c.x + 0.5), p.y - (c.y + 0.5));
   }
 
+  /** The player starts something else (attack, dodge, gather). */
+  interrupt(p: Player): void {
+    const o = this.openings.get(p.key);
+    if (o) this.cancel(o, null);
+  }
+
   /** Ends a channel without loot. reason null = silent (only the bar is cleared). */
   private cancel(o: Opening, reason: string | null): void {
     this.openings.delete(o.key);

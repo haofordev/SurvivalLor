@@ -231,7 +231,7 @@ for (const basic of BASIC_CLASSES) {
     Object.assign(p, { line: [], cls: null, asc: [], trial: {}, rank: null, mastery: { level: 0, xp: 0 }, skills: { second_wind: 1 }, skillBar: ['second_wind', null, null, null], inv: emptyInventory(INV_SIZE), feats: {}, level: AWAKEN_LEVEL, wheel: null, wheelTier: null, spin: null });
     refreshEffects(p);
     await handleAwaken(game, s, p, { cls: basic });
-    assert(p.cls === basic && String(p.rank) === 'F' && p.skillBar.join() === CLASSES[basic].starts.join() && CLASSES[basic].starts.length === 4, `awakening: ${p.cls} ${p.skillBar}`);
+    assert(p.cls === basic && String(p.rank) === 'F' && p.skillBar.slice(0, 4).join() === CLASSES[basic].starts.join() && CLASSES[basic].starts.length === 4, `awakening: ${p.cls} ${p.skillBar}`);
     p.guard = null;
     walk();
     return `${paths - n0} paths, ${steps - s0} steps, ${refusals - r0} refusals`;

@@ -65,13 +65,13 @@ Không PvP.
 | Khát | luôn 100. Cạn trong 16 phút (mục 13) |
 | Mệt mỏi | 100 = khỏe. Thức thì cạn trong 40 phút (mục 15) |
 | Tốc độ | 3,5 ô/giây |
-| Túi đồ | 24 ô (+4 đến +16 ô khi đeo Túi đeo, tối đa 40), 6 ô đầu là thanh công cụ (phím 1–6); 9 ô trang bị |
+| Túi đồ | 24 ô (+4 đến +16 ô khi đeo Túi đeo, tối đa 40), 6 ô đầu là thanh công cụ (phím 5–0); 9 ô trang bị |
 
 - Đồ ăn, đồ uống, thuốc hồi theo **phần trăm** mức tối đa, nên cấp nào cũng đáng như nhau.
 - Hồi máu 0,5% máu tối đa mỗi giây khi đói trên một nửa và 5 giây không bị đánh.
 - Đói hoặc khát = 0: mất 1% máu tối đa mỗi giây.
-- Thể lực: mỗi đòn đánh hoặc thu thập tốn 1. Tự hồi từ cạn tới đầy trong 60 giây, bắt đầu 1 giây sau lần dùng cuối. Ăn, uống hồi ngay.
-- Sau mỗi đòn, phát bắn hoặc lần thu thập: chậm còn 50% trong 0,45 giây.
+- Thể lực: mỗi đòn đánh hoặc thu thập tốn 1; đòn tụ lực tốn ×2 đến ×2,5; lộn né và đỡ đòn tốn theo % (mục 6). Tự hồi từ cạn tới đầy trong 60 giây, bắt đầu 1 giây sau lần dùng cuối. Ăn, uống hồi ngay.
+- Đang vung vũ khí và 0,45 giây sau khi đòn trúng thì đi chậm (×0,35 đến ×0,85 tùy vũ khí); đang thu thập ×0,4, đỡ đòn ×0,5.
 - **Chạy nhanh** (giữ Shift; cảm ứng: nút 🏃): nhanh ×1,35, tốn 7% thể lực tối đa mỗi giây (khoảng 14 giây). Cần ít nhất 5% thể lực để bắt đầu. Không hồi thể lực khi đang chạy.
 - **Cấp tối đa 100.** XP để lên cấp kế: 40 + 25 × cấp, từ cấp 30 cộng thêm 1,5 × (cấp − 29)². Lên cấp: +3 tinh hoa; +2 điểm chỉ số (từ cấp 31: +1).
 
@@ -130,7 +130,8 @@ Không PvP.
 | Bụi cây | gì cũng được | quả mọng, sợi, đôi khi hạt giống |
 | Thảo dược, nấm, đống cát, mỏ sét | gì cũng được | thảo dược, nấm, cát, đất sét |
 
-- Mỗi đòn trừ "sức thu thập" máu của nguồn và cho bấy nhiêu tài nguyên. Tay không, vũ khí hay sai dụng cụ thì không chặt cây, đập đá được (không tốn thể lực).
+- **Thu thập tách hẳn khỏi đánh nhau:** đứng cạnh nguồn, giữ F. Nhân vật tự lấy dụng cụ tốt nhất còn dùng được trong túi, không cần cầm. Đánh không bao giờ trúng cây, đá; thu thập không bao giờ trúng quái. Đánh, lộn né hay đỡ đòn thì ngắt thu thập ngay.
+- Mỗi đòn trừ "sức thu thập" máu của nguồn và cho bấy nhiêu tài nguyên. Túi không có rìu (cây) hay cuốc (đá) còn dùng được thì không chặt, đập được (không tốn thể lực).
 - Sức thu thập: Rìu đá 3, Cuốc đá 3 (mạch quặng 1), Rìu sắt 5, Cuốc sắt 5 (mạch quặng 2); hái bằng gì cũng 1. Nâng cấp dụng cụ +1 mỗi cấp. Thiên phú cộng thêm.
 - Rìu đá và Cuốc đá được phát miễn phí một lần (món đã có thì không phát).
 - **Tài nguyên mọc lại:** server giữ số nguồn quanh mức ban đầu, thiếu thì mọc thêm ở chỗ ngẫu nhiên hợp địa hình, cách người chơi ít nhất 12 ô, ngoài đất riêng. Mỗi cái thiếu: bụi 15 phút, thảo dược, nấm, cát 20 phút, cây, sét 30 phút, đá 60 phút.
@@ -140,7 +141,7 @@ Không PvP.
 
 - Mọi vật phẩm cộng dồn tối đa **9999 mỗi ô**. Dụng cụ, vũ khí, trang bị không cộng dồn.
 - **Bỏ đồ:** trong túi (I) chọn ô, nhập số lượng, bấm 🗑 Bỏ hai lần. Đồ mất hẳn.
-- **Mọi món đều làm ở công trình** (bảng dưới): đứng trong 3 ô, bấm E. Không chế được gì từ túi hay bảng nhân vật. Đồ thường xong ngay (tới 50 lần một lượt), +4 XP; vũ khí, đồ mặc và thỏi kim loại mất vài giây (mục 29).
+- **Mọi món đều làm ở công trình** (bảng dưới): đứng trong 3 ô, bấm F. Không chế được gì từ túi hay bảng nhân vật. Đồ thường xong ngay (tới 50 lần một lượt), +4 XP; vũ khí, đồ mặc và thỏi kim loại mất vài giây (mục 29).
 - **Dụng cụ chỉ chế được khi chưa có** (trong túi hoặc kho nhà). Vũ khí và trang bị (mục 29) rèn bao nhiêu cũng được, để trao đổi. Đồ tiêu hao chế bao nhiêu cũng được.
 
 ### Công trình chế tạo
@@ -202,14 +203,67 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 
 ## 6. Chiến đấu
 
-- Tầm đánh cận chiến 1,6 ô (từ tâm người tới mép mục tiêu). Quái với khoảng 1,05 ô; boss với xa hơn.
-- **Ưu tiên đánh quái:** chuột trái hoặc Space mà có quái trong tầm thì luôn đánh quái trước. Cận chiến chọn con gần mình nhất, cung chọn con gần con trỏ nhất.
+Luật ở đầu `shared/action.ts`; server `action.ts`, `gather.ts`; client `game/combat.ts`, `bindings.ts`. Mọi kết quả do server tính.
+
+### Đòn đánh
+
+- **Đánh theo hướng con trỏ, không tự chọn mục tiêu.** Một lần bấm một đòn; giữ để tụ lực. Chỉ đũa phép tự lặp khi giữ. Đang cầm dụng cụ hay đồ ăn mà bấm đánh thì tự rút vũ khí đầu tiên trên thanh công cụ.
+- Mỗi đòn có ba đoạn: **vung** → **trúng** → **thu về**. Chỉ đoạn trúng gây sát thương, mỗi nhát trúng một con tối đa một lần. Đòn trượt vẫn tốn thể lực.
+- Nhát kế tiếp trong 0,7 giây nối thành chuỗi đòn. Bấm sớm tối đa 0,25 giây thì đòn chờ rồi tự ra.
+- Con đầu tiên trong nhát chém nhận đủ sát thương, các con khác ×0,6 (đâm xuyên, đòn kết và đòn tụ lực: đủ).
+- Tên, đạn phép bay thẳng, trúng con đầu tiên trên đường; bị núi và tường của bản đồ chặn, bay qua cây và công trình người chơi xây. Cận chiến không bị tường chặn.
+
+| Vũ khí | Chuỗi đòn | Vung (giây) | Tụ lực | Lộn né khi đang đánh |
+|---|---|---|---|---|
+| Kiếm | chém, chém ngược, xoay rộng | 0,12–0,16 | 0,55 giây: đâm ×1,9 | lúc nào cũng được |
+| Đại kiếm | bổ, chém rộng | 0,28 | 1 giây (mục 29) | sau khi trúng |
+| Rìu chiến | chém, bổ | 0,22–0,26 | 0,75 giây: bổ ×2 | sau khi trúng |
+| Giáo | đâm, đâm, quét rộng | 0,16–0,2 | 0,65 giây: đâm ×1,8, đẩy 1,4 ô | lúc nào cũng được |
+| Búa chiến | nện vòng tròn, quét | 0,34 | 0,9 giây: nện ×2 | sau khi trúng |
+| Dao găm | đâm, đâm, chém chéo | 0,07–0,09 | 0,45 giây: ×2,1 | lúc nào cũng được |
+| Song đao | chém, chém, chém chéo | 0,1–0,12 | 0,55 giây: xoay một vòng ×1,8 | lúc nào cũng được |
+| Cung | bắn | 0,06 | 0,8 giây (mục 29) | lúc nào cũng được |
+| Nỏ | bắn, nạp lâu | 0,12 | | lúc nào cũng được |
+| Trượng phép, Thánh trượng, Ma thư | bắn phép | 0,16–0,18 | 0,8 giây: ×2 / ×1,8 / ×1,8 | lúc nào cũng được |
+| Đũa phép | bắn liên tục | 0,07 | | lúc nào cũng được |
+
+### Lộn né (phím Cách)
+
+- Lộn 2,8 ô trong 0,3 giây theo hướng đang đi (đứng yên: theo hướng nhìn). 0,26 giây đầu không trúng đòn nào; sau đó 0,14 giây chưa làm gì được. Độc, bỏng đang có vẫn mất máu.
+- Tốn 8% thể lực tối đa; lộn tiếp trong 1,6 giây thì tốn ×1,5 mỗi lần, cộng dồn 3 lần. Né trúng đòn đang đánh vào mình là **né hoàn hảo**: trả lại nửa thể lực.
+
+### Đỡ đòn, phản đòn, lá chắn, ngắm (giữ chuột phải)
+
+| Đang cầm | Đỡ được | Góc | Khung phản đòn (giây) |
+|---|---|---|---|
+| Khiên (với vũ khí một tay) | 80% | 150° | 0,2 |
+| Kiếm | 55% | 110° | 0,24 |
+| Đại kiếm | 65% | 130° | 0,16 |
+| Rìu chiến | 50% | 100° | 0,14 |
+| Giáo | 50% | 110° | 0,2 |
+| Búa chiến | 60% | 110° | 0,12 |
+| Dao găm | 25% | 90° | 0,28 |
+| Song đao | 40% | 120° | 0,26 |
+| Trượng, đũa, ma thư (lá chắn phép) | 35–55% | mọi phía | không |
+
+- Mỗi đòn đỡ được tốn thể lực theo độ nặng của đòn. Hết thể lực là **vỡ thế đỡ**: loạng choạng 0,9 giây. Đòn nặng (vạch đỏ) lọt thêm 35%.
+- **Phản đòn:** giơ lên đúng lúc bị đánh thì không mất máu, quái choáng 1,4 giây (boss mất 90 sức trụ), đòn kế tiếp trong 2,5 giây ×1,6. Giơ rồi hạ mà không chặn được gì thì hở 0,18 giây; mỗi lần phản đòn cách nhau ít nhất 0,7 giây.
+- **Cung, nỏ:** giữ chuột phải để ngắm: tầm ×1,2, chí mạng +10%, đi chậm hơn. Trúng giữa thân quái là **điểm yếu** ×1,25.
+- Tay không và dụng cụ không đỡ được. Lúc đó chuột phải là tương tác.
+
+### Choáng quái và vạch báo đòn
+
+- Mỗi đòn trừ **sức trụ** của quái (thường 36, tinh anh 80, vô địch 120, boss 420; con to nhiều hơn). Hết thì quái loạng choạng 0,7 giây và hỏng đòn đang gồng; boss gục 2,2 giây và nhận thêm 25% sát thương. Sức trụ đầy lại sau 4 giây không bị đánh.
+- **Quái báo trước mọi đòn** bằng vùng trên mặt đất: vàng cam là đòn thường, đỏ viền dày là đòn nặng, lóe trắng là sắp trúng. Quái nhanh gồng 0,42 giây, thường 0,55, quái đánh liền hai nhát 0,5, quái to 0,85, boss 0,7. Hướng đánh khóa lại giữa chừng, nên bước sang bên là né được; ai đứng trong vùng đều trúng.
+- Mọi đòn kỹ năng lớn của quái và boss báo trước bằng **vòng đỏ**. Kỹ năng boss đã báo thì chỉ ngắt được khi đánh gục boss.
+- Người chơi không bị quái làm choáng, trừ khi vỡ thế đỡ. Quái đẩy nhau, không chồng lên nhau.
+
+### Công thức
+
 - **Công thức sát thương** (`shared/combat.ts`, mỗi hệ số nhân đúng một lần): vũ khí × độ hiếm × cấp nâng × thiên phú Sức mạnh × lớp và chỉ số theo loại (cận chiến / tầm xa / phép) × Công trang bị × kỹ năng × hiệu ứng × giáp quái × chí mạng, làm tròn, tối thiểu 1.
 - **Chí mạng:** theo vũ khí (5–12%) + AGI + kỹ năng + thiên phú, tối đa 60%; chí mạng ×1,75.
 - **Giáp quái:** sát thương × 100 / (100 + giáp − xuyên giáp).
 - **Sát thương nhận vào:** đòn quái × Da dày × nội tại lớp × 100 / (100 + thủ) × hiệu ứng bảo vệ. Một đòn quái lấy tối đa **60%** máu tối đa (boss 85%). Mọi hiệu ứng giảm sát thương cộng lại vẫn để lọt ít nhất 30%.
-- **Quái gồng đòn** 0,3 giây (tia đỏ) trước khi đánh; người đã ra xa hơn tầm + 0,35 ô thì trượt. Quái đẩy nhau, không chồng lên nhau.
-- Mọi đòn kỹ năng lớn của quái và boss báo trước bằng **vòng đỏ**: ra khỏi vòng là né được.
 
 ## 7. Quái vật
 
@@ -316,7 +370,7 @@ Luật ở đầu `shared/interiors.ts`; server `rooms.ts`, `playerHouse.ts`.
 ### Nhà
 
 - Mỗi người một **ngôi nhà** 🏠 có bên trong, do server đặt ở chỗ ngẫu nhiên (cách nhà khác ít nhất 56 ô, cách mép 12 ô, mỗi nhà có ít nhất 2 ổ quái trong 45 ô). Vỏ nhà 5 × 4 ô, cửa ở giữa mặt nam. Không bao giờ bị phá hẳn.
-- **Ra vào:** đứng trước cửa bấm E. Trong nhà là bản đồ riêng: không mưa gió, ấm, không bị xác sống săn đêm; không thu thập, câu cá hay uống nước hồ được. Ở trong nhà vẫn tính là đang ở nhà.
+- **Ra vào:** đứng trước cửa bấm F. Trong nhà là bản đồ riêng: không mưa gió, ấm, không bị xác sống săn đêm; không thu thập, câu cá hay uống nước hồ được. Ở trong nhà vẫn tính là đang ở nhà.
 - Thoát game, server khởi động lại hay hồi sinh (khi tắt permadeath) đều đứng trước cửa nhà.
 - Có sẵn **🧰 Kho nhà** 24 ô (dời chỗ được, không bỏ được) và một giường.
 - **Nâng cấp nhà** ở cửa hoặc trong nhà. Bên trong rộng thêm, đồ đang đặt giữ nguyên chỗ:
@@ -535,7 +589,7 @@ Số là phần trăm mức tối đa.
 
 ## 14. Công trình sinh tồn và kho
 
-Đặt như mọi công trình (mục 9). Bấm E để dùng. Thành viên thị trấn dùng được, chỉ chủ thu lại được (trả đủ nguyên liệu và đồ bên trong). Công trình vẫn chạy khi chủ vắng mặt (khi thế giới chạy). Thùng hứng mưa, Thùng chứa nước phải dựng gần Xưởng mộc; Tủ lạnh, máy phát, pin, ắc quy gần Bàn chế tạo cấp 2.
+Đặt như mọi công trình (mục 9). Bấm F để dùng. Thành viên thị trấn dùng được, chỉ chủ thu lại được (trả đủ nguyên liệu và đồ bên trong). Công trình vẫn chạy khi chủ vắng mặt (khi thế giới chạy). Thùng hứng mưa, Thùng chứa nước phải dựng gần Xưởng mộc; Tủ lạnh, máy phát, pin, ắc quy gần Bàn chế tạo cấp 2.
 
 | Công trình | Nguyên liệu | Làm gì |
 |---|---|---|
@@ -617,7 +671,7 @@ Số là phần trăm mức tối đa.
 ## 17. Bản thiết kế
 
 - Công trình và công thức ghi "📘 Cần bản thiết kế" chỉ dùng được khi đã học. Học rồi nhớ mãi (mất khi chết nếu bật permadeath).
-- Ai cũng biết sẵn Bộ lọc nước. Bản khác là vật phẩm "📘 Bản thiết kế": dùng (F, chuột phải) để học; đã biết thì không mất.
+- Ai cũng biết sẵn Bộ lọc nước. Bản khác là vật phẩm "📘 Bản thiết kế": dùng (bấm ô của nó trên thanh công cụ, hoặc chuột phải trong túi) để học; đã biết thì không mất.
 - Có từ: nhiệm vụ, rương, thưởng ổ quái, Chúa hầm ngục, thương nhân thị trấn (bậc 1–2).
 
 | Bậc | Bản thiết kế (giá gốc) |
@@ -630,14 +684,14 @@ Số là phần trăm mức tối đa.
 
 - Bản đồ **768 × 768** ô, chia 10 vùng (mục 18a). Vùng khởi đầu ở giữa (384 × 384) sinh từ seed: Rừng, Núi, Ven sông, Đồng cỏ, Thành phố (82 × 82, có bệnh viện, siêu thị, cảnh sát, nhà máy, kho, trường, ga tàu), Hoang dã; thị trấn, làng, trại, hang, mỏ, nhà máy nước, phòng thí nghiệm, trang trại, nhà gỗ, đài phát thanh, đảo giữa hồ.
 - **Địa hình:** núi (không đi qua, có đèo), nước nông (lội, chậm ×0,6), nước sâu (cần 🛶 Thuyền, chậm ×0,8), đường và vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường đổ nát, ruộng.
-- **Tòa nhà vào được:** khoảng 235 ngôi nhà ở thành phố, thị trấn, làng, trại, tiền đồn có mái, cửa, biển tên và bên trong riêng theo công dụng. Đứng trước cửa bấm E. Rương y tế, đồ ăn, dụng cụ… nằm bên trong. Phòng thí nghiệm cần 💳 Thẻ từ.
+- **Tòa nhà vào được:** khoảng 235 ngôi nhà ở thành phố, thị trấn, làng, trại, tiền đồn có mái, cửa, biển tên và bên trong riêng theo công dụng. Đứng trước cửa bấm F. Rương y tế, đồ ăn, dụng cụ… nằm bên trong. Phòng thí nghiệm cần 💳 Thẻ từ.
 - Đứng sau nhà thì nhà mờ đi để thấy mình.
-- **Cầu gãy:** đứng gần bấm E: 60 gỗ, 30 đá, 8 quặng sắt, +80 XP, cả server đi qua được.
+- **Cầu gãy:** đứng gần bấm F: 60 gỗ, 30 đá, 8 quặng sắt, +80 XP, cả server đi qua được.
 - **Sương mù bản đồ:** bản đồ M (kéo, lăn chuột hoặc chụm hai ngón để zoom, bấm địa điểm xem thẻ) chỉ hiện chỗ mình đã đi qua (bán kính 14 ô) cộng chỗ thành viên thị trấn đã đi. Thành phố, thị trấn, làng, đài phát thanh biết sẵn; chỗ khác phải tự tới gần, hỏi trinh sát (40 xu) hoặc dùng 🗺️ Bản đồ cũ.
-- **NPC** ở làng, trại, thị trấn (bấm E): thương nhân, người giao nhiệm vụ, thầy thuốc (hồi đầy máu, chữa bệnh, 5 xu × cấp), thợ rèn (sửa đồ, rèn thuê, nâng cấp), trinh sát, đài phát thanh, già làng, lính gác, thợ săn, kỹ sư, nông dân, chủ quán. Cách họ sống và chiến đấu ở mục 32.
+- **NPC** ở làng, trại, thị trấn (bấm F): thương nhân, người giao nhiệm vụ, thầy thuốc (hồi đầy máu, chữa bệnh, 5 xu × cấp), thợ rèn (sửa đồ, rèn thuê, nâng cấp), trinh sát, đài phát thanh, già làng, lính gác, thợ săn, kỹ sư, nông dân, chủ quán. Cách họ sống và chiến đấu ở mục 32.
 - **Nhiệm vụ phụ** (sổ nhiệm vụ phím **L**): mỗi người giao 3–5 nhiệm vụ gắn với nơi thật (dọn ổ gần, săn quái, mang đồ, tới nơi ẩn, sửa cầu, đọc ghi chép), tối đa 5 cùng lúc.
 - **Chuỗi đài phát thanh** (5 bước): tìm nguồn tín hiệu → bệnh viện → dọn ổ dưới bệnh viện (nhận Thẻ từ) → vào phòng thí nghiệm → đọc ghi chép cuối. Thưởng 1.500 XP, 300 xu, 2 di vật, bản thiết kế bậc 3, 3 tinh hoa.
-- **Ghi chép** 📜 (21 bài, câu chuyện "Dự án Bình Minh"): bấm E để đọc, lần đầu +15 XP, đọc lại ở Nhật ký (N).
+- **Ghi chép** 📜 (21 bài, câu chuyện "Dự án Bình Minh"): bấm F để đọc, lần đầu +15 XP, đọc lại ở Nhật ký (N).
 
 ## 18a. Mười vùng đất
 
@@ -659,7 +713,7 @@ Luật ở đầu `shared/zones.ts`; vùng tính theo vị trí (`zoneAt`), khô
 - **Ranh giới:** núi (hoặc nước sâu) giữa các vùng, mỗi đoạn có 2–3 **⛩️ cổng vùng**. Qua cổng cần cấp nhân vật bằng số "Cổng" của vùng bên kia; quái không bao giờ qua cổng. Đảo chỉ tới được bằng 🛶 thuyền từ bến ở Bờ Biển, bãi quanh đảo là cổng cấp 85. Nước quanh đảo là nước biển.
 - **Cấp quái, ổ quái, hầm ngục, rương** trong vùng ngoài: từ cấp thấp nhất ở mép trong tới cao nhất ở mép ngoài. Vùng khởi đầu giữ cách tính cũ (mục 7), không quá cấp 12; ổ quái ở đây cấp 3 / 5 / 7 / 9 / 12. Ổ vùng ngoài: cấp nơi đó + 2 × (nguy hiểm − 3); hầm ngục tầng 1 bằng cấp ổ, tầng 10 bằng cấp cao nhất của vùng + 8.
 - Mỗi vùng ngoài có: **tiền đồn** (lính gác, thương nhân, thầy thuốc, thợ rèn, người giao nhiệm vụ; quanh 16 ô không có quái sinh ra), **🗿 cột dịch chuyển**, **👑 hang chúa vùng**, 2–3 ổ quái, nơi ẩn, rương, tài nguyên riêng. Vùng khởi đầu cũng có một cột dịch chuyển.
-- **🗿 Cột dịch chuyển:** đứng trong 3 ô bấm E để kết nối (cần cấp cổng của vùng). Đứng cạnh cột đã kết nối thì đi tới cột đã kết nối khác, tốn 20 + 2 × cấp thấp nhất của vùng đến xu (Rừng khởi đầu 22, Băng Giá 90, Thiên Không 190), cần 10 giây không đánh nhau. Mất khi chết (permadeath).
+- **🗿 Cột dịch chuyển:** đứng trong 3 ô bấm F để kết nối (cần cấp cổng của vùng). Đứng cạnh cột đã kết nối thì đi tới cột đã kết nối khác, tốn 20 + 2 × cấp thấp nhất của vùng đến xu (Rừng khởi đầu 22, Băng Giá 90, Thiên Không 190), cần 10 giây không đánh nhau. Mất khi chết (permadeath).
 - **Nguy hiểm môi trường:** dung nham mất 8% máu/giây (thuốc ×0,2); bùn đầm chậm ×0,7 và cứ 3 giây trúng độc (1,5% máu/giây, 4 giây); đá lở ở Núi Đá Lở mỗi 9 giây rơi quanh một người (vòng đỏ 1,2 giây, bán kính 1,6, 18% máu), không rơi gần tiền đồn và cột. Thuốc chống (Phòng giả kim, 2 bình mỗi lần, hoặc thương nhân tiền đồn), tác dụng 10 phút:
 
 | Thuốc | Chống | Cấp nhân vật / Phòng giả kim |
@@ -678,10 +732,10 @@ Luật ở đầu `shared/zones.ts`; vùng tính theo vị trí (`zoneAt`), khô
 ## 19. Ổ quái
 
 - **28 ổ** cố định, nguy hiểm 1–5 (xa nhà, trong thành phố, trên núi thì nguy hiểm hơn). Có ổ ẩn trên bản đồ tới khi tìm thấy.
-- 8 kiểu: hang, mỏ, nhà máy, hầm bệnh viện, cống ngầm, phế tích, tổ, ga tàu. Bấm E ở cửa để vào bên trong (bản đồ riêng 40 × 40, tối).
+- 8 kiểu: hang, mỏ, nhà máy, hầm bệnh viện, cống ngầm, phế tích, tổ, ga tàu. Bấm F ở cửa để vào bên trong (bản đồ riêng 40 × 40, tối).
 - **Mục tiêu:** hạ Chúa ổ, phá Lõi ổ, đập 4 trứng, hoặc phá 3 cột tà thuật (mỗi cột còn đứng làm quái khác chịu ít hơn 20% sát thương). Nguy hiểm từ 2 có Chúa ổ canh mục tiêu. HUD hiện mục tiêu còn lại.
 - **Dọn xong là xong mãi:** ổ không mọc lại, cả server được báo, người trong ổ được đưa ra sau 20 giây. Ổ trống người 10 phút khi chưa dọn xong thì làm lại từ đầu.
-- **Thưởng riêng từng người:** ai gây ít nhất 5% sát thương vào mục tiêu + Chúa ổ nhận một lần ở cửa ổ (E), lúc nào cũng được. Túi không đủ chỗ thì chưa nhận, không mất.
+- **Thưởng riêng từng người:** ai gây ít nhất 5% sát thương vào mục tiêu + Chúa ổ nhận một lần ở cửa ổ (F), lúc nào cũng được. Túi không đủ chỗ thì chưa nhận, không mất.
 
 | Nguy hiểm d | Xu | XP | Tinh hoa | Di vật | Cuộn kỹ năng | Cuộn tiến hóa | Bản thiết kế | Trang bị |
 |---|---|---|---|---|---|---|---|---|
@@ -704,12 +758,12 @@ Luật ở đầu `shared/zones.ts`; vùng tính theo vị trí (`zoneAt`), khô
 
 ## 20. Hầm ngục
 
-- Vào bằng cổng trên ổ đã dọn (vĩnh viễn, nhớ tầng sâu nhất đã tới) hoặc cổng thử của admin (20 phút). Đứng trong 3 ô bấm E; đã có người xuống sâu thì chọn tầng.
+- Vào bằng cổng trên ổ đã dọn (vĩnh viễn, nhớ tầng sâu nhất đã tới) hoặc cổng thử của admin (20 phút). Đứng trong 3 ô bấm F; đã có người xuống sâu thì chọn tầng.
 - **10 tầng**, mỗi tầng 48 × 48 ô gồm phòng và hành lang, luôn tối. 6 + số tầng quái thường; **Chúa hầm ngục** ở phòng xa nhất cạnh cầu thang.
 - Cấp quái theo nguy hiểm của ổ và tầng (mục 7), không phụ thuộc ngày. Quái thường tối đa 3,2 ô/giây.
 - Quái nhận ra người trong 10 ô (cả qua tường) rồi đi vòng theo hành lang. Chúa hầm ngục chỉ đuổi trong 20 bước quanh chỗ của nó.
 - Hạ Chúa hầm ngục thì cầu thang mở cho mọi người trong hầm. Hạ Chúa tầng 10 là chinh phục, cả server được báo.
-- **Ra:** nút "🚪 Rời hầm ngục" (bấm 2 lần) hoặc E 2 lần ở lối ra; về ô cổng. Thoát game cũng về ô cổng.
+- **Ra:** nút "🚪 Rời hầm ngục" (bấm 2 lần) hoặc F 2 lần ở lối ra; về ô cổng. Thoát game cũng về ô cổng.
 - Trong hầm: không thu thập, không uống nước hồ, không xây; không chế tạo. Chợ, giao dịch, chat vẫn dùng được. Người trong hầm không tính là ở ngoài trời (không kéo quái phá nhà).
 - Hầm ngục không lưu: khởi động lại server là làm lại tầng.
 
@@ -735,7 +789,7 @@ Sự kiện xảy ra lặp lại theo thời gian thế giới (khi có người
 ## 22. Rương ngẫu nhiên
 
 - 9 loại theo nơi: thường (bãi trống, ven đường), tiếp tế (trại, nhà gỗ, trang trại, bờ sông), kho (nhà đổ nát), và theo tòa nhà: y tế, đồ ăn, dụng cụ, công nghiệp, cảnh sát, nước.
-- Chỉ thấy khi đến gần. Đứng trong 3 ô bấm E, mở mất vài giây, bị hủy nếu đi xa, chết hoặc bị đánh.
+- Chỉ thấy khi đến gần. Đứng trong 3 ô bấm F, mở mất vài giây, bị hủy nếu đi xa, chết hoặc bị đánh.
 - Đồ tối đa bậc D (cuộn kỹ năng, cuộn tiến hóa), bản thiết kế bậc 1–3 tùy loại rương, trang bị tối đa Hiếm; không có di vật, Thẻ từ.
 - Mở xong, 15 phút sau rương mới xuất hiện ở chỗ khác cùng loại, không trong 3 ô cửa ổ quái.
 
@@ -802,6 +856,18 @@ Mọi lớp, kỹ năng, vật triệu hồi, danh hiệu là dữ liệu ở `s
 - **Cộng dồn:** nội tại và kỹ năng của mọi lớp đã đi qua đều còn. Danh hiệu hiện trước tên lớp.
 - **Thức tỉnh:** từ cấp 5, bấm nút trên HUD hoặc ở bảng O, không làm được khi vừa đánh nhau. Chọn lớp rồi tự tay quay **hai vòng**: bậc lớp (F → SSS), rồi một thiên phú ở bậc đó (mục 26). Được vũ khí khởi đầu và học miễn phí kỹ năng đầu của lớp.
 - Mỗi lần lên lớp mới học miễn phí kỹ năng đầu của lớp đó.
+
+### Nét chiến đấu của 5 lớp cơ bản
+
+Có từ lúc thức tỉnh, giữ suốt dòng lớp (`COMBAT_PERKS`).
+
+| Lớp | Nét riêng |
+|---|---|
+| ⚔️ Chiến binh | khung phản đòn rộng hơn 40%, đỡ chắc hơn 20%, trừ sức trụ nhiều hơn 25% |
+| 🏹 Xạ thủ | điểm yếu ×1,5; lộn xa hơn 15%; phát bắn trong 2 giây sau khi lộn +25% |
+| 🔮 Pháp sư | tụ phép nhanh hơn 30%; phép khác hệ gây **phản ứng**: Tan chảy, Sốc nhiệt, Dẫn điện, Nổ độc |
+| ⚕️ Thầy thuốc | lá chắn phép che cả đồng đội trong 2,5 ô; chặn hoặc né được đòn thì hồi 3% máu (2 giây một lần) |
+| 🐺 Triệu hồi sư | quái mình vừa đánh bị cả bầy dồn vào, bầy đánh nó +15%; giữ chuột phải thì bầy về quanh mình |
 
 ### Cơ chế của lớp
 
@@ -916,7 +982,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 ## 27. Kỹ năng
 
-- Thanh kỹ năng 4 ô: **Q, Z, X, V** (ngắm theo con trỏ). Bảng kỹ năng phím **J**. Dùng được kỹ năng chung và kỹ năng của mọi lớp trong dòng của mình. Thanh chứa một tuyệt kỹ, từ cấp 60 là hai.
+- Thanh kỹ năng: **Q** là kỹ năng của vũ khí đang cầm, rồi 5 ô kỹ năng lớp **E, 1, 2, 3, 4** (ngắm theo con trỏ). Bảng kỹ năng phím **J**. Dùng được kỹ năng chung và kỹ năng của mọi lớp trong dòng của mình. Thanh chứa một tuyệt kỹ, từ cấp 60 là hai.
 - Server kiểm tra: đã học, đủ cấp, trên thanh, hồi chiêu riêng và hồi chung 1 giây, thể lực, mũi tên, vũ khí đúng loại, tầm. Mỗi lần dùng tính như một đòn (hồi đòn, chậm người). Sát thương kỹ năng đi qua công thức chung.
 - **📃 Cuộn kỹ năng:** dùng để học ở cấp 1 (cần lớp trong dòng của mình hoặc kỹ năng chung, đủ cấp mở; không đủ thì giữ cuộn). Cuộn của kỹ năng đã học đổi thành **🧩 Mảnh**: F 2, E 3, D 5, C 8, B 12, A 20, S 35, SS 45, SSS 60.
 - **Nâng kỹ năng** tới cấp tối đa theo bậc lớp (5–8, từ cấp nhân vật 80 thêm 1, không quá 8), ở bảng J: từ cấp L tốn mảnh (F 3, E 4, D 6, C 8, B 10, A 14, S 20, SS 25, SSS 30) × L và 20 × L × số thứ tự bậc (F = 1 … SSS = 9) xu. Từ cấp 4: sát thương, hồi máu +12% mỗi cấp, hồi chiêu −8% mỗi cấp.
@@ -937,6 +1003,26 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 - Kỹ năng của từng lớp: `docs/CLASSES.md`; bảng J trong game hiện đủ số liệu. Kỹ năng chung: 🌬️ Lấy hơi F, 👁️ Tập trung E, 💚 Cấp cứu D.
 - Có kỹ năng tiêu tài nguyên của lớp để mạnh hơn, đặt vùng (đất cháy, bẫy, totem), nảy qua nhiều quái, kéo quái lại, cường hóa đòn đánh kế tiếp (trong 6 giây) hoặc ra lệnh cho vật triệu hồi.
+
+### Kỹ năng vũ khí (Q)
+
+Cầm vũ khí nào là có kỹ năng của loại đó, không cần cuộn, không cần lớp. Mạnh thêm ở cấp nhân vật 25 và 55 (`shared/weaponArts.ts`).
+
+| Vũ khí | Kỹ năng | Hồi (giây) |
+|---|---|---|
+| Kiếm | 🗡️ Lướt kiếm: lướt 2,6 ô, chém ×1,3 mọi quái trên đường | 9 |
+| Đại kiếm | ⚔️ Trảm phong: luồng gió ×1,6 bay 5 ô, xuyên mọi quái | 12 |
+| Rìu chiến | 🪓 Bổ rìu: ×1,8, chảy máu 5 giây | 10 |
+| Giáo | 🔱 Hất giáo: quét một vòng ×1, hất ra 1,6 ô | 10 |
+| Búa chiến | 🔨 Chấn địa: ×1,3, choáng 1 giây trong 2,2 ô | 14 |
+| Dao găm | 🔪 Vồ bóng: lao 3,2 ô ×0,9, nhát kế tiếp ×1,6 | 7 |
+| Song đao | 🤺 Vũ điệu song đao: 4 nhát ×0,45 quanh mình | 11 |
+| Cung | 🏹 Tên chùm: 3 mũi tên ×0,75 | 9 |
+| Nỏ | 🎯 Tên nổ: ×1,1 trong 1,8 ô | 13 |
+| Trượng phép | 🔮 Sóng nguyên tố: ×1 quanh mình, đẩy lùi, chậm 30% | 11 |
+| Đũa phép | ✨ Loạt phép: 4 tia ×0,55 | 9 |
+| Thánh trượng | ☀️ Vòng sáng: ×0,7 quanh mình, hồi 6% máu cho mình và đồng đội | 13 |
+| Ma thư | 📖 Trang nguyền: ×0,7 trong 1,9 ô, nguyền rủa 6 giây | 11 |
 
 ## 28. Hiệu ứng trạng thái
 
@@ -1077,18 +1163,23 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 ## 30. Phím điều khiển
 
+Đổi được mọi phím ở ☰ → ⌨️ Phím điều khiển (lưu trong trình duyệt theo tài khoản). Có sẵn hai kiểu: **Hành động** (bảng dưới, mặc định) và **Kiểu cũ** (Q Z X V kỹ năng, E tương tác, 1–6 thanh công cụ, F kỹ năng vũ khí).
+
 | Phím | Việc |
 |---|---|
 | W A S D / mũi tên | Di chuyển (W đi lên màn hình) |
 | Shift (giữ) | Chạy nhanh |
-| Chuột trái / Space | Đánh, thu thập / đánh mục tiêu gần nhất |
-| 1–6 | Chọn ô công cụ |
-| F | Dùng đồ đang cầm (ăn, uống, thuốc, cuộn, câu cá, múc nước); không cầm gì dùng được mà sát hồ thì uống |
-| E / chuột phải | Tương tác: ra vào nhà, cầu thang, công trình, rương, NPC, cầu gãy, ghi chép, cửa ổ, cổng hầm, cầu thang |
+| Chuột trái | Đánh về phía con trỏ; giữ để tụ lực |
+| Chuột phải (giữ) | Đỡ đòn, lá chắn phép, ngắm bắn; tay không hoặc cầm dụng cụ thì tương tác |
+| Cách | Lộn né |
+| Q | Kỹ năng vũ khí |
+| E, 1, 2, 3, 4 | Kỹ năng ô 1–5 |
+| X | Đổi qua lại hai vũ khí trên thanh công cụ |
+| F | Bấm: tương tác (nhà, cầu thang, công trình, rương, NPC, cầu gãy, ghi chép, cửa ổ, cổng hầm, uống nước, múc nước, câu cá). Giữ: thu thập |
+| 5–0 | Ô thanh công cụ: vũ khí, dụng cụ thì cầm; đồ ăn, nước, thuốc, cuộn thì dùng ngay |
 | R | Sửa công trình gần; đang đặt đồ thì xoay |
 | I / Tab | Túi đồ |
-| C | Xây dựng, bản thiết kế, tra chỗ làm đồ (chế tạo: E ở công trình) |
-| Q / Z / X / V | Kỹ năng ô 1–4 |
+| C | Xây dựng, bản thiết kế, tra chỗ làm đồ (chế tạo: F ở công trình) |
 | J | Kỹ năng |
 | T | Thiên phú |
 | O | Nhân vật (lớp, chỉ số, ngoại hình) |
@@ -1109,13 +1200,13 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 - **Góc nhìn isometric:** thế giới vẽ chéo 45°; server và va chạm vẫn dùng tọa độ ô. Minimap và bản đồ xoay cho khớp. Chuột chỉ vào thân cây, thân quái là chọn đúng nó.
 - **Bố cục HUD** (`client/src/ui/hud/`): góc trên trái thanh máu, thể lực và đói, khát, mệt (đổi màu dưới 30%, nhấp nháy dưới 12%; ▾ hiện số), dưới đó nhiệm vụ đang làm (▾ chi tiết, ✕ ẩn); giữa trên đồng hồ (bấm: giờ tới lúc tối / sáng, thời tiết, người online; báo trước 60 giây khi sắp tối); góc trên phải ☰ và các nút đã ghim (mặc định Túi đồ, Nhân vật, Kỹ năng); dưới giữa thanh công cụ và thanh kỹ năng chung một hàng (màn ≤ 900 px thì xếp hai tầng); góc dưới phải bản đồ nhỏ.
-- **Dòng [E]:** dưới giữa ghi bấm E lúc này sẽ làm gì (tối đa 2 dòng). Tên người chơi hiện trong 9 ô, tên NPC 5 ô, tên cửa nhà 3 ô.
+- **Dòng [F]:** dưới giữa ghi bấm F lúc này sẽ làm gì (tối đa 2 dòng). Tên người chơi hiện trong 9 ô, tên NPC 5 ô, tên cửa nhà 3 ô.
 - **Hình vẽ:** cảnh vật, nhà, nội thất vẽ bằng code; đặt ảnh vào `client/src/art-images/` thì ảnh thay hình vẽ (yêu cầu ở `docs/ART.md`).
 - **Chế độ HUD tự đổi:** khám phá, đánh nhau (5 giây sau đòn cuối), xây, chế tạo, nói chuyện; các chế độ sau gọn bớt phần không cần.
 - **🖥️ Giao diện HUD:** cỡ HUD 0,8–1,3, độ trong (mặc định 0,78), bản đồ nhỏ, ẩn / hiện từng phần, chế độ gọn. Lưu trong trình duyệt theo tài khoản (`localStorage` `wso_hud_<tên>`).
 - **Cảnh báo bằng biểu tượng** dưới đồng hồ (rê chuột hoặc chạm để xem): bị săn, xác sống săn đêm, nhà bị tấn công, tường bị phá, boss gần, thiếu trạm chế tạo; viền đỏ khi nguy hiểm. Cảnh báo sinh tồn nguy hiểm (khát, đói, rét, kiệt sức, nhiễm trùng) ở lại tới khi hết.
 - **Thông báo** gom dưới ☰, trùng thì gộp (×N). Lỗi ngắn hiện trên thanh công cụ, 2 giây, tối đa 3 cái.
-- **Điện thoại và iPad** (`pointer: coarse`, ép bằng `localStorage.wso_touch` = `1` / `0`): khung phủ cả màn hình; joystick bên trái; nút ⚔ E F R 🏃 Q Z X bên phải; ☰ 🗺 🎒 💬 hàng trên; chạm = chuột trái, hai ngón = zoom, giữ lâu trong bảng = chuột phải. Minimap và menu phải ẩn.
+- **Điện thoại và iPad** (`pointer: coarse`, ép bằng `localStorage.wso_touch` = `1` / `0`): khung phủ cả màn hình; joystick bên trái; nút ⚔️ đánh, 🛡️ đỡ, 💨 lộn né, ✋ tương tác (giữ: thu thập), 🔧 sửa, kỹ năng vũ khí và các ô kỹ năng đã gắn bên phải; 🗺 🎒 💬 🏃 hàng trên; không có chuột nên đòn đánh nhắm quái gần nhất trong tầm; chạm = chuột trái, hai ngón = zoom, giữ lâu trong bảng = chuột phải. Minimap và menu phải ẩn.
 - Chat dài tối đa 200 ký tự, 0,5 giây một tin.
 
 ## 31. Admin
@@ -1144,7 +1235,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 - Quái tới gần 8 ô quanh khu dân cư là báo động: lính gác, thợ săn, trinh sát ra đánh (không đuổi quá 12 ô), người dân chạy vào chỗ trú, thầy thuốc chữa người bị thương (cả người chơi, trong 4 ô, 3 giây một lần). Hết quái 8 giây thì thôi báo động, kỹ sư và thợ rèn đi sửa.
 - Lính gác yếu máu thì lùi về chỗ thầy thuốc. Boss và NPC không đánh nhau.
-- NPC hết máu thì **gục ngã**, không chết hẳn: tự dậy sau 180 giây, hoặc ngay khi được cứu (đứng cạnh bấm E, tốn một băng gạc hay thuốc).
+- NPC hết máu thì **gục ngã**, không chết hẳn: tự dậy sau 180 giây, hoặc ngay khi được cứu (đứng cạnh bấm F, tốn một băng gạc hay thuốc).
 - Máu và sát thương NPC tăng 12% mỗi ngày, tối đa ×4.
 - NPC đánh đòn cuối thì người chơi gây ít nhất 5% sát thương, còn sống và ở trong 30 ô vẫn được tính là hạ quái.
 
@@ -1222,3 +1313,5 @@ Luật ở đầu `shared/npcSocial.ts`; phần xử lý ở `server/src/social.
 - Ba bộ trang bị (Thợ săn, Tinh thạch, Cổ vương), Kiếm hộ vệ, ô trang bị "Vũ khí": thay bằng hệ 10 bậc.
 - Cấp tối đa 30; hầm ngục mạnh theo ngày và ×3.
 - Chế tạo từ bảng C, chế không cần trạm, năm loại lò rèn riêng, Trạm y tế, chế cuộn ở bảng J: thay bằng 9 công trình chế tạo có cấp.
+- Tự chọn mục tiêu khi đánh, phím Cách để đánh con gần nhất, chuột trái vừa đánh vừa chặt cây, phải cầm rìu cuốc mới thu thập: thay bằng đánh theo hướng, lộn né và thu thập bằng F.
+- Kỹ năng Q Z X V, tương tác E, thanh công cụ 1–6 (còn trong kiểu phím "Kiểu cũ").

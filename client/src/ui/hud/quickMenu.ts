@@ -7,14 +7,15 @@
 import { el } from '../../util/dom';
 import { tapTip } from './status';
 import { hudPrefs, setHudPref } from './prefs';
+import { keyOf, type Action } from '../../game/bindings';
 
 export interface MenuEntry {
   /** Passed to onPick (MenuId of hud.ts, or any panel id). */
   id: string;
   icon: string;
   label: string;
-  /** Keyboard shortcut shown in the card ('' = none). */
-  key: string;
+  /** Its action in bindings.ts, whose key the card shows ('' = none). */
+  key: Action | '';
   cat: MenuCat;
   /** Only for the admin. */
   admin?: boolean;
@@ -36,24 +37,25 @@ const CATS: { id: MenuCat; label: string }[] = [
 ];
 
 export const MENU_ENTRIES: MenuEntry[] = [
-  { id: 'character', icon: '🧙', label: 'Nhân vật', key: 'O', cat: 'char' },
+  { id: 'character', icon: '🧙', label: 'Nhân vật', key: 'character', cat: 'char' },
   { id: 'tree', icon: '🌳', label: 'Cây lớp', key: '', cat: 'char' },
-  { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'T', cat: 'char' },
-  { id: 'inventory', icon: '🎒', label: 'Túi đồ & trang bị', key: 'I', cat: 'items' },
-  { id: 'skills', icon: '⚔️', label: 'Kỹ năng', key: 'J', cat: 'skills' },
-  { id: 'quests', icon: '📜', label: 'Sổ nhiệm vụ', key: 'L', cat: 'quests' },
-  { id: 'journal', icon: '📔', label: 'Nhật ký', key: 'N', cat: 'quests' },
-  { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'M', cat: 'world' },
+  { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'talents', cat: 'char' },
+  { id: 'inventory', icon: '🎒', label: 'Túi đồ & trang bị', key: 'inventory', cat: 'items' },
+  { id: 'skills', icon: '⚔️', label: 'Kỹ năng', key: 'skills', cat: 'skills' },
+  { id: 'quests', icon: '📜', label: 'Sổ nhiệm vụ', key: 'quests', cat: 'quests' },
+  { id: 'journal', icon: '📔', label: 'Nhật ký', key: 'journal', cat: 'quests' },
+  { id: 'map', icon: '🗺️', label: 'Bản đồ', key: 'map', cat: 'world' },
   { id: 'house', icon: '🏠', label: 'Nhà', key: '', cat: 'world' },
-  { id: 'players', icon: '👥', label: 'Người chơi', key: 'P', cat: 'social' },
-  { id: 'social', icon: '💞', label: 'Quan hệ', key: 'U', cat: 'social' },
-  { id: 'town', icon: '🏘️', label: 'Thị trấn', key: 'G', cat: 'social' },
-  { id: 'market', icon: '🏪', label: 'Chợ', key: 'K', cat: 'social' },
-  { id: 'shop', icon: '🛍️', label: 'Thương nhân', key: 'B', cat: 'social' },
-  { id: 'build', icon: '🏗', label: 'Xây dựng', key: 'C', cat: 'build' },
+  { id: 'players', icon: '👥', label: 'Người chơi', key: 'players', cat: 'social' },
+  { id: 'social', icon: '💞', label: 'Quan hệ', key: 'social', cat: 'social' },
+  { id: 'town', icon: '🏘️', label: 'Thị trấn', key: 'town', cat: 'social' },
+  { id: 'market', icon: '🏪', label: 'Chợ', key: 'market', cat: 'social' },
+  { id: 'shop', icon: '🛍️', label: 'Thương nhân', key: 'shop', cat: 'social' },
+  { id: 'build', icon: '🏗', label: 'Xây dựng', key: 'build', cat: 'build' },
   { id: 'hudSettings', icon: '🖥️', label: 'Giao diện HUD', key: '', cat: 'system', pin: false },
+  { id: 'keys', icon: '⌨️', label: 'Phím điều khiển', key: '', cat: 'system', pin: false },
   { id: 'minimal', icon: '🧘', label: 'Chế độ gọn', key: '', cat: 'system' },
-  { id: 'help', icon: '❓', label: 'Trợ giúp', key: 'H', cat: 'system' },
+  { id: 'help', icon: '❓', label: 'Trợ giúp', key: 'help', cat: 'system' },
   { id: 'changelog', icon: '📰', label: 'Có gì mới', key: '', cat: 'system' },
   { id: 'admin', icon: '⚙', label: 'Admin', key: '', cat: 'system', admin: true },
 ];
@@ -184,7 +186,7 @@ export class QuickMenu {
           el('span', { class: 'qm-ico', text: e.icon }),
           el('span', { class: 'qm-label', text: e.label }),
           this.badge(e.id),
-          e.key ? el('kbd', { text: e.key }) : '',
+          e.key ? el('kbd', { text: keyOf(e.key) }) : '',
         ]);
         row.append(go);
         if (e.pin !== false) {
@@ -218,7 +220,7 @@ export class QuickMenu {
         } }, [el('span', { text: e.icon }), this.badge(id)]);
         b.dataset.id = id;
         b.setAttribute('aria-label', e.label);
-        tapTip(b, () => ({ title: `${e.icon} ${e.label}${e.key ? ` (${e.key})` : ''}` }));
+        tapTip(b, () => ({ title: `${e.icon} ${e.label}${e.key ? ` (${keyOf(e.key)})` : ''}` }));
         return b;
       }),
     );

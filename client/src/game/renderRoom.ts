@@ -8,6 +8,7 @@
  *  4. the light of the hour, of windows, lamps and fires; a vignette;
  *  5. effects, labels and the placement ghost as outdoors.
  */
+import { drawWindups } from './telegraph';
 import { FLAT_FURNITURE, MINIONS, MONSTERS, Terrain, WALL_FURNITURE, darkness, furnitureSize } from '../../../shared/index';
 import type { BuildingState, BuildingType, NoteState, NpcState, RoomProp, TreasureState } from '../../../shared/index';
 import { FLAT, HANGING, buildingFurnSprite, furnLight, furnSprite, furnitureFx, turn, typeFurnSprite, type FurnKind } from './art/furniture';
@@ -359,6 +360,7 @@ export class RoomRenderer extends Renderer {
     this.ground();
     this.drawBowRange(sc);
     this.drawInteraction(sc, now);
+    drawWindups(ctx, sc.monsters.values(), now);
     sc.fx.drawWorld(ctx, now);
     if (this.ghost) this.drawGhost(this.ghost);
     ctx.setTransform(1, 0, 0, 1, 0, 0);

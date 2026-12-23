@@ -5,6 +5,7 @@
  *
  *   npm run test-class-skills -w server        (VERBOSE=1: server log)
  */
+import { attacker } from './action-lib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,6 +59,8 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
@@ -191,7 +194,7 @@ function become(who: Player, cls: ClassId | null, weapon: ItemId | null, level =
   who.empower = null;
   who.skillReady = {};
   who.gcdUntil = -1e9;
-  who.lastHitAt = 0;
+  resetAction(who);
   who.lastCombatSim = -1e9;
   who.res = 0;
   who.resOf = '';
@@ -227,7 +230,7 @@ function cast(id: SkillId, x: number, y: number, target?: Monster, rank = 1): st
   p.skillBar = [id, null, null, null];
   p.skillReady = {};
   p.gcdUntil = -1e9;
-  p.lastHitAt = 0;
+  resetAction(p);
   p.lastSkillToastAt = -1e9;
   const n = p.castN;
   const mark = A.msgs.length;
@@ -240,10 +243,10 @@ function cast(id: SkillId, x: number, y: number, target?: Monster, rank = 1): st
   return 'refused without a text';
 }
 function hitNow(m: Monster): number {
-  p.lastHitAt = 0;
+  resetAction(p);
   p.stamina = p.eff.maxStamina;
   const hp = m.hp;
-  game.handleMessage(A.s, { t: 'hit', id: m.id });
+  attacker(act).attack(game, A.s, p, m);
   run(1.3, false);
   return hp - m.hp;
 }
@@ -733,17 +736,16 @@ check('lifesteal: a part of the damage, at most the cap per second; killHeal, ki
   const m = dummy(1.2);
   p.power.mods = { ...p.power.mods, lifesteal: 100 };
   p.hp = 1;
-  p.lastHitAt = 0;
-  game.handleMessage(A.s, { t: 'hit', id: m.id });
+  attacker(act).attack(game, A.s, p, m);
   assert(near(p.hp - 1, LIFESTEAL_CAP * p.eff.maxHp, 0.03), `+${p.hp - 1}, cap ${LIFESTEAL_CAP * p.eff.maxHp}`);
   p.power.mods = { killHeal: 0.1, killCd: 2 };
   p.skillReady = { second_wind: world.simTime + 10 };
   p.hp = 10;
   m.hp = 1;
-  p.lastHitAt = 0;
-  game.handleMessage(A.s, { t: 'hit', id: m.id });
+  const t0 = world.simTime;
+  attacker(act).attack(game, A.s, p, m);
   assert(near(p.hp - 10, 0.1 * p.eff.maxHp, 0.05), `killHeal +${p.hp - 10}`);
-  assert(near(p.skillReady.second_wind! - world.simTime, 8, 0.02), `killCd ${p.skillReady.second_wind! - world.simTime}`);
+  assert(near(p.skillReady.second_wind! - t0, 8, 0.02), `killCd ${p.skillReady.second_wind! - t0}`);
 });
 check('conditional damage and procs of the passives (onHit, onCrit, onLow)', () => {
   const note: string[] = [];

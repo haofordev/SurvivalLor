@@ -36,7 +36,7 @@ export class WaystonePanel extends Panel {
       this.list,
       el('div', {
         class: 'hint',
-        text: 'Đứng cạnh cột ở một vùng (bấm E) để kết nối cột đó. Từ một cột đã kết nối, dịch chuyển tới cột đã kết nối khác, tốn xu. Không dịch chuyển được khi vừa đánh nhau. Chết vĩnh viễn thì mất hết các cột đã kết nối.',
+        text: 'Đứng cạnh cột ở một vùng (bấm [[interact]]) để kết nối cột đó. Từ một cột đã kết nối, dịch chuyển tới cột đã kết nối khác, tốn xu. Không dịch chuyển được khi vừa đánh nhau. Chết vĩnh viễn thì mất hết các cột đã kết nối.',
       }),
     );
   }

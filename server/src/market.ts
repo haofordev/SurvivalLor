@@ -129,7 +129,7 @@ export class Market {
     }
     // Listings carry no upgrade level, rarity or affixes: only plain copies may be sold (removeItem takes those first).
     if (countPlain(p.inv, give.item) < give.qty) {
-      this.game.toast(s, 'Chợ chỉ nhận đồ thường: đồ đã nâng cấp hoặc có độ hiếm hãy bán bằng giao dịch trực tiếp (P)', 'error');
+      this.game.toast(s, 'Chợ chỉ nhận đồ thường: đồ đã nâng cấp hoặc có độ hiếm hãy bán bằng giao dịch trực tiếp ([[players]])', 'error');
       return;
     }
     // Round B: stall_keeper talent adds orders (marketOrderLimit).

@@ -10,6 +10,7 @@
  */
 import {
   BLOCK_TAKEN,
+  BOSS_BREAK_TAKEN,
   COMBAT,
   EXHAUSTED_DAMAGE,
   REST_EXHAUSTED,
@@ -52,6 +53,7 @@ import {
   type StatusId,
   type Slot,
 } from '../../shared/index';
+import { defend, isStaggered, reactionOf } from './action';
 import { noteRaidHit } from './alerts';
 import { onMonsterKilled, onPlayerDeath } from './lifecycle';
 import { removeBuilding } from './buildings';
@@ -265,8 +267,11 @@ function lifesteal(game: Game, p: Player, dealt: number): void {
 
 /** A hit of `p` (playerHit) arrives on `m`: damage, resource events, procs, lifesteal and leech. Returns the hp it took. */
 export function landHit(game: Game, p: Player, m: Monster, hit: PlayerHitResult, o: LandOpts = {}): number {
+  const reaction = reactionOf(game, p, m, hit.elem); // mage (action.ts): read before the damage
   const dealt = damageMonster(game, m, hit.amount, { player: p, session: game.sessionOf(p.key) ?? null, skill: o.skill }, true, hit.crit, { elem: hit.elem });
   if (!(dealt > 0)) return 0;
+  reaction?.(hit);
+  if (p.line[0] === 'summoner') game.minions.lead(p, m);
   if (o.melee) onMeleeLanded(game, p, m, hit.amount);
   for (const pr of p.power.procs) {
     if (o.normal && pr.onHit && critRandom() < pr.onHit.chance) statusOnMonster(game, p, { ...pr.onHit, id: pr.onHit.status }, 1, m, hit.amount);
@@ -390,13 +395,17 @@ export function canBlock(p: Player): boolean {
 
 /**
  * A monster's own hit (or a multiple of it, boss skills; melee or ranged) on a player: the boss cap for bosses.
- * Evade makes it miss; a block lets BLOCK_TAKEN of it through; the monster's weaken, the player's statuses and defense reduce it; counter
+ * `heavy` breaks part of a block (missing = everything but plain hits and shots). First defend() (dodge, parry, block, ward);
+ * evade makes it miss; a class's block chance lets BLOCK_TAKEN of it through; the monster's weaken, the player's statuses and defense reduce it; counter
  * and thorns hit back; the monster's onHit status, 'venomous' and 'vampiric' mods apply. Returns the hp lost (0 on a miss).
  */
-export function monsterHitsPlayer(game: Game, m: Monster, p: Player, amount: number, by: string = m.kind, opts: { noOnHit?: boolean } = {}): number {
+export function monsterHitsPlayer(game: Game, m: Monster, p: Player, amount: number, by: string = m.kind, opts: { noOnHit?: boolean; heavy?: boolean } = {}): number {
   if (untouchable(p) || !(amount > 0)) return 0;
   const now = game.world.simTime;
   const zone = zoneOf(p);
+  // The player's own defense: dodge, parry, block, ward (action.ts).
+  amount = defend(game, m, p, amount, opts.heavy ?? (by !== m.kind && !by.endsWith(' shot')), zone);
+  if (!(amount > 0)) return 0;
   if (hasStatus(p.status, 'evade', now)) {
     game.sendNear(p.x, p.y, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.8), text: 'trượt' }, zone);
     p.lastCombatSim = now;
@@ -486,6 +495,7 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
   if (attacker && 'player' in attacker) amount *= talentBossMult(attacker.player, m); // boss_slayer talent
   if (m.zone) amount *= game.lairs.damageTakenMult(m); // lair totems shield (lairs.ts)
   amount *= bossTakenMult(game, m); // boss shields, phylactery (bossSkills.ts)
+  if (isStaggered(m, game.world.simTime) && isBossKind(m.kind)) amount *= BOSS_BREAK_TAKEN;
   if (meta.elem === 'fire') m.fireUntil = game.world.simTime + REGEN_FIRE_STOP_SEC;
   if (attacker && 'player' in attacker) onMonsterHurt(game, m, attacker.player.key); // neutral provoked, pack alerted
   const dealt = Math.min(amount, Math.max(0, m.hp));

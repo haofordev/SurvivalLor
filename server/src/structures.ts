@@ -522,7 +522,7 @@ export function giveBlueprintDrop(game: Game, p: Player, pool: keyof typeof BLUE
   const s = game.sessionOf(p.key);
   if (s) {
     if (lost) game.toast(s, `Rơi ${ITEMS[item].icon} ${ITEMS[item].name} nhưng túi đồ đã đầy: bị mất`, 'error');
-    else game.toast(s, `📜 Nhận được ${ITEMS[item].name}: bấm F (hoặc chuột phải) để học`);
+    else game.toast(s, `📜 Nhận được ${ITEMS[item].name}: chuột phải trong túi để học`);
   }
   log(`${p.name} got blueprint ${item} (${pool})${lost ? ' (lost, bag full)' : ''}`);
   return lost ? null : item;

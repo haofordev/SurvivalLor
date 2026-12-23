@@ -47,7 +47,7 @@ export class SocialPanel extends Panel {
     this.rows.replaceChildren(
       ...(list.length
         ? list.map((e) => this.row(e))
-        : [el('div', { class: 'soc-empty', text: 'Bạn chưa quen ai. Tới làng, trại hoặc thị trấn, lại gần một người và bấm E để trò chuyện.' })]),
+        : [el('div', { class: 'soc-empty', text: 'Bạn chưa quen ai. Tới làng, trại hoặc thị trấn, lại gần một người và bấm [[interact]] để trò chuyện.' })]),
     );
   }
 

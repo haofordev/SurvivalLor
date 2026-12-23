@@ -1330,6 +1330,62 @@
   color: var(--txt-2);
 }
 
+/* ------------------------------------------------------------ key settings card (controls.ts) */
+
+.hud .ks {
+  width: min(400px, calc(100cqw - 20px));
+  gap: 3px;
+}
+
+.hud .ks-seg {
+  margin: 4px 0;
+}
+
+.hud .ks-note {
+  color: var(--txt-2);
+  line-height: 1.35;
+  min-height: 2.7em;
+}
+
+.hud .ks-group {
+  margin-top: 8px;
+  padding-bottom: 2px;
+  font-weight: 700;
+  color: var(--accent);
+  border-bottom: 1px solid var(--card-line);
+}
+
+.hud .ks-row {
+  display: grid;
+  grid-template-columns: 1fr 104px;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud .ks-key {
+  padding: 3px 6px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--card-line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--txt);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.hud .ks-key:hover {
+  border-color: var(--accent);
+}
+
+.hud .ks-key.own {
+  color: var(--accent);
+}
+
+.hud .ks-key.on {
+  border-color: var(--accent);
+  background: rgba(232, 169, 72, 0.25);
+}
+
 /* ------------------------------------------------------------ bottom: prompt, build bar, action dock */
 
 .hud .ip {
@@ -1515,6 +1571,12 @@
   width: var(--slot);
   height: var(--slot);
   border-radius: 50%;
+}
+
+.hud .skill-slot.art {
+  border-color: rgba(255, 196, 96, 0.75);
+  background: radial-gradient(circle at 50% 35%, rgba(112, 78, 34, 0.92), rgba(38, 26, 16, 0.94));
+  margin-right: 5px;
 }
 
 .hud .skill-slot.ult {
@@ -1956,13 +2018,6 @@ body:not(.panel-open):has(.hud .target-bar:not(.hidden), .hud .boss-bar:not(.hid
   font-size: calc(var(--tc) * 0.46);
   line-height: 1;
 }
-.tc-skill .tc-sk-key {
-  position: absolute;
-  right: 2px;
-  bottom: 0;
-  font-size: calc(var(--tc) * 0.22);
-  opacity: 0.8;
-}
 .tc-skill .tc-sk-cd {
   position: absolute;
   inset: 0;
@@ -1972,9 +2027,6 @@ body:not(.panel-open):has(.hud .target-bar:not(.hidden), .hud .boss-bar:not(.hid
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.55);
   font-size: calc(var(--tc) * 0.36);
-}
-.tc-skill.empty .tc-sk-ico {
-  opacity: 0.45;
 }
 .tc-skill.blocked:not(.cooling) {
   filter: grayscale(0.8);

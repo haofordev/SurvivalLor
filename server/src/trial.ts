@@ -64,5 +64,5 @@ export function announceReady(game: Game, p: Player): void {
     a.ids.add(st.choice.id);
     names.push(choiceLabel(st.choice));
   }
-  if (names.length) game.toast(s, `🌟 Đã đủ điều kiện tiến hóa: ${names.join(', ')}. Mở bảng Nhân vật (O)`);
+  if (names.length) game.toast(s, `🌟 Đã đủ điều kiện tiến hóa: ${names.join(', ')}. Mở bảng Nhân vật ([[character]])`);
 }

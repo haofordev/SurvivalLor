@@ -27,6 +27,7 @@
  *
  * The server is authoritative: it rolls crits and computes every number here; the client only shows fx.
  */
+import { ENEMY_ATTACK, ENEMY_PATTERNS, type EnemyPattern } from './action';
 import { FIST, ITEMS, MONSTERS } from './data';
 import { EQ_BASES, eqOf, type WeaponCat, type WeaponTrait } from './equipment';
 import { gearAtkMult, gearDefMult } from './gear';
@@ -48,7 +49,7 @@ export const COMBAT = {
   hitCapFraction: 0.6,
   /** Same for bosses (nest lord, guardian, dungeon lord) and boss skills. */
   bossHitCapFraction: 0.85,
-  /** Seconds a monster winds up (visible on clients via MonsterState.wind) before its melee hit lands. */
+  /** The part of a wind-up that comes on top of the attack cooldown; the rest of a longer one is taken off it (same rate of fire). */
   monsterWindupSec: 0.3,
   /** A winding-up monster still lands the hit if the target is within reach + this when the windup ends. */
   windupReachSlack: 0.35,
@@ -196,9 +197,16 @@ export function monsterHitOnPlayer(t: TakenInputs): number {
   return Math.max(0, Math.min(dmg, cap));
 }
 
+/** How a monster kind swings (action.ts ENEMY_ATTACK): its own entry, else boss / heavy (big or building-breaking) / swift / normal. */
+export function enemyPattern(kind: MonsterKind): EnemyPattern {
+  const d = MONSTERS[kind];
+  if (d.boss || d.nestBoss || d.dungeonBoss) return 'boss';
+  return ENEMY_PATTERNS[kind] ?? ((d.radius ?? 0) >= 0.5 || (d.buildingMult ?? 1) > 1 ? 'heavy' : d.speed >= 3.2 ? 'swift' : 'normal');
+}
+
 /** Seconds a monster of `kind` winds up before a melee hit lands. */
 export function monsterWindup(kind: MonsterKind): number {
-  return MONSTERS[kind].windup ?? COMBAT.monsterWindupSec;
+  return Math.max(MONSTERS[kind].windup ?? 0, ENEMY_ATTACK[enemyPattern(kind)].windup);
 }
 
 /** Frontal shield factor of a monster facing `a` hit from (fx, fy) while it stands at (mx, my): front (within 60°) / back (beyond 120°) / 1. */

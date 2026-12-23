@@ -233,7 +233,7 @@ export function handleDemolish(game: Game, s: Session, p: Player, m: Msg): void 
       return;
     }
     if (def.place && !BUILD_MENU.includes(b.type) && !FURNITURE_MENU.includes(b.type)) {
-      game.toast(s, 'Thu lại công trình này trong bảng của nó (E): được trả đủ nguyên liệu', 'error');
+      game.toast(s, 'Thu lại công trình này trong bảng của nó ([[interact]]): được trả đủ nguyên liệu', 'error');
       return;
     }
   }

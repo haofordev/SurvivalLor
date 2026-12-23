@@ -61,6 +61,8 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
@@ -175,7 +177,7 @@ function become(who: Player, cls: ClassId | null, level = 15, held: ItemId | nul
   who.cc = {};
   who.skillReady = {};
   who.gcdUntil = -1e9;
-  who.lastHitAt = 0;
+  resetAction(who);
   who.lastCombatSim = -1e9;
   who.x = SPOT.x;
   who.y = SPOT.y;
@@ -258,7 +260,7 @@ check('gatherer: gather power +2 with a tool (0 without), gather_boost ×(1 + po
   p.x = st.x;
   p.y = st.y;
   const before = countItem(p.inv, 'wood');
-  game.handleMessage(A.s, { t: 'hit', id: tree.id });
+  game.handleMessage(A.s, { t: 'gather', id: tree.id });
   const got = countItem(p.inv, 'wood') - before;
   assert(got === 5 || got === 10, `wood +${got} (${lastToast(A)})`); // 10 = lucky_gather double (talent), never here
   return `tree +${got} wood`;

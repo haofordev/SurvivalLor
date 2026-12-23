@@ -204,35 +204,29 @@ async function main(): Promise<void> {
       return `${plan.path.length - 1} tiles, ${sent} pos msgs, target ${target.kind} ${target.id}`;
     });
 
-    await step('starter tools: free axe and pickaxe; bare hands cannot gather a tree or rock', async () => {
+    await step('starter tools: free axe and pickaxe; an attack never touches a node, gathering needs nothing in the hand', async () => {
       const inv = welcome.me.inv;
       assert(countItem(inv, 'stone_axe') === 1 && countItem(inv, 'stone_pickaxe') === 1, 'no free stone axe + pickaxe in the welcome inventory');
+      const m1 = tester.mark();
+      tester.send({ t: 'attack', a: Math.atan2(target.y + 0.5 - tester.pos.y, target.x + 0.5 - tester.pos.x) });
+      await sleep(900);
+      assert(!tester.msgs.slice(m1).some((m) => m.t === 'node' && m.node.id === target.id), 'an attack damaged the node');
       const empty = inv.findIndex((s, i) => i < HOTBAR_SIZE && !s);
       assert(empty >= 0, 'no empty hotbar slot');
       const m0 = tester.mark();
       tester.send({ t: 'select', slot: empty });
       await tester.waitMe((me) => me.sel === empty, { since: m0 });
-      const m1 = tester.mark();
-      tester.send({ t: 'hit', id: target.id });
-      const t = await tester.waitFor('toast', (m) => m.level === 'error' && /Tay không không (chặt cây|đập đá) được/.test(m.text), { since: m1 });
-      await sleep(200);
-      assert(!tester.msgs.slice(m1).some((m) => m.t === 'node' && m.node.id === target.id), 'bare hands damaged the node');
-      const tool = inv.findIndex((s) => !!s && !!ITEMS[s.item].gather?.[target.kind]);
-      assert(tool >= 0 && tool < HOTBAR_SIZE, `no ${target.kind} tool on the hotbar`);
-      const m2 = tester.mark();
-      tester.send({ t: 'select', slot: tool });
-      await tester.waitMe((me) => me.sel === tool, { since: m2 });
-      return `"${t.text}"; holding ${inv[tool]!.item}`;
+      return `holding slot ${empty} (empty)`;
     });
 
     await step('hit the node with its tool until its drops show up in inventory', async () => {
       dropItem = NODES[target.kind].drops[0].item;
       const before = countItem(tester.me!.inv, dropItem);
       const mark = tester.mark();
-      const cooldown = weaponCooldown(tester.me!.inv[tester.me!.sel]?.item ?? null) * 1000 + 80;
+      const cooldown = weaponCooldown(target.kind === 'tree' ? 'stone_axe' : 'stone_pickaxe') * 1000 + 80;
       let hits = 0;
       for (; hits < 12 && countItem(tester.me!.inv, dropItem) < before + 3; hits++) {
-        tester.send({ t: 'hit', id: target.id });
+        tester.send({ t: 'gather', id: target.id });
         await sleep(cooldown);
       }
       await sleep(250);

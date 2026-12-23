@@ -165,7 +165,7 @@ export async function dungeonMode(ctx: DungeonModeContext): Promise<void> {
       }
       if (reach(m) <= HIT_RANGE - 0.35) {
         if (Date.now() - lastHit >= 600) {
-          admin.send({ t: 'hit', id: m.id });
+          admin.send({ t: 'attack', a: Math.atan2(m.y - admin.pos.y, m.x - admin.pos.x) });
           lastHit = Date.now();
           hits++;
         }

@@ -182,7 +182,7 @@ export type SurvivalCond =
   | 'warm_fire'; // near a campfire
 
 export const COND_INFO: Record<SurvivalCond, { icon: string; name: string; bad: boolean; desc: string }> = {
-  thirsty: { icon: '💧', name: 'Khát', bad: true, desc: 'Uống nước: bình nước (F), hoặc đứng sát hồ bấm F' },
+  thirsty: { icon: '💧', name: 'Khát', bad: true, desc: 'Uống nước: bình nước ở túi nhanh, hoặc đứng sát hồ bấm [[interact]]' },
   dehydrated: { icon: '🥵', name: 'Mất nước', bad: true, desc: 'Đang mất máu mỗi giây. Uống nước ngay' },
   hungry: { icon: '🍗', name: 'Đói', bad: true, desc: 'Ăn gì đó (F khi cầm đồ ăn)' },
   starving: { icon: '💀', name: 'Chết đói', bad: true, desc: 'Đang mất máu mỗi giây. Ăn ngay' },

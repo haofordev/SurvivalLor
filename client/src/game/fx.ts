@@ -20,7 +20,7 @@
  * Everything is pooled (free lists per kind) and capped, so a busy fight does not allocate every frame.
  */
 import { COMBAT, ELEMENT_INFO, STATUSES } from '../../../shared/index';
-import type { S2C, StatusId } from '../../../shared/index';
+import type { AttackMove, S2C, StatusId } from '../../../shared/index';
 import { ICON } from './art/icons';
 import { SKINS, type Skin } from './art/skins';
 import { drawEmoji } from './sprites';
@@ -86,7 +86,12 @@ interface Telegraph {
 }
 
 interface Ground {
-  kind: 'slash' | 'burst';
+  /** swing: the trail of a weapon move (shape). ring: a thin ring closing or opening (perfect dodge, parry, reaction). */
+  kind: 'slash' | 'burst' | 'swing' | 'ring';
+  /** swing. */
+  move: AttackMove | null;
+  /** ring: color "r,g,b". */
+  rgb: string;
   x: number;
   y: number;
   r: number;
@@ -255,10 +260,102 @@ function groundMark(ctx: CanvasRenderingContext2D, k: Skin, x: number, y: number
   }
 }
 
+/** Trail of a weapon move, world tile units: `t` ms after the blow began, `active` ms long. Heavier moves (poise) draw thicker and warmer. */
+function drawSwing(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, reach: number, move: AttackMove, t: number, active: number): void {
+  const shape = move.shape;
+  if (!shape) return;
+  const heavy = move.poise >= 26;
+  const go = Math.min(1, t / active);
+  const fade = Math.max(0, 1 - Math.max(0, t - active) / 150);
+  const rgb = heavy ? '255,226,170' : '240,248,255';
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(a);
+  if (shape.kind === 'arc' && move.anim !== 'overhead' && move.anim !== 'smash') {
+    // A crescent whose bright edge runs along the arc; the back stroke runs the other way.
+    const half = (Math.min(350, shape.deg) * Math.PI) / 360;
+    const strokes = move.anim === 'cross' ? [1, -1] : [move.anim === 'backslash' ? -1 : 1];
+    for (const f of strokes) {
+      const from = -half * f;
+      const to = from + 2 * half * f * (1 - (1 - go) * (1 - go));
+      const n = 14;
+      const thick = (heavy ? 0.5 : 0.34) * reach;
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const w = from + ((to - from) * i) / n;
+        const px = Math.cos(w) * reach;
+        const py = Math.sin(w) * reach;
+        if (i) ctx.lineTo(px, py);
+        else ctx.moveTo(px, py);
+      }
+      for (let i = n; i >= 0; i--) {
+        const w = from + ((to - from) * i) / n;
+        const rr = reach - thick * Math.sin((i / n) * Math.PI * 0.5 + 0.02) * fade;
+        ctx.lineTo(Math.cos(w) * rr, Math.sin(w) * rr);
+      }
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${rgb},${(0.42 * fade).toFixed(3)})`;
+      ctx.fill();
+      ctx.beginPath();
+      const tail = to - (to - from) * 0.55;
+      ctx.arc(0, 0, reach * 0.97, Math.min(tail, to), Math.max(tail, to));
+      ctx.strokeStyle = `rgba(255,255,255,${(0.9 * fade).toFixed(3)})`;
+      ctx.lineWidth = (heavy ? 0.12 : 0.07) * fade + 0.01;
+      ctx.stroke();
+    }
+  } else if (shape.kind === 'circle') {
+    const r = shape.r * (0.35 + 0.65 * go);
+    ctx.beginPath();
+    ctx.arc(shape.ahead, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${rgb},${(0.28 * fade).toFixed(3)})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,240,205,${(0.9 * fade).toFixed(3)})`;
+    ctx.lineWidth = 0.12 * fade + 0.01;
+    ctx.stroke();
+    // cracks
+    ctx.beginPath();
+    for (let i = 0; i < 7; i++) {
+      const w = i * 0.9 + 0.3;
+      ctx.moveTo(shape.ahead + Math.cos(w) * r * 0.25, Math.sin(w) * r * 0.25);
+      ctx.lineTo(shape.ahead + Math.cos(w + 0.15) * r * 0.8, Math.sin(w + 0.15) * r * 0.8);
+    }
+    ctx.strokeStyle = `rgba(60,40,24,${(0.55 * fade).toFixed(3)})`;
+    ctx.lineWidth = 0.05;
+    ctx.stroke();
+  } else {
+    // Thrusts and falling blows: a tapered streak forward.
+    const wide = shape.kind === 'line' ? shape.width * 0.32 : reach * 0.24;
+    const tip = reach * (0.35 + 0.65 * go);
+    const back = reach * 0.25 + (tip - reach * 0.25) * (1 - fade) * 0.8;
+    ctx.beginPath();
+    ctx.moveTo(back, 0);
+    ctx.lineTo(back + (tip - back) * 0.72, -wide * fade);
+    ctx.lineTo(tip, 0);
+    ctx.lineTo(back + (tip - back) * 0.72, wide * fade);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(${rgb},${(0.6 * fade).toFixed(3)})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,255,255,${(0.85 * fade).toFixed(3)})`;
+    ctx.lineWidth = 0.05;
+    ctx.beginPath();
+    ctx.moveTo(back, 0);
+    ctx.lineTo(tip, 0);
+    ctx.stroke();
+    if (shape.kind === 'arc' && go >= 1) {
+      ctx.beginPath();
+      ctx.arc(reach * 0.85, 0, reach * 0.45 * (1.3 - fade * 0.5), 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${rgb},${(0.7 * fade).toFixed(3)})`;
+      ctx.lineWidth = 0.08 * fade + 0.01;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export class FxLayer {
   private readonly texts = new Pool<FloatText>(() => ({ x: 0, y: 0, text: '', color: '', size: 15, crit: false, drift: 0, t0: 0, life: 0 }), MAX_TEXT);
   private readonly telegraphs = new Pool<Telegraph>(() => ({ x: 0, y: 0, r: 0, line: false, x2: 0, y2: 0, t0: 0, dur: 0 }), 24);
-  private readonly ground = new Pool<Ground>(() => ({ kind: 'burst', x: 0, y: 0, r: 0, a: 0, t0: 0, dur: 0, skin: null }), MAX_GROUND);
+  private readonly ground = new Pool<Ground>(() => ({ kind: 'burst', move: null, rgb: '', x: 0, y: 0, r: 0, a: 0, t0: 0, dur: 0, skin: null }), MAX_GROUND);
   private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0, tint: null, skin: null }), MAX_PROJ);
   private readonly areas = new Pool<Area>(() => ({ kind: 'aura', x: 0, y: 0, x2: 0, y2: 0, r: 0, t0: 0, dur: 0, seed: 0, text: '', skin: null }), 64);
   private readonly parts = new Pool<Part>(() => ({ x: 0, y: 0, h: 0, vx: 0, vy: 0, vh: 0, g: 0, t0: 0, life: 0, size: 0, grow: 0, color: '', ic: null }), MAX_PARTS);
@@ -403,12 +500,90 @@ export class FxLayer {
         this.addArea('gain', m, now, 0.8, 750);
         this.rise(m.x, m.y, 10, '#ffe08a');
         return;
+      case 'parry':
+        this.ring(m.x, m.y, 0.9, 300, '255,236,150', now);
+        this.sparks(m.x, m.y, 0.75, 16, '#ffe9a0', 4.2, now);
+        this.sparks(m.x, m.y, 0.75, 8, '#ffffff', 5, now);
+        this.callout(m.x, m.y, 'Phản đòn!', '#ffe27a', 17, now);
+        return;
+      case 'perfect':
+        this.ring(m.x, m.y, 1.1, 360, '150,230,255', now);
+        this.callout(m.x, m.y, 'Né hoàn hảo', '#a8ecff', 15, now);
+        return;
+      case 'guardbreak':
+        this.ring(m.x, m.y, 1, 340, '255,120,70', now);
+        this.sparks(m.x, m.y, 0.7, 18, '#ff9a5a', 4.4, now);
+        this.callout(m.x, m.y, 'Vỡ thế thủ!', '#ff8a5a', 17, now);
+        return;
+      case 'stagger':
+        this.ring(m.x, m.y, 0.8, 300, '255,240,190', now);
+        this.sparks(m.x, m.y, 0.8, 10, '#fff2b0', 3.4, now);
+        return;
+      case 'weak':
+        this.sparks(m.x, m.y, 0.7, 9, '#ffd23a', 3.6, now);
+        this.callout(m.x, m.y, 'Điểm yếu', '#ffd86a', 12, now);
+        return;
+      case 'reaction':
+        this.ring(m.x, m.y, m.r ?? 0.9, 420, '215,170,255', now);
+        this.sparks(m.x, m.y, 0.6, 12, '#e0c0ff', 3.8, now);
+        this.callout(m.x, m.y, m.text ?? '', '#dcb8ff', 14, now);
+        return;
       case 'block':
         this.addArea('block', m, now, 0, 420);
         this.sparks(m.x, m.y, 0.6, 7, '#e0f0ff', 2.6, now);
         return;
     }
     this.addText(m, hint, now);
+  }
+
+  /** The trail of a weapon swing (shared/action.ts AttackMove), over the ground it hits. */
+  swing(x: number, y: number, a: number, reach: number, move: AttackMove, activeMs: number): void {
+    const g = this.ground.get();
+    g.kind = 'swing';
+    g.move = move;
+    g.x = x;
+    g.y = y;
+    g.r = reach;
+    g.a = a;
+    g.t0 = performance.now();
+    g.dur = Math.max(90, activeMs) + 150;
+    g.skin = null;
+    if (move.shape?.kind === 'circle') {
+      const cx = x + Math.cos(a) * move.shape.ahead;
+      const cy = y + Math.sin(a) * move.shape.ahead;
+      this.dust(cx, cy, g.t0);
+      this.sparks(cx, cy, 0.05, 8, '#c8b088', 3, g.t0);
+    }
+  }
+
+  private ring(x: number, y: number, r: number, dur: number, rgb: string, now: number): void {
+    const g = this.ground.get();
+    g.kind = 'ring';
+    g.x = x;
+    g.y = y;
+    g.r = r;
+    g.a = 0;
+    g.rgb = rgb;
+    g.t0 = now;
+    g.dur = dur;
+    g.skin = null;
+  }
+
+  /** A word over somebody's head; the same word on the same spot is not repeated within a moment. */
+  private callout(x: number, y: number, text: string, color: string, size: number, now: number): void {
+    if (!text) return;
+    for (const o of this.texts.live) if (o.text === text && now - o.t0 < 500 && Math.hypot(o.x - x, o.y - y) < 1.2) return;
+    const f = this.texts.get();
+    // toward the viewer's top: above the numbers
+    f.x = x - 0.5;
+    f.y = y - 0.5;
+    f.text = text;
+    f.color = color;
+    f.size = size;
+    f.crit = false;
+    f.drift = 0;
+    f.t0 = now;
+    f.life = 800;
   }
 
   private addArea(kind: Area['kind'], m: FxMsg, now: number, r: number, durMs: number): void {
@@ -486,6 +661,9 @@ export class FxLayer {
   }
 
   private addProj(m: FxMsg, now: number, tint: BoltTint | null = null): void {
+    // A straight shot ends at the monster it met (free = seconds it flew).
+    const k = m.free !== undefined && m.dur ? Math.max(0.02, Math.min(1, m.free / m.dur)) : 1;
+    if (k < 1) m = { ...m, x2: lerp(m.x, m.x2 ?? m.x, k), y2: lerp(m.y, m.y2 ?? m.y, k), dur: m.free };
     const x2 = m.x2 ?? m.x;
     const y2 = m.y2 ?? m.y;
     const dist = Math.hypot(x2 - m.x, y2 - m.y);
@@ -742,7 +920,15 @@ export class FxLayer {
     ctx.lineCap = 'round';
     for (const g of this.ground.live) {
       const e = Math.min(1, Math.max(0, (now - g.t0) / g.dur));
-      if (g.kind === 'slash') {
+      if (g.kind === 'swing') drawSwing(ctx, g.x, g.y, g.a, g.r, g.move!, now - g.t0, g.dur - 150);
+      else if (g.kind === 'ring') {
+        const alpha = 1 - e;
+        ctx.strokeStyle = `rgba(${g.rgb},${(0.95 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 0.13 * alpha + 0.02;
+        ctx.beginPath();
+        ctx.arc(g.x, g.y, g.r * (0.3 + 0.7 * (1 - (1 - e) * (1 - e))), 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (g.kind === 'slash') {
         // A bright crescent sweeping through the swing direction.
         const span = 1.9;
         const sweep = lerp(-span / 2, span / 2, Math.min(1, e * 1.6));

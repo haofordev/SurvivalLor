@@ -138,8 +138,8 @@ export class BuildPanel extends Panel {
     };
     const hint = (text: string) => el('div', { class: 'hint', text });
     view('construct', '🏗 Đặt đồ', [this.conHead, this.cats, this.conList, this.conHint]);
-    view('blueprints', '📘 Bản thiết kế', [this.bpList, hint('📘 Dùng vật phẩm Bản thiết kế (F hoặc chuột phải trong túi) để học. Đã biết thì giữ lại được để bán, giao dịch.')]);
-    view('where', '🔍 Làm ở đâu?', [this.query, this.whereList, hint('Xây công trình, đứng cạnh bấm E để chế tạo. Mỗi công trình có cấp: cấp cao hơn làm được đồ tốt hơn.')]);
+    view('blueprints', '📘 Bản thiết kế', [this.bpList, hint('📘 Dùng vật phẩm Bản thiết kế (chuột phải trong túi, hoặc phím ô túi nhanh) để học. Đã biết thì giữ lại được để bán, giao dịch.')]);
+    view('where', '🔍 Làm ở đâu?', [this.query, this.whereList, hint('Xây công trình, đứng cạnh bấm [[interact]] để chế tạo. Mỗi công trình có cấp: cấp cao hơn làm được đồ tốt hơn.')]);
     this.query.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') e.stopPropagation();
     });

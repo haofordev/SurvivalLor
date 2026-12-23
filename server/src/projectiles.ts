@@ -55,10 +55,11 @@ export function monsterMapOf(game: Game, m: Monster): Map<string, Monster> | und
   return m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
 }
 
-/** fx 'arrow' (or 'bolt': staff, poison thorn) from (x, y) to (x2, y2) to the players near the shooter; returns the flight time. */
-export function arrowFx(game: Game, p: Player, x2: number, y2: number, speed: number, kind: 'arrow' | 'bolt' = 'arrow', skin?: SkillFx): number {
+/** fx 'arrow' (or 'bolt': staff, poison thorn) from (x, y) to (x2, y2) to the players near the shooter; returns the flight time. `pierce`: a
+ * straight shot (action.ts), drawn until it met pierce + 1 monsters. */
+export function arrowFx(game: Game, p: Player, x2: number, y2: number, speed: number, kind: 'arrow' | 'bolt' = 'arrow', skin?: SkillFx, pierce?: number): number {
   const dur = Math.hypot(x2 - p.x, y2 - p.y) / speed;
-  game.sendNear(p.x, p.y, { t: 'fx', kind, x: round2(p.x), y: round2(p.y), x2: round2(x2), y2: round2(y2), dur: round2(dur), ...(skin ? { skin } : {}) }, zoneOf(p));
+  game.sendNear(p.x, p.y, { t: 'fx', kind, x: round2(p.x), y: round2(p.y), x2: round2(x2), y2: round2(y2), dur: round2(dur), ...(skin ? { skin } : {}), ...(pierce !== undefined ? { free: pierce } : {}) }, zoneOf(p));
   return dur;
 }
 

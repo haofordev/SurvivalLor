@@ -8,6 +8,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "smoke": "tsx scripts/smoke.ts",
     "test-class-data": "tsx scripts/test-class-data.ts",
+    "test-action": "tsx scripts/test-action.ts",
     "test-class-skills": "tsx scripts/test-class-skills.ts",
     "test-world": "tsx scripts/test-world.ts",
     "test-rules": "tsx scripts/test-rules.ts",

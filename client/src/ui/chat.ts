@@ -2,6 +2,7 @@
  * Chat: one shared store, rendered as a fading overlay in game (with channel tabs) and as a box on the waiting screen.
  * Channels: all (Tất cả), trade (Chợ, amber), town (Thành, green), party (Tổ đội, aqua). System lines stay yellow.
  */
+import { withKeys } from '../game/bindings';
 import { CHAT_MAX_LEN } from '../../../shared/index';
 import type { ChatChannel } from '../../../shared/index';
 import { nameColor } from '../util/color';
@@ -166,7 +167,7 @@ export class ChatOverlay {
     if (v === this.partyAvailable && b.disabled === !v) return;
     this.partyAvailable = v;
     b.disabled = !v;
-    b.title = v ? '' : 'Bạn chưa có tổ đội (phím P)';
+    b.title = v ? '' : withKeys('Bạn chưa có tổ đội (phím [[players]])');
     if (!v && this.channel === 'party') this.setChannel('all');
   }
 

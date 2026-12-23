@@ -5,7 +5,7 @@
  *   (ClassSpec.starts). Fragments + coins raise the level; the cap depends on the class rank (awakening.ts rankSkillMaxLevel).
  * - Usable: common skills and those of EVERY class in the character's path (skillAllowed). Later classes improve earlier skills
  *   (ClassSpec.upgrades, ascension.ultimate): always read a character's skill through skillOf(), never SKILLS directly.
- * - Four bar slots (Q, Z, X, V), at most ultimatesPerBar(level) ultimates.
+ * - Five bar slots (default keys E, 1, 2, 3, 4: client/src/game/bindings.ts; old saves have four, the fifth is empty), at most ultimatesPerBar(level) ultimates.
  * - The server validates everything: owned, on the bar, cooldown (per skill and SKILL_GCD_SEC between any two), stamina, ammo, held
  *   weapon (`needs`), class resource (`spend`), hp cost, range. Damage goes through playerHitDamage (combat.ts).
  */
@@ -17,10 +17,7 @@ export type { SkillStatus } from './class/build';
 /** Learned skills: level 1..SKILL_MAX_LEVEL per owned skill (missing = not owned). */
 export type SkillRanks = Partial<Record<SkillId, number>>;
 
-export const SKILL_BAR_SIZE = 4;
-/** KeyboardEvent.code of each skill bar slot (E interact, R repair, C craft are taken). */
-export const SKILL_KEYS = ['KeyQ', 'KeyZ', 'KeyX', 'KeyV'] as const;
-export const SKILL_KEY_LABELS = ['Q', 'Z', 'X', 'V'] as const;
+export const SKILL_BAR_SIZE = 5;
 /** Global cooldown: seconds between any two skill casts of one player. */
 export const SKILL_GCD_SEC = 1;
 /** Base damage of a magic skill cast without a magic weapon held (spells work with anything). */

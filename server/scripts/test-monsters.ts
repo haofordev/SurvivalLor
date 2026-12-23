@@ -468,7 +468,7 @@ function testSeed(seed: number): void {
       sim(1.5);
       assert(Math.abs(m.x - x0) < 1e-6 && A.p.hp === hp0, `stunned zombie moved ${fmt(m.x - x0, 2)} / hit ${fmt(hp0 - A.p.hp)}`);
       assert(monsterState(m, world.simTime).st?.includes('stun'), 'stun not in MonsterState.st');
-      sim(2, () => A.p.hp < hp0);
+      sim(3.5, () => A.p.hp < hp0); // the rest of the stun, the walk, the wind-up
       assert(A.p.hp < hp0, 'never attacked after the stun');
       // Slow: speed × (1 − power).
       applyStatus(game, { kind: 'monster', m }, 'slow', 3, 0.5, B.p.key);

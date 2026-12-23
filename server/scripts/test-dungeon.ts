@@ -7,6 +7,7 @@
  *   npx tsx scripts/test-dungeon.ts 7 99       (only these world seeds)
  *   VERBOSE=1 npx tsx scripts/test-dungeon.ts  (also print the server log)
  */
+import { attacker } from './action-lib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -83,6 +84,8 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { damageMonster, damagePlayer, setCritRandom } = await import('../src/combat');
@@ -474,8 +477,8 @@ function testGame(seed: number): void {
     assert(toasts(A, mark).some((t) => /Đứng gần Xưởng mộc/.test(t)) && !countItem(A.p.inv, 'arrow'), `arrows: ${toasts(A, mark)}`);
     const node = [...world.nodes.values()][0];
     const hp = node.hp;
-    A.p.lastHitAt = -1e9;
-    game.handleMessage(A.s, { t: 'hit', id: node.id });
+    resetAction(A.p);
+    game.handleMessage(A.s, { t: 'gather', id: node.id });
     assert(node.hp === hp, 'gathered an open-world node from a dungeon');
   });
 
@@ -515,11 +518,11 @@ function testGame(seed: number): void {
       return m;
     };
     const hitOnce = (m: Monster) => {
-      A.p.lastHitAt = -1e9;
+      resetAction(A.p);
       A.p.stamina = A.p.eff.maxStamina;
       A.p.sel = 6; // an empty slot: bare hands
       const hp = m.hp;
-      game.handleMessage(A.s, { t: 'hit', id: m.id });
+      attacker(act).attack(game, A.s, A.p, m);
       return hp - m.hp;
     };
     const m = mk();

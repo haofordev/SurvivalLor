@@ -61,7 +61,7 @@ import { raiderAtHouse } from './playerHouse';
 /** No spawns within an outpost / waystone radius + this many tiles (nearSafePlace). */
 export const SAFE_PLACE_SPAWN_GAP = 16;
 import { placeLevelAt, zoneLevelOf } from './worldLevel';
-import { OPEN_WORLD_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
+import { ENEMY_ATTACK, OPEN_WORLD_SPEED_MAX, enemyPattern } from '../../shared/index'; // agent W (2026-12-18)
 import type { CcMemory, MonsterMod, MonsterTier, StatusId, StatusInst } from '../../shared/index';
 import { bossRage, isEnraged } from './bossSkills';
 import {
@@ -85,6 +85,7 @@ import {
   tauntedBy,
   type Host,
 } from './monsterai';
+import { isStaggered, poiseFrac } from './action';
 import { damageMonster, isBossKind, monsterHitsPlayer } from './combat';
 import type { Game } from './game';
 import { raidDamage } from './lifecycle';
@@ -148,6 +149,15 @@ export interface Monster {
   windReach?: number;
   windDmg?: number;
   windCd?: number;
+  /** Its start, when the facing locks, the pattern (ENEMY_ATTACK) and the extra swings still to come. */
+  windFrom?: number;
+  windLock?: number;
+  windMore?: number;
+  /** Poise damage taken, when last; staggered until; no poise damage until (action.ts poiseHit). */
+  poise?: number;
+  poiseAt?: number;
+  stagUntil?: number;
+  poiseImmune?: number;
   // ---------------------------------------------------------------- RPG overhaul 2026-12-18
   // Shared by both server work streams: status.ts (statuses, CC) and the monster AI / tiers. Optional so existing
   // spawn code keeps compiling; treat missing as empty / none.
@@ -352,7 +362,17 @@ export function monsterState(m: Monster, now: number): MonsterState {
   const raid = raidTarget(m, now);
   if (raid) st.raid = raid;
   if (m.name) st.name = m.name;
-  if (m.windUntil !== undefined) st.wind = round2(Math.max(0, m.windUntil - now));
+  if (m.windUntil !== undefined) {
+    const e = ENEMY_ATTACK[enemyPattern(m.kind)];
+    st.wind = round2(Math.max(0, m.windUntil - now));
+    st.windT = round2(m.windUntil - (m.windFrom ?? now));
+    st.wr = round2((m.windReach ?? 0) + COMBAT.windupReachSlack);
+    st.wa = e.arc;
+    if (e.heavy) st.hv = true;
+  }
+  if (isStaggered(m, now)) st.stg = true;
+  const ps = poiseFrac(m, now);
+  if (ps < 1) st.ps = round2(ps);
   const def = MONSTERS[m.kind];
   if (def.dungeonBoss ? (m.phase ?? 1) >= 3 : isEnraged(m)) st.enraged = true;
   return st;
@@ -1183,11 +1203,11 @@ export class MonsterSystem {
     const def = MONSTERS[m.kind];
     const dx = target.x - m.x;
     const dy = target.y - m.y;
-    m.a = Math.atan2(dy, dx);
     if (m.windUntil !== undefined) {
       this.tickWindup(m); // normally already resolved by the AI this tick
       return;
     }
+    m.a = Math.atan2(dy, dx);
     if (this.game.minions.divert(this.host, m, dist, dt, bossReach(m.kind), bossRage(m).rate)) return; // a unit of a player in between
     m.targetKey = target.key;
     // Archetypes (ranged, caster, flyer, slams): monsterai.ts; false = plain melee below.
@@ -1213,11 +1233,17 @@ export class MonsterSystem {
    */
   startWindup(m: Monster, target: { key: string; x: number; y: number }, reach: number, dmg: number, cooldown: number, rate = 1): void {
     const now = this.game.world.simTime;
-    m.windUntil = now + monsterWindup(m.kind) / rate;
+    const e = ENEMY_ATTACK[enemyPattern(m.kind)];
+    const wind = monsterWindup(m.kind) / rate;
+    m.windFrom = now;
+    m.windUntil = now + wind;
+    m.windLock = now + wind * e.lock;
+    m.windMore = e.extra?.n ?? 0;
     m.windKey = target.key;
     m.windReach = reach;
     m.windDmg = dmg;
-    m.windCd = cooldown / rate;
+    // A long wind-up is part of the cooldown: the rate of fire stays what the balance tables expect.
+    m.windCd = Math.max(0.25, cooldown / rate - Math.max(0, wind - COMBAT.monsterWindupSec / rate));
     m.a = Math.atan2(target.y - m.y, target.x - m.x);
   }
 
@@ -1225,14 +1251,13 @@ export class MonsterSystem {
   cancelWindup(m: Monster): void {
     if (m.windUntil === undefined) return;
     m.nextAttack = Math.max(m.nextAttack, this.game.world.simTime + (m.windCd ?? 0));
-    m.windUntil = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
+    m.windUntil = m.windFrom = m.windLock = m.windMore = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
   }
 
   /**
    * A wind-up in progress: true while winding up (the monster stands, facing its target). When the time is up the
-   * hit lands only if the target is alive, on the same map, within reach + COMBAT.windupReachSlack and (open world, not
-   * a raider) not sheltered in their safe zone; then the cooldown starts. True
-   * on that tick too (the swing used it).
+   * hit lands on every player within reach + COMBAT.windupReachSlack and the arc of the locked facing (open world, not a
+   * raider: not those sheltered in their safe zone); then the cooldown starts. True on that tick too (the swing used it).
    */
   tickWindup(m: Monster): boolean {
     if (m.windUntil === undefined) return false;
@@ -1241,18 +1266,33 @@ export class MonsterSystem {
     const key = m.windKey;
     const target = key ? game.players.get(key) : undefined;
     if (now < m.windUntil) {
-      if (target) m.a = Math.atan2(target.y - m.y, target.x - m.x);
+      if (target && now < (m.windLock ?? Infinity)) m.a = Math.atan2(target.y - m.y, target.x - m.x);
       return true;
     }
     const reach = (m.windReach ?? 0) + COMBAT.windupReachSlack;
     const dmg = m.windDmg ?? 0;
-    m.nextAttack = now + (m.windCd ?? 0);
-    m.windUntil = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
-    if (key && (game.minions.windupLands(m, key, reach, dmg) || (!m.zone && game.npcs.ai.windupLands(m, key, reach, dmg)))) return true;
-    if (!target || untouchable(target) || zoneOf(target) !== m.zone || !game.sessionOf(target.key)?.inWorld) return true;
-    if (Math.hypot(target.x - m.x, target.y - m.y) > reach) return true; // stepped out: the swing misses
-    if (!m.zone && !m.raidCoreId && this.sheltered.has(target)) return true;
-    monsterHitsPlayer(game, m, target, dmg);
+    const e = ENEMY_ATTACK[enemyPattern(m.kind)];
+    const swing = e.extra && m.windMore! < e.extra.n ? e.extra.mult : 1;
+    if (e.extra && (m.windMore ?? 0) > 0) {
+      // Flurry: the next swing has its own short telegraph and turns to the target once more.
+      m.windMore!--;
+      m.windFrom = now;
+      m.windUntil = now + e.extra.gap;
+      m.windLock = now + e.extra.gap * e.lock;
+    } else {
+      m.nextAttack = now + (m.windCd ?? 0);
+      m.windUntil = m.windFrom = m.windLock = m.windMore = m.windKey = m.windReach = m.windDmg = m.windCd = undefined;
+    }
+    if (key && (game.minions.windupLands(m, key, reach, dmg * swing) || (!m.zone && game.npcs.ai.windupLands(m, key, reach, dmg * swing)))) return true;
+    if (!target) return true;
+    // Everyone in the arc in front of it is hit, not only the target; who stepped out or behind it is not.
+    for (const p of m.zone ? game.allPlayers() : game.worldPlayers()) {
+      if (p.dead || untouchable(p) || zoneOf(p) !== m.zone) continue;
+      const d = Math.hypot(p.x - m.x, p.y - m.y);
+      if (d > reach || (d > 0.3 && Math.abs(Math.atan2(Math.sin(Math.atan2(p.y - m.y, p.x - m.x) - m.a), Math.cos(Math.atan2(p.y - m.y, p.x - m.x) - m.a))) > (e.arc * Math.PI) / 360 + Math.asin(Math.min(1, PLAYER_RADIUS / d)))) continue;
+      if (!m.zone && !m.raidCoreId && this.sheltered.has(p)) continue;
+      monsterHitsPlayer(game, m, p, dmg * swing, m.kind, { heavy: !!e.heavy });
+    }
     return true;
   }
 

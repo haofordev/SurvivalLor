@@ -20,6 +20,23 @@ function told(c: Client, id: string): NpcState | undefined {
   return undefined;
 }
 
+/** Into building `id` by its door and up to tile `to` inside. Returns why not (locked, no way), '' = there. */
+export async function enterSite(admin: Client, id: string, door: { x: number; y: number }, to: { x: number; y: number }): Promise<string> {
+  if (roomView(admin)?.site !== id) {
+    await teleport(admin, door.x + 0.5, door.y + 0.5);
+    const mark = admin.mark();
+    admin.send({ t: 'enter', id });
+    const r = await admin.waitMatch((m) => (m.t === 'welcome' && !!m.interior) || (m.t === 'toast' && m.level === 'error'), { since: mark, what: `the room ${id}` });
+    if (r.t !== 'welcome') return r.t === 'toast' ? r.text : r.t;
+    const tiles = r.interior!.props.filter((p) => p.solid).flatMap((p) => Array.from({ length: p.w * p.h }, (_, k): [number, number, Terrain] => [p.x + (k % p.w), p.y + Math.floor(k / p.w), Terrain.RoomWall]));
+    admin.world!.apply({ t: 'terrainPatch', tiles });
+  }
+  const path = planPath(admin.world!, admin.pos.x, admin.pos.y, (tx, ty) => Math.hypot(tx - to.x, ty - to.y) <= 1.6);
+  if (!path) return `no way to ${to.x},${to.y} in ${id}`;
+  await walkPath(admin, path);
+  return '';
+}
+
 /** `at` = where to look when the client has not heard of it. `by` = the admin who teleports when the client is not one itself. */
 export async function besideNpc(admin: Client, id: string, at: { x: number; y: number }, by = admin): Promise<void> {
   const why: string[] = [];

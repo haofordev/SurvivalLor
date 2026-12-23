@@ -146,12 +146,12 @@ export class SurvivalStatusHUD {
     this.toggle.addEventListener('mousedown', (e) => e.stopPropagation());
     tapTip(this.level, () => ({
       title: `${this.levelText} · ${this.xpText}`,
-      lines: [...(this.innate ? [`🎡 Vòng quay: ${this.innate}`] : []), `Mỗi lần lên cấp: +${ESSENCE_PER_LEVEL} ✨ tinh hoa (T)`, 'Bấm: bảng Nhân vật (O)'],
+      lines: [...(this.innate ? [`🎡 Vòng quay: ${this.innate}`] : []), `Mỗi lần lên cấp: +${ESSENCE_PER_LEVEL} ✨ tinh hoa ([[talents]])`, 'Bấm: bảng Nhân vật ([[character]])'],
     }));
     tapTip(this.hp.root, () => ({ title: `❤ Máu ${this.hp.num.textContent}`, lines: ['Hồi dần khi no và 5 giây không bị đánh'] }));
     tapTip(this.st.root, () => ({ title: `⚡ Thể lực ${this.st.num.textContent}`, lines: ['Mỗi đòn đánh, thu thập, chạy nhanh đều tốn thể lực'] }));
-    tapTip(this.hunger.root, () => ({ title: `🍗 Đói ${this.hunger.num.textContent}`, lines: ['Cạn thì mất máu dần. Ăn: cầm đồ ăn, bấm F'] }));
-    tapTip(this.thirst.root, () => ({ title: `💧 Nước ${this.thirst.num.textContent}`, lines: ['Cạn thì mất máu dần. Uống: bình nước (F) hoặc sát hồ bấm F'] }));
+    tapTip(this.hunger.root, () => ({ title: `🍗 Đói ${this.hunger.num.textContent}`, lines: ['Cạn thì mất máu dần. Ăn: để đồ ăn ở túi nhanh rồi bấm phím của ô đó'] }));
+    tapTip(this.thirst.root, () => ({ title: `💧 Nước ${this.thirst.num.textContent}`, lines: ['Cạn thì mất máu dần. Uống: bình nước ở túi nhanh, hoặc đứng sát hồ bấm [[interact]]'] }));
     tapTip(this.rest.root, () => ({ title: `🥱 Tỉnh táo ${this.rest.num.textContent}`, lines: ['Dưới 30: mệt, dưới 10: kiệt sức. Ngủ ở giường trong nhà hoặc lều'] }));
     tapTip(this.temp, () => {
       const v = this.surv;
@@ -189,6 +189,11 @@ export class SurvivalStatusHUD {
     setMeter(this.hunger, hunger, maxHunger);
     this.hpRatio = this.hp.ratio;
     this.root.classList.toggle('hp-low', this.hpRatio <= 0.3);
+  }
+
+  blinkStamina(): void {
+    const m = this.root.querySelector<HTMLElement>('.m-st');
+    m?.animate?.([{ boxShadow: '0 0 0 2px #ffd84a' }, { boxShadow: '0 0 0 2px transparent' }], { duration: 220, iterations: 3 });
   }
 
   get healthRatio(): number {

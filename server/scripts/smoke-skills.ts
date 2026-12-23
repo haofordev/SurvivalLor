@@ -97,7 +97,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
   await step('skills: set the bar, cast Battle Focus (status, skillCd, PlayerState.cast); cooldown and GCD refuse the next casts', async () => {
     let mark = pl.mark();
     pl.send({ t: 'skillBar', bar: ['second_wind', 'battle_focus', 'heavy_strike'] });
-    await pl.waitMe((m) => m.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,', { since: mark });
+    await pl.waitMe((m) => m.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,,', { since: mark });
     mark = pl.mark();
     pl.send({ t: 'skill', slot: 1, x: pl.pos.x, y: pl.pos.y });
     const me = await pl.waitMe((m) => !!m.status?.some((x) => x.id === 'focus'), { since: mark });
@@ -107,6 +107,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     const snap = pl.lastSnap!;
     const self = snap.players.find((p) => p.id === me.id);
     assert(self?.cast === 'battle_focus' && (self.castN ?? 0) >= 1, `PlayerState ${JSON.stringify(self)}`);
+    await sleep(500); // the cast itself holds the character (CAST_LOCK_SEC); casts during it are dropped without a word
     const gcd = await expectToast(pl, () => pl.send({ t: 'skill', slot: 0, x: pl.pos.x, y: pl.pos.y }), /đang hồi/);
     await sleep(SKILL_GCD_SEC * 1000 + 300);
     const cooling = await expectToast(pl, () => pl.send({ t: 'skill', slot: 1, x: pl.pos.x, y: pl.pos.y }), /đang hồi/);
@@ -128,7 +129,7 @@ export async function skillsMode(ctx: SkillsModeContext): Promise<void> {
     mark = pl.mark();
     const me = wel.me.skills ? wel.me : await pl.waitMe(() => true, { since: mark });
     assert(me.skills?.heavy_strike === 2 && me.skills?.battle_focus === 1 && me.skills?.second_wind === 1, `skills ${JSON.stringify(me.skills)}`);
-    assert(me.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,', `bar ${JSON.stringify(me.skillBar)}`);
+    assert(me.skillBar?.join() === 'second_wind,battle_focus,heavy_strike,,', `bar ${JSON.stringify(me.skillBar)}`);
     const broke = await expectToast(pl, () => pl.send({ t: 'skillUpgrade', id: 'battle_focus' }), /Cần \d+ 🧩/);
     return `level ${me.level}, skills and bar kept; "${broke}"`;
   });

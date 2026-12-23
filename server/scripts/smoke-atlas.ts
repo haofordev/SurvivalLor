@@ -46,7 +46,7 @@ import {
   stopServer,
   type Msg,
 } from './smoke-lib';
-import { besideNpc } from './smokeNpc';
+import { besideNpc, enterSite } from './smokeNpc';
 
 export interface AtlasModeContext {
   /** Data dir of the running server (its config.json holds the seed). */
@@ -58,6 +58,7 @@ export interface AtlasModeContext {
 interface AtlasLite {
   locations: MapLocation[];
   notes: { id: string; loc: string | null; lore: string; site?: string; x: number; y: number }[];
+  sites: { id: string; door: { x: number; y: number } }[];
 }
 
 /** The atlas of seed `seed`, built in this process with the server's mapgen (null when that is not possible). */
@@ -194,6 +195,7 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
     assert(npcs.length, 'no NPC known at the start');
     let first: Msg<'npcDialog'> | null = null;
     const busy: string[] = [];
+    let talked = 0;
     for (const n of npcs) {
       let d: Msg<'npcDialog'>;
       try {
@@ -204,6 +206,7 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
         continue;
       }
       first ??= d;
+      if (++talked >= 12) break; // no visit quest near: the steps that need one say so
       const o = d.quests.find((q) => q.status === 'offer');
       if (o && !anyOffer) anyOffer = { npc: n, q: o };
       visit = d.quests.find((q) => q.kind === 'visit' && q.status === 'offer');
@@ -272,9 +275,17 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
 
   await step('atlas: reading a lore note (snapshot notes, S2C lore, SelfState.lore)', async () => {
     if (!atlas) return 'skipped: no atlas in-process';
-    const notes = atlas.notes.filter((n) => !n.site).sort((a, b) => Math.hypot(a.x - admin.pos.x, a.y - admin.pos.y) - Math.hypot(b.x - admin.pos.x, b.y - admin.pos.y));
-    for (const n of notes.slice(0, 5)) {
-      await teleport(n.x + 0.5, n.y + 0.5);
+    // Most notes lie inside buildings (some seeds have none outdoors): both kinds count, the outdoor ones first.
+    const notes = [...atlas.notes].sort((a, b) => Number(!!a.site) - Number(!!b.site) || Math.hypot(a.x - admin.pos.x, a.y - admin.pos.y) - Math.hypot(b.x - admin.pos.x, b.y - admin.pos.y));
+    const why: string[] = [];
+    for (const n of notes.slice(0, 8)) {
+      if (n.site) {
+        const no = await enterSite(admin, n.site, atlas.sites.find((x) => x.id === n.site)!.door, n);
+        if (no) {
+          why.push(no);
+          continue;
+        }
+      } else await teleport(n.x + 0.5, n.y + 0.5);
       const snap = await admin.waitFor('snap', (s) => (s.notes ?? []).some((x) => x.id === n.id), { since: admin.mark(), timeout: 1500 }).catch(() => null);
       if (!snap) continue;
       const mark = admin.mark();
@@ -285,7 +296,7 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
       readLore = lore.id;
       return `"${lore.title}"`;
     }
-    throw new Error('no readable note within 5 tries');
+    throw new Error(`no readable note within 8 tries: ${why.join(' | ')}`);
   });
 
   await step('atlas: repairing a broken bridge (terrainPatch, bridge, chat)', async () => {

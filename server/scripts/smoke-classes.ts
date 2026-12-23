@@ -142,7 +142,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
     const t0 = Date.now();
     while (loot() <= before) {
       assert(Date.now() - t0 < 8000, `classless hits gathered nothing (${plan.node.kind})`);
-      w.c.send({ t: 'hit', id: plan.node.id });
+      w.c.send({ t: 'gather', id: plan.node.id });
       await sleep(700);
     }
     assert(!w.c.msgs.slice(mark).some((m) => m.t === 'toast' && /Chọn lớp/.test(m.text)), 'classless hit refused');

@@ -64,6 +64,8 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
@@ -355,6 +357,7 @@ function testSeed(seed: number): void {
       p.skillBar = ['emergency_heal', null, null, null];
       p.skillReady = {};
       p.gcdUntil = -1e9;
+      resetAction(p);
       p.stamina = p.eff.maxStamina;
       p.hp = 1;
       p.status = [];
@@ -397,7 +400,7 @@ function testSeed(seed: number): void {
       p.skillBar = [id, null, null, null];
       p.skillReady = {};
       p.gcdUntil = -1e9;
-      p.lastHitAt = 0;
+      resetAction(p);
       p.status = [];
       p.stamina = p.eff.maxStamina = 100;
       p.res = p.power.resource?.max ?? 0;

@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
-  CLASSES, CLASS_IDS, CLASS_TUNE, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS, EQ_BASES, EQ_SET_PARTS, INV_SIZE, SKILLS, SKILL_BAR_SIZE, addItem, attrPointsForLevel,
+  CLASSES, CLASS_IDS, CLASS_TUNE, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS, EQ_BASES, EQ_SET_PARTS, INV_SIZE, MOVESET, SKILLS, SKILL_BAR_SIZE, addItem, attrPointsForLevel,
   barSkill, emptyAttrs, emptyInventory, eqId, pathTo, staminaRegenPerSec, weaponStats,
   type AttrId, type ClassId, type EqBase, type OwnSkill, type SkillId, type Slot, type WeaponCat,
 } from '../../shared/index';
@@ -42,6 +42,7 @@ Math.random = () => {
 };
 
 const { World } = await import('../src/world');
+const { perkOf, rtOf, updateActions } = await import('../src/action');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
@@ -99,7 +100,7 @@ function become(line: ClassId[], w: WeaponCat, bar: SkillId[]): void {
   const pts = attrPointsForLevel(LEVEL);
   Object.assign(p, {
     dead: false, level: LEVEL, line, cls, asc: [], rank: null, mastery: { level: 1, xp: 0 }, alloc: emptyAttrs(), talents: {}, status: [], cc: {}, shield: null,
-    empower: null, skillReady: {}, gcdUntil: -1e9, lastHitAt: 0, lastCombatSim: -1e9, res: 0, resOf: '', sel: 0, x: SPOT.x, y: SPOT.y, inv: emptyInventory(INV_SIZE), equip: {},
+    empower: null, skillReady: {}, gcdUntil: -1e9, lastCombatSim: -1e9, res: 0, resOf: '', sel: 0, x: SPOT.x, y: SPOT.y, inv: emptyInventory(INV_SIZE), equip: {},
   });
   p.alloc[main] = Math.ceil((pts * 2) / 3);
   p.alloc.vit = pts - p.alloc[main];
@@ -161,8 +162,13 @@ function dps(line: ClassId[], w: WeaponCat, bar: SkillId[], n: number, sec: numb
     }
     // Charge weapons: the full charge when it gives more damage per second than quick hits.
     const cd = stats.cooldown * attackCooldownMult(p, world.simTime);
-    const hold = charge && charge.max / (cd + charge.sec) > charge.min / cd ? charge.sec : 0;
-    if (clock - p.lastHitAt >= (cd + hold) * 1000) game.handleMessage(s, { t: 'hit', id: m.id, charge: hold ? 1 : 0 });
+    const k = perkOf(p)?.chargeMult ?? 1;
+    const heavy = MOVESET[stats.cat ?? 'fist'].heavy;
+    const hold = charge && charge.max / (cd + charge.sec * k) > charge.min / cd ? charge.sec * k : heavy && heavy.mult / (cd + heavy.sec * k) > 1 / cd ? heavy.sec * k : 0;
+    const rt = rtOf(p);
+    if (hold && rt.st.kind !== 'charge') game.handleMessage(s, { t: 'charge', on: true });
+    if (!hold || (rt.st.kind === 'charge' && world.simTime - rt.chargeAt >= hold)) game.handleMessage(s, { t: 'attack', a: Math.atan2(m.y - p.y, m.x - p.x), ...(hold ? (charge ? { charge: 1 } : { heavy: 1 }) : {}) });
+    updateActions(game, 0.05);
     mobs.forEach((x, i) => {
       done += HP - x.hp;
       x.hp = HP;

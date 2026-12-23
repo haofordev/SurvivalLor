@@ -23,7 +23,7 @@ const TOGGLES: { k: BoolKey; label: string }[] = [
 export class HudSettings {
   readonly root = el('div', { class: 'hud-card hs hidden' });
 
-  constructor() {
+  constructor(private readonly openKeys: () => void) {
     this.root.addEventListener('mousedown', (e) => e.stopPropagation());
     this.root.addEventListener('keydown', (e) => e.stopPropagation());
     window.addEventListener('keydown', this.onKey);
@@ -57,7 +57,7 @@ export class HudSettings {
 
   private render(): void {
     const p = hudPrefs;
-    const range = (label: string, k: 'scale' | 'opacity', min: number, max: number, step: number, fmt: (v: number) => string) => {
+    const range = (label: string, k: 'scale' | 'opacity' | 'volume', min: number, max: number, step: number, fmt: (v: number) => string) => {
       const out = el('b', { text: fmt(p[k]) });
       const input = el('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(p[k]) });
       input.addEventListener('input', () => {
@@ -79,6 +79,7 @@ export class HudSettings {
       el('div', { class: 'hs-head' }, [el('b', { text: '🖥️ Giao diện HUD' }), el('button', { class: 'qt-btn', type: 'button', text: '✕', title: 'Đóng (Esc)', onclick: () => this.close() })]),
       range('Cỡ HUD', 'scale', 0.8, 1.3, 0.05, (v) => `${Math.round(v * 100)}%`),
       range('Độ đậm nền', 'opacity', 0.4, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
+      range('Âm thanh', 'volume', 0, 1, 0.05, (v) => (v ? `${Math.round(v * 100)}%` : 'Tắt')),
       el('div', { class: 'hs-row' }, [el('span', { text: 'Bản đồ nhỏ' }), mm]),
       ...TOGGLES.map((t) => {
         const c = el('input', { type: 'checkbox', checked: !!p[t.k] });
@@ -86,6 +87,10 @@ export class HudSettings {
         return el('label', { class: 'hs-check' }, [c, el('span', { text: t.label })]);
       }),
       el('div', { class: 'hs-foot' }, [
+        el('button', { class: 'btn btn-small', type: 'button', text: '⌨️ Phím', onclick: () => {
+          this.close();
+          this.openKeys();
+        } }),
         el('small', { text: 'Lưu riêng cho nhân vật này trên máy này' }),
         el('button', { class: 'btn btn-small', type: 'button', text: '↺ Mặc định', onclick: () => {
           resetHudPrefs();

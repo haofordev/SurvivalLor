@@ -18,10 +18,11 @@
 import { MONSTER_SCALING, scaleCurve } from './combat';
 import { HP_BASE, HP_PER_LEVEL, STAMINA_BASE, STAMINA_FULL_REGEN_SEC, STAMINA_PER_LEVEL, SURVIVAL_MAX } from './constants';
 import { buildCostMult, repairCostMult } from './build';
-import { weaponCooldown } from './data';
-import { leveledDamage, leveledGatherPower } from './shop';
+import { ITEMS, weaponCooldown } from './data';
+import { slotBroken } from './eqslot';
+import { leveledDamage, leveledGatherPower, slotLevel } from './shop';
 import { TIER_IDS, tierIndex, type Tier } from './tiers';
-import type { Cost, ItemId, MonsterKind, NodeKind, TalentId, TalentTiers } from './types';
+import type { Cost, ItemId, MonsterKind, NodeKind, Slot, TalentId, TalentTiers } from './types';
 
 /** Level cap (30 until 2026-12-21). Milestones and perks: milestones.ts. */
 export const MAX_LEVEL = 100;
@@ -383,6 +384,24 @@ export function hitDamage(held: ItemId | null, eff: TalentEffects, lvl = 0): num
 export function gatherPowerWith(held: ItemId | null, kind: NodeKind, eff: TalentEffects, lvl = 0): number {
   const base = leveledGatherPower(held, kind, lvl);
   return base > 0 ? base + eff.gatherBonus[kind] : 0;
+}
+
+/**
+ * The bag slot of the best working tool for `kind` (C2S gather: nothing has to be held). -1 = bare hands do (bushes, herbs…);
+ * null = the node needs a tool and there is no working one.
+ */
+export function gatherTool(inv: readonly (Slot | null)[], kind: NodeKind): number | null {
+  let best = -1;
+  let power = leveledGatherPower(null, kind, 0);
+  inv.forEach((s, i) => {
+    if (!s || !ITEMS[s.item].gather?.[kind] || slotBroken(s)) return;
+    const p = leveledGatherPower(s.item, kind, slotLevel(s));
+    if (p > power) {
+      power = p;
+      best = i;
+    }
+  });
+  return power > 0 ? best : null;
 }
 
 /** Build cost after the carpenter talent (build mode 2026-12-18): each item rounded up, at least 1. */

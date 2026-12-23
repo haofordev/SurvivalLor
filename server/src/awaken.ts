@@ -152,7 +152,7 @@ export function handleEvolve(game: Game, s: Session, p: Player, m: Msg): void {
     const def = CLASSES[choice.id];
     const starter = giveClassStarter(game, p, choice.id);
     game.banner(s, 'level', `${def.icon} ${def.name}`, `${def.role}. ${def.lore}`);
-    if (learned.length) game.toast(s, `📃 Đã học ${skillNames(learned)}${learned.every((id) => p.skillBar.includes(id)) ? '' : ': gắn vào thanh ở bảng Kỹ năng (J)'}`);
+    if (learned.length) game.toast(s, `📃 Đã học ${skillNames(learned)}${learned.every((id) => p.skillBar.includes(id)) ? '' : ': gắn vào thanh ở bảng Kỹ năng ([[skills]])'}`);
     starterToast(game, s, starter);
     noteStarter(game, p, choice.id);
   } else {

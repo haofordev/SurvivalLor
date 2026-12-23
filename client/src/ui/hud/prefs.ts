@@ -29,6 +29,8 @@ export interface HudPrefs {
   quickPins: boolean;
   /** Menu entries pinned next to the menu button (QuickMenu ids). */
   pins: string[];
+  /** Combat and gathering sounds, 0 (off) … 1. */
+  volume: number;
   /** Clean mode: only health, the action bar and critical warnings. */
   minimal: boolean;
 }
@@ -48,6 +50,7 @@ export const HUD_DEFAULTS: Readonly<HudPrefs> = Object.freeze({
   enemyBars: true,
   quickPins: true,
   pins: ['inventory', 'character', 'skills'],
+  volume: 0.5,
   minimal: false,
 }) as HudPrefs;
 
@@ -80,6 +83,7 @@ function sanitize(raw: Partial<HudPrefs>): HudPrefs {
     enemyBars: bool('enemyBars'),
     quickPins: bool('quickPins'),
     pins: Array.isArray(raw.pins) ? raw.pins.filter((p): p is string => typeof p === 'string').slice(0, 6) : [...d.pins],
+    volume: clamp(raw.volume, 0, 1, d.volume),
     minimal: bool('minimal'),
   };
 }

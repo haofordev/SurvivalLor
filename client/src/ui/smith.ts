@@ -112,7 +112,7 @@ export function matRows(cost: Record<string, number>, count: (i: string) => numb
 }
 
 /** Every missing requirement, each kind with its own icon and what to do about it. */
-export function reasonList(b: SmithBlock[], tier?: EqTier, stationHint = `Trong ${STATION_RANGE} ô, của bạn hoặc của thị trấn. Xây ở bảng 🏗 Xây dựng (C)`): HTMLElement | null {
+export function reasonList(b: SmithBlock[], tier?: EqTier, stationHint = `Trong ${STATION_RANGE} ô, của bạn hoặc của thị trấn. Xây ở bảng 🏗 Xây dựng ([[build]])`): HTMLElement | null {
   if (!b.length) return null;
   return el('div', { class: 'sm-reasons' }, b.map((x) => {
     let extra = '';

@@ -5,6 +5,7 @@
  *   two clicks).
  * - GatePanel: floor chooser when entering a gate whose dungeon already went deeper than floor 1 (`.panel-gate`).
  */
+import { withKeys } from '../game/bindings';
 import { lairLevel, DUNGEON_FLOORS, LAIR_EGGS, LAIR_EXIT_DELAY_SEC, LAIR_TOTEMS, LAIR_TOTEM_SHIELD, NEST_TIER_BONUS } from '../../../shared/index';
 import type { DungeonView, Landmark, LairObjective } from '../../../shared/index';
 import { el } from '../util/dom';
@@ -106,7 +107,7 @@ export class DungeonHud {
       this.monsters.textContent = '✔ Đã phá ổ quái!';
       this.boss.textContent = `🚪 Tự ra cửa ổ sau ${exitLeft} giây`;
       this.boss.classList.add('ok');
-      this.power.textContent = '🎁 Nhận thưởng ở cửa ổ (E)';
+      this.power.textContent = withKeys('🎁 Nhận thưởng ở cửa ổ ([[interact]])');
       this.power.classList.remove('hidden');
     } else {
       this.monsters.textContent = `${lairObjectiveText(lr.objective)} · còn ${d.left}/${d.total}`;

@@ -14,9 +14,15 @@ export type V3 = [number, number, number];
 
 export type WeaponKind = 'none' | 'sword' | 'greatsword' | 'knife' | 'spear' | 'bow' | 'staff' | 'axe' | 'pick' | 'hammer' | 'waraxe' | 'crossbow' | 'wand' | 'holystaff' | 'grimoire' | 'item' | 'rod' | 'mallet' | 'hoe' | 'sack' | 'dual';
 /** sleep (survival 2026-12-18): lying on the back, breathing (2 frames). */
-export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep' | 'sit';
-export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep', 'sit'];
-export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4, sleep: 2, sit: 2 };
+/**
+ * back / sweep / chop / thrust (combat rework 2026-12-23): the other swings of shared/action.ts MOVESET, with whatever weapon is held; 'attack' is
+ * the weapon's own first motion. dodge: a low lunge. guard: the weapon, shield or staff raised.
+ */
+export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep' | 'sit' | 'back' | 'sweep' | 'chop' | 'thrust' | 'dodge' | 'guard';
+export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep', 'sit', 'back', 'sweep', 'chop', 'thrust', 'dodge', 'guard'];
+export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4, sleep: 2, sit: 2, back: 6, sweep: 6, chop: 6, thrust: 6, dodge: 4, guard: 1 };
+/** Swings: e runs 0..1 over their frames; wind-up up to about 0.3, the blow around 0.55, then the recovery. */
+const SWINGS = new Set<HumanAnim>(['attack', 'back', 'sweep', 'chop', 'thrust']);
 
 /** Tools on the hand; weapons are equipment (KIND_OF_BASE by eqOf, with their tier). */
 const TOOL_OF: Partial<Record<string, { kind: WeaponKind; tier: EqTier }>> = {
@@ -340,10 +346,27 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
       else p.hl = [p.hl[0] + armSw * 0.3, p.hl[1], p.hl[2]];
       break;
     }
-    case 'attack': {
-      const k = attackKind(w);
+    case 'attack':
+    case 'back':
+    case 'sweep':
+    case 'chop':
+    case 'thrust': {
+      const k = anim === 'attack' ? attackKind(w) : anim;
       p.sway = 0.4;
-      if (k === 'slash') {
+      if (k === 'sweep' || k === 'back') {
+        // Level cuts at arm's length: from the right side across (sweep), or back from the left (back).
+        const f = k === 'sweep' ? 1 : -1;
+        p.hr = track<V3>([[0, [-0.04, f > 0 ? 0.27 : -0.14, 0.7]], [0.3, [0.08, f > 0 ? 0.3 : -0.2, 0.72]], [0.55, [0.38, 0.03, 0.62]], [0.8, [0.2, f > 0 ? -0.18 : 0.28, 0.56]], [1, p.hr]], e);
+        p.wd = track<V3>([[0, [-0.5, 0.8 * f, 0.35]], [0.3, [0.05, 0.98 * f, 0.2]], [0.55, [1, 0, 0]], [0.8, [0.3, -0.95 * f, -0.1]], [1, IDLE_WD[w]]], e);
+        p.twist = track<number>([[0, 0.45 * f], [0.3, 0.35 * f], [0.55, -0.15 * f], [0.8, -0.45 * f], [1, 0]], e);
+        if (w === 'dual') {
+          p.hl = track<V3>([[0, [-0.04, f > 0 ? 0.1 : -0.27, 0.62]], [0.3, [0.1, f > 0 ? 0.12 : -0.3, 0.64]], [0.55, [0.36, -0.08, 0.58]], [0.8, [0.18, f > 0 ? -0.3 : 0.12, 0.54]], [1, [0.12, -0.17, 0.47]]], e);
+          p.wdL = p.wd;
+        } else if (!guard && TWO_HANDED.has(w)) p.hl = add(p.hr, mul(norm(p.wd), -0.13));
+        p.lean = track<number>([[0, -0.02], [0.5, 0.08], [1, 0.02]], e);
+        p.fl = f > 0 ? [0.1, -0.09, 0] : [-0.07, -0.09, 0];
+        p.fr = f > 0 ? [-0.08, 0.09, 0] : [0.1, 0.09, 0];
+      } else if (k === 'slash') {
         p.hr = track<V3>([[0, [-0.04, 0.2, 0.92]], [0.3, [0.1, 0.24, 0.92]], [0.55, [0.36, 0.03, 0.62]], [0.8, [0.24, -0.15, 0.46]], [1, [0.14, 0.14, 0.5]]], e);
         p.wd = track<V3>([[0, [-0.35, 0.25, 0.9]], [0.3, [0.3, 0.3, 0.9]], [0.55, [0.9, -0.3, -0.05]], [0.8, [0.45, -0.7, -0.5]], [1, IDLE_WD[w]]], e);
         p.twist = track<number>([[0, 0.35], [0.3, 0.25], [0.55, -0.25], [0.8, -0.4], [1, 0]], e);
@@ -370,7 +393,7 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
       } else if (k === 'thrust') {
         p.hr = track<V3>([[0, [-0.08, 0.14, 0.64]], [0.35, [0.36, 0.06, 0.68]], [0.6, [0.34, 0.06, 0.68]], [1, [0.06, 0.16, 0.6]]], e);
         p.wd = [1, -0.08, 0.06];
-        p.hl = add(p.hr, [0.2, -0.08, 0.02]);
+        if (w === 'spear') p.hl = add(p.hr, [0.2, -0.08, 0.02]);
         p.lean = track<number>([[0, -0.04], [0.35, 0.12], [1, 0.02]], e);
         p.twist = track<number>([[0, 0.25], [0.35, -0.1], [1, 0.1]], e);
         p.fl = [0.11, -0.08, 0];
@@ -436,6 +459,56 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
       p.nod = -0.15;
       p.charge = 1;
       p.sway = 0.3 + 0.2 * b;
+      break;
+    }
+    case 'dodge': {
+      // A low lunge: deep knees, arms trailing, up again at the end.
+      const t = Math.sin(Math.min(1, e * 1.15 + 0.2) * Math.PI);
+      p.bob = -0.17 * t;
+      p.lean = 0.3 * t;
+      p.fl = [0.24 * t, -0.09, 0];
+      p.fr = [-0.26 * t, 0.09, 0.05 * t];
+      p.hr = lerpV(p.hr, [-0.14, 0.24, 0.42], t);
+      if (!both) p.hl = lerpV(p.hl, [-0.1, -0.24, 0.44], t);
+      p.nod = 0.25 * t;
+      p.sway = 1.1 * t;
+      break;
+    }
+    case 'guard': {
+      p.bob = -0.035;
+      p.lean = -0.02;
+      p.fl = [0.1, -0.1, 0];
+      p.fr = [-0.09, 0.1, 0];
+      if (guard) {
+        p.hl = [0.26, -0.06, 0.66];
+        p.hr = [0.02, 0.22, 0.5];
+        p.twist = 0.2;
+      } else if (w === 'bow') {
+        p.hl = [0.31, -0.05, 0.74];
+        p.hr = [-0.02, 0.1, 0.78];
+        p.draw = p.nock = true;
+        p.twist = -0.35;
+      } else if (w === 'crossbow') {
+        p.hr = [0.1, 0.1, 0.76];
+        p.wd = [1, -0.06, 0];
+        p.hl = add(p.hr, [0.2, -0.01, 0]);
+        p.twist = -0.2;
+      } else if (attackKind(w) === 'staff') {
+        p.hr = [0.28, 0.08, 0.72];
+        p.wd = w === 'grimoire' ? p.wd : [0.1, -0.05, 1];
+        p.hl = w === 'grimoire' ? [0.3, -0.12, 0.8] : [0.27, -0.12, 0.62];
+        p.charge = 1;
+      } else if (w === 'dual') {
+        p.hr = [0.26, 0.09, 0.62];
+        p.wd = [0.2, -0.75, 0.65];
+        p.hl = [0.27, -0.09, 0.62];
+        p.wdL = [0.2, 0.75, 0.65];
+      } else {
+        // the weapon held level across the chest
+        p.hr = [0.27, 0.13, 0.66];
+        p.wd = [0.12, -0.9, 0.4];
+        if (TWO_HANDED.has(w)) p.hl = add(p.hr, mul(norm(p.wd), 0.24));
+      }
       break;
     }
     case 'hurt':
@@ -651,7 +724,7 @@ export const HUMAN_AY = 78;
 export function buildHuman(spec: HumanSpec, dir: number, anim: HumanAnim, frame: number): PixelSprite {
   const n = HUMAN_FRAMES[anim];
   const e = anim === 'death' ? frame / (n - 1) : frame / n;
-  const pose = poseOf(anim, anim === 'attack' || anim === 'reach' ? frame / (n - 1) : e, spec.weapon, spec);
+  const pose = poseOf(anim, SWINGS.has(anim) || anim === 'reach' || anim === 'dodge' ? frame / (n - 1) : e, spec.weapon, spec);
   const R = RASTER;
   R.begin(HUMAN_W, HUMAN_H, HUMAN_AX, HUMAN_AY, dirAngle(dir), 1, pose.fall);
   drawHumanInto(R, spec, pose);

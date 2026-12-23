@@ -126,7 +126,7 @@ export class WorldStatusHUD {
   }
 
   setOnline(n: number): void {
-    this.cOnline.textContent = `👥 ${n} người đang online · xem danh sách (P)`;
+    this.cOnline.textContent = `👥 ${n} người đang online · xem danh sách ([[players]])`;
   }
 
   setPing(ms: number | null): void {

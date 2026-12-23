@@ -275,9 +275,9 @@ export interface TraderStockEntry {
 
 /** "Dùng để làm gì" tooltip line of currency-like items. */
 export const CURRENCY_USES: Partial<Record<ItemId, string>> = {
-  coin: '🟡 Dùng để: mua bán với thương nhân, chợ (K), phí y sĩ, trinh sát, nâng cấp đồ, nâng kỹ năng.',
+  coin: '🟡 Dùng để: mua bán với thương nhân, chợ ([[market]]), phí y sĩ, trinh sát, nâng cấp đồ, nâng kỹ năng.',
   relic:
     '💎 Dùng để: nấu thỏi cổ đại, rèn trang bị cổ đại trở lên, xây lò rèn bậc cao, máy lọc tiên tiến, nâng cấp đồ từ +4. Có từ boss, ổ quái, hầm ngục. Thương nhân không mua bán.',
-  skill_fragment: '🧩 Dùng để: nâng cấp kỹ năng hoặc chế Cuộn kỹ năng (bảng Kỹ năng, phím J).',
+  skill_fragment: '🧩 Dùng để: nâng cấp kỹ năng hoặc chế Cuộn kỹ năng (bảng Kỹ năng, phím [[skills]]).',
   reforge_stone: '💠 Dùng để: rèn lại chỉ số phụ của vũ khí, trang bị (Túi đồ hoặc thẻ ⚒ Nâng cấp, gần bàn chế tạo).',
 };

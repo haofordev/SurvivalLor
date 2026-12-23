@@ -9,6 +9,7 @@
  *   npx tsx scripts/test-rules.ts 7 99       (only these seeds)
  *   VERBOSE=1 npx tsx scripts/test-rules.ts  (also print the server log)
  */
+import { attacker } from './action-lib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +49,7 @@ import {
   HIT_RANGE,
   MONSTER_SCALING,
   SKILLS,
+  SKILL_BAR_SIZE,
   SKILL_GCD_SEC,
   critChance,
   monsterHitOnPlayer,
@@ -139,6 +141,8 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { damageBuilding, damageMonster, damagePlayer, monsterHitsPlayer, setCritRandom, VAMPIRIC_HEAL } = await import('../src/combat');
@@ -158,7 +162,7 @@ const { giveXp } = await import('../src/xp');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
 const { placementError, removeBuilding, repairCostFor, builtCount } = await import('../src/buildings');
 const { alertsFor } = await import('../src/alerts');
-const { monsterState, separateMonsters } = await import('../src/monsters');
+const { monsterRadius, monsterState, separateMonsters } = await import('../src/monsters');
 
 // ---------------------------------------------------------------- Reporting
 
@@ -301,10 +305,23 @@ function hold(p: Player, item: ItemId, extra: [ItemId, number][] = []): void {
 
 /** Sends a hit as if the cooldown and stamina allowed it. */
 function hit(game: Game, c: Client, id: string): void {
-  c.p.lastHitAt = -1e9;
-  traitState(c.p).combo = 0; // every test hit is a first hit (the sword's third one is stronger)
+  const m = game.monsters.get(id);
+  if (m) attacker(act).attack(game, c.s, c.p, m); // every test hit is a first hit (the sword's third one is stronger)
+}
+
+/** One gathering action as if the player were free. */
+function gather(game: Game, c: Client, id: string): void {
+  resetAction(c.p);
   c.p.stamina = c.p.eff.maxStamina;
-  game.handleMessage(c.s, { t: 'hit', id });
+  game.handleMessage(c.s, { t: 'gather', id });
+}
+
+/** Starts an attack toward a monster and stops when the shot leaves (its flight goes on with fly()). */
+function loose(game: Game, c: Client, m: { x: number; y: number }): void {
+  resetAction(c.p);
+  c.p.stamina = c.p.eff.maxStamina;
+  game.handleMessage(c.s, { t: 'attack', a: Math.atan2(m.y - c.p.y, m.x - c.p.x) });
+  while (act.rtOf(c.p).swing) attacker(act).run(game, 0.05);
 }
 
 function heal(p: Player): void {
@@ -427,8 +444,8 @@ function testSeed(seed: number): void {
       p.y = tree.y + 0.5;
       hold(p, 'stone_axe'); // trees need an axe since 2026-12-17
       p.stamina = 5;
-      p.lastHitAt = -1e9;
-      game.handleMessage(A.s, { t: 'hit', id: tree.id });
+      resetAction(p);
+      game.handleMessage(A.s, { t: 'gather', id: tree.id });
       assert(Math.abs(p.stamina - (5 - HIT_STAMINA_COST)) < 1e-9, `stamina after a hit ${p.stamina}`);
       return `level 1 ${e1.maxHp}/${SURVIVAL_MAX}/${e1.maxStamina}, level 2 ${p.eff.maxHp}/${p.eff.maxHunger}/${p.eff.maxStamina}`;
     } finally {
@@ -502,15 +519,20 @@ function testSeed(seed: number): void {
       else A.p.inv = emptyInventory(INV_SIZE);
       A.p.lastHitToastAt = -1e9;
       const mark = A.msgs.length;
-      hit(game, A, tree.id);
+      gather(game, A, tree.id);
       assert(tree.hp === NODES.tree.maxHp, `${item ?? 'bare hands'} damaged the tree`);
       assert(A.p.stamina === A.p.eff.maxStamina, `${item ?? 'bare hands'} spent stamina on a refused hit`);
-      const t = A.msgs.slice(mark).find((m) => m.t === 'toast' && /Tay không không chặt cây được: cầm 🪓 Rìu đá/.test(m.text));
+      const t = A.msgs.slice(mark).find((m) => m.t === 'toast' && /Muốn chặt cây cần có 🪓 Rìu đá/.test(m.text));
       assert(t && t.t === 'toast', `no tool hint for ${item ?? 'bare hands'}`);
       if (!item) notes.push(`"${t.text}"`);
     }
+    // An axe anywhere in the bag is enough; an attack with it in the hand never chops.
     hold(A.p, 'stone_axe');
-    hit(game, A, tree.id);
+    game.handleMessage(A.s, { t: 'attack', a: Math.atan2(tree.y + 0.5 - A.p.y, tree.x + 0.5 - A.p.x) });
+    attacker(act).run(game, 1);
+    assert(tree.hp === NODES.tree.maxHp, 'an attack chopped the tree');
+    hold(A.p, 'eq_sword_t1', [['stone_axe', 1]]);
+    gather(game, A, tree.id);
     const power = gatherPowerWith('stone_axe', 'tree', A.p.eff, 0);
     assert(tree.hp === NODES.tree.maxHp - power && countItem(A.p.inv, 'wood') === power, `axe: tree hp ${tree.hp}, wood ${countItem(A.p.inv, 'wood')}`);
     notes.push(`axe took ${power}`);
@@ -711,8 +733,10 @@ function testSeed(seed: number): void {
     m.y = y;
     return m;
   };
-  const skillCast = (c: Client, slot: number, x: number, y: number, id?: string) =>
+  const skillCast = (c: Client, slot: number, x: number, y: number, id?: string) => {
+    resetAction(c.p); // free of the last cast
     game.handleMessage(c.s, { t: 'skill', slot, x, y, ...(id ? { id } : {}) });
+  };
   const want = (base: number, skillMult = 1, opts: WantOpts = {}) => wantHit(A.p, base, skillMult, opts);
   /** A at level 30, its skills / bar as given, cooldowns clear, full stamina, outside the fences by day (day 3). */
   const combatSetup = (skills: Partial<Record<SkillId, number>> = {}, bar: (SkillId | null)[] = [null, null, null]) => {
@@ -730,7 +754,7 @@ function testSeed(seed: number): void {
     A.p.gcdUntil = -1e9;
     A.p.status = [];
     A.p.cc = {};
-    A.p.lastHitAt = -1e9;
+    resetAction(A.p);
     A.p.equip = {};
     A.p.gear = { atk: 0, def: 0, hp: 0, set: null };
     A.p.cls = 'warrior';
@@ -757,10 +781,9 @@ function testSeed(seed: number): void {
     assert(Math.hypot(z.x - A.p.x, z.y - A.p.y) <= ITEMS.eq_bow_t1.ranged!.range, 'wolf out of bow range');
     hold(A.p, 'eq_bow_t1', [['arrow', 5]]);
     const hp0 = z.hp;
-    hit(game, A, z.id);
-    assert(z.hp === hp0 && game.projectiles.size === 1, `damage before the arrow arrived (${hp0} -> ${z.hp})`);
-    world.simTime += 1;
-    game.projectiles.update();
+    loose(game, A, z);
+    assert(z.hp === hp0, `damage before the arrow arrived (${hp0} -> ${z.hp})`);
+    attacker(act).run(game, 1);
     const want = wantHit(A.p, ITEMS.eq_bow_t1.damage!, 1, { type: 'ranged', trait: 0.8 });
     assert(Math.abs(hp0 - z.hp - want) < 1e-6, `wolf hp ${hp0} -> ${z.hp}, want −${want}`);
     assert(countItem(A.p.inv, 'arrow') === 4, 'no arrow used');
@@ -807,7 +830,7 @@ function testSeed(seed: number): void {
       A.p.x = spot.x;
       A.p.y = spot.y;
       const mark = A.msgs.length;
-      hit(game, A, tree.id);
+      gather(game, A, tree.id);
       gathered = countItem(A.p.inv, 'wood');
       assert(!A.msgs.slice(mark).some((m) => m.t === 'fx' && m.kind === 'text' && m.text === '🌫️ trượt'), 'fog miss fx');
       break;
@@ -1456,25 +1479,23 @@ function testSeed(seed: number): void {
     hold(A.p, 'eq_bow_t1', [['arrow', 10]]);
     const w = monAt('brute', spot.x + 7, spot.y);
     const mark = A.msgs.length;
-    hit(game, A, w.id);
+    loose(game, A, w);
     const fx = fxSince(A, mark, 'arrow');
-    const dur = 7 / ITEMS.eq_bow_t1.ranged!.speed!;
-    assert(fx.length === 1 && Math.abs((fx[0].dur ?? 0) - dur) < 0.02 && fx[0].x2 === Math.round(w.x * 100) / 100, `arrow fx ${JSON.stringify(fx)}`);
+    const speed = ITEMS.eq_bow_t1.ranged!.speed!;
+    const dur = (7 - monsterRadius('brute')) / speed;
+    // The arrow is drawn to the end of its range; `free` tells the client that it ends at the first monster it meets.
+    assert(fx.length === 1 && Math.abs((fx[0].dur ?? 0) - ((fx[0].x2 ?? 0) - spot.x) / speed) < 0.02 && (fx[0].x2 ?? 0) > w.x && fx[0].free === 0, `arrow fx ${JSON.stringify(fx)}`);
     assert(countItem(A.p.inv, 'arrow') === 9, 'no arrow used');
-    world.simTime += dur - 0.1;
-    game.projectiles.update();
+    attacker(act).run(game, dur - 0.15);
     assert(w.hp === w.maxHp, 'damage before arrival');
-    world.simTime += 0.15;
-    game.projectiles.update();
+    attacker(act).run(game, 0.25);
     assert(w.maxHp - w.hp === want(BOW, 1, { type: 'ranged', trait: 0.8 }), `arrival: −${w.maxHp - w.hp}, want ${want(BOW, 1, { type: 'ranged', trait: 0.8 })}`);
-    world.simTime += 5;
-    game.projectiles.update();
+    attacker(act).run(game, 2);
     assert(w.maxHp - w.hp === want(BOW, 1, { type: 'ranged', trait: 0.8 }) && game.projectiles.size === 0, 'damage twice');
     // The target dies before the arrow lands: nothing happens (no error).
-    hit(game, A, w.id);
+    loose(game, A, w);
     damageMonster(game, w, 1e6);
-    world.simTime += 1;
-    game.projectiles.update();
+    attacker(act).run(game, 1);
     assert(!game.monsters.has(w.id) && game.projectiles.size === 0, 'arrow at a dead monster');
     return `${fmt(dur, 2)} s flight`;
   });
@@ -1564,11 +1585,11 @@ function testSeed(seed: number): void {
     A.p.y = spot.y;
     hold(A.p, 'eq_sword_t1');
     game.handleMessage(A.s, { t: 'skillBar', bar: ['heavy_strike', 'second_wind', 'whirlwind', null] });
-    assert(A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind,', `bar ${A.p.skillBar}`);
+    assert(A.p.skillBar.join() === 'heavy_strike,second_wind,whirlwind,,', `bar ${A.p.skillBar}`);
     const self = game.selfStateFor(A.p);
     assert(self.skills?.whirlwind === 1 && self.skillBar?.[2] === 'whirlwind', `SelfState ${JSON.stringify(self.skills)}`);
     game.handleMessage(A.s, { t: 'skillBar', bar: ['whirlwind', 'whirlwind', 'battle_focus', 'x'] });
-    assert(A.p.skillBar.join() === 'whirlwind,,,', `sanitized bar ${JSON.stringify(A.p.skillBar)}`);
+    assert(A.p.skillBar.join() === 'whirlwind,,,,', `sanitized bar ${JSON.stringify(A.p.skillBar)}`);
     game.handleMessage(A.s, { t: 'skillBar', bar: ['heavy_strike', 'second_wind', 'whirlwind'] });
 
     const w = monAt('brute', spot.x + 1.2, spot.y);
@@ -1598,7 +1619,7 @@ function testSeed(seed: number): void {
     const n0 = A.p.castN;
     skillCast(A, 0, w.x, w.y, w.id);
     assert(hp0 - w.hp === want(SWORD, SKILLS.heavy_strike.mult[0]) && A.p.stamina === st0 - SKILLS.heavy_strike.stamina[0], `heavy strike −${hp0 - w.hp}, want ${want(SWORD, SKILLS.heavy_strike.mult[0])}`);
-    assert(A.p.castN === n0 + 1 && A.p.cast === 'heavy_strike' && performance.now() - A.p.lastHitAt < 1000, 'cast counters / hit cooldown');
+    assert(A.p.castN === n0 + 1 && A.p.cast === 'heavy_strike' && act.rtOf(A.p).readyAt > world.simTime, 'cast counters / hit cooldown');
     const pub = game.selfStateFor(A.p);
     assert(pub.skillCd?.heavy_strike && Math.abs(pub.skillCd.heavy_strike - SKILLS.heavy_strike.cooldown[0]) < 0.11 && pub.skillCd.second_wind === SKILL_GCD_SEC, `skillCd ${JSON.stringify(pub.skillCd)}`);
     A.p.stamina = A.p.eff.maxStamina * 0.2;
@@ -1740,7 +1761,7 @@ function testSeed(seed: number): void {
     setCritRandom(() => 0.15);
     const t = monAt('brute', spot.x + 1.2, spot.y);
     hit(game, A, t.id);
-    assert(t.maxHp - t.hp === want(SWORD), `no focus: −${t.maxHp - t.hp}`);
+    assert(t.maxHp - t.hp === want(SWORD), `no focus: −${t.maxHp - t.hp}, want ${want(SWORD)}`);
     skillCast(A, 2, A.p.x, A.p.y);
     const focus = (): number | undefined => game.selfStateFor(A.p).status?.find((x) => x.id === 'focus')?.sec;
     assert(focus() === SKILLS.battle_focus.selfStatus!.dur[0], `focus ${focus()}`);
@@ -1776,15 +1797,15 @@ function testSeed(seed: number): void {
     const save = playerToSave(A.p);
     assert(JSON.stringify(save.skills) === JSON.stringify({ shield_breaker: 2, heavy_strike: 1 }) && save.skillBar?.join() === 'shield_breaker,,heavy_strike', `save ${JSON.stringify(save.skills)} ${save.skillBar}`);
     const back = playerFromSave('alice', JSON.parse(JSON.stringify(save)), world);
-    assert(back.skills.shield_breaker === 2 && back.skills.heavy_strike === 1 && back.skillBar.join() === 'shield_breaker,,heavy_strike,', `loaded ${JSON.stringify(back.skills)} ${back.skillBar}`);
+    assert(back.skills.shield_breaker === 2 && back.skills.heavy_strike === 1 && back.skillBar.join() === 'shield_breaker,,heavy_strike,,', `loaded ${JSON.stringify(back.skills)} ${back.skillBar}`);
     const old = JSON.parse(JSON.stringify(save));
     delete old.skills;
     delete old.skillBar;
     const o = playerFromSave('alice', old, world);
-    assert(Object.keys(o.skills).length === 0 && o.skillBar.length === 4 && o.skillBar.every((x) => x === null), `old save ${JSON.stringify(o.skills)}`);
+    assert(Object.keys(o.skills).length === 0 && o.skillBar.length === SKILL_BAR_SIZE && o.skillBar.every((x) => x === null), `old save ${JSON.stringify(o.skills)}`);
     // Unknown ids dropped, levels clamped to SKILL_MAX_LEVEL, skills of a class not unlocked dropped.
     const bad = playerFromSave('alice', { ...JSON.parse(JSON.stringify(save)), cls: 'warrior', classes: ['warrior'], level: 1, skills: { heavy_strike: 9, taunt: 2, nope: 2 }, skillBar: ['taunt', 'nope', 'heavy_strike'] }, world);
-    assert(JSON.stringify(bad.skills) === JSON.stringify({ heavy_strike: 8 }) && bad.skillBar.join() === ',,heavy_strike,', `corrupt ${JSON.stringify(bad.skills)} ${bad.skillBar}`);
+    assert(JSON.stringify(bad.skills) === JSON.stringify({ heavy_strike: 8 }) && bad.skillBar.join() === ',,heavy_strike,,', `corrupt ${JSON.stringify(bad.skills)} ${bad.skillBar}`);
     return `−${sb} on the lord`;
   });
 

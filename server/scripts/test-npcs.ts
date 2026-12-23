@@ -727,7 +727,7 @@ function testSeed(seed: number): void {
     sim(30, () => {
       [A.p.x, A.p.y] = [m.x, m.y];
       const g = town.npcs.find((n) => n.state === 'COMBAT');
-      if (g) game.handleMessage(A.s, { t: 'hit', id: g.id });
+      if (g) game.handleMessage(A.s, { t: 'attack', a: Math.atan2(g.y - A.p.y, g.x - A.p.x) });
       return false;
     });
     assert(m.hp < 1e6, 'guards never hit');

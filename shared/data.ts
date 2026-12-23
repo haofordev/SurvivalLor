@@ -1125,16 +1125,16 @@ export interface StoryGoal {
 }
 
 export const STORY: StoryGoal[] = [
-  { id: 'wood', title: 'Nhặt củi', hint: 'Cầm Rìu đá 🪓 (phím 1) chặt cây quanh nhà để lấy 15 gỗ', check: { kind: 'have', item: 'wood', qty: 15 }, reward: { xp: 10 } },
+  { id: 'wood', title: 'Nhặt củi', hint: 'Đứng cạnh cây, giữ [[interact]] để chặt lấy 15 gỗ. Có Rìu đá 🪓 trong túi là đủ, không cần cầm', check: { kind: 'have', item: 'wood', qty: 15 }, reward: { xp: 10 } },
   // Was "Rìu đá: craft a stone axe" until 2026-12-17, when every character got a free axe and pickaxe (STARTER_TOOLS).
-  { id: 'stone', title: 'Đập đá', hint: 'Cầm Cuốc đá ⛏️ (phím 2) đập đá lấy 10 đá. Tay không không chặt cây, đập đá được', check: { kind: 'have', item: 'stone', qty: 10 }, reward: { xp: 15 } },
-  { id: 'enterhouse', title: 'Vào nhà', hint: 'Đứng trước cửa nhà mình, bấm E để vào. Bên trong có giường và Kho nhà 🧰', check: { kind: 'enterHouse' }, reward: { xp: 10 },
+  { id: 'stone', title: 'Đập đá', hint: 'Đứng cạnh tảng đá, giữ [[interact]] để đập lấy 10 đá (cần Cuốc đá ⛏️ trong túi)', check: { kind: 'have', item: 'stone', qty: 10 }, reward: { xp: 15 } },
+  { id: 'enterhouse', title: 'Vào nhà', hint: 'Đứng trước cửa nhà mình, bấm [[interact]] để vào. Bên trong có giường và Kho nhà 🧰', check: { kind: 'enterHouse' }, reward: { xp: 10 },
     journal: 'Căn nhà cũ kỹ nhưng còn mái và còn cửa. Chừng nào nhà còn vững, quái chỉ đập cửa bên ngoài.' },
   // Early since rework phase 2: everything is crafted at a building, cloth for the water filter too.
-  { id: 'workbench', title: 'Bàn chế tạo', hint: 'Vào nhà, bấm C, đặt Bàn chế tạo trong nhà (15 gỗ, 5 đá), rồi bấm E vào nó: mọi món đồ đều làm ở công trình', check: { kind: 'place', building: 'workbench' }, reward: { xp: 20 } },
+  { id: 'workbench', title: 'Bàn chế tạo', hint: 'Vào nhà, bấm [[build]], đặt Bàn chế tạo trong nhà (15 gỗ, 5 đá), rồi bấm [[interact]] vào nó: mọi món đồ đều làm ở công trình', check: { kind: 'place', building: 'workbench' }, reward: { xp: 20 } },
   // Survival 2026-12-18, chapter 1 "Những ngày đầu": fire, charcoal, the water filter, clean water.
   {
-    id: 'campfire', title: 'Lửa trại', hint: 'Ra ngoài trời, mở bảng Xây dựng (C), đặt Lửa trại gần nhà (8 gỗ, 4 đá)',
+    id: 'campfire', title: 'Lửa trại', hint: 'Ra ngoài trời, mở bảng Xây dựng ([[build]]), đặt Lửa trại gần nhà (8 gỗ, 4 đá)',
     check: { kind: 'place', building: 'campfire' }, reward: { xp: 15 },
     journal: 'Lửa giữ ấm, nấu chín thịt cá và đốt gỗ thành than. Than là thứ quan trọng nhất cho bộ lọc nước.',
   },
@@ -1148,25 +1148,25 @@ export const STORY: StoryGoal[] = [
     journal: 'Cát và sỏi giữ cặn bẩn, than hút độc. Nước hồ qua lọc thì uống được, dù chưa sạch bằng nước đun sôi.',
   },
   {
-    id: 'cleanwater', title: 'Nước sạch', hint: 'Đứng sát hồ, cầm Bình rỗng bấm F để múc nước, rồi cho vào bộ lọc (E). Có than làm vật lọc',
+    id: 'cleanwater', title: 'Nước sạch', hint: 'Đứng sát hồ, cầm Bình rỗng bấm [[interact]] để múc nước, rồi cho vào bộ lọc ([[interact]]). Có than làm vật lọc',
     check: { kind: 'have', item: 'water_filtered', qty: 2 }, reward: { xp: 30, blueprints: ['farm_plot'], items: { carrot_seed: 3 } },
     journal: 'Có nước sạch rồi. Tôi tìm được vài hạt cà rốt trong lều: trồng chúng, đừng chỉ trông vào hái lượm.',
   },
   // Build mode 2026-12-18: walls and a door replace the house upgrade (house2).
-  { id: 'walls', title: 'Dựng tường', hint: 'Bảng Xây dựng (C): dựng 8 Tường gỗ quanh nhà trước khi trời tối', check: { kind: 'place', building: 'wall_wood', qty: 8 }, reward: { xp: 30, coin: 10 } },
+  { id: 'walls', title: 'Dựng tường', hint: 'Bảng Xây dựng ([[build]]): dựng 8 Tường gỗ quanh nhà trước khi trời tối', check: { kind: 'place', building: 'wall_wood', qty: 8 }, reward: { xp: 30, coin: 10 } },
   { id: 'door', title: 'Cửa gỗ', hint: 'Đặt một Cửa gỗ vào tường: người đi qua được, quái thì không', check: { kind: 'place', building: 'door_wood' }, reward: { xp: 20 } },
   { id: 'bow', title: 'Cung tên', hint: 'Bấm E vào Bàn chế tạo: làm Cung Thô sơ (hoặc vũ khí phép), rồi làm Mũi tên. Bắn quái từ sau tường', check: { kind: 'craft', item: 'eq_bow_t1' }, reward: { xp: 20 } },
-  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá tường và đập nhà. Bắn cung 🏹, sửa (R) tới sáng. Nhà yếu dưới 40% máu thì quái vào được nếu bạn ở trong', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
+  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá tường và đập nhà. Bắn cung 🏹, sửa ([[repair]]) tới sáng. Nhà yếu dưới 40% máu thì quái vào được nếu bạn ở trong', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
     journal: 'Đêm đầu tiên đã qua. Tôi để lại bản vẽ cần câu: hồ còn nhiều cá, và cá thì không bao giờ hết.' },
   // Awakening round 2026-12-18: a Survivor awakens into a basic class at AWAKEN_LEVEL (was the class scroll goal "path").
-  { id: 'awaken', title: 'Thức tỉnh', hint: `Lên cấp ${AWAKEN_LEVEL}, mở bảng Nhân vật (O) và Thức tỉnh: chọn lớp, quay vòng quay để biết bậc lớp của bạn`, check: { kind: 'awaken' }, reward: { xp: 20 } },
+  { id: 'awaken', title: 'Thức tỉnh', hint: `Lên cấp ${AWAKEN_LEVEL}, mở bảng Nhân vật ([[character]]) và Thức tỉnh: chọn lớp, quay vòng quay để biết bậc lớp của bạn`, check: { kind: 'awaken' }, reward: { xp: 20 } },
   { id: 'house2', title: 'Nhà rộng hơn', hint: 'Đứng ở cửa hoặc trong nhà, mở bảng Nhà và nâng lên cấp 2: phòng rộng hơn, đặt được Lò rèn và Xưởng mộc', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 40, coin: 10 } },
   {
-    id: 'fish', title: 'Câu cá', hint: 'Làm Cần câu ở Bàn chế tạo hoặc Xưởng mộc, cầm nó đứng sát hồ bấm F và đứng yên chờ cá cắn câu',
+    id: 'fish', title: 'Câu cá', hint: 'Làm Cần câu ở Bàn chế tạo hoặc Xưởng mộc, cầm nó đứng sát hồ bấm [[interact]] và đứng yên chờ cá cắn câu',
     check: { kind: 'have', item: 'fish_raw', qty: 1 }, reward: { xp: 25, blueprints: ['food_dryer'] },
   },
   {
-    id: 'sleep', title: 'Giấc ngủ', hint: 'Mệt thì thể lực hồi chậm. Vào nhà, bấm E vào Giường và ngủ',
+    id: 'sleep', title: 'Giấc ngủ', hint: 'Mệt thì thể lực hồi chậm. Vào nhà, bấm [[interact]] vào Giường và ngủ',
     check: { kind: 'sleep' }, reward: { xp: 20, blueprints: ['warm_cloak'] },
     journal: 'Đêm ở đây lạnh hơn tôi tưởng, nhất là khi mưa. Một chiếc áo ấm bằng da thú sẽ cứu mạng bạn.',
   },
@@ -1175,21 +1175,21 @@ export const STORY: StoryGoal[] = [
     check: { kind: 'harvest' }, reward: { xp: 40, coin: 15, blueprints: ['herbal_medicine'] },
     journal: 'Rau tự trồng thì ăn mãi không hết. Thảo dược mọc ở rìa rừng: đem về sắc thuốc chữa đau bụng.',
   },
-  { id: 'repair', title: 'Sửa tường', hint: 'Quái đã đánh hỏng tường: đứng gần, bấm R để sửa', check: { kind: 'repair' }, reward: { xp: 15 } },
+  { id: 'repair', title: 'Sửa tường', hint: 'Quái đã đánh hỏng tường: đứng gần, bấm [[repair]] để sửa', check: { kind: 'repair' }, reward: { xp: 15 } },
   { id: 'kill5', title: 'Thợ săn', hint: 'Hạ 5 con quái', check: { kind: 'kill', qty: 5 }, reward: { xp: 30, coin: 10 } },
-  { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Giao dịch với người khác (phím P) hoặc mua bán một đơn ở Chợ (phím K)', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
+  { id: 'trade', title: 'Trao đổi', hint: 'Vùng của bạn thiếu thứ gì? Giao dịch với người khác (phím [[players]]) hoặc mua bán một đơn ở Chợ (phím [[market]])', check: { kind: 'trade' }, reward: { xp: 30, coin: 10 } },
   { id: 'stonewall', title: 'Tường đá', hint: 'Tường đá bền gấp đôi tường gỗ: dựng 6 Tường đá', check: { kind: 'place', building: 'wall_stone', qty: 6 }, reward: { xp: 50, coin: 15 } },
   { id: 'night2', title: 'Đêm thứ hai', hint: 'Đêm nay 2 con quái kéo đến. Hạ chúng trước khi tường vỡ', check: { kind: 'night' }, reward: { xp: 60, coin: 15 } },
   { id: 'treasure', title: 'Kho báu', hint: 'Rương báu giấu khắp bản đồ, chỉ thấy khi đến gần. Tìm và mở một cái', check: { kind: 'treasure' }, reward: { xp: 40, coin: 15 } },
   // Equipment and level 100 (2026-12-21): the first forge.
   {
-    id: 'forge', title: 'Lò rèn đầu tiên', hint: 'Đặt Lò rèn trong nhà (nhà cấp 2) rồi bấm E: nấu quặng thành thỏi, nâng cấp lò để rèn đồ đồng, đồ sắt',
+    id: 'forge', title: 'Lò rèn đầu tiên', hint: 'Đặt Lò rèn trong nhà (nhà cấp 2) rồi bấm [[interact]]: nấu quặng thành thỏi, nâng cấp lò để rèn đồ đồng, đồ sắt',
     check: { kind: 'place', building: 'forge' }, reward: { xp: 60, coin: 20, items: { copper_ore: 6, charcoal: 4 } },
     journal: 'Tiếng búa đầu tiên vang lên giữa làng chết. Thợ rèn giỏi lên theo từng món đồ, không theo số quái đã hạ.',
   },
   // Atlas 2026-12-18: explore the big world, then clear a lair (it becomes a dungeon for good).
   {
-    id: 'explore', title: 'Thám hiểm', hint: 'Mở bản đồ (M), đi khám phá 3 địa điểm mới: làng, trại, hang… Có thể gặp người sống sót',
+    id: 'explore', title: 'Thám hiểm', hint: 'Mở bản đồ ([[map]]), đi khám phá 3 địa điểm mới: làng, trại, hang… Có thể gặp người sống sót',
     check: { kind: 'explore', qty: 3 }, reward: { xp: 60, coin: 20, items: { old_map: 1 } },
     journal: 'Thế giới ngoài kia rộng hơn tôi nghĩ. Có người còn sống ở các làng và trại: họ biết những chỗ tôi chưa biết.',
   },

@@ -180,7 +180,7 @@ export class Minimap {
     this.mini = el('canvas', { class: 'minimap-canvas' });
     this.coords = el('span', { class: 'minimap-coords' });
     const dg = sc.dungeon;
-    const title = dg ? (dg.lair ? `Bản đồ ổ quái (M)` : 'Bản đồ tầng hầm ngục (M)') : 'Bản đồ thế giới (M)';
+    const title = dg ? (dg.lair ? `Bản đồ ổ quái ([[map]])` : 'Bản đồ tầng hầm ngục ([[map]])') : 'Bản đồ thế giới ([[map]])';
     this.root = el('div', { class: 'minimap', title, onclick: () => openFull() }, [
       this.mini,
       el('div', { class: 'minimap-cap' }, [el('span', {}, [el('kbd', { text: 'M' }), dg ? (dg.lair ? ' Ổ quái' : ` Tầng ${dg.floor}`) : ' Bản đồ']), this.coords]),
@@ -1067,7 +1067,7 @@ function locationCard(l: MapLocation, a: ClientAtlas, s: MapScene): HTMLElement[
     out.push(row('Vùng', `${z.icon} ${z.name} · cấp ${z.min}–${z.max}`));
     if (l.kind === 'waystone') {
       const on = s.zone.attuned.has(z.id);
-      out.push(row('Cột dịch chuyển', on ? '✨ Đã kết nối' : s.zone.level < z.gate ? `🔒 Cần cấp ${z.gate}` : 'Chưa kết nối: tới gần bấm E', on ? 'good' : ''));
+      out.push(row('Cột dịch chuyển', on ? '✨ Đã kết nối' : s.zone.level < z.gate ? `🔒 Cần cấp ${z.gate}` : 'Chưa kết nối: tới gần bấm [[interact]]', on ? 'good' : ''));
     }
     if (l.kind === 'zone_gate') {
       const need = gateLevelAt(l.x, l.y, s.world.w, s.world.h);
@@ -1109,7 +1109,7 @@ function lairCard(lr: LairState, a: ClientAtlas, s: MapScene): HTMLElement[] {
     out.push(row('Mục tiêu', lairObjectiveText(lr.objective)));
     if (lr.left !== undefined && lr.total !== undefined) out.push(row('Còn lại', `${lr.left}/${lr.total}`));
   }
-  if (lr.claimable) out.push(row('Phần thưởng', '🎁 Đang chờ bạn ở cửa ổ (E)', 'gold'));
+  if (lr.claimable) out.push(row('Phần thưởng', '🎁 Đang chờ bạn ở cửa ổ ([[interact]])', 'gold'));
   else if (lr.claimed) out.push(row('Phần thưởng', '✔ Bạn đã nhận'));
   else if (cleared) out.push(row('Phần thưởng', 'Chỉ người góp sức khi phá ổ'));
   const qs = a.quests.filter((q) => q.status !== 'done' && q.target === lr.id);
@@ -1125,7 +1125,7 @@ function npcCard(n: NpcState, a: ClientAtlas, s: MapScene): HTMLElement[] {
   const qs = a.quests.filter((q) => q.giver === n.id && q.status !== 'done');
   if (qs.length) out.push(...qs.map(questLine));
   const at = n.at ? s.world.siteById.get(n.at) : undefined;
-  out.push(el('div', { class: 'map-card-desc', text: at ? `Đang ở trong ${at.name}: vào nhà để gặp.` : 'Lại gần và bấm E để nói chuyện.' }));
+  out.push(el('div', { class: 'map-card-desc', text: at ? `Đang ở trong ${at.name}: vào nhà để gặp.` : 'Lại gần và bấm [[interact]] để nói chuyện.' }));
   return out;
 }
 
@@ -1178,7 +1178,7 @@ function legend(): HTMLElement[] {
     legendRow(legendIcon((g, c, u) => houseGlyph(g, c, c + 2 * u, 15 * u, OWN_HOUSE, 'rgba(20,14,8,0.9)', u)), 'Nhà của bạn', `vòng vàng: đất riêng ${HOME_CLAIM_RADIUS} ô`),
     legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('active', false))), '☠️ Ổ quái', '💀 = mức nguy hiểm; E ở cửa để vào'),
     legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('cleared', false))), '⛓ Ổ đã phá', 'cổng hầm ngục mở mãi mãi'),
-    legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('cleared', true))), '🎁 Thưởng đang chờ', 'về cửa ổ bấm E để nhận'),
+    legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('cleared', true))), '🎁 Thưởng đang chờ', 'về cửa ổ bấm [[interact]] để nhận'),
     legendRow(legendIcon((g, c, u) => questGlyph(g, c, c + 2 * u, 7 * u, u, false)), 'Mục tiêu nhiệm vụ', '❓ = về trả nhiệm vụ'),
     legendRow(emo('✖'), 'Cầu gãy', 'sửa bằng gỗ, đá, quặng sắt; hoặc đi thuyền'),
     legendRow(emo('👹'), 'Hang Hộ vệ cổ đại'),
@@ -1217,7 +1217,7 @@ function dungeonLegend(): HTMLElement[] {
   return [
     el('h4', { text: 'Chú thích' }),
     legendRow(legendIcon((g, c, u) => selfArrow(g, c, c, -Math.PI / 4, 7 * u, u, 0, false)), 'Bạn'),
-    legendRow(legendIcon((g, c, u) => exitGlyph(g, c, c, 7.5 * u, u, 0)), '🌀 Lối ra', 'E (bấm 2 lần) để ra'),
+    legendRow(legendIcon((g, c, u) => exitGlyph(g, c, c, 7.5 * u, u, 0)), '🌀 Lối ra', '[[interact]] (bấm 2 lần) để ra'),
     legendRow(legendIcon((g, c, u) => stairsGlyph(g, c, c, 7.5 * u, u, 0, false)), '🔒 Cầu thang (khóa)', 'hạ Chúa hầm ngục 👑 để mở'),
     legendRow(legendIcon((g, c, u) => stairsGlyph(g, c, c, 7.5 * u, u, 0, true)), '⬇ Cầu thang (mở)', 'E để xuống tầng sau'),
     el('h4', { text: 'Địa hình' }),

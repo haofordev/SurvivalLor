@@ -36,7 +36,7 @@ export class LorePanel extends Panel {
 
   constructor(onClose: () => void) {
     super('📜 Ghi chép', 'panel-lore', onClose);
-    this.body.append(this.paper, el('div', { class: 'hint lore-hint', text: 'Đã chép vào 📔 Nhật ký (N), mục Ghi chép.' }));
+    this.body.append(this.paper, el('div', { class: 'hint lore-hint', text: 'Đã chép vào 📔 Nhật ký ([[journal]]), mục Ghi chép.' }));
   }
 
   openNote(title: string, text: string): void {

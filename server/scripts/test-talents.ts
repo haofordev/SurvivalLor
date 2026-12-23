@@ -78,6 +78,8 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
@@ -199,7 +201,7 @@ function testSeed(seed: number): void {
     p.surv.fishing = undefined;
     p.inv = emptyInventory(INV_SIZE);
     p.sel = 0;
-    p.lastHitAt = -1e9;
+    resetAction(p);
     p.lastCombatSim = -1e9;
     p.equip = {};
     game.weather.set('clear', false);
@@ -395,12 +397,12 @@ function testSeed(seed: number): void {
     give(A.p, [['stone_axe', 1]]);
     A.p.sel = 0;
     hooks.setTalentRandom(() => 0);
-    game.handleMessage(A.s, { t: 'hit', id: spot.id });
+    game.handleMessage(A.s, { t: 'gather', id: spot.id });
     const wood1 = countItem(A.p.inv, 'wood');
     // Without the talent the same hit gives half.
     setTalents(A.p, {});
-    A.p.lastHitAt = -1e9;
-    game.handleMessage(A.s, { t: 'hit', id: spot.id });
+    resetAction(A.p);
+    game.handleMessage(A.s, { t: 'gather', id: spot.id });
     const wood2 = countItem(A.p.inv, 'wood') - wood1;
     assert(wood2 > 0 && wood1 === 2 * wood2, `double ${wood1} vs single ${wood2}: ${lastToast(A)}`);
   });

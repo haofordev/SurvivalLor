@@ -402,7 +402,7 @@ export class CharacterPanel extends Panel {
           icon.textContent = GEAR_PART_INFO[part].icon;
           slot.classList.add('empty');
         }
-        bindTip(slot, () => (s ? itemTip(s, 'Đang mặc', { noCompare: true }) : { title: `${GEAR_PART_INFO[part].name}: trống`, lines: ['Mặc trang bị trong Túi đồ (I)'] }));
+        bindTip(slot, () => (s ? itemTip(s, 'Đang mặc', { noCompare: true }) : { title: `${GEAR_PART_INFO[part].name}: trống`, lines: ['Mặc trang bị trong Túi đồ ([[inventory]])'] }));
         return el('div', { class: 'ch-eq' }, [slot, el('small', { text: GEAR_PART_INFO[part].name })]);
       }),
     );

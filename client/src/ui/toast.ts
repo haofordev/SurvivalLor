@@ -3,6 +3,7 @@
  * are HUD alert icons now). Errors are small and short (ERROR_MS); identical toasts on screen merge into one with a
  * ×N counter; at most MAX_VISIBLE at a time (the oldest goes first).
  */
+import { withKeys } from '../game/bindings';
 import { el } from '../util/dom';
 import { guessCat, notifier, type NoteCat } from './hud/notify';
 
@@ -32,6 +33,7 @@ export function mountToasts(parent: HTMLElement): void {
  * the rest in the events stack on the right (`cat` picks the icon color; guessed from the text when missing).
  */
 export function toast(text: string, level: ToastLevel = 'info', ms?: number, cat?: NoteCat): void {
+  text = withKeys(text);
   const n = notifier();
   if (n) {
     if (level === 'error' && !cat) n.error(text, ms);

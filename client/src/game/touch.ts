@@ -1,14 +1,16 @@
 /**
  * Touch controls for phones and tablets (iPad, Android): shown only on touch devices.
  * - Left: a virtual joystick (screen directions, like W A S D) → Input.stickX / stickY.
- * - Right: ⚔ (held = Space: hit the nearest target), E, F, R, skills Q / Z / X, and 🎒 / ⚒ / 💬.
- * - The canvas itself: tap / hold = left mouse at that point (Input handles pointer events), two fingers = zoom.
+ * - Right: attack (aims by itself at the nearest monster; held = charge), guard, dodge, interact / gather, the weapon art and the skill bar.
+ *   Every button is an Action of bindings.ts and goes the way of its key (Input.hold / letGo).
+ * - The canvas itself: tap a tree, a person, a building, a monster (Game.onTouch), two fingers = zoom.
  * - Anywhere in the panels: a long press = right click (wear gear, use an item), since iOS has no contextmenu.
  * The controls live on the black stage, outside the square game view where there is room (sides in landscape,
  * below in portrait) and overlap its corners when there is not.
  */
 import { el } from '../util/dom';
 import { readPref } from '../util/session';
+import type { Action } from './bindings';
 import type { Input } from './input';
 import type { SkillSlotView } from '../ui/skills';
 
@@ -25,10 +27,7 @@ export function isTouchDevice(): boolean {
 
 export interface TouchDeps {
   input: Input;
-  /** Same path as a real key press (KeyboardEvent.code). */
-  press(code: string): void;
-  /** ☰: the HUD quick menu (HUD redesign 2026-12-22). */
-  menu(): void;
+  chat(): void;
 }
 
 const LONG_PRESS_MS = 480;
@@ -45,28 +44,27 @@ export class TouchControls {
     const stick = el('div', { class: 'tc-stick' }, [knob]);
     this.bindStick(stick, knob);
 
-    const btn = (label: string, code: string, cls = '', hold = false): HTMLElement => {
+    const btn = (label: string, a: Action | 'chat', cls = ''): HTMLElement => {
       const b = el('div', { class: `tc-btn ${cls}`, text: label });
-      this.bindButton(b, code, hold);
+      this.bindButton(b, a);
       return b;
     };
     const actions = el('div', { class: 'tc-actions' }, [
-      btn('⚔', 'Space', 'tc-attack', true),
-      btn('E', 'KeyE', 'tc-e'),
-      btn('F', 'KeyF', 'tc-f'),
-      btn('R', 'KeyR', 'tc-r'),
-      btn('Q', 'KeyQ', 'tc-q tc-skill'),
-      btn('Z', 'KeyZ', 'tc-z tc-skill'),
-      btn('X', 'KeyX', 'tc-x tc-skill'),
-      btn('V', 'KeyV', 'tc-v tc-skill'),
+      btn('⚔️', 'attack', 'tc-attack'),
+      btn('🛡️', 'guard', 'tc-guard'),
+      btn('💨', 'dodge', 'tc-dodge'),
+      btn('✋', 'interact', 'tc-interact'),
+      btn('🔧', 'repair', 'tc-repair'),
+      btn('', 'art', 'tc-art tc-skill'),
+      ...(['skill1', 'skill2', 'skill3', 'skill4', 'skill5'] as const).map((a, i) => btn('', a, `tc-s${i + 1} tc-skill`)),
     ]);
     this.skillBtns.push(...(Array.from(actions.querySelectorAll('.tc-skill')) as HTMLElement[]));
     // The HUD has its own ☰ quick menu (every panel, pins); 🗺 = M (the minimap is hidden on touch).
     const menu = el('div', { class: 'tc-menu' }, [
-      btn('🗺', 'KeyM', 'tc-small'),
-      btn('🎒', 'KeyI', 'tc-small'),
-      btn('💬', 'Enter', 'tc-small'),
-      btn('🏃', 'Sprint', 'tc-small tc-sprint'), // agent W: sprint toggle (shared/movement.ts)
+      btn('🗺', 'map', 'tc-small'),
+      btn('🎒', 'inventory', 'tc-small'),
+      btn('💬', 'chat', 'tc-small'),
+      btn('🏃', 'sprint', 'tc-small tc-sprint'), // agent W: sprint toggle (shared/movement.ts)
     ]);
     this.root = el('div', { class: 'touch-controls' }, [stick, actions, menu]);
     this.bindLongPress();
@@ -84,11 +82,10 @@ export class TouchControls {
   }
 
   /**
-   * The Q / Z / X / V buttons show the skill on that bar slot (icon, cooldown seconds, greyed when it cannot be cast),
-   * so the phone does not need the HUD skill bar too. Rebuilt only when something visible changed.
+   * The skill buttons show the weapon art and the bar slots (icon, cooldown seconds, greyed when it cannot be cast; empty slots are
+   * hidden), so the phone does not need the HUD skill bar too. Rebuilt only when something visible changed.
    */
   setSkills(views: SkillSlotView[]): void {
-    const keys = ['Q', 'Z', 'X', 'V'];
     const sig = views.map((v) => `${v.id}|${Math.ceil(v.cd)}|${v.reason ? 1 : 0}|${v.poor ? 1 : 0}`).join(',');
     if (sig === this.skillKey) return;
     this.skillKey = sig;
@@ -96,8 +93,7 @@ export class TouchControls {
       const v = views[i];
       const cd = v && v.cd > 0 ? Math.ceil(v.cd) : 0;
       b.replaceChildren(
-        el('span', { class: 'tc-sk-ico', text: v?.def ? v.def.icon : keys[i] }),
-        el('span', { class: 'tc-sk-key', text: keys[i] }),
+        el('span', { class: 'tc-sk-ico', text: v?.def?.icon ?? '' }),
         ...(cd ? [el('span', { class: 'tc-sk-cd', text: String(cd) })] : []),
       );
       b.classList.toggle('empty', !v?.def);
@@ -157,9 +153,9 @@ export class TouchControls {
     this.on(stick, 'pointercancel', (ev) => end(ev as PointerEvent));
   }
 
-  /** `hold`: the key stays down while the finger does (Space = keep hitting). Otherwise one press. */
-  private bindButton(b: HTMLElement, code: string, hold: boolean): void {
-    const keys = this.deps.input.keys;
+  /** The action's key stays down while the finger does. */
+  private bindButton(b: HTMLElement, a: Action | 'chat'): void {
+    const input = this.deps.input;
     let id = -1;
     this.on(b, 'pointerdown', (ev) => {
       const e = ev as PointerEvent;
@@ -168,19 +164,17 @@ export class TouchControls {
       id = e.pointerId;
       b.setPointerCapture(id);
       b.classList.add('down');
-      if (hold) keys.add(code);
-      else if (code === 'Menu') this.deps.menu();
-      else if (code === 'Sprint') {
-        this.deps.input.sprintToggle = !this.deps.input.sprintToggle;
-        b.classList.toggle('on', this.deps.input.sprintToggle);
-      }
-      else this.deps.press(code);
+      if (a === 'chat') this.deps.chat();
+      else if (a === 'sprint') {
+        input.sprintToggle = !input.sprintToggle;
+        b.classList.toggle('on', input.sprintToggle);
+      } else input.hold(a);
     });
     const up = (ev: Event): void => {
       if ((ev as PointerEvent).pointerId !== id) return;
       id = -1;
       b.classList.remove('down');
-      if (hold) keys.delete(code);
+      if (a !== 'chat' && a !== 'sprint') input.letGo(a);
     };
     this.on(b, 'pointerup', up);
     this.on(b, 'pointercancel', up);

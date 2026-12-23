@@ -96,7 +96,7 @@ export function giveScrollDrop(game: Game, p: Player, source: ScrollSource, floo
       if (s) game.toast(s, `Rơi 📃 ${label} nhưng túi đồ đã đầy: bị mất`, 'error');
     } else {
       out.scroll = roll.scroll;
-      if (s) game.toast(s, `📃 Rơi ${label}: bấm F (hoặc chuột phải) để học`);
+      if (s) game.toast(s, `📃 Rơi ${label}: chuột phải trong túi để học`);
       if (tierIndex(tier) >= tierIndex(ANNOUNCE_TIER)) game.systemChat(`📃 ${p.display} nhận được ${def.name} (${TIERS[tier].name})!`);
     }
     log(`${p.name} scroll drop ${roll.scroll} (${source})${out.lost ? ' (lost, bag full)' : ''}`);
@@ -127,7 +127,7 @@ function giveEvoScrollDrop(game: Game, p: Player, source: ScrollSource, floor: n
     if (s) game.toast(s, `Rơi 📜 ${label} nhưng túi đồ đã đầy: bị mất`, 'error');
   } else {
     out.evoScroll = item;
-    if (s) game.toast(s, `📜 Rơi ${label}: xem điều kiện tiến hóa ở bảng Nhân vật (O)`);
+    if (s) game.toast(s, `📜 Rơi ${label}: xem điều kiện tiến hóa ở bảng Nhân vật ([[character]])`);
     game.systemChat(`📜 ${p.display} nhận được ${ITEMS[item].name}!`);
   }
   log(`${p.name} evolution scroll drop ${item} (${source})${out.lost ? ' (lost, bag full)' : ''}`);

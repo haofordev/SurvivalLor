@@ -70,6 +70,8 @@ import type {
   TimeState,
   TreasureState,
 } from '../../../shared/index';
+import { withKeys } from './bindings';
+import { drawWindups } from './telegraph';
 import { drawBoat, drawGateBarrier, drawNote, drawWaystoneGlow } from './atlasArt';
 import { FLAME_Z, LAIR_TOP, STRUCT_TOP, arenaSprite, dockSprite, floorTile, lairSprite, rewardChestSprite, structSprite, waystoneSprite, type LandmarkSprite } from './art/landmarks';
 import type { ZoneScene } from './zoneHud';
@@ -779,6 +781,7 @@ export class Renderer implements EyeSink {
     }
     this.drawBowRange(sc);
     this.drawInteraction(sc, now);
+    drawWindups(ctx, sc.monsters.values(), now);
     sc.fx.drawWorld(ctx, now);
     if (this.ghost) this.drawGhost(this.ghost);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2207,6 +2210,7 @@ export class Renderer implements EyeSink {
         const w = 76;
         const color = def.dungeonBoss ? '#b060ff' : m.state.enraged ? '#ff2a1a' : '#e85040';
         this.bigBar(mx - w / 2, y, w, ratio, color);
+        this.poiseBar(m, mx - w / 2, y + 10, w);
         const ph = m.state.phase && m.state.phase > 1 ? ` · Giai đoạn ${m.state.phase}` : '';
         const lv = m.state.lv ? `Lv${m.state.lv} ` : '';
         if (def.dungeonBoss) {
@@ -2220,6 +2224,7 @@ export class Renderer implements EyeSink {
       const tcol = tier ? MONSTER_TIERS[tier].color : '#f0e6d8';
       const w = MONSTER_HALF_W[kind] * tierScale(tier) > 0.45 ? 44 : 34;
       this.bar(mx - w / 2, y, w, ratio, tier ? tcol : ratio > 0.5 ? '#e85040' : '#ff6a4a');
+      this.poiseBar(m, mx - w / 2, y + 6, w);
       const lv = m.state.lv ? `Lv${m.state.lv} ` : '';
       const tierTag = tier ? `${tier === 'champion' ? '★' : '◆'} ` : '';
       let mods = '';
@@ -2284,6 +2289,17 @@ export class Renderer implements EyeSink {
   }
 
   /** Boss HP bar: taller, framed, with the percentage. */
+  /** Thin line under the health bar: poise left (white-gold); full and pulsing while staggered. */
+  protected poiseBar(m: MonsterView, x: number, y: number, w: number): void {
+    const st = m.state;
+    if (!st.stg && (st.ps === undefined || st.ps >= 1)) return;
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillRect(x - 1, y - 1, w + 2, 4);
+    ctx.fillStyle = st.stg ? `rgba(255,240,160,${(0.65 + 0.35 * Math.sin(performance.now() * 0.02)).toFixed(3)})` : '#ffe9a0';
+    ctx.fillRect(x, y, w * (st.stg ? 1 : Math.max(0, st.ps ?? 1)), 2);
+  }
+
   protected bigBar(x: number, y: number, w: number, ratio: number, color: string): void {
     const ctx = this.ctx;
     const r = Math.max(0, Math.min(1, ratio));
@@ -2349,7 +2365,7 @@ export class Renderer implements EyeSink {
       if (Math.hypot(fx.x + 0.5 - self.x, fx.y + 0.5 - self.y) <= NPC_NAME_RANGE) this.label(`${def.icon} ${def.name}${fx.hp > 0 ? '' : ' · đổ nát'}`, x, top - 12, fx.hp > 0 ? '#f0dcb4' : '#ff9a86', 11, 700);
       if (sc.careHint?.id === fx.id) {
         const [, by] = this.project(fx.x + 0.5, fx.y + 0.5, 0);
-        this.label(sc.careHint.text, x, by + 24, sc.careHint.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
+        this.label(withKeys(sc.careHint.text), x, by + 24, sc.careHint.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
       }
     }
     // People: the nearest one in reach gets the prompt; a care prompt replaces it.
@@ -2405,7 +2421,7 @@ export class Renderer implements EyeSink {
       // Talking is in the HUD's [E] line; only the first-aid hint stands by the figure.
       if (care) {
         const [, by] = this.project(v.x, v.y, 0);
-        this.label(sc.careHint!.text, x, by + (lying ? 28 : 18), sc.careHint!.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
+        this.label(withKeys(sc.careHint!.text), x, by + (lying ? 28 : 18), sc.careHint!.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
       }
     }
   }

@@ -401,7 +401,7 @@ function testSeed(seed: number): void {
     // Attacking (a hit message) wakes.
     A.p.surv.rest = 50;
     game.handleMessage(A.s, { t: 'sleep' });
-    game.handleMessage(A.s, { t: 'hit', id: 'm999' });
+    game.handleMessage(A.s, { t: 'attack', a: 0 });
     assert(!A.p.surv.sleeping, 'a hit did not wake');
     // Being hit wakes.
     game.handleMessage(A.s, { t: 'sleep' });

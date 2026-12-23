@@ -36,8 +36,17 @@ import {
 import { ZoneTracker } from './zoneHud';
 import { WaystonePanel } from '../ui/waystone';
 import {
-  ATTACK_SLOW_MULT,
-  ATTACK_SLOW_SEC,
+  ART_IDS,
+  ART_SLOT,
+  COMBAT_PERKS,
+  WEAPON_ARTS,
+  artRank,
+  gatherTool,
+  wornActive,
+  type ActionState,
+  type AttackMove,
+  type NodeState as ResourceNode,
+  type WeaponCat,
   BUILDINGS,
   DRINK_COOLDOWN_SEC,
   DRINK_RANGE,
@@ -58,7 +67,6 @@ import {
   SKILLS,
   SKILL_BAR_SIZE,
   SKILL_GCD_SEC,
-  SKILL_KEYS,
   STATION_RANGE,
   STORY,
   NO_CLASS_NAME,
@@ -75,7 +83,6 @@ import {
   statusCooldownMult,
   statusPower,
   atRank,
-  canGather,
   computePower,
   gearStats,
   skillAllowed,
@@ -243,6 +250,10 @@ import { Input } from './input';
 import { screenDirToWorld } from './iso';
 import { Renderer, gateLeft, monsterRadius, viewSquare, type HitBlock, type Hover, type Scene } from './render';
 import { TouchControls, isTouchDevice } from './touch';
+import { actionOf, isDown, loadBindings, onBindings, setTouchNames, withKeys, type Action } from './bindings';
+import { ActionClient, moveCat } from './combat';
+import { play, wakeSound, type Sfx } from './sound';
+import { ownAct, remoteAct, type ActAnim } from './entities';
 import { Treasures } from './treasures';
 import { showDeathScreen, showRaidReports } from '../ui/lifecycle';
 import { ClientWorld } from './world';
@@ -532,6 +543,7 @@ export class Game implements Scene {
   private readonly classTree: ClassTreePanel;
   private readonly skillPanel: SkillPanel;
   private readonly skillBar: SkillBar;
+  private readonly offBindings: () => void;
   private readonly minimap: Minimap;
   /** Dungeon box under the top-right buttons (only on a dungeon floor). */
   private readonly dungeonHud: DungeonHud | null = null;
@@ -560,13 +572,14 @@ export class Game implements Scene {
   private sentX = NaN;
   private sentY = NaN;
   private sentA = NaN;
-  private lastHitAt = -1e9;
+  /** Attack, guard, dodge, cast and gathering clock of the own player (game/combat.ts). */
+  private combat!: ActionClient;
+  /** Interact held on something to gather: this node, then the next one in reach. */
+  private gathering: string | null = null;
+  /** Camera kick: strength in tiles, and when. */
+  private kick = { amp: 0, at: -1e9 };
   /** Sprint state (agent W, shared/movement.ts). */
   private readonly sprint = new Sprint();
-  /** Movement slowed (ATTACK_SLOW_*) until then: after a hit, gather, shot or skill. */
-  private slowUntil = -1e9;
-  /** A skill cast also starts the normal hit cooldown (skills.ts): no hits before this. */
-  private hitReadyAt = -1e9;
   private lastWarnAt = -1e9;
   private lastDrinkAt = -1e9;
   private faceOverride: { a: number; until: number } | null = null;
@@ -689,16 +702,19 @@ export class Game implements Scene {
     this.wasEvening = this.isEvening(w.time.t);
     this.wasBloodMoon = !!w.time.bloodMoon;
 
-    this.self = { id: w.you, x: w.x, y: w.y, a: 0, state: this.selfState(), swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: this.me.dead ? t0 - 1e4 : -1e9 };
+    this.self = { id: w.you, x: w.x, y: w.y, a: 0, state: this.selfState(), swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, act: null, deadAt: this.me.dead ? t0 - 1e4 : -1e9 };
     this.camX = w.x;
     this.camY = w.y;
     this.tiles = this.tilesTarget = readTilesPref();
     this.skillCdAt = t0;
 
+    loadBindings(this.status.username);
+    setTouchNames(isTouchDevice());
+    this.combat = this.makeCombat();
     // DOM
     this.canvas = el('canvas', { class: 'view' });
     this.hud = new Hud({
-      onSlotClick: (i) => this.selectSlot(i),
+      onSlotClick: (i) => this.hotSlot(i),
       onAdmin: () => this.togglePanel('admin'),
       onHelp: () => this.togglePanel('help'),
       onRespawn: () => this.deps.send({ t: 'respawn' }),
@@ -779,9 +795,10 @@ export class Game implements Scene {
       openPanel: () => this.togglePanel('skills'),
     }, () => ({ power: this.powerStats, maxHp: this.me.maxHp }));
     this.hud.setSkillBar(this.skillBar.root);
+    this.offBindings = onBindings(() => this.skillBar.labelKeys());
     this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
     this.hud.addOverlay(this.minimap.root);
-    this.hud.addMenuEntry({ id: 'bestiary', icon: '📖', label: 'Sổ quái', key: 'Y', cat: 'world' }); // rework phase 6 panel
+    this.hud.addMenuEntry({ id: 'bestiary', icon: '📖', label: 'Sổ quái', key: 'bestiary', cat: 'world' }); // rework phase 6 panel
     if (this.dungeon) {
       this.dungeonHud = new DungeonHud(() => this.deps.send({ t: 'dungeonLeave' }));
       this.hud.addTopRight(this.dungeonHud.root);
@@ -1029,13 +1046,18 @@ export class Game implements Scene {
     this.renderer = this.world.room ? new RoomRenderer(this.canvas, this.world) : new Renderer(this.canvas, this.world, !!this.dungeon);
     this.refreshMover();
     this.input = new Input(this.canvas, {
-      keyDown: (e) => this.onKeyDown(e),
-      mouseDown: (b) => this.onMouseDown(b),
+      press: (code, e) => this.onPress(code, e),
+      release: (code) => this.onRelease(code),
+      touchDown: () => this.onTouch(),
+      touchUp: () => {
+        this.combat.releaseAttack();
+        this.gathering = null;
+      },
       wheel: (dy) => this.onWheel(dy),
       pinch: (ratio) => this.onPinch(ratio),
     });
     if (isTouchDevice()) {
-      this.touch = new TouchControls({ input: this.input, press: (code) => this.pressKey(code), menu: () => this.hud.toggleMenu() });
+      this.touch = new TouchControls({ input: this.input, chat: () => this.chat.open() });
       this.root.append(this.touch.root);
       this.root.classList.add('touch');
     }
@@ -1068,6 +1090,8 @@ export class Game implements Scene {
     document.body.classList.remove('panel-open');
     this.chat.destroy();
     this.hud.destroy();
+    this.offBindings();
+    (this.panels.help as HelpPanel).destroy();
     this.picker.hide();
     this.wheel.hide();
     setItemContext(null);
@@ -1088,7 +1112,7 @@ export class Game implements Scene {
   /** Freeze input while the socket is reconnecting (the frame keeps rendering under the overlay). */
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (paused) this.input.reset();
+    if (paused) this.dropInput();
   }
 
   // ---- Scene getters
@@ -1169,9 +1193,11 @@ export class Game implements Scene {
       case 'fx':
         if (m.kind === 'dmg' || m.kind === 'crit') {
           const hint = this.fxHint(m.x, m.y);
+          if (!hint.self) play(m.eff === 'weak' ? 'weak' : m.eff === 'resist' || m.eff === 'immune' ? 'resist' : m.kind === 'crit' ? 'crit' : this.pending?.heavy ? 'hitHeavy' : 'hit', Math.hypot(m.x - this.px, m.y - this.py));
           this.fx.add(m, hint);
           if (!hint.self) this.traitLand(m.x, m.y);
         } else {
+          this.fxSound(m);
           // The staff's own bolt wears the color of its element.
           const mine = m.kind === 'bolt' && this.weapon.trait?.kind === 'elements' && Math.hypot(m.x - this.px, m.y - this.py) < 0.9;
           this.fx.add(m, mine ? { bolt: (['fire', 'ice', 'spark'] as const)[this.element] } : undefined);
@@ -1643,6 +1669,7 @@ export class Game implements Scene {
       else sel = this.pendingSel.slot;
     }
     this.trackSkillCds(s.me, now);
+    const hadHp = this.me.hp;
     this.me = { ...s.me, inv: normalizeInv(s.me.inv), sel };
     this.refreshMover();
     if (this.wantWorkshop) {
@@ -1678,7 +1705,11 @@ export class Game implements Scene {
       this.self.flashAt = now;
       this.lastCombatAt = now;
       this.hud.hurt();
+      const share = (hadHp - this.me.hp) / Math.max(1, this.me.maxHp);
+      play('hurt', 0, Math.min(1.4, 0.6 + share * 4));
+      this.shake(Math.min(0.16, 0.03 + share * 0.5));
     }
+    this.combat.onServer(this.me.act);
     this.syncProtect();
     this.syncPicker();
     if (this.me.dead && !wasDead) this.onDeath();
@@ -1696,7 +1727,6 @@ export class Game implements Scene {
       if (p.nick) this.nicks.set(p.name, p.nick);
       else this.nicks.delete(p.name);
       if (p.id === this.you) {
-        if (this.selfSnap && p.swing > this.selfSnap.swing && now - this.self.swingAt > 350) this.self.swingAt = now;
         // Skill cast confirmed by the server: animate it unless the optimistic animation is still playing.
         if (p.castN !== undefined && p.castN !== this.selfSnap?.castN && this.selfSnap) {
           const ms = p.cast ? SKILLS[p.cast]?.castMs ?? 300 : 300;
@@ -1716,7 +1746,7 @@ export class Game implements Scene {
         this.players.set(p.id, np);
         continue;
       }
-      if (p.swing > rp.state.swing) rp.swingAt = now;
+      if (p.act?.n !== rp.state.act?.n || p.act?.k !== rp.state.act?.k) rp.act = remoteAct(p.act, p.held, now);
       if (p.hp < rp.state.hp) rp.flashAt = now;
       if (p.castN !== undefined && p.castN !== rp.state.castN) {
         rp.castAt = now;
@@ -1773,7 +1803,7 @@ export class Game implements Scene {
     } else if (blood && !this.wasBloodMoon && !evening) toast('🩸 Đêm nay có Trăng máu: hãy chuẩn bị phòng thủ!', 'error', 6000);
     if (evening && !this.wasEvening && !this.dungeon) {
       if (blood) toast('🩸 Trăng máu đang lên: quái sẽ kéo đến nhà 3 đợt!', 'error', 6000);
-      else toast('🌙 Trời sắp tối: quái sẽ kéo đến phá nhà. Ở gần nhà để giữ, sửa bằng R.', 'info', 6000);
+      else toast('🌙 Trời sắp tối: quái sẽ kéo đến phá nhà. Ở gần nhà để giữ, sửa bằng [[repair]].', 'info', 6000);
     }
     // Dawn / dusk banners come from the server (v3 story beats).
     this.wasNight = night;
@@ -1785,7 +1815,7 @@ export class Game implements Scene {
     this.self.deadAt = performance.now();
     // An open trade survives death (closing its window would cancel it).
     for (const p of Object.values(this.panels)) if (p.isOpen && p !== this.tradePanel) p.hide();
-    this.input.leftDown = false;
+    this.dropInput();
   }
 
   // ================================================================ frame
@@ -1886,7 +1916,7 @@ export class Game implements Scene {
     }
     if (mode) {
       this.closePanels();
-      this.input.leftDown = false;
+      this.dropInput();
       this.picker.show(mode, this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 }, this.me.cls);
       this.picker.chatSlot.append(this.chat.root); // chat stays usable while choosing
     }
@@ -1932,7 +1962,7 @@ export class Game implements Scene {
       return;
     }
     this.closePanels();
-    this.input.leftDown = false;
+    this.dropInput();
     this.wheelLater = false;
     this.wheelGuarded = false;
     this.wheelSeenSent = false;
@@ -1962,7 +1992,7 @@ export class Game implements Scene {
     if (!this.me.lookSet) return;
     if (w && this.me.wheelSeen === false && !this.wheelSeenSent) {
       this.closePanels();
-      this.input.leftDown = false;
+      this.dropInput();
       this.wheel.showResult(w);
     } else if (this.me.spin && !this.wheelLater && !this.me.dead && this.me.protect?.kind === 'wheel') this.openWheel();
   }
@@ -2014,27 +2044,27 @@ export class Game implements Scene {
     // screenDirToWorld turns them into a unit world vector, so speed, collision and POS stay in world tiles.
     if (this.canAct && !typing && this.me.sleeping) {
       // Asleep: no movement; any movement input wakes (the server would wake us on a move too).
-      const moving = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => keys.has(k)) || this.input.stickX !== 0 || this.input.stickY !== 0;
-      if (moving) this.wake();
+      const [mx, my] = this.moveDir();
+      if (mx !== 0 || my !== 0) this.wake();
     } else if (this.canAct && !typing) {
-      let sx = 0;
-      let sy = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) sy -= 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) sy += 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) sx -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) sx += 1;
-      // Touch joystick (full speed past its dead zone, any angle).
-      if (sx === 0 && sy === 0 && (this.input.stickX !== 0 || this.input.stickY !== 0)) {
-        sx = this.input.stickX;
-        sy = this.input.stickY;
-      }
-      const [dx, dy] = screenDirToWorld(sx, sy);
+      const [dx, dy] = this.moveDir();
+      this.combat.update();
       // Sprint (agent W, shared/movement.ts): Shift held or the touch 🏃 toggle, while moving and with stamina.
-      const sprinting = this.sprint.update(keys.has('ShiftLeft') || keys.has('ShiftRight') || this.input.sprintToggle, dx !== 0 || dy !== 0, this.me, dt);
+      const sprinting = this.sprint.update((isDown(keys, 'sprint') || this.input.sprintToggle) && !this.combat.guarding && this.combat.charge() < 0, dx !== 0 || dy !== 0, this.me, dt);
       // No mouse (touch): face where we walk.
       if ((dx !== 0 || dy !== 0) && !this.input.mouseIn && this.touch) this.pa = Math.atan2(dy, dx);
-      if (dx !== 0 || dy !== 0) {
-        // Slower for a moment after every hit, gather, shot or skill (ATTACK_SLOW_*): no free hit-and-run.
+      const roll = this.combat.dodgeSpeed(now / 1000, dt);
+      if (roll > 0) {
+        // The dodge carries the player by itself; small steps, so a slow frame does not jump a fence.
+        const a = this.combat.st.a ?? this.pa;
+        for (let left = roll * dt; left > 0; left -= 0.2) {
+          const step = Math.min(0.2, left);
+          const r = moveCircle(this.world, this.px, this.py, Math.cos(a) * step, Math.sin(a) * step, PLAYER_RADIUS, false, this.mover);
+          this.px = r.x;
+          this.py = r.y;
+        }
+      } else if (dx !== 0 || dy !== 0) {
+        // Attacks, guarding, charging and gathering slow the walk (shared/action.ts actionMove): no free hit-and-run.
         // Class / attribute move speed (power.ts moveMult), talent Lanh lẹ (eff.moveMult) and statuses (slow, root, iron wall) as on the server.
         const tiredMult = this.me.cond?.includes('exhausted') ? EXHAUSTED_MOVE : 1;
         // Terrain under the player: shallow water slows, roads speed up, a boat on deep water (atlas.ts TERRAIN_SPEED).
@@ -2042,7 +2072,7 @@ export class Game implements Scene {
         const ty = Math.floor(this.py);
         const ter = this.world.inBounds(tx, ty) ? this.world.terrain[ty * this.world.w + tx] : Terrain.Grass;
         const base = PLAYER_SPEED * this.powerStats.moveMult * this.talents.moveMult * this.statusMove(now) * tiredMult * terrainSpeed(ter as Terrain);
-        const speed = (now < this.slowUntil ? base * ATTACK_SLOW_MULT : base) * (sprinting ? SPRINT_MULT : 1);
+        const speed = base * this.combat.move(now / 1000) * (sprinting ? SPRINT_MULT : 1);
         const step = speed * dt;
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false, this.mover);
         if (Math.abs(r.x - this.px) + Math.abs(r.y - this.py) < step * 0.3) this.gateBump(dx, dy);
@@ -2050,6 +2080,8 @@ export class Game implements Scene {
         this.py = r.y;
       }
     }
+
+    if (!this.canAct && this.combat.st.kind !== 'idle') this.dropInput();
 
     // Everyone else, ~100 ms in the past.
     const rt = now - INTERP_DELAY_MS;
@@ -2062,7 +2094,11 @@ export class Game implements Scene {
     // Camera + mouse.
     this.updateCamera(dt);
     if (this.renderer instanceof RoomRenderer) this.renderer.dock = this.touch && (this.placing || this.arranging) ? 5 : 0;
-    this.renderer.setCamera(this.camX, this.camY, this.tiles);
+    // A hit taken or a heavy blow kicks the view for a moment.
+    const kf = 1 - (now - this.kick.at) / 180;
+    const kx = kf > 0 ? Math.sin(now * 0.09) * this.kick.amp * kf : 0;
+    const ky = kf > 0 ? Math.cos(now * 0.11) * this.kick.amp * kf : 0;
+    this.renderer.setCamera(this.camX + kx, this.camY + ky, this.tiles);
     if (this.input.mouseIn) [this.mouseWX, this.mouseWY] = this.renderer.screenToWorld(this.input.mouseX, this.input.mouseY);
     if (this.faceOverride && now < this.faceOverride.until) this.pa = this.faceOverride.a;
     else if (this.input.mouseIn && this.canAct) this.pa = Math.atan2(this.mouseWY - this.py, this.mouseWX - this.px);
@@ -2080,14 +2116,9 @@ export class Game implements Scene {
 
     // Actions.
     if (this.canAct && !this.me.sleeping) {
-      this.updateCharge(now, typing);
-      if (this.chargeAt === null && this.input.leftDown && !this.placing && !this.arranging) this.hitHover();
-      if (this.chargeAt === null && keys.has('Space') && !typing) {
-        const t = this.chargeTrait && this.startCharge(false) ? null : this.nearestTarget();
-        if (t && 'blocked' in t) this.warnBlocked(t.blocked);
-        else if (t) this.tryHit(t.id, t.x, t.y, t.id.startsWith('m'));
-      }
-    } else this.chargeAt = null;
+      if (!typing) this.gatherStroke(now);
+    } else this.gathering = null;
+    this.showSwings(now);
     this.updateMeter(now);
 
     // Position upload.
@@ -2556,75 +2587,34 @@ export class Game implements Scene {
     return { dist, reach: ws.range + r, blocked: null };
   }
 
-  /**
-   * The monster the held item can hit right now (in reach, nothing in the way), and why one in reach can't be hit
-   * (no arrows). Melee: the nearest to the player. Bow (`aim` = the mouse): the nearest to the cursor.
-   * Monsters come before trees, rocks and bushes for every item (2026-12-17, user: "khi dùng vũ khí ưu tiên đánh quái,
-   * khi quái gần ưu tiên đánh quái").
-   */
-  private monsterInReach(aim: boolean): { target: { id: string; x: number; y: number } | null; blocked: HitBlock | null } {
-    let target: { id: string; x: number; y: number } | null = null;
+  /** The nearest thing in reach that the bag's tools can gather; `need` = the nearest one that lacks its tool. */
+  private nearestNode(): { node: ResourceNode | null; need: ResourceNode | null } {
+    let node: ResourceNode | null = null;
+    let need: ResourceNode | null = null;
     let bestD = Infinity;
-    let blocked: HitBlock | null = null;
-    const byCursor = aim && this.input.mouseIn && !!this.weapon.ranged;
-    for (const m of this.monsters.values()) {
-      if (m.state.hide) continue; // unrevealed ambushers are never auto-targeted
-      const r = this.monsterReach(m);
-      if (r.dist > r.reach) continue;
-      if (r.blocked) {
-        blocked ??= r.blocked;
-        continue;
-      }
-      const l = m.interp.latest;
-      const d = byCursor ? Math.hypot(l.x - this.mouseWX, l.y - this.mouseWY) : r.dist - monsterRadius(m.state.kind);
-      if (d < bestD) {
-        target = { id: m.id, x: l.x, y: l.y };
-        bestD = d;
-      }
-    }
-    return { target, blocked };
-  }
-
-  /**
-   * Space: the monster the held item can hit, else the nearest node in melee range it can gather, else why a monster
-   * in reach can't be hit (or which tool a tree / rock in reach needs).
-   */
-  private nearestTarget(): { id: string; x: number; y: number } | { blocked: HitBlock } | null {
-    const { target, blocked } = this.monsterInReach(false);
-    if (target) return target;
-    let best: { id: string; x: number; y: number } | null = null;
-    let bestD = Infinity;
-    let needTool: NodeKind | null = null;
+    let needD = Infinity;
     const range = Math.ceil(HIT_RANGE + 1);
     const cx = Math.floor(this.px);
     const cy = Math.floor(this.py);
     for (let ty = cy - range; ty <= cy + range; ty++) {
       for (let tx = cx - range; tx <= cx + range; tx++) {
         const n = this.world.nodeOnTile(tx, ty);
-        if (!n) continue;
+        if (!n || !this.nodeInRange(tx, ty)) continue;
         const d = this.distToTile(tx, ty);
-        if (d > HIT_RANGE + 0.5 || d >= bestD) continue;
-        if (!canGather(this.held, n.kind)) {
-          needTool ??= n.kind;
-          continue;
-        }
-        best = { id: n.id, x: tx + 0.5, y: ty + 0.5 };
-        bestD = d;
+        if (gatherTool(this.me.inv, n.kind) === null) {
+          if (d < needD) [need, needD] = [n, d];
+        } else if (d < bestD) [node, bestD] = [n, d];
       }
     }
-    // A monster in reach that can't be hit (no arrows): say why, even when Space hits a node instead.
-    if (best && blocked) this.warnBlocked(blocked);
-    if (!best && !blocked && needTool) this.warnTool(needTool);
-    return best ?? (blocked ? { blocked } : null);
+    return { node, need };
   }
 
   /** Trees and rocks need their tool (NodeDef.tool): which one, and on which hotbar key it is. */
   private warnTool(kind: NodeKind): void {
     const tool = NODES[kind].tool;
     if (!tool) return;
-    const slot = this.me.inv.findIndex((s, i) => i < HOTBAR_SIZE && !!s && !!ITEMS[s.item].gather?.[kind]);
     const verb = kind === 'tree' || kind === 'elder_tree' ? 'chặt cây' : kind === 'rock' || kind.endsWith('_vein') ? 'đập đá' : `lấy ${NODES[kind].name.toLowerCase()}`;
-    this.warn(`${ITEMS[tool].icon} Không ${verb} được: cầm ${ITEMS[tool].name}${slot >= 0 ? ` (phím ${slot + 1})` : ''}`);
+    this.warn(`${ITEMS[tool].icon} Muốn ${verb} cần có ${ITEMS[tool].name} trong túi`);
   }
 
   /** Nearest chest, station or structure that opens with E within INTERACT_RANGE (houses have doors: doorNear). */
@@ -2696,7 +2686,7 @@ export class Game implements Scene {
     this.sentA = this.pa;
     this.deps.send(msg);
     this.doorUntil = performance.now() + 800;
-    this.input.leftDown = false;
+    this.dropInput();
     roomFade.out();
   }
 
@@ -2705,13 +2695,13 @@ export class Game implements Scene {
     const out: { dist: number; line: PromptLine; run: () => void }[] = [];
     if (!room.floor) {
       const d = this.distToTile(room.exit.x, room.exit.y);
-      if (d <= DOOR_RANGE) out.push({ dist: d, line: { key: 'E', verb: 'Ra ngoài', name: '🚪' }, run: () => this.throughDoor({ t: 'leave' }) });
+      if (d <= DOOR_RANGE) out.push({ dist: d, line: { key: 'interact', verb: 'Ra ngoài', name: '🚪' }, run: () => this.throughDoor({ t: 'leave' }) });
     }
     for (const st of room.stairs ?? []) {
       const d = this.distToTile(st.x, st.y);
       if (d <= DOOR_RANGE) {
         const up = st.to === 1 || (st.to === 0 && room.floor === 2);
-        out.push({ dist: d, line: { key: 'E', verb: up ? 'Đi lên' : 'Đi xuống', name: HOUSE_FLOOR_NAMES[st.to] }, run: () => this.throughDoor({ t: 'stairs', to: st.to }) });
+        out.push({ dist: d, line: { key: 'interact', verb: up ? 'Đi lên' : 'Đi xuống', name: HOUSE_FLOOR_NAMES[st.to] }, run: () => this.throughDoor({ t: 'stairs', to: st.to }) });
       }
     }
     const care = this.careHint?.e ? this.careHint : null;
@@ -2724,59 +2714,274 @@ export class Game implements Scene {
     }
     for (const n of this.atlas.notes.values()) {
       const d = this.distToTile(n.x, n.y);
-      if (d <= INTERACT_RANGE) out.push({ dist: d, line: { key: 'E', verb: 'Đọc ghi chép', name: '📜' }, run: () => this.deps.send({ t: 'noteRead', id: n.id }) });
+      if (d <= INTERACT_RANGE) out.push({ dist: d, line: { key: 'interact', verb: 'Đọc ghi chép', name: '📜' }, run: () => this.deps.send({ t: 'noteRead', id: n.id }) });
     }
     const near = this.nearestInteractable();
     if (near) out.push({ dist: near.dist, line: this.buildingLine(near.b), run: () => this.openBuilding(near.b) });
     const tr = this.treasures.nearest(this.px, this.py);
-    if (tr) out.push({ dist: tr.dist, line: { key: 'E', verb: 'Mở', name: HUD_TREASURES[tr.tier]?.name ?? 'Rương' }, run: () => this.deps.send({ t: 'treasureOpen', id: tr.id }) });
+    if (tr) out.push({ dist: tr.dist, line: { key: 'interact', verb: 'Mở', name: HUD_TREASURES[tr.tier]?.name ?? 'Rương' }, run: () => this.deps.send({ t: 'treasureOpen', id: tr.id }) });
     return out.sort((a, b) => a.dist - b.dist);
   }
 
   /** What the cursor is on in a room, when it is in reach (mouse only: it wins over the nearest thing). */
   private roomHover(): { line: PromptLine; run: () => void } | null {
     const ht = this.hoverTreasure ? this.treasures.visible.get(this.hoverTreasure) : undefined;
-    if (ht && this.distToTile(ht.x, ht.y) <= INTERACT_RANGE) return { line: { key: 'E', verb: 'Mở', name: HUD_TREASURES[ht.tier]?.name ?? 'Rương' }, run: () => this.deps.send({ t: 'treasureOpen', id: ht.id }) };
+    if (ht && this.distToTile(ht.x, ht.y) <= INTERACT_RANGE) return { line: { key: 'interact', verb: 'Mở', name: HUD_TREASURES[ht.tier]?.name ?? 'Rương' }, run: () => this.deps.send({ t: 'treasureOpen', id: ht.id }) };
     const h = this.hover;
     if (h?.kind === 'building' && h.inRange) return { line: this.buildingLine(h.b), run: () => this.openBuilding(h.b) };
     return null;
   }
 
   private careLine(care: NonNullable<Game['careHint']>): PromptLine {
-    return { key: 'E', verb: care.text.replace(/^E( \/ R)?:\s*/, ''), ok: care.ok };
+    return { key: 'interact', verb: care.text.replace(/^\[\[\w+\]\]:\s*/, ''), ok: care.ok };
   }
 
   private talkLine(n: NpcState): PromptLine {
     const role = HUD_NPC_ROLES[n.role];
-    return { key: 'E', verb: 'Nói chuyện', name: `${role?.icon ?? ''} ${n.name}${role ? ` · ${role.name}` : ''}` };
+    return { key: 'interact', verb: 'Nói chuyện', name: `${role?.icon ?? ''} ${n.name}${role ? ` · ${role.name}` : ''}` };
   }
 
+  // ---------------------------------------------------------------- interact: use, gather, water (one key)
+
   /**
-   * Left mouse (held): the hovered monster if it can be hit, else any monster in reach (monsters first, see
-   * monsterInReach), else the hovered node if the held item gathers it. `click` = a fresh press: say "too far".
+   * What the interact key does here, in order; the prompt says the same. A node under the cursor, then everything interact() opens, then
+   * the nearest node, then water.
    */
-  private hitHover(click = false): void {
+  private interactPlan(): { k: 'gather'; node: ResourceNode } | { k: 'use' } | { k: 'water'; do: WaterUse } | null {
+    if (this.placing || this.arranging) return null;
     const h = this.hover;
-    if (this.chargeTrait && this.startCharge(true)) return;
-    if (h?.kind === 'monster' && h.inRange) {
-      const l = h.m.interp.latest;
-      this.tryHit(h.m.id, l.x, l.y, true);
+    if (h?.kind === 'node' && h.inRange && gatherTool(this.me.inv, h.node.kind) !== null) return { k: 'gather', node: h.node };
+    if (this.usePanelOpen() || this.ePrompt()) return { k: 'use' };
+    const { node } = this.nearestNode();
+    if (node) return { k: 'gather', node };
+    const w = this.waterUse();
+    return w ? { k: 'water', do: w } : null;
+  }
+
+  private pressInteract(): void {
+    if (!this.canAct || this.tradeBusy()) return;
+    this.syncMouse();
+    this.updateHover();
+    const plan = this.interactPlan();
+    if (plan?.k === 'gather') this.gathering = plan.node.id;
+    else if (plan?.k === 'water') this.useWater(plan.do);
+    else if (plan) this.interact();
+    else {
+      const { need } = this.nearestNode();
+      if (need) this.warnTool(need.kind);
+      else if (this.waterNear(DRINK_RANGE) === 'sea') this.warn('🌊 Nước biển mặn, không uống hay câu được');
+      else if (this.waterNear(DRINK_RANGE)) this.warn('💧 Bạn không khát');
+      else this.interact();
+    }
+  }
+
+  /** While interact is held on something to gather: one stroke after the other, then the next node in reach. */
+  private gatherStroke(now: number): void {
+    if (!this.gathering) return;
+    if (!this.combat.can('gather') || this.combat.st.kind === 'gather') return;
+    let node = this.world.nodes.get(this.gathering);
+    if (!node || !this.nodeInRange(node.x, node.y)) {
+      const near = this.nearestNode();
+      node = near.node ?? undefined;
+      this.gathering = node?.id ?? null;
+      if (!node) return;
+    }
+    const at = gatherTool(this.me.inv, node.kind);
+    if (at === null) {
+      this.warnTool(node.kind);
+      this.gathering = null;
       return;
     }
-    const { target } = this.monsterInReach(true);
-    if (target) {
-      this.tryHit(target.id, target.x, target.y, true);
+    if (this.me.stamina < HIT_STAMINA_COST) {
+      this.warn('⚡ Bạn đã kiệt sức — hãy nghỉ một chút');
+      this.gathering = null;
       return;
     }
-    if (!h) return;
-    if (h.kind === 'monster' && h.blocked) this.warnBlocked(h.blocked);
-    if (!h.inRange) {
-      if (click && h.kind !== 'building' && h.kind !== 'site') this.warn('Quá xa — hãy lại gần hơn');
-      return;
+    const tool = at >= 0 ? (this.me.inv[at]?.item ?? null) : null;
+    if (!this.combat.gather(this.hitSec(tool))) return;
+    this.deps.send({ t: 'gather', id: node.id });
+    this.me.stamina -= HIT_STAMINA_COST; // optimistic until the next snapshot
+    const a = Math.atan2(node.y + 0.5 - this.py, node.x + 0.5 - this.px);
+    const st = this.combat.st;
+    this.faceOverride = { a, until: st.end * 1000 + 60 };
+    this.self.act = ownAct({ ...st, a }, null, tool);
+    const sound: Sfx = !NODES[node.kind].tool ? 'pluck' : node.kind === 'tree' || node.kind === 'elder_tree' ? 'chop' : 'mine';
+    this.later.push({ at: now + (st.end - st.start) * 400, run: () => play(sound) });
+  }
+
+  // ---------------------------------------------------------------- attack, guard, dodge (game/combat.ts)
+
+  /** Small things that happen a moment later (gathering sounds). */
+  private later: { at: number; run: () => void }[] = [];
+
+  private makeCombat(): ActionClient {
+    return new ActionClient({
+      send: (m) => this.deps.send(m),
+      weapon: () => this.weapon,
+      cat: () => moveCat(this.held),
+      heldKey: () => `${this.me.sel}|${this.held}`,
+      shield: () => !!wornActive(this.me.equip, { level: this.me.level, held: this.me.inv[this.me.sel] }).offhand,
+      perk: () => this.perk,
+      cooldown: () => this.hitSec(),
+      speedK: () => this.hitSec() / Math.max(0.05, this.weapon.cooldown),
+      stamina: () => ({ cur: this.me.stamina, max: this.me.maxStamina }),
+      pay: (n) => {
+        this.me.stamina = Math.max(0, this.me.stamina - n);
+      },
+      takeAmmo: () => {
+        const ammo = this.weapon.ranged?.ammo;
+        if (!ammo) return true;
+        if (countItem(this.me.inv, ammo) <= 0) {
+          this.warnBlocked('ammo');
+          return false;
+        }
+        removeItem(this.me.inv, ammo, 1);
+        return true;
+      },
+      aim: () => this.aimAngle(),
+      dodgeDir: () => {
+        const [dx, dy] = this.moveDir();
+        return dx || dy ? Math.atan2(dy, dx) : this.pa;
+      },
+      rooted: () => this.statusMove(performance.now()) === 0,
+      tired: () => {
+        this.hud.blinkStamina();
+        this.warn('⚡ Không đủ thể lực — hãy nghỉ một chút');
+      },
+      began: (st, move, charge) => this.actionBegan(st, move, charge),
+    });
+  }
+
+  private get perk() {
+    return COMBAT_PERKS[(this.me.line?.[0] ?? '') as keyof typeof COMBAT_PERKS] as (typeof COMBAT_PERKS)['warrior'] | undefined;
+  }
+
+  /** Walking direction of the keys or the joystick, world tiles (0, 0 = standing). Screen directions: W = up the screen. */
+  private moveDir(): [number, number] {
+    const keys = this.input.keys;
+    let sx = (isDown(keys, 'right') ? 1 : 0) - (isDown(keys, 'left') ? 1 : 0);
+    let sy = (isDown(keys, 'down') ? 1 : 0) - (isDown(keys, 'up') ? 1 : 0);
+    // Touch joystick (full speed past its dead zone, any angle).
+    if (sx === 0 && sy === 0) {
+      sx = this.input.stickX;
+      sy = this.input.stickY;
     }
-    if (h.kind !== 'node') return;
-    if (!canGather(this.held, h.node.kind)) this.warnTool(h.node.kind);
-    else this.tryHit(h.node.id, h.node.x + 0.5, h.node.y + 0.5);
+    return screenDirToWorld(sx, sy);
+  }
+
+  /** Where attacks and skills go: the monster under the cursor, else the cursor; fingers: the nearest monster near reach, else ahead. */
+  private aimPoint(reach: number): { x: number; y: number } {
+    if (this.input.mouseIn) {
+      this.syncMouse();
+      if (this.hover?.kind === 'monster') return this.hover.m.interp.latest;
+      return { x: this.mouseWX, y: this.mouseWY };
+    }
+    let best: { x: number; y: number } | null = null;
+    let bestD = reach;
+    for (const m of this.monsters.values()) {
+      if (m.state.hide) continue;
+      const l = m.interp.latest;
+      const d = Math.hypot(l.x - this.px, l.y - this.py) - monsterRadius(m.state.kind);
+      if (d < bestD) {
+        best = l;
+        bestD = d;
+      }
+    }
+    return best ?? { x: this.px + Math.cos(this.pa) * 2, y: this.py + Math.sin(this.pa) * 2 };
+  }
+
+  private aimAngle(): number {
+    const ws = this.weapon;
+    const p = this.aimPoint(ws.ranged ? this.rangedRange(ws) * this.combat.aimRange : ws.range + 1.6);
+    return Math.atan2(p.y - this.py, p.x - this.px);
+  }
+
+  private pressAttack(): void {
+    // Tools and food in the hand: draw the first weapon of the hotbar (tools work from the bag).
+    if (!this.weapon.cat) {
+      const i = this.weaponSlot(-1);
+      if (i !== null) {
+        this.selectSlot(i);
+        this.combat.update();
+      }
+    }
+    const h = this.hover;
+    if (h?.kind === 'node' && h.inRange && !this.monsterNear(4)) this.warn('🖐 Giữ [[interact]] để thu thập, chuột trái chỉ để đánh');
+    this.combat.pressAttack();
+  }
+
+  private pressGuard(): void {
+    if (this.combat.guardDef) this.combat.pressGuard();
+    else this.interact(true); // bare hands: the right button still opens things
+  }
+
+  /** The next hotbar slot after `from` with a weapon we can use. */
+  private weaponSlot(from: number): number | null {
+    for (let k = 1; k <= HOTBAR_SIZE; k++) {
+      const i = (from + k + HOTBAR_SIZE) % HOTBAR_SIZE;
+      const it = usableSlot(this.me.inv[i], this.me.level)?.item;
+      if (it && weaponStats(it).cat) return i;
+    }
+    return null;
+  }
+
+  private monsterNear(dist: number): boolean {
+    for (const m of this.monsters.values()) if (!m.state.hide && Math.hypot(m.x - this.px, m.y - this.py) < dist) return true;
+    return false;
+  }
+
+  /** Own action started (game/combat.ts): pose, facing, sound. */
+  private actionBegan(st: ActionState, move: AttackMove | null, charge: number): void {
+    const now = performance.now();
+    this.gathering = null;
+    this.self.act = ownAct(st, move, this.held);
+    if (st.kind === 'attack') {
+      const a = st.a ?? this.pa;
+      this.faceOverride = { a, until: Math.max(st.hitEnd * 1000 + 80, now + 220) };
+      if (this.monsterNear(9)) this.lastCombatAt = now;
+      this.pending = { at: now, trait: this.weapon.trait, charge, heavy: (move?.poise ?? 0) >= 26 };
+    } else if (st.kind === 'dodge') {
+      this.faceOverride = { a: st.a ?? this.pa, until: st.hitEnd * 1000 };
+      play('dodge');
+      this.fx.add({ t: 'fx', kind: 'dash', x: this.px, y: this.py, x2: this.px + Math.cos(st.a ?? 0) * 0.8, y2: this.py + Math.sin(st.a ?? 0) * 0.8 });
+    } else if (st.kind === 'stagger') play('stagger');
+  }
+
+  /** The trail and sound of every melee swing when its active part begins, own and others'; shots only sound. */
+  private showSwings(now: number): void {
+    if (this.later.length) {
+      const due = this.later.filter((l) => now >= l.at);
+      this.later = this.later.filter((l) => now < l.at);
+      for (const l of due) l.run();
+    }
+    if (this.combat.justCharged()) {
+      this.fx.sparkle(this.px, this.py, 0.8, 8, '#ffe28a', 2.4);
+      play('charged');
+    }
+    // The own pose follows the prediction: a hold ends, a stagger comes from the server.
+    const st = this.combat.st;
+    if (st.kind === 'idle' ? this.self.act && this.self.act.k !== 'attack' : st.kind === 'charge' && this.self.act?.k !== 'charge') this.self.act = st.kind === 'idle' ? null : ownAct(st, null, this.held);
+    const show = (p: PlayerView): void => {
+      const act = p.act;
+      if (!act || act.shown || act.k !== 'attack' || now < act.hitAt) return;
+      act.shown = true;
+      const own = p === this.self;
+      if (own && this.combat.st.kind !== 'attack' && now < act.hitEnd) return; // cancelled by a dodge
+      const ws = weaponStats(own ? this.held : p.state.held);
+      const dist = Math.hypot(p.x - this.px, p.y - this.py);
+      const heavy = (act.move?.poise ?? 0) >= 26;
+      if (act.move?.shape) this.fx.swing(p.x, p.y, act.a ?? p.a, ws.range, act.move, act.hitEnd - act.hitAt);
+      play(ws.ranged ? (ws.ranged.magic ? 'cast' : 'shoot') : heavy ? 'swingHeavy' : (act.move?.poise ?? 10) < 10 ? 'swingLight' : 'swing', dist);
+      if (own && heavy && !ws.ranged) this.shake(0.05);
+    };
+    show(this.self);
+    for (const p of this.players.values()) show(p);
+  }
+
+  private shake(amp: number): void {
+    const now = performance.now();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || (now - this.kick.at < 120 && amp < this.kick.amp)) return;
+    this.kick = { amp, at: now };
   }
 
   /** Hint for a monster in reach that the held item cannot hit (rate-limited, nothing is sent). */
@@ -2784,95 +2989,15 @@ export class Game implements Scene {
     if (why === 'ammo') this.warn('🏹 Hết mũi tên: làm thêm ở Bàn chế tạo hoặc Xưởng mộc');
   }
 
-  // ---------------------------------------------------------------- hold to charge (greatsword, bow)
-
-  /** performance.now() of the press that started the charge; null = not charging. */
-  private chargeAt: number | null = null;
-  private chargeMouse = true;
-  /** The full-charge sparkle was shown. */
-  private chargeFull = false;
-
-  private get chargeTrait(): Extract<WeaponTrait, { kind: 'charge' }> | null {
-    const t = this.weapon.trait;
-    return t?.kind === 'charge' ? t : null;
-  }
-
-  /** performance.now() from which the weapon may hit again. */
-  private readyAt(): number {
-    return Math.max(this.hitReadyAt, this.lastHitAt + this.hitSec() * 1000 + 30);
-  }
-
-  /**
-   * Begins drawing a charge weapon; false when the press is for something to gather (no monster in reach), which hits at
-   * once as with every other item. The blow itself falls on release (releaseCharge), so a quick tap attacks at once.
-   */
-  private startCharge(mouse: boolean): boolean {
-    const near = this.monsterInReach(mouse);
-    if (near.blocked && !near.target) {
-      this.warnBlocked(near.blocked);
-      return true;
-    }
-    if (!near.target) {
-      if (mouse ? this.hover && this.hover.kind !== 'monster' : !('blocked' in (this.nearestTarget() ?? { blocked: null }))) return false;
-      if (this.weapon.ranged?.ammo && countItem(this.me.inv, this.weapon.ranged.ammo) <= 0) {
-        this.warnBlocked('ammo');
-        return true;
-      }
-    }
-    this.chargeAt = performance.now();
-    this.chargeMouse = mouse;
-    this.chargeFull = false;
-    return true;
-  }
-
-  /** Charged fraction 0..1 now: counted from the press, or from when the weapon was ready again. */
-  private chargeFrac(now: number): number {
-    const t = this.chargeTrait;
-    if (!t || this.chargeAt === null) return 0;
-    return clamp((now - Math.max(this.chargeAt, this.readyAt())) / 1000 / t.sec, 0, 1);
-  }
-
-  private updateCharge(now: number, typing: boolean): void {
-    if (this.chargeAt === null) return;
-    if (!this.chargeTrait || this.placing || typing) {
-      this.chargeAt = null;
-      return;
-    }
-    const c = this.chargeFrac(now);
-    if (c >= 1 && !this.chargeFull) {
-      this.chargeFull = true;
-      this.fx.sparkle(this.px, this.py, 0.8, 8, '#ffe28a', 2.4);
-    }
-    if (this.chargeMouse ? this.input.leftDown : this.input.keys.has('Space')) return;
-    // Released: a tap during the last moment of the cooldown waits for it, then hits.
-    const wait = this.readyAt() - now;
-    if (wait > 0 && wait <= 300) return;
-    this.chargeAt = null;
-    if (wait > 0) return;
-    const h = this.hover;
-    if (this.chargeMouse && h?.kind === 'monster' && h.inRange) {
-      const l = h.m.interp.latest;
-      this.tryHit(h.m.id, l.x, l.y, true, c);
-      return;
-    }
-    const { target, blocked } = this.monsterInReach(this.chargeMouse);
-    if (target) this.tryHit(target.id, target.x, target.y, true, c);
-    else if (blocked) this.warnBlocked(blocked);
-    else if (h?.kind === 'monster' && this.chargeMouse) this.warn('Quá xa — hãy lại gần hơn');
-  }
-
   /** Charge meter, crossbow reload, and the draw pose of the own figure. */
   private updateMeter(now: number): void {
-    const t = this.weapon.trait;
-    const c = this.chargeFrac(now);
-    this.self.charge = this.chargeAt === null ? undefined : c;
+    const c = this.combat.charge(now / 1000);
     let view: Parameters<CombatMeter['set']>[0] = null;
-    if (this.chargeAt !== null && now - this.chargeAt > 90) view = { kind: 'charge', f: c };
-    else if (t?.kind === 'reload') {
-      const cd = this.hitSec() * 1000 + 30;
-      const f = (now - this.lastHitAt) / cd;
-      if (f < 1) view = { kind: 'reload', f };
-      else if (now - this.lastHitAt < cd + 350) view = { kind: 'reload', f: 1 };
+    if (c >= 0 && now / 1000 - this.combat.chargeFrom > 0.09) view = { kind: 'charge', f: c };
+    else if (this.weapon.trait?.kind === 'reload') {
+      const left = this.combat.readyAt - now / 1000;
+      if (left > 0) view = { kind: 'reload', f: clamp(1 - left / this.hitSec(), 0, 1) };
+      else if (left > -0.35) view = { kind: 'reload', f: 1 };
     }
     this.meter.set(view);
     if (view) {
@@ -2883,43 +3008,34 @@ export class Game implements Scene {
 
   // ---------------------------------------------------------------- weapon traits: what the own attack shows
 
-  /** Consecutive sword hits as the server counts them, and the staff's next element (0 fire, 1 ice, 2 lightning). */
-  private combo = 0;
-  private comboAt = -1e9;
+  /** The staff's next element (0 fire, 1 ice, 2 lightning). */
   private element = 0;
-  /** The attack in flight, until its damage number shows. */
-  private pending: { id: string; trait: WeaponTrait; behind: boolean; at: number } | null = null;
-
-  private traitSwing(t: WeaponTrait | null, id: string, x: number, y: number, now: number, charge: number): void {
-    if (!t) return;
-    const a = Math.atan2(y - this.py, x - this.px);
-    const mv = this.monsters.get(id);
-    let behind = false;
-    if (t.kind === 'combo') {
-      this.combo = now - this.comboAt < t.window * 1000 ? this.combo + 1 : 1;
-      this.comboAt = now;
-      if (this.combo >= t.every) {
-        this.combo = 0;
-        this.fx.add({ t: 'fx', kind: 'slash', x: this.px, y: this.py, r: this.weapon.range + 0.3, a });
-      }
-    } else if (t.kind === 'charge' && charge >= 0.95) {
-      if (t.arc) this.fx.add({ t: 'fx', kind: 'slash', x: this.px, y: this.py, r: this.weapon.range + 0.5, a, dur: 0.32 });
-      this.fx.sparkle(this.px + Math.cos(a) * 0.6, this.py + Math.sin(a) * 0.6, 0.7, 10, '#ffd27a', 3);
-    } else if (t.kind === 'thrust') {
-      const r = this.weapon.range;
-      this.fx.add({ t: 'fx', kind: 'dash', x: this.px, y: this.py, x2: this.px + Math.cos(a) * r, y2: this.py + Math.sin(a) * r });
-    } else if (t.kind === 'backstab' && mv) behind = Math.abs(angleDiff(mv.a, a)) <= Math.PI / 3;
-    this.pending = { id, trait: t, behind, at: now };
-  }
+  /** The attack in flight, until its first damage number shows. */
+  private pending: { at: number; trait: WeaponTrait | null; charge: number; heavy: boolean } | null = null;
 
   /** A damage number landed at x, y: the trait effect of the own attack on that monster. */
   private traitLand(x: number, y: number): void {
     const p = this.pending;
     if (!p || performance.now() - p.at > 1500) return;
-    const l = this.monsters.get(p.id)?.interp.latest;
-    if (!l || Math.hypot(l.x - x, l.y - y) > 1.1) return;
+    const reach = this.weapon.ranged ? 20 : this.weapon.range + 2;
+    let id: string | null = null;
+    let bestD = 1.1;
+    let behind = false;
+    for (const m of this.monsters.values()) {
+      const l = m.interp.latest;
+      const d = Math.hypot(l.x - x, l.y - y);
+      if (d >= bestD) continue;
+      bestD = d;
+      id = m.id;
+      behind = Math.abs(angleDiff(m.a, Math.atan2(l.y - this.py, l.x - this.px))) <= Math.PI / 3;
+    }
+    if (!id || Math.hypot(x - this.px, y - this.py) > reach) return;
     this.pending = null;
-    switch (p.trait.kind) {
+    const now = performance.now();
+    this.targetId = id;
+    this.targetAt = this.lastCombatAt = now;
+    if (p.heavy) this.shake(0.07);
+    switch (p.trait?.kind) {
       case 'sunder':
         this.fx.sparkle(x, y, 0.6, 7, '#b8c4d4', 3.4);
         break;
@@ -2927,7 +3043,7 @@ export class Game implements Scene {
         this.fx.sparkle(x, y, 0.1, 9, '#c8b08a', 2.6);
         break;
       case 'backstab':
-        if (p.behind) this.fx.sparkle(x, y, 0.6, 12, '#ff4a5a', 3.4);
+        if (behind) this.fx.sparkle(x, y, 0.6, 12, '#ff4a5a', 3.4);
         break;
       case 'reload':
         this.fx.sparkle(x, y, 0.5, 10, '#ffe9b0', 4);
@@ -2944,34 +3060,6 @@ export class Game implements Scene {
         break;
       default:
         break;
-    }
-  }
-
-  private tryHit(id: string, x: number, y: number, monster = false, charge = 0): void {
-    const now = performance.now();
-    const held = this.held;
-    if (now < this.hitReadyAt) return;
-    if (now - this.lastHitAt < this.hitSec(held) * 1000 + 30) return;
-    const ws = this.weapon;
-    const cost = monster ? ws.stamina : HIT_STAMINA_COST;
-    if (this.me.stamina < cost) {
-      this.warn('⚡ Bạn đã kiệt sức — hãy nghỉ một chút');
-      return;
-    }
-    this.lastHitAt = now;
-    this.slowUntil = now + ATTACK_SLOW_SEC * 1000;
-    this.me.stamina -= cost; // optimistic until the next snapshot
-    const ranged = monster ? ws.ranged : null;
-    if (ranged?.ammo) removeItem(this.me.inv, ranged.ammo, 1); // the shot's arrow, optimistic too (staff: none)
-    const charging = monster && ws.trait?.kind === 'charge';
-    this.deps.send(charging ? { t: 'hit', id, charge: Math.round(charge * 100) / 100 } : { t: 'hit', id });
-    if (monster) this.traitSwing(ws.trait, id, x, y, now, charge);
-    this.self.swingAt = now;
-    this.faceOverride = { a: Math.atan2(y - this.py, x - this.px), until: now + Math.max(220, ws.animMs) };
-    if (monster) {
-      this.targetId = id;
-      this.targetAt = now;
-      this.lastCombatAt = now;
     }
   }
 
@@ -3001,9 +3089,9 @@ export class Game implements Scene {
   /** Why the skill in a bar slot cannot be cast now, cooldown aside (null = it can). */
   private skillReason(id: SkillId, rank: number): string | null {
     if (this.me.dead) return 'Bạn đã gục ngã';
-    if (rank <= 0) return 'Chưa học kỹ năng này (J)';
+    if (rank <= 0) return 'Chưa học kỹ năng này ([[skills]])';
     const d = this.ownSkill(id);
-    if (!skillAllowed(id, this.me.line ?? [])) return d.tree === 'common' ? 'Không dùng được' : `Chỉ lớp ${CLASSES[d.tree].name} dùng được`;
+    if (!ART_IDS.has(id) && !skillAllowed(id, this.me.line ?? [])) return d.tree === 'common' ? 'Không dùng được' : `Chỉ lớp ${CLASSES[d.tree].name} dùng được`;
     const ws = this.weapon;
     if (d.needs === 'bow' && (!ws.ranged || ws.ranged.magic)) return 'Cần cầm cung hoặc nỏ 🏹';
     if (d.needs === 'staff' && !ws.ranged?.magic) return 'Cần cầm vũ khí phép 🔮';
@@ -3029,6 +3117,7 @@ export class Game implements Scene {
 
   /** The own version of a skill (class upgrades, the ascension's bonus for the first ultimate). */
   private ownSkill(id: SkillId): OwnSkill {
+    if (ART_IDS.has(id)) return WEAPON_ARTS[id.slice(3) as WeaponCat] as OwnSkill;
     return barSkill(id, this.me.skillBar ?? [], this.me.line ?? [], this.me.asc ?? []);
   }
 
@@ -3049,16 +3138,25 @@ export class Game implements Scene {
     return skillCooldown(d, rank, this.powerStats, skillDamageType(d, r ? (r.magic ? 'magic' : 'ranged') : 'melee'));
   }
 
-  /** HUD view of every skill bar slot. */
+  /** Skill in a bar slot (ART_SLOT = the art of the held weapon) and its rank. */
+  private slotSkill(slot: number): { id: SkillId | null; rank: number } {
+    if (slot === ART_SLOT) {
+      const cat = this.weapon.cat;
+      return cat ? { id: WEAPON_ARTS[cat].id, rank: artRank(this.me.level) } : { id: null, rank: 0 };
+    }
+    const id = this.me.skillBar?.[slot] ?? null;
+    return id && SKILLS[id] ? { id, rank: this.me.skills?.[id] ?? 0 } : { id: null, rank: 0 };
+  }
+
+  /** HUD view of the weapon art, then of every skill bar slot. */
   private skillViews(now: number): SkillSlotView[] {
     const out: SkillSlotView[] = [];
-    for (let i = 0; i < SKILL_BAR_SIZE; i++) {
-      const id = this.me.skillBar?.[i] ?? null;
-      if (!id || !SKILLS[id]) {
+    for (let i = ART_SLOT; i < SKILL_BAR_SIZE; i++) {
+      const { id, rank } = this.slotSkill(i);
+      if (!id) {
         out.push({ id: null, def: null, poor: false, rank: 0, cd: 0, cdMax: 1, reason: null, cost: '' });
         continue;
       }
-      const rank = this.me.skills?.[id] ?? 0;
       const cd = this.skillCdLeft(id, now);
       const def = this.ownSkill(id);
       out.push({
@@ -3111,19 +3209,18 @@ export class Game implements Scene {
     return best;
   }
 
-  /** Q / Z / X (or a click on the HUD slot): cast the skill in bar slot `slot` at the mouse / the target. */
+  /** A skill key (or a click on the HUD slot): casts bar slot `slot` (ART_SLOT = weapon art) now, or right after the running action. */
   private castSkill(slot: number): void {
     const now = performance.now();
-    if (!this.canAct || slot < 0 || slot >= SKILL_BAR_SIZE) return;
+    if (!this.canAct || slot < ART_SLOT || slot >= SKILL_BAR_SIZE) return;
     if (this.tradePanel.isOpen) return;
-    const id = this.me.skillBar?.[slot] ?? null;
-    if (!id || !SKILLS[id]) {
+    const { id, rank } = this.slotSkill(slot);
+    if (!id) {
       this.skillBar.pressed(slot, false);
-      this.warn('Ô kỹ năng trống: mở bảng Kỹ năng (J) để học và gắn kỹ năng');
+      this.warn(slot === ART_SLOT ? 'Cầm vũ khí để dùng kỹ năng vũ khí' : 'Ô kỹ năng trống: mở bảng Kỹ năng ([[skills]]) để học và gắn kỹ năng');
       return;
     }
     const d = this.ownSkill(id);
-    const rank = this.me.skills?.[id] ?? 0;
     const reason = this.skillReason(id, rank);
     if (reason) {
       this.skillBar.pressed(slot, false);
@@ -3137,10 +3234,15 @@ export class Game implements Scene {
       return;
     }
     if (now - this.lastSkillSendAt < 150) return;
+    this.combat.cast(() => this.sendCast(slot, id, rank));
+  }
 
-    // Aim: the mouse ground point, else 2 tiles ahead along the facing.
-    let ax = this.input.mouseIn ? this.mouseWX : this.px + Math.cos(this.pa) * 2;
-    let ay = this.input.mouseIn ? this.mouseWY : this.py + Math.sin(this.pa) * 2;
+  private sendCast(slot: number, id: SkillId, rank: number): void {
+    const now = performance.now();
+    if (!this.canAct || this.slotSkill(slot).id !== id) return;
+    const d = this.ownSkill(id);
+    // Aim: the cursor (fingers: the nearest monster), else 2 tiles ahead along the facing.
+    let { x: ax, y: ay } = this.aimPoint(Math.max(d.range, 3));
     let target: string | undefined;
     if (d.target === 'enemy') {
       const t = this.skillTarget(id);
@@ -3166,7 +3268,7 @@ export class Game implements Scene {
     this.optimisticCd.clear();
     this.optimisticCd.set(id, now + own * 1000);
     this.cdMax.set(id, own);
-    for (const other of this.me.skillBar ?? []) {
+    for (const other of [...(this.me.skillBar ?? []), this.slotSkill(ART_SLOT).id]) {
       if (!other || other === id || this.skillCdLeft(other, now) >= SKILL_GCD_SEC) continue;
       this.optimisticCd.set(other, now + SKILL_GCD_SEC * 1000);
       this.cdMax.set(other, SKILL_GCD_SEC);
@@ -3174,10 +3276,12 @@ export class Game implements Scene {
     this.optimisticUntil = now + SKILL_OPTIMISTIC_MS;
     this.self.castAt = now;
     this.self.castSkill = id;
+    this.self.act = null;
+    this.gathering = null;
+    this.combat.casting(d.castMs / 1000);
+    play('cast');
     if (d.target !== 'self' && d.target !== 'minions') {
       this.faceOverride = { a: Math.atan2(ay - this.py, ax - this.px), until: now + Math.max(220, d.castMs) };
-      this.slowUntil = now + ATTACK_SLOW_SEC * 1000;
-      this.hitReadyAt = now + this.hitSec() * 1000;
     }
     if (target) {
       this.targetId = target;
@@ -3243,11 +3347,9 @@ export class Game implements Scene {
         });
       }
     }
-    if (now < this.slowUntil && !this.me.dead) {
-      out.push({ key: 'slow', icon: '🐢', text: 'Chậm', cls: 'info', tip: `Vừa đánh: chạy còn ${Math.round(ATTACK_SLOW_MULT * 100)}% tốc độ trong ${ATTACK_SLOW_SEC} giây` });
-    }
-    if (this.sprint.active) out.push({ key: 'sprint', icon: '🏃', text: 'Chạy nhanh', cls: 'info', tip: `Giữ Shift: chạy nhanh ×${SPRINT_MULT}, tốn ${Math.round(SPRINT_STAMINA_FRAC * 100)}% thể lực mỗi giây` }); // agent W
-    if (!this.me.dead && this.me.stamina < 1) out.push({ key: 'tired', icon: '💨', text: 'Kiệt sức', cls: 'bad', tip: 'Hết thể lực: không đánh được. Nghỉ, ăn hoặc uống nước (F).' });
+    if (!this.me.dead && this.combat.riposteUntil > t) out.push({ key: 'riposte', icon: '⚡', text: 'Phản công', cls: 'good', tip: 'Vừa phản đòn: nhát đánh kế tiếp mạnh hơn 60%' });
+    if (this.sprint.active) out.push({ key: 'sprint', icon: '🏃', text: 'Chạy nhanh', cls: 'info', tip: `Giữ [[sprint]]: chạy nhanh ×${SPRINT_MULT}, tốn ${Math.round(SPRINT_STAMINA_FRAC * 100)}% thể lực mỗi giây` }); // agent W
+    if (!this.me.dead && this.me.stamina < 1) out.push({ key: 'tired', icon: '💨', text: 'Kiệt sức', cls: 'bad', tip: 'Hết thể lực: không đánh được. Nghỉ, ăn hoặc uống nước.' });
     return out;
   }
 
@@ -3270,6 +3372,38 @@ export class Game implements Scene {
     return monD < 2.5 ? { boss } : {};
   }
 
+  /** Sounds of combat effects; a block or parry on the own spot also tells the prediction. */
+  private fxSound(m: Extract<S2C, { t: 'fx' }>): void {
+    const d = Math.hypot(m.x - this.px, m.y - this.py);
+    const own = d < (m.kind === 'parry' ? 1.6 : 0.8);
+    switch (m.kind) {
+      case 'block':
+        play('block', d);
+        if (own) this.combat.guarded(false);
+        return;
+      case 'parry':
+        play('parry', d);
+        if (own && this.combat.guarding) {
+          this.combat.guarded(true);
+          this.shake(0.06);
+        }
+        return;
+      case 'guardbreak':
+        play('guardbreak', d);
+        if (own) this.shake(0.14);
+        return;
+      case 'perfect':
+        play('perfect', d);
+        return;
+      case 'stagger':
+        play('stagger', d);
+        return;
+      case 'reaction':
+        play('weak', d);
+        return;
+    }
+  }
+
   /** Rate-limited error toast for repeated actions. */
   private warn(text: string): void {
     const now = performance.now();
@@ -3280,11 +3414,16 @@ export class Game implements Scene {
 
   // ================================================================ interaction (E / right click)
 
-  /** E / right click. */
+  /** A panel of something in the world is open: interact closes it. */
+  private usePanelOpen(): boolean {
+    return this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen || this.waystonePanel.isOpen || this.structPanel.isOpen || this.stationPanel.isOpen;
+  }
+
+  /** The interact key (pressInteract), a tap on something, or the right button with bare hands. */
   private interact(fromMouse = false): void {
     if (!this.canAct || this.tradeBusy()) return;
     if (this.placing || this.arranging) return;
-    if (this.chestPanel.isOpen || this.panels.house.isOpen || this.gatePanel.isOpen || this.waystonePanel.isOpen || this.structPanel.isOpen || this.stationPanel.isOpen) {
+    if (this.usePanelOpen()) {
       this.closePanels();
       return;
     }
@@ -3366,7 +3505,7 @@ export class Game implements Scene {
     if (pt && (pt.down || item) && (pt.down || pt.dist <= talk)) {
       const def = item ? ITEMS[item.item] : null;
       const first = ITEMS[NPC_HELP_ITEMS[0].item];
-      const text = def ? `E: ${pt.down ? 'cứu dậy' : 'băng bó'} · dùng ${def.icon} ${def.name}` : `🆘 Cần ${first.icon} ${first.name} hoặc thuốc để cứu`;
+      const text = def ? `[[interact]]: ${pt.down ? 'cứu dậy' : 'băng bó'} · dùng ${def.icon} ${def.name}` : `🆘 Cần ${first.icon} ${first.name} hoặc thuốc để cứu`;
       this.careHint = { id: pt.n.id, kind: 'npc', text, ok: !!def, dist: pt.dist, e: true };
       return;
     }
@@ -3376,7 +3515,7 @@ export class Game implements Scene {
     const ok = cost.every((c) => c.have >= c.need);
     const e = fx.dist <= talk;
     const list = cost.map((c) => `${ITEMS[c.item].icon} ${c.need}${c.have < c.need ? ` (có ${c.have})` : ''}`).join('  ');
-    this.careHint = { id: fx.f.id, kind: 'fixture', text: ok ? `${e ? 'E / R' : 'R'}: sửa · ${list}` : `🔧 Thiếu đồ sửa: ${list}`, ok, dist: fx.dist, e };
+    this.careHint = { id: fx.f.id, kind: 'fixture', text: ok ? `[[${e ? 'interact' : 'repair'}]]: sửa · ${list}` : `🔧 Thiếu đồ sửa: ${list}`, ok, dist: fx.dist, e };
   }
 
   /** E / R on careHint: C2S npcHelp / fixtureRepair, or why not. */
@@ -3520,7 +3659,7 @@ export class Game implements Scene {
         this.deps.send({ t: 'dungeonLeave' });
       } else {
         this.leaveEAt = now;
-        toast('🌀 Bấm E lần nữa để rời hầm ngục', 'info', LEAVE_E_MS);
+        toast('🌀 Bấm [[interact]] lần nữa để rời hầm ngục', 'info', LEAVE_E_MS);
       }
       return;
     }
@@ -3639,7 +3778,7 @@ export class Game implements Scene {
     const h = this.repairHint();
     if (!h) return null;
     const need = (Object.entries(HOUSE_REPAIR) as [ItemId, number][]).map(([it, q]) => [it, Math.max(1, Math.ceil((q * (h.max - h.hp) * this.effects.repairCostMult) / 100))] as const);
-    return { key: 'R', verb: 'Sửa nhà', name: `❤ ${h.hp}/${h.max}`, note: need.map(([it, q]) => `${q} ${ITEMS[it].icon}`).join(' '), ok: need.every(([it]) => countItem(this.me.inv, it) > 0) };
+    return { key: 'repair', verb: 'Sửa nhà', name: `❤ ${h.hp}/${h.max}`, note: need.map(([it, q]) => `${q} ${ITEMS[it].icon}`).join(' '), ok: need.every(([it]) => countItem(this.me.inv, it) > 0) };
   }
 
   /** M / map menu / minimap click: the big map (atlasUi when available, else the minimap's panel). */
@@ -3670,6 +3809,13 @@ export class Game implements Scene {
       this.me.sel = slot;
       this.pendingSel = { slot, at: performance.now() };
     }
+  }
+
+  /** A hotbar key or click: food, medicine, scrolls are used at once; everything else goes into the hand. */
+  private hotSlot(slot: number): void {
+    const s = this.me.inv[slot];
+    if (s && usable(s.item)) this.useSlot(slot);
+    else this.selectSlot(slot);
   }
 
   private useSlot(slot: number): void {
@@ -3712,57 +3858,33 @@ export class Game implements Scene {
     return 'sea';
   }
 
-  /** A fresh water tile within DRINK_RANGE (drinking, filling bottles). */
-  private get nearWater(): boolean {
-    return this.waterNear(DRINK_RANGE) === 'fresh';
+  /**
+   * What the interact key does at the water: the rod or bottle in the hand first, then drinking when thirsty, then a rod or a bottle of the
+   * hotbar (it is taken into the hand).
+   */
+  private waterUse(): WaterUse | null {
+    if (this.me.fishing !== undefined) return null;
+    const near = this.waterNear(DRINK_RANGE) === 'fresh';
+    const fish = this.waterNear(FISH_RANGE) === 'fresh';
+    const me = this.me;
+    if (this.held && ITEMS[this.held].rod) return fish ? { k: 'fish' } : null;
+    if (near && this.held === 'empty_bottle') return { k: 'fill' };
+    if (near && ((me.thirst ?? 0) < (me.maxThirst ?? 0) * 0.9 || me.stamina < me.maxStamina * 0.5)) return { k: 'drink' };
+    for (let i = 0; i < HOTBAR_SIZE; i++) {
+      const it = me.inv[i]?.item;
+      if (it && ITEMS[it].rod && fish) return { k: 'fish', slot: i };
+      if (it === 'empty_bottle' && near) return { k: 'fill', slot: i };
+    }
+    return null;
   }
 
-  /**
-   * F, in order: a fishing rod near a lake → fish; empty bottles near a lake → fill them (C2S drink); the held food,
-   * drink, medicine, blueprint, tent → use; otherwise drink straight from a lake (untreated: may make you sick).
-   */
-  private useOrDrink(): void {
-    const held = this.held;
-    const d = held ? ITEMS[held] : null;
+  private useWater(w: WaterUse): void {
     const now = performance.now();
-    if (d?.rod) {
-      const w = this.waterNear(FISH_RANGE);
-      if (w !== 'fresh') {
-        this.warn(w === 'sea' ? '🌊 Biển không câu được: tìm hồ, sông trong đất liền' : '🎣 Đứng sát hồ, sông để câu cá');
-        return;
-      }
-      if (this.me.fishing !== undefined) {
-        this.warn('🎣 Đang câu: đứng yên chờ cá cắn câu');
-        return;
-      }
+    if (w.slot !== undefined) this.selectSlot(w.slot);
+    if (w.k === 'fish') {
       if (now - this.lastFishAt < 800) return;
       this.lastFishAt = now;
       this.deps.send({ t: 'fish' });
-      return;
-    }
-    const water = this.waterNear(DRINK_RANGE);
-    if (held === 'empty_bottle') {
-      if (water !== 'fresh') {
-        this.warn(water === 'sea' ? '🌊 Nước biển mặn: tìm hồ, sông trong đất liền để múc nước' : '🍶 Đứng sát hồ, sông và bấm F để múc nước vào bình');
-        return;
-      }
-      if (now - this.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
-      this.lastDrinkAt = now;
-      this.deps.send({ t: 'drink' });
-      return;
-    }
-    if (held && usable(held)) {
-      this.useSlot(this.me.sel);
-      return;
-    }
-    if (water !== 'fresh') {
-      if (water === 'sea') this.warn('🌊 Nước biển mặn, không uống được');
-      else this.useSlot(this.me.sel);
-      return;
-    }
-    const me = this.me;
-    if (me.stamina >= me.maxStamina && (me.thirst ?? 0) >= (me.maxThirst ?? 0)) {
-      this.warn('💧 Bạn không khát');
       return;
     }
     if (now - this.lastDrinkAt < DRINK_COOLDOWN_SEC * 1000) return;
@@ -3789,17 +3911,19 @@ export class Game implements Scene {
     if (e) out.push(e);
     const r = this.repairLine();
     if (r) out.push(r);
-    const f = this.drinkHint();
-    if (f) {
-      const m = /^(\S+)\s+F:\s*(.*)$/u.exec(f);
-      out.push(m ? { key: 'F', verb: `${m[1]} ${m[2]}` } : { key: '', verb: f });
-    }
-    const h = this.hover;
-    if (!e && h?.kind === 'node' && h.inRange) {
-      const def = NODES[h.node.kind];
-      const tool = def.tool;
-      const has = !tool || !!ITEMS[this.held ?? 'wood']?.gather?.[h.node.kind];
-      out.push({ key: '🖱', verb: 'Thu thập', name: def.name, ok: has, note: has ? undefined : `cần ${ITEMS[tool!].icon} ${ITEMS[tool!].name}` });
+    if (this.me.fishing !== undefined) out.push({ key: '', verb: '🎣 Đang câu cá… đứng yên chờ cá cắn câu (di chuyển để thôi)' });
+    const plan = this.interactPlan();
+    if (plan?.k === 'gather') {
+      // The node under the cursor wins over what E would open.
+      if (e) out.shift();
+      out.unshift({ key: 'hold', verb: 'Thu thập', name: NODES[plan.node.kind].name });
+    } else if (plan?.k === 'water') {
+      const verb = { fish: '🎣 Thả câu', fill: '🍶 Múc nước vào bình', drink: '💧 Uống nước' }[plan.do.k];
+      out.push({ key: 'interact', verb, note: plan.do.k === 'fish' ? undefined : 'nước chưa lọc' });
+    } else if (!plan) {
+      const need = this.nearestNode().need;
+      const tool = need && NODES[need.kind].tool;
+      if (tool) out.push({ key: 'interact', verb: 'Thu thập', name: NODES[need.kind].name, ok: false, note: `cần ${ITEMS[tool].icon} ${ITEMS[tool].name}` });
     }
     return out.slice(0, 2);
   }
@@ -3811,8 +3935,8 @@ export class Game implements Scene {
     if (dg) {
       const ex = this.distToTile(dg.exit.x, dg.exit.y);
       const st = dg.stairs ? this.distToTile(dg.stairs.x, dg.stairs.y) : Infinity;
-      if (st <= R && st <= ex) return dg.cleared ? { key: 'E', verb: 'Xuống tầng', name: `${dg.floor + 1}` } : { key: 'E', verb: 'Cầu thang', note: '🔒 hạ Chúa hầm ngục trước', ok: false };
-      if (ex <= R) return { key: 'E', verb: dg.lair ? 'Rời ổ quái' : 'Rời hầm ngục', note: 'bấm 2 lần' };
+      if (st <= R && st <= ex) return dg.cleared ? { key: 'interact', verb: 'Xuống tầng', name: `${dg.floor + 1}` } : { key: 'interact', verb: 'Cầu thang', note: '🔒 hạ Chúa hầm ngục trước', ok: false };
+      if (ex <= R) return { key: 'interact', verb: dg.lair ? 'Rời ổ quái' : 'Rời hầm ngục', note: 'bấm 2 lần' };
       return null;
     }
     const room = this.world.room;
@@ -3822,13 +3946,13 @@ export class Game implements Scene {
       const why = this.doorBlock(door);
       const own = door.core?.owner === this.status.username;
       const name = door.site ? door.site.name : own ? '🏠 Nhà của bạn' : `🏠 Nhà của ${this.nameOf(door.core.owner)}`;
-      return { key: 'E', verb: 'Vào', name, ok: !why, note: why ? `🔒 ${why}` : undefined };
+      return { key: 'interact', verb: 'Vào', name, ok: !why, note: why ? `🔒 ${why}` : undefined };
     }
     const cands: { dist: number; line: PromptLine }[] = [];
     for (const l of this.atlas.lairs.values()) {
       if (l.hidden) continue;
       const d = Math.min(this.distToTile(l.x, l.y), l.status === 'cleared' ? this.distToTile(l.x + 1, l.y + 1) : Infinity);
-      if (d <= R) cands.push({ dist: d, line: { key: 'E', verb: l.claimable ? 'Nhận rương thưởng' : l.status === 'cleared' ? 'Vào hầm ngục' : 'Vào ổ quái', name: l.name } });
+      if (d <= R) cands.push({ dist: d, line: { key: 'interact', verb: l.claimable ? 'Nhận rương thưởng' : l.status === 'cleared' ? 'Vào hầm ngục' : 'Vào ổ quái', name: l.name } });
     }
     const care = this.careHint?.e ? this.careHint : null;
     if (care) cands.push({ dist: care.kind === 'npc' ? -1 : care.dist, line: this.careLine(care) });
@@ -3839,30 +3963,30 @@ export class Game implements Scene {
     }
     for (const n of this.atlas.notes.values()) {
       const d = this.distToTile(n.x, n.y);
-      if (d <= R) cands.push({ dist: d, line: { key: 'E', verb: 'Đọc ghi chép', name: '📜' } });
+      if (d <= R) cands.push({ dist: d, line: { key: 'interact', verb: 'Đọc ghi chép', name: '📜' } });
     }
     const br = this.brokenBridgeNear();
-    if (br) cands.push({ dist: br.dist + 0.5, line: { key: 'E', verb: 'Sửa cầu gãy' } });
+    if (br) cands.push({ dist: br.dist + 0.5, line: { key: 'interact', verb: 'Sửa cầu gãy' } });
     for (const l of this.atlas.locations.values()) {
       if (l.kind !== 'waystone') continue;
       const d = Math.hypot(l.x + 0.5 - this.px, l.y + 0.5 - this.py);
       if (d > WAYSTONE_RANGE) continue;
       const z = zoneAt(l.x + 0.5, l.y + 0.5, this.world.w, this.world.h);
       const on = (this.me.waystones ?? []).includes(z);
-      cands.push({ dist: d, line: { key: 'E', verb: on ? 'Dịch chuyển' : 'Kết nối cột đá', name: `${ZONES[z].icon} ${ZONES[z].name}`, ok: on || this.me.level >= ZONES[z].gate } });
+      cands.push({ dist: d, line: { key: 'interact', verb: on ? 'Dịch chuyển' : 'Kết nối cột đá', name: `${ZONES[z].icon} ${ZONES[z].name}`, ok: on || this.me.level >= ZONES[z].gate } });
     }
     if (cands.length) {
       cands.sort((a, b) => a.dist - b.dist);
       return cands[0].line;
     }
-    if (this.nearestGate()) return { key: 'E', verb: 'Vào hầm ngục' };
+    if (this.nearestGate()) return { key: 'interact', verb: 'Vào hầm ngục' };
     const ht = this.hoverTreasure ? this.treasures.visible.get(this.hoverTreasure) : undefined;
-    if (ht) return { key: 'E', verb: 'Mở', name: HUD_TREASURES[ht.tier]?.name ?? 'Rương', ok: this.distToTile(ht.x, ht.y) <= R, note: this.distToTile(ht.x, ht.y) <= R ? undefined : 'lại gần hơn' };
+    if (ht) return { key: 'interact', verb: 'Mở', name: HUD_TREASURES[ht.tier]?.name ?? 'Rương', ok: this.distToTile(ht.x, ht.y) <= R, note: this.distToTile(ht.x, ht.y) <= R ? undefined : 'lại gần hơn' };
     const h = this.hover;
     if (h && h.kind === 'building' && h.b.type !== 'core') return h.inRange ? this.buildingLine(h.b) : { ...this.buildingLine(h.b), ok: false, note: 'lại gần hơn' };
     const near = this.nearestInteractable();
     const tr = this.treasures.nearest(this.px, this.py);
-    if (tr && (!near || tr.dist < near.dist)) return { key: 'E', verb: 'Mở', name: HUD_TREASURES[tr.tier]?.name ?? 'Rương' };
+    if (tr && (!near || tr.dist < near.dist)) return { key: 'interact', verb: 'Mở', name: HUD_TREASURES[tr.tier]?.name ?? 'Rương' };
     if (near) return this.buildingLine(near.b);
     return null;
   }
@@ -3871,7 +3995,7 @@ export class Game implements Scene {
   private buildingLine(b: BuildingState): PromptLine {
     const locked = this.locked(b);
     const foreign = b.owner && b.owner !== this.status.username;
-    return { key: 'E', verb: this.buildingVerb(b), name: this.buildingName(b), ok: locked ? false : undefined, note: locked ? '🔒 chưa chia sẻ với bạn' : foreign ? '🤝 dùng chung' : undefined };
+    return { key: 'interact', verb: this.buildingVerb(b), name: this.buildingName(b), ok: locked ? false : undefined, note: locked ? '🔒 chưa chia sẻ với bạn' : foreign ? '🤝 dùng chung' : undefined };
   }
 
   private buildingName(b: BuildingState): string {
@@ -3942,20 +4066,6 @@ export class Game implements Scene {
     };
   }
 
-  /** Bottom hint: fishing in progress; rod / empty bottle / thirst near a lake (only when F would do that). */
-  private drinkHint(): string | null {
-    const me = this.me;
-    if (!this.canAct) return null;
-    if (me.fishing !== undefined) return '🎣 Đang câu cá… đứng yên chờ cá cắn câu (di chuyển để thôi)';
-    const held = this.held;
-    if (held && ITEMS[held].rod) return this.waterNear(FISH_RANGE) === 'fresh' ? '🎣 F: thả câu' : null;
-    if (!this.nearWater) return null;
-    if (held === 'empty_bottle') return '🍶 F: múc nước vào bình (nước chưa lọc)';
-    if (held && usable(held)) return null;
-    if (me.stamina >= me.maxStamina && (me.thirst ?? 0) >= (me.maxThirst ?? 0)) return null;
-    return '💧 F: uống nước hồ (chưa lọc, có thể đau bụng)';
-  }
-
   // ================================================================ survival: sleep, structures, placement
 
   private sleep(): void {
@@ -3994,7 +4104,7 @@ export class Game implements Scene {
     this.placing = type;
     this.placeAt = this.touch ? [this.px, this.py - 1.5] : null;
     this.placeRot = 0;
-    this.input.leftDown = false;
+    this.dropInput();
     this.ghost.show(type, !!this.world.room);
   }
 
@@ -4004,7 +4114,7 @@ export class Game implements Scene {
     this.closePanels();
     this.arranging = true;
     this.takeArm = null;
-    this.input.leftDown = false;
+    this.dropInput();
   }
 
   /** Esc / right click: put a lifted piece back, else leave placing and rearranging. */
@@ -4204,7 +4314,7 @@ export class Game implements Scene {
     this.placeAt = null;
     this.placeRot = b.rot ?? 0;
     this.takeArm = null;
-    this.input.leftDown = false;
+    this.dropInput();
     this.ghost.show(b.type, true);
     if (this.renderer instanceof RoomRenderer) this.renderer.movingId = b.id;
   }
@@ -4269,28 +4379,32 @@ export class Game implements Scene {
 
   // ================================================================ input handlers
 
-  private onKeyDown(e: KeyboardEvent): void {
-    const code = e.code;
-    if (code === 'Space' || code === 'Tab' || code.startsWith('Arrow')) e.preventDefault();
-    const a = document.activeElement;
-    if (a instanceof HTMLButtonElement) a.blur(); // Space / Enter must not re-click the last pressed button
+  /** Every key and mouse button (game/input.ts); what it means is in game/bindings.ts. */
+  private onPress(code: string, e?: KeyboardEvent): void {
+    wakeSound();
+    const act = actionOf(code);
+    if (e) {
+      // Ctrl+R, Ctrl+C…: the browser's, unless Ctrl itself plays the game.
+      if ((e.ctrlKey || e.metaKey) && !code.startsWith('Control') && !actionOf('ControlLeft')) return;
+      if (act || code === 'Space' || code === 'Tab' || code.startsWith('Arrow')) e.preventDefault();
+      const a = document.activeElement;
+      if (a instanceof HTMLButtonElement) a.blur(); // Space / Enter must not re-click the last pressed button
+    }
 
     if (code === 'Enter' || code === 'NumpadEnter') {
-      e.preventDefault();
+      e?.preventDefault();
       this.chat.open();
       return;
     }
-    if (e.repeat) return;
+    if (e?.repeat) return;
     // Asleep: any key wakes (and does nothing else).
     if (this.me.sleeping && !this.picker.isOpen && !this.me.dead) {
       this.wake();
       return;
     }
     if (this.wheel.isOpen) {
-      if (code === 'Space') {
-        e.preventDefault();
-        this.wheel.pressKey();
-      } else if (code === 'Escape') this.wheel.later();
+      if (code === 'Space') this.wheel.pressKey();
+      else if (code === 'Escape') this.wheel.later();
       return;
     }
     if (this.picker.isOpen) {
@@ -4310,85 +4424,87 @@ export class Game implements Scene {
       this.closePanels();
       return;
     }
-    switch (code) {
-      case 'KeyH':
-        this.togglePanel('help');
-        return;
-      case 'KeyT':
-        this.togglePanel('talents');
-        return;
-      case 'KeyJ':
-        this.togglePanel('skills');
-        return;
-      case 'KeyO':
-        this.togglePanel('character');
-        return;
-      case 'KeyG':
-        this.togglePanel('town');
-        return;
-      case 'KeyP':
-        this.togglePanel('players');
-        return;
-      case 'KeyK':
-        this.togglePanel('market');
-        return;
-      case 'KeyB':
-        this.togglePanel('shop');
-        return;
-      case 'KeyM':
-        this.toggleMap();
-        return;
-      case 'KeyN':
-        this.togglePanel('journal');
-        return;
-      case 'KeyY':
-        this.togglePanel('bestiary');
-        return;
-      case 'KeyL':
-        this.toggleQuests();
-        return;
-      case 'KeyU':
-        this.togglePanel('social');
-        return;
-    }
     // A date scene waits for a reply: 1–3 answer it (only then).
     if (code.startsWith('Digit') && this.panels.npc instanceof NpcPanel && this.panels.npc.replyKey(Number(code.slice(5)))) return;
-    if (!this.canAct) return;
-
-    // Placing and rearranging own R (turn) and X (take back).
-    if (this.placing || this.arranging) {
+    // Placing and rearranging own the mouse buttons, R (turn) and X (take back).
+    if ((this.placing || this.arranging) && this.canAct) {
+      if (code === 'Mouse0' || code === 'Mouse2') return this.placeClick(code === 'Mouse0');
       if (code === 'KeyR') return this.rotatePlace();
       if (code === 'KeyX' && this.arranging) return this.takeBack();
+      if (act === 'attack' || act === 'guard' || act === 'dodge' || act === 'art' || act?.startsWith('skill') && act !== 'skills') return;
     }
+    if (act) this.doAction(act);
+  }
 
-    const skillSlot = (SKILL_KEYS as readonly string[]).indexOf(code);
-    if (skillSlot >= 0) {
-      this.castSkill(skillSlot);
-      return;
+  private onRelease(code: string): void {
+    const act = actionOf(code);
+    if (act === 'attack') this.combat.releaseAttack();
+    else if (act === 'guard') this.combat.releaseGuard();
+    else if (act === 'interact') this.gathering = null;
+  }
+
+  private doAction(act: Action): void {
+    switch (act) {
+      case 'help':
+      case 'talents':
+      case 'skills':
+      case 'character':
+      case 'town':
+      case 'players':
+      case 'market':
+      case 'shop':
+      case 'journal':
+      case 'bestiary':
+      case 'social':
+        return this.togglePanel(act);
+      case 'map':
+        return this.toggleMap();
+      case 'quests':
+        return this.toggleQuests();
     }
-    if (code.startsWith('Digit')) {
-      const n = Number(code.slice(5));
-      if (n >= 1 && n <= HOTBAR_SIZE) this.selectSlot(n - 1);
-      return;
+    if (!this.canAct) return;
+    switch (act) {
+      case 'inventory':
+      case 'build':
+        return this.togglePanel(act);
+      case 'attack':
+        return this.pressAttack();
+      case 'guard':
+        return this.pressGuard();
+      case 'dodge':
+        return this.combat.pressDodge();
+      case 'interact':
+        return this.pressInteract();
+      case 'repair':
+        return this.quickRepair();
+      case 'art':
+        return this.castSkill(ART_SLOT);
+      case 'skill1':
+      case 'skill2':
+      case 'skill3':
+      case 'skill4':
+      case 'skill5':
+        return this.castSkill(Number(act.slice(5)) - 1);
+      case 'hot1':
+      case 'hot2':
+      case 'hot3':
+      case 'hot4':
+      case 'hot5':
+      case 'hot6':
+        return this.hotSlot(Number(act.slice(3)) - 1);
+      case 'swap': {
+        const i = this.weaponSlot(this.me.sel);
+        if (i !== null) this.selectSlot(i);
+      }
     }
-    switch (code) {
-      case 'KeyF':
-        this.useOrDrink();
-        break;
-      case 'KeyE':
-        this.interact();
-        break;
-      case 'KeyR':
-        this.quickRepair();
-        break;
-      case 'KeyI':
-      case 'Tab':
-        this.togglePanel('inventory');
-        break;
-      case 'KeyC':
-        this.togglePanel('build');
-        break;
-    }
+  }
+
+  /** Nothing is held any more: death, a door, a screen over the game, a lost connection. */
+  private dropInput(): void {
+    this.input?.reset();
+    this.combat.reset();
+    this.gathering = null;
+    this.self.act = null;
   }
 
   /** The world point under the pointer now (a tap moves it between two frames). */
@@ -4396,32 +4512,34 @@ export class Game implements Scene {
     if (this.input.mouseIn) [this.mouseWX, this.mouseWY] = this.renderer.screenToWorld(this.input.mouseX, this.input.mouseY);
   }
 
-  private onMouseDown(button: number): void {
-    if (!this.canAct) return;
-    if (this.arranging && !this.placing) {
-      this.syncMouse();
-      if (button === 0) {
-        this.picked = this.arrangeTarget()?.id ?? null;
-        this.liftPiece();
-      }
-      else if (button === 2) this.cancelPlace();
-      return;
-    }
+  /** Mouse button (or finger) while placing or rearranging. */
+  private placeClick(left: boolean): void {
+    this.syncMouse();
+    if (!left) return this.cancelPlace();
     if (this.placing) {
-      this.syncMouse();
-      if (button === 0) {
-        if (this.touch) this.updatePlacement();
-        else this.confirmPlace();
-      } else if (button === 2) this.cancelPlace();
+      if (this.touch) this.updatePlacement();
+      else this.confirmPlace();
       return;
     }
-    if (button === 2) {
-      // Right click = E (hovered house / chest first, else the nearest thing in reach, else the house panel).
-      this.interact(true);
-      return;
-    }
-    if (button !== 0) return;
-    this.hitHover(true);
+    this.picked = this.arrangeTarget()?.id ?? null;
+    this.liftPiece();
+  }
+
+  /** A finger on the world: strike a monster, gather a node while held, open or talk to the rest. */
+  private onTouch(): void {
+    wakeSound();
+    if (this.me.sleeping && !this.me.dead) return this.wake();
+    if (!this.canAct) return;
+    if (this.placing || this.arranging) return this.placeClick(true);
+    this.syncMouse();
+    this.updateHover();
+    const h = this.hover;
+    if (h?.kind === 'monster') this.pressAttack();
+    else if (h?.kind === 'node') {
+      if (!h.inRange) this.warn('Quá xa — hãy lại gần hơn');
+      else if (gatherTool(this.me.inv, h.node.kind) === null) this.warnTool(h.node.kind);
+      else this.gathering = h.node.id;
+    } else if (h || this.hoverTreasure) this.interact(true);
   }
 
   /** Places the square game view (viewSquare) in the window. */
@@ -4432,12 +4550,6 @@ export class Game implements Scene {
     st.height = `${h}px`;
     st.left = `${left}px`;
     st.top = `${top}px`;
-  }
-
-  /** Touch buttons (game/touch.ts): the same path as a real key press. */
-  private pressKey(code: string): void {
-    if (isTyping()) return;
-    this.onKeyDown({ code, repeat: false, preventDefault: () => undefined } as KeyboardEvent);
   }
 
   /** Two-finger zoom: like the wheel, but proportional. */
@@ -4474,6 +4586,9 @@ function angleDiff(a: number, b: number): number {
   else if (d < -Math.PI) d += Math.PI * 2;
   return d;
 }
+
+/** At the water: what the interact key does, and the hotbar slot it takes into the hand first. */
+type WaterUse = { k: 'fish' | 'fill' | 'drink'; slot?: number };
 
 function t0Now(): number {
   return performance.now();

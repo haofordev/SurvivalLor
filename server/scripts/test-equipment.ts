@@ -5,6 +5,7 @@
  *   npx tsx scripts/test-equipment.ts           (from server/; or: npm run test-equipment -w server)
  *   VERBOSE=1 npx tsx scripts/test-equipment.ts
  */
+import { attacker } from './action-lib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -97,13 +98,15 @@ console.warn = quiet(false);
 console.error = quiet(true);
 
 const { World } = await import('../src/world');
+const act = await import('../src/action');
+const { resetAction } = act;
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { generateMap, mulberry32 } = await import('../src/mapgen');
 const { playerFromSave, playerToSave, publicState, refreshEffects, refreshPower } = await import('../src/players');
 const { ALL_PLANS, NPC_SMITH_LEVEL, sanitizeSmith, updateSmithing } = await import('../src/smithing');
 const { damagePlayer, monsterHitsPlayer, setCritRandom } = await import('../src/combat');
-const { chargeOf, noteHeld, setTraitRandom, sunderOf, traitState } = await import('../src/weaponTraits');
+const { noteHeld, setTraitRandom, sunderOf, traitState } = await import('../src/weaponTraits');
 const { levelEquipment, rollEquipment } = await import('../src/worldLevel');
 const { classStarter } = await import('../src/classes');
 const { sanitizeSlots } = await import('../src/util');
@@ -306,7 +309,7 @@ const reset = (level = 100, smith = 100) => {
   p.equip = {};
   p.sel = 0;
   p.status = [];
-  p.lastHitAt = -1e9;
+  resetAction(p);
   refreshEffects(p);
   p.hp = p.eff.maxHp;
   p.stamina = p.eff.maxStamina;
@@ -561,12 +564,8 @@ check('equip / unequip keep quality, durability, rarity, affixes and level', () 
 });
 
 /** One accepted hit; returns the damage dealt. */
-function hit(m: Monster, charge?: number): number {
-  A.p.lastHitAt = -1e9;
-  A.p.stamina = A.p.eff.maxStamina;
-  const hp = m.hp;
-  send(A, { t: 'hit', id: m.id, ...(charge === undefined ? {} : { charge }) });
-  return hp - m.hp;
+function hit(m: Monster, charge?: number, combo = false): number {
+  return attacker(act).attack(game, A.s, A.p, m, { charge, combo });
 }
 /** A strong monster `dx`, `dy` tiles from A. */
 function monAt(kind: MonsterKind, dx: number, dy = 0): Monster {
@@ -582,8 +581,7 @@ const holdItem = (slot: Slot) => {
   A.p.inv[0] = slot;
   A.p.sel = 0;
   refreshPower(A.p);
-  noteHeld(A.p, -1e9);
-  traitState(A.p).combo = 0;
+  noteHeld(A.p);
 };
 const land = () => {
   world.simTime += 2;
@@ -609,6 +607,7 @@ check('durability: −1 per attack that lands (not per monster), 0 = bare hands 
   assert(weak > 0 && weak < dmg && A.p.inv[0]?.item === 'eq_spear_t1' && slotDur(A.p.inv[0]) === 0, `broken hit ${weak} of ${dmg}`);
   assert(hit(monAt('wolf', 40)) === 0, 'far');
   holdItem({ item: 'eq_spear_t1', qty: 1, dur: 3 });
+  game.monsters.clear();
   hit(monAt('wolf', 40));
   assert(slotDur(A.p.inv[0]) === 3, 'a miss wore the weapon');
 });
@@ -629,8 +628,6 @@ check('durability: a monster hit wears every worn defensive piece, not jewels or
   addItem(A.p.inv, 'arrow', 5);
   const far = monAt('brute', 5);
   hit(far);
-  assert(A.p.inv[0]!.dur === undefined, 'worn before landing');
-  land();
   assert(slotDur(A.p.inv[0]) === slotMaxDur(A.p.inv[0]) - 1 && countItem(A.p.inv, 'arrow') === 4, `bow ${json(A.p.inv[0])}`);
 });
 
@@ -742,14 +739,13 @@ check('sword: the third quick hit is ×1.4 and sweeps; a pause starts over', () 
   reset();
   holdItem({ item: 'eq_sword_t3', qty: 1 });
   const m = monAt('brute', 1.2);
-  const side = monAt('brute', 0.9, 0.9);
-  const d = [hit(m), hit(m)];
+  const side = monAt('brute', 0, 1.3); // beside the player: only the wide third swing reaches it
+  const d = [hit(m), hit(m, undefined, true)];
   assert(d[0] === d[1] && side.hp === 1e7, `hits ${d}`);
-  const third = hit(m);
+  const third = hit(m, undefined, true);
   assert(near(third, d[0] * 1.4) && near(1e7 - side.hp, third), `third ${third} of ${d[0]}, side ${1e7 - side.hp}`);
-  assert(hit(m) === d[0], 'fourth');
-  hit(m);
-  traitState(A.p).comboAt = -1e9;
+  assert(hit(m, undefined, true) === d[0], 'fourth');
+  hit(m, undefined, true);
   assert(hit(m) === d[0], 'after a pause');
 });
 
@@ -762,15 +758,16 @@ check('charge: greatsword ×0.8 … ×2 with a sweep at full; the client can not
   const full = hit(m, 1);
   assert(near(full / 2, none / 0.8) && side.hp < 1e7, `none ${none}, full ${full}, side ${side.hp}`);
   assert(hit(m, 50) === full && hit(m, NaN) === none && hit(m, -3) === none, 'nonsense charges');
-  const t = EQ_BASES.greatsword.weapon!.trait;
-  assert(t.kind === 'charge', 'trait');
-  const now = performance.now();
-  noteHeld(A.p);
-  traitState(A.p).heldAt = now - 5000;
-  assert(chargeOf(A.p, t, 1, now, now) < 0.2, 'full charge right after a hit');
-  assert(Math.abs(chargeOf(A.p, t, 1, now - 500, now) - 0.62) < 0.01, 'half a second');
-  traitState(A.p).heldAt = now;
-  assert(chargeOf(A.p, t, 1, now - 5000, now) < 0.2, 'charged another weapon before switching');
+  // The server's own clock: charge 1 asked for after half a second of holding.
+  act.resetAction(A.p);
+  A.p.stamina = A.p.eff.maxStamina;
+  send(A, { t: 'charge', on: true });
+  attacker(act).run(game, 0.5);
+  const hp = m.hp;
+  send(A, { t: 'attack', a: Math.atan2(m.y - A.p.y, m.x - A.p.x), charge: 1 });
+  attacker(act).run(game, 0.6);
+  const half = (hp - m.hp) / (none / 0.8);
+  assert(half > 1.3 && half < 1.65, `half a second gave ×${half}`);
 });
 
 check('bow: full charge pierces one more; crossbow ignores 25 armor; both use arrows', () => {
@@ -871,10 +868,9 @@ check('staff: fire, ice, lightning in turn (jumps to 2 for half); wand cuts runn
   game.monsters.clear();
   holdItem({ item: 'eq_wand_t3', qty: 1 });
   const t = monAt('brute', 3);
-  hit(t);
   const now = world.simTime;
   A.p.skillReady = { whirlwind: now + 60 };
-  land();
+  hit(t);
   assert(Math.abs(A.p.skillReady.whirlwind! - (now + 59.7)) < 1e-6, `cooldown ${A.p.skillReady.whirlwind! - now}`);
   A.p.skillReady = {};
 });
@@ -1031,13 +1027,21 @@ check('dual blades: a hit that lands strikes again once, × second, after the de
   assert(tr.kind === 'twin', 'trait');
   holdItem({ item: 'eq_dual_t1', qty: 1 });
   const m = monAt('brute', 1.1);
-  const first = hit(m);
+  act.resetAction(A.p);
+  A.p.stamina = A.p.eff.maxStamina;
+  send(A, { t: 'attack', a: 0 });
+  const tick = () => {
+    world.simTime += 0.01;
+    act.updateActions(game, 0.01);
+    game.projectiles.update();
+  };
+  for (let i = 0; i < 40 && m.hp === m.maxHp; i++) tick();
+  const first = m.maxHp - m.hp;
   const st = A.p.stamina;
   const dur = slotDur(A.p.inv[0]);
   assert(first > 0, 'no first hit');
   const hp = m.hp;
-  world.simTime += tr.delay / 2;
-  game.projectiles.update();
+  for (let i = 0; i < (tr.delay / 2) * 100; i++) tick();
   assert(m.hp === hp, 'struck before the delay');
   land();
   const second = hp - m.hp;
@@ -1047,7 +1051,9 @@ check('dual blades: a hit that lands strikes again once, × second, after the de
   assert(A.p.stamina === st && slotDur(A.p.inv[0]) === dur && dur === slotMaxDur(A.p.inv[0]) - 1, `stamina ${A.p.stamina}/${st}, dur ${dur}`);
   // Target gone before the second blade: nothing.
   const m2 = monAt('brute', 1.1);
-  hit(m2);
+  act.resetAction(A.p);
+  send(A, { t: 'attack', a: 0 });
+  for (let i = 0; i < 40 && m2.hp === m2.maxHp; i++) tick();
   const hp2 = m2.hp;
   game.monsters.delete(m2.id);
   land();

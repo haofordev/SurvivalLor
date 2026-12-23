@@ -12,7 +12,11 @@
  * Cooldowns are world time (simTime). A cast also starts the weapon's normal hit cooldown.
  */
 import {
+  ART_SLOT,
+  CAST_LOCK_SEC,
   CLASSES,
+  WEAPON_ARTS,
+  artRank,
   ITEMS,
   SKILLS,
   DUPLICATE_FRAGMENTS,
@@ -53,7 +57,8 @@ import { runCast } from './cast';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { classesOf } from './scrollDrops';
-import { usableHeld, type Player } from './players';
+import { mayCast, startCast } from './action';
+import { attackCooldownMult, usableHeld, type Player } from './players';
 import { addPoints, pointsOf, resourceEvent, takePoints } from './resource';
 import { sinceCombat } from './classes';
 import { giveMastery } from './mastery';
@@ -76,6 +81,15 @@ export function skillSelfState(p: Player, now: number): Pick<SelfState, 'skills'
   const cd: Partial<Record<SkillId, number>> = {};
   let any = false;
   for (const id of Object.keys(p.skills)) {
+    const left = Math.max((p.skillReady[id] ?? -1e9) - now, p.gcdUntil - now);
+    if (left > 0.01) {
+      cd[id] = Math.ceil(left * 10) / 10;
+      any = true;
+    }
+  }
+  const cat = weaponStats(usableHeld(p)?.item ?? null).cat;
+  if (cat) {
+    const id = WEAPON_ARTS[cat].id;
     const left = Math.max((p.skillReady[id] ?? -1e9) - now, p.gcdUntil - now);
     if (left > 0.01) {
       cd[id] = Math.ceil(left * 10) / 10;
@@ -254,7 +268,7 @@ export function handleScrollCraft(game: Game, s: Session, p: Player, m: Msg): vo
     return;
   }
   commitInv(p, next);
-  game.toast(s, `📃 Đã chế ${ITEMS[item].name} (−${need} 🧩): bấm F để học`);
+  game.toast(s, `📃 Đã chế ${ITEMS[item].name} (−${need} 🧩): chuột phải trong túi để học`);
   log(`${p.name} crafted scroll ${item}`);
 }
 
@@ -271,19 +285,29 @@ const HP_COST_KEEP = 0.05;
 /** C2S skill { slot, x, y, id? }. */
 export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   if (p.dead) return;
-  if (!isInt(msg.slot) || msg.slot < 0 || msg.slot >= SKILL_BAR_SIZE || !isNum(msg.x) || !isNum(msg.y)) return;
-  const id = p.skillBar[msg.slot];
+  if (!isInt(msg.slot) || msg.slot < ART_SLOT || msg.slot >= SKILL_BAR_SIZE || !isNum(msg.x) || !isNum(msg.y)) return;
+  if (!mayCast(game, p)) return; // busy: the client sends it again when free
+  const slot = usableHeld(p); // broken or above the character's level = bare hands
+  const weapon = weaponStats(slot?.item ?? null);
+  // The weapon art (weaponArts.ts) belongs to what is in the hand, not to the character.
+  const isArt = msg.slot === ART_SLOT;
+  const art = isArt && weapon.cat ? WEAPON_ARTS[weapon.cat] : null;
+  if (isArt && !art) {
+    refuse(game, s, p, 'Cầm vũ khí để dùng chiêu vũ khí');
+    return;
+  }
+  const id = art ? art.id : p.skillBar[msg.slot];
   if (!id) {
     refuse(game, s, p, 'Ô kỹ năng này trống: mở bảng Kỹ năng để gắn');
     return;
   }
-  const d = barSkill(id, p.skillBar, p.line, p.asc);
-  const rank = p.skills[id] ?? 0;
+  const d = art ?? barSkill(id, p.skillBar, p.line, p.asc);
+  const rank = art ? artRank(p.level) : p.skills[id] ?? 0;
   if (rank <= 0) {
     refuse(game, s, p, `Chưa học ${d.icon} ${d.name}`);
     return;
   }
-  if (!skillAllowed(id, p.line)) {
+  if (!art && !skillAllowed(id, p.line)) {
     refuse(game, s, p, `${d.icon} ${d.name} không thuộc dòng lớp của bạn`);
     return;
   }
@@ -293,8 +317,6 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
     refuse(game, s, p, `${d.icon} ${d.name} đang hồi (${Math.ceil(ready - now)} giây)`);
     return;
   }
-  const slot = usableHeld(p); // broken or above the character's level = bare hands
-  const weapon = weaponStats(slot?.item ?? null);
   if (d.needs === 'bow' && (!weapon.ranged || weapon.ranged.magic)) {
     refuse(game, s, p, `${d.icon} ${d.name} cần cầm cung 🏹`);
     return;
@@ -355,7 +377,8 @@ export function handleSkill(game: Game, s: Session, p: Player, msg: Msg): void {
   if (ammoNeed > 0 && ammo) removeItem(p.inv, ammo, ammoNeed);
   p.skillReady[id] = now + skillCooldown(p, d, rank);
   p.gcdUntil = now + SKILL_GCD_SEC;
-  p.lastHitAt = performance.now(); // the weapon's normal hit cooldown starts too
+  // The character is busy for a moment and the weapon's normal cooldown starts too.
+  startCast(game, p, Math.max(CAST_LOCK_SEC, (d.castMs ?? 0) / 1000), weapon.cooldown * attackCooldownMult(p, now));
   p.cast = id;
   p.castN++;
   if (d.gain) addPoints(game, p, d.gain);

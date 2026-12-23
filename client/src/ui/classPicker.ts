@@ -5,6 +5,7 @@
  *
  * LookEditor is shared with the character panel (O, "Đổi ngoại hình"); what a class is comes from classDetail.ts.
  */
+import { withKeys } from '../game/bindings';
 import { AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, LOOK_HAIRS, LOOK_HAIR_COLORS, LOOK_SKINS, NEXT_CLASSES, NO_CLASS_NAME, STAGE_LEVEL, randomLook } from '../../../shared/index';
 import type { ClassId, Look } from '../../../shared/index';
 import { el } from '../util/dom';
@@ -202,7 +203,7 @@ export class ClassPicker {
     if (mode === 'look') {
       this.title.textContent = '🧍 Tạo nhân vật';
       this.sub.textContent = 'Chọn ngoại hình. Bạn bắt đầu là Người sống sót, chưa có lớp: vẫn chặt cây, đánh quái bình thường.';
-      this.keepNote.textContent = `Lên cấp ${AWAKEN_LEVEL} bạn sẽ Thức tỉnh: chọn một lớp cơ bản và quay vòng quay để biết bậc lớp. Đổi ngoại hình sau ở bảng Nhân vật (O).`;
+      this.keepNote.textContent = withKeys(`Lên cấp ${AWAKEN_LEVEL} bạn sẽ Thức tỉnh: chọn một lớp cơ bản và quay vòng quay để biết bậc lớp. Đổi ngoại hình sau ở bảng Nhân vật ([[character]]).`);
     } else {
       this.title.textContent = '✨ Thức tỉnh';
       this.sub.textContent = 'Chọn lớp cơ bản của bạn. Sau đó vòng quay sẽ cho biết bậc lớp (F → SSS) và một thiên phú.';

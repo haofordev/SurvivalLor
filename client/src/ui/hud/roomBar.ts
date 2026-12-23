@@ -32,7 +32,7 @@ export class RoomBar {
   constructor(h: { onManage(): void; onBuild(): void; onFund(): void }) {
     this.fund = el('button', { class: 'btn btn-small', type: 'button', text: '🤝 Góp', title: 'Góp nguyên liệu để nâng cấp nhà này', onclick: () => h.onFund() });
     this.manage = el('button', { class: 'btn btn-small', type: 'button', text: '🏠 Quản lý', title: 'Nâng cấp, sửa nhà, mời khách', onclick: () => h.onManage() });
-    this.build = el('button', { class: 'btn btn-small', type: 'button', text: '🏗 Xếp đồ', title: 'Đặt và dời đồ đạc (C)', onclick: () => h.onBuild() });
+    this.build = el('button', { class: 'btn btn-small', type: 'button', text: '🏗 Xếp đồ', title: 'Đặt và dời đồ đạc ([[build]])', onclick: () => h.onBuild() });
     this.root = el('div', { class: 'hud-card room-bar hidden' }, [el('div', { class: 'rb-head' }, [this.name, this.sub]), this.hp, this.warn, el('div', { class: 'rb-btns' }, [this.manage, this.fund, this.build])]);
     this.root.addEventListener('mousedown', (e) => e.stopPropagation());
   }

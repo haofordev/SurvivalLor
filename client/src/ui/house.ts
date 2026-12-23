@@ -214,7 +214,7 @@ export class HousePanel extends Panel {
       el('div', { class: 'hs-head' }, [
         el('div', { class: 'hs-title' }, [el('b', { text: def.name }), el('span', { class: 'muted', text: `cấp ${h.level}/${HOUSE_MAX_LEVEL}` })]),
         el('div', { class: 'hs-acts' }, [
-          d.inside() ? el('button', { class: 'btn btn-small', text: '🏗 Xếp đồ (C)', onclick: () => d.openBuild() }) : el('button', { class: 'btn btn-small', text: '🗺️ Xem trên bản đồ', onclick: () => d.showOnMap() }),
+          d.inside() ? el('button', { class: 'btn btn-small', text: '🏗 Xếp đồ ([[build]])', onclick: () => d.openBuild() }) : el('button', { class: 'btn btn-small', text: '🗺️ Xem trên bản đồ', onclick: () => d.showOnMap() }),
         ]),
       ]),
       hp,
@@ -226,7 +226,7 @@ export class HousePanel extends Panel {
             h.breached ? el('div', { class: 'bad', text: 'Cửa đã vỡ: quái vào được khi có người bên trong. Sửa lên trên vạch để đóng lại.' }) : el('div', { text: 'Sửa hết cần:' }),
             costChips(repair, inv),
           ]),
-          el('button', { class: 'btn btn-small', text: '🔨 Sửa (R)', disabled: !here, title: here ? 'Thiếu nguyên liệu thì sửa được bao nhiêu hay bấy nhiêu' : 'Đứng ở cửa nhà hoặc trong nhà', onclick: () => d.send({ t: 'houseRepair' }) }),
+          el('button', { class: 'btn btn-small', text: '🔨 Sửa ([[repair]])', disabled: !here, title: here ? 'Thiếu nguyên liệu thì sửa được bao nhiêu hay bấy nhiêu' : 'Đứng ở cửa nhà hoặc trong nhà', onclick: () => d.send({ t: 'houseRepair' }) }),
         ]),
       );
     }
