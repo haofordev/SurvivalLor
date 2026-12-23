@@ -268,7 +268,6 @@ async function testGame(seed: number): Promise<void> {
     npcs: [],
     notes: [],
     bridges: [],
-    doors: [],
     chestSpots,
     noBuild: sites.map((l) => ({ x: l.x + 0.5, y: l.y + 0.5, r: NO_BUILD_NEAR_ENTRANCE })),
   } as unknown as Atlas;
@@ -672,7 +671,7 @@ async function testGame(seed: number): Promise<void> {
       for (let a = 0; a < 16 && cands.length < 24; a++) {
         const x = Math.floor(world.spawn.x + Math.cos((a / 16) * Math.PI * 2) * r);
         const y = Math.floor(world.spawn.y + Math.sin((a / 16) * Math.PI * 2) * r);
-        if (!TS.spotFree(x, y) || cands.some((c) => Math.hypot(c.x - x, c.y - y) < 2)) continue;
+        if (!TS.spotFree({ x, y }) || cands.some((c) => Math.hypot(c.x - x, c.y - y) < 2)) continue;
         cands.push({ x, y });
       }
     }

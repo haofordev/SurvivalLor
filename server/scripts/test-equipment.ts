@@ -70,11 +70,13 @@ import {
   type MonsterKind,
   type S2C,
   type Slot,
+  houseRoom,
 } from '../../shared/index';
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
 import type { Monster } from '../src/monsters';
 import type { Player } from '../src/players';
+import { standAt } from './roomlib';
 import type { Building } from '../src/world';
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wood-test-equip-'));
@@ -275,6 +277,7 @@ const home = game.houses.houseOf(A.p.key)!;
 assert(home, 'alice has no home');
 const at = { x: home.x + 0.5, y: home.y + 2.5 };
 const stand = (c: Client) => {
+  c.p.dungeon = undefined;
   c.p.x = at.x;
   c.p.y = at.y;
 };
@@ -546,11 +549,13 @@ check('equip / unequip keep quality, durability, rarity, affixes and level', () 
   assert(norm(s) === norm(piece), `${json(s)} want ${json(piece)}`);
   // Home storage and back.
   const store = home as Building;
-  send(A, { t: 'chestOpen', id: store.id });
-  send(A, { t: 'chestPut', id: store.id, invSlot: A.p.inv.indexOf(s) });
+  const homeChest = [...world.buildings.values()].find((b) => b.type === 'home_chest' && b.room === houseRoom(home.id, 0))!;
+  game.rooms.put(A.p, houseRoom(home.id, 0), { x: homeChest.x + 0.5, y: homeChest.y + 1.5 });
+  send(A, { t: 'chestOpen', id: homeChest.id });
+  send(A, { t: 'chestPut', id: homeChest.id, invSlot: A.p.inv.indexOf(s) });
   const i = (store.slots ?? []).findIndex((x) => x?.item === piece.item);
   assert(i >= 0 && norm(store.slots![i]!) === norm(piece) && !A.p.inv.some(Boolean), `stored ${json(store.slots)}`);
-  send(A, { t: 'chestTake', id: store.id, chestSlot: i });
+  send(A, { t: 'chestTake', id: homeChest.id, chestSlot: i });
   assert(norm(A.p.inv.find(Boolean)!) === norm(piece) && !store.slots![i], 'taken back');
   send(A, { t: 'chestClose' });
 });
@@ -675,8 +680,7 @@ check('NPC smith: forges tiers ≤ 4 for materials + fee at once, repairs any ti
   A.p.plans = new Set();
   setStation(null);
   const here = game.npcs.at(npc);
-  A.p.x = here.x;
-  A.p.y = here.y + 1;
+  standAt(game, A.p, here, 0, 1);
   const ai = game.npcs.ai;
   const block = ai.block.bind(ai);
   let why: string | null = null;

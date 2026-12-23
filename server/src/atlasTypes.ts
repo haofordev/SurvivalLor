@@ -20,6 +20,7 @@ import type {
   MapLocation,
   NpcRole,
   RegionId,
+  SiteBuilding,
   TreasureTier,
 } from '../../shared/index';
 
@@ -28,7 +29,12 @@ export interface Tile {
   y: number;
 }
 
-/** A building of a location: Wall tiles around a Floor rectangle [x, x + w) × [y, y + h), with door gaps. */
+/** A chest or note spot: a world tile, or with `site` a tile of that site building's room. */
+export interface SpotTile extends Tile {
+  site?: string;
+}
+
+/** An open ruin: broken Wall tiles around a Floor rectangle [x, x + w) × [y, y + h). Intact buildings are Atlas.sites. */
 export interface AtlasBuilding {
   id: string;
   loc: string;
@@ -37,7 +43,7 @@ export interface AtlasBuilding {
   y: number;
   w: number;
   h: number;
-  /** Door gap tiles (Floor or LockedDoor). */
+  /** Gaps in the wall (Floor). */
   doors: Tile[];
 }
 
@@ -69,6 +75,10 @@ export interface NpcSite {
   y: number;
   a: number;
   look: number;
+  /** Site building they live in (every settlement NPC of a place with buildings). x, y stay the outdoor spot by its door. */
+  home?: string;
+  /** Site building they work IN; missing = they work outdoors (guards, farmers, hunters, scouts, quest givers…). */
+  work?: string;
 }
 
 export interface NoteSite {
@@ -76,6 +86,8 @@ export interface NoteSite {
   id: string;
   loc: string | null;
   lore: string; // shared/lore.ts LORE key
+  /** Inside this site building: x, y are tiles of its room. */
+  site?: string;
   x: number;
   y: number;
 }
@@ -92,12 +104,6 @@ export interface BridgeSite {
   broken: boolean;
 }
 
-export interface DoorSite {
-  x: number;
-  y: number;
-  key: ItemId;
-}
-
 export interface Atlas {
   /** Region of each REGION_CELL² cell, index in REGION_ORDER, row-major; and the welcome string of it. */
   regions: Uint8Array;
@@ -108,13 +114,15 @@ export interface Atlas {
   locations: MapLocation[];
   locationById: Map<string, MapLocation>;
   buildings: AtlasBuilding[];
+  /** Enterable buildings (interiors.ts); the furnished room: roomgen.ts sitePlan. */
+  sites: SiteBuilding[];
+  siteById: Map<string, SiteBuilding>;
   lairs: LairSite[];
   npcs: NpcSite[];
   notes: NoteSite[];
   bridges: BridgeSite[];
-  doors: DoorSite[];
   /** Candidate chest spots per kind (walkable, reachable, not in lairs, not on roads inside buildings' doors). */
-  chestSpots: Record<TreasureTier, Tile[]>;
+  chestSpots: Record<TreasureTier, SpotTile[]>;
   /** No-build circles (build.ts NO_BUILD_KINDS r + NO_BUILD_MARGIN, lair entrances NO_BUILD_NEAR_ENTRANCE). */
   noBuild: { x: number; y: number; r: number }[];
   /** Locations known to everyone from the start (non-hidden). */

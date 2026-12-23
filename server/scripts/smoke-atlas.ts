@@ -46,6 +46,7 @@ import {
   stopServer,
   type Msg,
 } from './smoke-lib';
+import { besideNpc } from './smokeNpc';
 
 export interface AtlasModeContext {
   /** Data dir of the running server (its config.json holds the seed). */
@@ -56,7 +57,7 @@ export interface AtlasModeContext {
 
 interface AtlasLite {
   locations: MapLocation[];
-  notes: { id: string; loc: string | null; lore: string; x: number; y: number }[];
+  notes: { id: string; loc: string | null; lore: string; site?: string; x: number; y: number }[];
 }
 
 /** The atlas of seed `seed`, built in this process with the server's mapgen (null when that is not possible). */
@@ -102,10 +103,7 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
   }
   /** Next to NPC n where it is now: living NPCs walk (Snapshot.npcs), the welcome only has where they were. */
   async function goTo(n: NpcState): Promise<void> {
-    await teleport(n.x + 1, n.y);
-    const snap = await admin.waitFor('snap', (m) => !!m.npcs?.some((x) => x.id === n.id), { since: admin.mark() });
-    const at = snap.npcs!.find((x) => x.id === n.id)!;
-    await teleport(at.x + 0.6, at.y);
+    await besideNpc(admin, n.id, n);
   }
   async function talk(n: NpcState): Promise<Msg<'npcDialog'>> {
     // A living NPC can walk off or be busy (hiding, fighting) when asked: up to 3 tries, and say why it refused.
@@ -140,7 +138,7 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
     assert(typeof wel.explored === 'string', 'explored');
     assert(Array.isArray(wel.locations) && wel.locations.length > 0, 'locations');
     assert(wel.locations.every((l) => !l.hidden || l.id), 'locations');
-    assert(Array.isArray(wel.bridges) && Array.isArray(wel.doors) && Array.isArray(wel.npcs) && Array.isArray(wel.lairs), 'bridges / doors / npcs / lairs');
+    assert(Array.isArray(wel.bridges) && Array.isArray(wel.sites) && wel.sites.length > 100 && Array.isArray(wel.npcs) && Array.isArray(wel.lairs), 'bridges / sites / npcs / lairs');
     assert(Array.isArray(wel.chunks) && wel.chunks.length <= (2 * NODE_STREAM_RADIUS + 1) ** 2, `chunks ${wel.chunks?.length}`);
     const cols = Math.ceil(wel.w / NODE_CHUNK);
     const set = new Set(wel.chunks);
@@ -255,10 +253,11 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
       .then((m) => m.list.find((x) => x.id === q.id)!);
     await teleport(target.tx!, target.ty!);
     await admin.waitMe((me) => me.quests.some((x) => x.id === q.id && x.ready), { timeout: 4000 });
-    await goTo(giverNpc);
+    await talk(giverNpc); // it stops for the talk (NPCs change their work spot)
     mark = admin.mark();
     admin.send({ t: 'questTurnIn', id: q.id });
-    const list = await admin.waitFor('quests', (m) => m.list.some((x) => x.id === q.id && x.status === 'done'), { since: mark });
+    const list = await admin.waitMatch((m) => (m.t === 'quests' && m.list.some((x) => x.id === q.id && x.status === 'done')) || (m.t === 'toast' && m.level === 'error'), { since: mark, what: 'the finished quest' });
+    if (list.t !== 'quests') throw new Error(`turn-in refused: ${list.t === 'toast' ? list.text : list.t}`);
     // Keep one quest active for the reconnect check.
     const d = await talk(giverNpc);
     const other = d.quests.find((x) => x.status === 'offer');
@@ -273,7 +272,7 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
 
   await step('atlas: reading a lore note (snapshot notes, S2C lore, SelfState.lore)', async () => {
     if (!atlas) return 'skipped: no atlas in-process';
-    const notes = [...atlas.notes].sort((a, b) => Math.hypot(a.x - admin.pos.x, a.y - admin.pos.y) - Math.hypot(b.x - admin.pos.x, b.y - admin.pos.y));
+    const notes = atlas.notes.filter((n) => !n.site).sort((a, b) => Math.hypot(a.x - admin.pos.x, a.y - admin.pos.y) - Math.hypot(b.x - admin.pos.x, b.y - admin.pos.y));
     for (const n of notes.slice(0, 5)) {
       await teleport(n.x + 0.5, n.y + 0.5);
       const snap = await admin.waitFor('snap', (s) => (s.notes ?? []).some((x) => x.id === n.id), { since: admin.mark(), timeout: 1500 }).catch(() => null);

@@ -56,6 +56,7 @@ import {
 import { noteRaidHit } from './alerts';
 import { onMonsterKilled, onPlayerDeath } from './lifecycle';
 import { removeBuilding } from './buildings';
+import { houseChanged } from './playerHouse';
 import { untouchable } from './protection';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -557,7 +558,8 @@ function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker
   if (attacker && 'player' in attacker && !def.boss && !def.nestBoss && !def.dungeonBoss) {
     giveMastery(game, attacker.player, MASTERY_XP.kill * (m.minionOf ? def.xp / 2 : def.xp));
   }
-  if (m.zone) {
+  // A raider killed inside a house pays like one outside; floors of dungeons and lairs have their own rules.
+  if (m.zone && !game.rooms.byZone(m.zone)) {
     if (attacker && 'player' in attacker && m.tier && !m.minionOf) {
       const parts: string[] = [];
       const overflow = tierKillBonus(game, m, attacker.player, parts);
@@ -616,15 +618,16 @@ function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker
 }
 
 /**
- * Damages a building (raiders, build mode 2026-12-18). The home core is never damaged; any other building is
- * destroyed at 0 HP (gone, nothing refunded, contents lost; the owner gets the wall_down alert). `byRaider`: the
- * owner gets the raid alert (alerts.ts).
+ * Damages an outdoor building (raiders). A house keeps at least 1 hp (playerHouse.ts: raiders come in instead); any other building
+ * is destroyed at 0 HP (gone, nothing refunded, contents lost; the owner gets the wall_down alert). Furniture is never damaged.
+ * `byRaider`: the owner gets the raid alert (alerts.ts).
  */
 export function damageBuilding(game: Game, b: Building, amount: number, byRaider = false): void {
-  if (b.type === 'core' || !game.world.buildings.has(b.id) || !(amount > 0)) return;
-  b.hp -= amount;
+  if (b.room || !game.world.buildings.has(b.id) || !(amount > 0)) return;
+  b.hp = b.type === 'core' ? Math.max(1, b.hp - amount) : b.hp - amount;
   if (byRaider) noteRaidHit(game, b.ownerKey);
   game.sendNear(b.x + 0.5, b.y + 0.5, { t: 'fx', kind: 'dmg', x: b.x + 0.5, y: b.y + 0.5, amount: Math.round(amount) });
-  if (b.hp > 0) game.broadcastBuilding(b);
+  if (b.type === 'core') houseChanged(game, b);
+  else if (b.hp > 0) game.broadcastBuilding(b);
   else removeBuilding(game, b, 'destroyed');
 }

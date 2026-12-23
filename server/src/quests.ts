@@ -56,9 +56,10 @@ import {
   zoneAt,
   zonedMap,
   ZONE_BOSS_KIND,
+  parseRoom,
 } from '../../shared/index';
 import type { Atlas, NpcSite } from './atlasTypes';
-import { atlasOf, directionText, lairsOf } from './explore';
+import { atlasOf, directionText, lairsOf, outdoorSpot } from './explore';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { NPC_RANGE_SLACK } from './npcs';
@@ -236,6 +237,7 @@ export function generateQuests(atlas: Atlas, seed: number, mapW = 0, mapH = 0): 
   }
 
   // ---- Side quests of the friendly settlements.
+  const notes = atlas.notes.map((x) => ({ ...x, ...outdoorSpot(atlas, x) }));
   const settlements = atlas.locations.filter((l) => l.friendly);
   const boatAssigned = { done: false };
   const boatFallback: QuestDef[] = [];
@@ -320,7 +322,7 @@ export function generateQuests(atlas: Atlas, seed: number, mapW = 0, mapH = 0): 
         text: `${bridge.name} (${dir(bridge.x, bridge.y)}) bị phá từ hồi sơ tán. Sửa lại nó (gỗ, đá, quặng sắt) để người ta qua lại được.`,
       });
     }
-    const note = near(atlas.notes.filter((x) => x.lore !== LORE_STORY_START && x.lore !== LORE_STORY_END && x.loc !== loc.id && !NO_VISIT.has(atlas.locationById.get(x.loc ?? '')?.kind ?? '')))[0];
+    const note = near(notes.filter((x) => x.lore !== LORE_STORY_START && x.lore !== LORE_STORY_END && x.loc !== loc.id && !NO_VISIT.has(atlas.locationById.get(x.loc ?? '')?.kind ?? '')))[0];
     if (note) {
       const where = locName(note.loc);
       drafts.push({
@@ -516,7 +518,10 @@ export class QuestSystem {
         const n = a.notes.find((x) => x.id === q.target);
         if (n) {
           const known = !n.loc || ex.knows(p, n.loc);
-          put(a.locationById.get(n.loc ?? '')?.name ?? 'Ghi chép', known ? n.x : undefined, known ? n.y : undefined);
+          const at = outdoorSpot(a, n);
+          const place = a.locationById.get(n.loc ?? '')?.name;
+          const house = known && n.site ? a.siteById.get(n.site)?.name : undefined;
+          put(house ? (place && !house.includes(place) ? `${house}, ${place}` : house) : place ?? 'Ghi chép', known ? at.x : undefined, known ? at.y : undefined);
         }
         break;
       }
@@ -589,8 +594,7 @@ export class QuestSystem {
 
   private atGiver(s: Session, p: Player, q: QuestDef): boolean {
     const n = this.npc(q.giver);
-    const at = this.game.npcs.ai.byId.get(q.giver) ?? n; // living NPCs walk (npcAi.ts)
-    if (!n || !at || p.dungeon || Math.hypot(p.x - at.x, p.y - at.y) > NPC_TALK_RANGE + NPC_RANGE_SLACK) {
+    if (!n || this.game.npcs.dist(p, n) > NPC_TALK_RANGE + NPC_RANGE_SLACK) {
       this.game.toast(s, `Hãy tới gặp ${n?.name ?? 'người giao việc'}`, 'error');
       return false;
     }
@@ -755,12 +759,15 @@ export class QuestSystem {
   /** Visit check for one player. */
   checkVisits(p: Player): void {
     const a = atlasOf(this.game);
-    if (!a || p.dungeon) return;
+    if (!a) return;
+    const room = p.dungeon && parseRoom(p.dungeon.id);
+    const site = room?.kind === 'site' ? a.siteById.get(room.building) : undefined;
+    if (p.dungeon && !site) return;
     for (const [id, st] of p.quests) {
       const q = this.byId.get(id);
       if (!q || q.kind !== 'visit' || !q.target || st.progress >= q.count) continue;
       const l = a.locationById.get(q.target);
-      if (l && visited(a, l, p.x, p.y)) st.progress = q.count;
+      if (l && (site ? site.loc === l.id : visited(l, p.x, p.y))) st.progress = q.count;
     }
   }
 
@@ -787,11 +794,8 @@ export class QuestSystem {
   }
 }
 
-/** p at (x, y) counts as visiting `l`: inside one of its buildings for a lab, else within r + VISIT_MARGIN. */
-export function visited(a: Atlas, l: MapLocation, x: number, y: number): boolean {
-  if (l.kind === 'lab') {
-    const bs = a.buildings.filter((b) => b.loc === l.id);
-    if (bs.length) return bs.some((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
-  }
+/** p outdoors at (x, y) counts as visiting `l`: within r + VISIT_MARGIN. A lab only counts from the inside (checkVisits). */
+export function visited(l: MapLocation, x: number, y: number): boolean {
+  if (l.kind === 'lab') return false;
   return Math.hypot(x - l.x, y - l.y) <= l.r + VISIT_MARGIN;
 }

@@ -55,6 +55,8 @@ import { socialMode } from './smoke-social';
 
 async function main(): Promise<void> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-smoke-'));
+  // SMOKE_SEED=n: replay a failure on the same map.
+  if (process.env.SMOKE_SEED) fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ seed: Number(process.env.SMOKE_SEED) }));
   console.log(`Smoke test - temp data dir: ${dataDir}`);
   const clients: Client[] = [];
   const extraDirs: string[] = [];

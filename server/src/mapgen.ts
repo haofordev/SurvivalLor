@@ -7,14 +7,17 @@
  *    the middle, Shallow banks) from the mountains to the lake / the sea, regions (forest / mountain / riverlands /
  *    grassland / city / wild) from distance fields and low-frequency noise, terrain painted by region.
  * 2. Big locations: city districts and the hospital (story lair), towns, villages, factory, water plant, mine, radio
- *    tower, research lab (LockedDoor doors, key lab_keycard), passes, the island; buildings are Wall rings around Floor.
+ *    tower, research lab (locked, key lab_keycard), passes, the island. Buildings (Gen.site) are closed: a solid block of
+ *    Terrain.Building with one door on its S or E side and an apron tile; their furnished inside is roomgen.ts. Settlements are
+ *    small street plans (Gen.settle) with dirt paths from every door. Only ruins are open (Wall ring around Floor, Gen.ruin).
  * 3. The world boss lair tile, then the home sites (HOME_MIN_DISTANCE apart, never in the city or a no-build circle).
  * 4. Lairs near homes (LAIR_NEAR_HOME within LAIR_HOME_MIN..LAIR_HOME_RANGE of every home): small hostile places
  *    (caves, ruins, camps, farms) chosen greedily to cover the homes; then camps, farms, cabins, ruins, caves; the
  *    lair count is filled to LAIR_COUNT in hostile places away from homes.
  * 5. Roads (A* between settlements: Road, Pavement in the city); where a road crosses a river it becomes a Bridge
  *    deck; natural fords (Shallow) on every river.
- * 6. NPCs (friendly settlements), chest spot pools, resource nodes by region, lore notes.
+ * 6. NPCs (friendly settlements), chest spot pools (inside buildings: tiles of their room), resource nodes by region, lore
+ *    notes. Last of all homes and workplaces, and the names on the buildings (Gen.houses).
  * 7. Checks: everything required is reachable on foot from the spawn (blocking nodes on the way are removed); the
  *    island only by boat; then 2–3 bridges start broken where that keeps everything reachable.
  *
@@ -30,6 +33,7 @@ import {
   HOME_EDGE_MARGIN,
   HOME_LAIR_MIN,
   HOME_MIN_DISTANCE,
+  HOUSE_FOOT,
   LAIR_COUNT,
   LAIR_HOME_MIN,
   LAIR_HOME_RANGE,
@@ -55,6 +59,8 @@ import {
   isSeaWater,
   type BiomeId,
   type BuildingPurpose,
+  type DoorSide,
+  type ItemId,
   type LairObjective,
   type LairTheme,
   type LocationKind,
@@ -62,6 +68,7 @@ import {
   type NodeKind,
   type NpcRole,
   type RegionId,
+  type SiteBuilding,
   type TreasureTier,
   type ZoneId,
   npcPersona,
@@ -70,12 +77,13 @@ import {
 } from '../../shared/index';
 import { generateZoneWorld } from './mapgenZones';
 import { npcNames } from './npcNames';
-import type { Atlas, AtlasBuilding, BridgeSite, DoorSite, LairSite, NoteSite, NpcSite, Tile } from './atlasTypes';
+import type { Atlas, AtlasBuilding, BridgeSite, LairSite, NoteSite, NpcSite, SpotTile, Tile } from './atlasTypes';
+import { generateSiteRoom } from './roomgen';
 
 export type { Tile } from './atlasTypes';
 
 /** Bump when generation changes in a way that moves things (saved with the world; a mismatch is logged on load). */
-export const MAPGEN_VERSION = 3;
+export const MAPGEN_VERSION = 4;
 
 /** Deterministic PRNG in [0, 1). */
 export function mulberry32(seed: number): () => number {
@@ -190,7 +198,7 @@ export function isLand(t: Terrain): boolean {
   return t !== Terrain.Water && t !== Terrain.Shallow;
 }
 
-/** Players can stand here without a boat or key (Water, Mountain, walls, broken bridges, locked doors block). */
+/** Players can stand here without a boat (Water, Mountain, walls, broken bridges block). */
 export function walkableTerrain(t: Terrain): boolean {
   return (
     t !== Terrain.Water &&
@@ -198,7 +206,7 @@ export function walkableTerrain(t: Terrain): boolean {
     t !== Terrain.Wall &&
     t !== Terrain.DungeonWall &&
     t !== Terrain.BrokenBridge &&
-    t !== Terrain.LockedDoor
+    t !== Terrain.Building
   );
 }
 
@@ -227,12 +235,15 @@ export function landShare(v: TerrainView, x: number, y: number, r: number): numb
   return total ? land / total : 0;
 }
 
-/** Terrain rules for a home site: edge margin, the tile and its 8 neighbours plain ground, mostly walkable land around. */
+/** Ground a house needs around its core tile: footprint (HOUSE_FOOT), the apron below its door and one free tile around. */
+export const HOUSE_CLEAR = { dx0: HOUSE_FOOT.dx0 - 1, dx1: HOUSE_FOOT.dx1 + 1, dy0: HOUSE_FOOT.dy0 - 1, dy1: HOUSE_FOOT.dy1 + 2 } as const;
+
+/** Terrain rules for a home site: edge margin, HOUSE_CLEAR all plain ground, mostly walkable land around. */
 export function siteTerrainOk(v: TerrainView, x: number, y: number): boolean {
   const m = HOME_EDGE_MARGIN;
   if (x < m || y < m || x >= v.w - m || y >= v.h - m) return false;
-  for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) if (!groundTerrain(v.terrainAt(x + dx, y + dy))) return false;
+  for (let dy = HOUSE_CLEAR.dy0; dy <= HOUSE_CLEAR.dy1; dy++) {
+    for (let dx = HOUSE_CLEAR.dx0; dx <= HOUSE_CLEAR.dx1; dx++) if (!groundTerrain(v.terrainAt(x + dx, y + dy))) return false;
   }
   return landShare(v, x, y, 6) >= 0.8;
 }
@@ -330,7 +341,7 @@ const BOSS_MIN_SPAWN = 70;
 const MIN_BRIDGES = 4;
 const BOSS_HOME_GAP = HOME_LAIR_MIN + 8;
 const LAIR_APART = 16;
-const ROAD_HOME_GAP = 3;
+const ROAD_HOME_GAP = 4;
 
 // Occupancy flags.
 export const OCC_LOC = 1; // inside a stamped location (no other location, no home)
@@ -353,7 +364,10 @@ export const DIRS4 = [
 
 export interface Loc {
   loc: MapLocation;
+  /** Open ruins. */
   buildings: AtlasBuilding[];
+  /** Closed buildings with a room inside. */
+  sites: SiteBuilding[];
   /** Free walkable tiles of the place for NPCs / chests (filled while stamping). */
   open: Tile[];
   /** Lair entrance candidates (filled while stamping) with the theme they suit. */
@@ -386,6 +400,69 @@ const NAMES = {
   guardsman: [
     'Anh Cường', 'Anh Sơn', 'Chị Trinh', 'Anh Hải', 'Anh Long', 'Chị Yến', 'Anh Vũ', 'Anh Thắng', 'Chị Quyên', 'Anh Đạt', 'Anh Bình', 'Anh Trung',
   ],
+};
+
+const TOWN_R = 19;
+const VILLAGE_R = 16;
+const CAMP_R = 7;
+/** A building to place: purpose, footprint, whose it is. */
+export interface SiteSpec {
+  p: BuildingPurpose;
+  w: number;
+  h: number;
+  role?: NpcRole;
+}
+const B = (p: BuildingPurpose, w: number, h: number, role?: NpcRole): SiteSpec => ({ p, w, h, role });
+/** In order of importance: the first two stand at the square. */
+const TOWN_BUILDINGS: SiteSpec[] = [
+  B('house', 6, 5, 'elder'), B('community', 8, 6, 'innkeeper'), B('clinic', 6, 5, 'medic'), B('shop', 6, 5, 'trader'), B('workshop', 6, 5, 'smith'), B('community', 6, 4, 'quest'),
+  B('police', 6, 5, 'guard'), B('workshop', 6, 5, 'carpenter'), B('shop', 5, 5, 'cook'), B('house', 5, 5, 'alchemist'), B('community', 8, 6, 'instructor'), B('house', 5, 5, 'enchanter'),
+  B('workshop', 6, 4, 'engineer'), B('house', 5, 5, 'summoner'), B('farmhouse', 6, 5, 'farmer'), B('house', 5, 4, 'explorer'), B('house', 5, 4, 'scout'), B('cabin', 5, 4, 'hunter'),
+];
+const GHOST_TOWN: SiteSpec[] = [
+  B('clinic', 6, 5), B('shop', 6, 5), B('community', 8, 6), B('police', 8, 6), B('house', 5, 5), B('warehouse', 7, 6), B('school', 8, 6), B('house', 5, 4), B('workshop', 6, 5), B('house', 6, 5), B('apartment', 7, 6),
+];
+const VILLAGE_BUILDINGS: SiteSpec[] = [
+  B('house', 6, 5, 'elder'), B('community', 7, 5, 'innkeeper'), B('clinic', 5, 4, 'medic'), B('shop', 5, 4, 'trader'), B('community', 5, 4, 'quest'), B('farmhouse', 6, 5, 'farmer'), B('workshop', 5, 4, 'carpenter'),
+  B('shop', 5, 4, 'cook'), B('community', 7, 5, 'instructor'), B('police', 5, 4, 'guard'), B('workshop', 5, 4, 'engineer'), B('barn', 6, 5),
+];
+const GHOST_VILLAGE: SiteSpec[] = [B('community', 6, 5), B('farmhouse', 6, 5), B('house', 5, 4), B('barn', 6, 5), B('house', 5, 5), B('workshop', 5, 4), B('house', 5, 4)];
+/** Tents of the three friendly camps (their people: npcsPlace, settlersPlace, NEWCOMERS.camps). */
+const CAMP_TENTS: NpcRole[][] = [
+  ['quest', 'scout', 'explorer', 'guard'],
+  ['quest', 'trader', 'medic', 'cook', 'guard'],
+  ['quest', 'smith', 'scout', 'explorer', 'guard'],
+];
+/** Zone outposts: these, then a building for each newcomer (NEWCOMERS.outposts) that still fits. */
+export const OUTPOST_BUILDINGS: SiteSpec[] = [B('shop', 5, 4, 'trader'), B('clinic', 5, 4, 'medic'), B('workshop', 5, 4, 'smith'), B('police', 5, 4, 'guard'), B('community', 5, 4, 'quest')];
+/** City buildings: usual footprint. */
+const CITY_BUILDING: Partial<Record<BuildingPurpose, [number, number]>> = {
+  apartment: [7, 6], house: [6, 5], shop: [6, 5], school: [8, 7], warehouse: [8, 7], workshop: [7, 5], power_station: [7, 6], clinic: [7, 5],
+  supermarket: [14, 8], police: [12, 7], factory: [15, 8], mall: [17, 8],
+};
+/** They spend their working hours outdoors whatever their building. */
+const OUTDOOR_WORK = new Set<NpcRole>(['guard', 'hunter', 'farmer', 'scout', 'quest']);
+/** Whose building somebody without an own one shares. */
+const HOUSEMATES: Partial<Record<NpcRole, NpcRole[]>> = {
+  scout: ['explorer', 'guard', 'quest'], explorer: ['scout', 'quest'], hunter: ['scout', 'guard', 'quest'], cook: ['innkeeper', 'quest'], innkeeper: ['cook'], farmer: ['elder', 'quest'], engineer: ['smith', 'guard'],
+};
+/** {n} the owner's name, {l} the place's. */
+const SITE_NAMES: Record<NpcRole, string> = {
+  trader: 'Cửa hàng của {n}', quest: 'Nhà việc chung của {n}', medic: 'Trạm xá của {n}', smith: 'Lò rèn của {n}', scout: 'Trạm trinh sát của {n}', radio: 'Phòng phát sóng của {n}', elder: 'Nhà trưởng làng {n}',
+  guard: 'Trạm gác {l}', hunter: 'Nhà thợ săn {n}', farmer: 'Nhà nông của {n}', engineer: 'Xưởng máy của {n}', innkeeper: 'Quán trọ của {n}', carpenter: 'Xưởng mộc của {n}', alchemist: 'Phòng thuốc của {n}',
+  cook: 'Quán ăn của {n}', instructor: 'Võ đường của {n}', explorer: 'Nhà thám hiểm {n}', captain: 'Nhà thuyền của {n}', enchanter: 'Phòng phù phép của {n}', summoner: 'Điện triệu hồi của {n}',
+};
+/** Signs of the deserted buildings, by purpose. */
+const DESERTED: Partial<Record<BuildingPurpose, string[]>> = {
+  shop: ['Tạp hóa Kim Anh', 'Tiệm may Hồng Phúc', 'Hiệu sách Tri Thức', 'Tiệm giày Thành Đạt', 'Cửa hàng điện máy Hòa Phát', 'Tiệm bánh Sao Mai'],
+  apartment: ['Chung cư A1', 'Chung cư B2', 'Chung cư C3', 'Chung cư Hoa Mai', 'Chung cư Bình An', 'Tập thể Cơ khí'],
+  clinic: ['Nhà thuốc An Khang', 'Phòng khám Tâm Đức', 'Trạm xá cũ'],
+  workshop: ['Xưởng sửa xe', 'Gara Tiến Phát', 'Xưởng cơ khí nhỏ', 'Xưởng mộc cũ'],
+  warehouse: ['Kho hàng số 1', 'Kho hàng số 2', 'Kho vận Tân Thịnh', 'Kho vật tư'],
+  school: ['Trường Tiểu học Hoa Sen', 'Trường Trung học Tân Thịnh', 'Trường làng cũ'],
+  police: ['Đồn cảnh sát', 'Trạm công an cũ'],
+  supermarket: ['Siêu thị Tân Thịnh'],
+  mall: ['Trung tâm thương mại Tân Thịnh'],
 };
 
 /** Radius of a dock once its captain lives there. */
@@ -475,14 +552,15 @@ export class Gen {
   spawn: Tile = { x: 0, y: 0 };
   noBuild: { x: number; y: number; r: number }[] = [];
   bridges: BridgeSite[] = [];
-  doors: DoorSite[] = [];
   npcs: NpcSite[] = [];
   notes: NoteSite[] = [];
-  chestSpots = {} as Record<TreasureTier, Tile[]>;
+  chestSpots = {} as Record<TreasureTier, SpotTile[]>;
   /** Node kind index + 1 per tile (0 = none). */
   readonly nodes: Uint8Array;
   readonly usedNames = new Map<string, number>();
   nextBuilding = 1;
+  /** Friendly camps stamped so far (CAMP_TENTS). */
+  camps = 0;
   /** Tiles reached only by boat (the lake island; zone worlds add the celestial islands). */
   boatOnly: (x: number, y: number) => boolean = (x, y) => Math.hypot(x + 0.5 - this.island.x, y + 0.5 - this.island.y) < this.island.r + 2;
 
@@ -1049,7 +1127,7 @@ export class Gen {
       ...opts,
     };
     if (!loc.resources && RESOURCES[kind]) loc.resources = RESOURCES[kind];
-    const L: Loc = { loc, buildings: [], open: [], lairSpots: [] };
+    const L: Loc = { loc, buildings: [], sites: [], open: [], lairSpots: [] };
     this.locs.push(L);
     // Reserve the circle.
     for (let yy = ty - r; yy <= ty + r; yy++) {
@@ -1065,7 +1143,7 @@ export class Gen {
     if (!this.inb(x, y)) return true;
     const i = this.idx(x, y);
     const t = this.ter[i];
-    return !!this.wk[i] || t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.LockedDoor || t === Terrain.Floor || !!(this.occ[i] & OCC_BLD);
+    return !!this.wk[i] || t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.Floor || !!(this.occ[i] & OCC_BLD);
   }
 
   /**
@@ -1139,98 +1217,183 @@ export class Gen {
   }
 
   /**
-   * A building: Floor [fx, fx + fw) × [fy, fy + fh) inside a Wall ring, doors on the given sides (0 N, 1 E, 2 S, 3 W).
-   * Fails (null) when the footprint or a door apron is blocked. `locked` = LockedDoor doors with that key.
-   * `ruined` = a share of the wall ring is missing (every gap counts as a door).
+   * An open ruin: Floor [fx, fx + fw) × [fy, fy + fh) inside a Wall ring with a gap on `side` (0 N, 1 E, 2 S, 3 W) and more where
+   * it crumbled. Fails (null) when the footprint or the tile before the gap is blocked. Intact buildings: site().
    */
-  building(
-    L: Loc,
-    purpose: BuildingPurpose,
-    fx: number,
-    fy: number,
-    fw: number,
-    fh: number,
-    sides: number[],
-    opts: { locked?: 'lab_keycard'; ruined?: boolean; rng?: () => number } = {},
-  ): AtlasBuilding | null {
+  ruin(L: Loc, purpose: BuildingPurpose, fx: number, fy: number, fw: number, fh: number, side: number, rng: () => number): AtlasBuilding | null {
     for (let y = fy - 1; y <= fy + fh; y++) {
       for (let x = fx - 1; x <= fx + fw; x++) {
         if (this.blockedTile(x, y) || this.occ[this.idx(x, y)] & (OCC_ROAD | OCC_KEEP)) return null;
         if (this.ter[this.idx(x, y)] === Terrain.Road || this.ter[this.idx(x, y)] === Terrain.Bridge) return null;
       }
     }
-    const doors: Tile[] = [];
-    const aprons: Tile[] = [];
-    for (const s of sides) {
-      const horiz = s === 0 || s === 2;
-      const len = horiz ? fw : fh;
-      const n = len >= 9 ? 2 : 1;
-      const start = Math.floor((len - n) / 2);
-      for (let k = 0; k < n; k++) {
-        const dx = horiz ? fx + start + k : s === 1 ? fx + fw : fx - 1;
-        const dy = horiz ? (s === 0 ? fy - 1 : fy + fh) : fy + start + k;
-        const ax = dx + (s === 1 ? 1 : s === 3 ? -1 : 0);
-        const ay = dy + (s === 2 ? 1 : s === 0 ? -1 : 0);
-        if (this.blockedTile(ax, ay)) return null;
-        doors.push({ x: dx, y: dy });
-        aprons.push({ x: ax, y: ay });
-      }
-    }
-    const rng = opts.rng;
+    const horiz = side === 0 || side === 2;
+    const mid = Math.floor(((horiz ? fw : fh) - 1) / 2);
+    const door = { x: horiz ? fx + mid : side === 1 ? fx + fw : fx - 1, y: horiz ? (side === 0 ? fy - 1 : fy + fh) : fy + mid };
+    const apron = { x: door.x + (side === 1 ? 1 : side === 3 ? -1 : 0), y: door.y + (side === 2 ? 1 : side === 0 ? -1 : 0) };
+    if (this.blockedTile(apron.x, apron.y)) return null;
+    const doors: Tile[] = [door];
     for (let y = fy - 1; y <= fy + fh; y++) {
       for (let x = fx - 1; x <= fx + fw; x++) {
         const i = this.idx(x, y);
         const ring = x === fx - 1 || y === fy - 1 || x === fx + fw || y === fy + fh;
+        const isDoor = x === door.x && y === door.y;
         this.occ[i] |= OCC_BLD | OCC_KEEP | OCC_NOBLOCK;
-        if (!ring) this.ter[i] = Terrain.Floor;
-        else if (opts.ruined && rng && rng() < 0.4) {
-          // A crumbled gap: Floor, listed as a door (once).
+        if (!ring || isDoor) this.ter[i] = Terrain.Floor;
+        else if (rng() < 0.4) {
+          // A crumbled gap.
           this.ter[i] = Terrain.Floor;
-          if (!doors.some((d) => d.x === x && d.y === y)) doors.push({ x, y });
+          doors.push({ x, y });
         } else this.ter[i] = Terrain.Wall;
       }
     }
-    for (const d of doors) {
-      const i = this.idx(d.x, d.y);
-      if (opts.locked && !opts.ruined) {
-        this.ter[i] = Terrain.LockedDoor;
-        this.doors.push({ x: d.x, y: d.y, key: opts.locked });
-      } else this.ter[i] = Terrain.Floor;
-    }
-    for (const a of aprons) {
-      const i = this.idx(a.x, a.y);
-      if (this.ter[i] === Terrain.Forest) this.ter[i] = Terrain.Grass;
-      this.occ[i] |= OCC_KEEP | OCC_NOBLOCK;
-    }
+    this.apronAt(apron.x, apron.y);
     const b: AtlasBuilding = { id: `bd${this.nextBuilding++}`, loc: L.loc.id, purpose, x: fx, y: fy, w: fw, h: fh, doors };
     L.buildings.push(b);
     return b;
   }
 
-  /** Door side of a building centered at (bx, by) facing (tx, ty). */
+  private apronAt(x: number, y: number): void {
+    const i = this.idx(x, y);
+    if (this.ter[i] === Terrain.Forest) this.ter[i] = Terrain.Grass;
+    this.occ[i] |= OCC_KEEP | OCC_NOBLOCK;
+  }
+
+  /**
+   * A closed building (shared/interiors.ts): solid footprint [x, x + w) × [y, y + h), one door in the middle of its S or E side and
+   * a walkable apron tile before it. Fails (null) when the footprint, the free tile kept around it or the apron is taken.
+   */
+  site(L: Loc, purpose: BuildingPurpose, x: number, y: number, w: number, h: number, side: DoorSide, o: { role?: NpcRole; locked?: ItemId } = {}): SiteBuilding | null {
+    for (let yy = y - 1; yy <= y + h; yy++) {
+      for (let xx = x - 1; xx <= x + w; xx++) {
+        if (!this.inb(xx, yy)) return null;
+        const i = this.idx(xx, yy);
+        const ring = xx < x || yy < y || xx >= x + w || yy >= y + h;
+        if (ring) {
+          if (this.occ[i] & OCC_BLD) return null;
+          continue;
+        }
+        if (this.blockedTile(xx, yy) || this.occ[i] & (OCC_ROAD | OCC_KEEP) || this.ter[i] === Terrain.Road || this.ter[i] === Terrain.Bridge || this.ter[i] === Terrain.ZoneGate) return null;
+      }
+    }
+    const door = side === 'S' ? { x: x + (w >> 1), y: y + h - 1 } : { x: x + w - 1, y: y + (h >> 1) };
+    const apron = side === 'S' ? { x: door.x, y: door.y + 1 } : { x: door.x + 1, y: door.y };
+    // The apron and the tile beyond it are open.
+    const [bx, by] = side === 'S' ? [apron.x, apron.y + 1] : [apron.x + 1, apron.y];
+    if (this.blockedTile(apron.x, apron.y) || this.blockedTile(bx, by)) return null;
+    for (let yy = y - 1; yy <= y + h; yy++) {
+      for (let xx = x - 1; xx <= x + w; xx++) {
+        const i = this.idx(xx, yy);
+        this.occ[i] |= OCC_NOBLOCK;
+        if (xx < x || yy < y || xx >= x + w || yy >= y + h) continue;
+        this.occ[i] |= OCC_BLD | OCC_KEEP;
+        this.ter[i] = Terrain.Building;
+        this.nodes[i] = 0;
+      }
+    }
+    this.apronAt(apron.x, apron.y);
+    const id = `bd${this.nextBuilding++}`;
+    const s: SiteBuilding = { id, loc: L.loc.id, purpose, name: '', x, y, w, h, side, door, apron, look: Math.floor(hash2(this.nextBuilding, w * 31 + h, this.seed + 71) * 4) };
+    if (o.role) s.role = o.role;
+    if (o.locked) s.locked = o.locked;
+    L.sites.push(s);
+    return s;
+  }
+
+  /** A dirt path (paved in the city) from the apron of s to the nearest road, square or path of the place. */
+  path(L: Loc, s: SiteBuilding, ground: Terrain = Terrain.Road): void {
+    const { x: cx, y: cy, r } = L.loc;
+    const start = this.idx(s.apron.x, s.apron.y);
+    const goal = (i: number) => this.ter[i] === Terrain.Road || this.ter[i] === Terrain.Pavement || i === this.idx(cx, cy);
+    const par = new Map<number, number>([[start, -1]]);
+    const q = [start];
+    let end = goal(start) ? start : -1;
+    for (let k = 0; k < q.length && end < 0; k++) {
+      const x = q[k] % this.w;
+      const y = (q[k] - x) / this.w;
+      for (const [dx, dy] of DIRS4) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const j = this.idx(nx, ny);
+        if (this.blockedTile(nx, ny) || par.has(j) || this.ter[j] === Terrain.Farmland || (nx - cx) ** 2 + (ny - cy) ** 2 > (r + 4) ** 2) continue;
+        par.set(j, q[k]);
+        if (goal(j)) {
+          end = j;
+          break;
+        }
+        q.push(j);
+      }
+    }
+    for (let i = end; i >= 0; i = par.get(i) ?? -1) {
+      if (this.ter[i] !== Terrain.Pavement) this.ter[i] = ground;
+      this.occ[i] |= OCC_ROAD | OCC_NOBLOCK;
+      this.nodes[i] = 0;
+    }
+  }
+
+  /**
+   * Buildings as a small street plan around the square of L (half width sq): west and east of it (the west one looks onto it),
+   * rows above and below it, further rows beyond, the middle column left open as the cross street. Specs are taken in order, the
+   * next one that fits; then a path from each door.
+   */
+  settle(L: Loc, specs: SiteSpec[], rng: () => number, sq: number): void {
+    const { x: cx, y: cy, r } = L.loc;
+    const left = specs.slice();
+    const tall = Math.max(...specs.map((s) => s.h));
+    const fits = (x: number, y: number, w: number, h: number) =>
+      [[x, y], [x + w - 1, y], [x, y + h], [x + w - 1, y + h]].every(([a, b]) => (a - cx) ** 2 + (b - cy) ** 2 <= r * r);
+    // Rows: y of the tile below the buildings (the street side), first distance from the middle.
+    const rows = [
+      { base: cy + 1, from: sq + 2, square: true },
+      { base: cy - sq - 1, from: 2, square: false },
+      { base: cy + sq + 2 + tall, from: 2, square: false },
+      { base: cy - sq - 4 - tall, from: 2, square: false },
+      { base: cy + sq + 5 + 2 * tall, from: 2, square: false },
+    ];
+    for (const row of rows) {
+      const edge = [row.from, row.from];
+      const open = [true, true];
+      for (let k = 0; left.length && (open[0] || open[1]); k++) {
+        const e = k % 2; // 0 west, 1 east
+        if (!open[e]) continue;
+        let done = false;
+        for (let step = 0; step < 5 && !done; step++) {
+          for (let si = 0; si < left.length && !done; si++) {
+            const s = left[si];
+            const gap = edge[e] + step;
+            const x = e ? cx + gap : cx - gap - s.w + 1;
+            const first = edge[e] === row.from;
+            // Beside the square the first western door looks east onto it; along the cross street sometimes too.
+            const side: DoorSide = !e && first && (row.square || rng() < 0.35) ? 'E' : 'S';
+            const y = row.square && first ? cy - (s.h >> 1) : row.base - s.h - (rng() < 0.3 ? 1 : 0);
+            if (!fits(x, y, s.w, s.h) || !this.site(L, s.p, x, y, s.w, s.h, side, { role: s.role })) continue;
+            left.splice(si, 1);
+            edge[e] = gap + s.w + 1 + (rng() < 0.35 ? 1 : 0);
+            done = true;
+          }
+        }
+        if (!done) open[e] = false;
+      }
+    }
+    // What found no place in the rows (rough ground): anywhere in the circle.
+    for (const s of left) {
+      for (let k = 0; k < 160; k++) {
+        const x = cx + Math.floor((rng() * 2 - 1) * r);
+        const y = cy + Math.floor((rng() * 2 - 1) * r);
+        const clear = x > cx + sq || x + s.w <= cx - sq || y > cy + sq || y + s.h < cy - sq;
+        if (clear && fits(x, y, s.w, s.h) && this.site(L, s.p, x, y, s.w, s.h, x + s.w < cx && rng() < 0.5 ? 'E' : 'S', { role: s.role })) break;
+      }
+    }
+    for (const s of L.sites) this.path(L, s);
+    if (process.env.MAPGEN_DEBUG && L.sites.length < specs.length) console.log(`${L.loc.name}: ${L.sites.length}/${specs.length} buildings`);
+  }
+
+  /** Door side (0 N, 1 E, 2 S, 3 W) of a ruin centered at (bx, by) facing (tx, ty). */
   sideToward(bx: number, by: number, tx: number, ty: number): number {
     const dx = tx - bx;
     const dy = ty - by;
     if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 1 : 3;
     return dy > 0 ? 2 : 0;
-  }
-
-  /** Places buildings of `purposes` around (cx, cy) at radius frac × r, doors facing the center. */
-  ring(L: Loc, purposes: { p: BuildingPurpose; w: number; h: number }[], rng: () => number, rMin: number, rMax: number): void {
-    const { x: cx, y: cy } = L.loc;
-    const base = rng() * Math.PI * 2;
-    purposes.forEach((spec, k) => {
-      for (let attempt = 0; attempt < 14; attempt++) {
-        const a = base + (k / purposes.length) * Math.PI * 2 + (attempt ? (rng() - 0.5) * 1.6 : 0);
-        const d = rMin + rng() * (rMax - rMin);
-        const bx = cx + Math.cos(a) * d;
-        const by = cy + Math.sin(a) * d;
-        const fx = Math.round(bx - spec.w / 2);
-        const fy = Math.round(by - spec.h / 2);
-        const side = this.sideToward(fx + spec.w / 2, fy + spec.h / 2, cx + 0.5, cy + 0.5);
-        if (this.building(L, spec.p, fx, fy, spec.w, spec.h, [side])) return;
-      }
-    });
   }
 
   /** Free walkable tiles of a location (not building, not water), for NPCs, chests and plazas. */
@@ -1276,7 +1439,7 @@ export class Gen {
     return best;
   }
 
-  /** A free interior floor tile of a building (not next to a door). */
+  /** Floor tiles of an open ruin (not next to a gap). */
   interiorTiles(b: AtlasBuilding): Tile[] {
     const out: Tile[] = [];
     for (let y = b.y; y < b.y + b.h; y++) {
@@ -1302,16 +1465,16 @@ export class Gen {
     // Friendly town (the start area): not too far from the middle of the map.
     const townSpot = this.findSpot(rng, {
       regions: land,
-      r: 16,
+      r: TOWN_R,
       cityGap: 30,
       score: (x, y) => -Math.hypot(x - this.w / 2, y - this.h / 2) * 0.5 + Math.min(this.distToCity(x, y), 70),
     });
     const friendlyTown = townSpot ? this.stampTown(townSpot, true, rng) : null;
-    const hostileSpot = this.findSpot(rng, { regions: land, r: 16, gap: 40, cityGap: 25 });
+    const hostileSpot = this.findSpot(rng, { regions: land, r: TOWN_R, gap: 40, cityGap: 25 });
     if (hostileSpot) this.stampTown(hostileSpot, false, rng);
     // Villages: one friendly, two abandoned.
     for (let k = 0; k < 3; k++) {
-      const s = this.findSpot(rng, { regions: [R_GRASS, R_RIVER, R_FOREST], r: 11, gap: 30, score: (x, y) => Math.min(minTileDist(x, y, this.locs.map((L) => L.loc)), 90) });
+      const s = this.findSpot(rng, { regions: [R_GRASS, R_RIVER, R_FOREST], r: VILLAGE_R, gap: 30, score: (x, y) => Math.min(minTileDist(x, y, this.locs.map((L) => L.loc)), 90) });
       if (s) this.stampVillage(s, k === 0, rng);
     }
     // Factory near a river or the city.
@@ -1370,8 +1533,7 @@ export class Gen {
     const isl = this.addLoc('island', 'Cù lao Giữa Hồ', this.island.x, this.island.y, this.island.r, { hidden: true });
     const it = Math.floor(this.island.x);
     const iy = Math.floor(this.island.y);
-    const cabin = this.building(isl, 'cabin', it - 1, iy - 1, 3, 3, [2]);
-    if (!cabin) this.building(isl, 'tent', it - 1, iy - 1, 2, 2, [2]);
+    this.site(isl, 'cabin', it - 2, iy - 2, 4, 3, 'S') ?? this.site(isl, 'tent', it - 1, iy - 2, 3, 3, 'S');
     this.collectOpen(isl);
 
     // Spawn: the friendly town square (fallback: map center).
@@ -1435,12 +1597,12 @@ export class Gen {
     const hcx = hb.x + Math.floor(CITY_BLOCK / 2);
     const hcy = hb.y + Math.floor(CITY_BLOCK / 2);
     const hosp = this.addLoc('hospital', 'Bệnh viện Đa khoa Tân Thịnh', hcx, hcy, 12, { parent: city.loc.id, danger: 3, hostile: true });
-    const hbld = this.building(hosp, 'hospital', hb.x + 2, hb.y + 3, CITY_BLOCK - 4, CITY_BLOCK - 7, [0, 2]);
+    const hbld = this.site(hosp, 'hospital', hb.x + 3, hb.y + 3, CITY_BLOCK - 6, 12, 'S');
     if (hbld) {
-      // Basement stair: an interior tile in the middle of the hospital.
-      const inner = this.interiorTiles(hbld);
-      const mid = inner.sort((a, b) => Math.hypot(a.x - hcx, a.y - hcy) - Math.hypot(b.x - hcx, b.y - hcy))[0];
-      if (mid) hosp.lairSpots.push({ x: mid.x, y: mid.y, theme: 'hospital' });
+      this.path(hosp, hbld, Terrain.Pavement);
+      // Basement stair: outside, by the wall next to the main door.
+      hosp.lairSpots.push({ x: hbld.apron.x + 4, y: hbld.apron.y, theme: 'hospital' });
+      this.keep(hbld.apron.x + 4, hbld.apron.y);
     }
     this.collectOpen(hosp);
     // Districts.
@@ -1463,20 +1625,20 @@ export class Gen {
       const purposes = th.big ? [th.big, ...th.lots] : th.lots;
       lots.forEach((lot, li) => {
         const p = purposes[li % purposes.length];
-        const fw = lot.w - 4 - Math.floor(rng() * 2);
-        const fh = lot.h - 4 - Math.floor(rng() * 2);
-        const fx = lot.x + 1 + Math.floor(rng() * (lot.w - fw - 2 + 1));
-        const fy = lot.y + 1 + Math.floor(rng() * (lot.h - fh - 2 + 1));
-        // Door toward the nearest street (block edge).
-        const toTop = lot.y === b.y;
-        const toLeft = lot.x === b.x;
-        const sides = [toTop ? 0 : 2];
-        if (lot.w > 12) sides.push(toLeft ? 3 : 1);
-        else sides.push(toLeft ? 3 : 1);
-        const bld = this.building(D, p, fx, fy, Math.max(3, fw), Math.max(3, fh), [sides[li % 2 === 0 ? 0 : 1]]);
-        if (bld && th.lair === 'factory' && th.lairAt === 'inside' && !D.lairSpots.length && (p === 'factory' || p === 'warehouse')) {
-          const inner = this.interiorTiles(bld);
-          if (inner.length) D.lairSpots.push({ ...inner[Math.floor(inner.length / 2)], theme: 'factory' });
+        const [bw, bh] = CITY_BUILDING[p] ?? [6, 5];
+        const fw = Math.min(lot.w - 2, bw + Math.floor(rng() * 2));
+        const fh = Math.min(lot.h - 2, bh + Math.floor(rng() * 2));
+        const fx = lot.x + 1 + Math.floor(rng() * (lot.w - fw - 1));
+        // Lower lots stand at the southern street, upper ones look into the block or, on its east side, onto the street.
+        const low = lot.y > b.y;
+        const fy = low ? lot.y + lot.h - fh - 1 : lot.y + 1 + Math.floor(rng() * (lot.h - fh - 1));
+        const side: DoorSide = !low && lot.x > b.x && rng() < 0.65 ? 'E' : 'S';
+        const bld = this.site(D, p, fx, fy, fw, fh, side);
+        if (!bld) return;
+        this.path(D, bld, Terrain.Pavement);
+        if (th.lair === 'factory' && th.lairAt === 'inside' && !D.lairSpots.length && (p === 'factory' || p === 'warehouse')) {
+          D.lairSpots.push({ x: bld.apron.x + 3, y: bld.y + bld.h, theme: 'factory' });
+          this.keep(bld.apron.x + 3, bld.y + bld.h);
         }
       });
       if (th.lair && th.lairAt === 'street') {
@@ -1493,11 +1655,10 @@ export class Gen {
 
   stampTown(s: Tile, friendly: boolean, rng: () => number): Loc {
     const name = `Thị trấn ${this.name('town', rng)}`;
-    const L = this.addLoc('town', name, s.x, s.y, 16, friendly ? { friendly: true, desc: 'Thị trấn còn người sống: chợ, y sĩ, thợ rèn.' } : { hostile: true });
-    this.clearing(s.x, s.y, 16);
+    const L = this.addLoc('town', name, s.x, s.y, TOWN_R, friendly ? { friendly: true, desc: 'Thị trấn còn người sống: chợ, y sĩ, thợ rèn.' } : { hostile: true });
+    this.clearing(s.x, s.y, TOWN_R);
     for (let y = s.y - 3; y <= s.y + 3; y++) for (let x = s.x - 3; x <= s.x + 3; x++) if ((x - s.x) ** 2 + (y - s.y) ** 2 <= 9) this.set(x, y, Terrain.Pavement);
-    const P = (p: BuildingPurpose, w: number, h: number) => ({ p, w, h });
-    this.ring(L, [P('clinic', 6, 5), P('shop', 5, 4), P('workshop', 6, 4), P('community', 7, 5), P('house', 4, 4), P('police', 5, 4), P('house', 5, 4), P('warehouse', 6, 5), P('school', 6, 5), P('house', 4, 3)], rng, 7, 12);
+    this.settle(L, friendly ? TOWN_BUILDINGS : GHOST_TOWN, rng, 3);
     if (!friendly) {
       // Sewer grate at the square's edge.
       L.lairSpots.push({ x: s.x + 3, y: s.y, theme: 'sewer' });
@@ -1507,10 +1668,9 @@ export class Gen {
   }
 
   stampVillage(s: Tile, friendly: boolean, rng: () => number): Loc {
-    const L = this.addLoc('village', `Làng ${this.name('village', rng)}`, s.x, s.y, 11, friendly ? { friendly: true, desc: 'Ngôi làng còn người ở, trưởng làng biết nhiều chuyện cũ.' } : { hostile: true });
-    this.clearing(s.x, s.y, 11);
-    const P = (p: BuildingPurpose, w: number, h: number) => ({ p, w, h });
-    this.ring(L, [P('house', 4, 4), P('farmhouse', 5, 4), P('community', 5, 4), P('barn', 5, 5), P('house', 4, 3), P('workshop', 4, 4)], rng, 5, 8);
+    const L = this.addLoc('village', `Làng ${this.name('village', rng)}`, s.x, s.y, VILLAGE_R, friendly ? { friendly: true, desc: 'Ngôi làng còn người ở, trưởng làng biết nhiều chuyện cũ.' } : { hostile: true });
+    this.clearing(s.x, s.y, VILLAGE_R);
+    this.settle(L, friendly ? VILLAGE_BUILDINGS : GHOST_VILLAGE, rng, 2);
     if (!friendly) L.lairSpots.push({ x: s.x, y: s.y, theme: rng() < 0.5 ? 'ruin' : 'nest' });
     this.collectOpen(L);
     return L;
@@ -1519,22 +1679,21 @@ export class Gen {
   stampFactory(s: Tile, rng: () => number): void {
     const L = this.addLoc('factory', 'Nhà máy Cơ khí Bình Minh', s.x, s.y, 13, { hostile: true });
     this.clearing(s.x, s.y, 13);
-    const fb = this.building(L, 'factory', s.x - 7, s.y - 8, 14, 8, [2]);
+    const fb = this.site(L, 'factory', s.x - 7, s.y - 9, 14, 9, 'S');
     if (fb) {
-      const inner = this.interiorTiles(fb);
-      if (inner.length) L.lairSpots.push({ ...inner[Math.floor(inner.length / 2)], theme: 'factory' });
+      L.lairSpots.push({ x: fb.apron.x + 4, y: fb.apron.y, theme: 'factory' });
+      this.keep(fb.apron.x + 4, fb.apron.y);
     }
-    this.building(L, 'warehouse', s.x - 8, s.y + 3, 7, 5, [0]) ?? this.building(L, 'warehouse', s.x - 3, s.y + 3, 6, 4, [0]);
-    this.building(L, 'workshop', s.x + 2, s.y + 4, 5, 4, [0]);
-    void rng;
+    this.site(L, 'warehouse', s.x - 9, s.y + 3, 8, 6, rng() < 0.5 ? 'E' : 'S') ?? this.site(L, 'warehouse', s.x - 8, s.y + 3, 7, 5, 'S');
+    this.site(L, 'workshop', s.x + 2, s.y + 4, 6, 5, 'S');
+    for (const b of L.sites) this.path(L, b);
     this.collectOpen(L);
   }
 
   stampWaterPlant(s: Tile, rng: () => number): void {
     const L = this.addLoc('water_plant', 'Nhà máy nước Sông Xanh', s.x, s.y, 10);
     this.clearing(s.x, s.y, 10);
-    const P = (p: BuildingPurpose, w: number, h: number) => ({ p, w, h });
-    this.ring(L, [P('water_plant', 7, 5), P('water_plant', 6, 5), P('water_plant', 5, 4)], rng, 4, 7);
+    this.settle(L, [{ p: 'water_plant', w: 8, h: 6 }, { p: 'water_plant', w: 7, h: 5 }, { p: 'water_plant', w: 6, h: 5 }], rng, 1);
     this.collectOpen(L);
   }
 
@@ -1552,9 +1711,8 @@ export class Gen {
     const al = Math.hypot(ax, ay) || 1;
     const bx = Math.round(s.x + (ax / al) * 4);
     const by = Math.round(s.y + (ay / al) * 4);
-    this.building(L, 'workshop', bx - 2, by - 1, 4, 3, [this.sideToward(bx, by, s.x, s.y)]);
-    this.building(L, 'warehouse', bx + 3, by - 1, 4, 3, [this.sideToward(bx + 5, by, s.x, s.y)]) ??
-      this.building(L, 'warehouse', bx - 7, by - 1, 4, 3, [this.sideToward(bx - 5, by, s.x, s.y)]);
+    this.site(L, 'workshop', bx - 3, by - 2, 5, 4, 'S') ?? this.site(L, 'workshop', bx - 2, by - 2, 4, 3, 'S');
+    this.site(L, 'warehouse', bx + 3, by - 2, 5, 4, 'S') ?? this.site(L, 'warehouse', bx - 9, by - 2, 5, 4, 'S') ?? this.site(L, 'warehouse', bx - 3, by + 4, 5, 4, 'S');
     void rng;
     this.clearing(s.x, s.y, 4);
     this.collectOpen(L);
@@ -1563,10 +1721,11 @@ export class Gen {
   stampRadio(s: Tile, rng: () => number): void {
     const L = this.addLoc('radio_tower', 'Trạm phát sóng Đỉnh Gió', s.x, s.y, 6, { friendly: true });
     this.clearing(s.x, s.y, 6);
-    this.building(L, 'community', s.x - 2, s.y - 4, 4, 3, [2]);
+    const hut = this.site(L, 'community', s.x - 3, s.y - 5, 5, 4, 'S', { role: 'radio' });
     // The mast: one wall tile pillar.
-    this.set(s.x + 3, s.y - 3, Terrain.Wall);
-    this.occ[this.idx(s.x + 3, s.y - 3)] |= OCC_BLD;
+    this.set(s.x + 4, s.y - 3, Terrain.Wall);
+    this.occ[this.idx(s.x + 4, s.y - 3)] |= OCC_BLD;
+    if (hut) this.path(L, hut);
     void rng;
     this.collectOpen(L);
   }
@@ -1574,7 +1733,8 @@ export class Gen {
   stampLab(s: Tile, rng: () => number): void {
     const L = this.addLoc('lab', 'Viện Nghiên cứu Số 7', s.x, s.y, 9, { hidden: true, hostile: true });
     this.clearing(s.x, s.y, 9);
-    this.building(L, 'lab', s.x - 5, s.y - 4, 11, 8, [2, 0], { locked: 'lab_keycard' }) ?? this.building(L, 'lab', s.x - 4, s.y - 3, 8, 6, [2], { locked: 'lab_keycard' });
+    const lab = this.site(L, 'lab', s.x - 6, s.y - 6, 12, 9, 'S', { locked: 'lab_keycard' }) ?? this.site(L, 'lab', s.x - 4, s.y - 4, 8, 6, 'S', { locked: 'lab_keycard' });
+    if (lab) this.path(L, lab);
     void rng;
     this.collectOpen(L);
   }
@@ -1582,24 +1742,24 @@ export class Gen {
   // ---------------------------------------------------------------- Small places
 
   stampCamp(s: Tile, friendly: boolean, rng: () => number): Loc {
-    const L = this.addLoc('camp', `Trại ${this.name('camp', rng)}`, s.x, s.y, 6, {
+    const L = this.addLoc('camp', `Trại ${this.name('camp', rng)}`, s.x, s.y, CAMP_R, {
       hidden: true,
       ...(friendly ? { friendly: true, desc: 'Trại người sống sót. Có người cần giúp đỡ.' } : { hostile: true }),
     });
-    this.clearing(s.x, s.y, 6);
-    const n = 3 + Math.floor(rng() * 2);
-    const base = rng() * Math.PI * 2;
-    for (let k = 0; k < n; k++) {
-      const a = base + (k / n) * Math.PI * 2;
-      const fx = Math.round(s.x + Math.cos(a) * 4 - 1);
-      const fy = Math.round(s.y + Math.sin(a) * 4 - 1);
-      this.building(L, 'tent', fx, fy, 2, 2, [this.sideToward(fx + 1, fy + 1, s.x + 0.5, s.y + 0.5)]);
+    this.clearing(s.x, s.y, CAMP_R);
+    // Tents around the fire: a tent and its door side per place, whoever lives there (friendly camps).
+    const places: [number, number, DoorSide][] = [[-1, -6, 'S'], [-6, -1, 'E'], [4, -2, 'S'], [-6, -5, 'S'], [3, -6, 'S'], [-5, 3, 'S'], [3, 3, 'S']];
+    const roles: (NpcRole | undefined)[] = friendly ? CAMP_TENTS[this.camps++ % CAMP_TENTS.length]! : Array.from({ length: 3 + Math.floor(rng() * 2) });
+    if (rng() < 0.5) places.push(...places.splice(1, 3));
+    for (const role of roles) {
+      while (places.length) {
+        const [dx, dy, side] = places.shift()!;
+        if (this.site(L, 'tent', s.x + dx, s.y + dy, 3, 3, side, { role })) break;
+      }
     }
+    for (const t of L.sites) this.path(L, t);
     this.keep(s.x, s.y);
-    if (!friendly) {
-      const a = base + Math.PI / n;
-      L.lairSpots.push({ x: Math.round(s.x + Math.cos(a) * 2), y: Math.round(s.y + Math.sin(a) * 2), theme: 'nest' });
-    }
+    if (!friendly) L.lairSpots.push({ x: s.x + 1, y: s.y + 1, theme: 'nest' });
     this.collectOpen(L);
     return L;
   }
@@ -1607,8 +1767,8 @@ export class Gen {
   stampFarm(s: Tile, rng: () => number, lair: boolean): Loc {
     const L = this.addLoc('farm', `Trang trại ${this.name('farm', rng)}`, s.x, s.y, 10, { hidden: true, ...(lair ? { hostile: true } : {}) });
     this.clearing(s.x, s.y, 10);
-    this.building(L, 'farmhouse', s.x - 6, s.y - 5, 5, 4, [2]);
-    this.building(L, 'barn', s.x + 1, s.y - 6, 5, 5, [2]);
+    this.site(L, 'farmhouse', s.x - 7, s.y - 6, 6, 5, rng() < 0.4 ? 'E' : 'S');
+    this.site(L, 'barn', s.x + 1, s.y - 7, 6, 6, 'S');
     for (let y = s.y + 2; y < s.y + 8; y++) {
       for (let x = s.x - 5; x < s.x + 5; x++) {
         if (!this.blockedTile(x, y) && !(this.occ[this.idx(x, y)] & OCC_KEEP)) {
@@ -1617,6 +1777,7 @@ export class Gen {
         }
       }
     }
+    for (const b of L.sites) this.path(L, b);
     if (lair) L.lairSpots.push({ x: s.x, y: s.y, theme: 'nest' });
     this.collectOpen(L);
     return L;
@@ -1625,7 +1786,8 @@ export class Gen {
   stampCabin(s: Tile, rng: () => number): Loc {
     const L = this.addLoc('cabin', `Cabin ${this.name('cabin', rng)}`, s.x, s.y, 4, { hidden: true });
     this.clearing(s.x, s.y, 3);
-    this.building(L, 'cabin', s.x - 1, s.y - 1, 4, 3, [Math.floor(rng() * 4)]) ?? this.building(L, 'cabin', s.x - 1, s.y - 1, 3, 3, [2]);
+    const side: DoorSide = rng() < 0.35 ? 'E' : 'S';
+    this.site(L, 'cabin', s.x - 2, s.y - 2, 5, 4, side) ?? this.site(L, 'cabin', s.x - 2, s.y - 1, 4, 3, 'S') ?? this.site(L, 'cabin', s.x - 1, s.y - 1, 3, 3, 'E');
     this.collectOpen(L);
     return L;
   }
@@ -1641,7 +1803,7 @@ export class Gen {
       const fh = 3 + Math.floor(rng() * 2);
       const fx = Math.round(s.x + Math.cos(a) * 4 - fw / 2);
       const fy = Math.round(s.y + Math.sin(a) * 4 - fh / 2);
-      this.building(L, 'house', fx, fy, fw, fh, [this.sideToward(fx + fw / 2, fy + fh / 2, s.x, s.y)], { ruined: true, rng });
+      this.ruin(L, 'house', fx, fy, fw, fh, this.sideToward(fx + fw / 2, fy + fh / 2, s.x, s.y), rng);
     }
     this.keep(s.x, s.y);
     if (lair) L.lairSpots.push({ x: s.x, y: s.y, theme: 'ruin' });
@@ -1738,8 +1900,8 @@ export class Gen {
         if (!okRegion.has(this.region[i])) continue;
         if (this.region[i] === R_MOUNTAIN && this.ridgeD[i] - this.coreW(this.ridgeT[i]) < 6) continue;
         let ok = true;
-        for (let dy = -1; dy <= 1 && ok; dy++) {
-          for (let dx = -1; dx <= 1 && ok; dx++) {
+        for (let dy = HOUSE_CLEAR.dy0; dy <= HOUSE_CLEAR.dy1 && ok; dy++) {
+          for (let dx = HOUSE_CLEAR.dx0; dx <= HOUSE_CLEAR.dx1 && ok; dx++) {
             const j = i + dy * w + dx;
             if (!groundTerrain(this.ter[j] as Terrain) || this.ter[j] === Terrain.Farmland || this.occ[j] & (OCC_LOC | OCC_BLD | OCC_ROAD)) ok = false;
           }
@@ -1760,13 +1922,8 @@ export class Gen {
     this.homes = sites.slice(0, MAX_HOME_SITES);
     for (const s of this.homes) {
       this.homeRegions.push(REGION_ORDER[this.region[this.idx(s.x, s.y)]]);
-      for (let yy = s.y - 3; yy <= s.y + 3; yy++) {
-        for (let xx = s.x - 3; xx <= s.x + 3; xx++) {
-          const i = this.idx(xx, yy);
-          this.occ[i] |= OCC_NOBLOCK;
-          if (Math.abs(xx - s.x) <= 1 && Math.abs(yy - s.y) <= 1) this.occ[i] |= OCC_KEEP;
-        }
-      }
+      // The house, its apron and the tile around: nothing grows there.
+      for (let yy = s.y + HOUSE_CLEAR.dy0; yy <= s.y + HOUSE_CLEAR.dy1; yy++) for (let xx = s.x + HOUSE_CLEAR.dx0; xx <= s.x + HOUSE_CLEAR.dx1; xx++) this.keep(xx, yy);
     }
   }
 
@@ -1868,7 +2025,7 @@ export class Gen {
     const land = [R_FOREST, R_GRASS, R_RIVER, R_WILD];
     // Friendly camps (3).
     for (let k = 0; k < 3; k++) {
-      const s = this.findSpot(rng, { regions: land, r: 6, gap: 26, score: (x, y) => Math.min(minTileDist(x, y, this.locs.map((L) => L.loc)), 70) });
+      const s = this.findSpot(rng, { regions: land, r: CAMP_R, gap: 26, score: (x, y) => Math.min(minTileDist(x, y, this.locs.map((L) => L.loc)), 70) });
       if (s) this.stampCamp(s, true, rng);
     }
     // Hostile camps (3).
@@ -2156,7 +2313,7 @@ export class Gen {
       let c = 0;
       if (k === WK_SEA || k === WK_LAKE) c = 0;
       else if (k === WK_RIVER) c = t === Terrain.Water ? 22 : 12;
-      else if (t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.LockedDoor || t === Terrain.Floor || o & OCC_BLD) c = 0;
+      else if (t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.Floor || o & OCC_BLD) c = 0;
       else if (t === Terrain.Road || t === Terrain.Pavement || t === Terrain.Bridge) c = 3;
       else if (o & OCC_KEEP && !(o & OCC_ROAD)) c = 30;
       else if (t === Terrain.Farmland) c = 25;
@@ -2464,8 +2621,8 @@ export class Gen {
     const rng = this.rng(16);
     const reach = this.reach([this.idx(this.spawn.x, this.spawn.y)]);
     const taken = new Set<number>(this.npcs.map((n) => this.idx(Math.floor(n.x), Math.floor(n.y))));
-    for (const list of Object.values(this.chestSpots)) for (const c of list) taken.add(this.idx(c.x, c.y));
-    for (const n of this.notes) taken.add(this.idx(n.x, n.y));
+    for (const list of Object.values(this.chestSpots)) for (const c of list) if (!c.site) taken.add(this.idx(c.x, c.y));
+    for (const n of this.notes) if (!n.site) taken.add(this.idx(n.x, n.y));
     const spots = [...taken];
     for (const L of this.locs) {
       if (!L.loc.friendly) continue;
@@ -2533,8 +2690,8 @@ export class Gen {
     const foot = this.reach(start);
     const boat = this.reach(start, { boat: true });
     const taken = new Set<number>(this.npcs.map((n) => this.idx(Math.floor(n.x), Math.floor(n.y))));
-    for (const list of Object.values(this.chestSpots)) for (const c of list) taken.add(this.idx(c.x, c.y));
-    for (const n of this.notes) taken.add(this.idx(n.x, n.y));
+    for (const list of Object.values(this.chestSpots)) for (const c of list) if (!c.site) taken.add(this.idx(c.x, c.y));
+    for (const n of this.notes) if (!n.site) taken.add(this.idx(n.x, n.y));
     const spots = [...taken];
     const zoned = zonedMap(this.w, this.h);
     let camp = 0;
@@ -2592,6 +2749,11 @@ export class Gen {
     }
   }
 
+  /** Who joins the outpost of a zone. */
+  newcomers(zone: ZoneId): readonly NpcRole[] {
+    return NEWCOMERS.outposts[zone] ?? [];
+  }
+
   /** Gives everybody on the map a name of their own (npcNames.ts). Last step. */
   namePeople(): void {
     const names = npcNames(this.npcs.map((n) => n.role), this.rng(18));
@@ -2599,6 +2761,92 @@ export class Gen {
       n.name = names[i]!;
       n.look = (n.look & ~1) | (npcPersona(n).gender === 'f' ? 1 : 0); // odd looks are the client's female bodies
     });
+  }
+
+  /**
+   * Who lives and works where, after everybody has a name: the building of their role, else a housemate's, else the emptiest one.
+   * Civilians get their outdoor spot next to that door. Then every building gets its sign.
+   */
+  houses(): void {
+    const taken = new Set<number>(this.npcs.map((n) => this.idx(Math.floor(n.x), Math.floor(n.y))));
+    for (const list of Object.values(this.chestSpots)) for (const c of list) if (!c.site) taken.add(this.idx(c.x, c.y));
+    const reach = this.reach([this.idx(this.spawn.x, this.spawn.y)], { boat: true });
+    for (const L of this.locs) {
+      const people = this.npcs.filter((n) => n.loc === L.loc.id);
+      if (people.length && !L.sites.length && L.loc.kind === 'dock') this.boathouse(L, taken);
+      const count = new Map<string, number>(L.sites.map((s) => [s.id, 0]));
+      const homes = L.sites.filter((s) => s.role);
+      for (const n of people) {
+        if (!homes.length) break;
+        const least = (list: SiteBuilding[]) => list.reduce((a, b) => (count.get(b.id)! < count.get(a.id)! ? b : a));
+        const own = homes.filter((s) => s.role === n.role);
+        const mates = (HOUSEMATES[n.role] ?? []).map((r) => homes.find((s) => s.role === r)).filter((s): s is SiteBuilding => !!s);
+        const quiet = homes.filter((s) => s.role !== 'trader' && s.role !== 'medic' && s.role !== 'smith');
+        const home = own.length ? least(own) : (mates[0] ?? least(quiet.length ? quiet : homes));
+        count.set(home.id, count.get(home.id)! + 1);
+        n.home = home.id;
+        if (own.length && !OUTDOOR_WORK.has(n.role)) n.work = home.id;
+        if (n.role === 'guard' || n.role === 'hunter' || n.role === 'farmer') continue;
+        // Their spot outdoors: by the door, not in front of it.
+        let best: Tile | null = null;
+        let bs = Infinity;
+        const { x: ax, y: ay } = home.apron;
+        for (let y = ay - 3; y <= ay + 3; y++) {
+          for (let x = ax - 3; x <= ax + 3; x++) {
+            const i = this.idx(x, y);
+            const d = tileDist(x, y, ax, ay);
+            if (!this.inb(x, y) || d < 1.2 || !reach[i] || taken.has(i) || this.nodes[i] || this.blockedTile(x, y) || L.sites.some((s) => s.apron.x === x && s.apron.y === y)) continue;
+            if (this.lairs.some((l) => Math.abs(l.x - x) + Math.abs(l.y - y) <= 2)) continue;
+            if (d < bs) [best, bs] = [{ x, y }, d];
+          }
+        }
+        if (!best) continue;
+        taken.delete(this.idx(Math.floor(n.x), Math.floor(n.y)));
+        taken.add(this.idx(best.x, best.y));
+        this.keep(best.x, best.y);
+        n.x = best.x + 0.5;
+        n.y = best.y + 0.5;
+        n.a = Math.atan2(L.loc.y - best.y, L.loc.x - best.x);
+      }
+      const used = new Map<string, number>();
+      for (const s of L.sites) {
+        const owner = s.role ? (people.find((n) => n.home === s.id && n.role === s.role) ?? people.find((n) => n.home === s.id)) : undefined;
+        if (owner) {
+          s.name = s.purpose === 'tent' && owner.role !== 'guard' ? `Lều của ${owner.name}` : SITE_NAMES[owner.role].replace('{n}', owner.name).replace('{l}', L.loc.name);
+          continue;
+        }
+        const pool = DESERTED[s.purpose];
+        const k = used.get(s.purpose) ?? Math.floor(hash2(L.loc.x, L.loc.y, this.seed + 5) * 6);
+        used.set(s.purpose, k + 1);
+        s.name =
+          s.purpose === 'hospital' || s.purpose === 'lab' || s.purpose === 'factory' || (s.purpose === 'cabin' && L.sites.length === 1) ? L.loc.name
+          : s.purpose === 'house' ? `Nhà số ${3 + ((k * 7 + Math.floor(hash2(s.x, s.y, 3) * 5)) % 60)}`
+          : pool ? pool[k % pool.length]!
+          : PURPOSES[s.purpose].name;
+      }
+    }
+  }
+
+  /** A captain's hut on a dock, where the landing is wide enough. */
+  private boathouse(L: Loc, taken: Set<number>): void {
+    const { x: cx, y: cy, r } = L.loc;
+    for (const [w, h] of [[4, 4], [4, 3], [3, 3]]) {
+      for (let y = cy - r - 2; y <= cy + r; y++) {
+        for (let x = cx - r - 2; x <= cx + r; x++) {
+          let ok = Math.max(Math.abs(x + w / 2 - cx), Math.abs(y + h / 2 - cy)) >= 2.5;
+          for (let yy = y - 1; yy <= y + h + 1 && ok; yy++) {
+            for (let xx = x - 1; xx <= x + w && ok; xx++) {
+              ok = this.inb(xx, yy) && !this.blockedTile(xx, yy) && !(this.occ[this.idx(xx, yy)] & OCC_ROAD) && !taken.has(this.idx(xx, yy)) && this.ter[this.idx(xx, yy)] !== Terrain.ZoneGate && !(xx === cx && yy === cy);
+            }
+          }
+          if (!ok) continue;
+          const s = this.site(L, 'cabin', x, y, w, h, 'S', { role: 'captain' });
+          if (!s) continue;
+          this.nodes[this.idx(s.apron.x, s.apron.y)] = 0;
+          return;
+        }
+      }
+    }
   }
 
   chests(): void {
@@ -2615,20 +2863,15 @@ export class Gen {
       pools[kind].push({ x, y });
       return true;
     };
-    // Building caches by purpose.
+    this.siteChests(this.locs, 99);
+    // Open ruins.
     for (const L of this.locs) {
       for (const b of L.buildings) {
         const inner = this.interiorTiles(b);
-        if (!inner.length) continue;
-        const caches = PURPOSES[b.purpose].caches;
-        const rare = caches.some((k) => k === 'tools' || k === 'water' || k === 'police');
-        const per = Math.max(caches.includes('water') ? 6 : rare ? 4 : 2, Math.min(8, Math.round((b.w * b.h) / 10)));
-        caches.forEach((kind, ci) => {
-          for (let k = 0; k < per; k++) {
-            const t = inner[Math.floor(((k * caches.length + ci + 0.5) / (per * caches.length)) * inner.length)];
-            if (t) add(kind, t.x, t.y);
-          }
-        });
+        for (let k = 0; k < 2; k++) {
+          const t = inner[Math.floor(((k + 0.5) / 2) * inner.length)];
+          if (t) add('cache', t.x, t.y);
+        }
       }
     }
     // Supply: camps, farms, cabins (open ground), the island, riverbanks.
@@ -2669,6 +2912,17 @@ export class Gen {
     }
   }
 
+  /** Caches inside the buildings nobody lives in, by purpose: at most `per` tiles each (the last chest tile of a room is for notes). */
+  siteChests(locs: Loc[], per: number): void {
+    for (const L of locs) {
+      for (const s of L.sites) {
+        if (s.role) continue;
+        const caches = PURPOSES[s.purpose].caches;
+        generateSiteRoom(s, this.seed).chests.slice(0, -1).slice(0, per).forEach((t, k) => this.chestSpots[caches[k % caches.length]!].push({ ...t, site: s.id }));
+      }
+    }
+  }
+
   nearKind(x: number, y: number, kind: number, r: number): boolean {
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (this.inb(x + dx, y + dy) && this.wk[this.idx(x + dx, y + dy)] === kind) return true;
     return false;
@@ -2691,7 +2945,6 @@ export class Gen {
     };
     // Boss lair surroundings stay clear (boss.ts clears 4).
     const bossClear = (x: number, y: number) => tileDist(x, y, this.boss.x, this.boss.y) <= 4;
-    const homeClear = (x: number, y: number, kind: NodeKind) => this.homes.some((s) => Math.abs(s.x - x) <= 1 && Math.abs(s.y - y) <= 1) || (NODES[kind].blocks && this.homes.some((s) => tileDist(x, y, s.x, s.y) <= 2.5));
     // Land tiles per region.
     const perRegion: number[][] = REGION_ORDER.map(() => []);
     let land = 0;
@@ -2716,7 +2969,7 @@ export class Gen {
           const i = tiles[Math.floor(rng() * tiles.length)];
           const x = i % w;
           const y = (i - x) / w;
-          if (!free(i, kind) || bossClear(x, y) || homeClear(x, y, kind)) continue;
+          if (!free(i, kind) || bossClear(x, y)) continue;
           if (!nodeTerrainFits(this.view, kind, x, y)) continue;
           // Ores only in veins (clumps), others in natural clumps.
           const clump = fbm(x / (kind.endsWith('vein') ? 3 : 5), y / (kind.endsWith('vein') ? 3 : 5), seed + salt, 2);
@@ -2761,6 +3014,7 @@ export class Gen {
     }
     const usedLoc = new Map<string, number>();
     const usedTile = new Set<number>();
+    const usedSite = new Set<string>();
     for (const key of Object.keys(LORE)) {
       const def = LORE[key];
       const kinds = def.where?.length ? def.where : (['cabin', 'camp'] as LocationKind[]);
@@ -2779,16 +3033,18 @@ export class Gen {
       }
       const free = (s: Tile): boolean => {
         const i = this.idx(s.x, s.y);
-        if (this.nodes[i] || usedTile.has(i) || !walkableTerrain(this.ter[i] as Terrain) || this.ter[i] === Terrain.LockedDoor) return false;
-        if (Object.values(this.chestSpots).some((list) => list.some((c) => c.x === s.x && c.y === s.y))) return false;
+        if (this.nodes[i] || usedTile.has(i) || !walkableTerrain(this.ter[i] as Terrain)) return false;
+        if (Object.values(this.chestSpots).some((list) => list.some((c) => !c.site && c.x === s.x && c.y === s.y))) return false;
         if (this.npcs.some((n) => Math.floor(n.x) === s.x && Math.floor(n.y) === s.y)) return false;
         return !this.lairs.some((l) => l.x === s.x && l.y === s.y);
       };
       let L: Loc | null = null;
-      let ok: Tile[] = [];
+      let ok: SpotTile[] = [];
       for (const c of order) {
-        // Spot: a building interior, else open ground of the place (no node, not a chest spot / NPC / entrance).
-        ok = c.buildings.flatMap((b) => this.interiorTiles(b)).filter(free);
+        // Spot: inside a building (the note tile of its room), else a ruin's floor, else open ground of the place (no node, not a
+        // chest spot / NPC / entrance).
+        ok = c.sites.filter((s) => !usedSite.has(s.id)).map((s) => ({ ...generateSiteRoom(s, this.seed).chests.at(-1)!, site: s.id }));
+        if (!ok.length) ok = c.buildings.flatMap((b) => this.interiorTiles(b)).filter(free);
         if (!ok.length) ok = c.open.filter((o) => groundTerrain(this.t(o.x, o.y))).filter(free);
         if (ok.length) {
           L = c;
@@ -2800,9 +3056,10 @@ export class Gen {
         continue;
       }
       const s = ok[Math.floor(rng() * ok.length)];
-      usedTile.add(this.idx(s.x, s.y));
+      if (s.site) usedSite.add(s.site);
+      else usedTile.add(this.idx(s.x, s.y));
       usedLoc.set(L.loc.id, (usedLoc.get(L.loc.id) ?? 0) + 1);
-      this.notes.push({ id: `nt${this.notes.length + 1}`, loc: L.loc.id, lore: key, x: s.x, y: s.y });
+      this.notes.push({ id: `nt${this.notes.length + 1}`, loc: L.loc.id, lore: key, x: s.x, y: s.y, ...(s.site ? { site: s.site } : {}) });
     }
   }
 
@@ -2820,8 +3077,9 @@ export class Gen {
     for (const s of this.homes) push(s.x, s.y, 'home');
     for (const l of this.lairs) push(l.x, l.y, `lair ${l.id}`);
     for (const n of this.npcs) push(Math.floor(n.x), Math.floor(n.y), `npc ${n.id}`);
-    for (const n of this.notes) push(n.x, n.y, `note ${n.id}`);
-    for (const [k, list] of Object.entries(this.chestSpots)) for (const c of list) push(c.x, c.y, `chest ${k}`);
+    for (const L of this.locs) for (const s of L.sites) push(s.apron.x, s.apron.y, `site ${s.id}`);
+    for (const n of this.notes) if (!n.site) push(n.x, n.y, `note ${n.id}`);
+    for (const [k, list] of Object.entries(this.chestSpots)) for (const c of list) if (!c.site) push(c.x, c.y, `chest ${k}`);
     return out;
   }
 
@@ -2881,7 +3139,7 @@ export class Gen {
         }
       }
       for (const n of this.notes) {
-        if (r0[this.idx(n.x, n.y)] || isl(n.x, n.y)) continue;
+        if (n.site || r0[this.idx(n.x, n.y)] || isl(n.x, n.y)) continue;
         const to = move(n.x, n.y);
         if (to && !this.notes.some((o) => o.x === to.x && o.y === to.y)) {
           n.x = to.x;
@@ -2910,13 +3168,14 @@ export class Gen {
         console.log(`unreachable ${p.what} at ${x},${y} ter ${this.ter[p.tile]} around ${around} region ${this.region[p.tile]}`);
       }
     }
-    for (const kind of Object.keys(this.chestSpots) as TreasureTier[]) {
-      this.chestSpots[kind] = this.chestSpots[kind].filter((c) => {
-        const i = this.idx(c.x, c.y);
-        return r[i] || (boatR[i] && this.boatOnly(c.x, c.y));
-      });
-    }
-    this.notes = this.notes.filter((n) => r[this.idx(n.x, n.y)] || boatR[this.idx(n.x, n.y)]);
+    const siteOk = new Map(this.locs.flatMap((L) => L.sites).map((s) => [s.id, r[this.idx(s.apron.x, s.apron.y)] || boatR[this.idx(s.apron.x, s.apron.y)]]));
+    const spotOk = (c: SpotTile): boolean => {
+      if (c.site) return !!siteOk.get(c.site);
+      const i = this.idx(c.x, c.y);
+      return !!r[i] || (!!boatR[i] && this.boatOnly(c.x, c.y));
+    };
+    for (const kind of Object.keys(this.chestSpots) as TreasureTier[]) this.chestSpots[kind] = this.chestSpots[kind].filter(spotOk);
+    this.notes = this.notes.filter((n) => (n.site ? spotOk(n) : r[this.idx(n.x, n.y)] || boatR[this.idx(n.x, n.y)]));
     const keepHomes: Tile[] = [];
     const keepRegions: RegionId[] = [];
     this.homes.forEach((s, k) => {
@@ -3002,6 +3261,7 @@ export class Gen {
     if (!part) {
       this.newcomersPlace();
       this.namePeople();
+      this.houses();
     }
     return this.assemble();
   }
@@ -3044,6 +3304,7 @@ export class Gen {
     const locations = this.locs.map((L) => L.loc);
     const locationById = new Map(locations.map((l) => [l.id, l]));
     const buildings = this.locs.flatMap((L) => L.buildings);
+    const enterable = this.locs.flatMap((L) => L.sites);
     const noBuild = [
       ...this.noBuildCircles(),
       ...this.lairs.map((l) => ({ x: l.x, y: l.y, r: NO_BUILD_NEAR_ENTRANCE })),
@@ -3062,11 +3323,12 @@ export class Gen {
       locations,
       locationById,
       buildings,
+      sites: enterable,
+      siteById: new Map(enterable.map((s) => [s.id, s])),
       lairs: this.lairs,
       npcs: this.npcs,
       notes: this.notes,
       bridges: this.bridges,
-      doors: this.doors,
       chestSpots: this.chestSpots,
       noBuild,
       startKnown: locations.filter((l) => !l.hidden).map((l) => l.id),
@@ -3142,9 +3404,9 @@ function packSites(valid: Uint8Array, validList: Tile[], w: number, h: number, m
 
 // ---------------------------------------------------------------- Graph helpers (iterative, typed arrays)
 
-/** Tile passable for the reachability checks (players; LockedDoor counts as open: the key exists in the world). */
+/** Tile passable for the reachability checks (players). */
 function passable(t: number, boat: boolean): boolean {
-  if (t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.DungeonWall) return false;
+  if (t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.DungeonWall || t === Terrain.Building) return false;
   if (t === Terrain.Water || t === Terrain.BrokenBridge) return boat;
   return true;
 }

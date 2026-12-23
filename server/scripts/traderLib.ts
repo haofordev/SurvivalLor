@@ -19,9 +19,11 @@ export function atTrader(game: Game, p: Player, item: ItemId | null = null): str
     if (!g) continue;
     game.traders.setStock(n.id, g.item, g.max);
     const at = game.npcs.at(n); // living NPCs walk (npcAi.ts)
-    p.x = at.x + 1;
+    // Traders work inside buildings (rooms.ts): in there with them, else beside them outdoors.
+    if (at.room) game.rooms.put(p, at.room);
+    else game.rooms.takeOut(p);
+    p.x = at.x + (at.room ? 0 : 1);
     p.y = at.y;
-    delete p.dungeon;
     return n.id;
   }
   throw new Error(`no trader deals in ${item}`);

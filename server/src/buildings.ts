@@ -19,14 +19,22 @@ import {
   adjustedBuildCost,
   blockingClaim,
   buildRestriction,
+  FURNITURE_MENU,
+  HOUSE_NEED,
   canAfford,
   canPlaceOnTile,
+  furnitureDist,
+  hasRight,
+  houseApron,
   inClaim,
+  placeWhere,
+  roomPlacementError,
   removeCost,
   repairCost,
   type BuildingType,
   type ClaimCore,
   type Cost,
+  type HouseRight,
   type ItemId,
 } from '../../shared/index';
 import { noteWallDown } from './alerts';
@@ -36,7 +44,10 @@ import { classRepairMult } from './classes';
 import { featAdd } from './feats';
 import type { Game, Session } from './game';
 import { log } from './log';
+import { furnitureInTheWay, handleHouseRepair, repairableHouse } from './playerHouse';
 import { tileHasEntity, type Player } from './players';
+import type { RoomInfo } from './roomTypes';
+import { inRangeOf } from './rooms';
 import { needsError } from './stations';
 import { hasKey, isInt } from './util';
 import type { Building } from './world';
@@ -51,23 +62,26 @@ const ENTITY_NO_BUILD = 1;
 /** XP for a repair: 1 per this much HP restored. */
 export const REPAIR_HP_PER_XP = 20;
 
-/** Every core as a claim, with the owner's current town id. */
-export function claimCores(game: Game): ClaimCore[] {
+/** Every core as a claim, with the owner's current town id; without those where `builder` may build as a guest. */
+export function claimCores(game: Game, builder?: string): ClaimCore[] {
   const out: ClaimCore[] = [];
-  for (const b of game.world.byType('core')) out.push({ x: b.x, y: b.y, owner: b.owner, town: game.towns.townIdOf(b.ownerKey) });
+  for (const b of game.world.byType('core')) if (!builder || b.ownerKey === builder || !sharedWith(game, b, builder, 'build')) out.push({ x: b.x, y: b.y, owner: b.owner, town: game.towns.townIdOf(b.ownerKey) });
   return out;
 }
 
-/** `b` belongs to `key` or to a member of `key`'s town. */
-export function sharedWith(game: Game, b: Building, key: string): boolean {
+/**
+ * May `key` do `right` with `b`? The owner always; others by the access of the owner's house (interiors.ts hasRight), which also
+ * covers the owner's outdoor buildings.
+ */
+export function sharedWith(game: Game, b: Building, key: string, right: HouseRight = 'use'): boolean {
   if (b.ownerKey === key) return true;
   const town = game.towns.townOf(key);
-  return !!town && town.members.includes(b.ownerKey);
+  return hasRight(game.world.coreOf(b.ownerKey)?.access, b.ownerKey, key, !!town && town.members.includes(b.ownerKey), right);
 }
 
-/** Own buildings except the core (BUILD_LIMIT, SelfState.built). */
+/** Own buildings and furniture except the house and its home chest (BUILD_LIMIT, SelfState.built). */
 export function builtCount(game: Game, key: string): number {
-  return Math.max(0, game.world.buildingCount(key) - (game.world.coreOf(key) ? 1 : 0));
+  return Math.max(0, game.world.buildingCount(key) - (game.world.coreOf(key) ? 2 : 0));
 }
 
 /** Atlas no-build circles (locations, lair entrances, gates), when the world has an atlas. */
@@ -78,8 +92,8 @@ function noBuildCircles(game: Game): { x: number; y: number; r: number }[] {
 
 /** Atlas NPC and note positions (tiles), when the world has an atlas. */
 function atlasEntities(game: Game): { x: number; y: number }[] {
-  const atlas = (game.world as unknown as { atlas?: { npcs?: { x: number; y: number }[]; notes?: { x: number; y: number }[] } }).atlas;
-  return [...(atlas?.npcs ?? []), ...(atlas?.notes ?? [])];
+  const atlas = (game.world as unknown as { atlas?: { npcs?: { x: number; y: number }[]; notes?: { x: number; y: number; site?: string }[] } }).atlas;
+  return [...(atlas?.npcs ?? []), ...(atlas?.notes ?? []).filter((n) => !n.site)];
 }
 
 /**
@@ -87,10 +101,13 @@ function atlasEntities(game: Game): { x: number; y: number }[] {
  * Range, terrain, nothing on the tile (node, building, player, monster, chest, NPC, note), claims (own / town only),
  * atlas no-build circles, dungeon gates, the boss lair, BUILD_LIMIT, BuildingDef.needs. The admin skips needs, claims and the limit.
  */
-export function placementError(game: Game, p: Player, type: BuildingType, x: number, y: number, isAdmin = false): string | null {
+export function placementError(game: Game, p: Player, type: BuildingType, x: number, y: number, isAdmin = false, rot = 0): string | null {
   const world = game.world;
   if (p.dead) return 'Bạn đã gục ngã';
+  const room = game.rooms.roomOf(p);
+  if (room) return roomError(game, p, room, type, x, y, rot, isAdmin);
   if (p.dungeon) return 'Không xây được trong hầm ngục';
+  if (placeWhere(type) === 'indoor') return `${BUILDINGS[type].name} phải đặt trong nhà: vào nhà rồi đặt`;
   const needs = isAdmin ? null : needsError(game, p, type);
   if (needs) return needs;
   if (Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) > BUILD_RANGE) return 'Quá xa để xây';
@@ -98,13 +115,17 @@ export function placementError(game: Game, p: Player, type: BuildingType, x: num
   const rule = buildRestriction(world, x, y, buildSpotsOf(game), !!BUILDINGS[type].blocksPlayer);
   if (rule) return rule;
   if (!canPlaceOnTile(world, x, y)) return 'Không xây được ở đây';
+  for (const c of world.byType('core')) {
+    const a = houseApron(c);
+    if (a.x === x && a.y === y) return 'Chừa lối vào cửa nhà';
+  }
   if (tileHasEntity(game, x, y, true, true)) return 'Có người hoặc quái vật đang đứng ở đó';
   if (game.treasures.occupies(x, y)) return 'Không xây được ở đây';
   for (const e of atlasEntities(game)) {
     if (Math.abs(Math.floor(e.x) - x) <= ENTITY_NO_BUILD && Math.abs(Math.floor(e.y) - y) <= ENTITY_NO_BUILD) return 'Không xây được sát người hay vật ở đây';
   }
   if (!isAdmin) {
-    const claim = blockingClaim(claimCores(game), x, y, p.name, game.towns.townIdOf(p.key));
+    const claim = blockingClaim(claimCores(game, p.key), x, y, p.name, game.towns.townIdOf(p.key));
     if (claim) return `Đất này thuộc nhà của ${game.players.get(claim.owner.toLowerCase())?.display ?? claim.owner}`;
   }
   const cx = x + 0.5;
@@ -118,19 +139,50 @@ export function placementError(game: Game, p: Player, type: BuildingType, x: num
   return null;
 }
 
+/** placementError in a room: only houses, with the 'build' right, the house level, and roomPlacementError (interiors.ts). */
+function roomError(game: Game, p: Player, room: RoomInfo, type: BuildingType, x: number, y: number, rot: number, isAdmin: boolean): string | null {
+  const core = room.core;
+  if (!core) return 'Chỉ đặt được đồ trong nhà mình';
+  if (!isAdmin && !sharedWith(game, core, p.key, 'build')) return 'Bạn không có quyền sắp xếp nhà này';
+  const def = BUILDINGS[type];
+  if (placeWhere(type) === 'outdoor') return `${def.name} phải đặt ngoài trời`;
+  if (!isAdmin) {
+    const need = HOUSE_NEED[type] ?? 1;
+    if (core.lvl < need) return `Cần nhà cấp ${need} để đặt ${def.name}`;
+    const needs = needsError(game, p, type);
+    if (needs) return needs;
+    if (builtCount(game, core.ownerKey) >= BUILD_LIMIT) return `Chủ nhà đã xây tối đa ${BUILD_LIMIT} công trình: phá bớt để đặt tiếp`;
+  }
+  if (furnitureDist({ type, x, y, rot }, p.x, p.y) > BUILD_RANGE) return 'Quá xa để đặt';
+  const why = roomPlacementError(core.lvl, room.floor ?? 0, game.rooms.furniture(room.id), type, x, y, rot);
+  if (why) return why;
+  return furnitureInTheWay(game, room.id, type, x, y, rot) ? 'Có người đang đứng ở đó' : null;
+}
+
+/** Adds a paid building where `p` is: in a house it stands in that room and belongs to the house. */
+export function addPlaced(game: Game, p: Player, type: BuildingType, x: number, y: number, rot: number, paid: Cost): Building {
+  const room = game.rooms.roomOf(p);
+  return room?.core ? game.world.addBuilding(type, x, y, room.core.owner, { paid, room: room.id, rot }) : game.world.addBuilding(type, x, y, p.name, { paid });
+}
+
+/** The `rot` of a build / place message: 0..3. */
+export function rotOf(m: Msg): number {
+  return isInt(m.rot) ? m.rot & 3 : 0;
+}
+
 function costText(cost: Cost): string {
   return (Object.entries(cost) as [ItemId, number][]).map(([item, qty]) => `${qty} ${ITEMS[item].icon}`).join(' ');
 }
 
-/** C2S build {type, x, y}: a BUILD_MENU building, paid with adjustedBuildCost (carpenter). */
+/** C2S build {type, x, y, rot?}: a BUILD_MENU building or furniture, outdoors or in the house `p` is in, paid with adjustedBuildCost. */
 export function handleBuild(game: Game, s: Session, p: Player, m: Msg): Building | null {
   const { type, x, y } = m;
   if (!hasKey(BUILDINGS, type) || !isInt(x) || !isInt(y)) return null;
-  if (!BUILD_MENU.includes(type)) {
+  if (!BUILD_MENU.includes(type) && !FURNITURE_MENU.includes(type)) {
     game.toast(s, 'Không xây được công trình này', 'error');
     return null;
   }
-  const err = placementError(game, p, type, x, y, s.isAdmin);
+  const err = placementError(game, p, type, x, y, s.isAdmin, rotOf(m));
   if (err) {
     game.toast(s, err, 'error');
     return null;
@@ -142,7 +194,7 @@ export function handleBuild(game: Game, s: Session, p: Player, m: Msg): Building
     return null;
   }
   removeCost(p.inv, cost);
-  const b = game.world.addBuilding(type, x, y, p.name, { paid: cost });
+  const b = addPlaced(game, p, type, x, y, rotOf(m), cost);
   game.broadcastBuilding(b);
   if (XP_REWARDS.build > 0) giveXp(game, p, XP_REWARDS.build);
   game.story.check(p);
@@ -152,32 +204,33 @@ export function handleBuild(game: Game, s: Session, p: Player, m: Msg): Building
 /**
  * C2S demolish {id}: an own building, or a town member's inside the own claim; DEMOLISH_REFUND of what was paid
  * comes back. Containers and working structures must be empty. Survival-only structures are picked up instead
- * (C2S struct pickup gives everything back). The core is never demolished. The admin removes any non-core building.
+ * (C2S struct pickup gives everything back). The house and its home chest are never demolished. In a house: with the 'build' right.
+ * The admin removes any other building.
  */
 export function handleDemolish(game: Game, s: Session, p: Player, m: Msg): void {
   if (typeof m.id !== 'string') return;
   const b = game.world.buildings.get(m.id);
   if (!b) return;
   const def = BUILDINGS[b.type];
-  if (b.type === 'core') {
-    game.toast(s, 'Không phá được Lõi nhà', 'error');
+  if (b.type === 'core' || b.type === 'home_chest') {
+    game.toast(s, `Không phá được ${def.name}`, 'error');
     return;
   }
   if (!s.isAdmin) {
     if (p.dead) return;
-    if (b.ownerKey !== p.key) {
+    if (b.ownerKey !== p.key && !sharedWith(game, b, p.key, 'build')) {
       const core = game.world.coreOf(p.key);
       const inOwnClaim = !!core && inClaim({ x: core.x, y: core.y, owner: core.owner }, b.x, b.y);
-      if (!sharedWith(game, b, p.key) || !inOwnClaim) {
+      if (b.room || !sharedWith(game, b, p.key) || !inOwnClaim) {
         game.toast(s, 'Đây không phải công trình của bạn', 'error');
         return;
       }
     }
-    if (Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) > BUILD_RANGE) {
+    if (!inRangeOf(p, b, BUILD_RANGE)) {
       game.toast(s, 'Quá xa để phá dỡ', 'error');
       return;
     }
-    if (def.place && !BUILD_MENU.includes(b.type)) {
+    if (def.place && !BUILD_MENU.includes(b.type) && !FURNITURE_MENU.includes(b.type)) {
       game.toast(s, 'Thu lại công trình này trong bảng của nó (E): được trả đủ nguyên liệu', 'error');
       return;
     }
@@ -203,14 +256,11 @@ export function handleDemolish(game: Game, s: Session, p: Player, m: Msg): void 
   if (lost) game.toast(s, 'Túi đồ đã đầy, một phần vật liệu bị mất', 'error');
 }
 
-/** Damaged own / town buildings (not the core) within REPAIR_RANGE, most damaged first. */
+/** Damaged own / shared buildings within REPAIR_RANGE (the house when `p` stands at its door), most damaged first. */
 function repairable(game: Game, p: Player): Building[] {
-  const list: Building[] = [];
-  for (const b of game.world.buildingsNear(p.x, p.y, REPAIR_RANGE + 1)) {
-    if (b.type === 'core' || b.hp >= b.maxHp || !sharedWith(game, b, p.key)) continue;
-    if (Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) > REPAIR_RANGE) continue;
-    list.push(b);
-  }
+  const house = repairableHouse(game, p);
+  const list = game.rooms.buildingsAround(p, REPAIR_RANGE).filter((b) => b.type !== 'core' && b.hp < b.maxHp && sharedWith(game, b, p.key));
+  if (house && house.hp < house.maxHp && sharedWith(game, house, p.key)) list.push(house);
   return list.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
 }
 
@@ -225,16 +275,17 @@ export function repairCostFor(p: Player, b: Building, hp: number): Cost {
  * range (key R). Pays repairCostFor the HP restored; short of materials it restores as much as they pay for.
  */
 export function handleBuildRepair(game: Game, s: Session, p: Player, m: Msg): void {
-  if (p.dead || p.dungeon) return;
+  if (p.dead) return;
   let b: Building | undefined;
   if (typeof m.id === 'string') {
     b = game.world.buildings.get(m.id);
-    if (!b || b.type === 'core') return;
+    if (!b) return;
+    if (b.type === 'core') return handleHouseRepair(game, s, p);
     if (!sharedWith(game, b, p.key)) {
       game.toast(s, 'Đây không phải công trình của bạn', 'error');
       return;
     }
-    if (Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) > REPAIR_RANGE) {
+    if (!inRangeOf(p, b, REPAIR_RANGE)) {
       game.toast(s, 'Đứng gần hơn để sửa', 'error');
       return;
     }
@@ -248,6 +299,7 @@ export function handleBuildRepair(game: Game, s: Session, p: Player, m: Msg): vo
       game.toast(s, 'Không có công trình hư hỏng ở gần', 'error');
       return;
     }
+    if (b.type === 'core') return handleHouseRepair(game, s, p);
   }
   const missing = Math.ceil(b.maxHp - b.hp);
   let lo = 0;
@@ -279,8 +331,8 @@ export function handleBuildRepair(game: Game, s: Session, p: Player, m: Msg): vo
  */
 export function removeBuilding(game: Game, b: Building, cause: 'demolish' | 'destroyed' | 'admin' = 'admin'): void {
   if (b.type === 'core' || !game.world.removeBuilding(b)) return;
-  game.broadcastWorld({ t: 'buildingGone', id: b.id });
-  if (b.slots) closeChestViewers(game, b.id);
+  game.sendToViewers(b, { t: 'buildingGone', id: b.id });
+  closeChestViewers(game, b.id);
   if (cause === 'destroyed') {
     noteWallDown(game, b.ownerKey);
     log(`${b.owner}'s ${b.type} at ${b.x},${b.y} was destroyed (day ${game.world.day})`);

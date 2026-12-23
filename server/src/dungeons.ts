@@ -64,6 +64,7 @@ import {
 import { PHASE_2, PHASE_3 } from './bossPhases';
 import { closeChestFor } from './chests';
 import { monsterHitsPlayer, type Attacker } from './combat';
+import { houseChanged } from './playerHouse';
 import {
   applyTier,
   archetypeBusy,
@@ -81,6 +82,7 @@ import {
 } from './monsterai';
 import { applyStatus, canBeTargeted, monsterMoveMult } from './status';
 import type { LairSite } from './atlasTypes';
+import type { RoomInfo } from './roomTypes';
 import { DungeonFloorMap, generateFloor, generateLair, mulberry32, type FloorLayout, type Rng } from './dungeonmap';
 import { giveBlueprintDrop } from './structures';
 import { BOSS_ESSENCE, giveEssence, giveScrollDrop } from './scrollDrops';
@@ -107,6 +109,8 @@ const FIELD_TTL = 0.5;
  * target while the walk to it is at most max(walk when the chase began, aggro × CHASE_MULT) + CHASE_EXTRA steps.
  */
 export const AGGRO_MAX = 10;
+/** In a room (a raider that broke into a house) everybody on the floor is noticed. */
+const ROOM_AGGRO = 40;
 const CHASE_MULT = 2;
 const CHASE_EXTRA = 4;
 /** Blocked while walking: turn this much to one side for STEER_SEC to slide around the corner. */
@@ -173,6 +177,8 @@ interface Floor {
   summonKind: MonsterKind;
   /** The inside of an active lair. */
   lair?: LairRun;
+  /** A room of a house or building (rooms.ts), not part of any dungeon: monsters only come in as raiders (playerHouse.ts). */
+  room?: RoomInfo;
 }
 
 /** Objective state of an active lair's instance (atlas.ts LAIRS). */
@@ -364,6 +370,45 @@ export class DungeonSystem {
     if (!f || !run || run.cleared) return;
     run.hitters.add(key);
     if ((run.targets.has(m.id) || m.id === f.bossId) && amount > 0) run.damage.set(key, (run.damage.get(key) ?? 0) + amount);
+  }
+
+  // ---------------------------------------------------------------- Rooms (rooms.ts)
+
+  /** Registers a room as a floor, so monsters, units, projectiles and snapshots work in it. */
+  addRoom(info: RoomInfo): void {
+    const f: Floor = {
+      dungeonId: info.id,
+      n: 0,
+      zone: info.zone,
+      layout: { w: info.map.w, h: info.map.h, terrain: info.map.terrain, rooms: [], exit: info.exit, boss: info.exit, bossRoom: -1, spots: [] },
+      map: info.map,
+      monsters: new Map(),
+      total: 0,
+      bossId: null,
+      cleared: false,
+      damage: new Map(),
+      slam: null,
+      nextSlam: 0,
+      charge: null,
+      nextCharge: 0,
+      summoned: 0,
+      scale: levelScale(1),
+      fighting: false,
+      fields: new Map(),
+      day: this.game.world.day,
+      pools: [],
+      host: undefined as unknown as Host,
+      levelFloor: 1,
+      level: 1,
+      summonKind: 'zombie',
+      room: info,
+    };
+    f.host = this.floorHost(f);
+    this.zones.set(f.zone, f);
+  }
+
+  dropRoom(zone: string): void {
+    this.zones.delete(zone);
   }
 
   // ---------------------------------------------------------------- Lookups (combat, snapshots, movement)
@@ -842,7 +887,7 @@ export class DungeonSystem {
     const game = this.game;
     if (p.dead) return;
     if (p.dungeon) {
-      game.toast(s, 'Bạn đang ở trong hầm ngục', 'error');
+      game.toast(s, game.rooms.roomOf(p) ? 'Hãy ra ngoài trước' : 'Bạn đang ở trong hầm ngục', 'error');
       return;
     }
     // A cleared lair's permanent gate ("dg_<lairId>"): lairs.ts checks the lair and enters its dungeon.
@@ -901,6 +946,7 @@ export class DungeonSystem {
   handleLeave(s: Session, p: Player): void {
     const game = this.game;
     if (!p.dungeon || p.dead) return;
+    if (game.rooms.roomOf(p)) return game.rooms.handleLeave(s, p);
     game.trades.cancelForMove(p.key);
     closeChestFor(game, s);
     const id = p.dungeon.id;
@@ -914,6 +960,12 @@ export class DungeonSystem {
   /** A dead player respawns: out of the dungeon (the caller puts them home and sends the open-world welcome). */
   exitForRespawn(s: Session, p: Player): boolean {
     if (!p.dungeon) return false;
+    if (this.game.rooms.roomOf(p)) {
+      this.game.trades.cancelForMove(p.key);
+      closeChestFor(this.game, s);
+      this.onLeaveGame(p);
+      return true;
+    }
     this.game.trades.cancelForMove(p.key);
     closeChestFor(this.game, s);
     this.takeOut(p, false);
@@ -923,21 +975,25 @@ export class DungeonSystem {
   /** The player left the game (disconnect, replaced) while inside: they wait at the gate. */
   onLeaveGame(p: Player): void {
     if (!p.dungeon) return;
+    const room = this.game.rooms.roomOf(p);
+    if (room) {
+      this.game.rooms.setOutside(p);
+      if (room.core) houseChanged(this.game, room.core);
+      return;
+    }
     this.takeOut(p, true);
     ensureValidPosition(this.game.world, p);
   }
 
   /** The world closes: everyone inside is put back at their gate and every dungeon and gate ends. */
   closeAll(): void {
-    for (const d of this.dungeons.values()) {
-      for (const key of d.inside) {
-        const p = this.game.players.get(key);
-        if (!p?.dungeon) continue;
-        p.x = p.dungeon.backX;
-        p.y = p.dungeon.backY;
-        p.dungeon = undefined;
-      }
+    for (const p of this.game.players.values()) {
+      if (!p.dungeon) continue;
+      p.x = p.dungeon.backX;
+      p.y = p.dungeon.backY;
+      p.dungeon = undefined;
     }
+    this.game.rooms.clear();
     if (this.dungeons.size) log(`${this.dungeons.size} dungeon(s) ended (world closed)`);
     const lairIds = [...this.dungeons.values()].map((d) => d.lairId).filter((id): id is string => !!id);
     this.dungeons.clear();
@@ -948,7 +1004,6 @@ export class DungeonSystem {
   // ---------------------------------------------------------------- Tick
 
   update(dt: number): void {
-    if (!this.dungeons.size) return;
     const game = this.game;
     const now = game.world.simTime;
     for (const d of [...this.dungeons.values()]) {
@@ -1060,7 +1115,7 @@ export class DungeonSystem {
    * player within aggro range (straight line). `allowed` filters both (the boss's leash).
    */
   private pickTarget(f: Floor, m: Monster, players: Player[], allowed?: (p: Player) => boolean): { p: Player; d: number } | null {
-    const aggro = Math.min(MONSTERS[m.kind].aggroRange, AGGRO_MAX);
+    const aggro = f.room ? ROOM_AGGRO : Math.min(MONSTERS[m.kind].aggroRange, AGGRO_MAX);
     if (m.targetKey) {
       const p = players.find((q) => q.key === m.targetKey && canBeTargeted(q, m, this.game.world.simTime));
       if (p && (!allowed || allowed(p))) {
@@ -1125,7 +1180,7 @@ export class DungeonSystem {
   /** Walking speed of a floor monster (dungeonSpeed; the boss has its own, faster when enraged), with tiers and statuses. */
   private speedOf(f: Floor, m: Monster): number {
     // Lair monsters walk at their open-world speed (no dungeon buff); the lair boss as the nest lord.
-    const kindSpeed = f.lair ? MONSTERS[m.kind].speed : dungeonSpeed(MONSTERS[m.kind].speed);
+    const kindSpeed = f.lair || f.room ? MONSTERS[m.kind].speed : dungeonSpeed(MONSTERS[m.kind].speed);
     const bossSpeed = f.lair ? MONSTERS[m.kind].speed : DUNGEON_BOSS.speed;
     const base = m.id !== f.bossId ? kindSpeed : bossSpeed * (this.enraged(m) ? DUNGEON_BOSS.enrage.speed : 1);
     const speed = moveSpeed(m, base, this.game.world.simTime);

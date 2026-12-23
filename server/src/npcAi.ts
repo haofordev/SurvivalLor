@@ -4,6 +4,9 @@
  * their threat lists and fixtures, runs the one state machine (decide), and the monsters' side of the fight against
  * settlements (monsterTick, from monsters.ts updateOne). Night raids: settlementRaids.ts.
  *
+ * Inside a building an NPC has `room` (room id) and x, y are tiles of that room; `out(n)` is its place in the open world (the
+ * door step). Every goal is a Spot that may lie in a room: walk() goes through the doors. Monsters never see who is inside.
+ *
  * Cost control: one threat scan per settlement every NPC_AI.threatInterval; decisions every aiInterval* per NPC, spread;
  * flow fields shared per target tile (SettlementGrid), at most NPC_AI.pathsPerTick new ones per tick; settlements without
  * a player within NPC_FULL_RANGE run `simple` once a second (no monsters, no walking).
@@ -46,6 +49,7 @@ import {
   guardShift,
   moveCircle,
   npcPower,
+  parseRoom,
   raidBuildingDamage,
   removeCost,
   removeItem,
@@ -63,13 +67,15 @@ import {
   type SettlementAlert,
 } from '../../shared/index';
 import { damageMonster, isBossKind, type Attacker } from './combat';
+import { openPos } from './explore';
 import { featAdd } from './feats';
 import type { Game, Session } from './game';
 import { attackRate } from './monsterai';
 import { isPassive, monsterRadius, type Monster } from './monsters';
 import type { Player } from './players';
+import { sitePlan } from './roomgen';
 import { SettlementRaids } from './settlementRaids';
-import { SettlementGrid, planSettlements, type NpcPlaces, type SettlementPlan, type Spot } from './settlements';
+import { RoomGrid, SettlementGrid, planSettlements, type NpcPlaces, type SettlementPlan, type Spot, type WalkGrid } from './settlements';
 import { round2 } from './util';
 
 /** What people at their workplace are seen doing (missing = just standing there). */
@@ -102,6 +108,11 @@ const WORK_REACH = 1.5;
 const SYNC_SEC = 0.5;
 /** Seconds a patrolling guard looks around at each point of the loop. */
 const PATROL_PAUSE = 2;
+/** Seconds at one spot of the workplace / gate, and the order of the spots (0 = the main one). */
+const SPOT_SEC = 20;
+const WORK_ROUND = [0, 0, 1, 0, 0, 2];
+/** Close enough to a door (exit tile, door step) to go through. */
+const DOOR_REACH = 0.4;
 /** From this many fighters on one target, the next one prefers another target. */
 const CROWD = 2;
 
@@ -125,6 +136,8 @@ export interface Npc {
   def: NpcRoleDef;
   places: NpcPlaces;
   set: Settlement;
+  /** Inside this room (st_…); x, y are its tiles then. */
+  room?: string;
   x: number;
   y: number;
   a: number;
@@ -192,6 +205,7 @@ export class NpcAiSystem {
   private paths = 0;
   private syncAcc = 0;
   private readonly dirty = new Set<Fixture>();
+  private readonly rooms = new Map<string, RoomGrid>();
   private readonly sentAlerts = new WeakMap<Session, Map<string, string>>();
   private readonly nextRepair = new WeakMap<Player, number>();
   /** Measurement (tests): AI decisions taken. */
@@ -281,6 +295,52 @@ export class NpcAiSystem {
     return { v: 1, npcs, fx, raids: this.raids.toSave() };
   }
 
+  // ---------------------------------------------------------------- Rooms
+
+  /** The walking map of a room, made on first use. */
+  private roomGrid(room: string): RoomGrid {
+    let g = this.rooms.get(room);
+    if (!g) {
+      const { atlas, seed } = this.game.world;
+      const id = parseRoom(room);
+      const site = id?.kind === 'site' ? atlas.siteById.get(id.building) : undefined;
+      const plan = site && sitePlan(atlas, site.id, seed);
+      if (!plan) throw new Error(`no site room ${room}`);
+      this.rooms.set(room, (g = new RoomGrid(room, site.id, plan, site.apron)));
+    }
+    return g;
+  }
+
+  private gridOf(n: Npc): WalkGrid {
+    return n.room ? this.roomGrid(n.room) : n.set.grid;
+  }
+
+  /** The open-world place of an NPC or a spot: the door step when it is inside. */
+  out(o: Spot): { x: number; y: number } {
+    return o.room ? this.roomGrid(o.room).apron : o;
+  }
+
+  /** Zone of sendNear for the map an NPC is on. */
+  zoneOf(n: Npc): string | undefined {
+    return n.room && this.roomGrid(n.room).zone;
+  }
+
+  /** Id of the site building an NPC is in. */
+  siteOf(n: Npc): string | undefined {
+    return n.room && this.roomGrid(n.room).site;
+  }
+
+  /** Distance on the same map; Infinity when one of them is behind a door. */
+  private gap(n: Npc, o: Spot): number {
+    return n.room === o.room ? Math.hypot(o.x - n.x, o.y - n.y) : Infinity;
+  }
+
+  private put(n: Npc, at: Spot): void {
+    n.room = at.room;
+    n.x = at.x;
+    n.y = at.y;
+  }
+
   // ---------------------------------------------------------------- Queries
 
   private get now(): number {
@@ -339,15 +399,24 @@ export class NpcAiSystem {
     n.nextAi = Math.min(n.nextAi, this.now);
   }
 
-  /** NpcLive of every NPC within VIEW_RANGE of an open-world player who knows the place. */
+  /** NpcLive of every NPC p can see: in a room those inside it, outdoors those within VIEW_RANGE at places p knows. */
   liveFor(p: Player): NpcLive[] {
     const out: NpcLive[] = [];
+    if (p.dungeon) return this.inRoom(p.dungeon.id).map((n) => this.live(n));
     for (const s of this.settlements) {
       if (s.hidden || Math.hypot(s.plan.cx - p.x, s.plan.cy - p.y) > s.plan.r + NPC_PURSUIT_MAX + VIEW_RANGE) continue;
       if (!this.game.explore.knows(p, s.id)) continue;
-      for (const n of s.npcs) if (Math.hypot(n.x - p.x, n.y - p.y) <= VIEW_RANGE) out.push(this.live(n));
+      for (const n of s.npcs) if (!n.room && Math.hypot(n.x - p.x, n.y - p.y) <= VIEW_RANGE) out.push(this.live(n));
     }
     return out;
+  }
+
+  /** The NPCs in a room. */
+  inRoom(room: string): Npc[] {
+    const id = parseRoom(room);
+    const site = id?.kind === 'site' ? this.game.world.atlas.siteById.get(id.building) : undefined;
+    const s = site && this.settlementAt(site.loc);
+    return s && !s.hidden ? s.npcs.filter((n) => n.room === room) : [];
   }
 
   live(n: Npc): NpcLive {
@@ -418,7 +487,7 @@ export class NpcAiSystem {
     const now = this.now;
     this.paths = 0;
     if (game.world.day !== this.day) this.rescale();
-    const players = game.worldPlayers();
+    const players = game.allPlayers().map(openPos).filter((p) => p !== null);
     for (const s of this.settlements) {
       const hidden = !!game.events?.npcHidden(s.id);
       if (hidden !== s.hidden) {
@@ -477,12 +546,12 @@ export class NpcAiSystem {
   private scan(s: Settlement): void {
     const { cx, cy, r } = s.plan;
     const list: Monster[] = [];
-    const { work } = s.plan.npcs[0]!;
+    const { post } = s.plan.npcs[0]!;
     for (const m of this.game.monsters.values()) {
       if (m.leaving || m.hidden || isPassive(m)) continue;
       if (Math.hypot(m.x - cx, m.y - cy) > r + NPC_AI.threatRange) continue;
       // A melee monster shut off by water or rock is no danger (it would keep the place alarmed for ever).
-      if (!MONSTERS[m.kind].ranged && s.grid.free(m.x, m.y) && (s.grid.field(work.x, work.y)?.[s.grid.index(m.x, m.y)] ?? 0) < 0) continue;
+      if (!MONSTERS[m.kind].ranged && s.grid.free(m.x, m.y) && (s.grid.field(post.x, post.y)?.[s.grid.index(m.x, m.y)] ?? 0) < 0) continue;
       list.push(m);
     }
     s.threats = list;
@@ -518,8 +587,7 @@ export class NpcAiSystem {
     n.retreating = n.returning = n.run = false;
     n.talkUntil = 0;
     const at = this.spotOf(n, e);
-    n.x = at.x;
-    n.y = at.y;
+    this.put(n, at);
     n.goal = at;
     n.state = e.state;
     this.idleAct(n, e);
@@ -529,9 +597,13 @@ export class NpcAiSystem {
   spotOf(n: Npc, e: ScheduleEntry): Spot {
     if (e.at === 'patrol') {
       const loop = n.set.plan.patrol;
-      return loop[n.patrolI % loop.length] ?? n.places.work;
+      return loop[n.patrolI % loop.length] ?? n.places.post;
     }
-    return n.places[e.at];
+    const round = Math.floor(this.now / SPOT_SEC + n.places.patrolFrom * 1.3);
+    if (e.at === 'gate') return round % 2 ? n.places.gate2 : n.places.gate;
+    if (e.at !== 'work') return n.places[e.at];
+    const { work } = n.places;
+    return work[WORK_ROUND[round % WORK_ROUND.length]!] ?? work[0]!;
   }
 
   // ---------------------------------------------------------------- One NPC
@@ -605,7 +677,8 @@ export class NpcAiSystem {
     const frac = n.hp / n.maxHp;
     n.patient = n.fixture = undefined;
     if (danger) {
-      const near = this.nearestThreat(n.set, n.x, n.y);
+      const at = this.out(n);
+      const near = this.nearestThreat(n.set, at.x, at.y);
       n.returning = n.run = true;
       if (def.fighter) return this.decideFighter(n, near.m, frac);
       n.target = undefined;
@@ -613,9 +686,16 @@ export class NpcAiSystem {
         n.patient = this.pickPatient(n, true, near.d <= NPC_MEDIC_DANGER);
         if (n.patient) return this.set(n, 'HEAL');
       }
+      if (n.room) {
+        // Behind a door: safe. Further in (not in the doorway), and wait there.
+        const goal = this.shelter(n);
+        this.set(n, 'ALERT', goal);
+        if (this.gap(n, goal) < 0.6) n.act = 'sit';
+        return;
+      }
       // Cornered: a monster in arm's reach while already hiding, wedged, or fighting back.
       const goal = this.safeSpot(n);
-      const there = Math.hypot(n.x - goal.x, n.y - goal.y) < 0.6;
+      const there = this.gap(n, goal) < 0.6;
       if (near.m && near.d <= NPC_CORNERED_RANGE && !isBossKind(near.m.kind) && (there || n.stuck > 0.5 || n.state === 'COMBAT')) {
         n.target = near.m;
         return this.set(n, 'COMBAT');
@@ -644,7 +724,7 @@ export class NpcAiSystem {
     }
     if (n.talkUntil > this.now) {
       const p = n.talkKey ? this.game.players.get(n.talkKey) : undefined;
-      if (p && !p.dead && !p.dungeon && this.game.sessionOf(p.key)?.inWorld && Math.hypot(p.x - n.x, p.y - n.y) <= NPC_TALK_RANGE + 1) {
+      if (p && !p.dead && p.dungeon?.id === n.room && this.game.sessionOf(p.key)?.inWorld && Math.hypot(p.x - n.x, p.y - n.y) <= NPC_TALK_RANGE + 1) {
         n.act = undefined;
         return this.set(n, 'TRADE');
       }
@@ -652,7 +732,7 @@ export class NpcAiSystem {
     }
     const e = this.entry(n);
     const at = this.spotOf(n, e);
-    const d = Math.hypot(n.x - at.x, n.y - at.y);
+    const d = this.gap(n, at);
     if (d < 1.5) n.returning = false;
     this.set(n, d >= 1.5 && (n.returning || e.at === 'home' || e.at === 'safe') ? 'RETURN_HOME' : e.state, at);
   }
@@ -692,7 +772,7 @@ export class NpcAiSystem {
   private follow(n: Npc, dt: number): void {
     if (!n.goal) return;
     const emergency = n.state === 'FLEE' || n.state === 'ALERT';
-    if (!this.walk(n, n.goal.x, n.goal.y, (emergency && n.run ? n.def.run : n.def.walk) * dt)) {
+    if (!this.walk(n, n.goal, (emergency && n.run ? n.def.run : n.def.walk) * dt)) {
       n.act = undefined;
       return;
     }
@@ -708,10 +788,10 @@ export class NpcAiSystem {
       }
       return;
     }
-    if (n.act !== undefined) return;
+    if (n.act !== undefined && !(n.act === 'sit' && e.state === 'REST')) return; // sitting up a while, then to sleep
     this.idleAct(n, e);
     if (e.at === 'gate') n.a = Math.atan2(n.y - n.set.plan.cy, n.x - n.set.plan.cx); // look outward
-    else if (e.at === 'work') n.a = n.places.site.a;
+    else if (n.goal.face !== undefined) n.a = n.goal.face;
   }
 
   // ---------------------------------------------------------------- Choices
@@ -727,6 +807,7 @@ export class NpcAiSystem {
   private pickTarget(n: Npc): Monster | null {
     const s = n.set;
     const { r, gates } = s.plan;
+    const at = this.out(n);
     let best: Monster | null = null;
     let bs = Infinity;
     const list = n.target && !s.threats.includes(n.target) ? [...s.threats, n.target] : s.threats;
@@ -734,9 +815,9 @@ export class NpcAiSystem {
       if (!this.alive(m) || m.leaving || isBossKind(m.kind)) continue;
       const out = this.distCentre(m, s);
       if (out > r + NPC_PURSUIT_MAX) continue;
-      const d = Math.hypot(m.x - n.x, m.y - n.y);
+      const d = Math.hypot(m.x - at.x, m.y - at.y);
       let protect = Infinity;
-      for (const c of s.npcs) if (!c.def.fighter && c.state !== 'DEAD') protect = Math.min(protect, Math.hypot(c.x - m.x, c.y - m.y));
+      for (const c of s.npcs) if (!c.def.fighter && !c.room && c.state !== 'DEAD') protect = Math.min(protect, Math.hypot(c.x - m.x, c.y - m.y));
       for (const g of gates) protect = Math.min(protect, Math.hypot(g.x - m.x, g.y - m.y));
       let others = 0;
       for (const o of s.npcs) if (o !== n && o.target === m && o.state === 'COMBAT') others++;
@@ -770,11 +851,20 @@ export class NpcAiSystem {
   /** Where a wounded fighter goes: to the medic if conscious and not in danger itself, else to a safe spot. */
   private refuge(n: Npc): Spot {
     const medic = n.set.npcs.find((o) => o.def.heal && o.state !== 'DEAD');
-    if (medic && this.threatDist(n.set, medic.x, medic.y) > NPC_MEDIC_DANGER) {
-      const d = Math.hypot(medic.x - n.x, medic.y - n.y);
-      return d <= NPC_HEAL_RANGE - 1 ? { x: n.x, y: n.y } : { x: medic.x, y: medic.y };
+    const at = medic && this.out(medic);
+    if (medic && at && this.threatDist(n.set, at.x, at.y) > NPC_MEDIC_DANGER) {
+      const { x, y, room } = this.gap(n, medic) <= NPC_HEAL_RANGE - 1 ? n : medic;
+      return { x, y, room };
     }
     return this.safeSpot(n);
+  }
+
+  /** Where to sit out an alarm inside the building n is in: its own place, the one it is going to, or a free one. */
+  private shelter(n: Npc): Spot {
+    const { npcs } = n.set;
+    const free = (p: Spot) => p.room === n.room && !npcs.some((o) => o !== n && o.goal === p && o.state === 'ALERT');
+    const own = [n.goal, n.places.safe].find((p) => p && free(p));
+    return own ?? npcs.flatMap((o) => [o.places.home, ...o.places.work]).find(free) ?? { x: n.x, y: n.y, room: n.room };
   }
 
   /** The best safe spot now: near, far from every threat, nobody else hiding there; the current one is kept while it is safe. */
@@ -782,14 +872,17 @@ export class NpcAiSystem {
     const s = n.set;
     const cur = n.goal && s.plan.safe.includes(n.goal) ? n.goal : null;
     const hiding = (o: Npc) => o.state === 'FLEE' || o.state === 'ALERT';
-    if (cur && hiding(n) && this.threatDist(s, cur.x, cur.y) > 3) return cur;
+    const door = cur && this.out(cur);
+    if (cur && hiding(n) && this.threatDist(s, door!.x, door!.y) > 3) return cur;
+    const from = this.out(n);
     let best = n.places.safe;
     let bs = Infinity;
     for (const p of s.plan.safe) {
       // One person per spot.
-      const td = this.threatDist(s, p.x, p.y);
+      const at = this.out(p);
+      const td = this.threatDist(s, at.x, at.y);
       const taken = s.npcs.some((o) => o !== n && o.goal === p && hiding(o));
-      const score = Math.hypot(p.x - n.x, p.y - n.y) - 1.5 * Math.min(8, td) + (td < 3 ? 12 : 0) + (taken ? 1000 : 0) - (p === cur ? 2 : 0);
+      const score = Math.hypot(at.x - from.x, at.y - from.y) - 1.5 * Math.min(8, td) + (td < 3 ? 12 : 0) + (taken ? 1000 : 0) - (p === cur ? 2 : 0);
       if (score < bs) {
         bs = score;
         best = p;
@@ -806,11 +899,11 @@ export class NpcAiSystem {
     const s = medic.set;
     let best: Npc['patient'];
     let bf = NPC_HEAL_BELOW;
-    const ok = (o: { x: number; y: number }, down: boolean) => {
-      if (this.distCentre(o, s) > s.plan.r + NPC_AI.threatRange) return false;
-      const near = Math.hypot(o.x - medic.x, o.y - medic.y) <= NPC_HEAL_RANGE;
-      if (!down && near) return true;
-      return !threatened && (!danger || this.threatDist(s, o.x, o.y) > NPC_MEDIC_DANGER);
+    const ok = (o: Spot, down: boolean) => {
+      const at = this.out(o);
+      if (this.distCentre(at, s) > s.plan.r + NPC_AI.threatRange) return false;
+      if (!down && this.gap(medic, o) <= NPC_HEAL_RANGE) return true;
+      return !threatened && (!danger || this.threatDist(s, at.x, at.y) > NPC_MEDIC_DANGER);
     };
     for (const o of s.npcs) {
       const f = o.hp / o.maxHp;
@@ -821,7 +914,7 @@ export class NpcAiSystem {
     if (danger) {
       for (const p of this.game.worldPlayers()) {
         const f = p.hp / p.eff.maxHp;
-        if (p.dead || f >= bf || !ok(p, false)) continue;
+        if (p.dead || f >= bf || !ok({ x: p.x, y: p.y }, false)) continue;
         bf = f;
         best = { player: p };
       }
@@ -849,6 +942,10 @@ export class NpcAiSystem {
       n.nextAi = now;
       return;
     }
+    if (n.room) {
+      this.walk(n, { x: m.x, y: m.y }, n.def.run * dt); // out through the door first
+      return;
+    }
     const d = Math.hypot(m.x - n.x, m.y - n.y);
     const reach = w.range + monsterRadius(m.kind);
     const ranged = w.range > 3;
@@ -867,7 +964,7 @@ export class NpcAiSystem {
       return;
     }
     const [bx, by] = [n.x, n.y];
-    this.walk(n, m.x, m.y, n.def.run * dt);
+    this.walk(n, { x: m.x, y: m.y }, n.def.run * dt);
     if (this.distCentre(n, s) > limit) [n.x, n.y] = [bx, by];
   }
 
@@ -899,9 +996,10 @@ export class NpcAiSystem {
       n.nextAi = now;
       return;
     }
-    const d = Math.hypot(t.x - n.x, t.y - n.y);
+    const at: Spot = { x: t.x, y: t.y, room: ally?.room };
+    const d = this.gap(n, at);
     if (d > NPC_HEAL_RANGE * 0.9) {
-      this.walk(n, t.x, t.y, n.def.run * dt);
+      this.walk(n, at, n.def.run * dt);
       return;
     }
     if (d > 0.2) n.a = Math.atan2(t.y - n.y, t.x - n.x);
@@ -914,7 +1012,7 @@ export class NpcAiSystem {
     const before = t.hp;
     if (ally?.state === 'DEAD') this.recover(ally, NPC_RECOVER_HP);
     else t.hp = Math.min(player ? player.eff.maxHp : ally!.maxHp, t.hp + amount);
-    if (t.hp - before >= 1) this.game.sendNear(t.x, t.y, { t: 'fx', kind: 'heal', x: round2(t.x), y: round2(t.y), amount: Math.round(t.hp - before) });
+    if (t.hp - before >= 1) this.game.sendNear(t.x, t.y, { t: 'fx', kind: 'heal', x: round2(t.x), y: round2(t.y), amount: Math.round(t.hp - before) }, this.zoneOf(n));
   }
 
   private repair(n: Npc, dt: number): void {
@@ -925,9 +1023,9 @@ export class NpcAiSystem {
     }
     const x = f.x + 0.5;
     const y = f.y + 0.5;
-    if (Math.hypot(x - n.x, y - n.y) > WORK_REACH) {
+    if (this.gap(n, { x, y }) > WORK_REACH) {
       n.act = undefined;
-      this.walk(n, x, y, n.def.walk * dt);
+      this.walk(n, { x, y }, n.def.walk * dt);
       return;
     }
     n.a = Math.atan2(y - n.y, x - n.x);
@@ -955,7 +1053,7 @@ export class NpcAiSystem {
 
   /** Damage to an NPC (only monsters deal it). At 0 it falls (DEAD) for a while, never lost. */
   hurt(n: Npc, amount: number): number {
-    if (n.state === 'DEAD' || !(amount > 0)) return 0;
+    if (n.state === 'DEAD' || n.room || !(amount > 0)) return 0; // nobody is hit behind a door
     const dealt = Math.min(n.hp, n.maxHp * NPC_HIT_CAP, (amount * 100) / (100 + n.def.armor));
     n.hp -= dealt;
     n.lastHurt = this.now;
@@ -990,28 +1088,39 @@ export class NpcAiSystem {
   // ---------------------------------------------------------------- Walking
 
   /** The point to head for from (x, y) on the way to (gx, gy): straight when the way is clear, else down a flow field. */
-  private step(s: Settlement, x: number, y: number, gx: number, gy: number, half?: number): Spot | null {
-    if (Math.hypot(gx - x, gy - y) <= 10 && s.grid.clear(x, y, gx, gy, half)) return { x: gx, y: gy };
-    if (!s.grid.has(gx, gy)) {
+  private step(g: WalkGrid, x: number, y: number, gx: number, gy: number, half?: number): Spot | null {
+    if (Math.hypot(gx - x, gy - y) <= 10 && g.clear(x, y, gx, gy, half)) return { x: gx, y: gy };
+    if (!(g instanceof RoomGrid) && !g.has(gx, gy)) {
       if (this.paths >= NPC_AI.pathsPerTick) return null;
       this.paths++;
     }
-    const f = s.grid.field(gx, gy);
-    return f && s.grid.next(f, x, y);
+    const f = g.field(gx, gy);
+    return f && g.next(f, x, y);
   }
 
-  /** Walks `step` tiles toward (gx, gy); true = there. */
-  private walk(n: Npc, gx: number, gy: number, step: number): boolean {
+  /** Walks `step` tiles toward a spot, through the doors on the way; true = there. */
+  private walk(n: Npc, to: Spot, step: number): boolean {
+    if (n.room === to.room) return this.stride(n, to.x, to.y, step);
+    const g = this.roomGrid(n.room ?? to.room!);
+    const door = n.room ? g.exit : g.apron;
+    this.stride(n, door.x, door.y, step);
+    if (Math.hypot(door.x - n.x, door.y - n.y) < DOOR_REACH) this.put(n, n.room ? g.apron : g.exit);
+    return false;
+  }
+
+  /** Walks `step` tiles toward (gx, gy) of the map n is on; true = there. */
+  private stride(n: Npc, gx: number, gy: number, step: number): boolean {
     const d0 = Math.hypot(gx - n.x, gy - n.y);
     if (d0 < 0.12) return true;
-    const to = this.step(n.set, n.x, n.y, gx, gy) ?? (d0 < 1.5 ? { x: gx, y: gy } : null);
+    const grid = this.gridOf(n);
+    const to = this.step(grid, n.x, n.y, gx, gy) ?? (d0 < 1.5 ? { x: gx, y: gy } : null);
     if (!to || !(step > 0)) return false;
     const dx = to.x - n.x;
     const dy = to.y - n.y;
     const d = Math.hypot(dx, dy) || 1;
     const len = Math.min(step, d);
     n.a = Math.atan2(dy, dx);
-    const res = moveCircle(this.game.world, n.x, n.y, (dx / d) * len, (dy / d) * len, PLAYER_RADIUS, true);
+    const res = moveCircle(grid.world, n.x, n.y, (dx / d) * len, (dy / d) * len, PLAYER_RADIUS, true);
     const moved = Math.hypot(res.x - n.x, res.y - n.y);
     n.x = res.x;
     n.y = res.y;
@@ -1021,7 +1130,7 @@ export class NpcAiSystem {
       n.stuck = 0;
       const cx = Math.floor(n.x) + 0.5;
       const cy = Math.floor(n.y) + 0.5;
-      const c = n.set.grid.free(cx, cy) ? { x: cx, y: cy } : to;
+      const c = grid.free(cx, cy) ? { x: cx, y: cy } : to;
       n.x += Math.max(-0.4, Math.min(0.4, c.x - n.x));
       n.y += Math.max(-0.4, Math.min(0.4, c.y - n.y));
     }
@@ -1031,12 +1140,12 @@ export class NpcAiSystem {
   /** People do not stand inside each other; who serves a customer stays put and the other one gives way. */
   private separate(s: Settlement): void {
     const MIN = 0.7;
-    const world = this.game.world;
     for (let i = 0; i < s.npcs.length; i++) {
       const a = s.npcs[i]!;
       if (a.state === 'DEAD') continue;
       for (let j = i + 1; j < s.npcs.length; j++) {
         const b = s.npcs[j]!;
+        if (a.room !== b.room) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         if (b.state === 'DEAD' || Math.abs(dx) > MIN || Math.abs(dy) > MIN) continue;
@@ -1047,6 +1156,7 @@ export class NpcAiSystem {
         const kb = b.state === 'TRADE' ? 0 : k;
         const ux = d > 1e-3 ? dx / d : 1;
         const uy = d > 1e-3 ? dy / d : 0;
+        const { world } = this.gridOf(a);
         const pa = moveCircle(world, a.x, a.y, -ux * ka, -uy * ka, PLAYER_RADIUS, true);
         const pb = moveCircle(world, b.x, b.y, ux * kb, uy * kb, PLAYER_RADIUS, true);
         [a.x, a.y, b.x, b.y] = [pa.x, pa.y, pb.x, pb.y];
@@ -1090,7 +1200,7 @@ export class NpcAiSystem {
     let best: Npc | null = null;
     let bd = range;
     for (const n of s.npcs) {
-      if (n.state === 'DEAD') continue;
+      if (n.state === 'DEAD' || n.room) continue;
       const d = Math.hypot(n.x - m.x, n.y - m.y);
       if (d < bd) {
         bd = d;
@@ -1130,7 +1240,7 @@ export class NpcAiSystem {
   private monsterWalk(s: Settlement, m: Monster, gx: number, gy: number, dt: number): void {
     const { mobs } = this.game;
     const r = monsterRadius(m.kind);
-    let to = s.grid.free(m.x, m.y) ? this.step(s, m.x, m.y, gx, gy, r) : null;
+    let to = s.grid.free(m.x, m.y) ? this.step(s.grid, m.x, m.y, gx, gy, r) : null;
     // Wide bodies (brutes) line up with the middle of the tile row before a straight step, or they catch on door posts.
     if (to && r > 0.45 && (to.x !== gx || to.y !== gy)) {
       const cx = Math.floor(m.x) + 0.5;
@@ -1186,7 +1296,7 @@ export class NpcAiSystem {
   windupLands(m: Monster, key: string, reach: number, dmg: number): boolean {
     if (key.startsWith('npc:')) {
       const n = this.byId.get(key.slice(4));
-      if (n && !n.set.hidden && Math.hypot(n.x - m.x, n.y - m.y) <= reach && this.hurt(n, dmg) > 0) m.settleAt = this.now;
+      if (n && !n.set.hidden && !n.room && Math.hypot(n.x - m.x, n.y - m.y) <= reach && this.hurt(n, dmg) > 0) m.settleAt = this.now;
       return true;
     }
     if (!key.startsWith('fx:')) return false;
@@ -1230,9 +1340,9 @@ export class NpcAiSystem {
 
   handleHelp(s: Session, p: Player, m: Record<string, unknown>): void {
     const n = typeof m.id === 'string' ? this.byId.get(m.id) : undefined;
-    if (!n || p.dead || p.dungeon) return;
+    if (!n || p.dead) return;
     const { name } = n.places.site;
-    if (n.set.hidden || Math.hypot(n.x - p.x, n.y - p.y) > NPC_HELP_RANGE + RANGE_SLACK) {
+    if (n.set.hidden || p.dungeon?.id !== n.room || Math.hypot(n.x - p.x, n.y - p.y) > NPC_HELP_RANGE + RANGE_SLACK) {
       this.game.toast(s, `Lại gần ${name} để giúp`, 'error');
       return;
     }
@@ -1252,7 +1362,7 @@ export class NpcAiSystem {
     else n.hp = Math.min(n.maxHp, n.hp + n.maxHp * use.heal);
     const got = n.hp - before;
     this.raids.addPoints(n.set.id, p.key, got * RAID_POINTS.perHealHp + (down ? RAID_POINTS.revive : 0));
-    this.game.sendNear(n.x, n.y, { t: 'fx', kind: 'heal', x: round2(n.x), y: round2(n.y), amount: Math.round(got) });
+    this.game.sendNear(n.x, n.y, { t: 'fx', kind: 'heal', x: round2(n.x), y: round2(n.y), amount: Math.round(got) }, this.zoneOf(n));
     this.game.toast(s, `💚 ${down ? 'Đã cứu' : 'Đã băng bó cho'} ${name} (−1 ${ITEMS[use.item].icon})`);
   }
 

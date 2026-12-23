@@ -75,6 +75,7 @@ import {
   type SocialActions,
   type SocialEntry,
   type WorkshopPass,
+  siteRoom,
 } from '../../shared/index';
 import type { NpcSite } from './atlasTypes';
 import { sinceCombat } from './classes';
@@ -528,7 +529,7 @@ export class SocialSystem {
   private rumor(p: Player, n: NpcSite, rec: SocialRec): { hint: string; marked: boolean } | null {
     const loc = atlasOf(this.game)?.locationById.get(this.game.npcs.revealCandidates(p)[0] ?? '');
     if (!loc) return null;
-    const at = this.game.npcs.at(n);
+    const at = this.game.npcs.outdoor(n);
     const hint = `${loc.name}, ${directionText(at.x, at.y, loc.x, loc.y)}`;
     if (relLevel(rec.points) < RUMOR_REVEAL_LEVEL || rec.rumorDay === this.day) return { hint, marked: false };
     rec.rumorDay = this.day;
@@ -687,11 +688,10 @@ export class SocialSystem {
     const { p } = d;
     const n = this.game.npcs.site(d.npc);
     if (this.game.sessionOf(p.key) !== d.s || !d.s.inWorld || d.s.player !== p) return 'left';
-    if (!n || p.dead || p.dungeon) return 'gone';
+    if (!n || p.dead) return 'gone';
     if (this.game.npcs.hidden(n) || this.unsafe(n) || this.game.npcs.ai.block(n.id, false)) return 'danger';
     if (p.lastCombatSim > d.startSim) return 'combat';
-    const at = this.game.npcs.at(n);
-    if (Math.hypot(p.x - at.x, p.y - at.y) > NPC_TALK_RANGE + 1) return 'far';
+    if (this.game.npcs.dist(p, n) > NPC_TALK_RANGE + 1) return 'far';
     if (this.game.world.simTime >= d.idleAt) return 'idle';
     return null;
   }
@@ -711,10 +711,10 @@ export class SocialSystem {
   /** The pass of `p` that works here and now (stations.ts levelNear). */
   workshopNear(p: Player): Workshop | null {
     const w = p.workshop;
-    if (!w || p.dungeon || p.dead || !this.workshopRuns(w)) return null;
+    if (!w || p.dead || !this.workshopRuns(w)) return null;
     const n = this.game.npcs.site(w.npc)!;
-    const at = this.game.npcs.at(n);
-    return Math.hypot(p.x - at.x, p.y - at.y) <= WORKSHOP_RANGE ? w : null;
+    // Anywhere in their workplace (they may be out for lunch), else around them.
+    return (n.work && p.dungeon?.id === siteRoom(n.work)) || this.game.npcs.dist(p, n) <= WORKSHOP_RANGE ? w : null;
   }
 
   private workshopRuns(w: Workshop): boolean {
@@ -816,10 +816,17 @@ export class SocialSystem {
     const spot = findFreeSpot(this.game.world, loc.x + 0.5, loc.y + 0.5, 12);
     if (!spot) return this.refuse(s, 'Bến bên kia bị chắn, thử lại sau');
     if (!this.game.npcs.pay(s, p, stop.cost)) return;
-    p.x = spot.x;
-    p.y = spot.y;
+    if (p.dungeon) {
+      // From the captain's hut: out of the door, on the other side.
+      p.dungeon.backX = spot.x;
+      p.dungeon.backY = spot.y;
+      this.game.rooms.takeOut(p);
+    } else {
+      p.x = spot.x;
+      p.y = spot.y;
+      this.game.send(s, { t: 'correct', x: p.x, y: p.y });
+    }
     p.lastPosAt = performance.now();
-    this.game.send(s, { t: 'correct', x: p.x, y: p.y });
     this.game.toast(s, `⚓ Đã tới ${ZONES[stop.zone].icon} ${stop.name} (−${stop.cost} 🟡)`);
     log(`${p.name} took the ferry of ${n.name} to ${stop.name} (${stop.cost} coins)`);
   }

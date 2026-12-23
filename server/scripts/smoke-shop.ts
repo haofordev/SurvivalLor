@@ -46,7 +46,8 @@ import {
   type SelfState,
 } from '../../shared/index';
 import { sanitizeSlots } from '../src/util';
-import { ADMIN_PASSWORD, Client, assert, type Msg, createAccount, login, nodeInReach, planPath, planPathToNode, selfEffects, sleep, step, walkPath } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, type Msg, createAccount, enterHouse, leaveHouse, login, nodeInReach, placeInside, planPath, planPathToNode, selfEffects, sleep, step, toHomeChest, walkPath, walkToFurniture } from './smoke-lib';
+import { besideNpc } from './smokeNpc';
 
 export interface ShopModeContext {
   /** Every client opened (closed at the end by smoke.ts). */
@@ -115,17 +116,17 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   }
 
   const inClaim = (x: number, y: number) => insideClaim(house, x, y);
-  /** The workbench the shopper builds next to its core (item upgrades need one in STATION_RANGE). */
-  let bench: { x: number; y: number } | null = null;
-  /** Next to the workbench (once built) and the core (storage range). */
-  const walkInside = () =>
-    walkTo(
-      (x, y) => houseDist(house, x, y) < 3 && (!bench || Math.hypot(x - bench.x - 0.5, y - bench.y - 0.5) < STATION_RANGE - 0.7),
-      'next to the core and the workbench',
-    );
+  /** The workbench the shopper builds in its house (item upgrades need one in STATION_RANGE). */
+  let bench: BuildingState | null = null;
+  /** Inside the own house, next to the workbench once it is built. */
+  const walkInside = async () => {
+    await enterHouse(shopper);
+    if (bench) await walkToFurniture(shopper, bench);
+  };
 
   /** Walks next to `node`, hits it once with the held tool and returns how many units it dropped. */
   async function hitNode(): Promise<number> {
+    await leaveHouse(shopper);
     // Same reach margin as smoke-lib's nodeInReach, for this node only.
     await walkTo((x, y) => Math.hypot(node.x - Math.floor(x), node.y - Math.floor(y)) <= HIT_RANGE + 0.5 - 0.2, `node ${node.id}`);
     const drop: ItemId = kind === 'tree' ? 'wood' : 'stone';
@@ -169,11 +170,9 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     admin.send({ t: 'admin', cmd: 'teleport', x, y, name: NAME });
     await shopper.waitFor('correct', (m) => Math.hypot(m.x - x, m.y - y) < 3, { since: mark });
   }
-  /** Living NPCs walk: stand next to where the trader is now. */
+  /** Living NPCs walk and work indoors: stand next to where the trader is now. */
   async function nearTrader(): Promise<void> {
-    const snap = await shopper.waitFor('snap', (m) => !!m.npcs?.some((x) => x.id === trader.id), { since: shopper.mark() });
-    const at = snap.npcs!.find((x) => x.id === trader.id)!;
-    if (Math.hypot(at.x - shopper.pos.x, at.y - shopper.pos.y) > 1.2) await teleportShopper(at.x + 0.6, at.y);
+    await besideNpc(shopper, trader.id, trader, admin);
   }
   async function openTrader(): Promise<Msg<'trader'>> {
     await nearTrader();
@@ -191,10 +190,6 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     trader = t;
     await give('coin', 100);
     const far = await expectError(shopper, () => shopper.send({ t: 'shopBuy', item: 'water', qty: 1, npc: trader.id }), /Lại gần/);
-    await teleportShopper(trader.x + 1, trader.y);
-    const snap = await shopper.waitFor('snap', (m) => !!m.npcs?.some((x) => x.id === trader.id), { since: shopper.mark() });
-    const at = snap.npcs!.find((x) => x.id === trader.id)!; // living NPCs walk
-    await teleportShopper(at.x + 0.6, at.y);
     const v = await openTrader();
     const w = waterOf(v);
     assert(w && w.stock > 2, `water stock ${JSON.stringify(w)}`);
@@ -238,7 +233,8 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     ];
     const me = await shopper.waitMe(() => true);
     assert(countItem(me.inv, 'coin') === coins0 + gain && countItem(me.inv, 'relic') === 1, 'a refused sale changed the inventory');
-    await teleportShopper(house.x + 1.5, house.y + 0.5);
+    await teleportShopper(house.x + 0.5, house.y + 2.5);
+    await sleep(600); // coming out of a building starts a new map: the nodes around home are streamed after it
     return `"${text}"; ${errs.length} refusals, e.g. "${errs[0]}" / "${errs[2]}"`;
   });
 
@@ -254,11 +250,11 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   // ---------------------------------------------------------------- Item upgrades
 
   await step('upgrade: a plain tool gathers its base power per hit', async () => {
-    // The nearest full tree or rock within the day-1 safe zone; the matching tool.
+    // The nearest full tree or rock within 30 tiles; the matching tool.
     const w = shopper.world!;
     let found = null as NodeState | null;
     const path = planPath(w, shopper.pos.x, shopper.pos.y, (tx, ty) => {
-      if (houseDist(house, tx + 0.5, ty + 0.5) > 15) return false;
+      if (houseDist(house, tx + 0.5, ty + 0.5) > 30) return false;
       return (found = nodeInReach(w.nodes, w.w, tx, ty, ['tree', 'rock'], 20)) !== null;
     });
     assert(path && found, 'no full tree or rock near the house');
@@ -283,32 +279,14 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     return `${tool} on ${kind} ${node.id}: +${plainGain}`;
   });
 
-  await step('upgrade: refused without a workbench near; the shopper builds one by the core; refused without materials there', async () => {
+  await step('upgrade: refused without a workbench near; the shopper builds one in its house; refused without materials there', async () => {
     await walkInside();
     await topUp(itemUpgradeCost(1));
     const outside = await expectError(shopper, () => shopper.send({ t: 'itemUpgrade', slot: toolSlot() }), /Bàn chế tạo/);
     // Build a workbench on a free tile next to the shopper.
     const cost = adjustedBuildCost(BUILDINGS.workbench.cost, eff(shopper.me!));
     await topUp(cost);
-    const w = shopper.world!;
-    const px = Math.floor(shopper.pos.x);
-    const py = Math.floor(shopper.pos.y);
-    const tiles: { x: number; y: number }[] = [];
-    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if ((dx || dy) && canPlaceOnTile(w, px + dx, py + dy)) tiles.push({ x: px + dx, y: py + dy });
-    tiles.sort((a, b) => Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py));
-    for (const t of tiles) {
-      const mark = shopper.mark();
-      shopper.send({ t: 'build', type: 'workbench', x: t.x, y: t.y });
-      const ok = await Promise.race([
-        shopper.waitFor('building', (m) => m.b.x === t.x && m.b.y === t.y && m.b.type === 'workbench', { since: mark }).then(() => true),
-        shopper.waitFor('toast', (m) => m.level === 'error', { since: mark }).then(() => false),
-      ]);
-      if (ok) {
-        bench = t;
-        break;
-      }
-    }
-    assert(bench, 'no tile for a workbench next to the shopper');
+    bench = await placeInside(shopper, 'workbench');
     await walkInside();
     await topUp(itemUpgradeCost(1));
     const stone = count('stone');
@@ -350,18 +328,18 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   });
 
   await step('upgrade: the level survives core storage put / take and a swap', async () => {
-    await walkInside();
+    const chest = await toHomeChest(shopper);
     const slot = toolSlot();
     const m0 = shopper.mark();
-    shopper.send({ t: 'chestOpen', id: house.id });
-    await shopper.waitFor('container', (c) => c.id === house.id, { since: m0 });
+    shopper.send({ t: 'chestOpen', id: chest });
+    await shopper.waitFor('container', (c) => c.id === chest, { since: m0 });
     const m1 = shopper.mark();
-    shopper.send({ t: 'chestPut', id: house.id, invSlot: slot });
-    const c1 = await shopper.waitFor('container', (c) => c.id === house.id && c.slots.some((s) => s?.item === tool), { since: m1 });
+    shopper.send({ t: 'chestPut', id: chest, invSlot: slot });
+    const c1 = await shopper.waitFor('container', (c) => c.id === chest && c.slots.some((s) => s?.item === tool), { since: m1 });
     const at = c1.slots.findIndex((s) => s?.item === tool);
     assert(c1.slots[at]!.lvl === 1, `stored ${JSON.stringify(c1.slots[at])}`);
     const m2 = shopper.mark();
-    shopper.send({ t: 'chestTake', id: house.id, chestSlot: at });
+    shopper.send({ t: 'chestTake', id: chest, chestSlot: at });
     const me = await shopper.waitMe((x) => x.inv.some((s) => s?.item === tool), { since: m2 });
     const back = me.inv.find((s) => s?.item === tool)!;
     assert(back.lvl === 1, `taken back ${JSON.stringify(back)}`);
@@ -446,6 +424,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
 
   /** Hits the nearest node of any kind, holding the matching tool, until stamina drops to `goal`. */
   async function spendStamina(goal: number): Promise<SelfState> {
+    await leaveHouse(shopper);
     const spendMark = shopper.mark();
     // Gathering gives XP, and each level up adds 10 stamina: allow plenty of hits.
     for (let i = 0; i < 250; i++) {

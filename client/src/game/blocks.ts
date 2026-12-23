@@ -1,9 +1,8 @@
 /**
  * Raised isometric blocks (2026-12-17 dungeon walls; atlas + build mode 2026-12-18 for everything that stands up from
  * the ground as a block):
- * - terrain blocks: DungeonWall (only next to a floor), Mountain (tall dark rock, higher inside the range), Wall
- *   (ruined concrete / brick / plaster building walls, colour by city block), LockedDoor (metal door with a lamp:
- *   red, green while the own player holds its key);
+ * - terrain blocks: DungeonWall (only next to a floor), Mountain (only its height; crags.ts paints it), Wall
+ *   (ruined concrete / brick / plaster building walls, colour by city block);
  * - player buildings: wooden / stone walls and wooden doors (joined: faces between two blocks are never drawn).
  * Each block has a height (tiles); it draws its top and the two faces the camera sees (+y face = lower left, lit;
  * +x face = lower right, shaded), each only where the neighbour on that side is lower (from the neighbour's height up).
@@ -12,12 +11,15 @@
 import { Terrain } from '../../../shared/index';
 import type { BuildingType } from '../../../shared/index';
 import { tileHash } from '../util/color';
+import { beam, blotches, cracks, rngOf, stones, wall, type Brush, type WallMat } from './art/exteriorKit';
+import { css, darker, lighter } from './groundArt';
 import { ISO_H, ISO_LIFT, ISO_W, isoMatrix, isoX, isoY } from './iso';
 import type { ClientWorld } from './world';
+import type { RGB } from './zonePalette';
 
 /** Dungeon wall height in tiles (kept for the renderer's pick boxes). */
 export const WALL_H = 1.0;
-const TEX = 64;
+const TEX = 128;
 
 /** Block materials. */
 export const Mat = {
@@ -26,13 +28,12 @@ export const Mat = {
   Concrete: 3,
   Brick: 4,
   Plaster: 5,
-  Door: 6,
-  WallWood: 7,
-  WallStone: 8,
-  DoorWood: 9,
+  WallWood: 6,
+  WallStone: 7,
+  DoorWood: 8,
 } as const;
 export type Mat = (typeof Mat)[keyof typeof Mat];
-const MAT_COUNT = 10;
+const MAT_COUNT = 9;
 
 /** Player building → block material (others are not blocks). */
 export const BUILD_MAT: Partial<Record<BuildingType, Mat>> = { wall_wood: Mat.WallWood, wall_stone: Mat.WallStone, door_wood: Mat.DoorWood };
@@ -43,12 +44,8 @@ export class WallBlocks {
   readonly raised: Uint8Array;
   /** Terrain block height per tile, tiles. */
   readonly height: Float32Array;
-  /** The own player holds the key of locked doors (green lamp). */
-  keyHeld = false;
   private readonly faces: HTMLCanvasElement[][] = [];
   private readonly tops: HTMLCanvasElement[][] = [];
-  /** Lit / shaded locked door faces: [red, green]. */
-  private readonly doorFaces: HTMLCanvasElement[] = [];
 
   constructor(private readonly world: ClientWorld) {
     const { w, h } = world;
@@ -65,7 +62,6 @@ export class WallBlocks {
       this.faces.push(f);
       this.tops.push(t);
     }
-    this.doorFaces.push(paintLockedDoor(false), paintLockedDoor(true));
   }
 
   /** Recomputes the terrain blocks of a tile rectangle (and one tile around it). */
@@ -108,10 +104,8 @@ export class WallBlocks {
           const k = tileHash(Math.floor(x / 7) * 31 + 5, Math.floor(y / 7) * 17 + 3);
           m = k < 0.4 ? Mat.Concrete : k < 0.75 ? Mat.Brick : Mat.Plaster;
           // ruined: some wall tiles are broken lower
-          hh = world.hash[i] < 0.12 ? 0.55 : 1.15 + ((x * 7 + y * 3) % 5 === 0 ? 0.1 : 0);
-        } else if (t === Terrain.LockedDoor) {
-          m = Mat.Door;
-          hh = 1.15;
+          const hs = world.hash[i];
+          hh = hs < 0.3 ? 0.4 + hs * 1.4 : hs < 0.45 ? 0.95 : 1.2;
         }
         this.raised[i] = m;
         this.height[i] = hh;
@@ -154,11 +148,12 @@ export class WallBlocks {
    * origin. damage 0..1: cracks over the faces (player buildings).
    */
   draw(ctx: CanvasRenderingContext2D, s: number, ox: number, oy: number, tx: number, ty: number, m: number, hh: number, damage = 0): void {
-    const v = Math.floor(tileHash(tx * 3 + 1, ty * 7 + 2) * 3);
+    // city walls: a window only in the full height ones
+    const v = m >= Mat.Concrete && m <= Mat.Plaster && hh < 1 ? 1 : Math.floor(tileHash(tx * 3 + 1, ty * 7 + 2) * 3);
     const ux = (s * ISO_W) / 2;
     const uy = (s * ISO_H) / 2;
     const faces = this.faces[m];
-    const face = m === Mat.Door ? this.doorFaces[this.keyHeld ? 1 : 0] : faces[v];
+    const face = faces[v];
     // +y face (lower left), lit
     const hl = this.heightAt(tx, ty + 1);
     if (hl < hh - 0.01) {
@@ -172,7 +167,7 @@ export class WallBlocks {
     if (hr < hh - 0.01) {
       const lift = (hh - hr) * ISO_LIFT * s;
       ctx.setTransform(-ux, uy, 0, lift, isoX(tx + 1, ty) * s + ox, isoY(tx + 1, ty, hh) * s + oy);
-      ctx.drawImage(m === Mat.Door ? faces[0] : face, 0, 0, 1.01, 1.01);
+      ctx.drawImage(face, 0, 0, 1.01, 1.01);
       ctx.fillStyle = 'rgba(0,0,0,0.32)';
       ctx.fillRect(0, 0, 1.01, 1.01);
       if (damage > 0) drawCracks(ctx, tx + 7, ty, damage);
@@ -206,25 +201,17 @@ function drawCracks(ctx: CanvasRenderingContext2D, tx: number, ty: number, damag
 
 // ---------------------------------------------------------------- textures
 
-interface Pal {
-  base: string;
-  a: string;
-  b: string;
-  c: string;
-  hi: string;
-  top: string;
-}
-const PAL: Record<number, Pal> = {
-  [Mat.Dungeon]: { base: '#3a3242', a: '#5c5168', b: '#40384a', c: '#524860', hi: 'rgba(230,215,250,0.12)', top: '#4a4254' },
-  [Mat.Mountain]: { base: '#4a443e', a: '#5e5750', b: '#3e3934', c: '#544d46', hi: 'rgba(240,230,210,0.1)', top: '#6a625a' },
-  [Mat.Concrete]: { base: '#7a7a7e', a: '#8a8a8e', b: '#6a6a70', c: '#808086', hi: 'rgba(255,255,255,0.08)', top: '#5c5c60' },
-  [Mat.Brick]: { base: '#6a3a2e', a: '#8a4a38', b: '#6e3a2c', c: '#7c4434', hi: 'rgba(255,220,200,0.1)', top: '#5a4a44' },
-  [Mat.Plaster]: { base: '#a8987a', a: '#b8a888', b: '#988a6e', c: '#ae9e80', hi: 'rgba(255,250,230,0.1)', top: '#6a6056' },
-  [Mat.Door]: { base: '#4a4e56', a: '#5a5e66', b: '#44484e', c: '#52565e', hi: 'rgba(255,255,255,0.1)', top: '#3a3e44' },
-  [Mat.WallWood]: { base: '#6a4526', a: '#8f6337', b: '#6e4a28', c: '#7e5630', hi: 'rgba(255,220,160,0.12)', top: '#8f6337' },
-  [Mat.WallStone]: { base: '#5c5c66', a: '#85858f', b: '#62626c', c: '#74747e', hi: 'rgba(230,230,240,0.12)', top: '#85858f' },
-  [Mat.DoorWood]: { base: '#5a3a20', a: '#a0703c', b: '#8a5e32', c: '#966838', hi: 'rgba(255,220,160,0.12)', top: '#6a4526' },
+const STONE: RGB = [138, 138, 148];
+const WOOD: RGB = [150, 104, 62];
+const WOOD_DARK: RGB = [92, 62, 38];
+const DUNGEON: RGB = [92, 82, 108];
+const CITY: Partial<Record<Mat, [WallMat, RGB, RGB]>> = {
+  [Mat.Concrete]: ['concrete', [150, 150, 154], [110, 110, 116]],
+  [Mat.Brick]: ['brick', [150, 84, 66], [176, 166, 150]],
+  [Mat.Plaster]: ['plaster', [196, 180, 146], [150, 136, 112]],
 };
+/** Colour of a block's top. */
+const TOPS: Partial<Record<Mat, RGB>> = { [Mat.Dungeon]: [84, 76, 98], [Mat.WallStone]: [158, 158, 168], [Mat.Concrete]: [128, 128, 132], [Mat.Brick]: [120, 96, 86], [Mat.Plaster]: [150, 138, 118] };
 
 function canvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -234,151 +221,103 @@ function canvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
 }
 
 function footShade(g: CanvasRenderingContext2D): void {
-  const foot = g.createLinearGradient(0, TEX * 0.7, 0, TEX);
-  foot.addColorStop(0, 'rgba(0,0,0,0)');
-  foot.addColorStop(1, 'rgba(0,0,0,0.45)');
+  const foot = g.createLinearGradient(0, TEX * 0.6, 0, TEX);
+  foot.addColorStop(0, 'rgba(18,18,44,0)');
+  foot.addColorStop(1, 'rgba(18,18,44,0.5)');
   g.fillStyle = foot;
-  g.fillRect(0, TEX * 0.7, TEX, TEX * 0.3);
+  g.fillRect(0, TEX * 0.6, TEX, TEX * 0.4);
 }
 
-/** Face of material m (variant v). */
+/** Face of material m (variant v), painted like the walls of the houses (exteriorKit.ts): plane 0..1 × 0..1, v up. */
 function paintFace(m: Mat, v: number): HTMLCanvasElement {
   const [c, g] = canvas();
-  const p = PAL[m];
-  g.fillStyle = p.base;
-  g.fillRect(0, 0, TEX, TEX);
-  if (m === Mat.Mountain) {
-    // rock strata, cracks and a lit rim
-    for (let k = 0; k < 18; k++) {
-      const n1 = tileHash(k * 13 + v, 5);
-      const n2 = tileHash(k * 7 + v * 3, 11);
-      g.fillStyle = k % 3 === 0 ? p.a : k % 3 === 1 ? p.b : p.c;
-      g.beginPath();
-      g.moveTo(n1 * TEX, n2 * TEX);
-      g.lineTo(n1 * TEX + 10 + n2 * 14, n2 * TEX + 3);
-      g.lineTo(n1 * TEX + 6 + n2 * 10, n2 * TEX + 10 + n1 * 8);
-      g.lineTo(n1 * TEX - 4, n2 * TEX + 8);
-      g.closePath();
-      g.fill();
-    }
-    g.strokeStyle = 'rgba(20,16,12,0.55)';
-    g.lineWidth = 1.5;
-    for (let k = 0; k < 3; k++) {
-      const x = tileHash(k * 5 + v, 9) * TEX;
-      g.beginPath();
-      g.moveTo(x, 0);
-      g.lineTo(x + 6 - k * 4, TEX * 0.4);
-      g.lineTo(x - 2, TEX * 0.8);
-      g.stroke();
-    }
-    g.fillStyle = 'rgba(240,230,210,0.25)';
-    g.fillRect(0, 0, TEX, 2.5);
-    footShade(g);
-    return c;
-  }
-  if (m === Mat.WallWood || m === Mat.DoorWood) {
-    // vertical logs / planks
-    const n = m === Mat.DoorWood ? 4 : 5;
-    const w = TEX / n;
-    for (let k = 0; k < n; k++) {
-      const t = tileHash(k * 3 + v, 17);
-      g.fillStyle = t < 0.33 ? p.a : t < 0.66 ? p.b : p.c;
-      g.fillRect(k * w + 1, 0, w - 2, TEX);
-      g.fillStyle = 'rgba(40,24,10,0.35)';
-      g.fillRect(k * w + w * 0.3, 4 + t * 20, 2, 8);
-    }
-    if (m === Mat.DoorWood) {
-      g.fillStyle = '#5a3a20';
-      g.fillRect(0, TEX * 0.22, TEX, 6);
-      g.fillRect(0, TEX * 0.7, TEX, 6);
-      g.fillStyle = '#e8c860';
-      g.beginPath();
-      g.arc(TEX * 0.78, TEX * 0.5, 3, 0, Math.PI * 2);
-      g.fill();
-    } else {
-      g.fillStyle = '#4a3020';
-      g.fillRect(0, TEX * 0.3, TEX, 3);
-      g.fillRect(0, TEX * 0.72, TEX, 3);
-    }
-    g.fillStyle = p.hi;
-    g.fillRect(0, 0, TEX, 3);
-    footShade(g);
-    return c;
-  }
-  // bricks / blocks (dungeon, concrete, brick, plaster, stone walls, metal door frame)
-  const rows = m === Mat.Concrete || m === Mat.Plaster ? 2 : m === Mat.Door ? 1 : 4;
-  const rh = TEX / rows;
-  for (let r = 0; r < rows; r++) {
-    const off = (r + v) % 2 ? TEX / 4 : 0;
-    for (let k = -1; k < 3; k++) {
-      const x0 = off + k * (TEX / 2);
-      const sx = Math.max(0, x0 + 1.5);
-      const ex = Math.min(TEX, x0 + TEX / 2 - 1.5);
-      if (ex <= sx) continue;
-      const n = tileHash(r * 5 + k + 3 + m * 17, v * 11 + 7);
-      g.fillStyle = n < 0.3 ? p.a : n > 0.75 ? p.b : p.c;
-      g.fillRect(sx, r * rh + 1.5, ex - sx, rh - 3);
-      g.fillStyle = p.hi;
-      g.fillRect(sx, r * rh + 1.5, ex - sx, 2);
-    }
-  }
-  if (m === Mat.Concrete || m === Mat.Plaster || m === Mat.Brick) {
-    // a broken window and grime streaks on city walls
+  if (m === Mat.Mountain) return c; // crags.ts paints mountains
+  const k: Brush = { g, r: rngOf(m * 97 + v * 13 + 5) };
+  g.setTransform(TEX, 0, 0, -TEX, 0, TEX);
+  const city = CITY[m];
+  if (city) {
+    wall(k, city[0], 1, 1, city[1], city[2], true);
     if (v !== 1) {
-      g.fillStyle = '#1a1c20';
-      g.fillRect(TEX * 0.3, TEX * 0.22, TEX * 0.36, TEX * 0.3);
-      g.fillStyle = 'rgba(150,180,200,0.35)';
+      g.fillStyle = css(darker(city[1], 0.35));
+      g.fillRect(0.27, 0.38, 0.44, 0.44);
+      g.fillStyle = '#15171d';
+      g.fillRect(0.31, 0.42, 0.36, 0.36);
+      g.fillStyle = 'rgba(150,180,200,0.4)';
       g.beginPath();
-      g.moveTo(TEX * 0.3, TEX * 0.22);
-      g.lineTo(TEX * 0.5, TEX * 0.22);
-      g.lineTo(TEX * 0.3, TEX * 0.42);
-      g.closePath();
+      g.moveTo(0.31, 0.78);
+      g.lineTo(0.52, 0.78);
+      g.lineTo(0.31, 0.55);
       g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.5)';
-      g.lineWidth = 2;
-      g.strokeRect(TEX * 0.3, TEX * 0.22, TEX * 0.36, TEX * 0.3);
     }
-    g.fillStyle = 'rgba(30,30,20,0.22)';
-    g.fillRect(TEX * (0.1 + v * 0.25), TEX * 0.55, 4, TEX * 0.4);
+    cracks(k, 1, 1, 2, 0.4);
+  } else if (m === Mat.WallWood) {
+    // upright logs, sharpened look, tied by two beams
+    const n = 4;
+    for (let i = 0; i < n; i++) {
+      const col = k.r() > 0.5 ? lighter(WOOD, k.r() * 0.12) : darker(WOOD, k.r() * 0.16);
+      const gr = g.createLinearGradient(i / n, 0, (i + 1) / n, 0);
+      gr.addColorStop(0, css(darker(col, 0.55)));
+      gr.addColorStop(0.16, css(lighter(col, 0.08)));
+      gr.addColorStop(0.42, css(lighter(col, 0.22)));
+      gr.addColorStop(0.8, css(darker(col, 0.2)));
+      gr.addColorStop(1, css(darker(col, 0.6)));
+      g.fillStyle = gr;
+      g.fillRect(i / n, 0, 1 / n + 0.002, 1);
+      for (let j = 0; j < 5; j++) {
+        g.fillStyle = css(darker(col, 0.5), 0.4);
+        g.fillRect((i + 0.2 + k.r() * 0.6) / n, k.r() * 0.7, 0.009, 0.1 + k.r() * 0.25);
+      }
+    }
+    for (const y of [0.24, 0.74]) {
+      beam(k, 0, y, 1, y, 0.11, WOOD_DARK);
+      g.fillStyle = 'rgba(210,186,130,0.85)';
+      for (let i = 0; i < n; i += 2) for (let j = -1; j <= 1; j++) g.fillRect((i + 0.5) / n - 0.012 + j * 0.03, y - 0.065, 0.018, 0.13);
+    }
+  } else if (m === Mat.DoorWood) {
+    wall(k, 'plank', 1, 1, darker(WOOD, 0.22), WOOD_DARK, true);
+    // frame, door leaf with iron bands and a ring
+    g.fillStyle = css(WOOD_DARK);
+    g.fillRect(0.12, 0, 0.76, 0.96);
+    g.fillStyle = css(lighter(WOOD_DARK, 0.25));
+    g.fillRect(0.12, 0.93, 0.76, 0.03);
+    g.fillRect(0.12, 0, 0.025, 0.96);
+    g.save();
+    g.beginPath();
+    g.rect(0.2, 0, 0.6, 0.87);
+    g.clip();
+    g.translate(0.2, 0);
+    wall(k, 'plank', 0.6, 0.87, lighter(WOOD, 0.14), WOOD_DARK, true);
+    g.fillStyle = '#4a4e58';
+    for (const y of [0.16, 0.64]) {
+      g.fillRect(0, y, 0.52, 0.075);
+      g.fillStyle = '#9aa0ac';
+      for (let i = 0; i < 4; i++) g.fillRect(0.05 + i * 0.13, y + 0.028, 0.022, 0.022);
+      g.fillStyle = '#4a4e58';
+    }
+    g.restore();
+    g.strokeStyle = '#e4c062';
+    g.lineWidth = 0.022;
+    g.beginPath();
+    g.arc(0.7, 0.42, 0.045, 0, 7);
+    g.stroke();
+  } else {
+    const col = m === Mat.Dungeon ? DUNGEON : STONE;
+    stones(k, 1, 1, col, m === Mat.Dungeon ? 0.3 : 0.24);
+    blotches(k, 0, 0, 1, 1, col, 0.22, 4);
+    if (v === 2) blotches(k, 0, 0, 1, 0.35, [84, 116, 62], 0.6, 5);
+    if (m === Mat.Dungeon && v === 1) cracks(k, 1, 1, 2, 0.6);
+    if (m === Mat.WallStone) {
+      // a course of dressed stone along the top
+      g.fillStyle = css(lighter(STONE, 0.2));
+      g.fillRect(0, 0.88, 1, 0.12);
+      g.fillStyle = css(darker(STONE, 0.4), 0.7);
+      g.fillRect(0, 0.865, 1, 0.016);
+      g.fillRect(0.5, 0.88, 0.012, 0.12);
+    }
   }
-  if (m === Mat.WallStone) {
-    g.fillStyle = 'rgba(70,90,60,0.25)';
-    g.fillRect(TEX * 0.12 * (v + 1), TEX * 0.6, 6, TEX * 0.35);
-  }
-  g.fillStyle = 'rgba(225,210,245,0.3)';
-  g.fillRect(0, 0, TEX, 2.5);
-  footShade(g);
-  if (m === Mat.Dungeon && v === 2) {
-    g.fillStyle = 'rgba(80,110,60,0.35)';
-    g.fillRect(TEX * 0.6, 2, 5, TEX * 0.5);
-  }
-  return c;
-}
-
-/** Locked metal door: grey frame, a reinforced door, a lamp above (red: locked, green: you hold the key). */
-function paintLockedDoor(open: boolean): HTMLCanvasElement {
-  const [c, g] = canvas();
-  g.fillStyle = '#3a3e44';
-  g.fillRect(0, 0, TEX, TEX);
-  g.fillStyle = '#6a6e76';
-  g.fillRect(TEX * 0.18, TEX * 0.22, TEX * 0.64, TEX * 0.78);
-  g.strokeStyle = '#2a2c30';
-  g.lineWidth = 2;
-  g.strokeRect(TEX * 0.18, TEX * 0.22, TEX * 0.64, TEX * 0.78);
-  g.fillStyle = '#585c64';
-  for (let k = 0; k < 3; k++) g.fillRect(TEX * 0.22, TEX * (0.34 + k * 0.2), TEX * 0.56, 4);
-  // card reader
-  g.fillStyle = '#222';
-  g.fillRect(TEX * 0.7, TEX * 0.55, 6, 10);
-  g.fillStyle = open ? '#5aff7a' : '#ff4030';
-  g.fillRect(TEX * 0.7 + 1, TEX * 0.55 + 1, 4, 3);
-  // lamp
-  g.fillStyle = open ? '#4cff6a' : '#ff3a2a';
-  g.beginPath();
-  g.arc(TEX / 2, TEX * 0.11, 5, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = 'rgba(255,255,255,0.6)';
-  g.fillRect(TEX / 2 - 2, TEX * 0.11 - 3, 2, 2);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = 'rgba(255,240,210,0.28)';
+  g.fillRect(0, 0, TEX, 3);
   footShade(g);
   return c;
 }
@@ -386,37 +325,37 @@ function paintLockedDoor(open: boolean): HTMLCanvasElement {
 /** Top of material m (variant v). */
 function paintTop(m: Mat, v: number): HTMLCanvasElement {
   const [c, g] = canvas();
-  const p = PAL[m];
-  g.fillStyle = p.top;
-  g.fillRect(0, 0, TEX, TEX);
+  if (m === Mat.Mountain) return c;
+  const k: Brush = { g, r: rngOf(m * 51 + v * 7 + 3) };
+  g.scale(TEX, TEX);
   if (m === Mat.WallWood || m === Mat.DoorWood) {
-    g.fillStyle = 'rgba(60,36,16,0.45)';
-    for (let k = 1; k < 5; k++) g.fillRect(k * (TEX / 5) - 1, 0, 2, TEX);
-    g.strokeStyle = 'rgba(255,220,160,0.25)';
-    g.lineWidth = 2;
-    g.strokeRect(1, 1, TEX - 2, TEX - 2);
+    const col = m === Mat.DoorWood ? WOOD_DARK : WOOD;
+    g.fillStyle = css(darker(col, 0.45));
+    g.fillRect(0, 0, 1, 1);
+    // log ends
+    const n = m === Mat.DoorWood ? 0 : 4;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const [x, y] = [(i + 0.5) / n, (j + 0.5) / n];
+        for (const [q, s] of [[0.12, lighter(col, 0.05)], [0.1, lighter(col, 0.3)], [0.055, lighter(col, 0.12)]] as const) {
+          g.fillStyle = css(s);
+          g.beginPath();
+          g.arc(x, y, q, 0, 7);
+          g.fill();
+        }
+      }
+    }
+    if (!n) wall(k, 'plank', 1, 1, lighter(col, 0.15), col, true);
     return c;
   }
-  for (let k = 0; k < 14; k++) {
-    const n1 = tileHash(k * 13 + v + m * 5, 5);
-    const n2 = tileHash(k * 7 + v * 3, 11 + m);
-    g.fillStyle = k % 2 ? 'rgba(0,0,0,0.22)' : 'rgba(220,210,235,0.12)';
-    g.fillRect(n1 * (TEX - 6), n2 * (TEX - 6), 4 + n2 * 5, 3 + n1 * 4);
+  const col = TOPS[m] ?? STONE;
+  if (m === Mat.Dungeon || m === Mat.WallStone) stones(k, 1, 1, col, 0.42);
+  else {
+    g.fillStyle = css(col);
+    g.fillRect(0, 0, 1, 1);
   }
-  if (m === Mat.Mountain && v === 0) {
-    // a little snow / pale rock on some peaks
-    g.fillStyle = 'rgba(235,235,240,0.35)';
-    g.beginPath();
-    g.ellipse(TEX / 2, TEX / 2, TEX * 0.22, TEX * 0.16, 0.4, 0, Math.PI * 2);
-    g.fill();
-  }
-  if (m === Mat.Concrete || m === Mat.Brick || m === Mat.Plaster) {
-    // rubble on ruined wall tops
-    g.fillStyle = 'rgba(40,36,34,0.45)';
-    g.fillRect(TEX * 0.2 * (v + 1), TEX * 0.3, 8, 6);
-  }
-  g.strokeStyle = m === Mat.Mountain ? 'rgba(20,16,12,0.25)' : 'rgba(210,195,235,0.3)';
-  g.lineWidth = 2;
-  g.strokeRect(1, 1, TEX - 2, TEX - 2);
+  blotches(k, 0, 0, 1, 1, col, 0.25, 6);
+  g.fillStyle = 'rgba(255,240,210,0.14)';
+  g.fillRect(0, 0, 1, 1);
   return c;
 }

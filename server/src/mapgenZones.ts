@@ -14,7 +14,7 @@
  *    zone with the higher gate level), plain ground on the other side, the corridor carved until both zones' main
  *    areas. Each opening is a 'zone_gate' location.
  * 5. Per non-start zone: an 'outpost' (friendly: quest giver, trader, medic, smith, 2 guards, and 3–4 newcomers by
- *    zone, mapgen.ts NEWCOMERS), a 'waystone' near it,
+ *    zone, mapgen.ts NEWCOMERS, each with a building around the square), a 'waystone' near it,
  *    a 'zone_boss' arena (r 6, deep in the zone), 2–3 lairs (danger from the zone level), 2 hidden cabins / ruins,
  *    chests, the zone's own node and the usual trees / rocks / bushes of its feel. The start zone gets a waystone near
  *    the spawn town; the coast 2–3 'dock's, every island one (each with a captain, mapgen.ts newcomersPlace). Celestial: outpost + waystone on the biggest island,
@@ -38,7 +38,6 @@ import {
   zoneAt,
   zoneDepth,
   zoneLevelAt,
-  type BuildingPurpose,
   type LairTheme,
   type LocationKind,
   type NodeKind,
@@ -50,6 +49,7 @@ import {
 import {
   DIRS4,
   Gen,
+  OUTPOST_BUILDINGS,
   OCC_BLD,
   OCC_KEEP,
   OCC_LOC,
@@ -67,6 +67,7 @@ import {
   valueNoise,
   type GeneratedMap,
   type Loc,
+  type SiteSpec,
   type TerrainView,
   type Tile,
 } from './mapgen';
@@ -86,6 +87,7 @@ const GATE_CORNER_GAP = 10;
 const POCKET_FILL = 150;
 /** Zone node density per 100 land tiles. */
 const ZONE_NODE_DENSITY = 1.6;
+const OUTPOST_R = 12;
 /** Celestial island radii (biggest first); 3–5 of them. */
 const ISLAND_R = [46, 34, 30, 24, 20];
 
@@ -150,7 +152,7 @@ function groundOf(z: number): Terrain {
 }
 
 function walk(t: number): boolean {
-  return t !== Terrain.Mountain && t !== Terrain.Water && t !== Terrain.Wall && t !== Terrain.DungeonWall && t !== Terrain.BrokenBridge && t !== Terrain.LockedDoor;
+  return t !== Terrain.Mountain && t !== Terrain.Water && t !== Terrain.Wall && t !== Terrain.DungeonWall && t !== Terrain.BrokenBridge && t !== Terrain.Building;
 }
 
 /** Danger 1–5 of a lair from its zone level. */
@@ -789,55 +791,20 @@ class ZoneBuilder {
   outpost(z: number, s: Tile, rng: () => number): Loc {
     const g = this.g;
     const zone = ZONES[ZONE_ORDER[z]];
-    this.flatten(z, s.x, s.y, 12); // wider than the place: no mountain hugging its edge (settlement gates)
-    const L = this.loc(z, 'outpost', `Tiền đồn ${zone.name}`, s.x, s.y, 9, {
+    this.flatten(z, s.x, s.y, OUTPOST_R + 3); // wider than the place: no mountain hugging its edge (settlement gates)
+    const L = this.loc(z, 'outpost', `Tiền đồn ${zone.name}`, s.x, s.y, OUTPOST_R, {
       friendly: true,
       hidden: false,
       danger: 0,
       desc: `Tiền đồn của người sống sót ở ${zone.name}: lính gác, thương nhân, thầy thuốc, thợ rèn và vài người thạo nghề của vùng.`,
     });
     g.keep(s.x, s.y);
-    const P = (p: BuildingPurpose, bw: number, bh: number) => ({ p, w: bw, h: bh });
-    g.ring(L, [P('clinic', 4, 3), P('shop', 4, 3), P('workshop', 4, 3), P('tent', 2, 2), P('tent', 2, 2)], rng, 5, 6.5);
-    // Buildings must not close the square in (doors face the center): drop the last ones until it opens.
-    while (L.buildings.length && !this.squareOpen(s.x, s.y, 9)) this.unbuild(z, L, L.buildings[L.buildings.length - 1]);
+    const own = g.newcomers(zone.id).filter((r) => r !== 'captain').map((role): SiteSpec => ({ p: role === 'instructor' ? 'community' : 'house', w: role === 'instructor' ? 6 : 5, h: 4, role }));
+    g.settle(L, [...OUTPOST_BUILDINGS, ...own], rng, 2);
     g.collectOpen(L);
     const roles: [NpcRole, 'npc' | 'guardsman'][] = [['quest', 'npc'], ['trader', 'npc'], ['medic', 'npc'], ['smith', 'npc'], ['guard', 'guardsman'], ['guard', 'guardsman']];
     for (const [role, pool] of roles) this.npc(L, role, pool, rng);
     return L;
-  }
-
-  /** From (x, y), on foot (4-neighbour), a tile at least r away is reached. */
-  squareOpen(x: number, y: number, r: number): boolean {
-    const { g, w } = this;
-    const seen = new Set<number>([this.idx(x, y)]);
-    const q: Tile[] = [{ x, y }];
-    for (let k = 0; k < q.length; k++) {
-      const t = q[k];
-      if (Math.hypot(t.x - x, t.y - y) >= r) return true;
-      for (const [dx, dy] of DIRS4) {
-        const nx = t.x + dx;
-        const ny = t.y + dy;
-        const i = ny * w + nx;
-        if (!this.inb(nx, ny) || seen.has(i) || !walk(g.ter[i])) continue;
-        seen.add(i);
-        q.push({ x: nx, y: ny });
-      }
-    }
-    return false;
-  }
-
-  /** Removes a building of L (back to plain ground). */
-  unbuild(z: number, L: Loc, b: { x: number; y: number; w: number; h: number }): void {
-    const g = this.g;
-    for (let y = b.y - 1; y <= b.y + b.h; y++) {
-      for (let x = b.x - 1; x <= b.x + b.w; x++) {
-        const i = this.idx(x, y);
-        g.ter[i] = groundOf(z);
-        g.occ[i] &= ~(OCC_BLD | OCC_KEEP);
-      }
-    }
-    L.buildings = L.buildings.filter((o) => o !== b);
   }
 
   npc(L: Loc, role: NpcRole, pool: 'npc' | 'guardsman', rng: () => number): void {
@@ -925,7 +892,7 @@ class ZoneBuilder {
     const depth = (x: number, y: number) => zoneDepth(x + 0.5, y + 0.5, w, h);
     const gatesHere = (this.zoneLocs.get(z) ?? []).filter((L) => L.loc.kind === 'zone_gate').map((L) => L.loc);
     // Outpost near the inner edge, not too close to a gate; waystone next to it.
-    const out = this.spot(z, 9, rng, {
+    const out = this.spot(z, OUTPOST_R, rng, {
       gap: 12,
       blocked: 0.25,
       pred: (x, y) => depth(x, y) < 0.55 && gatesHere.every((gl) => tileDist(x, y, gl.x, gl.y) > 16),
@@ -934,7 +901,7 @@ class ZoneBuilder {
     let outL: Loc | null = null;
     if (out) {
       outL = this.outpost(z, out, rng);
-      const ws = this.spot(z, 2, rng, { gap: 2, blocked: 0.05, pred: (x, y) => tileDist(x, y, out.x, out.y) >= 11 && tileDist(x, y, out.x, out.y) <= 18, score: (x, y) => -tileDist(x, y, out.x, out.y) });
+      const ws = this.spot(z, 2, rng, { gap: 2, blocked: 0.05, pred: (x, y) => tileDist(x, y, out.x, out.y) >= OUTPOST_R + 2 && tileDist(x, y, out.x, out.y) <= OUTPOST_R + 9, score: (x, y) => -tileDist(x, y, out.x, out.y) });
       if (ws) this.waystone(z, ws);
     }
     const o = outL?.loc;
@@ -1042,10 +1009,10 @@ class ZoneBuilder {
     if (!isles.length) return;
     const onIsle = (id: number) => (x: number, y: number) => this.isle[this.idx(x, y)] === id;
     const main = isles[0];
-    const out = this.spot(CEL, 9, rng, { gap: 6, blocked: 0.2, pred: onIsle(main.id), score: (x, y) => -tileDist(x, y, main.x, main.y) });
+    const out = this.spot(CEL, OUTPOST_R, rng, { gap: 6, blocked: 0.2, pred: onIsle(main.id), score: (x, y) => -tileDist(x, y, main.x, main.y) });
     if (out) {
       this.outpost(CEL, out, rng);
-      const ws = this.spot(CEL, 2, rng, { gap: 2, blocked: 0.05, pred: (x, y) => onIsle(main.id)(x, y) && tileDist(x, y, out.x, out.y) >= 11 && tileDist(x, y, out.x, out.y) <= 20, score: (x, y) => -tileDist(x, y, out.x, out.y) });
+      const ws = this.spot(CEL, 2, rng, { gap: 2, blocked: 0.05, pred: (x, y) => onIsle(main.id)(x, y) && tileDist(x, y, out.x, out.y) >= OUTPOST_R + 2 && tileDist(x, y, out.x, out.y) <= OUTPOST_R + 11, score: (x, y) => -tileDist(x, y, out.x, out.y) });
       if (ws) this.waystone(CEL, ws);
     }
     const bi = isles[1] ?? main;
@@ -1072,7 +1039,7 @@ class ZoneBuilder {
     const { g, w } = this;
     const rng = g.rng(240);
     const used = new Set<number>();
-    for (const list of Object.values(g.chestSpots)) for (const c of list) used.add(this.idx(c.x, c.y));
+    for (const list of Object.values(g.chestSpots)) for (const c of list) if (!c.site) used.add(this.idx(c.x, c.y));
     const add = (kind: TreasureTier, x: number, y: number): boolean => {
       const i = this.idx(x, y);
       if (used.has(i)) return false;
@@ -1085,6 +1052,7 @@ class ZoneBuilder {
     };
     for (const [z, locs] of this.zoneLocs) {
       if (z === START) continue;
+      g.siteChests(locs, 1);
       for (const L of locs) {
         for (const b of L.buildings) {
           const inner = g.interiorTiles(b);
@@ -1186,6 +1154,7 @@ export function generateZoneWorld(seed: number, w: number, h: number): Generated
   zb.run();
   big.newcomersPlace();
   big.namePeople();
+  big.houses();
   const map = big.assemble();
   return map;
 }
@@ -1222,19 +1191,19 @@ function embed(small: Gen, big: Gen, ox: number, oy: number): void {
       sh(b);
       b.doors.forEach(sh);
     }
+    for (const s of L.sites) [s, s.door, s.apron].forEach(sh);
     L.open.forEach(sh);
     L.lairSpots.forEach(sh);
     big.locs.push(L);
   }
   small.lairs.forEach(sh);
   small.npcs.forEach(sh);
-  small.notes.forEach(sh);
+  for (const n of small.notes) if (!n.site) sh(n);
   for (const b of small.bridges) {
     sh(b);
     b.tiles.forEach(sh);
   }
-  small.doors.forEach(sh);
-  for (const list of Object.values(small.chestSpots)) list.forEach(sh);
+  for (const list of Object.values(small.chestSpots)) for (const c of list) if (!c.site) sh(c);
   small.homes.forEach(sh);
   small.ridge.forEach(sh);
   small.passes.forEach(sh);
@@ -1248,7 +1217,6 @@ function embed(small: Gen, big: Gen, ox: number, oy: number): void {
   big.npcs = small.npcs;
   big.notes = small.notes;
   big.bridges = small.bridges;
-  big.doors = small.doors;
   big.chestSpots = small.chestSpots;
   big.homes = small.homes;
   big.homeRegions = small.homeRegions;

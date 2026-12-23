@@ -28,7 +28,7 @@ const REGROW_TICK = 1;
 const BOSS_LAIR_CLEAR = 4;
 
 const accs = new WeakMap<Game, number>();
-/** Per world: 1 = static no-node tile (atlas buildings + 1 tile, no-build circles). */
+/** Per world: 1 = static no-node tile (ruins and site buildings + 2 tiles, no-build circles). */
 const forbidden = new WeakMap<World, Uint8Array>();
 
 function forbiddenMask(world: World): Uint8Array {
@@ -38,7 +38,7 @@ function forbiddenMask(world: World): Uint8Array {
   const mark = (x: number, y: number) => {
     if (x >= 0 && y >= 0 && x < world.w && y < world.h) m![y * world.w + x] = 1;
   };
-  for (const b of world.atlas.buildings) {
+  for (const b of [...world.atlas.buildings, ...world.atlas.sites]) {
     for (let y = b.y - 2; y <= b.y + b.h + 1; y++) for (let x = b.x - 2; x <= b.x + b.w + 1; x++) mark(x, y);
   }
   for (const c of world.atlas.noBuild) {

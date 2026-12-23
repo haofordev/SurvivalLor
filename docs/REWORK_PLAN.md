@@ -32,6 +32,7 @@ Bản yêu cầu "Major Game System Rework" (19 mục) của người dùng, chi
 | 5 | Thế giới 10 vùng, đảo | xong 2026-12-22 |
 | 6 | Quái theo vùng | xong 2026-12-22 |
 | 7 | NPC, quan hệ, hẹn hò | xong 2026-12-22 |
+| 7b | Môi trường, nhà có vỏ và bên trong, nhà người chơi nâng cấp, NPC sống trong nhà (yêu cầu 2026-12-23) | xong 2026-12-23 |
 | 8 | Chơi nhóm, cân bằng | chưa |
 | 9 | Kiểm tra cuối | chưa |
 

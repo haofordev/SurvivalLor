@@ -20,7 +20,7 @@ import {
   type Slot,
   type TradeState,
 } from '../../shared/index';
-import { ADMIN_PASSWORD, Client, assert, createAccount, login, selfEffects, sleep, step } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, createAccount, leaveHouse, login, placeInside, selfEffects, sleep, step, toHomeChest } from './smoke-lib';
 
 export interface TradeModeContext {
   /** Every client opened (closed at the end by smoke.ts). */
@@ -140,29 +140,14 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Crafting rule
 
-  /** Everything is crafted and upgraded at an own building: trader1 builds a workbench next to itself. */
+  /** Everything is crafted and upgraded at an own building: trader1 builds a workbench in its house. */
   async function buildBench(): Promise<void> {
     // Build mode: item upgrades need an own workbench within STATION_RANGE.
     const benchCost = adjustedBuildCost(BUILDINGS.workbench.cost, selfEffects(t1.me!));
     await topUp(t1, benchCost);
     const woodBefore = count(t1, 'wood');
     const buildMark = t1.mark();
-    const px = Math.floor(t1.pos.x);
-    const py = Math.floor(t1.pos.y);
-    let built = false;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
-      const x = px + dx;
-      const y = py + dy;
-      if (!canPlaceOnTile(t1.world!, x, y)) continue;
-      const mark = t1.mark();
-      t1.send({ t: 'build', type: 'workbench', x, y });
-      built = await Promise.race([
-        t1.waitFor('building', (m) => m.b.x === x && m.b.y === y && m.b.type === 'workbench', { since: mark }).then(() => true),
-        t1.waitFor('toast', (m) => m.level === 'error', { since: mark }).then(() => false),
-      ]);
-      if (built) break;
-    }
-    assert(built, 'trader1 could not build a workbench');
+    await placeInside(t1, 'workbench');
     // Wait for the paid cost in a snapshot, so topUp below does not count stale wood / stone.
     await t1.waitMe((x) => countItem(x.inv, 'wood') <= woodBefore - (benchCost.wood ?? 0), { since: buildMark });
   }
@@ -189,13 +174,14 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
   });
 
   await step('craft lock: the axe in house storage still blocks crafting and shows in me.stored; taken back', async () => {
+    const chest = await toHomeChest(t1);
     const m0 = t1.mark();
-    t1.send({ t: 'chestOpen', id: house1 });
-    await t1.waitFor('container', (c) => c.id === house1, { since: m0 });
+    t1.send({ t: 'chestOpen', id: chest });
+    await t1.waitFor('container', (c) => c.id === chest, { since: m0 });
     const slot = t1.me!.inv.findIndex((s) => s?.item === 'stone_axe');
     const m1 = t1.mark();
-    t1.send({ t: 'chestPut', id: house1, invSlot: slot });
-    const c1 = await t1.waitFor('container', (c) => c.id === house1 && c.slots.some((s) => s?.item === 'stone_axe'), { since: m1 });
+    t1.send({ t: 'chestPut', id: chest, invSlot: slot });
+    const c1 = await t1.waitFor('container', (c) => c.id === chest && c.slots.some((s) => s?.item === 'stone_axe'), { since: m1 });
     const me = await t1.waitMe((x) => !!x.stored?.includes('stone_axe') && countItem(x.inv, 'stone_axe') === 0, { since: m1 });
     await topUp(t1, { wood: 6, stone: 4 }); // refused for the rule, not for missing materials
     const refused = await expectError(t1, () => t1.send({ t: 'craft', recipe: 'stone_axe' }), /🪓 Rìu đá của bạn đang ở kho nhà/);
@@ -203,7 +189,7 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
     assert(countItem(after.inv, 'stone_axe') === 0, 'crafted an axe while one was in storage');
     const at = c1.slots.findIndex((s) => s?.item === 'stone_axe');
     const m2 = t1.mark();
-    t1.send({ t: 'chestTake', id: house1, chestSlot: at });
+    t1.send({ t: 'chestTake', id: chest, chestSlot: at });
     const back = await t1.waitMe((x) => countItem(x.inv, 'stone_axe') === 1 && !x.stored, { since: m2 });
     t1.send({ t: 'chestClose' });
     return `stored ${JSON.stringify(me.stored)}; "${refused}"; taken back, stored ${JSON.stringify(back.stored ?? null)}`;
@@ -223,6 +209,7 @@ export async function tradeMode(ctx: TradeModeContext): Promise<void> {
   // ---------------------------------------------------------------- Player list
 
   await step('player list: online players first (nearest first, dist / house / biome), offline ones after', async () => {
+    await leaveHouse(t1);
     let list: PlayerListEntry[] = [];
     for (let i = 0; i < 20; i++) {
       list = await playerList(t1);

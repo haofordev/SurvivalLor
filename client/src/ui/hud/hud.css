@@ -1339,11 +1339,6 @@
   justify-content: center;
 }
 
-/* The ghost keeps its tile outline and reason; the old text bar is replaced by the build bar. */
-.game .place-bar {
-  display: none;
-}
-
 .hud .dock {
   display: flex;
   flex-direction: column;
@@ -1906,4 +1901,159 @@ body:not(.panel-open):has(.hud .target-bar:not(.hidden), .hud .boss-bar:not(.hid
     width: min(260px, 40cqw);
     min-width: 0;
   }
+}
+
+/* ------------------------------------------------------------ rooms (interiors) */
+
+/* No minimap inside a building: there is nothing to find on it. */
+.hud.indoors .r-br {
+  display: none;
+}
+
+.hud .room-bar {
+  align-self: flex-end;
+  width: 186px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  pointer-events: auto;
+}
+
+.hud .room-bar.hidden,
+.hud .room-bar .hidden {
+  display: none;
+}
+
+.hud .rb-head {
+  display: flex;
+  flex-direction: column;
+}
+
+.hud .rb-name {
+  overflow-wrap: anywhere;
+}
+
+.hud .rb-sub {
+  color: var(--txt-2);
+}
+
+.hud .rb-hp {
+  position: relative;
+  height: 15px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.hud .rb-fill {
+  height: 100%;
+  background: linear-gradient(#7cc46a, #3f8a3a);
+  transition: width 0.25s ease-out;
+}
+
+.hud .room-bar.breached .rb-fill {
+  background: linear-gradient(#e0705a, #9a2f22);
+}
+
+.hud .rb-hp-text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.hud .rb-warn {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #ffc0b4;
+}
+
+.hud .room-bar.hurt {
+  border-color: #ff5a48;
+  animation: rb-hurt 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes rb-hurt {
+  to {
+    box-shadow: 0 0 14px rgba(255, 70, 50, 0.7);
+  }
+}
+
+.hud .rb-btns {
+  display: flex;
+  gap: 5px;
+}
+
+.hud .rb-btns .btn {
+  flex: 1;
+  padding: 4px 4px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.game-stage.touch .hud .rb-btns .btn {
+  min-height: 38px;
+}
+
+.hud .bb-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.game-stage.touch .hud .bb-act {
+  min-height: 40px;
+  padding: 3px 14px;
+  font-size: 13px;
+}
+
+.game-stage.touch .hud .bb-act kbd {
+  display: none;
+}
+
+/* The dark moment between the open world and a room (ui/roomFade.ts), on document.body. */
+.room-fade {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  background: #0b0906;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease-in-out;
+}
+
+.room-fade.on {
+  opacity: 1;
+}
+
+.room-fade.cut {
+  transition: none;
+}
+
+.room-fade-name {
+  color: #f0dfb8;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+/* Placing with fingers: the chat lines leave the room free. */
+.game-stage.touch .game:has(.hud[data-mode='build']) .chat-log {
+  display: none;
 }

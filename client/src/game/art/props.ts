@@ -325,7 +325,7 @@ export function structureSprite(type: BuildingType, L: PropLook, last: PixelSpri
   const R = RASTER;
   R.begin(BW, BH, BAX, BAY, FACING, PROP_K, 0);
   BUILD[type]?.(R, L);
-  const sp = R.finish(0, 1.6);
+  const sp = R.finish(0, 1.6, true);
   cache.store(key, sp);
   return sp;
 }
@@ -1180,7 +1180,7 @@ export function pixelNodeSprite(n: NodeState, hash: number): PixelSprite {
       sandNode(R, rnd, k);
       break;
   }
-  const sp = R.finish(0, 1.6);
+  const sp = R.finish(0, 1.6, true);
   cache.store(key, sp);
   return sp;
 }
@@ -1287,7 +1287,7 @@ export function fixtureSprite(kind: FixtureKind, stage: number): PixelSprite {
   else if (kind === 'forge') forge(R, stage, rnd);
   else if (kind === 'infirmary') infirmary(R, stage, rnd);
   else storehouse(R, stage, rnd);
-  const sp = R.finish(0, 1.6);
+  const sp = R.finish(0, 1.6, true);
   cache.store(key, sp);
   return sp;
 }

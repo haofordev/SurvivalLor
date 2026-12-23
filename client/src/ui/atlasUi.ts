@@ -25,6 +25,7 @@ import { minimapOf, questMarkPos } from './minimap';
 import { NpcPanel } from './npc';
 import type { Panel } from './panel';
 import { QuestLogPanel } from './quests';
+import { toast } from './toast';
 import './atlas.css';
 
 /** game.atlas (C1 keeps it; `version` bumps on every change). */
@@ -214,6 +215,10 @@ export function openQuestLog(game: AtlasGame): void {
 export function openMap(game: AtlasGame, center?: { x: number; y: number }): void {
   const mm = minimapOf(game);
   if (!mm) return;
+  if (mm.indoors) {
+    toast('🗺️ Ra ngoài rồi mở bản đồ', 'error', 2000);
+    return;
+  }
   const host = st(game).host;
   if (mm.panel.isOpen && !center) {
     if (host) host.closePanels();

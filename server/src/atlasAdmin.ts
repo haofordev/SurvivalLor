@@ -21,6 +21,7 @@ export function handleAtlasAdmin(game: Game, s: Session, m: Record<string, unkno
     game.toast(s, 'Thế giới chưa mở', 'error');
     return true;
   }
+  game.rooms.takeOut(p); // in a building: out first (nothing on dungeon floors)
   if (p.dungeon) {
     game.toast(s, 'Hãy ra khỏi hầm ngục trước', 'error');
     return true;

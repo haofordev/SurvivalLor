@@ -37,7 +37,7 @@ import {
 } from '../../shared/index';
 import { resetBossSkills, startBossSkill, tickBossSkills } from './bossSkills';
 import { pickWildKind } from './ecology';
-import { atlasOf } from './explore';
+import { atlasOf, openPos } from './explore';
 import type { Game } from './game';
 import { log } from './log';
 import { applyTier, tauntedBy } from './monsterai';
@@ -489,6 +489,7 @@ export class EventSystem {
 
   private startInfected(players: Player[]): WorldEvent | null {
     const game = this.game;
+    const near = game.allPlayers().map(openPos).filter((p) => p !== null); // people inside its houses count too
     const atlas = atlasOf(game);
     if (!atlas) return null;
     const npcLocs = new Set(atlas.npcs.map((n) => n.loc));
@@ -498,7 +499,7 @@ export class EventSystem {
         L.friendly &&
         npcLocs.has(L.id) &&
         !game.npcs.ai.raids.at(L.id) &&
-        !players.some((p) => Math.hypot(p.x - L.x, p.y - L.y) < L.r + 12),
+        !near.some((p) => Math.hypot(p.x - L.x, p.y - L.y) < L.r + 12),
     );
     if (!cands.length) return null;
     const L = cands[Math.floor(this.rand() * cands.length)];

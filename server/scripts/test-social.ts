@@ -76,6 +76,7 @@ import type { Account } from '../src/auth';
 import type { NpcSite } from '../src/atlasTypes';
 import type { Game, Session } from '../src/game';
 import type { Player } from '../src/players';
+import { standAt } from './roomlib';
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wood-test-social-'));
 process.env.DATA_DIR = DATA_DIR;
@@ -235,9 +236,7 @@ function testSeed(seed: number): void {
     return p;
   };
   const goTo = (n: NpcSite, d = 0): void => {
-    const at = npcs.at(n);
-    A.p.x = at.x + d;
-    A.p.y = at.y;
+    standAt(game, A.p, npcs.at(n), d);
   };
   /** Sends; returns what came back. */
   const send = (m: Record<string, unknown>) => {
@@ -701,15 +700,24 @@ function testSeed(seed: number): void {
     send({ t: 'npcService', npc: n.id, service: 'workshop' });
     assert(countItem(p.inv, 'coin') === 1000 - workshopCost(20, 0), 'charged twice');
     assert(craft(), `${r.id} not made`);
+    // Anywhere in their workplace, else within WORKSHOP_RANGE of the live NPC.
+    const live = ai.byId.get(n.id)!;
+    const { room, x, y } = live;
+    assert(room && n.work, 'the alchemist works outdoors');
     goTo(n, WORKSHOP_RANGE + 0.5);
-    assert(!craft(), 'out of range');
-    ai.byId.get(n.id)!.x += 3;
+    assert(craft(), 'not in the whole workplace');
+    const door = npcs.outdoor(n);
+    standAt(game, p, door);
+    assert(!craft(), 'through the wall');
+    Object.assign(live, { room: undefined, x: door.x + WORKSHOP_RANGE - 0.5, y: door.y });
     assert(craft(), 'the pass did not follow the NPC');
-    ai.byId.get(n.id)!.x -= 3;
+    live.x += 1;
+    assert(!craft(), 'out of range');
+    Object.assign(live, { room, x, y });
     goTo(n);
     p.dungeon = {} as Player['dungeon'];
     assert(!social.workshopNear(p), 'in a dungeon');
-    p.dungeon = undefined;
+    goTo(n);
     ai.byId.get(n.id)!.state = 'DEAD';
     assert(!craft() && !game.selfStateFor(p).workshop, 'NPC down');
     ai.byId.get(n.id)!.state = 'IDLE';
@@ -756,10 +764,9 @@ function testSeed(seed: number): void {
     assert(!p.smithJob && back(), 'expired pass kept the job');
     p.workshop.until = world.simTime + 100;
     start();
-    ai.byId.get(n.id)!.x += 20;
+    standAt(game, p, npcs.outdoor(n));
     updateSmithing(game, 0.05);
-    ai.byId.get(n.id)!.x -= 20;
-    assert(!p.smithJob && back(), 'NPC gone, job kept');
+    assert(!p.smithJob && back(), 'left the workshop, job kept');
     const s = byRole('summoner');
     goTo(s);
     p.workshop = { npc: s.id, station: 'summon_altar', level: 2, until: world.simTime + 100 };

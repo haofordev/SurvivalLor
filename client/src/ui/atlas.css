@@ -780,18 +780,10 @@
   line-height: 1.5;
 }
 
-/* ------------------------------------------------------------ build tab, core panel, lair HUD */
+/* ------------------------------------------------------------ build tab, lair HUD */
 
 .build-row.poor .craft-icon {
   opacity: 0.55;
-}
-
-.core-steps {
-  margin: 4px 0 6px;
-  padding-left: 18px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #e3d8bf;
 }
 
 .dungeon-hud.lair .dungeon-title {

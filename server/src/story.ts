@@ -41,6 +41,7 @@ export class StorySystem {
     if (c.kind === 'kill') return Math.min(p.goalKills, c.qty);
     if (c.kind === 'place') return Math.min(this.ownCount(p, c.building), c.qty ?? 1);
     if (c.kind === 'explore') return Math.min(foundOf(p), c.qty);
+    if (c.kind === 'houseLevel') return Math.min(this.game.world.coreOf(p.key)?.lvl ?? 0, c.level);
     if (c.kind === 'level') return Math.min(p.level, c.level);
     return 0;
   }
@@ -150,6 +151,10 @@ export class StorySystem {
         return this.owned(p).some((i) => (eqOf(i)?.tier ?? 0) >= c.tier);
       case 'level':
         return p.level >= c.level;
+      case 'enterHouse':
+        return this.game.rooms.roomOf(p)?.core?.ownerKey === p.key;
+      case 'houseLevel':
+        return (this.game.world.coreOf(p.key)?.lvl ?? 0) >= c.level;
       case 'zone': {
         const w = this.game.world;
         return !zonedMap(w.w, w.h) || (!p.dungeon && zoneAt(p.x, p.y, w.w, w.h) === c.zone);

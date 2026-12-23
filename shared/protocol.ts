@@ -96,6 +96,7 @@ import type { HazardKind, ZoneId } from './zones';
 import type { PlanId } from './smithing';
 import type { FixtureState, NpcLive, SettlementAlert } from './npcAi';
 import type { DatePlanId, DateSceneView, FerryStop, NpcMood, NpcTopic, SocialActions, SocialEntry, WorkshopPass } from './npcSocial';
+import type { HouseAccess, HouseRight, InteriorView, SiteBuilding } from './interiors';
 import type { BridgeState, LairObjective, LairState, MapLocation, NoteState, NpcState, QuestView, RegionId } from './atlas';
 import type { TraderStockEntry } from './traders';
 import type { AlertId } from './build';
@@ -151,8 +152,31 @@ export interface BuildingState {
   biome?: BiomeId;
   /** Crafting building level (stations.ts); missing = 1. */
   lvl?: number;
+  /** Stands in this room (interiors.ts), x, y = its top-left tile there; missing = outdoors. Only sent to players in that room. */
+  room?: string;
+  /** Furniture facing (interiors.ts); missing = 0. */
+  rot?: number;
+  /** Core only: the house is breached (hp <= HOUSE_BREACH). */
+  breached?: boolean;
+  /** Core only: the receiver may come in / its people inside right now. */
+  open?: boolean;
+  inside?: number;
   /** Survival structure state (survival.ts ProcState); re-sent when it changes (at most once a second per structure). */
   proc?: ProcState;
+}
+
+/** The own house (interiors.ts), for the house panel and the HUD. */
+export interface HouseState {
+  core: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  breached: boolean;
+  access: HouseAccess;
+  /** Guest key → display name. */
+  names: Record<string, string>;
+  /** Display names of the people inside. */
+  inside: string[];
 }
 
 /** A hidden treasure chest, only sent to players within TREASURE_SEE_RANGE. Id prefix "t". */
@@ -379,7 +403,7 @@ export interface SelfState {
   alloc: Attrs;
   /** Active statuses with seconds left and power (HUD timers; slow is also applied to the client's prediction). */
   status?: { id: StatusId; sec: number; power: number }[];
-  // ---- Atlas 2026-12-18 (atlas.ts). The boat (Mover.boat) and door keys (Mover.keys) come from `inv` on both sides.
+  // ---- Atlas 2026-12-18 (atlas.ts). The boat (Mover.boat) comes from `inv` on both sides.
   /** Lore notes read (NoteState.lore ids), journal order. */
   lore: string[];
   /** Locations discovered by the player (own, not the town's; story goal 'explore' counts these). */
@@ -742,7 +766,7 @@ export type C2S =
   /** Upgrade the piece worn in `part` one level: same rules, cost and XP as itemUpgrade (itemStation, itemUpgradeCost(lvl + 1, item)). */
   | { t: 'gearUpgrade'; part: GearPart }
   /** Disabled since v3 (the house replaces building): the server answers with an error toast. */
-  | { t: 'build'; type: BuildingType; x: number; y: number }
+  | { t: 'build'; type: BuildingType; x: number; y: number; rot?: number }
   /** Disabled since v3 for players (error toast). Admin may still remove any non-house building. */
   | { t: 'demolish'; id: string }
   | { t: 'select'; slot: number }
@@ -754,7 +778,7 @@ export type C2S =
   | { t: 'use'; slot: number }
   // --- survival 2026-12-18 (survival.ts)
   /** Place a survival structure (BuildingDef.place) on tile x, y inside the own fence: blueprint, cost, limit, free tile. */
-  | { t: 'place'; type: BuildingType; x: number; y: number }
+  | { t: 'place'; type: BuildingType; x: number; y: number; rot?: number }
   /**
    * A structure action (own structures; a town member's too, except pickup): put (from bag slot, qty or all) as input
    * or fuel; take (all output; container: storage slot `slot`); plant (seed from bag slot), water (a water item from bag
@@ -796,7 +820,7 @@ export type C2S =
   | { t: 'chat'; text: string; channel?: ChatChannel }
   | { t: 'respawn' }
   // --- chests and house storage (owner, owner's town members, admin)
-  // A chest: within INTERACT_RANGE. A home core: within HOME_SLEEP_RANGE; HOME_STORAGE slots (build.ts).
+  // A chest: within INTERACT_RANGE. The home chest in a house holds HOME_STORAGE slots (build.ts).
   /** Server replies `container`, then re-sends it whenever the contents change until closed. */
   | { t: 'chestOpen'; id: string }
   | { t: 'chestClose' }
@@ -962,7 +986,21 @@ export type C2S =
   | ({ t: 'admin' } & AdminCommand)
   | { t: 'ping'; n: number }
   // Economy round 2026-12-18 (agent E, traders.ts): open the shop of trader NPC `npc` (in talk range): S2C trader.
-  | { t: 'traderOpen'; npc: string };
+  | { t: 'traderOpen'; npc: string }
+  // ---- Interiors 2026-12-23 (interiors.ts). While in a room, `build` and `place` mean this room (rot used), else outdoors.
+  /** Go in: a site building ("bd<n>") or a house (core id), within DOOR_RANGE of its apron tile. Reply: welcome with interior. */
+  | { t: 'enter'; id: string }
+  /** Leave by the front door, within DOOR_RANGE of the exit tile. Reply: a plain welcome (on the apron tile). */
+  | { t: 'leave' }
+  /** Take the stairs of this floor to floor `to` (within DOOR_RANGE of them). */
+  | { t: 'stairs'; to: number }
+  /** Next level of the own house (at its door or inside). */
+  | { t: 'houseUpgrade' }
+  /** Repair the house (at its door or by the exit): as much as the bag pays for. */
+  | { t: 'houseRepair' }
+  | { t: 'houseAccess'; visit?: HouseAccess['visit']; town?: boolean; guest?: { name: string; right: HouseRight | null } }
+  /** Move a piece of furniture of this floor ('build' right). */
+  | { t: 'furnMove'; id: string; x: number; y: number; rot: number };
 
 // ---------------------------------------------------------------- Server -> Client
 
@@ -1014,14 +1052,20 @@ export type S2C =
       npcs?: NpcState[];
       /** Every bridge (broken or not) of the world: bridges are not secret. */
       bridges?: BridgeState[];
-      /** Locked door tiles and their key item (collision prediction; CollisionWorld.doorKey). */
-      doors?: { x: number; y: number; key: ItemId }[];
       /**
        * Present = this welcome is a dungeon floor (terrain = the floor map, no nodes, buildings or landmarks).
        * Missing = the open world. The client builds a fresh game view on every welcome.
        */
       dungeon?: DungeonView;
+      /** Present = this welcome is a room (interiors.ts): terrain = the room, buildings = its furniture, npcs = who is inside. */
+      interior?: InteriorView;
+      /** Open world: every enterable building (their outsides are no secret). */
+      sites?: SiteBuilding[];
     }
+  /** The room the receiver is in changed (house level, access, style); same map size, `terrain` when it changed. */
+  | { t: 'interior'; v: InteriorView; terrain?: string }
+  /** Own house: to the owner after welcome and on every change. */
+  | { t: 'house'; h: HouseState | null }
   /**
    * ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE.
    * treasures: hidden chests within TREASURE_SEE_RANGE of this player (missing = none).

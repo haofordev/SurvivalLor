@@ -56,6 +56,8 @@ import {
   ITEMS,
 } from '../../shared/index';
 import { pickWildKind } from './ecology';
+import { buildingDist } from './rooms';
+import { raiderAtHouse } from './playerHouse';
 /** No spawns within an outpost / waystone radius + this many tiles (nearSafePlace). */
 export const SAFE_PLACE_SPAWN_GAP = 16;
 import { placeLevelAt, zoneLevelOf } from './worldLevel';
@@ -85,7 +87,7 @@ import {
 } from './monsterai';
 import { damageMonster, isBossKind, monsterHitsPlayer } from './combat';
 import type { Game } from './game';
-import { raidCoreHit, raidDamage } from './lifecycle';
+import { raidDamage } from './lifecycle';
 import { zoneOf, type Player } from './players';
 import { untouchable } from './protection';
 import { canBeTargeted } from './status';
@@ -950,10 +952,11 @@ export class MonsterSystem {
     }
     if (m.huntKey) {
       const prey = game.players.get(m.huntKey);
-      const d = prey ? Math.hypot(prey.x - m.x, prey.y - m.y) : Infinity;
+      const at = prey ? game.rooms.worldPos(prey) : undefined; // in a house: its door
+      const d = at ? Math.hypot(at.x - m.x, at.y - m.y) : Infinity;
       // Early hunters stop at the safe zone; stalkers at any claim (days 1–2 also at the safe zone).
-      const shelter = !!prey && this.sheltered.has(prey);
-      const fenced = !!prey && m.stalker ? this.houseAt(prey.x, prey.y) : undefined;
+      const shelter = !!prey && (this.sheltered.has(prey) || !!game.rooms.roomOf(prey)?.core);
+      const fenced = at && m.stalker ? this.houseAt(at.x, at.y) : undefined;
       const safe = shelter || !!fenced;
       if (prey && canBeTargeted(prey, m, now) && !safe && !prey.dungeon && game.sessionOf(prey.key)?.inWorld && d <= HUNT_RANGE) {
         this.engage(m, prey, d, dt);
@@ -961,10 +964,10 @@ export class MonsterSystem {
       }
       m.huntKey = undefined;
       m.stalker = false;
-      if (safe && prey) {
+      if (safe && prey && at) {
         if (night) {
           // Night: the monster followed the player home (a claim) and now raids that core (breaks walls, then leaves).
-          const house = fenced ?? this.houseAt(prey.x, prey.y) ?? world.coreOf(prey.key);
+          const house = fenced ?? this.houseAt(at.x, at.y) ?? world.coreOf(prey.key);
           if (house) {
             m.raidCoreId = house.id;
             return;
@@ -1045,7 +1048,7 @@ export class MonsterSystem {
   // ---------------------------------------------------------------- Raider pathing
 
   /**
-   * Cost field of a core (cached FIELD_TTL s): Dijkstra from the free tiles next to the core over tiles within
+   * Cost field of a house (cached FIELD_TTL s): Dijkstra from the free tiles along its footprint over tiles within
    * FIELD_RANGE. Terrain, trees and unbreakable buildings block; breakable buildings (raidBreakable) are passable at
    * BUILDING_PASS_COST + hp / BUILDING_COST_HP, so raiders go around a wall when the detour is short and break
    * through it otherwise.
@@ -1055,8 +1058,6 @@ export class MonsterSystem {
     const now = world.simTime;
     const cached = this.fields.get(core.id);
     if (cached && now - cached.at < FIELD_TTL && now >= cached.at) return cached;
-    const cx = core.x + 0.5;
-    const cy = core.y + 0.5;
     const reach = FIELD_RANGE;
     const x0 = Math.max(0, core.x - reach);
     const y0 = Math.max(0, core.y - reach);
@@ -1080,7 +1081,7 @@ export class MonsterSystem {
     for (let ty = y0; ty < y0 + h; ty++) {
       for (let tx = x0; tx < x0 + w; tx++) {
         const i = (ty - y0) * w + (tx - x0);
-        if (extra[i] !== 0 || Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) > 1.6) continue;
+        if (extra[i] !== 0 || buildingDist(core, tx + 0.5, ty + 0.5) > 1.01) continue; // along the walls of the house
         dist[i] = 0;
         heap.push(0, i);
       }
@@ -1114,8 +1115,8 @@ export class MonsterSystem {
 
   /**
    * Raider: follow the core's cost field around trees, rocks and water; when the next tile holds a breakable
-   * building, hit it (hitBuilding). At the core with nothing to break it strikes the core (harmless, counts as a hit),
-   * so it leaves after RAID_BUILDING_HITS like everyone.
+   * building, hit it (hitBuilding). At the house it strikes the house; once that is breached it goes in or leaves
+   * (playerHouse.ts raiderAtHouse).
    */
   private walkToHouse(m: Monster, core: Building, step: number): void {
     const world = this.game.world;
@@ -1146,9 +1147,8 @@ export class MonsterSystem {
       }
     }
     if (here === 0) {
-      // Next to the core: nothing left to break here.
       m.a = Math.atan2(core.y + 0.5 - m.y, core.x + 0.5 - m.x);
-      this.hitBuilding(m, core);
+      if (!raiderAtHouse(this.game, m, core)) this.hitBuilding(m, core);
       return;
     }
     this.moveTo(m, core.x + 0.5, core.y + 0.5, step);
@@ -1156,7 +1156,7 @@ export class MonsterSystem {
 
   /**
    * One hit on a building (at the monster's attack rate): raidBuildingDamage of its day-scaled damage × buildingMult
-   * (the core takes none), the owner's raid mark; at RAID_BUILDING_HITS hits the monster leaves.
+   * (a house never drops below 1 hp), the owner's raid mark; at RAID_BUILDING_HITS hits the monster leaves.
    */
   hitBuilding(m: Monster, b: Building): void {
     const game = this.game;
@@ -1171,8 +1171,7 @@ export class MonsterSystem {
       m.hitCoreAt = now;
     }
     // Lifecycle (agent T): raid log + the offline cap (no guardian online: no building below 25%, none destroyed).
-    if (b.type !== 'core') raidDamage(game, m, b, raidBuildingDamage(def.damage * m.dmgMult, def.buildingMult));
-    else if (raidCoreHit(game, m, b)) game.sendNear(b.x + 0.5, b.y + 0.5, { t: 'fx', kind: 'text', x: b.x + 0.5, y: b.y + 0.2, text: '💢' });
+    raidDamage(game, m, b, raidBuildingDamage(def.damage * m.dmgMult, def.buildingMult));
     if (m.raidHits >= RAID_BUILDING_HITS && game.monsters.get(m.id) === m) this.startLeaving(m, b);
   }
 

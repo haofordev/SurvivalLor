@@ -4,6 +4,19 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-23 · Nhà có bên trong, cảnh vật mới
+
+- **Thế giới vẽ lại:** mặt đất, cây, đá, núi, nước của cả 10 vùng, đêm có trăng và ánh đèn ấm.
+- **Vào được trong nhà:** hơn 230 tòa nhà ở thành phố, thị trấn, làng có mái, cửa, biển tên và phòng riêng. Đứng trước cửa bấm E.
+- **Ngôi nhà của bạn** thay cho Lõi nhà: 8 cấp, từ lều gỗ tới lâu đài nhỏ, thêm phòng, tầng hai, tầng hầm. Nâng cấp không làm mất hay xê dịch đồ.
+- **Nội thất:** 13 món mới. Bấm C trong nhà để đặt, R để xoay, bấm X hai lần để thu lại.
+- **Rương, giường và công trình chế tạo giờ đặt trong nhà.** Tường, tháp, bẫy, lửa trại, ruộng ở ngoài trời.
+- **Mời khách:** chọn từng người được xem nhà, dùng đồ hay xếp đồ.
+- **Quái đêm đập nhà:** nhà còn 40% máu mà bạn đang ở trong thì chúng xông vào. Sửa nhà bằng R.
+- **NPC** đi làm trong tiệm, tối vào quán trọ, khuya về nhà ngủ. Muốn gặp thì vào tận nơi.
+- **🐔 Chuồng gà** cho trứng, và món Trứng chiên.
+- Thế giới chơi lại từ ngày 1, tài khoản giữ nguyên. Từ bản này về sau, cập nhật sẽ không xóa thế giới nữa.
+
 ## 2026-12-22 · Chân dung mới
 
 - **40 chân dung vẽ mới** cho NPC của cả 20 nghề, mỗi người một kiểu riêng, tải rất nhẹ.

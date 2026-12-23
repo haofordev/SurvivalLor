@@ -10,7 +10,7 @@
  *   the sea, bridges (Terrain.Bridge; some start broken: Terrain.BrokenBridge, repaired by players, BRIDGE_REPAIR_COST),
  *   roads (Road; Pavement in the city) linking the city, towns, villages and camps, a big ruined city with districts,
  *   towns, villages, survivor camps, caves, a mine, a factory, a hospital, a water plant, a research lab (locked by
- *   a key card, Terrain.LockedDoor), farms, cabins, a radio tower and an island in a lake (boat only).
+ *   a key card, SiteBuilding.key), farms, cabins, a radio tower and an island in a lake (boat only).
  * - Buildings are real: Wall tiles (block everything) around Floor tiles (walkable, indoors = shelter), with door
  *   gaps. Each building has a purpose (PURPOSES) that decides the supply caches inside it.
  * - The edge is sea (isSeaWater). Home sites (houses) keep the v3 rules (HOME_MIN_DISTANCE apart, a resource biome
@@ -18,10 +18,9 @@
  * - Terrain travels as one char per tile (terrainChar / charTerrain), regions as one char per REGION_CELL² cell.
  *
  * MOVEMENT (collision.ts, used by client prediction, server validation and monsters)
- * - Blocks: Water and BrokenBridge (unless the mover has a boat), Mountain, Wall, DungeonWall, LockedDoor (unless
- *   the mover holds the key item of that door: CollisionWorld.doorKey).
+ * - Blocks: Water and BrokenBridge (unless the mover has a boat), Mountain, Wall, Building, DungeonWall.
  * - Speed × terrainSpeed: Shallow 0.6, Road / Pavement / Bridge 1.1, Water by boat 0.8, else 1.
- * - Monsters never use boats or keys; they are slowed by Shallow too.
+ * - Monsters never use boats; they are slowed by Shallow too.
  * - Shallow is fresh water for drinking, scooping, fishing (like a lake shore). Floor tiles are shelter (no rain
  *   wetness, SHELTER_WARMTH °C felt).
  *
@@ -94,7 +93,7 @@ import type { BlueprintId } from './survival';
 // ---------------------------------------------------------------- Terrain encoding
 
 /** One char per Terrain value (welcome.terrain, terrainPatch). */
-export const TERRAIN_CHARS = '0123456789abcdefghij';
+export const TERRAIN_CHARS = '0123456789abcdefghijklmn';
 export function terrainChar(t: Terrain): string {
   return TERRAIN_CHARS[t] ?? '0';
 }
@@ -485,6 +484,11 @@ export interface NpcState {
   look: number;
   /** Has a quest to offer or turn in for the receiving player (❗ / ❓ over the head). */
   mark?: 'offer' | 'turnin';
+  /**
+   * Inside this site building right now (interiors.ts, "bd<n>"); missing = outdoors. Outdoors x, y are then its apron tile: do not
+   * draw the NPC there, but point quest marks and arrows to it. In a room's welcome / npcs list x, y are room coordinates.
+   */
+  at?: string;
   /** Hidden right now (agent W 2026-12-18: its settlement is overrun by a world event): the client drops it. */
   gone?: true;
 }

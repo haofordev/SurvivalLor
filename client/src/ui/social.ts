@@ -14,6 +14,8 @@ export interface SocialDeps {
   list(): Iterable<SocialEntry>;
   /** Where the NPC or its settlement is; null = not known. */
   place(e: SocialEntry): { x: number; y: number } | null;
+  /** Name of the building the NPC is in now (null = outdoors or unknown). */
+  indoors(e: SocialEntry): string | null;
   showOnMap(x: number, y: number): void;
 }
 
@@ -62,12 +64,14 @@ export class SocialPanel extends Panel {
     const zone = ZONES[e.zone];
     const at = this.deps.place(e);
     const tastes = tasteChips(e);
+    const inside = this.deps.indoors(e);
     const today = (done: boolean | undefined, yes: string, no: string): HTMLElement => el('span', { class: done ? 'done' : '', text: done ? `✔ ${yes}` : no });
     return el('div', { class: `soc-row${e.romance ? ' love' : ''}` }, [
       el('div', { class: 'soc-face' }, [this.face(e)]),
       el('div', { class: 'soc-main' }, [
         el('div', { class: 'soc-name' }, [el('b', { text: e.name }), romanceBadge(e)]),
         el('div', { class: 'soc-where', text: `${role?.icon ?? ''} ${role?.name ?? ''} · ${e.locName}${zone ? ` · ${zone.icon} ${zone.name}` : ''}` }),
+        inside ? el('div', { class: 'soc-where', text: `🚪 Đang ở trong ${inside}` }) : null,
         relBar(e.points),
         tastes.length ? el('div', { class: 'soc-tastes' }, tastes) : null,
         el('div', { class: 'soc-today' }, [

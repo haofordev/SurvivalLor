@@ -29,6 +29,7 @@ import {
   bloodMoonWave,
   canPlaceOnTile,
   countItem,
+  houseApron,
   houseDist,
   insideClaim,
   repairCost,
@@ -50,7 +51,10 @@ import {
   Client,
   assert,
   createAccount,
+  enterHouse,
+  leaveHouse,
   login,
+  placeInside,
   planPath,
   selfEffects,
   sleep,
@@ -58,8 +62,10 @@ import {
   step,
   stopServer,
   waitForLog,
+  toHomeChest,
   walkNear,
   walkPath,
+  walkToFurniture,
   type Msg,
 } from './smoke-lib';
 import { TOWN_MIN_LEVEL } from '../../shared/index';
@@ -97,6 +103,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
   let outsider!: Client;
   const houses = new Map<string, BuildingState>();
   let townId = '';
+  let mayorChest = '';
   let openListing!: MarketListing;
   let df = 0;
 
@@ -185,7 +192,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       assert(h && h.type === 'core' && h.owner === name && !!h.biome, `${name}: no home core ${JSON.stringify(h)}`);
       assert(insideClaim(h, wel.x, wel.y), `${name}: spawned outside the claim`);
       assert(wel.landmarks.some((l) => l.kind === 'boss_lair'), `${name}: landmarks`);
-      assert(Array.isArray(wel.me.alerts) && wel.me.built === 0, `${name}: alerts ${JSON.stringify(wel.me.alerts)} built ${wel.me.built}`);
+      assert(Array.isArray(wel.me.alerts) && wel.me.built === 1, `${name}: alerts ${JSON.stringify(wel.me.alerts)} built ${wel.me.built}`);
       assert(wel.cycleSeconds > 0, 'cycleSeconds');
       const e = selfEffects(me);
       assert(me.maxHp === e.maxHp && me.maxStamina === e.maxStamina && me.maxHunger === e.maxHunger, `${name}: effects not applied to max hp / stamina`);
@@ -245,15 +252,16 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
   // Survival 2026-12-18: chapter 1 goals (campfire, charcoal, water filter, filtered water) come before the walls.
   await step('story chapter 1: build a workbench, place campfire, 2 charcoal, place water filter, 2 filtered water (blueprint + seeds reward)', async () => {
     const h = houseFor(mayor);
-    const offsets: [number, number][] = [[2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 1], [-2, -1], [1, 2], [-1, -2]];
+    // From the core: beside the apron first (inside the later wall ring).
+    const offsets: [number, number][] = [[2, 2], [-2, 2], [1, 4], [-1, 4], [2, 4], [-2, 4], [0, 5], [3, 4], [-3, 4]];
     const used = new Set<string>();
-    async function place(type: 'workbench' | 'campfire' | 'water_filter'): Promise<string> {
+    async function place(type: 'campfire'): Promise<string> {
       for (const [dx, dy] of offsets) {
         const x = h.x + dx, y = h.y + dy, k = `${x},${y}`;
         if (used.has(k)) continue;
         if (Math.floor(mayor.pos.x) === x && Math.floor(mayor.pos.y) === y) continue;
         const mark = mayor.mark();
-        mayor.send(type === 'workbench' ? { t: 'build', type, x, y } : { t: 'place', type, x, y });
+        mayor.send({ t: 'place', type, x, y });
         const t = await mayor.waitFor('toast', () => true, { since: mark });
         used.add(k);
         if (t.level !== 'error') return `${type} @${dx},${dy}`;
@@ -261,44 +269,49 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       throw new Error(`no free tile for ${type}`);
     }
     const goalIdx = (id: string) => STORY.findIndex((g) => g.id === id);
+    assert(mayor.me!.goal === goalIdx('enterhouse'), `goal ${STORY[mayor.me!.goal]?.id}`);
+    await enterHouse(mayor);
+    await mayor.waitMe((me) => me.goal === goalIdx('workbench'));
     await topUp(mayor, 'mayor', BUILDINGS.workbench.cost);
     await sleep(150);
-    const w = await place('workbench');
+    const w = (await placeInside(mayor, 'workbench')).id;
     await mayor.waitMe((me) => me.goal === goalIdx('campfire'));
     await topUp(mayor, 'mayor', BUILDINGS.campfire.cost);
     await sleep(150);
+    await leaveHouse(mayor);
     const a = await place('campfire');
     await mayor.waitMe((me) => me.goal === goalIdx('charcoal'));
     await give(mayor, 'mayor', 'charcoal', 2);
     await mayor.waitMe((me) => me.goal === goalIdx('filter'));
     await topUp(mayor, 'mayor', BUILDINGS.water_filter.cost);
     await sleep(150);
-    const b = await place('water_filter');
+    const b = (await placeInside(mayor, 'water_filter', 'place')).id;
     await mayor.waitMe((me) => me.goal === goalIdx('cleanwater'));
     const mark = mayor.mark();
     await give(mayor, 'mayor', 'water_filtered', 2);
     const me = await mayor.waitMe((me) => me.goal === goalIdx('walls'), { since: mark });
     assert(me.blueprints.includes('farm_plot'), 'farm_plot blueprint not learned / given');
+    await leaveHouse(mayor);
     return `${w}, ${a}, ${b}, now goal ${me.goal}`;
   });
 
   // ---------------------------------------------------------------- Build mode: walls, door, storage, sleep
 
-  /** Tiles of mayor's wall ring (Chebyshev distance 2 around the core) that got a wall or door. */
+  /** Tiles of mayor's wall ring (one tile around the house and its apron row) that got a wall or door. */
   const ring: { id: string; x: number; y: number; type: BuildingType }[] = [];
-  /** The tile inside the ring the mayor stands on (distance 1 from the core). */
+  /** The tile inside the ring the mayor stands on (the apron). */
   let inner = { x: 0, y: 0 };
+  /** The mayor stands in the row between the house and the south wall. */
+  const insideRing = (h: BuildingState) => Math.abs(Math.floor(mayor.pos.x) - h.x) <= 2 && Math.floor(mayor.pos.y) === h.y + 2;
 
   await step('build mode: the mayor walls the core in (8+ wood walls and a door; story walls + door), demolish refunds half', async () => {
     const h = houseFor(mayor);
     const cw = mayor.world!;
-    // Stand inside the ring first: a free tile next to the core.
-    const route = planPath(cw, mayor.pos.x, mayor.pos.y, (tx, ty) => Math.max(Math.abs(tx - h.x), Math.abs(ty - h.y)) === 1 && !tileBlocked(cw, tx, ty, false));
-    assert(route, 'no free tile next to the core');
-    await walkPath(mayor, route);
-    inner = { x: Math.floor(mayor.pos.x), y: Math.floor(mayor.pos.y) };
+    // The north side first, from outside; then the rest from the apron (BUILD_RANGE does not reach over the house).
+    await walkNear(mayor, h.x + 0.5, h.y - 3.5, 2.2);
     const tiles: { x: number; y: number }[] = [];
-    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === 2) tiles.push({ x: h.x + dx, y: h.y + dy });
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === 3) tiles.push({ x: h.x + dx, y: h.y + dy });
+    inner = houseApron(h);
     const wallCost = adjustedBuildCost(BUILDINGS.wall_wood.cost, eff(mayor.me!));
     const doorCost = adjustedBuildCost(BUILDINGS.door_wood.cost, eff(mayor.me!));
     await give(mayor, 'mayor', 'wood', tiles.length * (wallCost.wood ?? 0) + (doorCost.wood ?? 0) + 20 - countItem(mayor.me!.inv, 'wood'));
@@ -306,8 +319,9 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     let refused = 0;
     let doorAt = -1;
     for (const t of tiles) {
+      if (t.y > h.y - 3 && !insideRing(h)) await walkNear(mayor, inner.x + 0.5, inner.y + 0.5, 0.1);
       if (!canPlaceOnTile(cw, t.x, t.y)) continue; // a tree, rock, water or a chapter-1 structure: blocks monsters anyway
-      const type: BuildingType = doorAt < 0 && t.y === h.y + 2 ? 'door_wood' : 'wall_wood';
+      const type: BuildingType = doorAt < 0 && t.y === h.y + 3 && t.x === h.x ? 'door_wood' : 'wall_wood';
       const mark = mayor.mark();
       mayor.send({ t: 'build', type, x: t.x, y: t.y });
       const r = await Promise.race([
@@ -325,7 +339,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     assert(walls >= 8, `only ${walls} walls (${refused} refused)`);
     if (doorAt < 0) {
       // No free tile on the south side: put the door one tile further out.
-      const t = tiles.map((x) => ({ x: x.x, y: x.y + 1 })).find((x) => canPlaceOnTile(cw, x.x, x.y) && x.y === h.y + 3);
+      const t = tiles.map((x) => ({ x: x.x, y: x.y + 1 })).find((x) => canPlaceOnTile(cw, x.x, x.y) && x.y === h.y + 4);
       assert(t, 'no tile for a door');
       const mark = mayor.mark();
       mayor.send({ t: 'build', type: 'door_wood', x: t.x, y: t.y });
@@ -334,7 +348,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const me = await mayor.waitMe((m) => m.goal >= goalIdx('bow'));
     assert(me.built >= walls + 1, `SelfState.built ${me.built}`);
     // Demolish one extra wall (outside the ring) for half its cost back.
-    const extra = tiles.map((x) => ({ x: x.x, y: x.y - 1 })).find((x) => x.y === h.y - 3 && canPlaceOnTile(cw, x.x, x.y));
+    const extra = tiles.map((x) => ({ x: x.x, y: x.y + 1 })).find((x) => x.y === h.y + 4 && canPlaceOnTile(cw, x.x, x.y));
     let demolish = 'no tile for the extra wall';
     if (extra) {
       const m0 = mayor.mark();
@@ -351,42 +365,45 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
       demolish = `demolish +${back} wood (${wood0} → ${w0 + back})`;
     }
     // The core is never demolished.
-    await expectError(mayor, () => mayor.send({ t: 'demolish', id: h.id }), /Lõi nhà/);
+    await expectError(mayor, () => mayor.send({ t: 'demolish', id: h.id }), /Không phá được/);
     return `${walls} walls + door, ${refused} refused; goal ${STORY[me.goal]?.id}; ${demolish}`;
   });
 
-  await step('home core: storage (HOME_STORAGE slots) owner opens / puts / takes; outsider denied; sleep at the core', async () => {
-    const h = houseFor(mayor);
+  await step('house: storage (HOME_STORAGE slots) at the home chest, owner opens / puts / takes; outsider denied; sleep at the bed', async () => {
+    const chest = await toHomeChest(mayor);
     await give(mayor, 'mayor', 'stone', 5);
     await give(mayor, 'mayor', 'wood', 5);
     const m0 = mayor.mark();
-    mayor.send({ t: 'chestOpen', id: h.id });
-    const c0 = await mayor.waitFor('container', (c) => c.id === h.id, { since: m0 });
+    mayor.send({ t: 'chestOpen', id: chest });
+    const c0 = await mayor.waitFor('container', (c) => c.id === chest, { since: m0 });
     assert(c0.slots.length === HOME_STORAGE, `storage ${c0.slots.length} slots`);
     const slot = mayor.me!.inv.findIndex((s) => s?.item === 'stone');
     assert(slot >= 0, 'mayor has no stone');
     const qty = mayor.me!.inv[slot]!.qty;
     const m1 = mayor.mark();
-    mayor.send({ t: 'chestPut', id: h.id, invSlot: slot });
-    const c1 = await mayor.waitFor('container', (c) => c.id === h.id && c.slots.some((s) => s?.item === 'stone' && s.qty === qty), { since: m1 });
+    mayor.send({ t: 'chestPut', id: chest, invSlot: slot });
+    const c1 = await mayor.waitFor('container', (c) => c.id === chest && c.slots.some((s) => s?.item === 'stone' && s.qty === qty), { since: m1 });
     const at = c1.slots.findIndex((s) => s?.item === 'stone');
     const m2 = mayor.mark();
-    mayor.send({ t: 'chestTake', id: h.id, chestSlot: at });
+    mayor.send({ t: 'chestTake', id: chest, chestSlot: at });
     await mayor.waitMe((me) => countItem(me.inv, 'stone') === qty, { since: m2 });
     // Leave the wood in storage for the persistence check.
     const woodSlot = mayor.me!.inv.findIndex((s) => s?.item === 'wood');
     assert(woodSlot >= 0, 'mayor has no wood');
     const m3 = mayor.mark();
-    mayor.send({ t: 'chestPut', id: h.id, invSlot: woodSlot });
-    await mayor.waitFor('container', (c) => c.id === h.id && c.slots.some((s) => s?.item === 'wood'), { since: m3 });
+    mayor.send({ t: 'chestPut', id: chest, invSlot: woodSlot });
+    await mayor.waitFor('container', (c) => c.id === chest && c.slots.some((s) => s?.item === 'wood'), { since: m3 });
     mayor.send({ t: 'chestClose' });
-    const denied = await expectError(outsider, () => outsider.send({ t: 'chestOpen', id: h.id }), /quyền/);
-    // Sleep at the core: by day a rested player is told "not sleepy" (the spot is fine), a tired one falls asleep.
+    const denied = await expectError(outsider, () => outsider.send({ t: 'chestOpen', id: chest }), /quyền/);
+    await walkToFurniture(mayor, [...mayor.world!.buildings.values()].find((b) => b.type === 'bed')!);
+    // By day a rested player is told "not sleepy" (the spot is fine), a tired one falls asleep.
     const m4 = mayor.mark();
     mayor.send({ t: 'sleep' });
-    const t = await mayor.waitFor('toast', (x) => /chưa buồn ngủ|Bạn đi ngủ|quái ở gần/.test(x.text) || /Ngủ gần Lõi nhà/.test(x.text), { since: m4 });
-    assert(!/Ngủ gần Lõi nhà/.test(t.text), `sleep at the core refused: ${t.text}`);
+    const t = await mayor.waitFor('toast', (x) => /chưa buồn ngủ|Bạn đi ngủ|quái ở gần/.test(x.text) || x.level === 'error', { since: m4 });
+    assert(/chưa buồn ngủ|Bạn đi ngủ|quái ở gần/.test(t.text), `sleep at the bed refused: ${t.text}`);
     if (/Bạn đi ngủ/.test(t.text)) mayor.send({ t: 'wake' });
+    mayorChest = chest;
+    await leaveHouse(mayor);
     return `${c0.slots.length} slots; ${qty} stone in and out; outsider: "${denied}"; sleep: "${t.text}"`;
   });
 
@@ -403,7 +420,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const inv = await member.waitFor('townInvite', (i) => i.name === TOWN, { since: mm });
     member.send({ t: 'townAccept', id: inv.id });
     await member.waitMe((me) => me.townId === townId, { since: mm });
-    const far = await expectError(member, () => member.send({ t: 'chestOpen', id: houseFor(mayor).id }), /gần nhà/);
+    const far = await expectError(member, () => member.send({ t: 'chestOpen', id: mayorChest }), /gần rương/);
     return `"${err}"; ${TOWN} ${townId}; member far away: "${far}"`;
   });
 
@@ -495,7 +512,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     await ensureAlive(mayor);
     const h = houseFor(mayor);
     const center = { x: h.x + 0.5, y: h.y + 0.5 };
-    if (Math.max(Math.abs(Math.floor(mayor.pos.x) - h.x), Math.abs(Math.floor(mayor.pos.y) - h.y)) > 1) {
+    if (!insideRing(h)) {
       const route = planPath(mayor.world!, mayor.pos.x, mayor.pos.y, (tx, ty) => tx === inner.x && ty === inner.y);
       assert(route, 'mayor cannot get back inside the ring');
       await walkPath(mayor, route);
@@ -505,7 +522,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const mark = mayor.mark();
     admin.send({ t: 'admin', cmd: 'setTime', value: 'night' });
     const dusk = await mayor.waitFor('banner', (b) => b.text === '🌙 Đêm thứ 2', { since: mark, timeout: 25_000 }); // banners are queued 3 s apart
-    assert(dusk.sub?.includes('phá tường'), `dusk sub "${dusk.sub}"`);
+    assert(dusk.sub?.includes('phá nhà'), `dusk sub "${dusk.sub}"`);
     const hitMsg = await mayor.waitFor('building', (m) => ids.has(m.b.id) && m.b.hp < m.b.maxHp, { since: mark, timeout: 75_000 });
     const me = await mayor.waitMe((x) => x.alerts.includes('raid'), { since: mark, timeout: 5000 });
     const raider = mayor.lastSnap!.monsters.find((m) => m.raid === h.id && Math.hypot(m.x - center.x, m.y - center.y) <= 8);
@@ -546,7 +563,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const h = houseFor(mayor);
     // Let the zombies burn in the sun before repairing.
     await mayor.waitFor('snap', (s) => !s.monsters.some((m) => m.kind === 'zombie' && Math.hypot(m.x - h.x, m.y - h.y) < 12), { since: mark, timeout: 20_000 });
-    if (Math.max(Math.abs(Math.floor(mayor.pos.x) - h.x), Math.abs(Math.floor(mayor.pos.y) - h.y)) > 1) {
+    if (!insideRing(h)) {
       const route = planPath(mayor.world!, mayor.pos.x, mayor.pos.y, (tx, ty) => tx === inner.x && ty === inner.y);
       if (route) await walkPath(mayor, route);
     }
@@ -739,10 +756,12 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const walls2 = wel.buildings.filter((b) => b.owner === 'mayor' && b.type !== 'core').length;
     assert(walls2 === walls, `mayor's buildings ${walls} -> ${walls2}`);
     const m1 = mayor.mark();
-    mayor.send({ t: 'chestOpen', id: h.id });
-    const cont = await mayor.waitFor('container', (x) => x.id === h.id, { since: m1 });
+    const chest = await toHomeChest(mayor);
+    mayor.send({ t: 'chestOpen', id: chest });
+    const cont = await mayor.waitFor('container', (x) => x.id === chest, { since: m1 });
     assert(cont.slots.some((s) => s?.item === 'wood'), 'storage contents lost');
     mayor.send({ t: 'chestClose' });
+    await leaveHouse(mayor);
     const l = (await marketList(mayor)).find((x) => x.id === openListing.id);
     assert(l && l.status === 'open', 'open listing lost');
     member = track(await Client.open(await login('member', PASS), 'member'));

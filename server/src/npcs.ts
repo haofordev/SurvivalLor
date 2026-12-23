@@ -11,7 +11,8 @@
  *   the nearest), trader 'shop' (the client sends traderOpen: traders.ts), smith 'smith' (the client opens the upgrade tab;
  *   nearSmith(p) allows item / gear upgrades within SMITH_RANGE), 'workshop', 'train' and the captain's ferry (social.ts),
  *   'classes' (client only). Every price is cut by the friendship with that NPC (relPrice).
- * - S2C npcs is re-sent when a player's marks change (checked once a second).
+ * - S2C npcs is re-sent when a player's marks change or an NPC went through a door (checked once a second, in rooms too: there
+ *   the list is who is inside, and who left comes once as `gone`).
  */
 import {
   MEDIC_COST_PER_LEVEL,
@@ -31,7 +32,7 @@ import {
   type StatusId,
 } from '../../shared/index';
 import type { NpcSite } from './atlasTypes';
-import { atlasOf, directionText, lairsOf } from './explore';
+import { atlasOf, directionText, lairsOf, openPos } from './explore';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { NpcAiSystem } from './npcAi';
@@ -49,7 +50,8 @@ type Service = Extract<S2C, { t: 'npcDialog' }>['services'][number];
 
 export class NpcSystem {
   private acc = 0;
-  private readonly marks = new WeakMap<Session, string>();
+  /** What each session's client has: per NPC its mark, building and presence. */
+  private readonly sent = new WeakMap<Session, Map<string, { sig: string; state: NpcState }>>();
 
   /** The living bodies, settlements, fixtures and raids. */
   readonly ai: NpcAiSystem;
@@ -71,19 +73,25 @@ export class NpcSystem {
     return !!this.game.events?.npcHidden(n.loc);
   }
 
-  /** Where NPC `n` stands now. */
-  at(n: NpcSite): { x: number; y: number; a: number } {
+  /** Where NPC `n` stands now: in the tiles of `room` when it is inside a building. */
+  at(n: NpcSite): { x: number; y: number; a: number; room?: string } {
     return this.ai.byId.get(n.id) ?? n;
   }
 
-  private dist(p: Player, n: NpcSite): number {
-    const at = this.at(n);
-    return Math.hypot(p.x - at.x, p.y - at.y);
+  /** Where to look for NPC `n` in the open world (the door of the building it is in). */
+  outdoor(n: NpcSite): { x: number; y: number } {
+    const live = this.ai.byId.get(n.id);
+    return live ? this.ai.out(live) : n;
   }
 
-  /** Within SMITH_RANGE of a smith NPC at work (awake, forge standing) in the open world: item / gear upgrades allowed. */
+  /** Distance from p to NPC `n`; Infinity when they are not on the same map (a closed door between them). */
+  dist(p: Player, n: NpcSite): number {
+    const at = this.at(n);
+    return p.dungeon?.id === at.room ? Math.hypot(p.x - at.x, p.y - at.y) : Infinity;
+  }
+
+  /** Within SMITH_RANGE of a smith NPC at work (awake, forge standing): item / gear upgrades allowed. */
   nearSmith(p: Player): boolean {
-    if (p.dungeon) return false;
     return this.smithsNear(p).some((n) => !this.ai.block(n.id, true));
   }
 
@@ -98,19 +106,22 @@ export class NpcSystem {
     return this.sites().filter((n) => n.role === 'smith' && !this.hidden(n) && this.dist(p, n) <= SMITH_RANGE);
   }
 
-  /** In talking range of NPC `n` (open world). */
+  /** In talking range of NPC `n`, outdoors or in the same room. */
   inRange(p: Player, n: NpcSite): boolean {
-    return !p.dungeon && !this.hidden(n) && this.dist(p, n) <= NPC_TALK_RANGE + NPC_RANGE_SLACK;
+    return !this.hidden(n) && this.dist(p, n) <= NPC_TALK_RANGE + NPC_RANGE_SLACK;
   }
 
   state(n: NpcSite, p: Player): NpcState {
     const mark = this.game.quests.markFor(p, n.id);
-    const at = this.at(n);
-    return { id: n.id, name: n.name, role: n.role, x: round2(at.x), y: round2(at.y), a: round2(at.a), loc: n.loc, look: n.look, ...(mark ? { mark } : {}) };
+    const live = this.ai.byId.get(n.id);
+    const inside = live && this.ai.siteOf(live);
+    const { x, y } = p.dungeon ? this.at(n) : this.outdoor(n);
+    return { id: n.id, name: n.name, role: n.role, x: round2(x), y: round2(y), a: round2(this.at(n).a), loc: n.loc, look: n.look, ...(mark ? { mark } : {}), ...(inside ? { at: inside } : {}) };
   }
 
-  /** NPCs of locations known to p (with p's quest marks). */
+  /** NPCs of locations known to p (with p's quest marks); in a room only those inside it, in its coordinates. */
   views(p: Player): NpcState[] {
+    if (p.dungeon) return this.ai.inRoom(p.dungeon.id).map((n) => this.state(n.places.site, p));
     return this.sites()
       .filter((n) => this.game.explore.knows(p, n.loc))
       .map((n) => (this.hidden(n) ? { ...this.state(n, p), gone: true as const } : this.state(n, p)));
@@ -255,11 +266,12 @@ export class NpcSystem {
   revealCandidates(p: Player): string[] {
     const a = atlasOf(this.game);
     if (!a) return [];
+    const at = openPos(p) ?? p;
     const lairs = lairsOf(this.game);
     const activeLair = new Set(a.lairs.filter((l) => !(lairs?.isCleared?.(l.id) ?? false)).map((l) => l.loc));
     return a.locations
       .filter((l) => l.hidden && !this.game.explore.knows(p, l.id))
-      .map((l) => ({ id: l.id, lair: activeLair.has(l.id) ? 0 : 1, d: Math.hypot(l.x - p.x, l.y - p.y) }))
+      .map((l) => ({ id: l.id, lair: activeLair.has(l.id) ? 0 : 1, d: Math.hypot(l.x - at.x, l.y - at.y) }))
       .sort((x, y) => x.lair - y.lair || x.d - y.d)
       .map((c) => c.id);
   }
@@ -274,7 +286,7 @@ export class NpcSystem {
     const cost = this.price(p, n, SCOUT_REVEAL_COST);
     if (!this.pay(s, p, cost)) return;
     this.game.explore.reveal(p, loc.id, n.name);
-    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(this.at(n).x, this.at(n).y, loc.x, loc.y)}." (−${cost} 🟡)`);
+    this.game.toast(s, `🧭 ${n.name}: "${loc.name}, ${directionText(this.outdoor(n).x, this.outdoor(n).y, loc.x, loc.y)}." (−${cost} 🟡)`);
   }
 
   /** The living NPCs, then S2C npcs again to sessions whose marks changed. */
@@ -286,22 +298,24 @@ export class NpcSystem {
     if (!this.sites().length) return;
     for (const s of this.game.sessions.values()) {
       const p = s.player;
-      if (!s.inWorld || !p || p.dungeon) continue;
-      const list = this.views(p);
-      const sig = markSig(list);
-      if (this.marks.get(s) === sig) continue;
-      const first = !this.marks.has(s);
-      this.marks.set(s, sig);
-      if (!first) this.game.send(s, { t: 'npcs', list });
+      if (!s.inWorld || !p) continue;
+      const had = this.sent.get(s);
+      const views = this.views(p);
+      const now = sigMap(views);
+      this.sent.set(s, now);
+      if (!had) continue;
+      const list = views.filter((n) => had.get(n.id)?.sig !== now.get(n.id)!.sig);
+      for (const [id, h] of had) if (!now.has(id) && !h.state.gone) list.push({ ...h.state, gone: true });
+      if (list.length) this.game.send(s, { t: 'npcs', list });
     }
   }
 
-  /** Forget the mark signature of a session (a new welcome carries the full list). */
+  /** The client of a session just got the full list (welcome). */
   resetSession(s: Session, p: Player): void {
-    this.marks.set(s, markSig(this.views(p)));
+    this.sent.set(s, sigMap(this.views(p)));
   }
 }
 
-function markSig(list: NpcState[]): string {
-  return list.map((n) => `${n.id}${n.mark ?? ''}${n.gone ? '-' : ''}`).join(',');
+function sigMap(list: NpcState[]): Map<string, { sig: string; state: NpcState }> {
+  return new Map(list.map((n) => [n.id, { sig: `${n.mark ?? ''}|${n.at ?? ''}|${n.gone ? 1 : 0}`, state: n }]));
 }

@@ -69,6 +69,11 @@ export class PlayersPanel extends Panel {
     this.refresh(true);
   }
 
+  /** The last list the server sent (guest picker of the house panel). */
+  known(): readonly PlayerListEntry[] {
+    return this.list ?? [];
+  }
+
   private request(): void {
     this.deps.send({ t: 'players' });
   }
@@ -147,7 +152,7 @@ export class PlayersPanel extends Panel {
     const biome = p.biome ? BIOMES[p.biome] : null;
     const meta = el('div', { class: 'pl-meta' }, [
       el('span', { text: `Lv ${p.level}${cls ? ` · ${cls.name}` : ''}` }),
-      p.home ? el('span', { text: '🏠', title: 'Đã có Lõi nhà' }) : null,
+      p.home ? el('span', { text: '🏠', title: 'Đã có nhà' }) : null,
       biome ? el('span', { text: `${biome.icon} ${biome.name}`, title: biome.desc }) : null,
       p.town ? el('span', { text: `🏘️ ${p.town}`, title: 'Thành' }) : null,
     ]);

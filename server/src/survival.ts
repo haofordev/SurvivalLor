@@ -57,6 +57,7 @@ import {
   SLEEP_TIME_MULT,
   STARTER_BLUEPRINTS,
   STORY,
+  STRUCTURE_TYPES,
   TIRED_STAMINA_REGEN,
   Terrain,
   THIRST_DAMAGE_FRAC,
@@ -73,7 +74,7 @@ import {
   envTemp,
   feelsLike,
   hasStatus,
-  HOME_SLEEP_RANGE,
+
   insideAnyClaim,
   isNight,
   isSeaWater,
@@ -83,11 +84,13 @@ import {
   ageStacks,
   perishable,
   type BlueprintId,
+  type BuildingType,
   type CollisionWorld,
   type ItemId,
   type SurvivalCond,
   type WeatherKind,
 } from '../../shared/index';
+import { sharedWith } from './buildings';
 import { pushContainer } from './chests';
 import { damagePlayer } from './combat';
 import { wearWeapon } from './durability';
@@ -96,6 +99,7 @@ import type { Game, Session } from './game';
 import { log } from './log';
 import { behaviorOf } from './monsterai';
 import { zoneOf, type Player } from './players';
+import { buildingDist, onDungeonFloor } from './rooms';
 import { applyStatus } from './status';
 import { round1, round2 } from './util';
 import { giveXp } from './xp';
@@ -235,9 +239,9 @@ export function giveSurvivalKit(game: Game, p: Player): 'given' | 'full' | 'had'
 
 // ---------------------------------------------------------------- environment
 
-/** Every house core within `range` of the position (roof shelter). */
+/** Under the eaves of a house (roof shelter). */
 function nearHouse(game: Game, x: number, y: number, range: number): boolean {
-  for (const b of game.world.byType('core')) if (Math.hypot(b.x + 0.5 - x, b.y + 0.5 - y) <= range) return true;
+  for (const b of game.world.byType('core')) if (buildingDist(b, x, y) <= range) return true;
   return false;
 }
 
@@ -253,13 +257,14 @@ export function indoors(game: Game, x: number, y: number): boolean {
   return game.world.buildingObjAt(tx, ty)?.type === 'floor_wood';
 }
 
-/** A fire building (BuildingDef.fire: campfire, boiling pot) within CAMPFIRE_RANGE. */
-export function nearFire(game: Game, x: number, y: number): boolean {
-  for (const b of game.world.buildingsNear(x, y, CAMPFIRE_RANGE + 1)) {
-    if (BUILDINGS[b.type]?.fire && Math.hypot(b.x + 0.5 - x, b.y + 0.5 - y) <= CAMPFIRE_RANGE) return true;
-  }
-  return false;
+/** A fire building (BuildingDef.fire: campfire, boiling pot, fireplace) within CAMPFIRE_RANGE on the player's map. */
+export function nearFire(game: Game, p: Player): boolean {
+  return game.rooms.buildingsAround(p, CAMPFIRE_RANGE).some((b) => !!BUILDINGS[b.type]?.fire);
 }
+
+/** Rooms are always pleasant: outside heat and cold only reach them this far (°C, before the indoor bonus). */
+const ROOM_ENV_MIN = 14;
+const ROOM_ENV_MAX = 22;
 
 /** Worn clothing (gear part cloak): warmth and the rain factor. */
 function clothing(p: Player): { warmth: number; rain: number } {
@@ -332,10 +337,10 @@ function drainTo(p: Player, perSec: number, floor: number, dt: number): void {
 
 // ---------------------------------------------------------------- sleep
 
-/** Is a live, non-passive monster within SLEEP_MONSTER_RANGE of the player (open world)? */
+/** Is a live, non-passive monster within SLEEP_MONSTER_RANGE of the player (outdoors, or in the same room)? */
 function monsterNear(game: Game, p: Player): boolean {
-  if (p.dungeon) return true;
-  for (const m of game.monsters.values()) {
+  if (onDungeonFloor(game, p)) return true;
+  for (const m of (p.dungeon ? game.dungeons.monstersOf(zoneOf(p)!) : game.monsters)?.values() ?? []) {
     if (m.hp <= 0 || behaviorOf(m.kind) === 'passive') continue;
     if (Math.hypot(m.x - p.x, m.y - p.y) <= SLEEP_MONSTER_RANGE) return true;
   }
@@ -350,7 +355,7 @@ function monsterNear(game: Game, p: Player): boolean {
 export function startSleep(game: Game, s: Session | null, p: Player, kind: 'bed' | 'tent'): boolean {
   const say = (t: string) => s && game.toast(s, t, 'error');
   if (p.dead) return false;
-  if (p.dungeon) {
+  if (onDungeonFloor(game, p)) {
     say('Không ngủ được trong hầm ngục');
     return false;
   }
@@ -381,14 +386,9 @@ export function wake(game: Game, p: Player, why?: string): void {
   if (slept >= SLEEP_STORY_SEC || p.surv.rest >= REST_MAX - 0.5) game.story.onSleep(p);
 }
 
-/** Within HOME_SLEEP_RANGE of the own core, or INTERACT_RANGE of one of the own beds (anywhere). */
+/** Within INTERACT_RANGE of a bed the player may use. */
 function bedSpot(game: Game, p: Player): boolean {
-  const own = game.world.coreOf(p.key);
-  if (own && Math.hypot(own.x + 0.5 - p.x, own.y + 0.5 - p.y) <= HOME_SLEEP_RANGE) return true;
-  for (const b of game.world.byType('bed')) {
-    if (b.ownerKey === p.key && Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= INTERACT_RANGE) return true;
-  }
-  return false;
+  return game.rooms.buildingsAround(p, INTERACT_RANGE).some((b) => b.type === 'bed' && sharedWith(game, b, p.key));
 }
 
 function hasTent(p: Player): boolean {
@@ -398,7 +398,7 @@ function hasTent(p: Player): boolean {
 /** C2S sleep: a bed spot first, else a tent outside every claim by day. */
 export function handleSleep(game: Game, s: Session, p: Player): void {
   if (p.dead || p.surv.sleeping) return;
-  if (p.dungeon) {
+  if (onDungeonFloor(game, p)) {
     game.toast(s, 'Không ngủ được trong hầm ngục', 'error');
     return;
   }
@@ -407,7 +407,7 @@ export function handleSleep(game: Game, s: Session, p: Player): void {
     return;
   }
   if (!hasTent(p)) {
-    game.toast(s, 'Ngủ gần Lõi nhà hoặc giường của mình, hoặc mang theo Lều ⛺', 'error');
+    game.toast(s, 'Ngủ cạnh giường trong nhà, hoặc mang theo Lều ⛺', 'error');
     return;
   }
   tentSleep(game, s, p);
@@ -415,8 +415,8 @@ export function handleSleep(game: Game, s: Session, p: Player): void {
 
 /** Sleep in a tent (C2S sleep, or using the tent item): outside every claim, not at night. */
 export function tentSleep(game: Game, s: Session, p: Player): void {
-  if (insideAnyClaim(game.world.byType('core'), p.x, p.y)) {
-    game.toast(s, 'Trong đất nhà thì ngủ gần Lõi nhà hoặc giường', 'error');
+  if (p.dungeon || insideAnyClaim(game.world.byType('core'), p.x, p.y)) {
+    game.toast(s, 'Ở nhà thì ngủ trên giường trong nhà', 'error');
     return;
   }
   if (isNight(game.world.t, game.dayFraction)) {
@@ -430,10 +430,10 @@ export function handleWake(game: Game, p: Player): void {
   wake(game, p, '☀️ Bạn đã thức dậy');
 }
 
-/** Night skip: at night, not a Blood Moon, every open-world player (at least one) asleep. */
+/** Night skip: at night, not a Blood Moon, every player outside dungeons and lairs (at least one) asleep. */
 export function nightSkipActive(game: Game): boolean {
   if (!isNight(game.world.t, game.dayFraction) || game.blood.isBloodDay(game.world.day)) return false;
-  const list = game.worldPlayers();
+  const list = game.allPlayers().filter((p) => !onDungeonFloor(game, p));
   return list.length > 0 && list.every((p) => !!p.surv.sleeping);
 }
 
@@ -520,7 +520,8 @@ function tickFishing(game: Game, p: Player): void {
 export function tickSurvival(game: Game, p: Player, dt: number): void {
   const sv = p.surv;
   const now = game.world.simTime;
-  const inDungeon = !!p.dungeon;
+  const inDungeon = onDungeonFloor(game, p);
+  const inRoom = !!p.dungeon && !inDungeon;
   const max = SURVIVAL_MAX;
   if (max > sv.maxThirst) sv.thirst += max - sv.maxThirst;
   sv.maxThirst = max;
@@ -558,10 +559,10 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
   if (sleeping) sv.rest = Math.min(REST_MAX, sv.rest + (REST_MAX / (sleeping.kind === 'tent' ? SLEEP_FULL_SEC.TENT : SLEEP_FULL_SEC.BED)) * dt);
   else sv.rest = Math.max(0, sv.rest - (REST_MAX / REST_EMPTY_SEC) * p.eff.fatigueMult * dt); // night_owl talent
 
-  // Shelter (indoors: Floor tile or wooden floor; the core's roof; a tent), fire; wetness; felt and body temperature.
-  const inside = !inDungeon && indoors(game, p.x, p.y);
-  const fire = !inDungeon && nearFire(game, p.x, p.y);
-  const sheltered = !inDungeon && (sleeping?.kind === 'tent' || inside || nearHouse(game, p.x, p.y, HOUSE_ROOF_RANGE));
+  // Shelter (a room; outdoors a Floor tile or wooden floor, the eaves of a house, a tent), fire; wetness; felt and body temperature.
+  const inside = inRoom || (!inDungeon && indoors(game, p.x, p.y));
+  const fire = !inDungeon && nearFire(game, p);
+  const sheltered = !inDungeon && (inRoom || sleeping?.kind === 'tent' || inside || nearHouse(game, p.x, p.y, HOUSE_ROOF_RANGE));
   const cloth = clothing(p);
   if (!inDungeon && weather.wetPerSec > 0 && !sheltered) sv.wet = Math.min(WET_MAX, sv.wet + weather.wetPerSec * cloth.rain * p.eff.wetMult * dt); // waterproof talent
   else sv.wet = Math.max(0, sv.wet - (fire ? DRY_NEAR_FIRE_PER_SEC : inside ? DRY_INDOORS_PER_SEC : DRY_PER_SEC) * dt);
@@ -569,7 +570,8 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
   if (inDungeon) sv.feels = 22;
   else {
     // cold_blood talent: warmer while it feels cold (talentHooks feelsWithColdResist).
-    sv.feels = feelsWithColdResist(feelsLike({ env: worldEnv(game) + zoneTempOffset(game, p), warmth: cloth.warmth, wet: sv.wet, indoors: inside, nearFire: fire }), p.eff);
+    const env = inRoom ? Math.max(ROOM_ENV_MIN, Math.min(ROOM_ENV_MAX, worldEnv(game))) : worldEnv(game) + zoneTempOffset(game, p);
+    sv.feels = feelsWithColdResist(feelsLike({ env, warmth: cloth.warmth, wet: sv.wet, indoors: inside, nearFire: fire }), p.eff);
     target = bodyTarget(sv.feels);
   }
   const step = BODY_DRIFT * dt;
@@ -671,7 +673,10 @@ export function updateSpoilage(game: Game, dt: number): void {
   runSpoilCheck(game, acc);
 }
 
-/** Ages every online bag (×1) and house storage / chest (×1) by `sec` (exported for tests). */
+/** Plain containers (×1): the house storage (core), chests, shelves, wardrobes, racks. Structures age their own (structures.ts). */
+const PLAIN_CONTAINERS = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => t === 'core' || (!!BUILDINGS[t].container && !STRUCTURE_TYPES.includes(t)));
+
+/** Ages every online bag and every plain container by `sec` (exported for tests). */
 export function runSpoilCheck(game: Game, sec = FRESH_TICK_SEC): void {
   for (const p of game.allPlayers()) {
     if (p.dead) continue;
@@ -681,7 +686,7 @@ export function runSpoilCheck(game: Game, sec = FRESH_TICK_SEC): void {
       if (s) game.toast(s, `🤮 ${n} món ăn trong túi đã ôi thiu`, 'error');
     }
   }
-  for (const type of ['core', 'chest'] as const) {
+  for (const type of PLAIN_CONTAINERS) {
     for (const b of game.world.byType(type)) {
       if (!b.slots || !b.slots.some((x) => x && perishable(x.item))) continue;
       ageStacks(b.slots, sec, 1);

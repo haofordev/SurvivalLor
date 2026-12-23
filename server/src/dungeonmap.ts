@@ -14,6 +14,7 @@ import {
   Terrain,
   circleBlocked,
   floorMonsterCount,
+  terrainChar,
   type BuildingType,
   type CollisionWorld,
   type NodeKind,
@@ -90,16 +91,21 @@ function centre(r: Room): Pt {
 export class DungeonFloorMap implements CollisionWorld {
   readonly w: number;
   readonly h: number;
-  readonly terrain: Uint8Array;
-  /** w*h digits for the welcome. */
-  readonly terrainString: string;
+  terrain!: Uint8Array;
+  /** w*h terrain characters (terrainChar) for the welcome. */
+  terrainString!: string;
 
   constructor(w: number, h: number, terrain: Uint8Array) {
     this.w = w;
     this.h = h;
+    this.setTerrain(terrain);
+  }
+
+  /** Same size, new tiles (a house level). */
+  setTerrain(terrain: Uint8Array): void {
     this.terrain = terrain;
     let s = '';
-    for (let i = 0; i < terrain.length; i++) s += String.fromCharCode(48 + terrain[i]);
+    for (let i = 0; i < terrain.length; i++) s += terrainChar(terrain[i] as Terrain);
     this.terrainString = s;
   }
 

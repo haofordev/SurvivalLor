@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
+  houseRoom,
   BLUEPRINTS,
   BODY_FREEZING,
   BODY_NORMAL,
@@ -54,6 +55,7 @@ import {
   type S2C,
 } from '../../shared/index';
 import type { Account } from '../src/auth';
+import { goTo } from './houseLib';
 import type { Game, Session } from '../src/game';
 import type { Player } from '../src/players';
 
@@ -188,9 +190,15 @@ function testSeed(seed: number): void {
     game.weather.set('clear', false);
     sv.setSurvivalRandom(() => 0.99);
   };
+  /** Inside the own house, next to the bed. */
+  const atBed = (p: Player) => {
+    const bed = [...world.inRoom(houseRoom(world.coreOf(p.key)!.id, 0))].find((q) => q.type === 'bed')!;
+    goTo(game, p, bed);
+  };
   const atHouse = (p: Player) => {
+    game.rooms.takeOut(p);
     const b = world.coreOf(p.key)!;
-    // A free spot within 2.5 tiles of the core (sleep range, own claim).
+    // A free spot within 2.5 tiles of the core (own claim).
     for (let r = 1; r <= 2.5; r += 0.25) {
       for (let k = 0; k < 16; k++) {
         const x = b.x + 0.5 + Math.cos((k / 16) * Math.PI * 2) * r;
@@ -224,6 +232,7 @@ function testSeed(seed: number): void {
   const dry = findSpot((w) => !w.fresh && !w.sea, 3);
   assert(lake && dry, 'no lake / dry spot on the map');
   const place = (p: Player, at: { x: number; y: number }) => {
+    game.rooms.takeOut(p);
     p.x = at.x;
     p.y = at.y;
   };
@@ -367,10 +376,10 @@ function testSeed(seed: number): void {
     assert(countItem(A.p.inv, 'medicine') === 1, 'medicine at a level-2 lab');
   });
 
-  check(`${tag} sleep: near the core, tent out of claims by day, refusals, wake on move / attack / monster / rested`, () => {
+  check(`${tag} sleep: at the bed inside, tent out of claims by day, refusals, wake on move / attack / monster / rested`, () => {
     reset(A.p);
     setNight(false);
-    atHouse(A.p);
+    atBed(A.p);
     A.p.surv.rest = 50;
     game.handleMessage(A.s, { t: 'sleep' });
     assert(sleepKind(A.p) === 'bed', 'no bed sleep at the house');
@@ -380,7 +389,7 @@ function testSeed(seed: number): void {
     vitals(0.25);
     assert(!A.p.surv.sleeping, 'moving did not wake');
     // Rested: refused by day; asleep until full then woken (story event).
-    atHouse(A.p);
+    atBed(A.p);
     A.p.surv.rest = REST_MAX;
     let mark = A.msgs.length;
     game.handleMessage(A.s, { t: 'sleep' });
@@ -659,7 +668,7 @@ function testSeed(seed: number): void {
     assert(A.p.goal === idx('cleanwater') + 1 && sv.knowsBlueprint(A.p, 'farm_plot') && countItem(A.p.inv, 'carrot_seed') === 3, `cleanwater reward: seeds ${countItem(A.p.inv, 'carrot_seed')}`);
     // sleep event.
     A.p.goal = idx('sleep');
-    atHouse(A.p);
+    atBed(A.p);
     A.p.surv.rest = 50;
     game.handleMessage(A.s, { t: 'sleep' });
     vitals(6);

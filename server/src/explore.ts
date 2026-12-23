@@ -22,7 +22,9 @@ import {
   decodeBits,
   encodeBits,
   getBit,
+  parseRoom,
   setBit,
+  siteRoom,
   type LairState,
   type MapLocation,
   type S2C,
@@ -43,6 +45,20 @@ export interface LairsLike {
 export function atlasOf(game: Game): Atlas | null {
   return (game.world as unknown as { atlas?: Atlas | null }).atlas ?? null;
 }
+
+/** Where p is in the open world: their own position, or the door step of the building they are in; null on dungeon floors. */
+export function openPos(p: Player): { x: number; y: number } | null {
+  if (!p.dungeon) return p;
+  return parseRoom(p.dungeon.id) ? { x: p.dungeon.backX, y: p.dungeon.backY } : null;
+}
+
+/** The open-world place of something that may stand inside a site building (chest and note spots): its door step then. */
+export function outdoorSpot(atlas: Atlas, o: { x: number; y: number; site?: string }): { x: number; y: number } {
+  return (o.site && atlas.siteById.get(o.site)?.apron) || { x: o.x, y: o.y };
+}
+
+/** Room id (Player.dungeon.id) of a spot; undefined = outdoors. */
+export const spotRoom = (o: { site?: string }): string | undefined => (o.site ? siteRoom(o.site) : undefined);
 
 /** game.lairs (L) when present. */
 export function lairsOf(game: Game): LairsLike | null {
@@ -255,7 +271,7 @@ export class ExploreSystem {
       lairs,
       npcs: this.game.npcs.views(p),
       bridges: this.game.bridges.views(),
-      doors: a.doors.map((d) => ({ x: d.x, y: d.y, key: d.key })),
+      sites: a.sites,
     };
   }
 

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { NPC_WORKSHOPS, RECIPES, REL_GAIN, giftTaste, npcPersona, workshopCost, type ItemId, type NpcRole, type SelfState } from '../../shared/index';
 import type { NpcSite } from '../src/atlasTypes';
 import { ADMIN_PASSWORD, Client, assert, login, sleep, step, type Msg } from './smoke-lib';
+import { besideNpc } from './smokeNpc';
 
 export interface SocialModeContext {
   dataDir: string;
@@ -48,10 +49,7 @@ export async function socialMode(ctx: SocialModeContext): Promise<void> {
   }
   /** Beside NPC `n` where it is now (they walk). */
   async function goTo(n: NpcSite): Promise<void> {
-    await teleport(n.x + 1, n.y);
-    const snap = await admin.waitFor('snap', (m) => !!m.npcs?.some((x) => x.id === n.id), { since: admin.mark() });
-    const at = snap.npcs!.find((x) => x.id === n.id)!;
-    await teleport(at.x + 0.6, at.y);
+    await besideNpc(admin, n.id, n);
   }
   /** Sends `m` beside `n` and returns its dialog; an NPC can walk off or be busy: up to 3 tries. */
   async function ask(n: NpcSite, m: Parameters<Client['send']>[0]): Promise<Msg<'npcDialog'>> {
@@ -141,7 +139,7 @@ export async function socialMode(ctx: SocialModeContext): Promise<void> {
     const d = await ask(cap, { t: 'npcTalk', id: cap.id });
     const stop = d.ferry?.find((f) => !f.why);
     assert(stop && d.ferry!.some((f) => f.zone === 'celestial' && f.why), JSON.stringify(d.ferry));
-    let c: Msg<'correct'> | null = null;
+    let c: { x: number; y: number } | null = null; // correct, or from inside a building a welcome
     let before = 0;
     let why = '';
     // Zone monsters may be at the pier: the ferry waits 10 s after a fight.
@@ -152,9 +150,10 @@ export async function socialMode(ctx: SocialModeContext): Promise<void> {
       admin.send({ t: 'npcFerry', npc: cap.id, to: stop.loc });
       const r = await Promise.race([
         admin.waitFor('correct', () => true, { since: mark, timeout: 4000 }).catch(() => null),
+        admin.waitFor('welcome', (w) => !w.interior, { since: mark, timeout: 4000 }).catch(() => null),
         admin.waitFor('toast', (t) => t.level === 'error', { since: mark, timeout: 4000 }).catch(() => null),
       ]);
-      if (r?.t === 'correct') c = r;
+      if (r?.t === 'correct' || r?.t === 'welcome') c = r;
       else {
         why = r?.t === 'toast' ? r.text : 'no answer';
         await sleep(3500);

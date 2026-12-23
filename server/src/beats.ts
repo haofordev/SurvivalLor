@@ -64,7 +64,7 @@ export class DayBeats {
     this.duskDay = w.day;
     if (game.blood.isBloodDay(w.day)) return; // the Blood Moon has its own warning
     const n = nightRaiders(w.day).length;
-    game.bannerAll('info', `🌙 Đêm thứ ${w.day}`, `${n} con quái sẽ đến phá tường · về nhà, giữ tường và sửa (R)`);
+    game.bannerAll('info', `🌙 Đêm thứ ${w.day}`, `${n} con quái sẽ đến phá nhà · giữ công trình bên ngoài, sửa bằng R`);
   }
 
   /** A new day began; `prevDay` is the day whose night just ended. */

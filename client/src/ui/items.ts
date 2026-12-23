@@ -15,6 +15,7 @@ import {
   AFFIXES,
   GEAR_PART_INFO,
   ITEMS,
+  NODES,
   INV_SIZE,
   POTION_CD_SEC,
   STATIONS,
@@ -414,7 +415,7 @@ export function itemTip(slot: Slot | null | undefined, extra?: string, opts: Ite
   if (d.gather) {
     for (const [kind, power] of Object.entries(d.gather)) {
       const now = leveledGatherPower(slot.item, kind as NodeKind, lvl);
-      lines.push(`${GATHER_LABEL[kind] ?? kind} ×${now}${now !== power ? ` (gốc ${power})` : ''}`);
+      lines.push(`${GATHER_LABEL[kind] ?? NODES[kind as NodeKind].name} ×${now}${now !== power ? ` (gốc ${power})` : ''}`);
     }
   }
   if (d.gear) lines.push(...gearTipLines(slot));

@@ -10,13 +10,30 @@ import { fileStamp, listBackups, readTextSync } from './store';
 import { World, type WorldSaveData } from './world';
 
 /**
- * v5 (rework phase 2): crafting buildings with levels. Terrain is rebuilt from the seed on load; only tile changes
- * (bridge repairs, opened doors) are saved as terrainMods.
- * Older files are NOT migrated: they are kept as backups and a fresh world is generated
- * (accounts live in accounts.json and are kept).
+ * v7 (interiors, 2026-12-23): 5 × 4 houses with levels, hp, access and furniture in rooms, site buildings. Terrain is rebuilt from
+ * the seed on load; only tile changes (bridge repairs) are saved as terrainMods.
+ * Files before OLDEST_MIGRATED are kept as backups and a fresh world is generated (accounts live in accounts.json and are kept).
+ * From OLDEST_MIGRATED on a file is brought up to date step by step: to change the format, raise WORLD_FILE_VERSION from n to n + 1
+ * and add MIGRATIONS[n], which takes the parsed v n file and returns it as v n + 1.
  */
-/** v6 (rework phase 5, 2026-12-22): one 768 × 768 map with 10 zones (mapgenZones.ts); v5 worlds are replaced. */
-export const WORLD_FILE_VERSION = 6;
+export const WORLD_FILE_VERSION = 7;
+export const OLDEST_MIGRATED = 7;
+
+type RawWorld = Record<string, unknown>;
+export type Migrations = Record<number, (data: RawWorld) => RawWorld>;
+export const MIGRATIONS: Migrations = {};
+
+/** `data` of format `from` as format `to`: every step in order. Throws when a step is missing (the file is then kept, not replaced). */
+export function migrateWorld(data: RawWorld, from: number, to = WORLD_FILE_VERSION, steps = MIGRATIONS): RawWorld {
+  if (from > to) throw new Error(`save format v${from} is newer than this server (v${to})`);
+  let out = data;
+  for (let v = from; v < to; v++) {
+    const step = steps[v];
+    if (!step) throw new Error(`no migration from save format v${v}`);
+    out = { ...step(out), version: v + 1 };
+  }
+  return out;
+}
 
 /** Saved state of the systems outside World (each system validates its own part). */
 export interface WorldExtras {
@@ -57,7 +74,7 @@ export interface LoadedWorld {
   replacedVersion?: number;
 }
 
-/** Thrown by parseWorldFile for a readable file in an older format (before WORLD_FILE_VERSION). */
+/** Thrown by parseWorldFile for a readable file in a format too old to migrate (before OLDEST_MIGRATED). */
 class OldFormatError extends Error {
   constructor(readonly version: number) {
     super(`save format v${version}`);
@@ -70,11 +87,12 @@ function newWorld(seed: number, replacedVersion?: number): LoadedWorld {
   return { world, players: new Map(), extras: {}, source: 'new', version: WORLD_FILE_VERSION, generated, replacedVersion };
 }
 
-function parseWorldFile(text: string): Omit<LoadedWorld, 'source'> {
-  const data = JSON.parse(text) as WorldFile;
-  if (!data || typeof data !== 'object') throw new Error('not an object');
-  const fileVersion = typeof data.version === 'number' ? data.version : 1;
-  if (fileVersion < WORLD_FILE_VERSION) throw new OldFormatError(fileVersion);
+export function parseWorldFile(text: string): Omit<LoadedWorld, 'source'> {
+  const raw = JSON.parse(text) as RawWorld;
+  if (!raw || typeof raw !== 'object') throw new Error('not an object');
+  const fileVersion = typeof raw.version === 'number' ? raw.version : 1;
+  if (fileVersion < OLDEST_MIGRATED) throw new OldFormatError(fileVersion);
+  const data = migrateWorld(raw, fileVersion) as unknown as WorldFile;
   const world = World.fromSave(data, generateMap(data.seed, data.w, data.h));
   const players = new Map<string, Player>();
   for (const [key, raw] of Object.entries(data.players ?? {})) {

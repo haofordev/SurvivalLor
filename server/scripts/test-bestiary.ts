@@ -343,6 +343,8 @@ check('charger (sea serpent): telegraphs a line, rushes, hits and pushes the tar
   // Kept at 6.5 tiles until it charges (it would walk up to melee otherwise).
   sim(8, () => {
     if (m.rush) return true;
+    m.x = arena.x; // chasing would carry both out of the arena, into whatever stands there
+    m.y = arena.y;
     A.p.x = m.x + 6.5;
     A.p.y = m.y;
     return false;

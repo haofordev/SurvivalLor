@@ -25,6 +25,7 @@ import { displayName } from './auth';
 import type { Game, Session } from './game';
 import { log } from './log';
 import { refreshPower, type Player } from './players';
+import { onDungeonFloor } from './rooms';
 import { isInt, isItemId, parseSlot } from './util';
 
 interface Invite {
@@ -155,9 +156,12 @@ export class TradeSystem {
       if (pl.cls) e.cls = pl.cls;
       const n = e.nick ?? e.name;
       if (on) {
-        // Distances only between two players in the open world; someone in a dungeon shows its floor instead.
-        if (pl.dungeon) e.dungeon = pl.dungeon.floor;
-        const d = pl === p ? 0 : pl.dungeon || p.dungeon ? Infinity : Math.round(Math.hypot(pl.x - p.x, pl.y - p.y));
+        // Distances only outside dungeons (someone in a building counts as at its door); a dungeon shows its floor instead.
+        const deep = onDungeonFloor(game, pl);
+        if (deep) e.dungeon = pl.dungeon!.floor;
+        const at = game.rooms.worldPos(pl);
+        const me = game.rooms.worldPos(p);
+        const d = pl === p ? 0 : deep || onDungeonFloor(game, p) ? Infinity : Math.round(Math.hypot(at.x - me.x, at.y - me.y));
         if (Number.isFinite(d)) e.dist = d;
         online.push({ e, d, n });
       } else offline.push({ e, n });

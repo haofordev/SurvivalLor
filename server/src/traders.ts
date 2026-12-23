@@ -130,8 +130,7 @@ export class TraderSystem {
   }
 
   private inRange(p: Player, info: TraderInfo): boolean {
-    const at = this.game.npcs.at(info.site); // living NPCs walk (npcAi.ts)
-    return !p.dungeon && !this.game.npcs.hidden(info.site) && Math.hypot(p.x - at.x, p.y - at.y) <= NPC_TALK_RANGE + RANGE_SLACK;
+    return !this.game.npcs.hidden(info.site) && this.game.npcs.dist(p, info.site) <= NPC_TALK_RANGE + RANGE_SLACK; // living NPCs walk (npcAi.ts)
   }
 
   /** The nearest trader within talk range of p, if any. */
@@ -139,8 +138,7 @@ export class TraderSystem {
     let best: TraderInfo | undefined;
     let bd = Infinity;
     for (const t of this.traders().values()) {
-      const at = this.game.npcs.at(t.site);
-      const d = Math.hypot(p.x - at.x, p.y - at.y);
+      const d = this.game.npcs.dist(p, t.site);
       if (d < bd && this.inRange(p, t)) {
         bd = d;
         best = t;

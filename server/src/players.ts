@@ -895,18 +895,11 @@ export function spotFree(world: PlayerMap, x: number, y: number, mover?: Mover):
 
 /**
  * Movement rules of a player (rework phase 5; the client builds the same in Game.refreshMover): a boat in the bag lets
- * them on deep water, the items they carry open LockedDoors whose key they hold, and their level opens ZoneGate tiles
+ * them on deep water, and their level opens ZoneGate tiles
  * (zones.ts gateLevelAt). Without a mover (teleports, respawns, spawn points) no one is put on water, a gate or a door.
  */
 export function moverOf(p: Player): Mover {
-  const keys: ItemId[] = [];
-  let boat = false;
-  for (const s of p.inv) {
-    if (!s) continue;
-    if (s.item === BOAT_ITEM) boat = true;
-    if (!keys.includes(s.item)) keys.push(s.item);
-  }
-  return { boat, keys, level: p.level };
+  return { boat: p.inv.some((s) => s?.item === BOAT_ITEM), level: p.level };
 }
 
 /** Nearest free tile center to (x, y), searching rings outward. */

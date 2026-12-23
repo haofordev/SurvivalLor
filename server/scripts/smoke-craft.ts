@@ -6,6 +6,7 @@
  */
 import {
   BUILDINGS,
+  HOUSE_LEVELS,
   STATION_RANGE,
   adjustedBuildCost,
   stationMaxHp,
@@ -15,7 +16,7 @@ import {
   type ItemId,
   type SelfState,
 } from '../../shared/index';
-import { ADMIN_PASSWORD, Client, assert, createAccount, login, planPath, selfEffects, sleep, startServer, step, stopServer, walkPath } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, createAccount, enterHouse, leaveHouse, login, placeInside, selfEffects, sleep, startServer, step, stopServer, walkToFurniture } from './smoke-lib';
 
 export interface CraftModeContext {
   /** The server's current data dir (for the restart). */
@@ -62,19 +63,8 @@ export async function craftMode(ctx: CraftModeContext): Promise<void> {
   }
   async function build(type: CraftStation): Promise<BuildingState> {
     await topUp(adjustedBuildCost(BUILDINGS[type].cost, selfEffects(pl.me!)));
-    for (let r = 1; r <= 2; r++) {
-      for (let k = 0; k < 8; k++) {
-        const x = Math.floor(pl.pos.x + Math.cos((k * Math.PI) / 4) * r * 1.2);
-        const y = Math.floor(pl.pos.y + Math.sin((k * Math.PI) / 4) * r * 1.2);
-        const mark = pl.mark();
-        pl.send({ t: 'build', type, x, y });
-        const b = await pl.waitFor('building', (m) => m.b.type === type && m.b.x === x && m.b.y === y, { since: mark, timeout: 700 }).then((m) => m.b, () => null);
-        if (b) return b;
-      }
-    }
-    throw new Error(`no place for ${type}`);
+    return placeInside(pl, type);
   }
-  const far = (b: BuildingState, x: number, y: number) => Math.hypot(b.x + 0.5 - x, b.y + 0.5 - y);
 
   await step('craft: a new character builds a workbench and a forge (level 1, not in the state) and makes 3 bandages at once', async () => {
     await openAdmin('admin-craft');
@@ -85,6 +75,14 @@ export async function craftMode(ctx: CraftModeContext): Promise<void> {
     await topUp({ fiber: 18 });
     const alone = await expectToast(() => pl.send({ t: 'craft', recipe: 'bandage' }), /Đứng gần Bàn chế tạo/);
     bench = await build('workbench');
+    // A forge needs a house of level 2 (character level 4).
+    admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: HOUSE_LEVELS[2].level });
+    await pl.waitMe((me) => me.level === HOUSE_LEVELS[2].level);
+    await topUp(HOUSE_LEVELS[2].cost);
+    const hm = pl.mark();
+    pl.send({ t: 'houseUpgrade' });
+    const grown = await pl.waitFor('interior', (m) => m.v.level === 2, { since: hm });
+    assert(grown.terrain, 'no new layout');
     forge = await build('forge');
     assert(bench.lvl === undefined && forge.lvl === undefined && forge.maxHp === stationMaxHp('forge', 1), `levels ${bench.lvl} ${forge.lvl}`);
     await topUp({ fiber: 18 });
@@ -97,16 +95,12 @@ export async function craftMode(ctx: CraftModeContext): Promise<void> {
   });
 
   await step('craft: refused away from the building; back at it, it works', async () => {
-    const back = { x: Math.floor(pl.pos.x), y: Math.floor(pl.pos.y) };
-    const out = planPath(pl.world!, pl.pos.x, pl.pos.y, (tx, ty) => far(bench, tx + 0.5, ty + 0.5) > STATION_RANGE + 1);
-    assert(out, 'no way out');
-    await walkPath(pl, out);
+    await leaveHouse(pl);
     await topUp({ fiber: 6 });
     const refused = await expectToast(() => pl.send({ t: 'craft', recipe: 'bandage' }), /Đứng gần Bàn chế tạo/);
     const up = await expectToast(() => pl.send({ t: 'stationUpgrade', id: bench.id }), /Đứng gần Bàn chế tạo hơn/);
-    const home = planPath(pl.world!, pl.pos.x, pl.pos.y, (tx, ty) => tx === back.x && ty === back.y);
-    assert(home, 'no way back');
-    await walkPath(pl, home);
+    await enterHouse(pl);
+    await walkToFurniture(pl, bench);
     const mark = pl.mark();
     pl.send({ t: 'craft', recipe: 'bandage' });
     await pl.waitMe((me) => count(me, 'bandage') === 4, { since: mark });
@@ -115,6 +109,7 @@ export async function craftMode(ctx: CraftModeContext): Promise<void> {
 
   await step('craft: the forge goes to level 2 (character level first, then the cost); iron melts there', async () => {
     const cost = stationUpgradeCost('forge', 2)!;
+    await walkToFurniture(pl, forge);
     admin.send({ t: 'admin', cmd: 'setLevel', name: USER, level: 3 });
     await pl.waitMe((me) => me.level === 3);
     await topUp(cost);
@@ -144,7 +139,11 @@ export async function craftMode(ctx: CraftModeContext): Promise<void> {
     await startServer(ctx.dataDir);
     await openAdmin('admin-craft2');
     pl = track(await Client.open(await login(USER, PASS), `${USER}2`));
-    const wel = await pl.waitFor('welcome', () => true, { timeout: 10_000 });
+    await pl.waitFor('welcome', () => true, { timeout: 10_000 });
+    const m1 = pl.mark();
+    await enterHouse(pl);
+    const wel = await pl.waitFor('welcome', (m) => !!m.interior, { since: m1 });
+    await walkToFurniture(pl, forge);
     const b = wel.buildings.find((x) => x.id === forge.id);
     const w = wel.buildings.find((x) => x.id === bench.id);
     assert(b?.lvl === 2 && b.maxHp === stationMaxHp('forge', 2) && w && w.lvl === undefined, `forge ${JSON.stringify(b)}`);

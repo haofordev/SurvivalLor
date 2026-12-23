@@ -867,9 +867,9 @@ function testSeed(seed: number): void {
     const b = world.buildingObjAt(t.x, t.y);
     return b && b.type === type && b.ownerKey === c.p.key ? b : undefined;
   };
-  /** Removes every non-core building of A and B (tests leave the land as they found it). */
+  /** Removes every outdoor building of A and B except their houses (tests leave the land as they found it). */
   const clearBuilt = () => {
-    for (const b of [...world.buildings.values()]) if (b.type !== 'core' && (b.ownerKey === A.p.key || b.ownerKey === B.p.key)) removeBuilding(game, b);
+    for (const b of [...world.buildings.values()]) if (b.type !== 'core' && !b.room && (b.ownerKey === A.p.key || b.ownerKey === B.p.key)) removeBuilding(game, b);
   };
   const toastsAt = (c: Client, mark: number) => c.msgs.slice(mark).filter((m): m is Extract<S2C, { t: 'toast' }> => m.t === 'toast').map((m) => m.text);
 
@@ -942,7 +942,7 @@ function testSeed(seed: number): void {
     // BUILD_LIMIT (the count faked: 400 walls are slow).
     const realCount = world.buildingCount;
     try {
-      world.buildingCount = () => BUILD_LIMIT + 1;
+      world.buildingCount = () => BUILD_LIMIT + 2; // + house and home chest
       assert((placementError(game, A.p, 'wall_wood', t4.x, t4.y) ?? '').includes(String(BUILD_LIMIT)), 'limit not enforced');
     } finally {
       world.buildingCount = realCount;
@@ -1029,11 +1029,11 @@ function testSeed(seed: number): void {
     clearBuilt();
     world.day = 2;
     setNight(game, true);
-    // A ring of strong walls 2 tiles around A's core (tiles the terrain already blocks stay as they are).
+    // A ring of strong walls 4 tiles around A's house (tiles the terrain already blocks stay as they are).
     const walls: Building[] = [];
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== 2) continue;
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== 4) continue;
         const tx = ha.x + dx;
         const ty = ha.y + dy;
         if (world.buildingObjAt(tx, ty) || tileBlocked(world, tx, ty, true)) continue;
@@ -1047,7 +1047,7 @@ function testSeed(seed: number): void {
     const away = spotAround(game, ha, HOME_CLAIM_RADIUS + 20, HOME_CLAIM_RADIUS + 30);
     A.p.x = away.x;
     A.p.y = away.y;
-    const out = spotAround(game, ha, 6, 9);
+    const out = spotAround(game, ha, 7, 10);
     const z = addMonster(game, 'zombie', out.x, out.y, { raidCoreId: ha.id });
     z.hp = z.maxHp = 1e6;
     assert(monsterState(z, world.simTime).raid === ha.id, 'raider not marked');

@@ -15,20 +15,19 @@ export class PlacementGhost {
   private readonly poly: SVGPolygonElement;
   private readonly icon = el('div', { class: 'place-icon' });
   private readonly label = el('div', { class: 'place-label' });
-  private readonly bar = el('div', { class: 'place-bar' });
 
   constructor() {
     this.svg = document.createElementNS(SVG_NS, 'svg');
     this.svg.setAttribute('class', 'place-svg');
     this.poly = document.createElementNS(SVG_NS, 'polygon');
     this.svg.append(this.poly);
-    this.root = el('div', { class: 'place-layer hidden' }, [this.svg as unknown as HTMLElement, this.icon, this.label, this.bar]);
+    this.root = el('div', { class: 'place-layer hidden' }, [this.svg as unknown as HTMLElement, this.icon, this.label]);
   }
 
-  show(type: BuildingType): void {
+  /** `picture`: the renderer draws the piece itself (rooms), no emoji on top. */
+  show(type: BuildingType, picture = false): void {
     const d = BUILDINGS[type];
-    this.icon.textContent = d.icon;
-    this.bar.textContent = `🏗 Đặt ${d.name}: chuột trái đặt · chuột phải / Esc hủy`;
+    this.icon.textContent = picture ? '' : d.icon;
     this.root.classList.remove('hidden');
   }
 
@@ -36,7 +35,7 @@ export class PlacementGhost {
     this.root.classList.add('hidden');
   }
 
-  /** corners: the tile's 4 ground corners in CSS px (canvas space); null = cursor off the map. */
+  /** corners: the footprint's 4 ground corners in CSS px (canvas space); null = cursor off the map. */
   update(corners: [number, number][] | null, ok: boolean, reason: string): void {
     if (!corners) {
       this.poly.setAttribute('points', '');

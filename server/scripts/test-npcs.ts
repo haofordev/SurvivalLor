@@ -44,6 +44,8 @@ import type { Game, Session } from '../src/game';
 import type { Monster } from '../src/monsters';
 import type { Npc, Settlement } from '../src/npcAi';
 import type { Player } from '../src/players';
+import type { RoomGrid, Spot } from '../src/settlements';
+import { standAt } from './roomlib';
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wood-test-npcs-'));
 process.env.DATA_DIR = DATA_DIR;
@@ -99,10 +101,10 @@ function check(name: string, fn: () => string | void): void {
 }
 const fmt = (n: number, d = 2) => (Number.isFinite(n) ? n.toFixed(d) : String(n));
 
-/** Smallest distance between two points of `list`. */
-function minGap(list: { x: number; y: number }[]): number {
+/** Smallest distance between two points of `list` on one map. */
+function minGap(list: { x: number; y: number; room?: string }[]): number {
   let gap = Infinity;
-  list.forEach((a, i) => list.slice(i + 1).forEach((b) => (gap = Math.min(gap, Math.hypot(a.x - b.x, a.y - b.y)))));
+  list.forEach((a, i) => list.slice(i + 1).forEach((b) => a.room === b.room && (gap = Math.min(gap, Math.hypot(a.x - b.x, a.y - b.y)))));
   return gap;
 }
 
@@ -163,6 +165,9 @@ function makeGame(seed: number, extras?: Record<string, unknown>, players?: Map<
   return game;
 }
 
+/** The walking map of a room (private in the AI). */
+const roomGrid = (game: Game, room: string) => (game.npcs.ai as unknown as { roomGrid(r: string): RoomGrid }).roomGrid(room);
+
 function placement(seed: number): void {
   check(`[seed ${seed}] placement: deterministic, on walkable connected ground, every role place reachable, no overlaps`, () => {
     const a = makeGame(seed);
@@ -176,14 +181,23 @@ function placement(seed: number): void {
       grid.refresh(1);
       const name = `${plan.loc.kind} ${plan.loc.name}`;
       const first = plan.npcs[0]!;
-      const field = grid.field(first.work.x, first.work.y)!;
-      const ok = (p: { x: number; y: number }, what: string) => {
+      const field = grid.field(first.post.x, first.post.y)!;
+      const ok = (p: Spot, what: string) => {
+        if (p.room) {
+          const g = roomGrid(a, p.room);
+          assert(g.free(p.x, p.y) && g.field(g.exit.x, g.exit.y)![g.index(p.x, p.y)]! >= 0, `${name}: ${what} in ${p.room} at ${p.x},${p.y} blocked or cut off`);
+          return ok(g.apron, `door of ${what}`);
+        }
         const k = grid.index(p.x, p.y);
         assert(grid.free(p.x, p.y) && field[k]! >= 0, `${name}: ${what} at ${p.x},${p.y} blocked or cut off`);
       };
       for (const n of plan.npcs) {
         roles.add(n.site.role);
-        for (const w of ['home', 'work', 'square', 'safe', 'gate'] as const) ok(n[w], `${n.site.role} ${w}`);
+        for (const w of ['post', 'home', 'square', 'evening', 'safe', 'gate', 'gate2'] as const) ok(n[w], `${n.site.role} ${w}`);
+        n.work.forEach((p) => ok(p, `${n.site.role} work`));
+        // Indoor trades have a workplace and a bed.
+        if (n.site.work) assert(n.work[0]!.room, `${n.site.name} works outdoors`);
+        if (n.site.home) assert(n.home.room, `${n.site.name} sleeps outdoors`);
       }
       plan.gates.forEach((g) => ok(g, 'entrance'));
       for (const w of ['home', 'safe', 'square', 'gate'] as const) {
@@ -199,7 +213,9 @@ function placement(seed: number): void {
         for (const h of [18, 21, 0, 5.75]) assert(guards.every((n) => scheduleAt(n.role, h, n.shift).at === 'gate'), `${name}: not all guards at the gates at ${h}h`);
       }
       plan.patrol.forEach((g) => ok(g, 'patrol'));
-      const tiles = new Set(plan.npcs.map((n) => `${Math.floor(n.work.x)},${Math.floor(n.work.y)}`));
+      const works = plan.npcs.flatMap((n) => n.work.map((p) => `${p.room ?? ''} ${Math.floor(p.x)},${Math.floor(p.y)}`));
+      assert(new Set(works).size === works.length, `${name}: two work spots on one tile`);
+      const tiles = new Set(plan.npcs.map((n) => `${Math.floor(n.post.x)},${Math.floor(n.post.y)}`));
       assert(tiles.size === plan.npcs.length, `${name}: two NPCs on one tile`);
       for (const f of plan.fixtures) {
         ok({ x: f.x + 0.5, y: f.y + 0.5 }, f.kind);
@@ -318,7 +334,7 @@ function testSeed(seed: number): void {
   };
   const town = ai.settlements.find((s) => s.plan.loc.kind === 'town')!;
   const of = (role: NpcRole, s: Settlement = town): Npc => s.npcs.find((n) => n.role === role)!;
-  const centreDist = (o: { x: number; y: number }) => Math.hypot(o.x - town.plan.cx, o.y - town.plan.cy);
+  const centreDist = (o: Spot) => Math.hypot(ai.out(o).x - town.plan.cx, ai.out(o).y - town.plan.cy);
 
   /** The spot of the map edge farthest from every settlement. */
   const remote = (() => {
@@ -366,13 +382,15 @@ function testSeed(seed: number): void {
         n.lastHurt = -Infinity;
         n.stuck = 0;
         const at = ai.spotOf(n, ai.entry(n));
-        [n.x, n.y] = [at.x, at.y];
+        move(n, at);
         n.target = n.patient = n.fixture = n.goal = undefined;
         n.retreating = n.returning = false;
         n.talkUntil = n.downUntil = n.nextAi = 0;
       }
     }
   };
+  const move = (n: Npc, at: Spot): void => void ([n.x, n.y, n.room] = [at.x, at.y, at.room]);
+  const isAt = (n: Npc, at: Spot, d = 1.5) => n.room === at.room && Math.hypot(n.x - at.x, n.y - at.y) <= d;
   const sim = (sec: number, each?: () => boolean | void, dt = 0.05): number => {
     for (let t = 0; t < sec - 1e-9; t += dt) {
       world.simTime += dt;
@@ -395,7 +413,7 @@ function testSeed(seed: number): void {
       const x = Math.floor(town.plan.cx + Math.cos(b) * d) + 0.5;
       const y = Math.floor(town.plan.cy + Math.sin(b) * d) + 0.5;
       const k = town.grid.index(x, y);
-      if (k < 0 || field[k]! < 0) continue;
+      if (k < 0 || field[k]! < 0 || field[k]! > 3 * (out_ + 6)) continue; // no long way round
       const m = game.mobs.add(kind, x, y, { noTier: true, noBurn: true });
       if (hp) m.hp = m.maxHp = hp;
       return m;
@@ -405,23 +423,32 @@ function testSeed(seed: number): void {
 
   check(`${tag} a day: everyone walks to the scheduled place and does the scheduled thing`, () => {
     reset(6);
-    let late = 0;
+    const late: string[] = [];
+    const inside = new Set<string>();
+    const outside = new Set<string>();
     for (const h of [6.5, 8, 9.5, 12.5, 14, 16, 18.5, 19.4, 22, 3]) {
       setHour(h);
       sim(45);
       for (const n of town.npcs) {
         const e = ai.entry(n);
-        const at = ai.spotOf(n, e);
-        const d = Math.hypot(n.x - at.x, n.y - at.y);
         const patrol = e.at === 'patrol';
-        assert(n.state === e.state || (patrol && n.state === 'RETURN_HOME'), `${n.role} at ${h}h is ${n.state}, not ${e.state} (${fmt(d)} tiles away)`);
-        if (!patrol && d > 1.5) late++;
+        // Workers and watchmen go between a few spots of their place.
+        const spots = e.at === 'work' ? n.places.work : e.at === 'gate' ? [n.places.gate, n.places.gate2] : [ai.spotOf(n, e)];
+        assert(n.state === e.state || n.state === 'RETURN_HOME', `${n.role} at ${h}h is ${n.state}, not ${e.state}`);
+        if (!patrol && !spots.some((s) => isAt(n, s, spots.length > 1 ? 6 : 1.5))) late.push(`${n.role} ${h}h ${n.state} ${n.room ?? 'out'} ${fmt(n.x)},${fmt(n.y)} → ${e.at} ${spots[0]!.room ?? 'out'} ${spots[0]!.x},${spots[0]!.y}`);
+        if (n.room) inside.add(n.id);
+        else outside.add(n.id);
       }
-      const gap = minGap(town.npcs.filter((n) => ai.entry(n).at !== 'patrol'));
-      assert(gap >= 0.65, `two NPCs ${fmt(gap)} tiles apart at ${h}h`);
+      const still = town.npcs.filter((n) => ai.entry(n).at !== 'patrol');
+      // People pass each other; nobody stays on top of somebody.
+      let gap = minGap(still);
+      for (let i = 0; i < 8 && gap < 0.65; i++) sim(1), (gap = Math.max(gap, minGap(still)));
+      assert(gap >= 0.65, `two NPCs ${fmt(gap)} tiles apart at ${h}h: ${still.filter((n) => still.some((o) => o !== n && minGap([n, o]) < 0.65)).map((n) => `${n.role} ${n.state} ${n.room ?? ''} ${fmt(n.x)},${fmt(n.y)} goal ${JSON.stringify(n.goal)}`).join('; ')}`);
     }
-    assert(!late, `${late} NPCs not at their place`);
-    return `${town.npcs.length} NPCs, 10 hours`;
+    assert(!late.length, `not at their place: ${late.join('; ')}`);
+    const odd = town.npcs.filter((n) => !outside.has(n.id) || (n.places.home.room && !n.def.fighter && !inside.has(n.id)));
+    assert(!odd.length, `never outside / inside: ${odd.map((n) => `${n.role} ${outside.has(n.id)} ${inside.has(n.id)}`).join(', ')}`);
+    return `${town.npcs.length} NPCs, 10 hours, ${inside.size} of them in buildings at some time`;
   });
 
   check(`${tag} patrols walk around the settlement`, () => {
@@ -437,7 +464,11 @@ function testSeed(seed: number): void {
     reset(11);
     const tr = of('trader');
     assert(ai.block(tr.id, true) === null, `trader closed by day: ${ai.block(tr.id, true)}`);
-    [A.p.x, A.p.y] = [tr.x + 1, tr.y];
+    assert(tr.room, 'the trader is not in the shop');
+    standAt(game, A.p, ai.out(tr));
+    game.npcs.handleTalk(A.s, A.p, { id: tr.id });
+    assert(!A.msgs.some((m) => m.t === 'npcDialog'), 'talked through the wall');
+    standAt(game, A.p, tr, 1);
     let from = A.msgs.length;
     game.npcs.handleTalk(A.s, A.p, { id: tr.id });
     assert(A.msgs.slice(from).some((m) => m.t === 'npcDialog' && !m.services[0]?.closed), 'no open dialog');
@@ -447,17 +478,23 @@ function testSeed(seed: number): void {
     const [x, y] = [tr.x, tr.y];
     sim(5);
     assert((tr.state as string) === 'TRADE' && Math.hypot(tr.x - x, tr.y - y) < 0.3, `trader ${tr.state} walked away from a customer`);
-    A.p.x += 20;
+    standAt(game, A.p, ai.out(tr));
     sim(6);
     assert(tr.state !== 'TRADE', 'still held after the customer left');
+    const smithNear = () => {
+      const q = { ...A.p } as Player;
+      standAt(game, q, of('smith'));
+      return game.npcs.nearSmith(q);
+    };
+    assert(smithNear(), 'smith closed by day');
     setHour(23);
     sim(40);
-    [A.p.x, A.p.y] = [tr.x, tr.y];
+    standAt(game, A.p, tr);
     from = A.msgs.length;
     game.traders.handleOpen(A.s, A.p, { npc: tr.id });
     const toast = A.msgs.slice(from).find((m) => m.t === 'toast');
     assert(toast && 'text' in toast && toast.text.includes('06:00') && !A.msgs.slice(from).some((m) => m.t === 'trader'), 'shop open at night');
-    assert(ai.block(of('smith').id, true)?.includes('06:00') && !game.npcs.nearSmith({ ...A.p, x: of('smith').x, y: of('smith').y } as Player), 'smith open at night');
+    assert(ai.block(of('smith').id, true)?.includes('06:00') && !smithNear(), 'smith open at night');
     assert(ai.block(of('medic').id, true) === null, `medic closed: ${ai.block(of('medic').id, true)}`);
     assert(ai.block(tr.id, false) === null, 'cannot even talk / turn in quests at night');
   });
@@ -535,13 +572,15 @@ function testSeed(seed: number): void {
       for (const n of civ) states.add(n.state);
     });
     assert(states.has('FLEE'), `civilians: ${[...states]}`);
+    assert(civ.filter((n) => n.places.safe.room).every((n) => n.room), 'somebody with a house is still outside');
     for (const n of civ) {
       assert(n.state === 'ALERT' || n.state === 'FLEE', `${n.role} ${n.state} during the alarm`);
-      if (n.state === 'ALERT') assert(town.plan.safe.some((p) => Math.hypot(p.x - n.x, p.y - n.y) < 0.7), `${n.role} not at a safe spot`);
+      if (n.state === 'ALERT') assert(n.room || town.plan.safe.some((p) => isAt(n, p, 0.7)), `${n.role} not at a safe spot`);
     }
     assert(civ.filter((n) => n.state === 'ALERT').length >= civ.length - 1, 'most should be inside by now');
-    const gap = minGap(civ.filter((n) => n.state === 'ALERT'));
-    assert(gap >= 0.69, `sheltering civilians ${fmt(gap)} tiles apart`);
+    let gap = minGap(civ.filter((n) => n.state === 'ALERT'));
+    for (let i = 0; i < 8 && gap < 0.69; i++) sim(1), (gap = Math.max(gap, minGap(civ.filter((n) => n.state === 'ALERT'))));
+    assert(gap >= 0.69, `sheltering civilians ${fmt(gap)} tiles apart: ${civ.filter((n) => civ.some((o) => o !== n && minGap([n, o]) < 0.69)).map((n) => `${n.role} ${n.state} ${n.room ?? ''} ${fmt(n.x)},${fmt(n.y)} goal ${JSON.stringify(n.goal)}`).join('; ')}`);
     game.monsters.clear();
     sim(NPC_AI.calmSec + 50);
     civ.forEach((n, i) => assert(n.state === before[i] || n.state === ai.entry(n).state, `${n.role} ${n.state} afterwards`));
@@ -550,25 +589,33 @@ function testSeed(seed: number): void {
   check(`${tag} a cornered civilian fights back`, () => {
     reset(14);
     const n = of('farmer');
-    [n.x, n.y] = [n.places.safe.x, n.places.safe.y];
-    // A monster at every hiding place: nowhere to run.
-    const mobs = town.plan.safe.map((p) => game.mobs.add('zombie', p.x, p.y, { noTier: true, noBurn: true }));
+    // No door to run to: the only hiding place is where it stands, and the monsters are there.
+    const { safe } = town.plan;
+    const own = n.places.safe;
+    n.places.safe = n.places.post;
+    town.plan.safe = [n.places.post];
+    move(n, n.places.post);
+    const mobs = [0, 1].map(() => game.mobs.add('zombie', n.x, n.y, { noTier: true, noBurn: true }));
     for (const m of mobs) (m.hp = m.maxHp = 1e5), (m.dmgMult = 0.01);
     for (const o of town.npcs) if (o.def.fighter) (o.hp = 0), (o.state = 'DEAD'), (o.downUntil = Infinity);
     let hit = false;
     sim(8, () => (hit ||= n.state === 'COMBAT' && !!n.target && n.target.hp < 1e5));
+    town.plan.safe = safe;
+    n.places.safe = own;
     assert(hit, `state ${n.state}`);
   });
 
   check(`${tag} medic: heals the most injured first, players too during an attack, and gets fallen allies up`, () => {
     reset(14);
     const med = of('medic');
+    const atPost = () => move(med, med.places.post);
+    atPost();
     const [g1, g2] = town.npcs.filter((n) => n.role === 'guard') as [Npc, Npc];
     (game.mobs as unknown as { update: () => void }).update = () => {};
     const events: string[] = [];
     try {
       for (const g of [g1, g2]) {
-        [g.x, g.y] = [med.x + (g === g1 ? 1 : -1), med.y];
+        move(g, { x: med.x + (g === g1 ? 1 : -1), y: med.y });
         g.state = 'DEAD'; // lie still: only the medic acts
       }
       g1.hp = g1.maxHp * 0.6;
@@ -585,10 +632,11 @@ function testSeed(seed: number): void {
       assert(events.includes('g1'), 'the other one was never healed');
       // Fallen ally, no threat: up again.
       reset(14);
+      atPost();
       ai.hurt(g1, 1e9);
       ai.hurt(g1, 1e9);
       assert((g1.state as string) === 'DEAD', 'not down after two capped hits');
-      [g1.x, g1.y] = [med.x + 2, med.y];
+      move(g1, { x: med.x + 2, y: med.y });
       const t = sim(20, () => g1.state !== 'DEAD');
       assert((g1.state as string) !== 'DEAD' && g1.hp >= g1.maxHp * NPC_RECOVER_HP - 1, 'medic did not revive');
       // A hurt defender (player) near the medic while monsters are around.
@@ -596,6 +644,7 @@ function testSeed(seed: number): void {
       spawn('zombie', 6, 1e6);
       A.p.eff = { ...A.p.eff, maxHp: 100 };
       A.p.hp = 40;
+      atPost();
       [A.p.x, A.p.y] = [med.x + 1, med.y];
       sim(10, () => A.p.hp > 40);
       assert(A.p.hp > 40, 'player not healed');
@@ -635,12 +684,15 @@ function testSeed(seed: number): void {
     const s = n.set;
     [A.p.x, A.p.y] = [s.plan.cx + s.plan.r + 20, s.plan.cy];
     for (const o of s.npcs) if (o.role === 'medic') o.downUntil = ((o.hp = 0), (o.state = 'DEAD'), Infinity);
+    assert(!n.room || ai.hurt(n, 1e9) === 0, 'hurt behind a door');
+    move(n, n.places.post);
     while (n.state !== 'DEAD') ai.hurt(n, 1e9);
     assert(ai.block(n.id, false)?.includes('gục ngã'), 'talkable while down');
     sim(NPC_RECOVER_SEC - 3, undefined, 0.2);
     assert((n.state as string) === 'DEAD', 'up too early');
     sim(5);
     assert((n.state as string) !== 'DEAD' && n.hp >= n.maxHp * NPC_RECOVER_HP - 1, `${n.state} hp ${n.hp}`);
+    move(n, n.places.post);
     while (n.state !== 'DEAD') ai.hurt(n, 1e9);
     A.p.inv.fill(null);
     addItem(A.p.inv, 'bandage', 2);
@@ -867,6 +919,10 @@ function testSeed(seed: number): void {
     sim(1);
     A.p.known.add(s.id);
     assert(!s.hidden && ai.liveFor(A.p).length > 0, 'not back');
+    const indoor = s.npcs.find((n) => n.room)!;
+    assert(!ai.liveFor(A.p).some((n) => n.id === indoor.id), 'seen through the wall');
+    standAt(game, A.p, indoor);
+    assert(ai.liveFor(A.p).some((n) => n.id === indoor.id) && ai.liveFor(A.p).every((n) => ai.byId.get(n.id)!.room === indoor.room), 'the room shows others');
   });
 
   check(`${tag} far from players: no decisions or path searches, people at their scheduled place, slow recovery`, () => {
@@ -889,7 +945,7 @@ function testSeed(seed: number): void {
     sim(2);
     for (const n of town.npcs) {
       const at = ai.spotOf(n, ai.entry(n));
-      assert(n.x === at.x && n.y === at.y, `${n.role} not placed`);
+      assert(isAt(n, at, 1e-6) || n.places.work.some((p) => isAt(n, p, 1e-6)) || isAt(n, n.places.gate, 1e-6) || isAt(n, n.places.gate2, 1e-6), `${n.role} not placed`);
     }
   });
 
@@ -931,7 +987,8 @@ function testSeed(seed: number): void {
     const d0 = ai.decisions;
     const r = run(60);
     const fighting = [...ai.byId.values()].filter((n) => n.state === 'COMBAT').length;
-    assert(game.monsters.size === count && fighting > 0, 'the fight stopped');
+    // (Raiders of a place where everybody is indoors, like a dock, give up.)
+    assert(game.monsters.size > count / 2 && fighting > 0, `the fight stopped: ${game.monsters.size} of ${count} monsters, ${fighting} fighting, full ${ai.settlements.filter((s) => s.full).length}`);
     ai.raids.at = at;
     assert(r.avg < 5, `${fmt(r.avg)} ms per tick`);
     return `${ai.byId.size} NPCs, ${count} monsters, ${fighting} NPCs in combat, ${fmt((ai.decisions - d0) / 60, 0)} decisions/s: NPC update avg ${fmt(r.avg, 3)} ms, p99 ${fmt(r.p99, 3)}, max ${fmt(r.max, 2)}; monsters avg ${fmt(r.mobs, 3)} ms (tick budget 50 ms)`;

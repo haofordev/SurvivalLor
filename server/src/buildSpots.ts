@@ -1,6 +1,6 @@
 /**
  * The places shared/buildRules.ts keeps free of buildings, from the server's atlas (agent W 2026-12-18): NPCs, lair
- * entrances and dungeon gates, lore notes and every chest spot, mountain passes, settlement no-build circles.
+ * entrances and dungeon gates, lore notes and every chest spot outdoors, door steps, mountain passes, settlement no-build circles.
  * The static part is computed once per atlas.
  */
 import { NO_BUILD_KINDS, NO_BUILD_MARGIN, type BuildCircle, type BuildPoint, type BuildSpots } from '../../shared/index';
@@ -11,6 +11,7 @@ interface StaticSpots {
   npcs: BuildPoint[];
   lairs: BuildPoint[];
   spots: BuildPoint[];
+  doors: BuildPoint[];
   passes: BuildCircle[];
   zones: BuildCircle[];
 }
@@ -26,7 +27,9 @@ function staticSpots(atlas: Atlas): StaticSpots {
   s = {
     npcs: atlas.npcs.map((n) => ({ x: n.x, y: n.y })),
     lairs: atlas.lairs.map((l) => ({ x: l.x + 0.5, y: l.y + 0.5 })),
-    spots: [...atlas.notes.map((n) => ({ x: n.x, y: n.y })), ...Object.values(atlas.chestSpots ?? {}).flat()],
+    // Outdoors only: the ones with `site` stand in rooms.
+    spots: [...atlas.notes, ...Object.values(atlas.chestSpots ?? {}).flat()].filter((n) => !n.site).map((n) => ({ x: n.x, y: n.y })),
+    doors: atlas.sites.map((b) => b.apron),
     passes: atlas.locations.filter((l) => l.kind === 'pass').map((l) => ({ x: l.x, y: l.y, r: l.r })),
     zones: atlas.locations.filter((l) => NO_BUILD_KINDS.includes(l.kind)).map((l) => ({ x: l.x, y: l.y, r: l.r + NO_BUILD_MARGIN })),
   };
@@ -43,6 +46,7 @@ export function buildSpotsOf(game: Game): BuildSpots {
     npcs: st?.npcs ?? [],
     entrances: [...(st?.lairs ?? []), ...gates], // a cleared lair's gate stands by its entrance
     spots: st?.spots ?? [],
+    doors: st?.doors ?? [],
     passes: st?.passes ?? [],
     zones: st?.zones ?? [],
     fixtures: [...game.npcs.ai.fixtures.values()],

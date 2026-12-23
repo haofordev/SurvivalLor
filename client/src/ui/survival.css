@@ -262,21 +262,6 @@
   background: rgba(40, 10, 8, 0.85);
 }
 
-.place-bar {
-  position: absolute;
-  left: 50%;
-  bottom: 210px;
-  transform: translateX(-50%);
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  color: #e8ffe8;
-  background: rgba(16, 40, 20, 0.88);
-  border: 1px solid #4f9a5a;
-  white-space: nowrap;
-}
-
 /* ---- journal */
 .panel-journal {
   width: 500px;

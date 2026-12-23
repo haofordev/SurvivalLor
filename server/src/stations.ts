@@ -2,7 +2,7 @@
  * Crafting buildings on the server (rework phase 2, 2026-12-21; rules in shared/stations.ts and shared/crafting.ts).
  *
  * - levelNear / craftView: the best level of each of the nine buildings within STATION_RANGE that the player may use (own or a
- *   town member's); nothing in a dungeon. Every craft, smithing job, scroll, upgrade, repair and reforge asks here.
+ *   shared with them); nothing in a dungeon, in a room its own furniture. Every craft, smithing job, scroll, upgrade, repair and reforge asks here.
  *   A rented NPC workshop (social.ts workshopNear) counts like a building of its level.
  * - canWorkOn: where an existing item is upgraded, repaired and reforged (crafting.ts itemStation, or a smith NPC).
  * - handleStationUpgrade (C2S stationUpgrade): one level, in place, all or nothing. What was paid joins Building.paid, so
@@ -39,20 +39,17 @@ import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
 import { refreshPower, type Player } from './players';
+import { buildingDist, inRangeOf, sameMap } from './rooms';
 import type { Building } from './world';
 
 type Msg = Record<string, unknown>;
 
-function inRange(p: Player, b: Building): boolean {
-  return Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= STATION_RANGE;
-}
-
 /** Crafting buildings within STATION_RANGE that `p` may use, nearest first (none in a dungeon). */
 function stationsNear(game: Game, p: Player): Building[] {
-  if (p.dungeon) return [];
-  return [...game.world.buildingsNear(p.x, p.y, STATION_RANGE + 1)]
-    .filter((b) => isCraftStation(b.type) && inRange(p, b) && sharedWith(game, b, p.key))
-    .sort((a, b) => Math.hypot(a.x + 0.5 - p.x, a.y + 0.5 - p.y) - Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y));
+  return game.rooms
+    .buildingsAround(p, STATION_RANGE)
+    .filter((b) => isCraftStation(b.type) && sharedWith(game, b, p.key))
+    .sort((a, b) => buildingDist(a, p.x, p.y) - buildingDist(b, p.x, p.y));
 }
 
 /** Best usable level per building kind near `p` (0 = none). */
@@ -98,7 +95,7 @@ export function servingStation(game: Game, p: Player, at: MadeAt): string | unde
 export function stationHolds(game: Game, p: Player, station: string, at?: MadeAt): boolean {
   if (station.startsWith(NPC_STATION)) return !at || !!workshopServes(game, p, at, station.slice(NPC_STATION.length));
   const b = game.world.buildings.get(station);
-  return !!b && sharedWith(game, b, p.key) && (!at || buildingServes(b, at));
+  return !!b && sameMap(p, b) && sharedWith(game, b, p.key) && (!at || buildingServes(b, at));
 }
 
 export const itemName = (item: string): string => ITEMS[item as ItemId]?.name ?? item;
@@ -146,14 +143,13 @@ export function needsError(game: Game, p: Player, type: BuildingType): string | 
 export function handleStationUpgrade(game: Game, s: Session, p: Player, m: Msg): void {
   const err = (text: string) => game.toast(s, text, 'error');
   if (p.dead) return err('Bạn đã gục ngã');
-  if (p.dungeon) return err('Không nâng cấp công trình trong hầm ngục');
   const b = typeof m.id === 'string' ? game.world.buildings.get(m.id) : undefined;
   if (!b) return err('Công trình không còn nữa');
   const type = b.type;
   if (!isCraftStation(type)) return err('Công trình này không nâng cấp được');
   const def = STATIONS[type];
   if (!sharedWith(game, b, p.key)) return err('Đây không phải công trình của bạn');
-  if (!inRange(p, b)) return err(`Đứng gần ${def.name} hơn để nâng cấp`);
+  if (!inRangeOf(p, b, STATION_RANGE)) return err(`Đứng gần ${def.name} hơn để nâng cấp`);
   const to = b.lvl + 1;
   const cost = stationUpgradeCost(type, to) as Cost | null;
   if (!cost) return err(`${def.name} đã đạt cấp tối đa (${def.maxLevel})`);

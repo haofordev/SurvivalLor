@@ -11,6 +11,11 @@
  * Where: every friendly settlement (MapLocation with NpcSites) is a Settlement (server npcAi): center, radius,
  * entrances (guards hold them), patrol loop, safe spots (building interiors, else the center), and FIXTURES.
  *
+ * Buildings (2026-12-23): people live in a site building and most of them work in one. They walk to its door, go in (Npc.room on
+ * the server, NpcState.at for clients) and are met there: talking, shopping, help work the same inside. Workers move between a
+ * few spots of their workplace, guards pace at the gate. Monsters never go into site buildings: civilians run inside when the
+ * bell rings and stay until it is over, fighters and the medic come out.
+ *
  * Fixtures (SettlementFixture) are the settlement's damageable, repairable structures. They never block movement (the
  * terrain and collision are unchanged) but occupy a no-build tile. Raiding monsters smash them. A fixture at 0 hp is
  * wrecked (drawn as rubble, not removed) and its effect stops until repaired (> 0 hp by engineers after the fight, or by
@@ -90,7 +95,8 @@ export const NPC_STATES: Record<NpcAiState, { name: string; icon: string }> = {
 /** What the NPC is visibly doing this moment (client animation). */
 export type NpcAct = 'attack' | 'shoot' | 'cast' | 'hammer' | 'farm' | 'carry' | 'sit' | 'sleep' | 'down';
 
-export type NpcPlace = 'home' | 'work' | 'patrol' | 'gate' | 'square' | 'safe';
+/** evening = the inn or the square after work. Homes and most workplaces are inside buildings (interiors.ts). */
+export type NpcPlace = 'home' | 'work' | 'patrol' | 'gate' | 'square' | 'evening' | 'safe';
 
 /** One schedule entry: from game hour `from` until the next entry. */
 export interface ScheduleEntry {
@@ -123,7 +129,7 @@ const CIVIL_DAY: ScheduleEntry[] = [
   { from: 7, state: 'WORK', at: 'work' },
   { from: 12, state: 'IDLE', at: 'square' },
   { from: 13, state: 'WORK', at: 'work' },
-  { from: 18, state: 'IDLE', at: 'home' },
+  { from: 18, state: 'IDLE', at: 'evening' },
   { from: 19.5, state: 'REST', at: 'safe' },
 ];
 const GUARD_DAY: ScheduleEntry[] = [

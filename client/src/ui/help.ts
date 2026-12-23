@@ -71,7 +71,7 @@ const CONTROLS: [string, string][] = [
   ['I / Tab', 'Túi đồ, trang bị (chuột phải một món để mặc / tháo)'],
   ['O', 'Nhân vật: lớp, bậc lớp, thông thạo, chỉ số (cộng điểm), sức mạnh, ngoại hình; nút 🌳 Cây lớp để xem mọi lớp và tiến hóa'],
   ['C', 'Xây dựng: tường, cửa, công trình chế tạo, công trình sinh tồn, bản thiết kế; thẻ Làm ở đâu? để tìm món đồ làm ở công trình nào'],
-  ['E / Chuột phải', 'Lõi nhà: kho đồ, 💤 ngủ · công trình chế tạo (bàn chế tạo, lò rèn, bếp…): chế tạo, nâng cấp, sửa đồ · lửa trại, bộ lọc, luống đất, giường… · nói chuyện với NPC · mở rương · cổng ổ quái, hầm ngục · sửa cầu · 🗿 cột dịch chuyển (kết nối, dịch chuyển)'],
+  ['E / Chuột phải', 'ra vào nhà, lên xuống cầu thang · giường: 💤 ngủ · rương, kho nhà · công trình chế tạo (bàn chế tạo, lò rèn, bếp…): chế tạo, nâng cấp, sửa đồ · lửa trại, bộ lọc, luống đất, giường… · nói chuyện với NPC · mở rương · cổng ổ quái, hầm ngục · sửa cầu · 🗿 cột dịch chuyển (kết nối, dịch chuyển)'],
   ['R', 'Sửa công trình gần nhất (tường, cửa…) bằng nguyên liệu'],
   ['M', 'Bản đồ lớn: kéo để di chuyển, con lăn / ＋ － để phóng to, bấm một địa điểm để xem thông tin; có ranh giới và cấp của 10 vùng'],
   ['L', 'Sổ nhiệm vụ: cốt truyện, nhiệm vụ phụ của NPC, 📍 xem trên bản đồ'],
@@ -101,7 +101,7 @@ function survivalTips(): HTMLElement {
     el('div', { text: '🍖 Thịt, cá, nấm sống dễ gây bệnh và đồ ăn để lâu bị ôi: nấu trên Lửa trại (E vào lửa, cho đồ và chất đốt vào), phơi khô trên Giàn phơi. Món ăn bổ dưỡng cho trạng thái No đủ chất.' }),
     el('div', { text: '🕒 Mỗi chồng đồ ăn có hạn dùng (thanh nhỏ dưới ô). Hết hạn thì cả chồng thành đồ ôi. Gộp chồng: lấy hạn dùng ngắn hơn. Cất trong 🏺 Hũ sành (×0,6), 🧳 Thùng đá (×0,3) hoặc ❄️ Tủ lạnh có điện (×0,05) để lâu hỏng hơn. Đồ ăn, nước, thuốc hồi theo % thanh tối đa; đói và khát luôn tối đa 100.' }),
     el('div', { text: '🥱 Mệt: ngủ ở nhà (E vào nhà → 💤 Ngủ), trên giường, hoặc dựng lều ngoài hoang dã (ban ngày). Mọi người cùng ngủ thì đêm trôi nhanh (trừ trăng máu). Bấm phím bất kỳ để dậy.' }),
-    el('div', { text: '🌡️ Thân nhiệt: mưa làm ướt và lạnh, rét đậm, bão rất lạnh, nắng nóng làm khát nhanh. Mặc áo khoác (ô Áo khoác trong Túi đồ), đứng gần lửa trại hoặc Lõi nhà.' }),
+    el('div', { text: '🌡️ Thân nhiệt: mưa làm ướt và lạnh, rét đậm, bão rất lạnh, nắng nóng làm khát nhanh. Mặc áo khoác (ô Áo khoác trong Túi đồ), đứng gần lửa trại hoặc vào nhà.' }),
     el('div', { text: '🤢 Đau bụng: uống thuốc thảo dược. 🦠 Nhiễm trùng (vết thương chảy máu): thuốc sát trùng. Chế thuốc ở ⚗️ Phòng giả kim.' }),
     el('div', { text: '🏕️ Công trình sinh tồn (C, thẻ Sinh tồn): đặt ở đâu cũng được (trừ đất người khác), nhiều loại cần 📘 bản thiết kế (rương báu, ổ quái, hầm ngục, nhiệm vụ, NPC, thương nhân ở thị trấn). Thu lại được, trả đủ nguyên liệu.' }),
     el('div', { text: '🎣 Câu cá: cầm cần câu sát hồ bấm F, đứng yên. 🦌 Nai cho thịt, da, xương. 🌱 Trồng rau trên Luống đất: gieo hạt, tưới nước, bón phân.' }),
@@ -184,7 +184,7 @@ function gearTips(): HTMLElement {
     el('div', { text: `💔 Độ bền: vũ khí mòn khi đánh trúng, giáp và khiên mòn khi bị đánh. Còn dưới ${pct(DUR_WARN)}% thì có cảnh báo trên màn hình. Về 0 là hỏng: không còn tác dụng nhưng không mất. Sửa ở công trình làm ra món đó (thẻ Nâng cấp & sửa đồ, tốn nguyên liệu) hoặc nhờ thợ rèn trong thị trấn (xu).` }),
     el('div', { text: `👨‍🔧 Thợ rèn NPC (E): sửa đồ bằng xu, rèn thuê tới bậc ${NPC_SMITH_MAX_TIER} khi bạn mang nguyên liệu, và nâng cấp đồ.` }),
     el('div', { text: `⬆️ Nâng cấp +1 đến +${ITEM_MAX_LEVEL}: mỗi cấp +${pct(GEAR_LEVEL_BONUS)}% chỉ số gốc. Giữ nguyên độ hiếm, chất lượng và chỉ số phụ.` }),
-    el('div', { text: '🤝 Giao dịch (P) giữ nguyên mọi thứ của món đồ; Chợ chỉ nhận đồ thường chưa nâng cấp. 💀 Chết là mất hết (chế độ chết vĩnh viễn, mặc định bật): cả đồ mang theo, kho, công trình và Lõi nhà; chỉ giữ tài khoản.' }),
+    el('div', { text: '🤝 Giao dịch (P) giữ nguyên mọi thứ của món đồ; Chợ chỉ nhận đồ thường chưa nâng cấp. 💀 Chết là mất hết (chế độ chết vĩnh viễn, mặc định bật): cả đồ mang theo, kho, công trình và nhà; chỉ giữ tài khoản.' }),
   ]);
 }
 
@@ -278,11 +278,11 @@ export class HelpPanel extends Panel {
           text: `⚡ Thể lực hồi đầy sau khoảng ${Math.round(STAMINA_FULL_REGEN_SEC / 60)} phút; ăn hoặc uống nước để hồi nhanh: F khi cầm đồ ăn hoặc bình nước ${ITEMS.water.icon}, hoặc F khi đứng sát hồ.`,
         }),
         el('div', {
-          text: `🏠 Lõi nhà: kho đồ và chỗ ngủ (chỉ hồi sinh ở đây khi admin tắt chết vĩnh viễn). Quanh lõi ${HOME_CLAIM_RADIUS} ô là đất riêng của bạn (và thành của bạn): người khác không xây được ở đó. Ngoài ra bạn tự xây ở đâu cũng được (trừ trong làng, trại, cửa ổ quái và đất riêng của người khác), tối đa ${BUILD_LIMIT} công trình.`,
+          text: `🏠 Nhà: tới cửa bấm E để vào. Bên trong có kho và giường; bàn chế tạo, lò rèn, rương, nội thất đều đặt trong nhà (C). Nút 🏠 Quản lý: nâng cấp nhà để có thêm phòng và tầng, sửa nhà, mời khách. Quanh nhà ${HOME_CLAIM_RADIUS} ô là đất riêng của bạn (và thành của bạn): người khác không xây được ở đó. Tường, bẫy, giếng, luống đất… xây ngoài trời ở đâu cũng được (trừ trong làng, trại, cửa ổ quái và đất riêng của người khác), tối đa ${BUILD_LIMIT} công trình.`,
         }),
-        el('div', { text: '🧱 Xây dựng (C → 🏗 Xây dựng): chọn công trình rồi bấm chuột để đặt. Tường và cửa chặn quái, cửa cho người đi qua. Đuốc chiếu sáng. Đứng gần công trình của mình bấm R để sửa.' }),
+        el('div', { text: '🧱 Xây dựng (C): chọn món rồi bấm chuột để đặt; trong nhà bấm R để xoay, ✋ Dời đồ đạc để sắp xếp lại, X để thu lại. Tường và cửa chặn quái, cửa cho người đi qua. Đuốc chiếu sáng. Đứng gần công trình của mình bấm R để sửa.' }),
         el('div', {
-          text: `🌙 Ban đêm quái kéo tới căn cứ, càng về sau càng đông. Chúng đập tường, cửa của bạn: mỗi con đập khoảng ${RAID_BUILDING_HITS} đòn rồi bỏ đi. Sửa công trình bằng R. Mũi tên đỏ ⚔ ở mép màn hình chỉ hướng quái đang tới.`,
+          text: `🌙 Ban đêm quái kéo tới căn cứ, càng về sau càng đông. Chúng đập nhà, tường, cửa của bạn: mỗi con đập khoảng ${RAID_BUILDING_HITS} đòn rồi bỏ đi. Nhà còn dưới 40% máu mà có người bên trong thì quái vào nhà. Sửa bằng R. Mũi tên đỏ ⚔ ở mép màn hình chỉ hướng quái đang tới.`,
         }),
         el('div', {
           text: `🏹 Cung và nỏ bắn xa, mỗi phát tốn 1 mũi tên ${ITEMS.arrow.icon} (chế ở ${STATIONS.workbench.icon} ${STATIONS.workbench.name}); trượng, đũa, ma thư bắn phép không cần đạn. Đứng sau tường bắn ra để thủ nhà.`,
@@ -346,7 +346,7 @@ export class HelpPanel extends Panel {
     this.day = day;
     const hunters = HUNTERS_PER_TRIP_BASE + Math.min(day, EARLY_DAYS);
     this.earlyTip.textContent =
-      `☠ Ngày 1–${EARLY_DAYS}: đi xa Lõi nhà quá ${SAFE_RADIUS} ô (vòng đỏ) thì có tối đa ${hunters} con quái săn kéo đến, và quái gần đó đuổi theo bạn. ` +
+      `☠ Ngày 1–${EARLY_DAYS}: đi xa nhà quá ${SAFE_RADIUS} ô (vòng đỏ) thì có tối đa ${hunters} con quái săn kéo đến, và quái gần đó đuổi theo bạn. ` +
       'Chạy về trong vòng đỏ là chúng bỏ đi (ban đêm thì chúng đập căn cứ). Từ ngày 3 đi đâu cũng được.';
   }
 }

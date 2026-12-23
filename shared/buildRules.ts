@@ -5,12 +5,12 @@
  *
  * On top of build.ts (range, claims, BUILD_LIMIT, free tile):
  * - Never on Road, Pavement, Bridge, BrokenBridge, Shallow (fords, river and lake edges), Water, Mountain, or inside a
- *   ruined building (Wall / Floor / LockedDoor).
+ *   ruined building (Wall / Floor).
  * - Never within BRIDGE_END_MARGIN tiles of a bridge tile (the bridge ends stay open), nor within FORD_MARGIN of a
  *   ford (isFordTile: wading water across a river, away from deep water).
  * - Never inside a mountain pass (its location circle) or a settlement / location no-build circle (atlas noBuild).
  * - Never within NPC_NO_BUILD tiles of an NPC, ENTRANCE_NO_BUILD of a lair entrance or a dungeon gate,
- *   SPOT_NO_BUILD (square ring) of a lore note or a chest.
+ *   SPOT_NO_BUILD (square ring) of a lore note, a chest or the step before a building's door.
  * - Navigation (blocking buildings only: walls, closed stations…): a new building may not close off a pocket that
  *   holds a road, bridge, ford or building-floor tile. The check looks SEAL_RADIUS tiles around the tile: every
  *   walkable 4-neighbour must still reach the edge of that window or another neighbour; a closed pocket without any
@@ -48,6 +48,8 @@ export interface BuildSpots {
   passes?: Iterable<BuildCircle>;
   /** Settlement / location no-build circles. */
   zones?: Iterable<BuildCircle>;
+  /** Door steps of the enterable buildings (SiteBuilding.apron): TILE coordinates (integers). */
+  doors?: Iterable<BuildPoint>;
   /** Settlement fixtures (npcAi.ts): TILE coordinates (integers). */
   fixtures?: Iterable<BuildPoint>;
 }
@@ -85,8 +87,9 @@ export function terrainBuildReason(world: CollisionWorld, tx: number, ty: number
       return 'Không xây trên núi';
     case Terrain.Wall:
     case Terrain.Floor:
-    case Terrain.LockedDoor:
       return 'Không xây trong nhà đổ nát';
+    case Terrain.Building:
+      return 'Không xây lên nhà';
     case Terrain.DungeonWall:
     case Terrain.DungeonFloor:
       return 'Không xây được ở đây';
@@ -115,6 +118,7 @@ export function spotBuildReason(tx: number, ty: number, spots: BuildSpots): stri
   for (const c of spots.zones ?? []) if (Math.hypot(cx - c.x, cy - c.y) <= c.r) return 'Không xây trong làng, trại hay khu dân cư';
   for (const n of spots.npcs ?? []) if (Math.hypot(cx - n.x, cy - n.y) <= NPC_NO_BUILD) return `Không xây cách người dân dưới ${NPC_NO_BUILD} ô`;
   for (const e of spots.entrances ?? []) if (Math.hypot(cx - e.x, cy - e.y) <= ENTRANCE_NO_BUILD) return `Không xây cách cửa ổ quái, cổng hầm ngục dưới ${ENTRANCE_NO_BUILD} ô`;
+  for (const d of spots.doors ?? []) if (Math.abs(d.x - tx) <= SPOT_NO_BUILD && Math.abs(d.y - ty) <= SPOT_NO_BUILD) return 'Không xây chắn cửa nhà';
   for (const s of spots.spots ?? []) {
     if (Math.abs(Math.floor(s.x) - tx) <= SPOT_NO_BUILD && Math.abs(Math.floor(s.y) - ty) <= SPOT_NO_BUILD) return 'Không xây sát ghi chép hay rương';
   }

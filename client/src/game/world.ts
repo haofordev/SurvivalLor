@@ -1,11 +1,13 @@
 /**
  * Client-side world mirror: terrain plus nodes / buildings indexed by tile. Implements the shared CollisionWorld.
  * Atlas (2026-12-18): terrain arrives as atlas.ts terrainChar chars; resource nodes are streamed by NODE_CHUNK chunks
- * (welcome `chunks`, S2C nodeChunks replace a chunk's nodes wholesale); locked doors carry their key (doorKey);
+ * (welcome `chunks`, S2C nodeChunks replace a chunk's nodes wholesale);
  * a bridge repair patches terrain at runtime (setTerrain).
+ * Interiors (2026-12-23, shared/interiors.ts): outdoors a house core covers its whole HOUSE_FOOT and `sites` / siteAt know the
+ * buildings one can enter; in a room (`room`) furniture covers furnitureTiles and solidAt decides, like on the server.
  */
-import { NODE_CHUNK, charTerrain } from '../../../shared/index';
-import type { BuildingState, BuildingType, ClaimCore, CollisionWorld, ItemId, NodeKind, NodeState, Terrain } from '../../../shared/index';
+import { FLAT_FURNITURE, NODE_CHUNK, WALL_FURNITURE, charTerrain, furnitureBlocks, furnitureTiles, houseTiles } from '../../../shared/index';
+import type { BuildingState, BuildingType, ClaimCore, CollisionWorld, InteriorView, ItemId, NodeKind, NodeState, SiteBuilding, Terrain } from '../../../shared/index';
 import { tileHash } from '../util/color';
 
 export class ClientWorld implements CollisionWorld {
@@ -23,11 +25,24 @@ export class ClientWorld implements CollisionWorld {
   /** Node chunks (NODE_CHUNK², index cy * chunksW + cx) → node ids in it. Chunks the server never sent are absent. */
   readonly chunks = new Map<number, Set<string>>();
   readonly chunksW: number;
-  /** Locked door tiles (index y * w + x) → key item. */
-  private readonly doors = new Map<number, ItemId>();
   /** Bumped on every terrain change (renderer layers rebuild what they cache). */
   terrainVersion = 0;
   private claimCache: ClaimCore[] | null = null;
+  /** The room shown (welcome.interior); null outdoors and in dungeons. */
+  room: InteriorView | null = null;
+  /** Bumped when furniture or the room's shape changes (the room renderer re-sorts). */
+  furnitureVersion = 0;
+  /** Rooms: solid tiles of the static props, and how many blocking pieces stand on each tile. */
+  private propSolid: Uint8Array | null = null;
+  /** Rooms: rugs and wall pieces have their own layer, so they never hide what stands on the same tile. */
+  private readonly flatGrid = new Map<number, BuildingState>();
+  private readonly wallGrid = new Map<number, BuildingState>();
+  /** Enterable buildings of the open world (welcome.sites). */
+  sites: readonly SiteBuilding[] = [];
+  readonly siteById = new Map<string, SiteBuilding>();
+  private readonly siteGrid = new Map<number, SiteBuilding>();
+  /** Rooms only (tileBlocked): furniture and props decide. */
+  solidAt?: (tx: number, ty: number) => boolean;
 
   constructor(w: number, h: number, terrain: string) {
     this.w = w;
@@ -42,6 +57,58 @@ export class ClientWorld implements CollisionWorld {
     }
     this.nodeGrid = new Array<NodeState | undefined>(n);
     this.buildingGrid = new Array<BuildingState | undefined>(n);
+  }
+
+  /** Turns this world into a room (or updates the view of the same room: rights, light, level). */
+  setRoom(v: InteriorView): void {
+    this.room = v;
+    this.propSolid = new Uint8Array(this.w * this.h);
+    for (const p of v.props) {
+      if (!p.solid) continue;
+      for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) if (this.inBounds(x, y)) this.propSolid[y * this.w + x] = 1;
+    }
+    this.solidAt = (tx, ty) => {
+      const i = ty * this.w + tx;
+      const b = this.buildingGrid[i];
+      return this.propSolid![i] === 1 || (!!b && furnitureBlocks(b.type));
+    };
+    this.furnitureVersion++;
+  }
+
+  /** S2C interior with terrain: the room grew or shrank under us. */
+  replaceTerrain(terrain: string): void {
+    for (let i = 0; i < this.terrain.length; i++) this.terrain[i] = charTerrain(terrain[i] ?? '0');
+    this.terrainVersion++;
+    this.furnitureVersion++;
+  }
+
+  setSites(list: readonly SiteBuilding[] | undefined): void {
+    this.sites = list ?? [];
+    this.siteById.clear();
+    this.siteGrid.clear();
+    for (const s of this.sites) {
+      this.siteById.set(s.id, s);
+      for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) this.siteGrid.set(y * this.w + x, s);
+    }
+  }
+
+  /** The enterable building whose footprint covers a tile (never a player house: buildingOnTile gives its core). */
+  siteAt(tx: number, ty: number): SiteBuilding | undefined {
+    return this.inBounds(tx, ty) ? this.siteGrid.get(ty * this.w + tx) : undefined;
+  }
+
+  /** Room layers under / behind what stands on a tile. */
+  flatOnTile(tx: number, ty: number): BuildingState | undefined {
+    return this.flatGrid.get(ty * this.w + tx);
+  }
+  wallOnTile(tx: number, ty: number): BuildingState | undefined {
+    return this.wallGrid.get(ty * this.w + tx);
+  }
+
+  /** Tiles a building covers: furniture in rooms, the whole house outside, else its own tile. */
+  tilesOf(b: BuildingState): { x: number; y: number }[] {
+    if (this.room) return furnitureTiles(b);
+    return b.type === 'core' ? houseTiles(b) : [b];
   }
 
   inBounds(tx: number, ty: number): boolean {
@@ -65,15 +132,6 @@ export class ClientWorld implements CollisionWorld {
 
   buildingAt(tx: number, ty: number): BuildingType | null {
     return this.buildingGrid[ty * this.w + tx]?.type ?? null;
-  }
-
-  doorKey(tx: number, ty: number): ItemId | null {
-    return this.doors.get(ty * this.w + tx) ?? null;
-  }
-
-  setDoors(doors: readonly { x: number; y: number; key: ItemId }[] | undefined): void {
-    this.doors.clear();
-    for (const d of doors ?? []) if (this.inBounds(d.x, d.y)) this.doors.set(d.y * this.w + d.x, d.key);
   }
 
   nodeOnTile(tx: number, ty: number): NodeState | undefined {
@@ -120,9 +178,16 @@ export class ClientWorld implements CollisionWorld {
 
   setBuilding(b: BuildingState): void {
     const old = this.buildings.get(b.id);
-    if (old) this.clearCell(this.buildingGrid, old);
+    if (old) this.clearBuilding(old);
     this.buildings.set(b.id, b);
-    if (this.inBounds(b.x, b.y)) this.buildingGrid[b.y * this.w + b.x] = b;
+    const layer = this.layerOf(b);
+    for (const t of this.tilesOf(b)) {
+      if (!this.inBounds(t.x, t.y)) continue;
+      const i = t.y * this.w + t.x;
+      if (layer) layer.set(i, b);
+      else this.buildingGrid[i] = b;
+    }
+    this.furnitureVersion++;
     if (b.type === 'core') {
       this.cores.set(b.id, b);
       this.claimCache = null;
@@ -133,7 +198,8 @@ export class ClientWorld implements CollisionWorld {
     const old = this.buildings.get(id);
     if (!old) return;
     this.buildings.delete(id);
-    this.clearCell(this.buildingGrid, old);
+    this.clearBuilding(old);
+    this.furnitureVersion++;
     if (this.cores.delete(id)) this.claimCache = null;
   }
 
@@ -143,6 +209,22 @@ export class ClientWorld implements CollisionWorld {
       this.claimCache = [...this.cores.values()].map((b) => ({ x: b.x, y: b.y, owner: b.owner, town: b.town ?? null }));
     }
     return this.claimCache;
+  }
+
+  private layerOf(b: BuildingState): Map<number, BuildingState> | null {
+    if (!this.room) return null;
+    return FLAT_FURNITURE.has(b.type) ? this.flatGrid : WALL_FURNITURE.has(b.type) ? this.wallGrid : null;
+  }
+
+  private clearBuilding(b: BuildingState): void {
+    const layer = this.layerOf(b);
+    for (const t of this.tilesOf(b)) {
+      if (!this.inBounds(t.x, t.y)) continue;
+      const i = t.y * this.w + t.x;
+      if (layer) {
+        if (layer.get(i)?.id === b.id) layer.delete(i);
+      } else if (this.buildingGrid[i]?.id === b.id) this.buildingGrid[i] = undefined;
+    }
   }
 
   private clearCell<T extends { id: string; x: number; y: number }>(grid: (T | undefined)[], e: T): void {

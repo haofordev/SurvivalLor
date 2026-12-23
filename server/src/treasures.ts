@@ -3,7 +3,8 @@
  * TREASURES kinds (common, supply, cache, medical, food, tools, industrial, police, water) the server keeps
  * TREASURES[kind].count chests (at most the pool size) at spots of that kind's pool, chosen by mapgen
  * (game.world.atlas.chestSpots[kind]). A spot is free when it is walkable, has no node, building or other chest, and is
- * more than NO_BUILD_NEAR_ENTRANCE tiles from every lair entrance.
+ * more than NO_BUILD_NEAR_ENTRANCE tiles from every lair entrance. Spots with `site` are inside that building: seen and opened
+ * only there (x, y are tiles of its room).
  *
  * A player only learns of a chest within TREASURE_SEE_RANGE (+ treasure_sense talent; snap.treasures). Opening takes
  * a TREASURE_OPEN_SEC channel (quick_hands talent) that moving away, dying or taking damage cancels and needs
@@ -57,7 +58,8 @@ import {
   type TreasureState,
   type TreasureTier,
 } from '../../shared/index';
-import type { Atlas } from './atlasTypes';
+import type { Atlas, SpotTile } from './atlasTypes';
+import { outdoorSpot, spotRoom } from './explore';
 import type { Game, Session } from './game';
 import { log } from './log';
 import type { Player } from './players';
@@ -79,6 +81,8 @@ interface Chest {
   tier: TreasureTier;
   x: number;
   y: number;
+  /** Inside this site building. */
+  site?: string;
 }
 
 interface Pending {
@@ -88,6 +92,7 @@ interface Pending {
   /** Spot of the opened chest (not reused while another spot of the pool is free). */
   fx?: number;
   fy?: number;
+  fs?: string;
 }
 
 interface Opening {
@@ -188,10 +193,12 @@ function putLoot(inv: (Slot | null)[], s: Slot): boolean {
   return addItem(inv, s.item, s.qty) === 0;
 }
 
+const spotKey = (t: SpotTile): string => `${t.site ?? ''}:${t.x},${t.y}`;
+
 export class TreasureSystem {
   private readonly chests = new Map<string, Chest>();
-  /** Tile index -> chest. */
-  private readonly byTile = new Map<number, Chest>();
+  /** spotKey -> chest. */
+  private readonly byTile = new Map<string, Chest>();
   private pending: Pending[] = [];
   /** Running channels by player key. */
   private readonly openings = new Map<string, Opening>();
@@ -205,7 +212,7 @@ export class TreasureSystem {
   }
 
   /** Spot pool of a kind (atlas.chestSpots). */
-  pool(tier: TreasureTier): { x: number; y: number }[] {
+  pool(tier: TreasureTier): SpotTile[] {
     return this.atlas?.chestSpots?.[tier] ?? [];
   }
 
@@ -219,9 +226,11 @@ export class TreasureSystem {
     for (const c of Array.isArray(d.chests) ? (d.chests as unknown[]) : []) {
       const r = c as Partial<Chest> | null;
       if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !/^t\d+$/.test(r.id) || this.chests.has(r.id)) continue;
-      if (!hasKey(TREASURES, r.tier) || !isInt(r.x) || !isInt(r.y) || !world.inBounds(r.x, r.y)) continue;
-      if (tileBlocked(world, r.x, r.y, false) || this.byTile.has(this.tileIndex(r.x, r.y))) continue;
-      this.add({ id: r.id, tier: r.tier, x: r.x, y: r.y });
+      if (!hasKey(TREASURES, r.tier) || !isInt(r.x) || !isInt(r.y)) continue;
+      const spot: SpotTile = { x: r.x, y: r.y, ...(r.site ? { site: r.site } : {}) };
+      if (this.byTile.has(spotKey(spot))) continue;
+      if (spot.site ? !this.pool(r.tier).some((t) => spotKey(t) === spotKey(spot)) : !world.inBounds(r.x, r.y) || tileBlocked(world, r.x, r.y, false)) continue;
+      this.add({ id: r.id, tier: r.tier, ...spot });
       this.nextId = Math.max(this.nextId, idNumber(r.id) + 1);
     }
     for (const p of Array.isArray(d.pending) ? (d.pending as unknown[]) : []) {
@@ -231,6 +240,7 @@ export class TreasureSystem {
       if (isInt(r.fx) && isInt(r.fy)) {
         e.fx = r.fx;
         e.fy = r.fy;
+        if (typeof r.fs === 'string') e.fs = r.fs;
       }
       this.pending.push(e);
     }
@@ -253,17 +263,17 @@ export class TreasureSystem {
 
   // ---------------------------------------------------------------- Queries
 
-  /** A chest stands on this tile (no node may regrow / be added there, nothing built). */
+  /** A chest stands on this open-world tile (no node may regrow / be added there, nothing built). */
   occupies(tx: number, ty: number): boolean {
-    return this.byTile.has(this.tileIndex(tx, ty));
+    return this.byTile.has(spotKey({ x: tx, y: ty }));
   }
 
-  /** Chests within TREASURE_SEE_RANGE (+ treasure_sense talent, eff.treasureRange) of the player: the only way chests ever reach a client. */
+  /** Chests within TREASURE_SEE_RANGE (+ treasure_sense talent, eff.treasureRange) of the player on the same map: the only way chests ever reach a client. */
   visibleTo(p: Player): TreasureState[] {
     const out: TreasureState[] = [];
     const range = TREASURE_SEE_RANGE + p.eff.treasureRange;
     for (const c of this.chests.values()) {
-      if (Math.hypot(p.x - (c.x + 0.5), p.y - (c.y + 0.5)) <= range) out.push({ id: c.id, x: c.x, y: c.y, tier: c.tier });
+      if (this.distTo(p, c) <= range) out.push({ id: c.id, x: c.x, y: c.y, tier: c.tier });
     }
     return out;
   }
@@ -316,7 +326,9 @@ export class TreasureSystem {
     if (o) this.cancel(o, 'bạn bị tấn công');
   }
 
+  /** Infinity on another map. */
   private distTo(p: Player, c: Chest): number {
+    if (p.dungeon?.id !== spotRoom(c)) return Infinity;
     return Math.hypot(p.x - (c.x + 0.5), p.y - (c.y + 0.5));
   }
 
@@ -340,8 +352,8 @@ export class TreasureSystem {
         continue;
       }
       const c = this.chests.get(o.id);
-      if (p.dungeon) this.cancel(o, null); // went into a dungeon / lair
-      else if (!c) this.cancel(o, 'rương đã biến mất');
+      if (!c) this.cancel(o, 'rương đã biến mất');
+      else if (p.dungeon?.id !== spotRoom(c)) this.cancel(o, null); // went through a door, into a dungeon / lair
       else if (p.dead) this.cancel(o, 'bạn đã gục ngã');
       else if (this.distTo(p, c) > CANCEL_RANGE) this.cancel(o, 'bạn đã đi quá xa rương');
       else if (now >= o.end) this.complete(o, s, p, c);
@@ -351,7 +363,8 @@ export class TreasureSystem {
   private complete(o: Opening, s: Session, p: Player, c: Chest): void {
     const game = this.game;
     const def = TREASURES[c.tier];
-    const place = Math.max(homeLevel(game.world.day, false), placeLevelAt(game, c.x + 0.5, c.y + 0.5));
+    const at = outdoorSpot(game.world.atlas, c);
+    const place = Math.max(homeLevel(game.world.day, false), placeLevelAt(game, at.x + 0.5, at.y + 0.5));
     const xp = Math.round(def.xp * rewardMult(p.level, place));
     const loot = rollChestLoot(def, {
       level: p.level,
@@ -371,7 +384,7 @@ export class TreasureSystem {
     for (const sl of loot) putLoot(p.inv, sl);
     this.openings.delete(o.key);
     this.remove(c);
-    this.pending.push({ tier: c.tier, at: game.world.simTime + TREASURE_RESPAWN_SEC, fx: c.x, fy: c.y });
+    this.pending.push({ tier: c.tier, at: game.world.simTime + TREASURE_RESPAWN_SEC, fx: c.x, fy: c.y, ...(c.site ? { fs: c.site } : {}) });
 
     game.send(s, { t: 'opening', id: c.id, dur: 0 });
     const short = loot.map((sl) => `+${sl.qty} ${ITEMS[sl.item].icon}`);
@@ -379,7 +392,7 @@ export class TreasureSystem {
     const long = loot.map((sl) => `${sl.qty} ${ITEMS[sl.item].icon} ${ITEMS[sl.item].name}`);
     game.toast(s, `${def.icon} ${def.name}: ${long.join(', ')} (+${xp} XP)`);
     if (def.announce) game.systemChat(`💰 ${p.display} đã tìm thấy ${def.name}!`);
-    log(`${p.name} opened ${def.name} ${c.id} at ${c.x},${c.y}: ${loot.map((sl) => `${sl.qty} ${sl.item}${sl.rar ? `(r${sl.rar})` : ''}`).join(', ')}`);
+    log(`${p.name} opened ${def.name} ${c.id} at ${at.x},${at.y}${c.site ? ` (in ${c.site})` : ''}: ${loot.map((sl) => `${sl.qty} ${sl.item}${sl.rar ? `(r${sl.rar})` : ''}`).join(', ')}`);
     giveXp(game, p, xp);
     game.story.onTreasure(p);
   }
@@ -394,7 +407,7 @@ export class TreasureSystem {
       const due = this.pending.filter((p) => p.at <= now);
       this.pending = this.pending.filter((p) => p.at > now);
       for (const p of due) {
-        if (!this.place(p.tier, p.fx !== undefined && p.fy !== undefined ? { x: p.fx, y: p.fy } : undefined)) {
+        if (!this.place(p.tier, p.fx !== undefined && p.fy !== undefined ? { x: p.fx, y: p.fy, site: p.fs } : undefined)) {
           this.pending.push({ ...p, at: now + RETRY_SEC });
         }
       }
@@ -422,37 +435,35 @@ export class TreasureSystem {
 
   // ---------------------------------------------------------------- Placement
 
-  /** Free spot: in bounds, walkable, no node / building / chest, not within NO_BUILD_NEAR_ENTRANCE of a lair entrance. */
-  spotFree(x: number, y: number): boolean {
+  /** Free spot: no chest; outdoors also walkable, no node / building, not within NO_BUILD_NEAR_ENTRANCE of a lair entrance. */
+  spotFree(t: SpotTile): boolean {
     const world = this.game.world;
-    if (!world.inBounds(x, y) || tileBlocked(world, x, y, false)) return false;
-    if (world.nodeObjAt(x, y) || world.buildingObjAt(x, y) || this.byTile.has(this.tileIndex(x, y))) return false;
+    if (this.byTile.has(spotKey(t))) return false;
+    if (t.site) return true;
+    const { x, y } = t;
+    if (!world.inBounds(x, y) || tileBlocked(world, x, y, false) || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
     for (const l of this.atlas?.lairs ?? []) if (Math.hypot(l.x - x, l.y - y) <= NO_BUILD_NEAR_ENTRANCE) return false;
     return true;
   }
 
   /** Places one chest of `tier` at a random free spot of its pool, avoiding `not` while another spot is free. */
-  private place(tier: TreasureTier, not?: { x: number; y: number }): boolean {
-    const free = this.pool(tier).filter((t) => this.spotFree(t.x, t.y));
+  private place(tier: TreasureTier, not?: SpotTile): boolean {
+    const free = this.pool(tier).filter((t) => this.spotFree(t));
     if (!free.length) return false;
-    const others = not ? free.filter((t) => t.x !== not.x || t.y !== not.y) : free;
+    const others = not ? free.filter((t) => spotKey(t) !== spotKey(not)) : free;
     const list = others.length ? others : free;
     const spot = list[Math.floor(Math.random() * list.length)];
-    this.add({ id: `t${this.nextId++}`, tier, x: spot.x, y: spot.y });
+    this.add({ id: `t${this.nextId++}`, tier, x: spot.x, y: spot.y, ...(spot.site ? { site: spot.site } : {}) });
     return true;
   }
 
   private add(c: Chest): void {
     this.chests.set(c.id, c);
-    this.byTile.set(this.tileIndex(c.x, c.y), c);
+    this.byTile.set(spotKey(c), c);
   }
 
   private remove(c: Chest): void {
     this.chests.delete(c.id);
-    if (this.byTile.get(this.tileIndex(c.x, c.y)) === c) this.byTile.delete(this.tileIndex(c.x, c.y));
-  }
-
-  private tileIndex(x: number, y: number): number {
-    return y * this.game.world.w + x;
+    if (this.byTile.get(spotKey(c)) === c) this.byTile.delete(spotKey(c));
   }
 }

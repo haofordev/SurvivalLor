@@ -12,6 +12,7 @@ import { NoticeScreen, type NoticeButton } from './screens/notice';
 import { WaitingScreen } from './screens/waiting';
 import { clearBanners, mountBanner, showBanner } from './ui/banner';
 import { ChatStore } from './ui/chat';
+import { roomFade } from './ui/roomFade';
 import { mountToasts, toast } from './ui/toast';
 import { clearSession, clearToken, getToken, getUsername, saveSession } from './util/session';
 
@@ -106,6 +107,10 @@ class App {
   }
 
   private enterGame(w: Extract<S2C, { t: 'welcome' }>): void {
+    // Through a door (interiors.ts): dark while the maps are swapped; what the server does not send again is carried over.
+    const door = !!this.game && (!!w.interior || !!this.game.world.room);
+    const carry = this.game?.carry();
+    if (door) roomFade.cut(w.interior?.name ?? '');
     this.teardown();
     const status: Status = this.status ?? {
       t: 'status',
@@ -121,7 +126,8 @@ class App {
       status,
       getPing: () => this.ping,
       logout: () => this.logout(),
-    });
+    }, carry);
+    if (door) roomFade.in();
   }
 
   private logout(): void {

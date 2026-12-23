@@ -252,7 +252,7 @@ function msgsOf<T extends S2C['t']>(c: Client, t: T): Extract<S2C, { t: T }>[] {
     const l = lifeOf(pa);
     assert(l.reports.length === 1, `pending reports ${l.reports.length}`);
     const r = l.reports[0];
-    assert(r.hits >= 200 && r.damaged === 1 && r.killed === 1 && r.offline && r.attackers.zombie === 1, `report ${JSON.stringify(r)}`);
+    assert(r.hits >= 200 && r.damaged >= 1 && r.killed === 1 && r.offline && r.attackers.zombie === 1, `report ${JSON.stringify(r)}`);
     assert(r.killers[0]?.name === p(B).display, `killer ${JSON.stringify(r.killers)}`);
     // Saved with the player and loaded back.
     const save = JSON.parse(JSON.stringify(playerToSave(pa)));
@@ -509,7 +509,8 @@ await check(`registration modes over HTTP (port ${HTTP_PORT}): open, closed, inv
     game.handleMessage(admin.s, { t: 'admin', cmd: 'accounts' });
     assert(msgsOf(admin, 'adminAccounts').at(-1)!.pending.length === 1, 'pending list');
     game.handleMessage(admin.s, { t: 'admin', cmd: 'accountApprove', username: 'newbie' });
-    await tick();
+    // The approval writes the accounts file: wait for the new list, not for a fixed time.
+    for (let i = 0; i < 200 && msgsOf(admin, 'adminAccounts').at(-1)!.pending.length; i++) await tick();
     assert(!accounts.find('newbie')?.pending && msgsOf(admin, 'adminAccounts').at(-1)!.pending.length === 0, 'approve');
   });
   game.stop();

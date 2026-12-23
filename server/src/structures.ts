@@ -41,12 +41,13 @@ import {
   type Slot,
   type StructOp,
 } from '../../shared/index';
-import { placementError, removeBuilding } from './buildings';
+import { addPlaced, placementError, removeBuilding, rotOf, sharedWith } from './buildings';
 import { canAccessContainer, pushContainer } from './chests';
 import { randomRound, talentRandom } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
 import type { Player } from './players';
+import { inRangeOf } from './rooms';
 import { isPowered, putPowerFuel, stepPower } from './electric';
 import { knowsBlueprint, startSleep } from './survival';
 import { addSlot, hasKey, isInt } from './util';
@@ -102,10 +103,10 @@ function useOne(p: Player, slot: number): void {
 }
 
 function inReach(p: Player, b: Building): boolean {
-  return Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= INTERACT_RANGE + 0.5;
+  return inRangeOf(p, b, INTERACT_RANGE + 0.5);
 }
 
-/** Sends the structure's state to the open world now (and remembers it, so the tick does not repeat it). */
+/** Sends the structure's state to whoever sees it now (and remembers it, so the tick does not repeat it). */
 function pushStructure(game: Game, b: Building): void {
   stateOf(game).sent.set(b.id, b.proc ? JSON.stringify(procWire(b.proc)) : '');
   game.broadcastBuilding(b);
@@ -120,14 +121,14 @@ export function handlePlace(game: Game, s: Session, p: Player, m: Msg): void {
   const def = BUILDINGS[type];
   if (!def.place || type === 'core') return err('Không đặt được công trình này');
   if (p.dead) return err('Bạn đã gục ngã');
-  if (p.dungeon) return err('Không đặt công trình trong hầm ngục');
   if (def.blueprint && !knowsBlueprint(p, def.blueprint)) return err(`Chưa học bản thiết kế "${BLUEPRINTS[def.blueprint].name}"`);
   const { x, y } = m;
   const world = game.world;
+  const rot = rotOf(m);
   if (!isInt(x) || !isInt(y) || !world.inBounds(x, y)) return;
-  if (world.buildingObjAt(x, y)) return err('Ô này đã có công trình');
-  if (world.nodeObjAt(x, y)) return err('Ô này đang có cây, đá hoặc bụi: dọn đi trước');
-  const why = placementError(game, p, type, x, y, s.isAdmin);
+  if (!p.dungeon && world.buildingObjAt(x, y)) return err('Ô này đã có công trình');
+  if (!p.dungeon && world.nodeObjAt(x, y)) return err('Ô này đang có cây, đá hoặc bụi: dọn đi trước');
+  const why = placementError(game, p, type, x, y, s.isAdmin, rot);
   if (why) return err(why);
   const cost: Cost = adjustedBuildCost(def.cost, p.eff);
   if (!canAfford(p.inv, cost)) return err(`Thiếu nguyên liệu: cần ${costText(cost)}`);
@@ -135,7 +136,7 @@ export function handlePlace(game: Game, s: Session, p: Player, m: Msg): void {
   removeCost(p.inv, cost);
   let b: Building;
   try {
-    b = world.addBuilding(type, x, y, p.name, { paid: cost });
+    b = addPlaced(game, p, type, x, y, rot, cost);
   } catch (e) {
     refund(p.inv, cost);
     log(`Placing ${type} for ${p.name} at ${x},${y} failed, cost given back: ${e instanceof Error ? e.message : String(e)}`);
@@ -158,7 +159,7 @@ export function handleStruct(game: Game, s: Session, p: Player, m: Msg): void {
   const b = game.world.buildings.get(m.id);
   if (!b || !isStructure(b)) return;
   const def = BUILDINGS[b.type];
-  if (p.dead || p.dungeon) return;
+  if (p.dead) return;
   if (!canAccessContainer(game, s, b)) return err('Đây là công trình của người khác');
   if (!inReach(p, b)) return err(`Hãy đến gần ${def.name} hơn`);
   const qty = isInt(m.qty) && m.qty > 0 ? m.qty : undefined;
@@ -350,7 +351,8 @@ function pickupItems(b: Building): Slot[] {
 
 function pickup(game: Game, s: Session, p: Player, b: Building, def: BuildingDef): void {
   const err = (text: string) => game.toast(s, text, 'error');
-  if (b.ownerKey !== p.key) return err('Chỉ chủ nhà mới thu hồi được công trình');
+  if (b.ownerKey !== p.key && !(b.room && sharedWith(game, b, p.key, 'build'))) return err('Chỉ chủ nhà mới thu hồi được công trình');
+  if (b.room && (b.slots?.some(Boolean) || b.proc?.in || b.proc?.out)) return err('Lấy hết đồ bên trong ra trước khi thu hồi');
   const items = pickupItems(b);
   const copy = p.inv.map((x) => (x ? { ...x } : null));
   for (const it of items) if (addSlot(copy, it) > 0) return err('Túi đồ không đủ chỗ để thu hồi (cả nguyên liệu và đồ bên trong)');

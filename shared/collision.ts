@@ -14,39 +14,34 @@ export interface CollisionWorld {
   terrainAt(tx: number, ty: number): Terrain;
   nodeAt(tx: number, ty: number): NodeKind | null;
   buildingAt(tx: number, ty: number): BuildingType | null;
-  /** Atlas: the key item that opens a LockedDoor tile (missing / null = nobody passes). */
-  doorKey?(tx: number, ty: number): ItemId | null;
+  /** Rooms (interiors.ts): furniture and props decide here instead of BUILDINGS[buildingAt].blocks* (nobody passes a solid tile). */
+  solidAt?(tx: number, ty: number): boolean;
 }
 
 /**
- * Who is moving (atlas 2026-12-18): a player with a boat in the bag crosses Water and BrokenBridge; a player holding
- * a door's key passes its LockedDoor tiles. Monsters pass nothing (undefined).
+ * Who is moving (atlas 2026-12-18): a player with a boat in the bag crosses Water and BrokenBridge. Monsters pass nothing (undefined).
  */
 export interface Mover {
   boat?: boolean;
-  keys?: readonly ItemId[];
   /** Player level: ZoneGate tiles need level >= gateLevelAt (zones.ts). No level = blocked. */
   level?: number;
 }
 
 /** Terrain that blocks everyone always. */
 function solid(ter: Terrain): boolean {
-  return ter === Terrain.DungeonWall || ter === Terrain.Mountain || ter === Terrain.Wall;
+  return ter === Terrain.DungeonWall || ter === Terrain.Mountain || ter === Terrain.Wall || ter === Terrain.Building || ter === Terrain.RoomWall || ter === Terrain.RoomVoid;
 }
 
 export function tileBlocked(world: CollisionWorld, tx: number, ty: number, forMonster: boolean, mover?: Mover): boolean {
   if (tx < 0 || ty < 0 || tx >= world.w || ty >= world.h) return true;
   const ter = world.terrainAt(tx, ty);
   if (solid(ter)) return true;
+  if (world.solidAt) return world.solidAt(tx, ty);
   if (ter === Terrain.Water || ter === Terrain.BrokenBridge) {
     if (forMonster || !mover?.boat) return true;
   }
   if (ter === Terrain.ZoneGate) {
     if (forMonster || (mover?.level ?? 0) < gateLevelAt(tx, ty, world.w, world.h)) return true;
-  }
-  if (ter === Terrain.LockedDoor) {
-    const key = world.doorKey?.(tx, ty) ?? null;
-    if (forMonster || !key || !mover?.keys?.includes(key)) return true;
   }
   const node = world.nodeAt(tx, ty);
   if (node && NODES[node].blocks) return true;

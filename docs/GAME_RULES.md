@@ -3,14 +3,14 @@
 Toàn bộ luật chơi hiện hành, để người và Claude hiểu game mà không cần đọc code. Mọi con số do Claude chọn, người dùng chưa duyệt từng số.
 
 - Nguồn sự thật luôn là code:
-  - `shared/*.ts` (đặc biệt `constants.ts`, `data.ts`, `progression.ts`, `build.ts`, `buildRules.ts`, `claims.ts`, `survival.ts`, `freshness.ts`, `electric.ts`, `traders.ts`, `shop.ts`, `atlas.ts`, `events.ts`, `movement.ts`, `lifecycle.ts`, `combat.ts`, `power.ts`, `classes.ts`, `skills.ts`, `status.ts`, `rarity.ts`, `gear.ts`, `dungeon.ts`, `tiers.ts`, `scrolls.ts`, `trade.ts`, `equipment.ts`, `smithing.ts`, `stations.ts`, `crafting.ts`, `awakening.ts`, `milestones.ts`, `worldLevel.ts`, `npcAi.ts`, `wheel.ts`, `protection.ts`);
+  - `shared/*.ts` (đặc biệt `constants.ts`, `data.ts`, `progression.ts`, `build.ts`, `buildRules.ts`, `claims.ts`, `survival.ts`, `freshness.ts`, `electric.ts`, `traders.ts`, `shop.ts`, `atlas.ts`, `events.ts`, `movement.ts`, `lifecycle.ts`, `combat.ts`, `power.ts`, `classes.ts`, `skills.ts`, `status.ts`, `rarity.ts`, `gear.ts`, `dungeon.ts`, `tiers.ts`, `scrolls.ts`, `trade.ts`, `equipment.ts`, `smithing.ts`, `stations.ts`, `crafting.ts`, `awakening.ts`, `milestones.ts`, `worldLevel.ts`, `npcAi.ts`, `wheel.ts`, `protection.ts`, `interiors.ts`);
   - các hằng số trong `server/src/*.ts`.
 - Đổi luật hay số liệu trong code thì sửa file này cùng lúc. File này chỉ ghi luật đang chạy; lịch sử thay đổi ở `CHANGELOG.md` và `CLAUDE.md`.
 
 ## 1. Vòng chơi
 
 1. Tạo tài khoản, chọn ngoại hình. Nhân vật mới là **Người sống sót**, chưa có lớp.
-2. Nhân vật xuất hiện cạnh **Lõi nhà** của mình (do server đặt), với Rìu đá, Cuốc đá, 2 bình rỗng, 2 nước sạch, 4 quả mọng.
+2. Nhân vật xuất hiện trước **ngôi nhà** của mình (do server đặt), với Rìu đá, Cuốc đá, 2 bình rỗng, 2 nước sạch, 4 quả mọng.
 3. Ban ngày: thu thập, chế tạo, **tự xây** tường, cửa, công trình; đi khám phá bản đồ lớn, dọn ổ quái, buôn bán với thương nhân và người chơi.
 4. Ban đêm (3 phút): **N xác sống đến phá nhà** vào đêm thứ N. Ra ngoài đất riêng ban đêm thì bị **xác sống săn**.
 5. Cấp 5 thì **thức tỉnh**: chọn lớp cơ bản và quay vòng quay để nhận bậc lớp. Về sau tiến hóa lớp, rèn đồ 10 bậc, lên tới cấp 100.
@@ -93,7 +93,7 @@ Không PvP.
 | Chế tạo | 4 |
 | Đặt một công trình | 2 |
 | Sống tới bình minh | 20 + 10 × số ngày của đêm vừa qua |
-| Lõi nhà bị trăng máu tấn công mà vẫn sống | 120 (+ 20 xu) |
+| nhà bị trăng máu tấn công mà vẫn sống | 120 (+ 20 xu) |
 | Nâng cấp đồ lên cấp L | 10 × L |
 | Quái, boss, rương, ghi chép, ổ quái, sự kiện, nhiệm vụ | theo từng mục |
 
@@ -114,11 +114,11 @@ Không PvP.
 
 - **Permadeath bật** (`config.json` `permadeath`, mặc định bật; biến môi trường `PERMADEATH=0/1` ghi đè):
   - Mất hết của nhân vật: cấp, đồ, trang bị, lớp, kỹ năng, thiên phú, tinh hoa, bản thiết kế, nhiệm vụ, ghi chép, bản đồ đã khám phá, phần thưởng ổ, cốt truyện.
-  - Mọi công trình và Lõi nhà của người đó bị xóa, rời thị trấn, đơn ở Chợ mất.
+  - Mọi công trình và nhà của người đó bị xóa, rời thị trấn, đơn ở Chợ mất.
   - Giữ: tài khoản, mật khẩu, biệt danh, quyền admin.
   - Màn hình chết: bị gì giết, sống được bao nhiêu ngày, cấp, số quái đã hạ, số đời và đời tốt nhất của tài khoản. Chat báo "💀 X đã chết ở ngày N (cấp L)".
   - "Bắt đầu lại": nhân vật mới hoàn toàn, chỗ nhà mới, chọn ngoại hình và quay vòng quay lại.
-- **Permadeath tắt:** không mất đồ, hồi sinh ở giường gần nhất hoặc Lõi nhà, máu và thể lực đầy.
+- **Permadeath tắt:** không mất đồ, hồi sinh trước cửa nhà mình, máu và thể lực đầy.
 
 ## 4. Thu thập và tài nguyên
 
@@ -141,7 +141,7 @@ Không PvP.
 - Mọi vật phẩm cộng dồn tối đa **9999 mỗi ô**. Dụng cụ, vũ khí, trang bị không cộng dồn.
 - **Bỏ đồ:** trong túi (I) chọn ô, nhập số lượng, bấm 🗑 Bỏ hai lần. Đồ mất hẳn.
 - **Mọi món đều làm ở công trình** (bảng dưới): đứng trong 3 ô, bấm E. Không chế được gì từ túi hay bảng nhân vật. Đồ thường xong ngay (tới 50 lần một lượt), +4 XP; vũ khí, đồ mặc và thỏi kim loại mất vài giây (mục 29).
-- **Dụng cụ chỉ chế được khi chưa có** (trong túi hoặc kho Lõi nhà). Vũ khí và trang bị (mục 29) rèn bao nhiêu cũng được, để trao đổi. Đồ tiêu hao chế bao nhiêu cũng được.
+- **Dụng cụ chỉ chế được khi chưa có** (trong túi hoặc kho nhà). Vũ khí và trang bị (mục 29) rèn bao nhiêu cũng được, để trao đổi. Đồ tiêu hao chế bao nhiêu cũng được.
 
 ### Công trình chế tạo
 
@@ -237,7 +237,7 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 
 ### Cấp quái theo nơi
 
-- **Quanh nhà:** trong 30 ô của Lõi nhà hoặc khu dân cư, và mọi quái tìm tới người hay nhà (phá nhà, trăng máu, săn đêm, săn ngày 1–2, tấn công làng), mạnh theo ngày (bảng dưới), tương đương cấp 7 là cùng.
+- **Quanh nhà:** trong 30 ô của nhà hoặc khu dân cư, và mọi quái tìm tới người hay nhà (phá nhà, trăng máu, săn đêm, săn ngày 1–2, tấn công làng), mạnh theo ngày (bảng dưới), tương đương cấp 7 là cùng.
 - **Ngoài 30 ô:** cấp = 2 + 0,4 × số ô + vùng (ven sông 1, hoang dã 4, núi 10, thành phố 18), tối đa 60. Không bao giờ yếu hơn quái quanh nhà cùng ngày.
 - **Ổ quái** nguy hiểm 1–5: cấp 4, 11, 25, 42, 62. **Hầm ngục** nguy hiểm 1–5, tầng 1 → 10: cấp 8–20, 18–34, 32–50, 48–70, 68–100.
 - Boss du hành: cấp trung bình của người chơi + 2 (4–75). Hộ vệ cổ đại: cấp 50.
@@ -286,14 +286,14 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 
 - Quái tự nhiên chọn loại theo vùng của ô và theo ngày / đêm. Ban ngày tối đa ⌈1,5 × số người chơi⌉ con.
 - Ban đêm quái sinh quanh mỗi người, cách 14–20 ô, tối đa min(10, 2 + ngày) con quanh mỗi người (gấp đôi khi trăng máu).
-- **Quanh nhà ban đêm yên tĩnh:** trong bán kính 9 + 25 ô của bất kỳ Lõi nhà nào không có quái vãng lai ban đêm; quái đêm ở nhà chỉ là quái phá nhà.
+- **Quanh nhà ban đêm yên tĩnh:** trong bán kính 9 + 25 ô của bất kỳ nhà nào không có quái vãng lai ban đêm; quái đêm ở nhà chỉ là quái phá nhà.
 - Xác sống bị nắng đốt 10 máu/giây (trừ quái ổ, quân gọi, quái sự kiện). Quái cách mọi người hơn 50 ô thì biến mất (trừ quái sự kiện, quái trăng máu).
 
 ## 8. Đêm, quái phá nhà, quái săn
 
-- **Quái phá nhà:** đêm N có N xác sống (tối đa 10) đi tới Lõi nhà, rải đều từ 5% tới 55% của đêm, sinh cách 16–22 ô. Chỉ nhắm nhà có chủ hoặc thành viên thị trấn **đang ở ngoài trời lúc đợt quái ra**.
+- **Quái phá nhà:** đêm N có N xác sống (tối đa 10) đi tới nhà, rải đều từ 5% tới 55% của đêm, sinh cách 16–22 ô. Chỉ nhắm nhà có chủ hoặc thành viên thị trấn **đang ở ngoài trời hoặc trong một ngôi nhà lúc đợt quái ra**.
   - Gặp tường, cửa chắn đường thì đánh nó: sát thương công trình = đòn quái × 1,5 (khổng lồ ×2 nữa). Mỗi con tối đa **15 đòn** vào công trình rồi bỏ đi (biến mất sau 20 giây hoặc khi xa 20 ô).
-  - Chủ nhà ở gần thì nó đánh người trước. Công trình về 0 máu thì mất. Lõi nhà không bao giờ bị phá.
+  - Chủ nhà ở gần thì nó đánh người trước. Công trình về 0 máu thì mất. Nhà không bao giờ bị phá hẳn, nhưng từ 40% máu trở xuống thì quái vào được trong nhà nếu có người (mục 9).
   - Mũi tên đỏ "⚔ N m" ở mép màn hình chỉ hướng quái đang nhắm nhà mình; dấu ⚔▼ trên đầu khi thấy nó.
 - **Chủ đã thoát game:** quái đã ra vẫn đánh tiếp, nhưng không làm công trình tụt dưới **25%** máu tối đa và không phá được gì. Tháp, bẫy vẫn hoạt động.
 - **Báo cáo đêm:** bình minh, chủ nhà nhận "🛡️ Báo cáo đêm N" (loại quái, số đòn, công trình hư, bị phá, quái bị hạ và ai hạ). Đang offline thì nhận khi vào lại; giữ tối đa 3 báo cáo.
@@ -303,25 +303,71 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
   - cứ 4 giây một xác sống xuất hiện cách 10–14 ô và đuổi, tối đa 2 + ⌊ngày/3⌋ con mỗi lần ra (tối đa 5); về đất riêng 20 giây thì tính lại;
   - chạy về nhà không thoát: chúng thành quái phá nhà của nhà đó (15 đòn rồi đi);
   - bình minh thì thôi đuổi và cháy nắng.
-- **Ngày 1–2:** vùng an toàn bán kính **10 ô** quanh Lõi nhà mình (vòng đỏ trên bản đồ).
+- **Ngày 1–2:** vùng an toàn bán kính **10 ô** quanh nhà mình (vòng đỏ trên bản đồ).
   - Ra ngoài thì mọi quái trong 20 ô lao theo, và cứ 4 giây một quái săn xuất hiện cách 10–14 ô, tối đa 2 + ngày con mỗi lần ra.
   - Ban ngày, chạy vào vòng đỏ là thoát; trong vòng không quái nào đánh mình (trừ quái phá nhà). Ban đêm quái săn theo về nhà và đánh công trình.
   - Sang ngày 3 hết vùng an toàn và hết bị săn ban ngày.
 - **Ngủ qua đêm:** đêm trôi nhanh ×4 khi mọi người đang online trong thế giới đều ngủ, trừ đêm trăng máu.
 
-## 9. Lõi nhà, đất riêng, xây dựng
+## 9. Nhà, đất riêng, xây dựng
 
-### Lõi nhà
+Luật ở đầu `shared/interiors.ts`; server `rooms.ts`, `playerHouse.ts`.
 
-- Mỗi người một **Lõi nhà** 🏠, do server đặt ở chỗ ngẫu nhiên (cách nhà khác ít nhất 56 ô, cách mép 12 ô, mỗi nhà có ít nhất 2 ổ quái trong 45 ô). Không bị phá, không có cấp.
-- Dùng để: hồi sinh (khi tắt permadeath), **kho 24 ô** (chủ, thành viên thị trấn, admin), **ngủ** trong 3 ô.
-- **Đất riêng** bán kính 9 ô quanh Lõi nhà: người khác (không cùng thị trấn) không xây được ở đó.
+### Nhà
+
+- Mỗi người một **ngôi nhà** 🏠 có bên trong, do server đặt ở chỗ ngẫu nhiên (cách nhà khác ít nhất 56 ô, cách mép 12 ô, mỗi nhà có ít nhất 2 ổ quái trong 45 ô). Vỏ nhà 5 × 4 ô, cửa ở giữa mặt nam. Không bao giờ bị phá hẳn.
+- **Ra vào:** đứng trước cửa bấm E. Trong nhà là bản đồ riêng: không mưa gió, ấm, không bị xác sống săn đêm; không thu thập, câu cá hay uống nước hồ được. Ở trong nhà vẫn tính là đang ở nhà.
+- Thoát game, server khởi động lại hay hồi sinh (khi tắt permadeath) đều đứng trước cửa nhà.
+- Có sẵn **🧰 Kho nhà** 24 ô (dời chỗ được, không bỏ được) và một giường.
+- **Nâng cấp nhà** ở cửa hoặc trong nhà. Bên trong rộng thêm, đồ đang đặt giữ nguyên chỗ:
+
+| Cấp | Tên | Máu | Cấp nhân vật | Giá | Thêm |
+|---|---|---|---|---|---|
+| 1 | Lều gỗ | 600 | 1 | | một phòng 7 × 5 |
+| 2 | Nhà gỗ nhỏ | 850 | 4 | 60 gỗ, 30 đá, 20 sợi | phòng chính 9 × 7 |
+| 3 | Nhà gỗ | 1200 | 9 | 140 gỗ, 90 đá, 6 thỏi đồng, 80 xu | phòng phía tây |
+| 4 | Nhà gạch | 1700 | 16 | 200 gỗ, 200 đá, 60 đất sét, 12 thỏi sắt, 250 xu | phòng phía đông |
+| 5 | Nhà hai tầng | 2400 | 26 | 320 gỗ, 260 đá, 20 thỏi sắt, 8 thỏi thép, 700 xu | tầng hai |
+| 6 | Nhà lớn | 3300 | 38 | 420 gỗ, 380 đá, 20 thỏi thép, 8 tấm thép dày, 1.500 xu | phòng phía bắc, tầng hai rộng thêm |
+| 7 | Dinh thự | 4500 | 52 | 550 gỗ, 520 đá, 12 thỏi phù phép, 3.500 xu, 4 di vật | tầng hai đủ ba phòng |
+| 8 | Lâu đài nhỏ | 6000 | 68 | 700 gỗ, 800 đá, 12 thỏi cổ đại, 8.000 xu, 10 di vật | tầng hầm |
+
+- **Quái phá nhà:** chúng đập nhà như công trình khác. Máu nhà từ 40% trở xuống là **vỡ cửa**: nếu có người trong nhà, tối đa 4 con vào tầng trệt trong 45 giây (chỉ đánh người, không phá đồ; lên tầng hai là an toàn); không có ai thì chúng bỏ đi. Chủ vắng mặt thì nhà không tụt tới mức vỡ cửa.
+- **Sửa nhà:** R ở cửa hoặc trong nhà, 6 gỗ + 4 đá mỗi 100 máu. Không tự hồi.
+- **Khách** (bảng Nhà → khách): cho từng người một quyền: xem nhà (`visit`), dùng đồ (`use`: công trình, rương, giường, sửa nhà), xếp đồ (`build`: đặt, dời đồ, xây trên đất riêng). Đồ khách đặt thuộc chủ nhà. Bỏ quyền xem nhà thì người đó được đưa ra ngoài. Thành viên thị trấn có sẵn quyền dùng đồ, chủ tắt được. Chủ offline vẫn vào thăm được.
+- **Đất riêng** bán kính 9 ô quanh nhà: người khác (không cùng thị trấn, không có quyền xếp đồ) không xây được ở đó.
+
+### Trong nhà và ngoài trời
+
+- **Chỉ trong nhà:** nội thất, rương, giường, 9 công trình chế tạo, bộ lọc nước, nồi đun, máy lọc, hũ sành, thùng đá, tủ lạnh, ắc quy.
+- **Chỉ ngoài trời:** sàn, tường, cửa, tháp canh, bẫy, lửa trại, chuồng gà, giếng, thùng hứng mưa, luống đất, giàn phơi, thùng ủ phân, máy phát, pin mặt trời.
+- **Cả hai:** đuốc, thùng chứa nước.
+- Cấp nhà cần có: Xưởng mộc, Xưởng may, Phòng giả kim, Lò rèn, Máy lọc tiên tiến, Tủ lạnh cấp 2; Bàn kim hoàn, Bàn phù phép cấp 3; Tế đàn triệu hồi cấp 4.
+- Đặt trong nhà: R xoay, bấm X hai lần để thu lại (công trình sinh tồn trả đủ, còn lại trả một nửa). Không được chắn cửa, cầu thang hay lối tới món đồ khác. Dời đồ thì giữ cấp và đồ bên trong. Đồ trong nhà không bị phá. Đồ còn chứa thứ gì thì không thu lại được.
+- Điện nối từ ngoài vào nhà (nhà tính như một điểm của mạng điện).
+
+| Nội thất | Giá | Ghi chú |
+|---|---|---|
+| 🍽️ Bàn gỗ / 💺 Ghế gỗ | 10 gỗ / 5 gỗ | |
+| 🟥 Thảm | 4 vải, 6 sợi | |
+| 🏮 Đèn dầu | 1 thỏi đồng, 1 vải, 2 gỗ | sáng |
+| 🗄️ Kệ gỗ | 12 gỗ | kho 8 ô |
+| 👕 Tủ quần áo | 24 gỗ | kho 16 ô |
+| ⚔️ Giá vũ khí | 14 gỗ, 1 thỏi sắt | kho 6 ô |
+| 🛡️ Giá áo giáp | 10 gỗ, 2 da thuộc | kho 6 ô |
+| 📚 Tủ sách | 18 gỗ, 6 sợi | |
+| 🌿 Chậu cây | 3 đất sét, 1 thảo dược | |
+| 🖼️ Tranh treo tường | 3 gỗ, 2 vải, 4 quả mọng | |
+| 🔥 Lò sưởi | 30 đá, 10 đất sét | sáng, sưởi ấm |
+| 🦌 Đầu thú treo tường | 4 da thú, 6 xương, 4 gỗ | |
+
+- **🐔 Chuồng gà** (30 gỗ, 12 sợi, ngoài trời): 1 quả mọng (40 giây), cà rốt hoặc khoai (30 giây) → 1 🥚 Trứng.
 
 ### Xây dựng
 
 - Bảng Xây dựng (C). Đặt trong 5 ô quanh mình, một ô một công trình. Tối đa **400 công trình** mỗi người. Thiên phú Thợ mộc giảm nguyên liệu.
 - **Không xây được:**
-  - trên đường, vỉa hè, cầu, cầu gãy, nước nông, nước, núi, trong tòa nhà đổ nát;
+  - trên đường, vỉa hè, cầu, cầu gãy, nước nông, nước, núi, trong tòa nhà đổ nát, trên nhà hay chắn trước cửa nhà;
   - trong 2 ô quanh đầu cầu và chỗ lội qua sông;
   - trong đèo núi, trong làng, trại, thị trấn và các địa điểm cấm xây;
   - trong 4 ô quanh NPC, 6 ô quanh cửa ổ quái và cổng hầm ngục, 1 ô quanh ghi chép và rương;
@@ -339,7 +385,7 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 | 🕯️ Đuốc | 2 gỗ, 1 sợi | 40 | sáng 4 ô |
 | Công trình chế tạo | mục 5 | 120–300 | nâng cấp được |
 | 📦 Rương | 20 gỗ | 200 | 12 ô |
-| 🛏️ Giường | 12 gỗ, 10 sợi | 100 | hồi sinh, ngủ |
+| 🛏️ Giường | 12 gỗ, 10 sợi | 100 | trong nhà; để ngủ |
 | 📌 Bẫy gai | 10 gỗ, 4 đá | 120 | 15 sát thương quái giẫm lên |
 | 🗼 Tháp canh | 40 gỗ, 30 đá, 6 quặng sắt | 400 | cần đứng gần Xưởng mộc khi dựng; bắn quái trong 7 ô, 10 sát thương mỗi giây (Kỹ sư +25%) |
 
@@ -349,7 +395,7 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 
 - Lập thị trấn cần **nhân vật cấp 3**. Tên 3–20 ký tự. Tối đa 12 thành viên.
 - Thị trưởng mời người đang online (lời mời hết hạn sau 2 phút) và đuổi được thành viên. Thị trưởng rời thì người vào sớm nhất lên thay. Hết người thì giải tán.
-- Quyền lợi: kênh chat Thành; mở kho Lõi nhà và dùng công trình của nhau; xây trên đất riêng của nhau; chung mạng điện; chung sương mù bản đồ; được tính là người canh nhà của nhau (quái phá nhà, trăng máu).
+- Quyền lợi: kênh chat Thành; mở kho nhà và dùng công trình của nhau; xây trên đất riêng của nhau; chung mạng điện; chung sương mù bản đồ; được tính là người canh nhà của nhau (quái phá nhà, trăng máu).
 
 ## 11. Chợ, thương nhân, giao dịch
 
@@ -377,7 +423,7 @@ Làm ở Phòng giả kim, mỗi bình cần 1 nước sạch và trả lại b�
 
 ### Giao dịch trực tiếp
 
-- Phím **P** mở danh sách người chơi (online trước, có cấp, thị trấn, có Lõi nhà chưa, khoảng cách). Bấm "🤝 Giao dịch" để mời; ở đâu cũng được.
+- Phím **P** mở danh sách người chơi (online trước, có cấp, thị trấn, có nhà chưa, khoảng cách). Bấm "🤝 Giao dịch" để mời; ở đâu cũng được.
 - Lời mời hết hạn sau 30 giây. Mỗi bên đưa tối đa 8 loại, cả xu và đồ nâng cấp (giữ cấp, độ hiếm, dòng phụ).
 - Đồ ở lại trong túi tới lúc đổi. Đổi đồ thì cả hai mất "Sẵn sàng". Server chỉ nhận "Sẵn sàng" cho đúng phần đồ đã thấy (chống tráo giây cuối).
 - Hủy khi đóng bảng, Esc, rời game, thế giới đóng, đổi bản đồ, hoặc 5 phút không thay đổi.
@@ -425,6 +471,7 @@ Số là phần trăm mức tối đa.
 | Súp rau | 35 | máu 15, khát 15, No đủ chất 5 phút | 135 |
 | Canh cá | 35 | máu 18, khát 12, No đủ chất 6 phút | 135 |
 | Xiên nướng | 32 | máu 12, thể lực 30 | 180 |
+| Trứng / Trứng chiên | 6 / 28 | trứng đau bụng 10%; trứng chiên: máu 10, thể lực 25 | 180 |
 | Nước quả | 4 | khát 35, thể lực 30 | 180 |
 | Trà thảo dược | | khát 35, thể lực 20, máu 8, hết đau bụng | không hỏng |
 | Món hầm thợ săn | 48 | máu 22, thể lực 45, khát 10, No đủ chất 10 phút | 180 |
@@ -441,6 +488,7 @@ Số là phần trăm mức tối đa.
 |---|---|---|
 | Xiên nướng | 1 thịt nướng, 1 nấm, 2 quả mọng | 1 |
 | Nước quả | 6 quả mọng, 1 nước lọc | 1 |
+| Trứng chiên | 2 trứng, 1 nấm | 1 |
 | Súp rau | 2 cà rốt, 1 nấm, 1 nước sạch; bản thiết kế | 2 |
 | Canh cá | 1 cá nướng, 1 cà rốt, 1 khoai, 1 nước sạch; bản thiết kế | 2 |
 | Trà thảo dược | 2 thảo dược, 1 nước sạch | 2 |
@@ -453,7 +501,7 @@ Số là phần trăm mức tối đa.
 ### Độ tươi
 
 - Mỗi **chồng** đồ ăn có một đồng hồ tươi, bắt đầu đầy (= hạn dùng ở bảng trên). Hết thì **cả chồng** thành Đồ ôi.
-- Tốc độ hỏng theo chỗ để: túi, kho Lõi nhà, rương ×1; 🏺 Hũ sành ×0,6; 🧳 Thùng đá cách nhiệt ×0,3; ❄️ Tủ lạnh ×0,05 khi có điện, ×0,3 khi mất điện. Đồ đang nấu ×1.
+- Tốc độ hỏng theo chỗ để: túi, kho nhà, rương ×1; 🏺 Hũ sành ×0,6; 🧳 Thùng đá cách nhiệt ×0,3; ❄️ Tủ lạnh ×0,05 khi có điện, ×0,3 khi mất điện. Đồ đang nấu ×1.
 - Gộp hai chồng thì giữ độ tươi **thấp hơn**. Đồ trong giao dịch, Chợ mang độ tươi của người đưa; Chợ giữ hộ thì không hỏng.
 - Túi đồ chỉ hỏng khi người đó online; kho và công trình hỏng khi thế giới chạy.
 
@@ -511,13 +559,13 @@ Số là phần trăm mức tối đa.
   - Dưới 35,5 °C 🥶 Lạnh: hồi thể lực ×0,5. Dưới 34 °C 🧊 Hạ thân nhiệt: mất 0,5% máu/giây, không xuống dưới 25%.
   - Trên 38,5 °C 🌡️ Nóng: khát ×1,6. Trên 39,5 °C ☀️ Say nắng: hồi thể lực ×0,5, mất máu tới 50%.
   - Thời tiết không tự giết ai.
-- **🌧️ Ướt** (0–100): tăng khi mưa ngoài trời (trừ khi ở trong nhà, sát Lõi nhà có mái, hoặc ngủ trong lều). Khô 0,5/giây, 1,5 trong nhà, 4 gần lửa trại.
+- **🌧️ Ướt** (0–100): tăng khi mưa ngoài trời (trừ khi ở trong nhà, hoặc ngủ trong lều). Khô 0,5/giây, 1,5 trong nhà, 4 gần lửa trại.
 - **Áo khoác** (ô trang bị thứ 5): 🧥 Áo ấm +8 °C (3 da thú, 4 vải), 🥼 Áo mưa +3 °C và chỉ ướt 15% (6 vải, 2 da thú, 2 than), 🧣 Áo lông mùa đông +16 °C (8 da thú, 6 vải, 2 da sói hóa ác; Xưởng may cấp 3). Áo ấm, Áo mưa làm ở Xưởng may (Áo ấm cả ở Bàn chế tạo); cần bản thiết kế.
 
 ### Mệt mỏi và ngủ
 
 - Dưới 30 **Mệt**: hồi thể lực ×0,6. Dưới 10 **Kiệt sức**: sát thương ×0,85, đi chậm ×0,9.
-- **Ngủ** ở giường hoặc trong 3 ô quanh Lõi nhà: đầy trong 20 giây. Ngủ lều ngoài trời (không phải ban đêm, không quái trong 8 ô): đầy trong 40 giây, không bị ướt. Ngủ thì hồi máu ×3.
+- **Ngủ** ở giường (trong nhà mình hoặc nhà cho dùng đồ): đầy trong 20 giây. Ngủ lều ngoài trời (không phải ban đêm, không quái trong 8 ô): đầy trong 40 giây, không bị ướt. Ngủ thì hồi máu ×3.
 - Đi lại, đánh, dùng kỹ năng, bị đánh, quái tới gần 8 ô hoặc đã khỏe hẳn thì thức dậy.
 
 ### Bệnh và thuốc
@@ -565,7 +613,9 @@ Số là phần trăm mức tối đa.
 ## 18. Bản đồ và khám phá
 
 - Bản đồ **768 × 768** ô, chia 10 vùng (mục 18a). Vùng khởi đầu ở giữa (384 × 384) sinh từ seed: Rừng, Núi, Ven sông, Đồng cỏ, Thành phố (82 × 82, có bệnh viện, siêu thị, cảnh sát, nhà máy, kho, trường, ga tàu), Hoang dã; thị trấn, làng, trại, hang, mỏ, nhà máy nước, phòng thí nghiệm, trang trại, nhà gỗ, đài phát thanh, đảo giữa hồ.
-- **Địa hình:** núi (không đi qua, có đèo), nước nông (lội, chậm ×0,6), nước sâu (cần 🛶 Thuyền, chậm ×0,8), đường và vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường đổ nát, cửa khóa phòng thí nghiệm (cần 💳 Thẻ từ), ruộng.
+- **Địa hình:** núi (không đi qua, có đèo), nước nông (lội, chậm ×0,6), nước sâu (cần 🛶 Thuyền, chậm ×0,8), đường và vỉa hè (nhanh ×1,1), cầu, cầu gãy, tường đổ nát, ruộng.
+- **Tòa nhà vào được:** khoảng 235 ngôi nhà ở thành phố, thị trấn, làng, trại, tiền đồn có mái, cửa, biển tên và bên trong riêng theo công dụng. Đứng trước cửa bấm E. Rương y tế, đồ ăn, dụng cụ… nằm bên trong. Phòng thí nghiệm cần 💳 Thẻ từ.
+- Đứng sau nhà thì nhà mờ đi để thấy mình.
 - **Cầu gãy:** đứng gần bấm E: 60 gỗ, 30 đá, 8 quặng sắt, +80 XP, cả server đi qua được.
 - **Sương mù bản đồ:** bản đồ M (kéo, lăn chuột hoặc chụm hai ngón để zoom, bấm địa điểm xem thẻ) chỉ hiện chỗ mình đã đi qua (bán kính 14 ô) cộng chỗ thành viên thị trấn đã đi. Thành phố, thị trấn, làng, đài phát thanh biết sẵn; chỗ khác phải tự tới gần, hỏi trinh sát (40 xu) hoặc dùng 🗺️ Bản đồ cũ.
 - **NPC** ở làng, trại, thị trấn (bấm E): thương nhân, người giao nhiệm vụ, thầy thuốc (hồi đầy máu, chữa bệnh, 5 xu × cấp), thợ rèn (sửa đồ, rèn thuê, nâng cấp), trinh sát, đài phát thanh, già làng, lính gác, thợ săn, kỹ sư, nông dân, chủ quán. Cách họ sống và chiến đấu ở mục 32.
@@ -681,36 +731,38 @@ Làm lần lượt. Tiến độ lưu theo tên nhiệm vụ.
 |---|---|---|
 | 1 | Nhặt củi | 10 XP |
 | 2 | Đập đá | 15 XP |
-| 3 | Bàn chế tạo | 20 XP |
-| 4 | Lửa trại | 15 XP |
-| 5 | Than củi | 15 XP |
-| 6 | Bộ lọc nước | 30 XP |
-| 7 | Nước sạch | 30 XP, bản thiết kế Luống đất, 3 hạt cà rốt |
-| 8 | Dựng tường (8 tường gỗ) | 30 XP, 10 xu |
-| 9 | Cửa gỗ | 20 XP |
-| 10 | Cung tên (có một vũ khí bắn xa hoặc phép) | 20 XP |
-| 11 | Đêm đầu tiên | 40 XP, 10 xu, bản thiết kế Cần câu |
-| 12 | Thức tỉnh (cấp 5, chọn lớp) | 20 XP |
-| 13 | Câu cá | 25 XP, bản thiết kế Giàn phơi |
-| 14 | Giấc ngủ | 20 XP, bản thiết kế Áo ấm |
-| 15 | Vụ mùa đầu | 40 XP, 15 xu, bản thiết kế Thuốc thảo dược |
-| 16 | Sửa tường | 15 XP |
-| 17 | Thợ săn (hạ 5 quái) | 30 XP, 10 xu |
-| 18 | Trao đổi (Chợ hoặc giao dịch) | 30 XP, 10 xu |
-| 19 | Tường đá (6 cái) | 50 XP, 15 xu |
-| 20 | Đêm thứ hai | 60 XP, 15 xu |
-| 21 | Kho báu (mở một rương) | 40 XP, 15 xu |
-| 22 | Lò rèn đầu tiên | 60 XP, 20 xu, 6 quặng đồng, 4 than |
-| 23 | Thám hiểm (tự tìm 3 địa điểm) | 60 XP, 20 xu, Bản đồ cũ |
-| 24 | Dọn ổ quái | 150 XP, 40 xu |
-| 25 | Đêm trăng máu | 150 XP, 40 xu |
-| 26 | Tháp canh | 120 XP, 50 xu |
-| 27 | Đồ sắt (có một món bậc 3 trở lên) | 150 XP, 50 xu |
-| 28 | Giữ lưỡi bén (sửa một món đồ) | 60 XP, 20 xu |
-| 29 | Người bảo vệ (giúp giữ một khu dân cư) | 200 XP, 60 xu |
-| 30 | Kẻ dày dạn (cấp 20) | 300 XP, 100 xu |
-| 31 | Vượt cổng (bước vào Rừng Xanh Thẳm) | 400 XP, 120 xu |
-| 32 | Hộ vệ cổ đại | 1.500 XP, 300 xu |
+| 3 | Vào nhà (bước qua cửa nhà mình) | 10 XP |
+| 4 | Bàn chế tạo | 20 XP |
+| 5 | Lửa trại | 15 XP |
+| 6 | Than củi | 15 XP |
+| 7 | Bộ lọc nước | 30 XP |
+| 8 | Nước sạch | 30 XP, bản thiết kế Luống đất, 3 hạt cà rốt |
+| 9 | Dựng tường (8 tường gỗ) | 30 XP, 10 xu |
+| 10 | Cửa gỗ | 20 XP |
+| 11 | Cung tên (có một vũ khí bắn xa hoặc phép) | 20 XP |
+| 12 | Đêm đầu tiên | 40 XP, 10 xu, bản thiết kế Cần câu |
+| 13 | Thức tỉnh (cấp 5, chọn lớp) | 20 XP |
+| 14 | Nhà rộng hơn (nhà cấp 2) | 40 XP, 10 xu |
+| 15 | Câu cá | 25 XP, bản thiết kế Giàn phơi |
+| 16 | Giấc ngủ | 20 XP, bản thiết kế Áo ấm |
+| 17 | Vụ mùa đầu | 40 XP, 15 xu, bản thiết kế Thuốc thảo dược |
+| 18 | Sửa tường | 15 XP |
+| 19 | Thợ săn (hạ 5 quái) | 30 XP, 10 xu |
+| 20 | Trao đổi (Chợ hoặc giao dịch) | 30 XP, 10 xu |
+| 21 | Tường đá (6 cái) | 50 XP, 15 xu |
+| 22 | Đêm thứ hai | 60 XP, 15 xu |
+| 23 | Kho báu (mở một rương) | 40 XP, 15 xu |
+| 24 | Lò rèn đầu tiên | 60 XP, 20 xu, 6 quặng đồng, 4 than |
+| 25 | Thám hiểm (tự tìm 3 địa điểm) | 60 XP, 20 xu, Bản đồ cũ |
+| 26 | Dọn ổ quái | 150 XP, 40 xu |
+| 27 | Đêm trăng máu | 150 XP, 40 xu |
+| 28 | Tháp canh | 120 XP, 50 xu |
+| 29 | Đồ sắt (có một món bậc 3 trở lên) | 150 XP, 50 xu |
+| 30 | Giữ lưỡi bén (sửa một món đồ) | 60 XP, 20 xu |
+| 31 | Người bảo vệ (giúp giữ một khu dân cư) | 200 XP, 60 xu |
+| 32 | Kẻ dày dạn (cấp 20) | 300 XP, 100 xu |
+| 33 | Vượt cổng (bước vào Rừng Xanh Thẳm) | 400 XP, 120 xu |
+| 34 | Hộ vệ cổ đại | 1.500 XP, 300 xu |
 
 - **📔 Nhật ký** (phím N): lời người đi trước, mở dần theo nhiệm vụ, và các ghi chép đã đọc.
 
@@ -1016,8 +1068,8 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 | Chuột trái / Space | Đánh, thu thập / đánh mục tiêu gần nhất |
 | 1–6 | Chọn ô công cụ |
 | F | Dùng đồ đang cầm (ăn, uống, thuốc, cuộn, câu cá, múc nước); không cầm gì dùng được mà sát hồ thì uống |
-| E / chuột phải | Tương tác: Lõi nhà, công trình, rương, NPC, cầu gãy, ghi chép, cửa ổ, cổng hầm, cầu thang |
-| R | Sửa công trình gần |
+| E / chuột phải | Tương tác: ra vào nhà, cầu thang, công trình, rương, NPC, cầu gãy, ghi chép, cửa ổ, cổng hầm, cầu thang |
+| R | Sửa công trình gần; đang đặt đồ thì xoay |
 | I / Tab | Túi đồ |
 | C | Xây dựng, bản thiết kế, tra chỗ làm đồ (chế tạo: E ở công trình) |
 | Q / Z / X / V | Kỹ năng ô 1–4 |
@@ -1041,7 +1093,8 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 - **Góc nhìn isometric:** thế giới vẽ chéo 45°; server và va chạm vẫn dùng tọa độ ô. Minimap và bản đồ xoay cho khớp. Chuột chỉ vào thân cây, thân quái là chọn đúng nó.
 - **Bố cục HUD** (`client/src/ui/hud/`): góc trên trái thanh máu, thể lực và đói, khát, mệt (đổi màu dưới 30%, nhấp nháy dưới 12%; ▾ hiện số), dưới đó nhiệm vụ đang làm (▾ chi tiết, ✕ ẩn); giữa trên đồng hồ (bấm: giờ tới lúc tối / sáng, thời tiết, người online; báo trước 60 giây khi sắp tối); góc trên phải ☰ và các nút đã ghim (mặc định Túi đồ, Nhân vật, Kỹ năng); dưới giữa thanh công cụ và thanh kỹ năng chung một hàng (màn ≤ 900 px thì xếp hai tầng); góc dưới phải bản đồ nhỏ.
-- **Dòng [E]:** dưới giữa ghi bấm E lúc này sẽ làm gì (tối đa 2 dòng).
+- **Dòng [E]:** dưới giữa ghi bấm E lúc này sẽ làm gì (tối đa 2 dòng). Tên người chơi hiện trong 9 ô, tên NPC 5 ô, tên cửa nhà 3 ô.
+- **Hình vẽ:** cảnh vật, nhà, nội thất vẽ bằng code; đặt ảnh vào `client/src/art-images/` thì ảnh thay hình vẽ (yêu cầu ở `docs/ART.md`).
 - **Chế độ HUD tự đổi:** khám phá, đánh nhau (5 giây sau đòn cuối), xây, chế tạo, nói chuyện; các chế độ sau gọn bớt phần không cần.
 - **🖥️ Giao diện HUD:** cỡ HUD 0,8–1,3, độ trong (mặc định 0,78), bản đồ nhỏ, ẩn / hiện từng phần, chế độ gọn. Lưu trong trình duyệt theo tài khoản (`localStorage` `wso_hud_<tên>`).
 - **Cảnh báo bằng biểu tượng** dưới đồng hồ (rê chuột hoặc chạm để xem): bị săn, xác sống săn đêm, nhà bị tấn công, tường bị phá, boss gần, thiếu trạm chế tạo; viền đỏ khi nguy hiểm. Cảnh báo sinh tồn nguy hiểm (khát, đói, rét, kiệt sức, nhiễm trùng) ở lại tới khi hết.
@@ -1068,7 +1121,7 @@ Bậc là tiềm năng, không phải hệ số sát thương thẳng. Bậc nà
 
 ### Lịch trong ngày
 
-- Người dân: 07–12 và 13–18 làm việc, trưa ra quảng trường, tối về nhà, 19:30 đi nghỉ. Lính gác đi tuần ban ngày, giữ cổng từ 18:00, chia ca nghỉ nên luôn có người thức.
+- Người dân: 07–12 và 13–18 làm việc trong xưởng, tiệm của mình (đổi chỗ đứng 20 giây một lần), trưa ra quảng trường, từ 18:00 khoảng một nửa vào quán trọ, từ 21:00 ngủ ở nhà. Muốn nói chuyện hay dùng dịch vụ thì vào cùng phòng với họ. NPC ở trong nhà không bị quái đánh. Lính gác đi tuần ban ngày, giữ cổng từ 18:00, chia ca nghỉ nên luôn có người thức.
 - Thương nhân và thợ rèn đóng cửa 19:30–06:00. Thầy thuốc và trinh sát luôn phục vụ. NPC đang đánh nhau, chạy trốn hoặc gục ngã thì không nói chuyện được; dưới 30% máu thì không phục vụ.
 
 ### Khi có quái
@@ -1119,7 +1172,7 @@ Luật ở đầu `shared/npcSocial.ts`; phần xử lý ở `server/src/social.
 
 | Dịch vụ | Ai | Chi tiết |
 |---|---|---|
-| Mượn xưởng | thợ mộc (Xưởng mộc cấp 3), nhà giả kim (Phòng giả kim 2), đầu bếp (Bếp nấu 3), thợ phù phép (Bàn phù phép 3), thầy triệu hồi (Tế đàn 2) | 10 phút trong 5 ô quanh họ; 15 + 2 × cấp xu, Bạn bè miễn phí; Bạn thân +1 cấp, Tri kỷ +2 |
+| Mượn xưởng | thợ mộc (Xưởng mộc cấp 3), nhà giả kim (Phòng giả kim 2), đầu bếp (Bếp nấu 3), thợ phù phép (Bàn phù phép 3), thầy triệu hồi (Tế đàn 2) | 10 phút, ở cả nơi làm việc của họ (ở nơi khác: trong 5 ô quanh họ); 15 + 2 × cấp xu, Bạn bè miễn phí; Bạn thân +1 cấp, Tri kỷ +2 |
 | Luyện tập | thầy dạy lớp, thầy triệu hồi | mỗi ngày một lần: 30 + 8 × cấp xu lấy 40 + 12 × cấp thông thạo XP thông thạo |
 | Xem nhánh lớp | thầy dạy lớp, thầy triệu hồi | so sánh các nhánh kế tiếp và điều kiện còn thiếu |
 | Đi thuyền | thuyền trưởng | 25 + 0,25 × số ô xu; cần cấp cổng của vùng đến, 10 giây không đánh nhau |
@@ -1130,7 +1183,10 @@ Luật ở đầu `shared/npcSocial.ts`; phần xử lý ở `server/src/social.
 
 ## Đã bỏ
 
-- Hàng rào, cấp nhà, giáp nhà, gia cố nhà: thay bằng Lõi nhà, đất riêng và tự xây.
+- Lõi nhà không cấp, bấm E để mở kho, ngủ cạnh Lõi nhà: thay bằng nhà có bên trong, 8 cấp, kho và giường là đồ đặt.
+- Đặt công trình chế tạo, rương, giường ngoài trời: chỉ đặt trong nhà.
+- Ô "cửa khóa" của phòng thí nghiệm: thay bằng cửa nhà cần Thẻ từ.
+- Hàng rào, cấp nhà, giáp nhà, gia cố nhà: thay bằng nhà có bên trong, đất riêng và tự xây.
 - Màn sương ban đêm (yếu đi, nhận thêm sát thương ngoài rào).
 - Luật không đánh xuyên hàng rào.
 - "Đứng trong rào là có đủ trạm chế tạo": phải có trạm thật.

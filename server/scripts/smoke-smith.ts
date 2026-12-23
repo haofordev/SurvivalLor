@@ -6,7 +6,7 @@
  * Quality odds, traits, durability, repair and NPC smiths are covered headless in test-equipment.ts.
  */
 import { EQ_TIERS, smithRecipe, type ItemId, type SelfState } from '../../shared/index';
-import { ADMIN_PASSWORD, Client, assert, createAccount, login, sleep, startServer, step, stopServer } from './smoke-lib';
+import { ADMIN_PASSWORD, Client, assert, createAccount, login, placeInside, sleep, startServer, step, stopServer } from './smoke-lib';
 
 export interface SmithModeContext {
   /** The server's current data dir (for the restart). */
@@ -57,19 +57,10 @@ export async function smithMode(ctx: SmithModeContext): Promise<void> {
     assert(wel.me.smith.level === 1 && wel.me.plans.length === 0, `smith ${JSON.stringify(wel.me.smith)}`);
     await giveCost('sm_sword_t1');
     const refused = await expectToast(() => pl.send({ t: 'smithCraft', recipe: 'sm_sword_t1' }), /Đứng gần/);
-    // A workbench on the first free tile around.
+    // A workbench inside the house.
     await give('wood', 15);
     await give('stone', 5);
-    let built = false;
-    for (let r = 1; r <= 2 && !built; r++) {
-      for (let k = 0; k < 8 && !built; k++) {
-        const ang = (k * Math.PI) / 4;
-        const mark = pl.mark();
-        pl.send({ t: 'build', type: 'workbench', x: Math.floor(pl.pos.x + Math.cos(ang) * r * 1.2), y: Math.floor(pl.pos.y + Math.sin(ang) * r * 1.2) });
-        built = await pl.waitFor('building', (m) => m.b.type === 'workbench', { since: mark, timeout: 700 }).then(() => true, () => false);
-      }
-    }
-    assert(built, 'no place for a workbench');
+    await placeInside(pl, 'workbench');
     await sleep(1500); // the XP of building and of the story goals first
     const xp0 = [pl.me!.level, pl.me!.xp].join();
     const mark = pl.mark();

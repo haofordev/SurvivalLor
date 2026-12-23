@@ -8,6 +8,7 @@ import type { ZoneDef, ZoneId } from '../../../shared/index';
 
 export type RGB = [number, number, number];
 type Pal = ZoneDef['palette'];
+export type ZonePaletteName = Pal;
 
 export interface ZonePalette {
   /** Ground colors by Terrain (missing = the default color). */

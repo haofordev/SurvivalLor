@@ -1,8 +1,8 @@
 /**
  * Lifecycle (agent T, 2026-12-18; rules in shared/lifecycle.ts):
  * - the world clock pauses while nobody is in the world (clockPaused, called by Game.step);
- * - raids: per-home raid log, the offline cap on raider damage, the dawn raid report (raidDamage, raidCoreHit,
- *   onMonsterKilled, deliverRaidReports);
+ * - raids: per-home raid log, the offline cap on raider damage, the dawn raid report (raidDamage, onMonsterKilled,
+ *   deliverRaidReports);
  * - permadeath: the end of a character (onPlayerDeath, from combat.ts damagePlayer) and the fresh start
  *   (permadeathRestart, from players.ts handleRespawn);
  * - registration admin commands (handleLifecycleAdmin) and the "account waits for approval" notice.
@@ -10,6 +10,7 @@
  */
 import {
   DEATH_CAUSES,
+  HOUSE_BREACH,
   INVITE_MAX_DAYS,
   INVITE_MAX_USES,
   MONSTERS,
@@ -24,7 +25,7 @@ import {
   type S2C,
 } from '../../shared/index';
 import { removeBuilding } from './buildings';
-import { closeChestViewers } from './chests';
+
 import { damageBuilding, damagePlayer, type Attacker } from './combat';
 import { noteRaidHit } from './alerts';
 import { permadeathOn, registrationMode } from './config';
@@ -157,16 +158,16 @@ export function guardianOnline(game: Game, ownerKey: string): boolean {
 
 /**
  * The HP a raider hit may take from `b` right now: all of it while a guardian is online, else only down to
- * RAID_OFFLINE_FLOOR of its max HP (so nothing is destroyed).
+ * RAID_OFFLINE_FLOOR of its max HP (so nothing is destroyed); a house stays above the breach line.
  */
 export function cappedRaidDamage(game: Game, b: Building, amount: number): number {
   if (!(amount > 0)) return 0;
   if (guardianOnline(game, b.ownerKey)) return amount;
-  const floor = Math.ceil(b.maxHp * RAID_OFFLINE_FLOOR);
+  const floor = b.type === 'core' ? Math.floor(b.maxHp * HOUSE_BREACH) + 1 : Math.ceil(b.maxHp * RAID_OFFLINE_FLOOR);
   return Math.max(0, Math.min(amount, b.hp - floor));
 }
 
-/** A monster's hit on a (non-core) building (monsters.ts hitBuilding): logged, capped while the home is offline. */
+/** A monster's hit on a building or house (monsters.ts hitBuilding): logged, capped while the home is offline. */
 export function raidDamage(game: Game, m: Monster, b: Building, amount: number): void {
   const r = raidLog(game, b.ownerKey);
   r.attackers.set(m.id, m.kind);
@@ -183,19 +184,12 @@ export function raidDamage(game: Game, m: Monster, b: Building, amount: number):
   }
 }
 
-/** A raider struck the home core (harmless): logged. Returns true (the caller shows its 💢). */
-export function raidCoreHit(game: Game, m: Monster, core: Building): boolean {
-  const r = raidLog(game, core.ownerKey);
-  r.attackers.set(m.id, m.kind);
-  r.hits++;
-  return true;
-}
 
 /** combat.ts damageMonster, right after a monster died: kills of this life, raiders killed in the raid log. */
 export function onMonsterKilled(game: Game, m: Monster, attacker?: Attacker): void {
   const player = attacker && 'player' in attacker ? attacker.player : undefined;
   if (player) lifeOf(player).kills++;
-  if (m.zone) return;
+  if (m.zone && !game.rooms.byZone(m.zone)) return;
   const coreId = m.raidCoreId ?? m.hitCoreId;
   if (!coreId) return;
   const core = game.world.buildings.get(coreId);
@@ -267,12 +261,13 @@ export function deathCause(by: string | undefined): string {
 export function wipeFootprint(game: Game, key: string): { buildings: number } {
   const world = game.world;
   let n = 0;
+  const home = world.coreOf(key);
+  if (home) game.rooms.closeHouse(home); // whoever is inside stands at the door
   for (const b of [...world.buildings.values()]) {
     if (b.ownerKey !== key) continue;
     if (b.type === 'core') {
       if (!world.removeBuilding(b)) continue;
       game.broadcastWorld({ t: 'buildingGone', id: b.id });
-      if (b.slots) closeChestViewers(game, b.id);
     } else removeBuilding(game, b, 'admin');
     n++;
   }

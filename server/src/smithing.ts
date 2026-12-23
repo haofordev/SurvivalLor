@@ -71,6 +71,7 @@ import type { NpcSite } from './atlasTypes';
 import type { Game, Session } from './game';
 import { costLabel } from './houses';
 import { log } from './log';
+import { onDungeonFloor } from './rooms';
 import { cloneInventory, refreshPower, zoneOf, type Player } from './players';
 import { atItemStation, craftView, itemName, refuseBlocks, servingStation, stationHolds } from './stations';
 import { craftIsFree } from './talentHooks';
@@ -261,7 +262,7 @@ export function updateSmithing(game: Game, dt: number): void {
     if (j) {
       const at = smithRecipe(j.recipe) ?? refineRecipe(j.recipe);
       if (p.dead) cancelJob(game, p, 'Bạn đã gục ngã');
-      else if (p.dungeon || Math.hypot(p.x - j.x, p.y - j.y) > SMITH_MOVE) cancelJob(game, p, 'Đi khỏi công trình');
+      else if (onDungeonFloor(game, p) || Math.hypot(p.x - j.x, p.y - j.y) > SMITH_MOVE) cancelJob(game, p, 'Đi khỏi công trình');
       else if (!stationHolds(game, p, j.station, at)) cancelJob(game, p, 'Công trình không còn dùng được');
       else {
         j.left -= dt;

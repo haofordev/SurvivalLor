@@ -222,7 +222,7 @@ export class Treasures {
     ctx.restore();
   }
 
-  /** "E: mở …" prompt over the nearest chest in range, and the opening bar over the own player. Screen transform (CSS px). */
+  /** The opening bar over the own player (the [E] line of the HUD says what E opens). Screen transform (CSS px). */
   drawScreen(ctx: CanvasRenderingContext2D, view: TreasureView, self: PlayerView, now: number): void {
     const o = this.opening;
     if (o && now - o.t0 > o.dur + OPEN_GRACE_MS) this.opening = null;
@@ -230,16 +230,6 @@ export class Treasures {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
-    if (!this.opening && !self.state.dead) {
-      const n = this.nearest(self.x, self.y);
-      const t = n && this.visible.get(n.id);
-      if (t) {
-        ctx.globalAlpha = 0.8 + 0.2 * Math.sin(now * 0.006);
-        const [lx, ly] = view.project(t.x + 0.5, t.y + 0.5, 0.75);
-        label(ctx, `E: mở ${TREASURES[t.tier].name}`, lx, ly - 6, TEXT_COLOR[t.tier], 12, 700);
-        ctx.globalAlpha = 1;
-      }
-    }
     const op = this.opening;
     if (op) {
       const [x, headY] = view.project(self.x, self.y, PLAYER_TOP);

@@ -10,6 +10,7 @@
  */
 import { BUILDINGS, ITEMS, STRUCTURE_TYPES, darkness, solarFactor, solvePower, type BuildingDef, type BuildingType, type PowerNode } from '../../shared/index';
 import type { Game, Session } from './game';
+import { parseRoomCore } from './playerHouse';
 import type { Player } from './players';
 import type { Building } from './world';
 
@@ -43,10 +44,11 @@ export function stepPower(game: Game, sec: number): void {
       if (!b.proc) b.proc = {};
       const team = game.towns.townOf(b.ownerKey)?.id ?? b.ownerKey;
       blds.push(b);
+      const at = (b.room && game.world.buildings.get(parseRoomCore(b) ?? '')) || b; // furniture: at its house
       nodes.push({
         id: b.id,
-        x: b.x + 0.5,
-        y: b.y + 0.5,
+        x: at.x + 0.5,
+        y: at.y + 0.5,
         team,
         produce: available(b, def, light),
         use: def.power!.use ?? 0,

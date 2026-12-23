@@ -6,9 +6,8 @@
  * HUD icons. Replaces the v3 house mode rules (fences, armor, upgrades, reinforce, fog, fence-separated melee).
  *
  * HOME CORE ('core' building, given by the server at a home site the first time a player enters a world, as before)
- * - Never destroyed, never damaged, never upgraded (BuildingState.level stays 1, hp = maxHp = 1, no armor).
- * - Respawn point (a bed of the owner is preferred, nearest to the death spot), storage of HOME_STORAGE slots (owner,
- *   town members, admin), sleep within HOME_SLEEP_RANGE (or a bed), light at night.
+ * - The player's house: levels, hp, breaching, access and the rooms inside are in interiors.ts. Never destroyed.
+ * - Respawn on the tile before its door; HOME_STORAGE slots in the home chest inside; sleep in a bed inside; light at night.
  * - Claim (đất riêng): tiles within HOME_CLAIM_RADIUS of the core. Only the owner and the owner's town members build,
  *   demolish or repair there. Claims never overlap at placement (home sites are HOME_MIN_DISTANCE apart).
  *
@@ -55,7 +54,6 @@ import type { LocationKind } from './atlas';
 
 export const HOME_CLAIM_RADIUS = 9;
 export const HOME_STORAGE = 24;
-export const HOME_SLEEP_RANGE = 3;
 /** Days 1..EARLY_DAYS: farther than this from the own core is monster territory (vùng săn). */
 export const SAFE_RADIUS = 10;
 export const BUILD_LIMIT = 400;
@@ -107,13 +105,10 @@ export type AlertId =
   /** No station in range for what you tried to craft (shown 3 s). */
   | 'no_station';
 export const ALERTS: Record<AlertId, { icon: string; name: string; desc: string; danger: boolean }> = {
-  hunted: { icon: '🐺', name: 'Bị săn', desc: 'Ngoài vùng an toàn ngày 1–2: quái đang lùng bạn. Về gần Lõi nhà để thoát.', danger: true },
+  hunted: { icon: '🐺', name: 'Bị săn', desc: 'Ngoài vùng an toàn ngày 1–2: quái đang lùng bạn. Về gần nhà để thoát.', danger: true },
   stalked: { icon: '🧟', name: 'Bị đánh hơi', desc: 'Ban đêm ngoài đất nhà: xác sống đang tới. Về nhà và giữ tường.', danger: true },
   raid: { icon: '⚔️', name: 'Nhà bị tấn công', desc: 'Quái đang phá công trình của bạn.', danger: true },
   wall_down: { icon: '💥', name: 'Công trình bị phá', desc: 'Một công trình của bạn vừa bị phá hủy.', danger: true },
   boss: { icon: '👑', name: 'Boss', desc: 'Boss đang hoạt động gần bạn.', danger: true },
   no_station: { icon: '🛠️', name: 'Thiếu trạm', desc: 'Cần đứng gần trạm chế tạo phù hợp.', danger: false },
 };
-
-/** Items a door / LockedDoor may require (atlas). */
-export type KeyItem = Extract<ItemId, 'lab_keycard'>;

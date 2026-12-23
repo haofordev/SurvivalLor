@@ -19,6 +19,7 @@ import {
   craftOnceItems,
   isNight,
   type BannerKind,
+  type BuildingState,
   type ChatChannel,
   type ItemId,
   type S2C,
@@ -31,7 +32,7 @@ import { displayName, type Account, type Accounts } from './auth';
 import { DayBeats } from './beats';
 import { BloodMoon } from './bloodmoon';
 import { BossSystem, clearLair } from './boss';
-import { builtCount, handleBuild, handleBuildRepair, handleDemolish } from './buildings';
+import { builtCount, handleBuild, handleBuildRepair, handleDemolish, sharedWith } from './buildings';
 import { alertsFor } from './alerts';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
 import { handleStationUpgrade } from './stations';
@@ -42,6 +43,8 @@ import { handleSpin, handleWheelSeen } from './spin';
 import { ENDS_PROTECTION, endProtection, handleAwakenOpen, protectOnEnter } from './protection';
 import { PATHS, type GameConfig } from './config';
 import { DungeonSystem } from './dungeons';
+import { handleFurnMove, handleHouseAccess, handleHouseRepair, handleHouseUpgrade, isBreached, recoverLost, sendHouse, updateBreaches } from './playerHouse';
+import { RoomSystem, onDungeonFloor } from './rooms';
 import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
 import { cancelJob, handleNpcForge, handleRepairItem, handleSmithCancel, handleSmithCraft, updateSmithing } from './smithing';
 import { HouseSystem } from './houses';
@@ -162,8 +165,10 @@ const DUNGEON_BLOCKED = new Set([
   'sleep',
   'fish',
 ]);
+/** C2S messages refused in a room (rooms.ts); everything else checks the map it is on itself. */
+const ROOM_BLOCKED = new Set(['drink', 'fish']);
 /** C2S messages that wake a sleeping player (survival.ts) and stop fishing. */
-const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'stationUpgrade', 'repairItem', 'npcForge']);
+const WAKING = new Set(['hit', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'stationUpgrade', 'repairItem', 'npcForge', 'enter', 'leave', 'stairs', 'furnMove']);
 const STOP_FISHING = new Set([...WAKING, 'select', 'swap', 'sleep']);
 
 export interface GameOptions {
@@ -206,6 +211,8 @@ export class Game {
   readonly treasures: TreasureSystem;
   readonly trades: TradeSystem;
   readonly dungeons: DungeonSystem;
+  /** Insides of houses and site buildings (rooms.ts, interiors 2026-12-23). */
+  readonly rooms: RoomSystem;
   readonly projectiles: ProjectileSystem;
   /** Weather of the open world (survival 2026-12-18, weather.ts): isRaining(), isHeavyRain(). */
   readonly weather: WeatherSystem;
@@ -255,6 +262,7 @@ export class Game {
     this.treasures = new TreasureSystem(this);
     this.trades = new TradeSystem(this);
     this.dungeons = new DungeonSystem(this);
+    this.rooms = new RoomSystem(this);
     this.projectiles = new ProjectileSystem(this);
     this.weather = new WeatherSystem(this);
     this.explore = new ExploreSystem(this);
@@ -293,6 +301,7 @@ export class Game {
       clearLair(this.world);
     }
     loadPart('treasure placement', () => this.treasures.setup());
+    loadPart('furniture', () => recoverLost(this.world, this.players));
   }
 
   /** Real seconds of one full day + night. */
@@ -310,8 +319,8 @@ export class Game {
   }
 
   /**
-   * Players currently in the open world (connected, in the world, not on a dungeon floor). Every open-world system
-   * (monster spawns and AI, nests, boss, hunters, entity checks) uses this list, so dungeon players never meet them.
+   * Players currently in the open world (connected, in the world, not on a dungeon floor or in a building). Every open-world
+   * system (monster spawns and AI, nests, boss, hunters, entity checks) uses this list, so the others never meet them.
    */
   worldPlayers(): Player[] {
     const list: Player[] = [];
@@ -326,10 +335,10 @@ export class Game {
     return list;
   }
 
-  /** The account is in the open world right now (not offline, not in a dungeon): it guards its house (houses.defended). */
+  /** The account is outdoors or in a building right now (not offline, not in a dungeon): it guards its house (houses.defended). */
   present(key: string): boolean {
     const s = this.sessions.get(key);
-    return !!s && s.inWorld && !!s.player && !s.player.dungeon;
+    return !!s && s.inWorld && !!s.player && !onDungeonFloor(this, s.player);
   }
 
   /** The map a player moves on: their dungeon floor, or the open world. */
@@ -427,13 +436,26 @@ export class Game {
     this.broadcastAll({ t: 'chat', from: SYSTEM_NAME, text, system: true, ...(channel ? { channel } : {}) });
   }
 
-  /** Building state as sent to clients (cores carry their owner's town id). */
-  bState(b: Building) {
-    return buildingState(b, b.type === 'core' ? this.towns.townIdOf(b.ownerKey) : null);
+  /** Building state as sent to `p` (houses: the owner's town, breached, people inside, whether `p` may come in). */
+  bState(b: Building, p?: Player | null): BuildingState {
+    if (b.type !== 'core') return buildingState(b, null);
+    const st = buildingState(b, this.towns.townIdOf(b.ownerKey));
+    if (isBreached(b)) st.breached = true;
+    const inside = this.rooms.peopleIn(b).length;
+    if (inside) st.inside = inside;
+    if (p && (p.isAdmin || sharedWith(this, b, p.key, 'visit'))) st.open = true;
+    return st;
+  }
+
+  /** To everybody who sees building `b`: the people in its room, or everybody outdoors. */
+  sendToViewers(b: Building, msg: S2C): void {
+    if (!b.room) return this.broadcastWorld(msg);
+    for (const s of this.sessions.values()) if (s.inWorld && s.player?.dungeon?.id === b.room) this.send(s, msg);
   }
 
   broadcastBuilding(b: Building): void {
-    this.broadcastWorld({ t: 'building', b: this.bState(b) });
+    if (b.type !== 'core') return this.sendToViewers(b, { t: 'building', b: this.bState(b) });
+    for (const s of this.sessions.values()) if (s.inWorld && s.player && !s.player.dungeon) this.send(s, { t: 'building', b: this.bState(b, s.player) });
   }
 
   selfStateFor(p: Player): SelfState {
@@ -596,7 +618,7 @@ export class Game {
     payMilestones(this, p); // milestones.ts: rewards not paid yet (old characters, a bag that was full)
     onEnterWorld(this, s, p); // lifecycle.ts (agent T): pending raid reports, the death screen, birth day
     if (newHouse) {
-      this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Đây là Lõi nhà: hồi sinh, cất đồ, ngủ. Thu gỗ, đá rồi xây tường quanh nhà trước khi trời tối.');
+      this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Bấm E ở cửa để vào: bên trong có giường và kho. Thu gỗ, đá, đặt bàn chế tạo trong nhà, rồi xây tường bên ngoài trước khi trời tối.');
       const biome = this.world.coreOf(p.key)?.biome;
       if (biome) this.toast(s, `Vùng nhà bạn: ${BIOMES[biome].icon} ${BIOMES[biome].name} (${BIOMES[biome].desc})`);
     }
@@ -611,8 +633,8 @@ export class Game {
   }
 
   /**
-   * Sends the `welcome` of the map the player is on now: their dungeon floor (with `dungeon`, no nodes, buildings
-   * or landmarks), or the open world. Used on entering the world and on every map switch (dungeons.ts, respawn).
+   * Sends the `welcome` of the map the player is on now: a room (with `interior`, its furniture as buildings, its NPCs), a dungeon
+   * floor (with `dungeon`), or the open world. Used on entering the world and on every map switch (dungeons.ts, rooms.ts, respawn).
    */
   sendWelcome(s: Session, p: Player): void {
     p.lastPosAt = performance.now();
@@ -627,10 +649,29 @@ export class Game {
       me: this.selfStateFor(p),
       town: this.towns.infoFor(p.key),
     };
+    const room = this.rooms.roomOf(p);
+    if (room) {
+      this.send(s, {
+        ...base,
+        w: room.map.w,
+        h: room.map.h,
+        terrain: room.map.terrainString,
+        nodes: [],
+        buildings: this.rooms.furniture(room.id).map((b) => this.bState(b)),
+        landmarks: [],
+        npcs: this.npcs.views(p),
+        interior: this.rooms.view(room, p),
+      });
+      this.npcs.resetSession(s, p);
+      this.social.sendFull(s, p);
+      sendHouse(this, s, p);
+      return;
+    }
     const floor = p.dungeon ? this.dungeons.welcomeFloor(p) : null;
     if (floor) {
       this.send(s, { ...base, w: floor.w, h: floor.h, terrain: floor.terrain, nodes: [], buildings: [], landmarks: [], dungeon: floor.view });
       this.social.sendFull(s, p);
+      sendHouse(this, s, p);
       return;
     }
     this.send(s, {
@@ -639,12 +680,13 @@ export class Game {
       h: this.world.h,
       terrain: this.world.terrainString,
       ...this.nodeStream.welcome(s, p.x, p.y), // atlas: nodes + chunks around the player (agent N)
-      buildings: [...this.world.buildings.values()].map((b) => this.bState(b)),
+      buildings: [...this.world.buildings.values()].filter((b) => !b.room).map((b) => this.bState(b, p)),
       landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks(), ...this.events.landmarks()],
       ...this.explore.welcomeFields(s, p), // atlas fields (agent N)
     });
     this.npcs.ai.sendFixtures(s, p); // living NPCs 2026-12-21
     this.social.sendFull(s, p);
+    sendHouse(this, s, p);
   }
 
   // ---------------------------------------------------------------- Open / close
@@ -708,9 +750,12 @@ export class Game {
     }
     const p = s.player;
     if (!this.open || !s.inWorld || !p) return;
-    if (p.dungeon && typeof m.t === 'string' && DUNGEON_BLOCKED.has(m.t)) {
-      this.toast(s, 'Không làm được trong hầm ngục', 'error');
-      return;
+    if (p.dungeon && typeof m.t === 'string') {
+      const inRoom = !onDungeonFloor(this, p);
+      if ((inRoom ? ROOM_BLOCKED : DUNGEON_BLOCKED).has(m.t)) {
+        this.toast(s, inRoom ? 'Không làm được trong nhà' : 'Không làm được trong hầm ngục', 'error');
+        return;
+      }
     }
     if (p.guard && ENDS_PROTECTION.has(m.t as string)) endProtection(p); // protected time ends when they act
     // Survival: acting wakes a sleeper; acting or switching items stops fishing.
@@ -752,6 +797,21 @@ export class Game {
         return this.dungeons.handleDown(s, p);
       case 'dungeonLeave':
         return this.dungeons.handleLeave(s, p);
+      // Rooms and the player house (rooms.ts, playerHouse.ts)
+      case 'enter':
+        return this.rooms.handleEnter(s, p, m);
+      case 'leave':
+        return this.rooms.handleLeave(s, p);
+      case 'stairs':
+        return this.rooms.handleStairs(s, p, m);
+      case 'furnMove':
+        return handleFurnMove(this, s, p, m);
+      case 'houseUpgrade':
+        return handleHouseUpgrade(this, s, p);
+      case 'houseRepair':
+        return handleHouseRepair(this, s, p);
+      case 'houseAccess':
+        return handleHouseAccess(this, s, p, m);
       // Monster lairs (atlas 2026-12-18, lairs.ts)
       case 'lairEnter':
         return this.lairs.handleEnter(s, p, m);
@@ -1097,7 +1157,7 @@ export class Game {
           return;
         }
         if (p.dungeon) {
-          this.toast(s, 'Hãy ra khỏi hầm ngục trước', 'error');
+          this.toast(s, 'Hãy ra ngoài trời trước', 'error');
           return;
         }
         const d = this.dungeons.openGate(Math.floor(p.x), Math.floor(p.y), 0);
@@ -1265,6 +1325,7 @@ export class Game {
     this.mobs.update(dt);
     this.events.update(dt); // agent W: world events
     this.dungeons.update(dt);
+    updateBreaches(this); // raiders inside houses (playerHouse.ts)
     this.lairs.update(dt);
     this.projectiles.update();
     updateTurrets(this);
@@ -1299,8 +1360,8 @@ export class Game {
   }
 
   /**
-   * Snapshots per map: open-world players see open-world players, monsters and hidden chests; a player on a dungeon
-   * floor sees the players and monsters of that floor only.
+   * Snapshots per map: everybody sees the players and monsters of their own map (open world, dungeon floor, room). Chests, notes
+   * and NPCs filter by the map the player is on themselves.
    */
   private sendSnapshots(): void {
     const entries: { s: Session; p: Player; zone: string | undefined; st: ReturnType<typeof publicState> }[] = [];
@@ -1329,9 +1390,9 @@ export class Game {
       const monsters = monstersIn(e.zone)
         .filter((o) => Math.hypot(o.m.x - e.p.x, o.m.y - e.p.y) <= VIEW_RANGE)
         .map((o) => o.st);
-      const treasures = e.zone === undefined ? this.treasures.visibleTo(e.p) : [];
-      const notes = e.zone === undefined ? this.notes.visibleTo(e.p) : []; // atlas (agent N)
-      const npcs = e.zone === undefined ? this.npcs.ai.liveFor(e.p) : [];
+      const treasures = this.treasures.visibleTo(e.p);
+      const notes = this.notes.visibleTo(e.p); // atlas (agent N)
+      const npcs = this.npcs.ai.liveFor(e.p);
       const minions = this.minions.snapshot(e.zone, e.p.x, e.p.y, VIEW_RANGE);
       this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}), ...(notes.length ? { notes } : {}), ...(npcs.length ? { npcs } : {}), ...(minions.length ? { minions } : {}) });
     }

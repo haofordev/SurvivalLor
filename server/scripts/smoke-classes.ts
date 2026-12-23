@@ -29,6 +29,7 @@ import {
   type ItemId,
   type MonsterState,
   type SkillId,
+  houseApron,
 } from '../../shared/index';
 import { ADMIN_PASSWORD, Client, assert, createAccount, login, planPath, planPathToNode, sleep, step, walkNear, walkPath } from './smoke-lib';
 
@@ -120,7 +121,7 @@ export async function classesMode(ctx: ClassesModeContext): Promise<void> {
       assert(w.me.lookSet === false && !w.me.awakenReady && w.me.rank === null, `${name}: lookSet ${w.me.lookSet} awakenReady ${w.me.awakenReady}`);
       const home = w.buildings.find((b) => b.id === w.me.coreId);
       assert(home, `${name}: no house`);
-      players.set(cls, { c, name, home });
+      players.set(cls, { c, name, home: { ...home, ...houseApron(home) } }); // the door step: the house itself is solid
     }
     // Look: the first one sets lookSet.
     const w = players.get('warrior')!;

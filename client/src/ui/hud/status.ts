@@ -152,7 +152,7 @@ export class SurvivalStatusHUD {
     tapTip(this.st.root, () => ({ title: `⚡ Thể lực ${this.st.num.textContent}`, lines: ['Mỗi đòn đánh, thu thập, chạy nhanh đều tốn thể lực'] }));
     tapTip(this.hunger.root, () => ({ title: `🍗 Đói ${this.hunger.num.textContent}`, lines: ['Cạn thì mất máu dần. Ăn: cầm đồ ăn, bấm F'] }));
     tapTip(this.thirst.root, () => ({ title: `💧 Nước ${this.thirst.num.textContent}`, lines: ['Cạn thì mất máu dần. Uống: bình nước (F) hoặc sát hồ bấm F'] }));
-    tapTip(this.rest.root, () => ({ title: `🥱 Tỉnh táo ${this.rest.num.textContent}`, lines: ['Dưới 30: mệt, dưới 10: kiệt sức. Ngủ ở giường, Lõi nhà hoặc lều'] }));
+    tapTip(this.rest.root, () => ({ title: `🥱 Tỉnh táo ${this.rest.num.textContent}`, lines: ['Dưới 30: mệt, dưới 10: kiệt sức. Ngủ ở giường trong nhà hoặc lều'] }));
     tapTip(this.temp, () => {
       const v = this.surv;
       if (!v) return null;

@@ -53,6 +53,7 @@ export class WorldStatusHUD {
   private weatherLeft = 0;
   private fastNight = false;
   private underground = false;
+  private indoors = false;
 
   constructor(h: { onPlayers(): void }) {
     this.pill = el('button', { class: 'ws-pill', type: 'button', title: 'Thời gian và môi trường (bấm để xem chi tiết)' }, [this.clock, this.weather, this.count, this.pingBad]);
@@ -68,7 +69,7 @@ export class WorldStatusHUD {
     });
     this.card.append(this.cMain, this.cSub, this.cBlood, this.cWeather, this.cOnline, this.cPing);
     tapTip(this.weather, () => {
-      if (this.underground) return null;
+      if (this.underground || this.indoors) return null;
       const w = WEATHERS[this.weatherKind];
       const lines = [w.desc, `Có thể đổi sau ~${mmss(this.weatherLeft)}`];
       if (this.fastNight) lines.push('⏩ Mọi người đều đang ngủ: đêm trôi nhanh');
@@ -101,19 +102,20 @@ export class WorldStatusHUD {
     if (warn) this.dusk.textContent = `${v.cls === 'blood' ? '🩸 Trăng máu' : '🌙 Trời sắp tối'} · ${mmss(v.left)}`;
   }
 
-  setWeather(kind: WeatherKind, left: number, fastNight: boolean, underground: boolean): void {
+  setWeather(kind: WeatherKind, left: number, fastNight: boolean, underground: boolean, indoors = false): void {
     this.weatherKind = kind;
     this.weatherLeft = left;
     this.fastNight = fastNight;
     this.underground = underground;
-    const sig = `${kind}|${fastNight}|${underground}`;
+    this.indoors = indoors;
+    const sig = `${kind}|${fastNight}|${underground}|${indoors}`;
     if (sig === this.weatherSig) return;
     this.weatherSig = sig;
     const w = WEATHERS[kind];
-    this.weather.classList.toggle('hidden', underground);
+    this.weather.classList.toggle('hidden', underground || indoors);
     this.weather.textContent = `${w.icon}${fastNight ? '⏩' : ''}`;
     this.weather.dataset.w = kind;
-    this.cWeather.textContent = underground ? '⛏️ Dưới lòng đất: không có thời tiết' : `${w.icon} ${w.name} · ${w.desc}${fastNight ? ' · ⏩ đêm trôi nhanh' : ''}`;
+    this.cWeather.textContent = underground ? '⛏️ Dưới lòng đất: không có thời tiết' : `${indoors ? '🏠 Trong nhà, bên ngoài: ' : ''}${w.icon} ${w.name} · ${w.desc}${fastNight ? ' · ⏩ đêm trôi nhanh' : ''}`;
   }
 
   /** Blood Moon line in the card and the pill tint (null = none). */

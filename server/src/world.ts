@@ -2,7 +2,7 @@
  * World state: terrain, resource nodes, buildings, pending regrowth, time, and the atlas (2026-12-18).
  * Implements the shared CollisionWorld so shared collision helpers work on it directly.
  *
- * Atlas: the terrain and the Atlas (locations, lairs, NPCs, notes, bridges, doors, chest spots, no-build circles) are
+ * Atlas: the terrain and the Atlas (locations, lairs, NPCs, notes, bridges, chest spots, no-build circles) are
  * generated from the seed (mapgen.ts) on every load; the save keeps only the tiles changed at runtime
  * (`terrainMods`, e.g. repaired bridges: setTerrain). Nodes are indexed by NODE_CHUNK chunks for streaming
  * (nodesInChunk; chunk index cy * ceil(w / NODE_CHUNK) + cx).
@@ -20,7 +20,14 @@ import {
   charTerrain,
   zoneAt,
   terrainChar,
+  HOUSE_LEVELS,
+  houseLevel,
+  houseTiles,
+  parseRoom,
+  DEFAULT_ACCESS,
+  HOUSE_GUESTS_MAX,
   type BiomeId,
+  type HouseAccess,
   type BuildingState,
   type BuildingType,
   type CollisionWorld,
@@ -56,10 +63,16 @@ export interface Building {
   x: number;
   y: number;
   hp: number;
-  /** Crafting buildings: stationMaxHp(type, lvl). Cores: 1 (never damaged). */
+  /** Crafting buildings: stationMaxHp(type, lvl). Houses (cores): HOUSE_LEVELS[lvl].hp, never below 1 hp. */
   maxHp: number;
-  /** Crafting building level (shared/stations.ts); 1 for everything else. */
+  /** Crafting building level (shared/stations.ts), house level of a core (interiors.ts HOUSE_LEVELS); 1 for everything else. */
   lvl: number;
+  /** Stands in this room (interiors.ts houseRoom): x, y are room tiles. Missing = outdoors. */
+  room?: string;
+  /** Rotation in a room, quarter turns (furnitureSize). */
+  rot?: number;
+  /** Cores: who may come in and use things (interiors.ts HouseAccess). Missing = DEFAULT_ACCESS. */
+  access?: HouseAccess;
   /** Owner display name. */
   owner: string;
   /** Owner account key (lower-case). */
@@ -90,6 +103,9 @@ export interface BuildingSave {
   biome?: BiomeId;
   slots?: (Slot | null)[];
   proc?: ProcState;
+  room?: string;
+  rot?: number;
+  access?: HouseAccess;
 }
 
 /** World part of world.json (players and other systems are added by persist.ts). */
@@ -126,6 +142,9 @@ export interface AddBuildingOptions {
   biome?: BiomeId;
   slots?: (Slot | null)[];
   proc?: ProcState;
+  room?: string;
+  rot?: number;
+  access?: HouseAccess;
 }
 
 export class World implements CollisionWorld {
@@ -141,7 +160,6 @@ export class World implements CollisionWorld {
   /** Terrain as generated (runtime changes are the difference, saved as terrainMods). */
   private readonly baseTerrain: Uint8Array;
   private terrainCache: string | null = null;
-  private readonly doorKeys = new Map<number, ItemId>();
   /** Chunks per row (NODE_CHUNK). */
   readonly chunksW: number;
   readonly chunksH: number;
@@ -168,6 +186,13 @@ export class World implements CollisionWorld {
   private readonly typeIndex = new Map<BuildingType, Set<Building>>();
   private readonly coreByOwner = new Map<string, Building>();
   private readonly ownerCounts = new Map<string, number>();
+  /** Furniture per room id (Building.room). */
+  private readonly roomIndex = new Map<string, Set<Building>>();
+  private static readonly NO_FURNITURE: ReadonlySet<Building> = new Set();
+  /** Goes up whenever a room's furniture (or a house level) changes: rooms.ts rebuilds its solid tiles. */
+  roomRev = 0;
+  /** Saved buildings that could not be put back where they stood; playerHouse.ts recoverLost gives them back. */
+  lost: Partial<BuildingSave>[] = [];
   private nextNodeId = 1;
   private nextBuildingId = 1;
 
@@ -180,7 +205,6 @@ export class World implements CollisionWorld {
     this.spawn = spawn;
     this.atlas = map.atlas;
     this.tileRegions = map.tileRegions;
-    for (const d of map.atlas.doors) this.doorKeys.set(d.y * this.w + d.x, d.key);
     this.nodeGrid = new Array(this.w * this.h);
     this.buildingGrid = new Array(this.w * this.h);
     this.chunksW = Math.ceil(this.w / NODE_CHUNK);
@@ -253,11 +277,22 @@ export class World implements CollisionWorld {
       const hp = isNum(n.hp) ? Math.max(1, Math.min(NODES[n.kind].maxHp, n.hp)) : NODES[n.kind].maxHp;
       world.addNode(n.kind, n.x, n.y, hp, typeof n.id === 'string' ? n.id : undefined);
     }
-    for (const b of Array.isArray(d.buildings) ? d.buildings : []) {
-      if (!b || !hasKey(BUILDINGS, b.type) || !validTile(b.x, b.y) || world.buildingGrid[b.y! * w + b.x!]) continue;
-      if (typeof b.owner !== 'string' || !b.owner) continue;
-      if (b.type === 'core' && world.coreByOwner.has(b.owner.toLowerCase())) continue; // one core per player
-      world.addBuilding(b.type, b.x!, b.y!, b.owner, {
+    // Houses first: their footprint wins a tile. Whatever cannot stand any more is given back (`lost`), never dropped silently.
+    const saved = (Array.isArray(d.buildings) ? d.buildings : []).filter((b) => !!b && hasKey(BUILDINGS, b.type) && typeof b.owner === 'string' && !!b.owner);
+    for (const b of [...saved.filter((x) => x.type === 'core'), ...saved.filter((x) => x.type !== 'core')] as BuildingSave[]) {
+      if (b.type === 'core' && (!validTile(b.x, b.y) || world.coreByOwner.has(b.owner.toLowerCase()))) {
+        warn(`Dropped a second or misplaced house of ${b.owner} (${b.id})`);
+        continue;
+      }
+      if (b.type !== 'core') {
+        const room = b.room === undefined ? null : parseRoom(String(b.room));
+        const ok = b.room === undefined ? validTile(b.x, b.y) && !world.buildingGrid[b.y * w + b.x] : room?.kind === 'house' && isInt(b.x) && isInt(b.y);
+        if (!ok) {
+          world.lost.push(b);
+          continue;
+        }
+      }
+      world.addBuilding(b.type, b.x, b.y, b.owner, {
         id: typeof b.id === 'string' ? b.id : undefined,
         hp: isNum(b.hp) ? b.hp : undefined,
         maxHp: isNum(b.maxHp) && b.maxHp > 0 ? b.maxHp : undefined,
@@ -266,6 +301,9 @@ export class World implements CollisionWorld {
         biome: hasKey(BIOMES, b.biome) ? b.biome : undefined,
         slots: b.slots,
         proc: sanitizeProc(b.proc),
+        room: b.room,
+        rot: isInt(b.rot) ? b.rot & 3 : undefined,
+        access: b.access ? sanitizeAccess(b.access) : undefined,
       });
     }
     return world;
@@ -296,6 +334,9 @@ export class World implements CollisionWorld {
         if (b.biome) out.biome = b.biome;
         if (b.slots) out.slots = b.slots;
         if (b.proc) out.proc = b.proc;
+        if (b.room) out.room = b.room;
+        if (b.rot) out.rot = b.rot;
+        if (b.access) out.access = b.access;
         return out;
       }),
     };
@@ -309,11 +350,6 @@ export class World implements CollisionWorld {
 
   terrainAt(tx: number, ty: number): Terrain {
     return this.terrain[ty * this.w + tx] as Terrain;
-  }
-
-  /** Key item of a LockedDoor tile (atlas.doors), null if none. */
-  doorKey(tx: number, ty: number): ItemId | null {
-    return this.doorKeys.get(ty * this.w + tx) ?? null;
   }
 
   /** welcome.terrain: one char per tile (terrainChar), cached until the next setTerrain. */
@@ -402,18 +438,40 @@ export class World implements CollisionWorld {
     return this.inBounds(tx, ty) ? this.buildingGrid[ty * this.w + tx] : undefined;
   }
 
-  /** Buildings whose tiles lie within a square of `radius` tiles around (x, y). */
+  /** Outdoor buildings whose tiles lie within a square of `radius` tiles around (x, y); a house (many tiles) comes once. */
   *buildingsNear(x: number, y: number, radius: number): Generator<Building> {
     const x0 = Math.max(0, Math.floor(x - radius));
     const x1 = Math.min(this.w - 1, Math.floor(x + radius));
     const y0 = Math.max(0, Math.floor(y - radius));
     const y1 = Math.min(this.h - 1, Math.floor(y + radius));
+    const houses = new Set<Building>();
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
         const b = this.buildingGrid[ty * this.w + tx];
-        if (b) yield b;
+        if (!b || houses.has(b)) continue;
+        if (b.type === 'core') houses.add(b);
+        yield b;
       }
     }
+  }
+
+  /** Furniture standing in a room (live set). */
+  inRoom(roomId: string): ReadonlySet<Building> {
+    return this.roomIndex.get(roomId) ?? World.NO_FURNITURE;
+  }
+
+  /** Moves a piece of furniture (checked by the caller); contents and state stay. */
+  moveFurniture(b: Building, x: number, y: number, rot: number): void {
+    b.x = x;
+    b.y = y;
+    b.rot = rot;
+    this.roomRev++;
+  }
+
+  /** The tiles a building covers outdoors: a house its whole footprint, everything else one. */
+  private gridTiles(b: Building): number[] {
+    const tiles = b.type === 'core' ? houseTiles(b) : [b];
+    return tiles.filter((t) => this.inBounds(t.x, t.y)).map((t) => t.y * this.w + t.x);
   }
 
   /** All buildings of a type (live set: do not mutate while iterating if you add/remove). */
@@ -463,16 +521,16 @@ export class World implements CollisionWorld {
       if (n >= this.nextBuildingId) this.nextBuildingId = n + 1;
     }
     const isCore = type === 'core';
-    const lvl = isCraftStation(type) ? stationLevel(type, opts.lvl) : 1;
-    // A core is never damaged (hp = maxHp = BUILDINGS.core.maxHp), a crafting building's maximum follows its level; others keep theirs.
-    const maxHp = isCore ? def.maxHp : isCraftStation(type) ? stationMaxHp(type, lvl) : opts.maxHp && opts.maxHp > 0 ? opts.maxHp : def.maxHp;
+    const lvl = isCore ? houseLevel(opts.lvl) : isCraftStation(type) ? stationLevel(type, opts.lvl) : 1;
+    // The maximum of a house and of a crafting building follows its level; others keep theirs.
+    const maxHp = isCore ? HOUSE_LEVELS[lvl].hp : isCraftStation(type) ? stationMaxHp(type, lvl) : opts.maxHp && opts.maxHp > 0 ? opts.maxHp : def.maxHp;
     const ownerKey = owner.toLowerCase();
     const b: Building = {
       id: bid,
       type,
       x,
       y,
-      hp: isCore ? maxHp : Math.max(1, Math.min(maxHp, opts.hp ?? maxHp)),
+      hp: Math.max(1, Math.min(maxHp, opts.hp ?? maxHp)),
       maxHp,
       lvl,
       owner,
@@ -481,11 +539,19 @@ export class World implements CollisionWorld {
     };
     if (isCore) {
       if (opts.biome) b.biome = opts.biome;
+      if (opts.access) b.access = opts.access;
       b.slots = sanitizeSlots(opts.slots, HOME_STORAGE);
     } else if (def.container) b.slots = sanitizeSlots(opts.slots, def.container);
     if (def.place && (def.process || def.rain || def.produce || def.farm || def.power)) b.proc = opts.proc ?? {}; // power: agent S
     this.buildings.set(bid, b);
-    this.buildingGrid[y * this.w + x] = b;
+    if (opts.room) {
+      b.room = opts.room;
+      b.rot = (opts.rot ?? 0) & 3;
+      let set = this.roomIndex.get(opts.room);
+      if (!set) this.roomIndex.set(opts.room, (set = new Set()));
+      set.add(b);
+      this.roomRev++;
+    } else for (const i of this.gridTiles(b)) this.buildingGrid[i] = b;
     (this.byType(type) as Set<Building>).add(b);
     if (type === 'core') this.coreByOwner.set(ownerKey, b);
     this.ownerCounts.set(ownerKey, (this.ownerCounts.get(ownerKey) ?? 0) + 1);
@@ -494,7 +560,12 @@ export class World implements CollisionWorld {
 
   removeBuilding(b: Building): boolean {
     if (!this.buildings.delete(b.id)) return false;
-    if (this.buildingGrid[b.y * this.w + b.x] === b) this.buildingGrid[b.y * this.w + b.x] = undefined;
+    if (b.room) {
+      const set = this.roomIndex.get(b.room);
+      set?.delete(b);
+      if (set && !set.size) this.roomIndex.delete(b.room);
+      this.roomRev++;
+    } else for (const i of this.gridTiles(b)) if (this.buildingGrid[i] === b) this.buildingGrid[i] = undefined;
     (this.byType(b.type) as Set<Building>).delete(b);
     if (this.coreByOwner.get(b.ownerKey) === b) this.coreByOwner.delete(b.ownerKey);
     this.ownerCounts.set(b.ownerKey, Math.max(0, (this.ownerCounts.get(b.ownerKey) ?? 1) - 1));
@@ -512,6 +583,16 @@ export class World implements CollisionWorld {
     for (const n of this.nodes.values()) if (out[n.kind] !== undefined) out[n.kind]!++;
     return out;
   }
+}
+
+/** Saved house access, cleaned. */
+export function sanitizeAccess(raw: unknown): HouseAccess {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<HouseAccess>;
+  const guests: HouseAccess['guests'] = {};
+  for (const [k, v] of Object.entries(r.guests && typeof r.guests === 'object' ? r.guests : {}).slice(0, HOUSE_GUESTS_MAX)) {
+    if (/^[a-z0-9_]{1,32}$/.test(k) && k !== '__proto__' && (v === 'visit' || v === 'use' || v === 'build')) guests[k] = v;
+  }
+  return { visit: r.visit === 'all' || r.visit === 'guests' ? r.visit : DEFAULT_ACCESS.visit, town: typeof r.town === 'boolean' ? r.town : DEFAULT_ACCESS.town, guests };
 }
 
 /** A saved structure state, cleaned (bad stacks, numbers, crops dropped). */
@@ -550,6 +631,10 @@ export function nodeState(n: ResourceNode): NodeState {
 export function buildingState(b: Building, town: string | null = null): BuildingState {
   const st: BuildingState = { id: b.id, type: b.type, x: b.x, y: b.y, hp: Math.ceil(b.hp), maxHp: Math.round(b.maxHp), owner: b.owner };
   if (b.lvl > 1) st.lvl = b.lvl;
+  if (b.room) {
+    st.room = b.room;
+    if (b.rot) st.rot = b.rot as 0 | 1 | 2 | 3;
+  }
   if (b.type === 'core') {
     st.town = town;
     if (b.biome) st.biome = b.biome;

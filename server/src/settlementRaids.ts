@@ -9,6 +9,7 @@
  * restart (raiders are not saved) it is settled exactly once. A character lost to permadeath takes its points along.
  */
 import { RAID_MIN_POINTS, SETTLEMENT_RAID, addItem, isNight, npcPower, settlementRaidSize, type MonsterKind } from '../../shared/index';
+import { openPos } from './explore';
 import type { Game } from './game';
 import { log } from './log';
 import type { Monster } from './monsters';
@@ -34,6 +35,11 @@ export interface SettlementRaid {
   points: Map<string, number>;
   /** NPCs fallen + fixtures wrecked during the raid (0 = perfect bonus). */
   losses: number;
+}
+
+/** Open-world positions of the living online players, those in buildings at their door. */
+function playersOutside(game: Game): { x: number; y: number }[] {
+  return game.allPlayers().filter((p) => !p.dead).map(openPos).filter((q) => q !== null);
 }
 
 export type RaidEnd = 'cleared' | 'dawn' | 'restart';
@@ -126,7 +132,7 @@ export class SettlementRaids {
 
   /** Guarded settlements not attacked tonight with a living player around, nearest first. */
   candidates(): Settlement[] {
-    const players = this.game.worldPlayers().filter((p) => !p.dead);
+    const players = playersOutside(this.game);
     return this.ai.settlements
       .filter((s) => s.plan.guarded && !s.hidden && !this.night?.done.has(s.id) && !this.active.has(s.id))
       .map((s) => ({ s, d: Math.min(Infinity, ...players.map((p) => Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy))) }))
@@ -143,7 +149,7 @@ export class SettlementRaids {
     const { cx, cy, r: radius, loc } = s.plan;
     this.night?.done.add(s.id);
     const blood = game.blood.isBloodDay(day);
-    const near = game.worldPlayers().filter((p) => !p.dead && Math.hypot(p.x - cx, p.y - cy) <= SETTLEMENT_RAID.playerRange).length;
+    const near = playersOutside(game).filter((p) => Math.hypot(p.x - cx, p.y - cy) <= SETTLEMENT_RAID.playerRange).length;
     const size = settlementRaidSize(day, near, blood);
     const brutes = day >= BRUTE_DAY || blood ? Math.floor(size / BRUTE_EVERY) : 0;
     const raid: SettlementRaid = { loc: s.id, day, total: 0, mobs: new Map(), points: new Map(), losses: 0 };
@@ -164,7 +170,8 @@ export class SettlementRaids {
     log(`Settlement raid: ${raid.total} monsters against ${loc.name} (day ${day}${blood ? ', blood moon' : ''}, radius ${radius})`);
     for (const ses of game.sessions.values()) {
       const p = ses.player;
-      if (!ses.inWorld || !p || p.dungeon || Math.hypot(p.x - cx, p.y - cy) > SETTLEMENT_RAID.playerRange) continue;
+      const at = p && openPos(p);
+      if (!ses.inWorld || !at || Math.hypot(at.x - cx, at.y - cy) > SETTLEMENT_RAID.playerRange) continue;
       game.banner(ses, 'blood', `⚔️ ${loc.name} bị tấn công!`, `${raid.total} quái kéo tới · đánh quái, cứu người, sửa công trình để nhận thưởng`);
     }
     return true;
@@ -173,7 +180,7 @@ export class SettlementRaids {
   /** One raider outside the entrance at angle `at`, on ground from which the settlement can be walked to. */
   private spawn(s: Settlement, kind: MonsterKind, at: number): Monster | null {
     const { cx, cy, r, npcs } = s.plan;
-    const field = s.grid.field(npcs[0]!.work.x, npcs[0]!.work.y);
+    const field = s.grid.field(npcs[0]!.post.x, npcs[0]!.post.y);
     if (!field) return null;
     for (let i = 0; i < 40; i++) {
       const a = i < 25 ? at + (Math.random() - 0.5) * (0.6 + i * 0.08) : Math.random() * Math.PI * 2;

@@ -189,6 +189,10 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Làm lại HUD, người dùng yêu cầu ngày 2026-12-22 (dán bản "Complete HUD and UI/UX Optimization", 17 mục; code ở `client/src/ui/hud/`, luật ở `docs/GAME_RULES.md` §30): năm vùng HUD, thanh sinh tồn gọn, ☰ Menu có ghim thay lưới nút bên phải, ô nhiệm vụ thu gọn, thanh kỹ năng + công cụ một hàng, bản đồ nhỏ góc dưới phải, dòng [E], bộ quản lý thông báo, chế độ HUD tự đổi, cài đặt HUD lưu theo tài khoản trong trình duyệt. Không bỏ chức năng, không đổi luật chơi. Do tôi (Claude) tự chọn, người dùng chưa duyệt: phím Y cho Sổ quái; ẩn bản đồ nhỏ trên cảm ứng; thanh dưới xếp hai tầng khi ≤ 900 px; ngưỡng 30% / 12%; cảnh báo sinh tồn ở lại tới khi hết; báo sắp tối 60 giây; HUD đánh nhau 5 giây; ghim mặc định Túi đồ, Nhân vật, Kỹ năng (tối đa 6); độ trong 0,78; cỡ 0,8–1,3; số dòng chat trên điện thoại; dòng [E] tối đa 2 dòng; bỏ nút 🧙 trên cảm ứng.
   - Giai đoạn 7, NPC (`shared/npcSocial.ts`, `server/src/social.ts`, `server/src/lines/`, `npcNames.ts`, `personalQuests.ts`, `client/src/ui/npc.ts`, `social.ts`, `portrait.ts`). Chân dung vẽ bằng code bị người dùng chê xấu ngày 2026-12-22: **người dùng sẽ tự cung cấp ảnh**, yêu cầu ở `docs/PORTRAITS.md`, ảnh đặt ở `client/src/portraits/`; chưa có ảnh thì tạm dùng hình vẽ. Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số quan hệ, quà, buổi hẹn, giá mượn xưởng, luyện tập, thuyền; 8 tính cách; mỗi người chơi một người yêu, nhiều người chơi thân cùng một NPC được; quan hệ mất khi chết; NPC già chỉ là trưởng làng; phím U.
 
+- Môi trường và nhà có bên trong, người dùng yêu cầu ngày 2026-12-23 (bản "World Environment and Interior Building System Rework", 9 mục; luật ở đầu `shared/interiors.ts`):
+  - Người dùng chọn: hình vẽ bằng code trước, chừa chỗ để thay bằng ảnh (`docs/ART.md`); quái phá nhà làm tụt máu nhà, tụt tới một mức thì vào được trong nếu có người ở trong, không có ai thì bỏ đi, công trình khác ở ngoài phá được; reset sạch thêm một lần, giữ tài khoản; từ file thế giới bản 7 trở đi phải chuyển dữ liệu, không reset nữa.
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: mọi con số trong `shared/interiors.ts` (8 cấp nhà, máu, giá, mức vào nhà 40%, 45 giây), đồ trong nhà không bị phá, vỏ nhà giữ nguyên cỡ khi nâng cấp, cửa chỉ ở mặt nam hoặc đông, thoát game thì ra trước cửa, quyền khách 3 mức, chuồng gà, 14 món nội thất.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -440,6 +444,14 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 
 **Ảnh chân dung NPC (2026-12-22):** người dùng đã cung cấp đủ 40/40 ảnh PNG 1024 × 1024 ở `client/src/portraits/`. Lúc build, `client/portraitPlugin.ts` nén ảnh thành WebP 512 px (62 MB → khoảng 2 MB) bằng gói `sharp`: máy nào kéo code về phải `npm install`, thiếu gói thì build vẫn chạy nhưng dùng ảnh gốc nặng. Ảnh của alchemist, carpenter, cook, explorer, innkeeper, instructor đã xóa nền (bản có nền ở commit `c76d81d`); captain, enchanter, summoner còn nền xám nhạt. Mô tả 40 nhân vật ở `docs/PORTRAITS.md`: người lớn từ 22 tuổi, không loli (Claude đặt giới hạn này).
 
+**Môi trường, nhà có bên trong (giai đoạn 7b): xong, đã kiểm tra ngày 2026-12-23; đã push lên `ether`; CHƯA lên server thật.**
+- Hợp đồng `shared/interiors.ts`. Server: `rooms.ts` (phòng = bản đồ riêng, `Player.dungeon.id` là `hs_…` / `st_…`), `playerHouse.ts`, `roomgen.ts`. Client: `game/renderRoom.ts`, `art/furniture.ts`, `art/roomShell.ts`, `art/exteriors.ts`, `art/images.ts`. Ảnh thay hình vẽ: `client/src/art-images/`, yêu cầu ở `docs/ART.md`.
+- File thế giới bản 7, `MAPGEN_VERSION` 4: đưa lên thì thế giới cũ vào `data/backups/`, tạo thế giới mới, giữ tài khoản. Từ bản 7 trở đi PHẢI viết bước chuyển dữ liệu trong `persist.ts`, không bỏ thế giới nữa. Đổi thuật toán sinh bản đồ cũng phải giữ được thế giới bản 7.
+- Do tôi (Claude) tự chọn, người dùng chưa duyệt: hồi sinh luôn ở trước cửa, không ở giường; khách mời mặc định có quyền dùng đồ; C trong nhà chỉ hiện đồ trong nhà; không mở bản đồ M khi ở trong phòng; tầng trên an toàn khi quái vào nhà; nhà của người offline dừng ngay trên mức vỡ cửa; NPC trong nhà không bị đánh; NPC đổi chỗ đứng 20 giây một lần; đêm tối 0,8; khoảng cách hiện tên 9 / 5 / 3 ô; độ cao mặt đất chỉ là hình vẽ.
+- Kiểm tra: typecheck sạch; 30 bộ test-* qua (mới: test-house, test-rooms); check-emoji OK; smoke đủ 14 phần; Chrome headless với server thật: ra vào, tầng, nâng cấp 1–8, đặt gần hết nội thất, khách từ trình duyệt thứ hai, khởi động lại khi đang ở trong, quái vào nhà, ổ quái, cỡ điện thoại.
+- Hạn chế: chưa thử điện thoại thật; nút "✔ Đặt" trên cảm ứng chưa thử đặt thật; chưa thử nhiều người giữ một nhà khi bị phá; nhân vật, đồ nội thất và thảo dược vẫn kiểu pixel cạnh cảnh vẽ mềm; nhà dùng ảnh thay thế không có cửa sổ sáng, khói hay vết hư; lần vẽ đầu sau khi dịch chuyển mất 0,3–1,3 giây.
+- Ngày 2026-12-23 khoảng 09:35 ổ C đầy (0 byte): kiểm tra file lưu của server thật ("Lưu ngay") và dọn ổ đĩa.
+
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
 ## Kiến trúc
@@ -479,6 +491,7 @@ npm run typecheck         # server + client
 npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
 npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
 npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng an toàn ngày 1–2, cung (không cần server, <1 giây)
+npm run test-house -w server; npm run test-rooms -w server   # nhà, phòng, nội thất, NPC trong nhà
 npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần server, ~1 giây; thêm seed: npx tsx scripts/test-dungeon.ts 1 2 3)
 npm run class-doc -w server     # ghi lại docs/CLASSES.md từ shared/class
 npm run class-balance -w server # bảng sát thương từng lớp

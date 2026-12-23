@@ -24,6 +24,7 @@ import {
   type Feats,
 } from '../../shared/index';
 import type { Game } from './game';
+import { onDungeonFloor } from './rooms';
 import { biomeAt } from './monsterai';
 import type { Player } from './players';
 import { announceReady, trialAdd } from './trial';
@@ -107,7 +108,7 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
   const w = game.world;
   const now = w.simTime;
   const inWorld = !p.dungeon;
-  if (p.dungeon) {
+  if (p.dungeon && onDungeonFloor(game, p)) {
     featMax(p, 'deepestFloor', p.dungeon.floor);
     trialAdd(game, p, 'floor', p.dungeon.floor);
   }

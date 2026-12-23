@@ -78,7 +78,7 @@ export class BloodMoon {
       game.bannerAll(
         'blood',
         '🩸 ĐÊM TRĂNG MÁU',
-        `Quái kéo đến 3 đợt phá tường, mỗi con đánh tối đa ${RAID_BUILDING_HITS} đòn · về nhà, giữ tường và sửa (R)`,
+        `Quái kéo đến 3 đợt phá nhà, mỗi con đánh tối đa ${RAID_BUILDING_HITS} đòn · giữ công trình bên ngoài, sửa bằng R`,
       );
       log(`Blood Moon warning (day ${w.day})`);
     }

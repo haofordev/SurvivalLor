@@ -140,9 +140,22 @@ export async function zonesMode(ctx: ZonesModeContext): Promise<void> {
     const cost = waystoneCost('frozen');
     await give('coin', cost);
     const before = coins(await admin.waitMe(() => true));
-    mark = admin.mark();
-    admin.send({ t: 'waystoneTravel', to: 'frozen' });
-    const c = await admin.waitFor('correct', () => true, { since: mark, timeout: 3000 });
+    // Another part of the same run may have fought just before: travel needs a while without fighting.
+    let c: Msg<'correct'> | null = null;
+    let waited = '';
+    for (let i = 0; i < 15 && !c; i++) {
+      mark = admin.mark();
+      admin.send({ t: 'waystoneTravel', to: 'frozen' });
+      const r = await admin.waitMatch((m) => m.t === 'correct' || (m.t === 'toast' && m.level === 'error'), { since: mark, timeout: 3000, what: 'waystone travel' });
+      if (r.t === 'correct') c = r;
+      else {
+        waited = r.t === 'toast' ? r.text : '';
+        assert(/đánh nhau/.test(waited), `travel refused: ${waited}`);
+        await sleep(1000);
+      }
+    }
+    assert(c, `travel still refused: ${waited}`);
+    if (waited) console.log(`  (waystone travel first refused: ${waited})`);
     assert(Math.hypot(c.x - frozen.loc.x, c.y - frozen.loc.y) < 9, `landed ${c.x},${c.y}`);
     await admin.waitMe((m) => coins(m) === before - cost, { since: mark });
     admin.close();

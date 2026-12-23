@@ -1,18 +1,16 @@
 /**
- * Home cores (build mode 2026-12-18, shared/build.ts, shared/house.ts): every player owns one `core` building (Lõi
- * nhà), placed by the server on first entry at a home site (sites.ts), far from other cores. It is never damaged,
- * upgraded or demolished: no fence, armor or levels any more. It is the respawn point (an own bed nearer to the death
- * spot is preferred), storage (HOME_STORAGE slots: owner, town, admin), a place to sleep (HOME_SLEEP_RANGE) and the
- * centre of the owner's claim (HOME_CLAIM_RADIUS). Night raiders walk to it and break the buildings in their way.
+ * Houses outdoors (shared/interiors.ts, shared/house.ts): every player owns one `core` building (Nhà), placed by the server on
+ * first entry at a home site (sites.ts), far from other houses, with its two free pieces of furniture. It cannot be demolished. It
+ * is the respawn point (in front of its door), the storage (slots of the core, opened at the home chest inside) and the centre of
+ * the owner's claim (HOME_CLAIM_RADIUS). The inside, levels, hp, access: playerHouse.ts, rooms.ts.
  */
 import {
-  BUILDINGS,
   HOME_CLAIM_RADIUS,
-  HOME_SLEEP_RANGE,
-  HOME_STORAGE,
-  INTERACT_RANGE,
   ITEMS,
+  buildableTerrain,
+  houseApron,
   houseDist,
+  houseTiles,
   insideClaim,
   type Cost,
   type HouseLike,
@@ -20,8 +18,12 @@ import {
 } from '../../shared/index';
 import type { Game } from './game';
 import { log } from './log';
-import { findFreeSpot, tileHasEntity, worldSpawnPoint, type Player } from './players';
+import { furnishHouse } from './playerHouse';
+import { findFreeSpot, spotFree, tileHasEntity, worldSpawnPoint, type Player } from './players';
 import { nodeState, type Building } from './world';
+
+/** A site whose footprint does not fit moves at most this far (tiles). */
+const SITE_SHIFT_MAX = 14;
 
 export function houseLike(b: Building): HouseLike {
   return { x: b.x, y: b.y };
@@ -45,8 +47,8 @@ export class HouseSystem {
   }
 
   /**
-   * Defended = the owner or one of the owner's town members is in the open world (game.present: a player down in a
-   * dungeon counts as away). Only defended homes get night raiders.
+   * Defended = the owner or one of the owner's town members is outdoors or in a building (game.present: a player down in a dungeon
+   * or lair counts as away). Only defended homes get night raiders.
    */
   defended(b: Building): boolean {
     const game = this.game;
@@ -67,34 +69,17 @@ export class HouseSystem {
     return undefined;
   }
 
-  /** A player can use core `b` (storage, sleep) within max(HOME_SLEEP_RANGE, INTERACT_RANGE) + extra of it. */
-  inReach(p: Player, b: Building, extra = 0): boolean {
-    return houseDist(houseLike(b), p.x, p.y) <= Math.max(HOME_SLEEP_RANGE, INTERACT_RANGE) + extra;
-  }
-
-  /** Free spot right next to a core. */
+  /** In front of the door (or as near to it as is free). */
   spotNear(b: Building): { x: number; y: number } {
     const world = this.game.world;
-    return findFreeSpot(world, b.x + 0.5, b.y + 1.5, 4) ?? findFreeSpot(world, b.x + 0.5, b.y + 0.5, 12) ?? worldSpawnPoint(world);
+    const a = houseApron(b);
+    if (spotFree(world, a.x + 0.5, a.y + 0.5)) return { x: a.x + 0.5, y: a.y + 0.5 };
+    return findFreeSpot(world, a.x + 0.5, a.y + 0.5, 12) ?? worldSpawnPoint(world);
   }
 
-  /** Respawn: the owner's bed nearest to the death spot (a free spot next to it), else next to the core. */
+  /** Respawn: in front of the own door. */
   respawnSpot(p: Player): { x: number; y: number } {
     const world = this.game.world;
-    let bed: Building | undefined;
-    let bestD = Infinity;
-    for (const b of world.byType('bed')) {
-      if (b.ownerKey !== p.key || !BUILDINGS[b.type].spawn) continue;
-      const d = Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y);
-      if (d < bestD) {
-        bed = b;
-        bestD = d;
-      }
-    }
-    if (bed) {
-      const spot = findFreeSpot(world, bed.x + 0.5, bed.y + 0.5, 3);
-      if (spot) return spot;
-    }
     const b = this.houseOf(p.key);
     return b ? this.spotNear(b) : worldSpawnPoint(world);
   }
@@ -102,18 +87,14 @@ export class HouseSystem {
   // ---------------------------------------------------------------- Placement
 
   /**
-   * Gives the player a core if they have none (first entry into a world) and puts them next to it.
-   * The site comes from the SiteManager (a free pre-shaped home site, else a dynamic spot).
+   * Gives the player a house if they have none (first entry into a world) and puts them at its door.
+   * The site comes from the SiteManager (a free home site, else a dynamic spot), moved a little when the footprint does not fit.
    * Returns true if a core was created. Call before the player is marked in-world.
    */
   ensureHouse(p: Player): boolean {
     const game = this.game;
     const world = game.world;
-    const existing = this.houseOf(p.key);
-    if (existing) {
-      this.fixStorage(existing);
-      return false;
-    }
+    if (this.houseOf(p.key)) return false;
     // A variable (not a literal) so the context type may lose or gain fields (sites.ts is world generation's).
     const ctx = {
       houses: this.all().map((b) => ({ x: b.x, y: b.y })),
@@ -123,20 +104,27 @@ export class HouseSystem {
     const site = game.sites.claim(world, p.key, ctx);
     const gone = new Set(site.removedNodes);
     const added = new Map(site.addedNodes.map((n) => [n.id, n]));
-    // Clear the core tile and its 8 neighbours for good (no regrowth there).
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const n = world.nodeObjAt(site.x + dx, site.y + dy);
-        if (!n) continue;
-        world.removeNode(n);
-        if (added.has(n.id)) added.delete(n.id);
-        else gone.add(n.id);
+    const at = this.fitSite(site);
+    if (at.x !== site.x || at.y !== site.y) {
+      const own = game.sites.siteOf(p.key);
+      if (own) Object.assign(own, at); // the site stays where the house stands
+    }
+    // Clear the footprint and one tile around it (the apron lies there).
+    for (const t of houseTiles(at)) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const n = world.nodeObjAt(t.x + dx, t.y + dy);
+          if (!n) continue;
+          world.removeNode(n);
+          if (added.has(n.id)) added.delete(n.id);
+          else gone.add(n.id);
+        }
       }
     }
-    const blocker = world.buildingObjAt(site.x, site.y);
-    if (blocker) throw new Error(`home site ${site.x},${site.y} is taken by ${blocker.id}`);
-    const b = world.addBuilding('core', site.x, site.y, p.name, { biome: site.biome });
-    this.fixStorage(b);
+    const blocker = houseTiles(at).map((t) => world.buildingObjAt(t.x, t.y)).find(Boolean);
+    if (blocker) throw new Error(`home site ${at.x},${at.y} is taken by ${blocker.id}`);
+    const b = world.addBuilding('core', at.x, at.y, p.name, { biome: site.biome });
+    furnishHouse(world, b, true);
     for (const id of gone) game.broadcastWorld({ t: 'nodeGone', id });
     for (const n of added.values()) if (world.nodes.get(n.id) === n) game.broadcastWorld({ t: 'node', node: nodeState(n) });
     game.broadcastBuilding(b);
@@ -144,14 +132,26 @@ export class HouseSystem {
     p.x = spot.x;
     p.y = spot.y;
     p.lastPosAt = performance.now();
-    log(`Home core for ${p.name} at ${site.x},${site.y} (${site.biome})`);
+    log(`House for ${p.name} at ${at.x},${at.y} (${site.biome})`);
     return true;
   }
 
-  /** A core always has HOME_STORAGE slots, hp = maxHp = 1 (never damaged). */
-  private fixStorage(b: Building): void {
-    b.hp = b.maxHp = 1;
-    if (!b.slots) b.slots = [];
-    while (b.slots.length < HOME_STORAGE) b.slots.push(null);
+  /** The footprint and the apron stand on free building ground (trees and rocks are cleared later). */
+  private fits(x: number, y: number): boolean {
+    const world = this.game.world;
+    return [...houseTiles({ x, y }), houseApron({ x, y })].every((t) => world.inBounds(t.x, t.y) && buildableTerrain(world.terrainAt(t.x, t.y)) && !world.buildingObjAt(t.x, t.y));
+  }
+
+  /** The place nearest to a site where the house fits (the site itself when nothing does). */
+  private fitSite(site: { x: number; y: number }): { x: number; y: number } {
+    for (let r = 0; r <= SITE_SHIFT_MAX; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) === r && this.fits(site.x + dx, site.y + dy)) return { x: site.x + dx, y: site.y + dy };
+        }
+      }
+    }
+    log(`No room for the whole house near ${site.x},${site.y}`);
+    return { x: site.x, y: site.y };
   }
 }

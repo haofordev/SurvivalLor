@@ -32,7 +32,7 @@ export class Lighting {
    * Draws darkness with lights onto ctx (identity transform, device pixels).
    * alpha = darkness × ~0.9; dpr converts CSS px to device px. dungeon: a purple-black underground darkness.
    */
-  render(ctx: CanvasRenderingContext2D, alpha: number, lights: readonly Light[], dpr: number, bloodMoon = false, dungeon = false, squash = 1): void {
+  render(ctx: CanvasRenderingContext2D, alpha: number, lights: readonly Light[], dpr: number, bloodMoon = false, dungeon = false, squash = 1, windows: HTMLCanvasElement | null = null): void {
     const g = this.g;
     const w = this.c.width;
     const h = this.c.height;
@@ -42,9 +42,11 @@ export class Lighting {
       ? `rgba(6,3,10,${alpha.toFixed(3)})`
       : bloodMoon
         ? `rgba(32,2,6,${alpha.toFixed(3)})`
-        : `rgba(6,10,30,${alpha.toFixed(3)})`;
+        : `rgba(9,16,50,${alpha.toFixed(3)})`;
     g.fillRect(0, 0, w, h);
     g.globalCompositeOperation = 'destination-out';
+    // lit windows of buildings (exteriorLayer.ts) stay bright
+    if (windows) g.drawImage(windows, 0, 0, w, h);
     for (const l of lights) {
       const x = l.x * SCALE;
       const y = l.y * SCALE;
@@ -60,9 +62,11 @@ export class Lighting {
         grad.addColorStop(0.85, 'rgba(0,0,0,0.14)');
         grad.addColorStop(1, 'rgba(0,0,0,0)');
       } else {
-        grad.addColorStop(0, 'rgba(0,0,0,1)');
-        grad.addColorStop(0.45, 'rgba(0,0,0,0.85)');
-        grad.addColorStop(0.75, 'rgba(0,0,0,0.4)');
+        // a long soft tail, so a pool of light has no visible rim
+        grad.addColorStop(0, 'rgba(0,0,0,0.95)');
+        grad.addColorStop(0.25, 'rgba(0,0,0,0.8)');
+        grad.addColorStop(0.5, 'rgba(0,0,0,0.46)');
+        grad.addColorStop(0.75, 'rgba(0,0,0,0.16)');
         grad.addColorStop(1, 'rgba(0,0,0,0)');
       }
       g.fillStyle = grad;
@@ -86,7 +90,7 @@ export class Lighting {
 
     // Warm additive glow around fires (or the light's own colour).
     ctx.globalCompositeOperation = 'lighter';
-    const glow = Math.min(1, alpha) * 0.22;
+    const glow = Math.min(1, alpha) * 0.3;
     for (const l of lights) {
       if (!l.warm && !l.glow) continue;
       const x = l.x * dpr;

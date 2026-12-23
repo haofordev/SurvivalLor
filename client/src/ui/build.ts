@@ -1,7 +1,7 @@
 /**
  * Build menu (key C). Nothing is crafted here: every recipe belongs to a crafting building (ui/station.ts, opened with E).
- * Tabs: "🏗 Xây dựng" (BUILD_MENU, the crafting buildings first), "🏕️ Sinh tồn" (survival structures), "📘 Bản thiết kế", and
- * "🔍 Làm ở đâu?": search an item, see which building and level makes it.
+ * Tabs: "🏗 Đặt đồ" (outdoors: walls and outdoor structures; in a house: crafting buildings, storage, water and power, furniture,
+ * by category), "📘 Bản thiết kế", and "🔍 Làm ở đâu?": search an item, see which building and level makes it.
  */
 import {
   BLUEPRINTS,
@@ -10,7 +10,11 @@ import {
   BUILDINGS,
   BUILD_LIMIT,
   BUILD_MENU,
+  CRAFT_STATIONS,
   EQ_TIERS,
+  FURNITURE_MENU,
+  HOUSE_LEVELS,
+  HOUSE_NEED,
   ITEMS,
   RECIPES,
   STARTER_BLUEPRINTS,
@@ -23,6 +27,7 @@ import {
   eqOf,
   isCraftStation,
   lairReward,
+  placeWhere,
   smithRecipe,
   refineRecipe,
 } from '../../../shared/index';
@@ -52,6 +57,10 @@ export interface BuildDeps {
   ownStructures(): Map<BuildingType, number>;
   /** Placement ghost for a building (closes the panel). */
   startPlace(type: BuildingType): void;
+  /** The room we are in (null = open world): a house or not, may we build here, the level of that house. */
+  indoor(): { house: boolean; can: boolean; level: number } | null;
+  /** "✋ Sắp xếp": move / take back what stands here. */
+  arrange(): void;
 }
 
 /** Where a blueprint can be found (story rewards, starter, chests, nests, dungeon, shop). */
@@ -68,10 +77,24 @@ export function blueprintSources(id: BlueprintId): string[] {
   return out;
 }
 
-/** Placeable survival structures, in STRUCTURE_TYPES order. */
-const PLACEABLE: BuildingType[] = STRUCTURE_TYPES.filter((t) => !!BUILDINGS[t].place);
+interface Category {
+  label: string;
+  types: BuildingType[];
+}
+const structures = STRUCTURE_TYPES.filter((t) => !!BUILDINGS[t].place);
+const OUTDOOR: Category[] = [
+  { label: '🧱 Tường và phòng thủ', types: BUILD_MENU.filter((t) => placeWhere(t) !== 'indoor' && !BUILDINGS[t].place) },
+  { label: '🏕️ Sinh tồn', types: structures.filter((t) => placeWhere(t) !== 'indoor') },
+];
+const STORE: BuildingType[] = ['chest', 'bed', 'clay_jar', 'insulated_box', 'fridge'];
+const INDOOR: Category[] = [
+  { label: '⚒️ Chế tạo', types: [...CRAFT_STATIONS] },
+  { label: '📦 Kho và ngủ', types: STORE },
+  { label: '🚰 Nước và điện', types: structures.filter((t) => placeWhere(t) !== 'outdoor' && !STORE.includes(t)) },
+  { label: '🪑 Nội thất', types: [...FURNITURE_MENU, 'torch'] },
+];
 
-type Tab = 'construct' | 'build' | 'blueprints' | 'where';
+type Tab = 'construct' | 'blueprints' | 'where';
 
 /** Picture of a building: drawn for the crafting buildings, else its emoji. */
 function buildIcon(type: BuildingType): HTMLElement {
@@ -91,10 +114,12 @@ export class BuildPanel extends Panel {
   private tab: Tab = 'construct';
   private readonly tabBtns = new Map<Tab, HTMLButtonElement>();
   private readonly views = new Map<Tab, HTMLElement>();
-  private readonly buildHead = el('div', { class: 'upg-where' });
-  private readonly conHead = el('div', { class: 'upg-where' });
+  /** Chosen category, outdoors and indoors. */
+  private readonly cat = { out: 0, in: 0 };
+  private readonly conHead = el('div', { class: 'build-head' });
+  private readonly cats = el('div', { class: 'build-cats' });
   private readonly conList = el('div', { class: 'craft-list build-menu' });
-  private readonly buildList = el('div', { class: 'craft-list' });
+  private readonly conHint = el('div', { class: 'hint' });
   private readonly bpList = el('div', { class: 'craft-list' });
   private readonly query = el('input', { type: 'search', class: 'where-search', placeholder: '🔍 Gõ tên món, ví dụ: cuoc sat', autocomplete: 'off', spellcheck: false });
   private readonly whereList = el('div', { class: 'craft-list' });
@@ -112,16 +137,7 @@ export class BuildPanel extends Panel {
       this.views.set(id, el('div', { class: 'craft-view' }, kids));
     };
     const hint = (text: string) => el('div', { class: 'hint', text });
-    view('construct', '🏗 Xây dựng', [
-      this.conHead,
-      this.conList,
-      hint('Bấm Xây rồi chọn ô (tối đa 5 ô quanh bạn). Tường và cửa chặn quái; người đi qua cửa được. R sửa công trình hư nặng nhất gần bạn. Phá công trình của mình trả lại một phần nguyên liệu.'),
-    ]);
-    view('build', '🏕️ Sinh tồn', [
-      this.buildHead,
-      this.buildList,
-      hint('Đặt ở đâu cũng được, trừ đất riêng của người khác, trong làng, trại và cạnh cửa ổ quái. Mỗi ô một công trình. Thu lại (E vào công trình) được trả đủ nguyên liệu.'),
-    ]);
+    view('construct', '🏗 Đặt đồ', [this.conHead, this.cats, this.conList, this.conHint]);
     view('blueprints', '📘 Bản thiết kế', [this.bpList, hint('📘 Dùng vật phẩm Bản thiết kế (F hoặc chuột phải trong túi) để học. Đã biết thì giữ lại được để bán, giao dịch.')]);
     view('where', '🔍 Làm ở đâu?', [this.query, this.whereList, hint('Xây công trình, đứng cạnh bấm E để chế tạo. Mỗi công trình có cấp: cấp cao hơn làm được đồ tốt hơn.')]);
     this.query.addEventListener('keydown', (e) => {
@@ -149,19 +165,22 @@ export class BuildPanel extends Panel {
     if (!this.isOpen || this.tab === 'where') return;
     const inv = this.deps.getInv();
     const known = this.deps.getBlueprints();
-    const built = this.deps.built();
     const eff = this.deps.getEffects();
-    const placed = this.tab === 'build' ? this.deps.ownStructures() : new Map<BuildingType, number>();
-    const types = this.tab === 'construct' ? BUILD_MENU : this.tab === 'build' ? PLACEABLE : [];
+    const room = this.deps.indoor();
+    const types = this.category(room)[1]?.types ?? [];
     // Only the materials shown: unrelated changes must not rebuild the list under the mouse.
     const mats = new Set(types.flatMap((t) => Object.keys(BUILDINGS[t].cost) as ItemId[]));
-    const needs = new Set(types.flatMap((t) => (BUILDINGS[t].needs ? [BUILDINGS[t].needs!.station] : [])));
-    const sig = `${this.tab}|${[...mats].map((i) => countItem(inv, i)).join()}|${eff.buildCostMult}|${known.join()}|${built}|${[...placed].join()}|${[...needs].map((s) => this.deps.seenStation(s)).join()}`;
+    const sig = `${this.tab}|${[...mats].map((i) => countItem(inv, i)).join()}|${eff.buildCostMult}|${known.join()}|${this.deps.built()}|${JSON.stringify(room)}|${this.cat.out}|${this.cat.in}|${types.map((t) => (BUILDINGS[t].needs ? this.deps.seenStation(BUILDINGS[t].needs!.station) : 0)).join()}|${[...this.deps.ownStructures()].join()}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
-    if (this.tab === 'construct') this.renderConstruct(inv, eff, built);
-    if (this.tab === 'build') this.renderBuild(inv, known, built, placed);
+    if (this.tab === 'construct') this.renderConstruct(inv, eff, known);
     if (this.tab === 'blueprints') this.renderBlueprints(known);
+  }
+
+  /** Categories of the place we are in, and the chosen one. */
+  private category(room: ReturnType<BuildDeps['indoor']>): [Category[], Category] {
+    const list = room ? INDOOR : OUTDOOR;
+    return [list, list[room ? this.cat.in : this.cat.out] ?? list[0]];
   }
 
   /** BuildingDef.needs as a line. The client only sees buildings nearby, so an unseen one is not a refusal: the server decides. */
@@ -173,81 +192,75 @@ export class BuildPanel extends Panel {
     return el('div', { class: `build-needs${have ? ' ok' : ''}`, text: have ? `✔ Đã có ${name}` : `📍 Cần có ${name} của bạn hoặc thị trấn` });
   }
 
-  /** "🏗 Công trình": every placeable structure with cost, blueprint lock, what it does, count, and "Đặt". */
-  private renderBuild(inv: Inventory, known: readonly BlueprintId[], built: number, placed: Map<BuildingType, number>): void {
-    const full = built >= BUILD_LIMIT;
-    this.buildHead.textContent = `🏕️ Công trình sinh tồn · đã xây ${built}/${BUILD_LIMIT} (tính chung mọi công trình)`;
-    this.buildHead.className = `upg-where ${full ? 'bad' : 'ok'}`;
-    const rows: HTMLElement[] = [];
-    for (const type of PLACEABLE) {
-      const def = BUILDINGS[type];
-      const needBp = def.blueprint && !known.includes(def.blueprint) ? def.blueprint : null;
-      const afford = canAfford(inv, def.cost);
-      const n = placed.get(type) ?? 0;
-      const why = needBp ? `Chưa biết bản thiết kế ${BLUEPRINTS[needBp].name}` : full ? `Đã xây tối đa ${BUILD_LIMIT} công trình` : !afford ? 'Không đủ nguyên liệu' : '';
-      const icon = el('div', { class: 'craft-icon', text: def.icon });
-      rows.push(
-        el('div', { class: `craft-row struct-row-build${needBp ? ' locked' : ''}` }, [
-          icon,
-          el('div', { class: 'craft-info' }, [
-            el('div', { class: 'craft-name' }, [el('span', { text: def.name }), n ? el('span', { class: 'upg-slot', text: `đã đặt ${n}` }) : null]),
-            el('div', { class: 'craft-cost' }, [costChips(def.cost, inv)]),
-            needBp ? el('div', { class: 'craft-bp', text: `📘 Cần bản thiết kế: ${BLUEPRINTS[needBp].name} · ${blueprintSources(needBp).join(' · ')}` }) : null,
-            this.needsLine(type),
-            el('div', { class: 'struct-does' }, structureLines(def).map((l) => el('div', { text: l }))),
-          ]),
-          el('button', { class: 'btn btn-primary btn-small', text: '📍 Đặt', disabled: !!why, title: why || 'Chọn ô để đặt', onclick: () => this.deps.startPlace(type) }),
-        ]),
-      );
-    }
-    this.buildList.replaceChildren(...rows);
+  /** What a building does, in one line. */
+  private facts(type: BuildingType): string[] {
+    const def = BUILDINGS[type];
+    if (def.place && !BUILD_MENU.includes(type)) return structureLines(def);
+    const facts: string[] = [];
+    if (isCraftStation(type)) facts.push(`${STATIONS[type].desc} Tối đa cấp ${STATIONS[type].maxLevel}.`);
+    if (placeWhere(type) !== 'indoor') facts.push(`❤ ${def.maxHp} bền`);
+    if (def.blocksMonster && placeWhere(type) === 'outdoor') facts.push(def.blocksPlayer ? 'chặn quái và người' : 'chặn quái, người đi qua được');
+    if (def.light && !isCraftStation(type)) facts.push(`💡 sáng ${def.light} ô`);
+    if (def.damage) facts.push(`🩸 ${def.damage}/giây quái đứng trên`);
+    if (def.container) facts.push(`📦 ${def.container} ô`);
+    if (def.attack) facts.push(`🏹 bắn ${def.attack.damage} mỗi ${def.attack.cooldown}s, tầm ${def.attack.range}`);
+    if (def.sleep) facts.push('💤 ngủ, hồi sinh ở đây');
+    return facts.length ? [facts.join(' · ')] : [];
   }
 
-  /** "🏗 Xây dựng": BUILD_MENU with the cost after the carpenter talent, owned material counts and "Xây". */
-  private renderConstruct(inv: Inventory, eff: TalentEffects, built: number): void {
+  /** "🏗 Đặt đồ": what may stand here, by category, with cost after the carpenter talent and the reason when locked. */
+  private renderConstruct(inv: Inventory, eff: TalentEffects, known: readonly BlueprintId[]): void {
+    const room = this.deps.indoor();
+    const [list, cat] = this.category(room);
+    const blocked = room ? (!room.house ? 'Đây không phải nhà của bạn' : !room.can ? 'Bạn không có quyền xếp đồ trong nhà này' : '') : '';
+    const built = this.deps.built();
     const full = built >= BUILD_LIMIT;
-    const carp = eff.buildCostMult < 1 ? ` · 🔨 Thợ mộc: −${Math.round((1 - eff.buildCostMult) * 100)}% nguyên liệu` : '';
-    this.conHead.textContent = `🏗 Đã xây ${built}/${BUILD_LIMIT} công trình${carp}`;
-    this.conHead.className = `upg-where ${full ? 'bad' : 'ok'}`;
-    const rows: HTMLElement[] = [];
-    let group = '';
-    for (const type of [...BUILD_MENU].sort((a, b) => Number(isCraftStation(b)) - Number(isCraftStation(a)))) {
-      const g = isCraftStation(type) ? '⚒ Công trình chế tạo · bấm E để dùng, nâng cấp được' : '🧱 Tường, cửa, phòng thủ và đồ đạc';
-      if (g !== group) rows.push(el('div', { class: 'craft-group', text: (group = g) }));
-      const def = BUILDINGS[type];
-      const cost = adjustedBuildCost(def.cost, eff);
-      const afford = canAfford(inv, cost);
-      const can = Math.min(999, ...Object.entries(cost).map(([it, q]) => Math.floor(countItem(inv, it as ItemId) / Math.max(1, q as number))));
-      const why = full ? `Đã xây tối đa ${BUILD_LIMIT} công trình` : !afford ? 'Không đủ nguyên liệu' : '';
-      const facts: string[] = [`❤ ${def.maxHp} bền`];
-      if (def.blocksMonster) facts.push(def.blocksPlayer ? 'chặn quái và người' : 'chặn quái, người đi qua được');
-      if (def.light) facts.push(`💡 sáng ${def.light} ô`);
-      if (def.damage) facts.push(`🩸 ${def.damage}/giây quái đứng trên`);
-      if (isCraftStation(type)) facts.unshift(`${STATIONS[type].desc} Tối đa cấp ${STATIONS[type].maxLevel}.`);
-      if (def.container) facts.push(`📦 ${def.container} ô`);
-      if (def.attack) facts.push(`🏹 bắn ${def.attack.damage} mỗi ${def.attack.cooldown}s, tầm ${def.attack.range}`);
-      if (def.spawn) facts.push('hồi sinh ở đây');
-      const btn = el('button', {
-        class: 'btn btn-primary btn-small',
-        text: '🔨 Xây',
-        disabled: !!why,
-        title: why || `Chọn ô để xây ${def.name}`,
-        onclick: () => this.deps.startPlace(type),
-      });
-      rows.push(
-        el('div', { class: `craft-row build-row${afford ? '' : ' poor'}`, 'data-build': type }, [
+    const carp = eff.buildCostMult < 1 ? ` · 🔨 Thợ mộc −${Math.round((1 - eff.buildCostMult) * 100)}%` : '';
+    this.conHead.replaceChildren(
+      el('span', { class: full || blocked ? 'bad' : 'muted', text: blocked || `Đã xây ${built}/${BUILD_LIMIT}${carp}` }),
+      el('button', { class: 'btn btn-small', text: room ? '✋ Dời đồ đạc' : '🔨 Dỡ công trình', disabled: !!blocked, onclick: () => this.deps.arrange() }),
+    );
+    this.cats.replaceChildren(
+      ...list.map((c, i) =>
+        el('button', {
+          class: `build-cat${c === cat ? ' active' : ''}`,
+          text: c.label,
+          onclick: () => {
+            this.cat[room ? 'in' : 'out'] = i;
+            this.conList.scrollTop = 0;
+            this.refresh(true);
+          },
+        }),
+      ),
+    );
+    const placed = this.deps.ownStructures();
+    this.conList.replaceChildren(
+      ...cat.types.map((type) => {
+        const def = BUILDINGS[type];
+        const cost = adjustedBuildCost(def.cost, eff);
+        const afford = canAfford(inv, cost);
+        const needBp = def.blueprint && !known.includes(def.blueprint) ? def.blueprint : null;
+        const need = room ? (HOUSE_NEED[type] ?? 1) : 1;
+        const low = !!room && room.level < need;
+        const why = blocked || (needBp ? `Cần bản thiết kế ${BLUEPRINTS[needBp].name}` : low ? `Cần nhà cấp ${need}` : full ? `Đã đủ ${BUILD_LIMIT} công trình` : !afford ? 'Không đủ nguyên liệu' : '');
+        const n = placed.get(type) ?? 0;
+        return el('div', { class: `craft-row build-row${needBp || low ? ' locked' : afford ? '' : ' poor'}`, 'data-build': type }, [
           el('div', { class: 'craft-icon' }, [buildIcon(type)]),
           el('div', { class: 'craft-info' }, [
-            el('div', { class: 'craft-name' }, [el('span', { text: def.name }), afford ? el('span', { class: 'upg-slot', text: `đủ cho ${can}` }) : null]),
+            el('div', { class: 'craft-name' }, [el('span', { text: def.name }), n ? el('span', { class: 'upg-slot', text: `đã có ${n}` }) : null]),
             el('div', { class: 'craft-cost' }, [costChips(cost, inv)]),
+            low ? el('div', { class: 'build-needs', text: `🏠 Cần nhà cấp ${need} (${HOUSE_LEVELS[need].name})` }) : null,
+            needBp ? el('div', { class: 'craft-bp', text: `📘 Cần bản thiết kế: ${BLUEPRINTS[needBp].name} · ${blueprintSources(needBp).join(' · ')}` }) : null,
             this.needsLine(type),
-            el('div', { class: 'struct-does muted', text: facts.join(' · ') }),
+            el('div', { class: 'struct-does muted' }, this.facts(type).map((l) => el('div', { text: l }))),
           ]),
-          btn,
-        ]),
-      );
-    }
-    this.conList.replaceChildren(...rows);
+          el('button', { class: 'btn btn-primary btn-small', text: '📍 Đặt', disabled: !!why, title: why || 'Chọn chỗ đặt', onclick: () => this.deps.startPlace(type) }),
+        ]);
+      }),
+    );
+    this.conHint.textContent = room
+      ? 'Công trình tường, bẫy, giếng, luống đất… đặt ngoài trời. Nâng cấp nhà để có thêm phòng.'
+      : 'Công trình chế tạo, rương, giường và nội thất đặt trong nhà: vào nhà rồi mở lại bảng này.';
   }
 
   /** "📘 Bản thiết kế": every blueprint by tier, learned or not, what it unlocks and where to find it. */

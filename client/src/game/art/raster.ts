@@ -546,9 +546,10 @@ export class Raster {
 
   /**
    * Contour lines, outline, crop, canvas. ink: outline colour override (packed) for tier glows, or 0 for the
-   * material's own dark ink. contourDepth: depth jump (px) that draws an inner line.
+   * material's own dark ink. contourDepth: depth jump (px) that draws an inner line. soft: a coloured outline
+   * instead of dark ink, for things that stand among the painted trees and houses.
    */
-  finish(ink = 0, contourDepth = 2.2): PixelSprite {
+  finish(ink = 0, contourDepth = 2.2, soft = false): PixelSprite {
     const W = this.W;
     const H = this.H;
     const col = this.col;
@@ -596,7 +597,7 @@ export class Raster {
         else if (y > 0 && col[i - W]) j = i - W;
         else if (y < H - 1 && col[i + W]) j = i + W;
         if (j < 0) continue;
-        out[i] = ink || MATS[mid[j]].c[5];
+        out[i] = ink || MATS[mid[j]].c[soft ? 4 : 5];
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;

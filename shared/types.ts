@@ -20,8 +20,7 @@ import type { CraftStation } from './stations';
 /*
  * Atlas (2026-12-18, atlas.ts): Mountain (never walkable), Shallow (fresh water you wade through, ×0.6 speed), Road and
  * Pavement (×1.1), Floor (building inside: walkable, shelter), Wall (building wall: blocks), Bridge (walkable over
- * water), BrokenBridge (blocks like water until repaired; a boat crosses), LockedDoor (blocks unless the mover holds
- * the door's key, CollisionWorld.doorKey), Farmland (walkable crop rows, visual). Encoded with atlas.ts terrainChar.
+ * water), BrokenBridge (blocks like water until repaired; a boat crosses), Farmland (walkable crop rows, visual). Encoded with atlas.ts terrainChar.
  */
 export const Terrain = {
   Grass: 0,
@@ -39,13 +38,19 @@ export const Terrain = {
   Wall: 12,
   Bridge: 13,
   BrokenBridge: 14,
-  LockedDoor: 15,
+  // 15 was a locked door tile (until world file v6)
   Farmland: 16,
   // Zones (rework phase 5, zones.ts): Lava (walkable, burns), ZoneGate (walkable for players with level >= the zone's
   // gate, never for monsters), Bog (swamp mud: slow ×BOG_SPEED, poisons unwarded).
   Lava: 17,
   ZoneGate: 18,
   Bog: 19,
+  // Interiors (2026-12-23, interiors.ts): Building = the solid footprint of an enterable building outdoors; the Room* ones only
+  // exist in room maps (RoomWall and RoomVoid block).
+  Building: 20,
+  RoomFloor: 21,
+  RoomWall: 22,
+  RoomVoid: 23,
 } as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
@@ -128,6 +133,9 @@ export type BuildingType =
   | 'generator'
   | 'solar_panel'
   | 'battery'
+  // House furniture and the animal pen (interiors.ts). home_chest = the house storage (the core's slots).
+  | 'home_chest' | 'table' | 'chair' | 'shelf' | 'bookshelf' | 'wardrobe' | 'rug' | 'lamp' | 'plant_pot' | 'painting' | 'fireplace' | 'weapon_rack' | 'armor_stand' | 'trophy'
+  | 'animal_pen'
   // The nine crafting buildings (stations.ts, rework phase 2).
   | CraftStation;
 
@@ -135,6 +143,8 @@ export type ItemId =
   // Zone materials and hazard wards (rework phase 5, zones.ts).
   | 'heartwood' | 'silver_ore' | 'bog_resin' | 'frost_shard' | 'sunstone' | 'pearl' | 'obsidian' | 'void_shard' | 'starshard'
   | 'ward_bog' | 'ward_frost' | 'ward_sun' | 'ward_ember' | 'ward_light' | 'ward_air'
+  | 'egg'
+  | 'omelet'
   | 'wood'
   | 'stone'
   | 'fiber'

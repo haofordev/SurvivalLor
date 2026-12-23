@@ -25,12 +25,14 @@ import { QuickMenu, type MenuEntry } from './hud/quickMenu';
 import { HudSettings } from './hud/settings';
 import { SurvivalStatusHUD, tapTip } from './hud/status';
 import { WorldStatusHUD } from './hud/world';
+import { RoomBar, type RoomBarView } from './hud/roomBar';
 import './trade.css';
 import './survival.css';
 import './atlas.css';
 import './hud/hud.css';
 
 export type { PromptLine } from './hud/prompt';
+export type { RoomBarView } from './hud/roomBar';
 export type { MenuEntry } from './hud/quickMenu';
 
 /** A held or worn piece with little or no durability left. */
@@ -99,6 +101,8 @@ export interface SurvivalView {
   fastNight: boolean;
   /** Underground: no weather. */
   underground: boolean;
+  /** In a room: dry and sheltered, the weather is only outside. */
+  indoors?: boolean;
 }
 
 /** Story tracker card content (null fields hidden). */
@@ -182,6 +186,10 @@ export interface BuildView {
   cost: { item: ItemId; need: number; have: number }[];
   /** Why the hovered tile is refused ('' = it can go there; null = cursor off the map). */
   why: string | null;
+  /** Instead of `why` null / '': "bấm vào món muốn dời". */
+  note?: string;
+  /** Buttons with their key (rotate, take back, cancel): the same on touch. */
+  actions: { key: string; label: string; run(): void }[];
 }
 
 export type HudMode = 'explore' | 'combat' | 'build' | 'craft' | 'dialogue';
@@ -194,6 +202,7 @@ export class Hud {
   private readonly quest: QuestTracker;
   private readonly prompt = new InteractionPrompt();
   private readonly settings = new HudSettings();
+  private readonly roomBar: RoomBar;
   readonly notes = new NotificationManager();
   private readonly regions: Record<'tl' | 'tc' | 'tr' | 'lm' | 'bc' | 'br', HTMLElement>;
   private readonly sleepOverlay = el('div', { class: 'sleep-overlay hidden' });
@@ -276,6 +285,7 @@ export class Hud {
       else h.onMenu(id);
     });
 
+    this.roomBar = new RoomBar({ onManage: () => h.onMenu('house'), onBuild: () => h.onMenu('build') });
     this.respawnBtn = el('button', {
       class: 'btn btn-primary btn-big',
       text: 'Hồi sinh',
@@ -289,7 +299,7 @@ export class Hud {
       el('div', { class: 'dead-card' }, [
         el('div', { class: 'dead-skull', text: '💀' }),
         el('div', { class: 'dead-title', text: 'Bạn đã gục ngã' }),
-        el('div', { class: 'dead-sub', text: 'Bạn sẽ hồi sinh ở giường gần nhất hoặc Lõi nhà.' }),
+        el('div', { class: 'dead-sub', text: 'Bạn sẽ hồi sinh ở giường gần nhất hoặc trong nhà mình.' }),
         this.respawnBtn,
       ]),
     ]);
@@ -329,7 +339,7 @@ export class Hud {
     this.regions = {
       tl: el('div', { class: 'hud-r r-tl' }, [this.status.root, this.status.awakenBtn, lm]),
       tc: el('div', { class: 'hud-r r-tc' }, [this.world.root, this.bossBar, this.targetBar, this.world.warnings]),
-      tr: el('div', { class: 'hud-r r-tr' }, [this.menu.root, this.invites, this.notes.events]),
+      tr: el('div', { class: 'hud-r r-tr' }, [this.menu.root, this.roomBar.root, this.invites, this.notes.events]),
       lm,
       bc: el('div', { class: 'hud-r r-bc' }, [this.notes.feedback, this.prompt.root, this.buildBar, dock]),
       br: el('div', { class: 'hud-r r-br' }, [this.mmFold, this.mmHost]),
@@ -390,9 +400,15 @@ export class Hud {
     this.prompt.set(lines);
   }
 
+  /** The house / building card under the menu (null hides it); `indoors` hides the minimap. */
+  setRoom(v: RoomBarView | null, indoors: boolean): void {
+    this.roomBar.set(v);
+    this.root.classList.toggle('indoors', indoors);
+  }
+
   /** Build mode bar (null hides it). */
   setBuild(v: BuildView | null): void {
-    const sig = v ? `${v.name}|${v.why}|${v.cost.map((c) => `${c.item}${c.have}`).join()}` : '';
+    const sig = v ? `${v.name}|${v.why}|${v.note}|${v.actions.map((a) => a.label).join()}|${v.cost.map((c) => `${c.item}${c.have}`).join()}` : '';
     if (sig === this.buildSig) return;
     this.buildSig = sig;
     this.buildBar.classList.toggle('hidden', !v);
@@ -404,15 +420,15 @@ export class Hud {
     });
     this.buildBar.replaceChildren(
       el('div', { class: 'bb-head' }, [el('span', { class: 'bb-big', text: v.icon }), el('b', { text: v.name }), el('span', { class: 'bb-costs' }, cost)]),
-      el('div', { class: `bb-state${v.why ? ' no' : v.why === '' ? ' ok' : ''}`, text: v.why === null ? 'Rê chuột tới ô muốn đặt' : v.why ? `✖ ${v.why}` : '✔ Đặt được ở đây' }),
-      el('div', { class: 'bb-keys' }, [el('span', {}, [el('kbd', { text: 'Chuột trái' }), ' đặt']), el('span', {}, [el('kbd', { text: 'Shift' }), ' đặt tiếp']), el('span', {}, [el('kbd', { text: 'Chuột phải' }), ' / ', el('kbd', { text: 'Esc' }), ' hủy'])]),
+      el('div', { class: `bb-state${v.why ? ' no' : v.why === '' ? ' ok' : ''}`, text: v.why ? `✖ ${v.why}` : v.note ?? (v.why === null ? 'Chọn ô muốn đặt' : '✔ Đặt được ở đây') }),
+      el('div', { class: 'bb-keys' }, v.actions.map((a) => el('button', { class: 'bb-act', type: 'button', onclick: () => a.run() }, [a.key ? el('kbd', { text: a.key }) : '', a.label]))),
     );
   }
 
   /** Thirst, rest, body temperature, wetness, conditions; weather goes to the clock pill. */
   setSurvival(v: SurvivalView): void {
     this.status.setSurvival(v);
-    this.world.setWeather(v.weather, v.weatherLeft, v.fastNight, v.underground);
+    this.world.setWeather(v.weather, v.weatherLeft, v.fastNight, v.underground, v.indoors);
   }
 
   /** Sleeping overlay (null hides it). */

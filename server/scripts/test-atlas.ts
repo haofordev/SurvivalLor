@@ -33,10 +33,12 @@ import {
   type MapLocation,
   type QuestDef,
   type S2C,
+  type SiteBuilding,
 } from '../../shared/index';
 import type { Atlas } from '../src/atlasTypes';
 import type { Game, Session } from '../src/game';
 import type { Player } from '../src/players';
+import { standAt } from './roomlib';
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wood-test-atlas-'));
 process.env.DATA_DIR = DATA_DIR;
@@ -50,6 +52,7 @@ console.warn = quiet;
 console.error = quiet;
 
 const { World } = await import('../src/world');
+const { generateSiteRoom } = await import('../src/roomgen');
 const { Game: GameClass } = await import('../src/game');
 const { Accounts } = await import('../src/auth');
 const { createPlayer, playerToSave, playerFromSave } = await import('../src/players');
@@ -99,6 +102,8 @@ function synthAtlas(): Atlas {
     L({ id: 'L5', kind: 'lab', name: 'Phòng thí nghiệm X', x: 112, y: 60, r: 4, danger: 3, hidden: true }),
     L({ id: 'L6', kind: 'cabin', name: 'Cabin Gỗ', x: 60, y: 110, r: 3, danger: 1, hidden: true }),
   ];
+  const lab: SiteBuilding = { id: 'bd1', loc: 'L5', purpose: 'lab', name: 'Phòng thí nghiệm X', x: 110, y: 58, w: 5, h: 5, side: 'S', door: { x: 112, y: 62 }, apron: { x: 112, y: 63 }, look: 0, locked: 'lab_keycard' };
+  const shelf = generateSiteRoom(lab, SEED).chests.at(-1)!;
   const atlas: Atlas = {
     regions,
     regionStr: [...regions].map(String).join(''),
@@ -107,7 +112,9 @@ function synthAtlas(): Atlas {
     regionAt: () => 'riverlands',
     locations,
     locationById: new Map(locations.map((l) => [l.id, l])),
-    buildings: [{ id: 'b1', loc: 'L5', purpose: 'lab', x: 110, y: 58, w: 5, h: 5, doors: [{ x: 112, y: 63 }] }],
+    buildings: [],
+    sites: [lab],
+    siteById: new Map([[lab.id, lab]]),
     lairs: [
       { id: 'lr1', loc: 'L2', name: 'Hang Hang Đá', theme: 'cave', objective: 'eggs', danger: 2, hidden: false, x: 85, y: 42, seed: 1 },
       { id: 'lr2', loc: 'L4', name: 'Tầng hầm Bệnh viện Cũ', theme: 'hospital', objective: 'core', danger: 3, hidden: false, x: 95, y: 98, seed: 2, story: true },
@@ -122,10 +129,9 @@ function synthAtlas(): Atlas {
     notes: [
       { id: 'nt1', loc: 'L3', lore: 'radio_log', x: 42, y: 86 },
       { id: 'nt2', loc: 'L6', lore: 'hunter_lairs', x: 60, y: 110 },
-      { id: 'nt3', loc: 'L5', lore: 'lab_final', x: 112, y: 60 },
+      { id: 'nt3', loc: 'L5', lore: 'lab_final', ...shelf, site: lab.id },
     ],
     bridges: [{ id: 'br1', name: 'Cầu Gãy', x: 51, y: 60, broken: true, tiles: [{ x: 50, y: 60 }, { x: 51, y: 60 }, { x: 52, y: 60 }] }],
-    doors: [{ x: 112, y: 63, key: 'lab_keycard' }],
     chestSpots: {} as Atlas['chestSpots'],
     noBuild: [],
     startKnown: locations.filter((l) => !l.hidden).map((l) => l.id),
@@ -211,6 +217,7 @@ function tick(sec = 1.05): void {
   game.quests.tick(sec);
 }
 function moveTo(c: Client, x: number, y: number): void {
+  c.p.dungeon = undefined;
   c.p.x = x;
   c.p.y = y;
 }
@@ -255,7 +262,7 @@ check('welcome: atlas fields, start-known only, nearby chunks only', () => {
   assert(JSON.stringify(ids) === JSON.stringify(['L1', 'L3', 'L4']), `locations ${ids}`);
   assert((w.npcs ?? []).length === 5, `npcs ${(w.npcs ?? []).length}`);
   assert((w.bridges ?? []).length === 1 && w.bridges![0]!.broken, 'bridges');
-  assert((w.doors ?? []).length === 1, 'doors');
+  assert(w.sites?.length === 1 && w.sites[0]!.locked === 'lab_keycard', 'sites');
   assert(w.nodes.some((n) => n.id === nearNode.id) && !w.nodes.some((n) => n.id === farNode.id), 'node chunks');
   assert(w.chunks && w.chunks.length > 0, 'chunks');
   return `${w.chunks!.length} chunks, ${w.nodes.length} nodes`;
@@ -360,7 +367,7 @@ check('quest generation is deterministic, has the story chain and the boat', () 
 
 function atNpc(c: Client, id: string): void {
   const n = game.npcs.at(atlas.npcs.find((x) => x.id === id)!); // living NPCs walk (npcAi.ts)
-  moveTo(c, n.x + 0.8, n.y);
+  standAt(game, c.p, n, 0.8);
 }
 
 /** Extra quests for kinds the settlement's random pick left out, so every kind is tested. */
@@ -526,15 +533,25 @@ check('radio story chain: read → visit hospital → lair → lab (inside) → 
   step(1, () => moveTo(C, 95, 95));
   step(2, () => game.quests.onLairCleared('lr2', [C.p.key]));
   step(3, () => {
-    moveTo(C, 112, 66); // outside the lab building: not yet
+    moveTo(C, 112.5, 63.5); // on the door step: not yet
     tick();
     assert(game.quests.status(C.p, story[3]!) === 'active', 'lab visited from outside');
-    moveTo(C, 112.5, 60.5);
+    msg(C, { t: 'enter', id: 'bd1' });
+    assert(!C.p.dungeon && lastToast(C).includes('Cửa khóa'), `the lab opened without the keycard: ${lastToast(C)}`);
+    give(C.p, [['lab_keycard', 1]]);
+    msg(C, { t: 'enter', id: 'bd1' });
+    assert(C.p.dungeon, `not in the lab: ${lastToast(C)}`);
   });
   const essence = C.p.essence;
   step(4, () => {
-    moveTo(C, 112.5, 60.5);
+    const note = atlas.notes.find((n) => n.id === 'nt3')!;
+    moveTo(C, 112.5, 63.5);
     msg(C, { t: 'noteRead', id: 'nt3' });
+    assert(!C.p.lore.includes('lab_final'), 'read through the wall');
+    msg(C, { t: 'enter', id: 'bd1' });
+    [C.p.x, C.p.y] = [note.x + 0.5, note.y + 0.5];
+    msg(C, { t: 'noteRead', id: 'nt3' });
+    assert(C.p.lore.includes('lab_final'), `not read: ${lastToast(C)}`);
   });
   assert(C.p.essence >= essence + 3, 'no essence');
   leave(C);

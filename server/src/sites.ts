@@ -5,11 +5,11 @@
  * placed dynamically with the generation rules (regions forest / mountain / grassland / riverlands, never the city,
  * clear ground, HOME_MIN_DISTANCE from cores, LAIR_HOME_MIN from lairs and the boss lair, outside every no-build circle
  * and building), relaxed to "as far as possible" when the map is full. Terrain and nodes are not reshaped any more
- * (the region decides the resources); only blocking nodes right around the new core are removed.
+ * (the region decides the resources); only blocking nodes on the ground of the house (HOUSE_CLEAR: footprint, door step, 1 tile margin) are removed.
  */
 import { BIOMES, BIOME_ORDER, HOME_CLAIM_RADIUS, HOME_EDGE_MARGIN, HOME_LAIR_MIN, HOME_MIN_DISTANCE, LAIR_HOME_MIN, NODES, START_FRAC, zoneAt, type BiomeId, type RegionId } from '../../shared/index';
 import { log } from './log';
-import { minTileDist, regionBiome, siteTerrainOk, tileDist, type HomeSite, type Tile } from './mapgen';
+import { HOUSE_CLEAR, minTileDist, regionBiome, siteTerrainOk, tileDist, type HomeSite, type Tile } from './mapgen';
 import { hasKey, isInt } from './util';
 import type { ResourceNode, World } from './world';
 
@@ -21,8 +21,6 @@ const DYNAMIC_SAMPLES = 4000;
 const FAR_SHARE = 0.75;
 /** Regions a home may stand in. */
 const HOME_REGIONS: ReadonlySet<RegionId> = new Set<RegionId>(['forest', 'mountain', 'grassland', 'riverlands']);
-/** Blocking nodes this close to a new dynamic site are removed (so the core and the spawn spot are free). */
-const DYNAMIC_CLEAR = 2.5;
 /** Dynamic sites stay this far outside buildings of atlas locations. */
 const BUILDING_GAP = HOME_CLAIM_RADIUS + 2;
 
@@ -113,15 +111,15 @@ export class SiteManager {
     return this.claimDynamic(world, key, ctx);
   }
 
-  /** A free site can still take a core: no building on its 3×3, far enough from the other cores. */
+  /** A free site can still take a core: no building on its ground (HOUSE_CLEAR), far enough from the other cores. */
   private siteUsable(world: World, s: Tile, ctx: ClaimContext): boolean {
     if (!this.tileClear(world, s.x, s.y)) return false;
     return minTileDist(s.x, s.y, ctx.houses) >= HOME_MIN_DISTANCE;
   }
 
   private tileClear(world: World, x: number, y: number): boolean {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = HOUSE_CLEAR.dy0; dy <= HOUSE_CLEAR.dy1; dy++) {
+      for (let dx = HOUSE_CLEAR.dx0; dx <= HOUSE_CLEAR.dx1; dx++) {
         if (!world.inBounds(x + dx, y + dy) || world.buildingObjAt(x + dx, y + dy)) return false;
       }
     }
@@ -155,10 +153,8 @@ export class SiteManager {
     const site: HomeSite = { x: spot.x, y: spot.y, biome, owner: key };
     this.sites.push(site);
     const removed: string[] = [];
-    const r = Math.ceil(DYNAMIC_CLEAR);
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (Math.hypot(dx, dy) > DYNAMIC_CLEAR) continue;
+    for (let dy = HOUSE_CLEAR.dy0; dy <= HOUSE_CLEAR.dy1; dy++) {
+      for (let dx = HOUSE_CLEAR.dx0; dx <= HOUSE_CLEAR.dx1; dx++) {
         const n = world.nodeObjAt(spot.x + dx, spot.y + dy);
         if (!n || !NODES[n.kind].blocks) continue;
         world.removeNode(n);
@@ -174,8 +170,8 @@ export class SiteManager {
     if (zoneAt(x + 0.5, y + 0.5, world.w, world.h) !== 'start') return false; // homes only in the start zone (zones.ts)
     if (!HOME_REGIONS.has(world.tileRegion(x, y))) return false;
     if (!siteTerrainOk(world, x, y) || !this.tileClear(world, x, y)) return false;
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = HOUSE_CLEAR.dy0; dy <= HOUSE_CLEAR.dy1; dy++) {
+      for (let dx = HOUSE_CLEAR.dx0; dx <= HOUSE_CLEAR.dx1; dx++) {
         if (ctx.blocked?.(x + dx, y + dy)) return false;
         const t = world.terrainAt(x + dx, y + dy);
         if (t === 9 || t === 16) return false; // Road, Farmland
@@ -183,7 +179,7 @@ export class SiteManager {
     }
     const atlas = world.atlas;
     for (const c of atlas.noBuild) if (tileDist(x, y, c.x, c.y) < c.r + HOME_CLAIM_RADIUS + 1) return false;
-    for (const b of atlas.buildings) {
+    for (const b of [...atlas.buildings, ...atlas.sites]) {
       const dx = Math.max(b.x - 1 - x, 0, x - (b.x + b.w));
       const dy = Math.max(b.y - 1 - y, 0, y - (b.y + b.h));
       if (Math.hypot(dx, dy) < BUILDING_GAP) return false;

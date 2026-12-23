@@ -1,41 +1,51 @@
 /**
- * Containers: chests and house storage (the `core` building, CORE_LEVELS[level].storage slots).
+ * Containers: chests, shelves… and the home chest, which opens the storage of its house (the slots of the `core`).
  * Access rules, open-container viewers, put / take.
  */
-import { BUILDINGS, INTERACT_RANGE, ITEMS } from '../../shared/index';
+import { BUILDINGS, INTERACT_RANGE, ITEMS, type Slot } from '../../shared/index';
+import { sharedWith } from './buildings';
 import type { Game, Session } from './game';
+import { parseRoomCore } from './playerHouse';
 import type { Player } from './players';
+import { inRangeOf } from './rooms';
 import { addSlot, isInt } from './util';
 import type { Building } from './world';
 
 type Msg = Record<string, unknown>;
 
-/** Owner, the owner's town members, and the admin may use a chest or house storage. */
+/** The owner, whoever has the 'use' right with the owner's things (town, guests), and the admin. */
 export function canAccessContainer(game: Game, s: Session, b: Building): boolean {
-  if (s.isAdmin || b.ownerKey === s.key) return true;
-  const town = game.towns.townOf(s.key);
-  return !!town && town.members.includes(b.ownerKey);
+  return s.isAdmin || sharedWith(game, b, s.key);
 }
 
+/** What a container building opens: its own slots, the home chest the storage of its house. */
+function slotsOf(game: Game, b: Building): (Slot | null)[] | undefined {
+  if (b.type !== 'home_chest') return b.slots;
+  return game.world.buildings.get(parseRoomCore(b) ?? '')?.slots;
+}
+
+/** The house itself (core) is no container from outside: its storage opens at the home chest. */
 function chestById(game: Game, id: unknown): Building | undefined {
   if (typeof id !== 'string') return undefined;
   const b = game.world.buildings.get(id);
-  return b && b.slots && (b.type === 'core' || BUILDINGS[b.type].container) ? b : undefined;
+  return b && b.type !== 'core' && (b.type === 'home_chest' || BUILDINGS[b.type].container) && slotsOf(game, b) ? b : undefined;
 }
 
-/** A chest or a core: within INTERACT_RANGE. */
-function inRange(game: Game, p: Player, b: Building, extra = 0): boolean {
-  if (b.type === 'core') return game.houses.inReach(p, b, extra);
-  return Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - p.y) <= INTERACT_RANGE + extra;
+function inRange(p: Player, b: Building, extra = 0): boolean {
+  return inRangeOf(p, b, INTERACT_RANGE + extra);
 }
 
 function sendContainer(game: Game, s: Session, b: Building): void {
-  game.send(s, { t: 'container', id: b.id, slots: b.slots! });
+  game.send(s, { t: 'container', id: b.id, slots: slotsOf(game, b)! });
 }
 
-/** Re-sends the chest contents to everyone who has it open. */
+/** Re-sends the contents to everyone who has them open (a core: at its home chest). */
 export function pushContainer(game: Game, b: Building): void {
-  for (const s of game.sessions.values()) if (s.openChest === b.id) sendContainer(game, s, b);
+  const slots = slotsOf(game, b);
+  for (const s of game.sessions.values()) {
+    const open = s.openChest ? chestById(game, s.openChest) : undefined;
+    if (open && slotsOf(game, open) === slots) sendContainer(game, s, open);
+  }
 }
 
 export function closeChestFor(game: Game, s: Session): void {
@@ -55,7 +65,7 @@ export function checkChestViewers(game: Game): void {
     if (!s.openChest) continue;
     const b = chestById(game, s.openChest);
     const p = s.player;
-    if (!b || !p || !s.inWorld || p.dungeon || !inRange(game, p, b, 1) || !canAccessContainer(game, s, b)) closeChestFor(game, s);
+    if (!b || !p || !s.inWorld || !inRange(p, b, 1) || !canAccessContainer(game, s, b)) closeChestFor(game, s);
   }
 }
 
@@ -63,13 +73,13 @@ export function checkChestViewers(game: Game): void {
 function usableChest(game: Game, s: Session, p: Player, id: unknown): Building | undefined {
   const b = chestById(game, id);
   if (!b || p.dead) return undefined;
-  const house = b.type === 'core';
+  const house = b.type === 'home_chest';
   if (!canAccessContainer(game, s, b)) {
     game.toast(s, house ? 'Bạn không có quyền mở kho của nhà này' : 'Bạn không có quyền mở rương này', 'error');
     return undefined;
   }
-  if (!inRange(game, p, b)) {
-    game.toast(s, house ? 'Hãy về gần nhà hơn' : 'Hãy đến gần rương hơn', 'error');
+  if (!inRange(p, b)) {
+    game.toast(s, 'Hãy đến gần rương hơn', 'error');
     return undefined;
   }
   return b;
@@ -77,7 +87,11 @@ function usableChest(game: Game, s: Session, p: Player, id: unknown): Building |
 
 export function handleChestOpen(game: Game, s: Session, p: Player, m: Msg): void {
   const b = usableChest(game, s, p, m.id);
-  if (!b) return;
+  if (!b) {
+    // The client already shows the panel: close it.
+    if (typeof m.id === 'string') game.send(s, { t: 'containerClosed', id: m.id });
+    return;
+  }
   s.openChest = b.id;
   sendContainer(game, s, b);
 }
@@ -92,14 +106,14 @@ export function handleChestPut(game: Game, s: Session, p: Player, m: Msg): void 
   const stack = p.inv[m.invSlot];
   if (!b || !stack) return;
   // Survival containers with `accepts` (water barrel: bottles only).
-  const accepts = b.type === 'core' ? undefined : BUILDINGS[b.type].accepts;
+  const accepts = BUILDINGS[b.type].accepts;
   if (accepts && !accepts.includes(stack.item)) {
     game.toast(s, `${BUILDINGS[b.type].name} chỉ chứa: ${accepts.map((i) => ITEMS[i].name).join(', ')}`, 'error');
     return;
   }
-  const left = addSlot(b.slots!, stack); // an upgraded item keeps its level
+  const left = addSlot(slotsOf(game, b)!, stack); // an upgraded item keeps its level
   if (left === stack.qty) {
-    game.toast(s, b.type === 'core' ? 'Kho nhà đã đầy' : 'Rương đã đầy', 'error');
+    game.toast(s, b.type === 'home_chest' ? 'Kho nhà đã đầy' : 'Rương đã đầy', 'error');
     return;
   }
   if (left > 0) stack.qty = left;
@@ -109,15 +123,16 @@ export function handleChestPut(game: Game, s: Session, p: Player, m: Msg): void 
 
 export function handleChestTake(game: Game, s: Session, p: Player, m: Msg): void {
   const b = usableChest(game, s, p, m.id);
-  if (!b || !isInt(m.chestSlot) || m.chestSlot < 0 || m.chestSlot >= b.slots!.length) return;
-  const stack = b.slots![m.chestSlot];
+  const slots = b && slotsOf(game, b);
+  if (!b || !slots || !isInt(m.chestSlot) || m.chestSlot < 0 || m.chestSlot >= slots.length) return;
+  const stack = slots[m.chestSlot];
   if (!stack) return;
   const left = addSlot(p.inv, stack); // an upgraded item keeps its level
   if (left === stack.qty) {
     game.toast(s, 'Túi đồ đã đầy', 'error');
     return;
   }
-  if (left > 0) b.slots![m.chestSlot] = { ...stack, qty: Math.min(left, ITEMS[stack.item].maxStack) };
-  else b.slots![m.chestSlot] = null;
+  if (left > 0) slots[m.chestSlot] = { ...stack, qty: Math.min(left, ITEMS[stack.item].maxStack) };
+  else slots[m.chestSlot] = null;
   pushContainer(game, b);
 }

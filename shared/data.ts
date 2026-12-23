@@ -202,6 +202,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   // Economy round (2026-12-18): the one rare currency (replaces Mảnh cổ vật and Tinh thạch). Only from bosses, lair
   // claims, dungeon floors and rare chests; traders never sell it (traders.ts).
   relic: { id: 'relic', name: 'Di vật', icon: '💎', kind: 'resource', maxStack: STACK_MAX },
+  omelet: { id: 'omelet', name: 'Trứng chiên', icon: '🍳', kind: 'food', maxStack: STACK_MAX, food: 28, heal: 10, stamina: 25, spoilMin: 60 },
+  egg: { id: 'egg', name: 'Trứng', icon: '🥚', kind: 'food', maxStack: STACK_MAX, food: 6, stamina: 5, illness: 0.1, spoilMin: 60 },
   berries: { id: 'berries', name: 'Quả mọng', icon: '🍇', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 10, thirst: 3, spoilMin: 40 },
   raw_meat: { id: 'raw_meat', name: 'Thịt sống', icon: '🥩', kind: 'food', maxStack: STACK_MAX, food: 8, stamina: 5, illness: 0.3, spoilMin: 20 },
   cooked_meat: { id: 'cooked_meat', name: 'Thịt nướng', icon: '🍖', kind: 'food', maxStack: STACK_MAX, food: 25, heal: 10, stamina: 30, spoilMin: 60 },
@@ -335,7 +337,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   iron_pickaxe: { id: 'iron_pickaxe', name: 'Cuốc sắt', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 10, cooldown: 0.55, gather: { rock: 5, iron_vein: 2, copper_vein: 2, silver_vein: 2, frost_crystal: 2, coral: 2, obsidian_vein: 2, star_crystal: 2 } },
   /** In the bag: deep water and broken bridges are walkable (collision.ts Mover.boat). */
   boat: { id: 'boat', name: 'Thuyền gỗ', icon: '🛶', kind: 'tool', maxStack: 1 },
-  /** Opens the locked doors of the research lab (CollisionWorld.doorKey). Bound: no trade, market or shop. */
+  /** Opens the locked doors of the research lab (SiteBuilding.key). Bound: no trade, market or shop. */
   lab_keycard: { id: 'lab_keycard', name: 'Thẻ từ phòng thí nghiệm', icon: '💳', kind: 'resource', maxStack: 1, bound: true },
   /** Using it reveals one undiscovered hidden location (atlas.ts) and is used up. */
   old_map: { id: 'old_map', name: 'Bản đồ cũ', icon: '🗺️', kind: 'resource', maxStack: STACK_MAX },
@@ -764,8 +766,6 @@ export interface BuildingDef {
   damage?: number;
   /** Needs an own (or town) crafting building of this kind and level standing somewhere before it can be placed. */
   needs?: { station: CraftStation; lv: number };
-  /** Owner may respawn here (bed is preferred over core). */
-  spawn?: boolean;
   /** Storage slots (chest). */
   container?: number;
   /** Shoots the nearest monster in range (tower). Damage is scaled by the owner's engineer talent. */
@@ -826,7 +826,27 @@ function stationBuildings(): Record<CraftStation, BuildingDef> {
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   /** The player's home core (build mode 2026-12-18, build.ts): given for free, never damaged, placed or demolished by players. */
-  core: { type: 'core', name: 'Lõi nhà', icon: '🏠', maxHp: 1, cost: {}, blocksPlayer: true, blocksMonster: true, light: 5, spawn: true, unique: true, color: '#c8a060' },
+  core: { type: 'core', name: 'Nhà', icon: '🏠', maxHp: 1, cost: {}, blocksPlayer: true, blocksMonster: true, light: 5, unique: true, color: '#c8a060' },
+  // ---- House furniture (interiors.ts, 2026-12-23): only indoors; blocking follows furnitureBlocks, not the flags here.
+  home_chest: { type: 'home_chest', name: 'Kho nhà', icon: '🧰', maxHp: 100, cost: {}, blocksPlayer: true, blocksMonster: true, unique: true, color: '#a0703c' },
+  table: { type: 'table', name: 'Bàn gỗ', icon: '🍽️', maxHp: 60, cost: { wood: 10 }, blocksPlayer: true, blocksMonster: true, color: '#9c6b3c' },
+  chair: { type: 'chair', name: 'Ghế gỗ', icon: '💺', maxHp: 40, cost: { wood: 5 }, blocksPlayer: true, blocksMonster: true, color: '#9c6b3c' },
+  rug: { type: 'rug', name: 'Thảm', icon: '🟥', maxHp: 30, cost: { cloth: 4, fiber: 6 }, blocksPlayer: false, blocksMonster: false, color: '#a04a4a' },
+  lamp: { type: 'lamp', name: 'Đèn dầu', icon: '🏮', maxHp: 30, cost: { copper_ingot: 1, cloth: 1, wood: 2 }, blocksPlayer: true, blocksMonster: true, light: 5, color: '#f0c060' },
+  shelf: { type: 'shelf', name: 'Kệ gỗ', icon: '🗄️', maxHp: 60, cost: { wood: 12 }, blocksPlayer: true, blocksMonster: true, container: 8, color: '#8a5a2b' },
+  bookshelf: { type: 'bookshelf', name: 'Tủ sách', icon: '📚', maxHp: 60, cost: { wood: 18, fiber: 6 }, blocksPlayer: true, blocksMonster: true, color: '#7a4a2a' },
+  wardrobe: { type: 'wardrobe', name: 'Tủ quần áo', icon: '👕', maxHp: 80, cost: { wood: 24 }, blocksPlayer: true, blocksMonster: true, container: 16, color: '#7a5230' },
+  plant_pot: { type: 'plant_pot', name: 'Chậu cây', icon: '🌿', maxHp: 20, cost: { clay: 3, herb: 1 }, blocksPlayer: true, blocksMonster: true, color: '#4a8a4a' },
+  painting: { type: 'painting', name: 'Tranh treo tường', icon: '🖼️', maxHp: 20, cost: { wood: 3, cloth: 2, berries: 4 }, blocksPlayer: false, blocksMonster: false, color: '#c0a060' },
+  fireplace: { type: 'fireplace', name: 'Lò sưởi', icon: '🔥', maxHp: 150, cost: { stone: 30, clay: 10 }, blocksPlayer: true, blocksMonster: true, light: 6, fire: true, color: '#8a5a44' },
+  weapon_rack: { type: 'weapon_rack', name: 'Giá vũ khí', icon: '⚔️', maxHp: 60, cost: { wood: 14, iron_ingot: 1 }, blocksPlayer: true, blocksMonster: true, container: 6, color: '#6a5a4a' },
+  armor_stand: { type: 'armor_stand', name: 'Giá áo giáp', icon: '🛡️', maxHp: 60, cost: { wood: 10, leather: 2 }, blocksPlayer: true, blocksMonster: true, container: 6, color: '#7a6a5a' },
+  trophy: { type: 'trophy', name: 'Đầu thú treo tường', icon: '🦌', maxHp: 20, cost: { hide: 4, bone: 6, wood: 4 }, blocksPlayer: false, blocksMonster: false, color: '#8a6a4a' },
+  /** Animal pen (outdoors): feed in, eggs out. */
+  animal_pen: {
+    type: 'animal_pen', name: 'Chuồng gà', icon: '🐔', maxHp: 120, cost: { wood: 30, fiber: 12 }, blocksPlayer: true, blocksMonster: true, color: '#b08850', place: true,
+    process: { recipes: [{ in: 'berries', out: 'egg', sec: 40 }, { in: 'carrot', out: 'egg', sec: 30 }, { in: 'potato', out: 'egg', sec: 30 }], capacity: 20 },
+  },
   floor_wood: { type: 'floor_wood', name: 'Sàn gỗ', icon: '🟫', maxHp: 50, cost: { wood: 2 }, blocksPlayer: false, blocksMonster: false, color: '#9c7a4f' },
   wall_wood: { type: 'wall_wood', name: 'Tường gỗ', icon: '🧱', maxHp: 200, cost: { wood: 6 }, blocksPlayer: true, blocksMonster: true, color: '#7a5230' },
   door_wood: { type: 'door_wood', name: 'Cửa gỗ', icon: '🚪', maxHp: 150, cost: { wood: 8 }, blocksPlayer: false, blocksMonster: true, color: '#a0703c' },
@@ -847,7 +867,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     },
   },
   torch: { type: 'torch', name: 'Đuốc', icon: '🕯️', maxHp: 40, cost: { wood: 2, fiber: 1 }, blocksPlayer: false, blocksMonster: false, light: 4, color: '#f0b040' },
-  bed: { type: 'bed', name: 'Giường', icon: '🛏️', maxHp: 100, cost: { wood: 12, fiber: 10 }, blocksPlayer: false, blocksMonster: false, spawn: true, color: '#c05050', place: true, sleep: true },
+  bed: { type: 'bed', name: 'Giường', icon: '🛏️', maxHp: 100, cost: { wood: 12, fiber: 10 }, blocksPlayer: false, blocksMonster: false, color: '#c05050', place: true, sleep: true },
   spikes: { type: 'spikes', name: 'Bẫy gai', icon: '📌', maxHp: 120, cost: { wood: 10, stone: 4 }, blocksPlayer: false, blocksMonster: false, damage: 15, color: '#5a4a3a' },
   tower: {
     type: 'tower', name: 'Tháp canh', icon: '🗼', maxHp: 400, cost: { wood: 40, stone: 30, iron_ore: 6 }, blocksPlayer: true, blocksMonster: true, light: 3,
@@ -1015,6 +1035,7 @@ export const RECIPES: RecipeDef[] = [
   { id: 'ward_air', out: 'ward_air', qty: 2, cost: { starshard: 2, herb: 3, water_pure: 1 }, returns: { empty_bottle: 1 }, level: 85, station: 'alchemy_lab', lv: 5 },
   // Cook
   { id: 'meat_skewer', out: 'meat_skewer', qty: 1, cost: { cooked_meat: 1, mushroom: 1, berries: 2 }, station: 'cook_station', lv: 1 },
+  { id: 'omelet', out: 'omelet', qty: 1, cost: { egg: 2, mushroom: 1 }, station: 'cook_station', lv: 1 },
   { id: 'berry_juice', out: 'berry_juice', qty: 1, cost: { berries: 6, water_filtered: 1 }, station: 'cook_station', lv: 1 },
   { id: 'vegetable_soup', out: 'vegetable_soup', qty: 1, cost: { carrot: 2, mushroom: 1, water: 1 }, returns: { empty_bottle: 1 }, blueprint: 'hearty_meals', station: 'cook_station', lv: 2 },
   { id: 'fish_stew', out: 'fish_stew', qty: 1, cost: { fish_cooked: 1, carrot: 1, potato: 1, water: 1 }, returns: { empty_bottle: 1 }, blueprint: 'hearty_meals', station: 'cook_station', lv: 2 },
@@ -1083,7 +1104,11 @@ export type StoryCheck =
   /** Reach this character level. */
   | { kind: 'level'; level: number }
   /** Rework phase 5: stand in this zone (through its gate). Always met on a map without zones. */
-  | { kind: 'zone'; zone: ZoneId };
+  | { kind: 'zone'; zone: ZoneId }
+  /** Interiors 2026-12-23: stand inside your own house. */
+  | { kind: 'enterHouse' }
+  /** Have your house at this level. Progress = its level. */
+  | { kind: 'houseLevel'; level: number };
 
 export interface StoryGoal {
   id: string;
@@ -1103,11 +1128,13 @@ export const STORY: StoryGoal[] = [
   { id: 'wood', title: 'Nhặt củi', hint: 'Cầm Rìu đá 🪓 (phím 1) chặt cây quanh nhà để lấy 15 gỗ', check: { kind: 'have', item: 'wood', qty: 15 }, reward: { xp: 10 } },
   // Was "Rìu đá: craft a stone axe" until 2026-12-17, when every character got a free axe and pickaxe (STARTER_TOOLS).
   { id: 'stone', title: 'Đập đá', hint: 'Cầm Cuốc đá ⛏️ (phím 2) đập đá lấy 10 đá. Tay không không chặt cây, đập đá được', check: { kind: 'have', item: 'stone', qty: 10 }, reward: { xp: 15 } },
-  // Third since rework phase 2: everything is crafted at a building, cloth for the water filter too.
-  { id: 'workbench', title: 'Bàn chế tạo', hint: 'Bấm C, đặt Bàn chế tạo gần nhà (15 gỗ, 5 đá), rồi bấm E vào nó: mọi món đồ đều làm ở công trình', check: { kind: 'place', building: 'workbench' }, reward: { xp: 20 } },
+  { id: 'enterhouse', title: 'Vào nhà', hint: 'Đứng trước cửa nhà mình, bấm E để vào. Bên trong có giường và Kho nhà 🧰', check: { kind: 'enterHouse' }, reward: { xp: 10 },
+    journal: 'Căn nhà cũ kỹ nhưng còn mái và còn cửa. Chừng nào nhà còn vững, quái chỉ đập cửa bên ngoài.' },
+  // Early since rework phase 2: everything is crafted at a building, cloth for the water filter too.
+  { id: 'workbench', title: 'Bàn chế tạo', hint: 'Vào nhà, bấm C, đặt Bàn chế tạo trong nhà (15 gỗ, 5 đá), rồi bấm E vào nó: mọi món đồ đều làm ở công trình', check: { kind: 'place', building: 'workbench' }, reward: { xp: 20 } },
   // Survival 2026-12-18, chapter 1 "Những ngày đầu": fire, charcoal, the water filter, clean water.
   {
-    id: 'campfire', title: 'Lửa trại', hint: 'Mở bảng Xây dựng (C), đặt Lửa trại gần Lõi nhà (8 gỗ, 4 đá)',
+    id: 'campfire', title: 'Lửa trại', hint: 'Ra ngoài trời, mở bảng Xây dựng (C), đặt Lửa trại gần nhà (8 gỗ, 4 đá)',
     check: { kind: 'place', building: 'campfire' }, reward: { xp: 15 },
     journal: 'Lửa giữ ấm, nấu chín thịt cá và đốt gỗ thành than. Than là thứ quan trọng nhất cho bộ lọc nước.',
   },
@@ -1126,19 +1153,20 @@ export const STORY: StoryGoal[] = [
     journal: 'Có nước sạch rồi. Tôi tìm được vài hạt cà rốt trong lều: trồng chúng, đừng chỉ trông vào hái lượm.',
   },
   // Build mode 2026-12-18: walls and a door replace the house upgrade (house2).
-  { id: 'walls', title: 'Dựng tường', hint: 'Bảng Xây dựng (C): dựng 8 Tường gỗ quanh Lõi nhà trước khi trời tối', check: { kind: 'place', building: 'wall_wood', qty: 8 }, reward: { xp: 30, coin: 10 } },
+  { id: 'walls', title: 'Dựng tường', hint: 'Bảng Xây dựng (C): dựng 8 Tường gỗ quanh nhà trước khi trời tối', check: { kind: 'place', building: 'wall_wood', qty: 8 }, reward: { xp: 30, coin: 10 } },
   { id: 'door', title: 'Cửa gỗ', hint: 'Đặt một Cửa gỗ vào tường: người đi qua được, quái thì không', check: { kind: 'place', building: 'door_wood' }, reward: { xp: 20 } },
   { id: 'bow', title: 'Cung tên', hint: 'Bấm E vào Bàn chế tạo: làm Cung Thô sơ (hoặc vũ khí phép), rồi làm Mũi tên. Bắn quái từ sau tường', check: { kind: 'craft', item: 'eq_bow_t1' }, reward: { xp: 20 } },
-  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá tường. Giữ nhà, bắn cung 🏹 và sửa tường (R) tới sáng', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
+  { id: 'night1', title: 'Đêm đầu tiên', hint: 'Quái sẽ đến phá tường và đập nhà. Bắn cung 🏹, sửa (R) tới sáng. Nhà yếu dưới 40% máu thì quái vào được nếu bạn ở trong', check: { kind: 'night' }, reward: { xp: 40, coin: 10, blueprints: ['fishing_rod'] },
     journal: 'Đêm đầu tiên đã qua. Tôi để lại bản vẽ cần câu: hồ còn nhiều cá, và cá thì không bao giờ hết.' },
   // Awakening round 2026-12-18: a Survivor awakens into a basic class at AWAKEN_LEVEL (was the class scroll goal "path").
   { id: 'awaken', title: 'Thức tỉnh', hint: `Lên cấp ${AWAKEN_LEVEL}, mở bảng Nhân vật (O) và Thức tỉnh: chọn lớp, quay vòng quay để biết bậc lớp của bạn`, check: { kind: 'awaken' }, reward: { xp: 20 } },
+  { id: 'house2', title: 'Nhà rộng hơn', hint: 'Đứng ở cửa hoặc trong nhà, mở bảng Nhà và nâng lên cấp 2: phòng rộng hơn, đặt được Lò rèn và Xưởng mộc', check: { kind: 'houseLevel', level: 2 }, reward: { xp: 40, coin: 10 } },
   {
     id: 'fish', title: 'Câu cá', hint: 'Làm Cần câu ở Bàn chế tạo hoặc Xưởng mộc, cầm nó đứng sát hồ bấm F và đứng yên chờ cá cắn câu',
     check: { kind: 'have', item: 'fish_raw', qty: 1 }, reward: { xp: 25, blueprints: ['food_dryer'] },
   },
   {
-    id: 'sleep', title: 'Giấc ngủ', hint: 'Mệt thì thể lực hồi chậm. Đặt Giường hoặc bấm E vào Lõi nhà, chọn "Ngủ"',
+    id: 'sleep', title: 'Giấc ngủ', hint: 'Mệt thì thể lực hồi chậm. Vào nhà, bấm E vào Giường và ngủ',
     check: { kind: 'sleep' }, reward: { xp: 20, blueprints: ['warm_cloak'] },
     journal: 'Đêm ở đây lạnh hơn tôi tưởng, nhất là khi mưa. Một chiếc áo ấm bằng da thú sẽ cứu mạng bạn.',
   },
@@ -1155,7 +1183,7 @@ export const STORY: StoryGoal[] = [
   { id: 'treasure', title: 'Kho báu', hint: 'Rương báu giấu khắp bản đồ, chỉ thấy khi đến gần. Tìm và mở một cái', check: { kind: 'treasure' }, reward: { xp: 40, coin: 15 } },
   // Equipment and level 100 (2026-12-21): the first forge.
   {
-    id: 'forge', title: 'Lò rèn đầu tiên', hint: 'Đặt Lò rèn (C) rồi bấm E: nấu quặng thành thỏi, nâng cấp lò để rèn đồ đồng, đồ sắt',
+    id: 'forge', title: 'Lò rèn đầu tiên', hint: 'Đặt Lò rèn trong nhà (nhà cấp 2) rồi bấm E: nấu quặng thành thỏi, nâng cấp lò để rèn đồ đồng, đồ sắt',
     check: { kind: 'place', building: 'forge' }, reward: { xp: 60, coin: 20, items: { copper_ore: 6, charcoal: 4 } },
     journal: 'Tiếng búa đầu tiên vang lên giữa làng chết. Thợ rèn giỏi lên theo từng món đồ, không theo số quái đã hạ.',
   },
@@ -1171,7 +1199,7 @@ export const STORY: StoryGoal[] = [
     journal: 'Ổ quái không tự biến mất. Phải xuống tận nơi phá nó, và dưới mỗi ổ hình như còn một thứ gì đó sâu hơn.',
   },
   { id: 'blood', title: 'Đêm trăng máu', hint: 'Đêm thứ 3 quái kéo đến 3 đợt. Giữ nhà và sống sót', check: { kind: 'bloodMoon' }, reward: { xp: 150, coin: 40 } },
-  { id: 'tower', title: 'Tháp canh', hint: 'Dựng Xưởng mộc, rồi dựng một Tháp canh (cần quặng sắt từ núi): tháp tự bắn quái', check: { kind: 'place', building: 'tower' }, reward: { xp: 120, coin: 50 } },
+  { id: 'tower', title: 'Tháp canh', hint: 'Đặt Xưởng mộc trong nhà, rồi dựng một Tháp canh ngoài trời (cần quặng sắt từ núi): tháp tự bắn quái', check: { kind: 'place', building: 'tower' }, reward: { xp: 120, coin: 50 } },
   {
     id: 'iron', title: 'Đồ sắt', hint: 'Có một món đồ Sắt trở lên (cần nhân vật cấp 10 để dùng): rèn với bản vẽ, nhờ thợ rèn NPC, trao đổi hoặc nhặt được',
     check: { kind: 'equip', tier: 3 }, reward: { xp: 150, coin: 50 },

@@ -103,7 +103,6 @@ export const MAP_PAL: Record<number, RGB> = {
   [Terrain.Wall]: [56, 46, 40],
   [Terrain.Bridge]: [150, 108, 66],
   [Terrain.BrokenBridge]: [176, 64, 50],
-  [Terrain.LockedDoor]: [214, 170, 50],
   [Terrain.Farmland]: [134, 112, 64],
 };
 const DEEP_WATER: RGB = [38, 78, 130];
@@ -223,6 +222,17 @@ export class Minimap {
     const cam: Cam = this.sc.dungeon ? { cx: w.w / 2, cy: w.h / 2, ppt, W: D, H: D } : { cx: self.x, cy: self.y, ppt, W: D, H: D };
     this.drawStatic(g, cam, dpr, false, now, null);
     this.drawDynamic(g, cam, dpr, false, now);
+  }
+
+  /** In a room: there is no map of it, the big map stays closed. */
+  get indoors(): boolean {
+    return !!this.sc.world.room;
+  }
+
+  /** Has the player (or the town) seen this tile? */
+  private seen(x: number, y: number): boolean {
+    const a = this.scene.atlas;
+    return !a || getBit(a.explored, Math.floor(y / EXPLORE_CELL) * Math.ceil(this.scene.world.w / EXPLORE_CELL) + Math.floor(x / EXPLORE_CELL));
   }
 
   /** The fog canvas (one px per explore cell; unexplored = dark), rebuilt when atlas.version changes. */
@@ -378,6 +388,18 @@ export class Minimap {
         }
       }
 
+      // Buildings you can enter (zoomed in, explored ground only): a small roof, the name closer still.
+      if (full && cssPpt >= 6) {
+        for (const b of world.sites) {
+          const bx = X(b.x + b.w / 2, b.y + b.h / 2);
+          const by = Y(b.x + b.w / 2, b.y + b.h / 2);
+          if (!onCanvas(cam, bx, by, 40 * u) || !this.seen(b.apron.x, b.apron.y)) continue;
+          const s = Math.min(9, 3 + cssPpt * 0.5) * u;
+          houseGlyph(g, bx, by, s, '#c9a27c', 'rgba(20,14,8,0.8)', u * 0.8);
+          if (cssPpt >= 9) labels.push({ x: bx, y: by - s * 0.9, t: b.name, color: '#efd9b8', size: 10 * u, p: 4 });
+        }
+      }
+
       // NPCs (zoomed in).
       if (full && cssPpt >= 4) {
         for (const n of atlas.npcs.values()) {
@@ -395,7 +417,7 @@ export class Minimap {
           emoji(g, NPC_ROLES[n.role]?.icon ?? '🙂', nx, ny, r * 1.5);
           if (n.mark) emoji(g, n.mark === 'offer' ? '❗' : '❓', nx + r, ny - r * 1.3, 11 * u);
           if (hits) hits.push({ x: nx, y: ny, r: r + 2 * u, kind: 'npc', id: n.id });
-          if (cssPpt >= 7) labels.push({ x: nx, y: ny + r + 10 * u, t: n.name, color: '#cfe6ff', size: 10 * u, p: 5 });
+          if (cssPpt >= 7 && !(n.at && cssPpt >= 9)) labels.push({ x: nx, y: ny + r + 10 * u, t: n.name, color: '#cfe6ff', size: 10 * u, p: 5 });
         }
       }
 
@@ -465,7 +487,7 @@ export class Minimap {
       const tint = own ? OWN_HOUSE : mate ? MATE_HOUSE : b.biome ? BIOME_TINT[b.biome] : '#d8d0c0';
       const s = (full ? (own ? 16 : 13) : own ? 11 : 8) * u;
       houseGlyph(g, cx, cy, s, tint, 'rgba(20,14,8,0.9)', u);
-      if (full && (own || mate || cssPpt >= 3)) labels.push({ x: cx, y: cy + s * 0.55 + 12 * u, t: own ? 'Lõi nhà của bạn' : sc.nameOf(b.owner), color: own ? '#ffe9a8' : mate ? '#c8f5b8' : '#f1eadb', size: 11 * u, p: own ? 100 : mate ? 60 : 10 });
+      if (full && (own || mate || cssPpt >= 3)) labels.push({ x: cx, y: cy + s * 0.55 + 12 * u, t: own ? 'Nhà của bạn' : sc.nameOf(b.owner), color: own ? '#ffe9a8' : mate ? '#c8f5b8' : '#f1eadb', size: 11 * u, p: own ? 100 : mate ? 60 : 10 });
     }
 
     // Quest markers: active → target, ready → giver.
@@ -955,7 +977,7 @@ export class MapPanel extends Panel {
       if (l) content = lairCard(l, a, s);
     } else {
       const n = a.npcs.get(sel.id);
-      if (n) content = npcCard(n, a);
+      if (n) content = npcCard(n, a, s);
     }
     if (!content) {
       this.closeCard();
@@ -1069,13 +1091,14 @@ function lairCard(lr: LairState, a: ClientAtlas, s: MapScene): HTMLElement[] {
   return out;
 }
 
-function npcCard(n: NpcState, a: ClientAtlas): HTMLElement[] {
+function npcCard(n: NpcState, a: ClientAtlas, s: MapScene): HTMLElement[] {
   const r = NPC_ROLES[n.role];
   const loc = a.locations.get(n.loc);
   const out = [cardHead(r?.icon ?? '🙂', n.name, `${r?.name ?? ''}${loc ? ` · ${loc.name}` : ''}`)];
   const qs = a.quests.filter((q) => q.giver === n.id && q.status !== 'done');
   if (qs.length) out.push(...qs.map(questLine));
-  out.push(el('div', { class: 'map-card-desc', text: 'Lại gần và bấm E để nói chuyện.' }));
+  const at = n.at ? s.world.siteById.get(n.at) : undefined;
+  out.push(el('div', { class: 'map-card-desc', text: at ? `Đang ở trong ${at.name}: vào nhà để gặp.` : 'Lại gần và bấm E để nói chuyện.' }));
   return out;
 }
 
@@ -1125,7 +1148,7 @@ function legend(): HTMLElement[] {
       'Người cùng thị trấn',
       'người khác chỉ thấy khi ở gần',
     ),
-    legendRow(legendIcon((g, c, u) => houseGlyph(g, c, c + 2 * u, 15 * u, OWN_HOUSE, 'rgba(20,14,8,0.9)', u)), 'Lõi nhà của bạn', `vòng vàng: đất riêng ${HOME_CLAIM_RADIUS} ô`),
+    legendRow(legendIcon((g, c, u) => houseGlyph(g, c, c + 2 * u, 15 * u, OWN_HOUSE, 'rgba(20,14,8,0.9)', u)), 'Nhà của bạn', `vòng vàng: đất riêng ${HOME_CLAIM_RADIUS} ô`),
     legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('active', false))), '☠️ Ổ quái', '💀 = mức nguy hiểm; E ở cửa để vào'),
     legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('cleared', false))), '⛓ Ổ đã phá', 'cổng hầm ngục mở mãi mãi'),
     legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('cleared', true))), '🎁 Thưởng đang chờ', 'về cửa ổ bấm E để nhận'),

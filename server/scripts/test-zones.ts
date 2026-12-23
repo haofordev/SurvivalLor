@@ -49,6 +49,7 @@ import {
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
 import type { Player } from '../src/players';
+import { standAt } from './roomlib';
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wood-test-zones-'));
 process.env.DATA_DIR = DATA_DIR;
@@ -199,6 +200,7 @@ const reset = (c: Client, level = 50) => {
   p.stamina = p.eff.maxStamina;
 };
 const place = (c: Client, x: number, y: number) => {
+  c.p.dungeon = undefined;
   c.p.x = x;
   c.p.y = y;
   c.p.lastPosAt = performance.now() - 1000;
@@ -480,7 +482,7 @@ check('outposts: the trader sells the ward and buys the material; the quest give
   const trader = atlas.npcs.find((n) => n.loc === outpost.id && n.role === 'trader');
   assert(trader, 'no trader');
   const at = game.npcs.at(trader);
-  place(A, at.x + 0.6, at.y);
+  standAt(game, A.p, at, 0.6);
   const n = A.msgs.length;
   send(A, { t: 'traderOpen', npc: trader.id });
   const view = A.msgs.slice(n).find((m): m is Extract<S2C, { t: 'trader' }> => m.t === 'trader');

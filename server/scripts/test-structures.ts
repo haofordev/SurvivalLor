@@ -36,7 +36,9 @@ import {
   BLUEPRINT_DROP,
   HOME_CLAIM_RADIUS,
   adjustedBuildCost,
+  houseApron,
   houseDist,
+  placeWhere,
   traderBasePrice,
   traderBuyTotal,
   traderSellTotal,
@@ -49,6 +51,7 @@ import {
 } from '../../shared/index';
 import type { Account } from '../src/auth';
 import type { Game, Session } from '../src/game';
+import { goTo, placeAt, putBuilding, toApron } from './houseLib';
 import { atTrader } from './traderLib';
 import type { Player } from '../src/players';
 import type { Building } from '../src/world';
@@ -162,42 +165,48 @@ function testSeed(seed: number): void {
   assert(ha && hb, 'players have no houses');
   game.weather.set('clear', false);
 
-  /** Build mode: structures go anywhere a building may; these tests use tiles within 4 of the core (own claim, in reach from the core). */
-  const NEAR = 4;
-  /** Free tiles within NEAR of a core (not the core tile, no node / building / water), nearest first. */
-  const freeTiles = (h: Building): { x: number; y: number }[] => {
+  /** Build mode: structures go anywhere a building may; these tests use tiles within NEAR of the apron (own claim, in reach of the door). */
+  const NEAR = 3;
+  /** Free tiles within NEAR of the apron (not the apron, no node / building / water), nearest first. */
+  const freeTiles = (core: Building): { x: number; y: number }[] => {
+    const h = houseApron(core);
     const r = NEAR;
     const list: { x: number; y: number; d: number }[] = [];
     for (let y = h.y - r; y <= h.y + r; y++) {
       for (let x = h.x - r; x <= h.x + r; x++) {
         if (!world.inBounds(x, y) || (x === h.x && y === h.y)) continue;
-        if (houseDist(h, x + 0.5, y + 0.5) > NEAR) continue;
+        if (houseDist(h, x + 0.5, y + 0.5) > NEAR - 0.1) continue;
         if (world.buildingObjAt(x, y) || world.nodeObjAt(x, y) || world.terrainAt(x, y) === Terrain.Water) continue;
         list.push({ x, y, d: houseDist(h, x + 0.5, y + 0.5) });
       }
     }
     return list.sort((a, b) => a.d - b.d);
   };
-  /** Stand on the core tile (every freeTiles tile is within BUILD_RANGE). */
-  const standAt = (c: Client, h: Building) => {
-    c.p.dead = false;
-    c.p.x = h.x + 0.5;
-    c.p.y = h.y + 0.5;
-  };
+  /** Stand at the door (every freeTiles tile is within BUILD_RANGE). */
+  const standAt = (c: Client, h: Building) => toApron(game, c.p, h);
+  /** Alice's things: outdoors on tile t from her door, furniture on a free spot inside her house. */
   const place = (c: Client, type: BuildingType, t: { x: number; y: number }): Building | undefined => {
-    game.handleMessage(c.s, { t: 'place', type, x: t.x, y: t.y });
-    const b = world.buildingObjAt(t.x, t.y);
-    return b && b.type === type ? b : undefined;
+    if (c === A && placeWhere(type) !== 'indoor') standAt(A, ha);
+    return placeAt(game, c.p, ha, type, t.x, t.y, (m) => game.handleMessage(c.s, m));
   };
-  const struct = (c: Client, b: Building, op: string, extra: Record<string, unknown> = {}) => game.handleMessage(c.s, { t: 'struct', id: b.id, op, ...extra });
+  /** Alice walks to the building first; Bob acts from where he stands. */
+  const struct = (c: Client, b: Building, op: string, extra: Record<string, unknown> = {}) => {
+    if (c === A) goTo(game, A.p, b);
+    game.handleMessage(c.s, { t: 'struct', id: b.id, op, ...extra });
+  };
+  const chestPut = (b: Building, invSlot: number) => {
+    goTo(game, A.p, b);
+    game.handleMessage(A.s, { t: 'chestPut', id: b.id, invSlot });
+  };
   const learn = (p: Player, ...ids: BlueprintId[]) => ids.forEach((id) => learnBlueprint(p, id));
   const clearStructures = () => {
     for (const b of [...world.buildings.values()]) if (STRUCTURE_TYPES.includes(b.type)) world.removeBuilding(b);
   };
 
-  // Bigger structures need a workbench 2 / carpenter's shop standing anywhere (BuildingDef.needs): out of the way of the tests.
-  world.addBuilding('workbench', ha.x + 7, ha.y + 7, A.p.name, { lvl: 2 });
-  world.addBuilding('carpenter_shop', ha.x - 7, ha.y + 7, A.p.name);
+  // Bigger structures need a workbench 2 / carpenter's shop (BuildingDef.needs), the fridge a house of level 2.
+  ha.lvl = 3;
+  putBuilding(game, ha, 'workbench', 0, 0, 2);
+  putBuilding(game, ha, 'carpenter_shop', 0, 0);
 
   standAt(A, ha);
   standAt(B, hb);
@@ -212,8 +221,7 @@ function testSeed(seed: number): void {
     assert(!place(A, 'campfire', { x: ha.x, y: ha.y }) && world.buildingObjAt(ha.x, ha.y)?.type === 'core', 'placed on the core tile');
     // Bob in Alice's claim (standing on her core tile's neighbour area): refused.
     const bAt = { x: B.p.x, y: B.p.y };
-    B.p.x = ha.x + 0.5;
-    B.p.y = ha.y + 0.5;
+    standAt(B, ha);
     give(B.p, [['wood', 100], ['stone', 100]]);
     assert(!place(B, 'campfire', tiles[0]) && /Đất này thuộc/.test(lastToast(B)), `bob placed in alice's claim: ${lastToast(B)}`);
     B.p.x = bAt.x;
@@ -242,7 +250,7 @@ function testSeed(seed: number): void {
     assert(structuresOf(game, A.p.key).length === 1, 'structuresOf count');
     const realCount = world.buildingCount;
     try {
-      world.buildingCount = () => BUILD_LIMIT + 1;
+      world.buildingCount = () => BUILD_LIMIT + 2; // + house and home chest
       assert(!place(A, 'farm_plot', tiles[1]), 'placed past the limit');
       assert(lastToast(A).includes(String(BUILD_LIMIT)), lastToast(A));
     } finally {
@@ -377,11 +385,11 @@ function testSeed(seed: number): void {
     give(A.p, [['wood', 100], ['clay', 20], ['stone', 20], ['raw_meat', 2], ['water', 3]]);
     const barrel = place(A, 'water_barrel', tiles[0])!;
     assert(barrel && barrel.slots?.length === BUILDINGS.water_barrel.container, 'barrel');
-    game.handleMessage(A.s, { t: 'chestPut', id: barrel.id, invSlot: slotOf(A.p, 'raw_meat') });
+    chestPut(barrel, slotOf(A.p, 'raw_meat'));
     assert(!barrel.slots!.some((s) => s) && countItem(A.p.inv, 'raw_meat') === 2, 'barrel took meat (chestPut)');
     struct(A, barrel, 'put', { slot: slotOf(A.p, 'raw_meat') });
     assert(!barrel.slots!.some((s) => s), 'barrel took meat (struct)');
-    game.handleMessage(A.s, { t: 'chestPut', id: barrel.id, invSlot: slotOf(A.p, 'water') });
+    chestPut(barrel, slotOf(A.p, 'water'));
     assert(barrel.slots!.some((s) => s?.item === 'water' && s.qty === 3), 'barrel refused water');
     // Bob (no town) cannot use it; standing right next to it.
     B.p.x = barrel.x + 0.5;
@@ -419,9 +427,9 @@ function testSeed(seed: number): void {
     assert(box && box.slots?.length === BUILDINGS.insulated_box.container, `no insulated box: ${lastToast(A)}`);
     const putMeat = (b: Building) => {
       addItem(A.p.inv, 'raw_meat', 10);
-      game.handleMessage(A.s, { t: 'chestPut', id: b.id, invSlot: slotOf(A.p, 'raw_meat') });
+      chestPut(b, slotOf(A.p, 'raw_meat'));
     };
-    game.handleMessage(A.s, { t: 'chestPut', id: fridge.id, invSlot: slotOf(A.p, 'wood') });
+    chestPut(fridge, slotOf(A.p, 'wood'));
     assert(!fridge.slots!.some((s) => s?.item === 'wood'), 'fridge took wood');
     putMeat(fridge);
     putMeat(jar);

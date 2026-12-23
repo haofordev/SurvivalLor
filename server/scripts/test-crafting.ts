@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
+  placeWhere,
   BLUEPRINT_IDS,
   BUILDINGS,
   BUILD_MENU,
@@ -57,6 +58,8 @@ import {
   type Slot,
 } from '../../shared/index';
 import type { Account } from '../src/auth';
+import { indoorSpot, intoRoom, placeAt } from './houseLib';
+import { standAt } from './roomlib';
 import type { Game, Session } from '../src/game';
 import type { Player } from '../src/players';
 import type { Building } from '../src/world';
@@ -231,6 +234,7 @@ const setStation = (type: BuildingType | null, lvl = 1, owner = A.p.name): Build
 };
 const reset = (level = 100) => {
   const p = A.p;
+  game.rooms.takeOut(p);
   p.x = at.x;
   p.y = at.y;
   p.dead = false;
@@ -425,7 +429,7 @@ check('upgrade: cost, character level, maximum, owner, range, death, unknown id;
   refused('not mine', /không phải công trình của bạn/, () => setStation('forge', 1, B.p.name).id);
   refused('far', /Đứng gần/, () => void (A.p.x -= STATION_RANGE + 1));
   refused('dead', /gục ngã/, () => void (A.p.dead = true));
-  refused('in a dungeon', /hầm ngục/, () => void (A.p.dungeon = { id: 'x', level: 1 } as never));
+  refused('in a dungeon', /Đứng gần/, () => void (A.p.dungeon = { id: 'x', level: 1 } as never));
   A.p.dungeon = null as never;
   refused('gone', /không còn/, () => 'b999999');
   refused('no id', /không còn/, () => 7);
@@ -563,8 +567,9 @@ check('BuildingDef.needs: the building must stand somewhere (own or town, at its
   assert(list.length >= 3, 'no building needs another');
   reset();
   setStation(null);
+  home.lvl = 8; // room for everything
   let spot: { x: number; y: number } | null = null;
-  for (let dy = -3; dy <= 3 && !spot; dy++) for (let dx = -3; dx <= 3 && !spot; dx++) if (!placementError(game, A.p, 'workbench', tx + dx, ty + dy)) spot = { x: tx + dx, y: ty + dy };
+  for (let dy = -3; dy <= 3 && !spot; dy++) for (let dx = -3; dx <= 3 && !spot; dx++) if (!placementError(game, A.p, 'campfire', tx + dx, ty + dy)) spot = { x: tx + dx, y: ty + dy };
   assert(spot, 'no free tile');
   const place = (type: BuildingType, lvl: number, owner: string): string | true => {
     const need = BUILDINGS[type].needs!;
@@ -572,8 +577,8 @@ check('BuildingDef.needs: the building must stand somewhere (own or town, at its
     const other = lvl > 0 ? world.addBuilding(need.station, tx + 40, ty, owner, { lvl }) : null; // far away
     give(BUILDINGS[type].cost);
     const before = bag();
-    const t = say(A, { t: BUILD_MENU.includes(type) ? 'build' : 'place', type, ...spot });
-    const b = world.buildingObjAt(spot!.x, spot!.y);
+    let t = '';
+    const b = placeAt(game, A.p, home, type, spot!.x, spot!.y, (m) => (t = say(A, m)), BUILD_MENU.includes(type) ? 'build' : 'place');
     if (b) world.removeBuilding(b);
     if (other) world.removeBuilding(other);
     if (b?.type === type) return true;
@@ -585,7 +590,11 @@ check('BuildingDef.needs: the building must stand somewhere (own or town, at its
     assert(place(type, 0, '') !== true && (lv < 2 || place(type, lv - 1, A.p.name) !== true) && place(type, lv, B.p.name) !== true, `${type} placed without its building`);
     assert(place(type, lv, A.p.name) === true, `${type} refused with its building`);
     withTown(() => assert(place(type, lv, B.p.name) === true, `${type} refused with a town member's building`));
-    assert(!placementError(game, A.p, type, spot.x, spot.y, true), `admin: ${placementError(game, A.p, type, spot.x, spot.y, true)}`);
+    const free = placeWhere(type) === 'indoor' ? indoorSpot(game, home, type)! : { ...spot, room: '' };
+    reset();
+    if (free.room) intoRoom(game, A.p, free.room, free.x, free.y + 3);
+    const why = placementError(game, A.p, type, free.x, free.y, true);
+    assert(!why, `admin: ${type} ${why}`);
   }
   return list.join(', ');
 });
@@ -595,15 +604,8 @@ check('building each crafting building by hand takes its cost and starts at leve
     reset();
     setStation(null);
     give(STATIONS[type].cost);
-    let b: Building | undefined;
-    for (let dy = -3; dy <= 3 && !b; dy++) {
-      for (let dx = -3; dx <= 3 && !b; dx++) {
-        send(A, { t: 'build', type, x: tx + dx, y: ty + dy });
-        const o = world.buildingObjAt(tx + dx, ty + dy);
-        if (o?.type === type) b = o;
-      }
-    }
-    assert(b && isCraftStation(b.type) && b.lvl === 1 && b.maxHp === STATIONS[type].hp && !used(), `${type}: ${json(b)} ${bag()}`);
+    const b = placeAt(game, A.p, home, type, 0, 0, (m) => send(A, m), 'build');
+    assert(b && b.room && isCraftStation(b.type) && b.lvl === 1 && b.maxHp === STATIONS[type].hp && !used(), `${type}: ${json(b)} ${bag()}`);
     world.removeBuilding(b);
   }
   return `${CRAFT_STATIONS.length} buildings`;
@@ -614,10 +616,10 @@ check('a smith NPC upgrades items; one that has stopped working says why', () =>
   setStation(null);
   const smith = game.npcs.sites().find((x) => x.role === 'smith')!;
   assert(smith, 'no smith on the map');
-  const { x, y } = game.npcs.at(smith);
+  const { x, y, room } = game.npcs.at(smith);
   const block = game.npcs.ai.block;
   const from = { x: A.p.x, y: A.p.y };
-  Object.assign(A.p, { x, y });
+  standAt(game, A.p, { x, y, room });
   const toasts: string[] = [];
   const toast = game.toast;
   game.toast = (...a) => (toasts.push(a[1]), undefined as never);
@@ -626,7 +628,7 @@ check('a smith NPC upgrades items; one that has stopped working says why', () =>
     assert(canWorkOn(game, A.s, A.p, 'stone_axe'), 'working smith refused');
     game.npcs.ai.block = () => 'Có quái quanh đây';
     assert(!canWorkOn(game, A.s, A.p, 'stone_axe') && toasts[0] === 'Có quái quanh đây', json(toasts));
-    Object.assign(A.p, { x: at.x, y: at.y });
+    standAt(game, A.p, at);
     assert(!canWorkOn(game, A.s, A.p, 'stone_axe') && toasts[1].includes(STATIONS.workbench.name), json(toasts));
   } finally {
     game.npcs.ai.block = block;

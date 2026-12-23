@@ -8,7 +8,7 @@
  *     the days 1–2 safe zone and home claims, flat buildings; soft shadows under characters;
  *  3. one depth-sorted list (key = world x + y of the foot) of upright things: resource nodes, home cores, buildings,
  *     players, NPCs, monsters (dying ones too), treasures, lair entrances, lore notes and raised blocks (WallBlocks:
- *     mountains, city walls, locked doors, dungeon walls, player walls and doors). Sprites are billboards anchored at
+ *     mountains, city walls, dungeon walls, player walls and doors). Sprites are billboards anchored at
  *     their projected foot (UPRIGHT_SCALE · s device px per sprite tile); characters are procedural rigs
  *     (characters.ts). Tall things in front of the own player turn see-through;
  *  4. night layer (always dark on a dungeon floor);
@@ -62,15 +62,16 @@ import type {
   Landmark,
   MapLocation,
   MonsterKind,
-  NodeKind,
   NodeState,
   NoteState,
   NpcState,
+  SiteBuilding,
   StatusId,
   TimeState,
   TreasureState,
 } from '../../../shared/index';
-import { LAIR_TOP, ZONE_PLACE_TOP, drawArena, drawBoat, drawDock, drawGateBarrier, drawLairEntrance, drawNote, drawOutpost, drawRewardChest, drawWaystone, type ZonePlaceKind } from './atlasArt';
+import { drawBoat, drawGateBarrier, drawNote, drawWaystoneGlow } from './atlasArt';
+import { FLAME_Z, LAIR_TOP, STRUCT_TOP, arenaSprite, dockSprite, floorTile, lairSprite, rewardChestSprite, structSprite, waystoneSprite, type LandmarkSprite } from './art/landmarks';
 import type { ZoneScene } from './zoneHud';
 import { zoneOfTile } from './zonePalette';
 import type { LiveNpcs } from './npcs';
@@ -82,13 +83,16 @@ import { tintOf, type PixelSprite } from './art/raster';
 import { WeatherFx } from './weather';
 import { clockText, powerText } from '../ui/dungeon';
 import { hashString } from '../util/color';
-import { BUILD_MAT, WallBlocks } from './blocks';
+import { BUILD_MAT, Mat, WallBlocks } from './blocks';
 import { FLY_HEIGHT, Figures, MONSTER_HALF_W, PLAYER_TOP, VIEW_PER_PX, monsterTop, tierScale, type EyeSink } from './characters';
 import type { MinionView, MonsterView, PlayerView, RemotePlayer } from './entities';
+import { Crags } from './crags';
+import { ExteriorLayer, type Exterior } from './exteriorLayer';
 import type { FxLayer } from './fx';
 import { ISO_H, ISO_LIFT, ISO_W, UPRIGHT_SCALE, isoMatrix, isoX, isoY, unIso } from './iso';
 import { Lighting, type Light } from './lighting';
-import { buildingSprite, circle, drawEmoji, drawFlame, ellipse, nodeSprite, rrect, type Sprite } from './sprites';
+import { floraSprite, floraTop } from './art/flora';
+import { circle, drawEmoji, drawFlame, ellipse, rrect } from './sprites';
 import { TerrainLayer, type ViewRect } from './terrain';
 import { CHEST_BOX, drawTreasure, type Treasures } from './treasures';
 import type { ClientWorld } from './world';
@@ -101,11 +105,13 @@ export type Hover =
   | { kind: 'node'; node: NodeState; inRange: boolean }
   | { kind: 'monster'; m: MonsterView; inRange: boolean; blocked: HitBlock | null }
   /** Chest or house that opens with E / right click (own house: house panel; town member's: storage). */
-  | { kind: 'building'; b: BuildingState; inRange: boolean };
+  | { kind: 'building'; b: BuildingState; inRange: boolean }
+  /** An enterable building of a settlement or city (interiors.ts). */
+  | { kind: 'site'; site: SiteBuilding; inRange: boolean };
 
 /** What pick() returns: the topmost object drawn last frame under a screen point. */
 export interface Picked {
-  kind: 'monster' | 'player' | 'node' | 'treasure' | 'building' | 'npc' | 'lair' | 'note' | 'fixture';
+  kind: 'monster' | 'player' | 'node' | 'treasure' | 'building' | 'npc' | 'lair' | 'note' | 'fixture' | 'site';
   id: string;
 }
 
@@ -147,8 +153,8 @@ export interface Scene {
   readonly careHint: { id: string; text: string; ok: boolean } | null;
   /** Lore ids already read (SelfState.lore): read notes stop glowing. */
   readonly loreRead: ReadonlySet<string>;
-  /** The own player holds the key of locked doors (green lamp). */
-  readonly keyHeld: boolean;
+  /** Site or core id of the door E would use now. */
+  readonly doorHint?: string | null;
   /** Draw home claims (placing a building, or standing in a claim). */
   readonly showClaims: boolean;
   /** The dungeon floor shown (welcome.dungeon, updated by S2C dungeon); null in the open world. */
@@ -176,49 +182,18 @@ const STAIRS_RGB: [number, number, number] = [255, 205, 90];
 
 /** Buildings drawn flat under everything else. */
 const GROUND: Partial<Record<BuildingType, true>> = { floor_wood: true, spikes: true };
-/** Foot line of each building sprite (sprite tile units from the tile's top): where it stands on the ground. */
-/** Survival structures (pixel props, art/props.ts) are anchored at their tile center and need no entry. */
-const BUILDING_FOOT: Partial<Record<BuildingType, number>> = {
-  core: 1,
-  wall_wood: 1,
-  wall_stone: 1,
-  door_wood: 1,
-  chest: 0.88,
-  campfire: 0.75,
-  torch: 0.88,
-  tower: 0.97,
-  floor_wood: 1,
-  bed: 1,
-  spikes: 1,
-};
-/** Foot line of each node sprite (its baked shadow). */
-const NODE_FOOT: Partial<Record<NodeKind, number>> = {
-  tree: 0.88, rock: 0.8, bush: 0.78, iron_vein: 0.8, copper_vein: 0.8,
-  elder_tree: 0.88, silver_vein: 0.8, obsidian_vein: 0.8, frost_crystal: 0.82, star_crystal: 0.82, sun_cactus: 0.86, coral: 0.82, bog_lotus: 0.8, shadow_bloom: 0.86,
-};
-/** Top of each node above the ground, tiles (labels, bars). */
-export const NODE_TOP: Record<NodeKind, number> = {
-  tree: 1.72, rock: 0.78, bush: 0.72, herb: 0.4, mushroom: 0.35, clay: 0.35, sand: 0.4, iron_vein: 0.8, copper_vein: 0.8,
-  elder_tree: 2.3, silver_vein: 0.8, obsidian_vein: 0.8, frost_crystal: 1.1, star_crystal: 1.1, sun_cactus: 1.55, coral: 0.95, bog_lotus: 0.45, shadow_bloom: 0.8,
-};
-/** Home cores (a small hut) are drawn this much bigger in the iso view. */
-const HOUSE_ISO = 1.2;
 const UI_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
-/** Other players' home labels are shown within this distance. */
-const HOME_LABEL_RANGE = 16;
-/** Light radius of a home core, tiles. */
-const CORE_LIGHT = 4;
+/** Building names show within this distance of the door (or hovered); other players' names within PLAYER_NAME_RANGE. */
+const DOOR_NAME_RANGE = 3;
+/** Opacity of the deepest open-air night: a moonlit blue in which shapes still read. */
+const NIGHT_DEPTH = 0.8;
+const PLAYER_NAME_RANGE = 9;
 /** Alpha of tall things in front of the own player. */
 const SEE_THROUGH = 0.42;
 
 /** Colored light of the magic crafting buildings and of the forge by its picture (missing = warm like a fire). */
 const STATION_LIGHT: Partial<Record<BuildingType, [number, number, number]>> = { enchant_table: [130, 130, 255], summon_altar: [180, 100, 255], jewel_bench: [130, 220, 255] };
 const FORGE_LIGHT: ([number, number, number] | undefined)[] = [undefined, undefined, [90, 160, 255], [70, 230, 170], [255, 130, 90]];
-
-function hexRgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
 
 export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
@@ -236,16 +211,22 @@ const K_NPC = 8;
 const K_NOTE = 9;
 const K_FIXTURE = 10;
 const K_MINION = 11;
-/** Zone gate tile (torii posts + barrier) and zone places (waystone, dock, outpost, boss arena), rework phase 5. */
+/** Zone gate tile (torii posts + barrier) and zone places (waystone, dock, boss arena), rework phase 5. */
 const K_GATE = 12;
 const K_ZPLACE = 13;
-const ZPLACE: Partial<Record<MapLocation['kind'], ZonePlaceKind>> = { waystone: 'waystone', dock: 'dock', zone_boss: 'zone_boss', outpost: 'outpost' };
+/** One upright strip of a building's outside (exteriorLayer.ts); i = index in the list × 64 + strip. */
+const K_SITE = 14;
+/** Zone places with a picture of their own: height for labels, tiles. */
+const ZPLACE: Partial<Record<MapLocation['kind'], number>> = { waystone: 2.8, dock: 0.4, zone_boss: 2.7 };
+/** Standing stones around a zone boss arena. */
+const ARENA_STONES = 8;
+const ARENA_R = 3.4;
 /** Zone gate level labels show within this distance. */
 const GATE_LABEL_RANGE = 7;
 /** Edge arrow toward an alerted settlement up to this far (tiles). */
 const SETTLE_ARROW_RANGE = 150;
 /** NPC name plates are shown within this distance (always when hurt, marked or hovered): towns are full of people. */
-const NPC_NAME_RANGE = 7;
+const NPC_NAME_RANGE = 5;
 
 /** One upright thing to draw this frame (pooled: reused every frame). */
 interface Item {
@@ -275,6 +256,23 @@ interface Eye {
   rgb: string;
 }
 
+let shadeCanvas: HTMLCanvasElement | null = null;
+/** A soft dark disc, drawn in ground units under trees and rocks. */
+function softShade(): HTMLCanvasElement {
+  if (!shadeCanvas) {
+    shadeCanvas = document.createElement('canvas');
+    shadeCanvas.width = shadeCanvas.height = 64;
+    const g = shadeCanvas.getContext('2d')!;
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(14,18,40,0.5)');
+    gr.addColorStop(0.45, 'rgba(14,18,40,0.36)');
+    gr.addColorStop(1, 'rgba(14,18,40,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 64, 64);
+  }
+  return shadeCanvas;
+}
+
 const byKey = (a: Item, b: Item): number => a.key - b.key;
 
 /**
@@ -301,48 +299,54 @@ export class Renderer implements EyeSink {
   ox = 0;
   oy = 0;
   /** World tile bounds that can show on screen (with room for tall things below the bottom edge). */
-  private tx0 = 0;
-  private ty0 = 0;
-  private tx1 = 0;
-  private ty1 = 0;
-  private readonly view: ViewRect = { s: 64, ox: 0, oy: 0, cw: 1, ch: 1 };
-  private readonly terrain: TerrainLayer;
-  private readonly lighting = new Lighting();
-  private readonly figures = new Figures();
-  private readonly walls: WallBlocks;
-  private readonly pool: Item[] = [];
-  private nItems = 0;
-  private readonly order: Item[] = [];
-  private readonly boxes: Box[] = [];
-  private nBoxes = 0;
-  private readonly damagedNodes: NodeState[] = [];
-  private readonly damagedBuildings: BuildingState[] = [];
-  private readonly lights: Light[] = [];
-  private nLights = 0;
-  private readonly eyes: Eye[] = [];
-  private nEyes = 0;
-  private readonly blk = { m: 0, h: 0 };
+  protected tx0 = 0;
+  protected ty0 = 0;
+  protected tx1 = 0;
+  protected ty1 = 0;
+  protected readonly view: ViewRect = { s: 64, ox: 0, oy: 0, cw: 1, ch: 1 };
+  protected readonly terrain: TerrainLayer;
+  protected readonly lighting = new Lighting();
+  protected readonly figures = new Figures();
+  protected readonly walls: WallBlocks;
+  protected readonly crags: Crags;
+  protected readonly exteriors: ExteriorLayer;
+  /** The own player stands behind solid rock: drawn again as a faint figure on top. */
+  protected selfHidden = false;
+  protected readonly pool: Item[] = [];
+  protected nItems = 0;
+  protected readonly order: Item[] = [];
+  protected readonly boxes: Box[] = [];
+  protected nBoxes = 0;
+  protected readonly damagedNodes: NodeState[] = [];
+  protected readonly damagedBuildings: BuildingState[] = [];
+  protected readonly lights: Light[] = [];
+  protected nLights = 0;
+  protected readonly eyes: Eye[] = [];
+  protected nEyes = 0;
+  protected readonly blk = { m: 0, h: 0 };
   /** Own player's body box (device px) and depth key this frame, for the see-through test. */
-  private readonly selfBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
-  private selfKey = 0;
-  private readonly hb = { x0: 0, y0: 0, x1: 0, y1: 0, u: 0, ax: 0, ay: 0 };
+  protected readonly selfBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  protected selfKey = 0;
+  protected readonly hb = { x0: 0, y0: 0, x1: 0, y1: 0, u: 0, ax: 0, ay: 0 };
   /** Last pixel-prop sprite per structure (fallback while the build budget is spent; top height for labels). */
-  private readonly propLast = new WeakMap<BuildingState, PixelSprite>();
+  protected readonly propLast = new WeakMap<BuildingState, PixelSprite>();
   /** Placement ghost (agent C: setGhost), drawn over the night layer so it reads at night. */
-  private ghost: { type: BuildingType; x: number; y: number; ok: boolean } | null = null;
-  private readonly weatherFx = new WeatherFx();
+  protected ghost: { type: BuildingType; x: number; y: number; ok: boolean } | null = null;
+  protected readonly weatherFx = new WeatherFx();
   /** project() bound once (fx.draw callback). */
-  private readonly projectFn = (x: number, y: number, h = 0): [number, number] => this.project(x, y, h);
+  protected readonly projectFn = (x: number, y: number, h = 0): [number, number] => this.project(x, y, h);
 
   /** dungeon: the world is a dungeon floor map (dark background, no water, raised walls). */
   constructor(
     readonly canvas: HTMLCanvasElement,
-    private readonly world: ClientWorld,
-    private readonly dungeon = false,
+    protected readonly world: ClientWorld,
+    protected readonly dungeon = false,
   ) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.terrain = new TerrainLayer(world, dungeon);
     this.walls = new WallBlocks(world);
+    this.crags = new Crags(world);
+    this.exteriors = new ExteriorLayer(world);
     this.resize();
   }
 
@@ -402,7 +406,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Device px → world ground point. */
-  private toWorld(dx: number, dy: number): [number, number] {
+  protected toWorld(dx: number, dy: number): [number, number] {
     return unIso((dx - this.ox) / this.s, (dy - this.oy) / this.s);
   }
 
@@ -417,11 +421,11 @@ export class Renderer implements EyeSink {
   }
 
   /** World → device px (no allocation). */
-  private dx(wx: number, wy: number): number {
+  protected dx(wx: number, wy: number): number {
     return isoX(wx, wy) * this.s + this.ox;
   }
 
-  private dy(wx: number, wy: number, h = 0): number {
+  protected dy(wx: number, wy: number, h = 0): number {
     return isoY(wx, wy, h) * this.s + this.oy;
   }
 
@@ -446,7 +450,7 @@ export class Renderer implements EyeSink {
    * Placement ghost for a survival structure (C2S place): a see-through sprite on tile (tx, ty) with a green (ok) or
    * red (refused) tint and tile outline. type null hides it. Cheap to call every frame.
    */
-  setGhost(type: BuildingType | null, tx = 0, ty = 0, ok = true): void {
+  setGhost(type: BuildingType | null, tx = 0, ty = 0, ok = true, _rot = 0): void {
     if (!type) {
       this.ghost = null;
       return;
@@ -472,7 +476,7 @@ export class Renderer implements EyeSink {
     this.nEyes++;
   }
 
-  private pushBox(kind: Picked['kind'], id: string, x0: number, y0: number, x1: number, y1: number): void {
+  protected pushBox(kind: Picked['kind'], id: string, x0: number, y0: number, x1: number, y1: number): void {
     let b = this.boxes[this.nBoxes];
     if (!b) {
       b = { x0: 0, y0: 0, x1: 0, y1: 0, kind, id };
@@ -488,7 +492,7 @@ export class Renderer implements EyeSink {
     this.nBoxes++;
   }
 
-  private push(key: number, k: number, ref: Item['ref'], i = 0, f = 0): void {
+  protected push(key: number, k: number, ref: Item['ref'], i = 0, f = 0): void {
     let it = this.pool[this.nItems];
     if (!it) {
       it = { key: 0, k: 0, ref: null, i: 0, f: 0 };
@@ -503,12 +507,12 @@ export class Renderer implements EyeSink {
   }
 
   /** Ground matrix: draw in world tile units on the ground plane. */
-  private ground(lift = 0): void {
+  protected ground(lift = 0): void {
     this.ctx.setTransform(...isoMatrix(this.s, this.ox, this.oy - lift * ISO_LIFT * this.s));
   }
 
   /** Alpha for a tall thing with screen box (device px) and depth key: see-through when it hides the own player. */
-  private seeThrough(key: number, x0: number, y0: number, x1: number, y1: number): number {
+  protected seeThrough(key: number, x0: number, y0: number, x1: number, y1: number): number {
     const b = this.selfBox;
     if (key <= this.selfKey + 0.05) return 1;
     return x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0 ? SEE_THROUGH : 1;
@@ -528,8 +532,17 @@ export class Renderer implements EyeSink {
     this.nBoxes = 0;
     this.nEyes = 0;
 
+    const dg = sc.dungeon;
+    // Night (a dungeon floor is always dark: only players and portals light it).
+    // Shadowlands (rework phase 5) without a light: as dark as a dungeon all day, DARK_SIGHT tiles around the player.
+    const shadow = !dg && sc.zone.dark;
+    const dark = dg ? DUNGEON_DARK : shadow ? Math.max(SHADOW_DARK, darkness(sc.time.t, sc.dayFraction)) : darkness(sc.time.t, sc.dayFraction);
+    const night = dg ? 0 : dark;
+    this.nightNow = night;
+    if (night > 0.03) this.exteriors.beginMask(this.cssW, this.cssH);
+
     // 1. Ground.
-    this.terrain.draw(ctx, this.view, tx0, ty0, tx1, ty1);
+    this.terrain.draw(ctx, this.view);
     this.ground();
     this.terrain.drawShimmer(ctx, tx0, ty0, tx1, ty1, now);
 
@@ -540,7 +553,6 @@ export class Renderer implements EyeSink {
     for (const lm of sc.landmarks.values()) {
       if (lm.kind === 'dungeon' && this.visible(lm.x + 0.5, lm.y + 0.5, 3)) this.drawVortex(lm.x + 0.5, lm.y + 0.5, 1.1, GATE_RGB, lm.active, now, hashString(lm.id));
     }
-    const dg = sc.dungeon;
     if (dg) {
       if (dg.stairs && this.visible(dg.stairs.x + 0.5, dg.stairs.y + 0.5, 3)) {
         this.ground();
@@ -558,12 +570,12 @@ export class Renderer implements EyeSink {
     this.damagedNodes.length = 0;
     this.damagedBuildings.length = 0;
     const walls = this.walls;
-    walls.keyHeld = sc.keyHeld;
+    const shade = softShade();
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const i = ty * world.w + tx;
         if (walls.raised[i]) {
-          if (this.visible(tx + 0.5, ty + 0.5, 2.5)) this.push(tx + ty + 1, K_WALL, null, i);
+          if (this.visible(tx + 0.5, ty + 0.5, 3.5)) this.push(tx + ty + 1, K_WALL, null, i);
           continue;
         }
         if (world.terrain[i] === Terrain.ZoneGate && !dg && this.visible(tx + 0.5, ty + 0.5, 2.5) && this.gateBarrierAt(sc, i)) this.push(tx + ty + 1, K_GATE, null, i);
@@ -572,22 +584,25 @@ export class Renderer implements EyeSink {
           if (b.hp < b.maxHp) this.damagedBuildings.push(b);
           if (BUILD_MAT[b.type]) this.push(tx + ty + 1, K_WALL, b, i);
           else if (GROUND[b.type]) {
-            const sp = buildingSprite(b.type);
-            ctx.drawImage(sp.c, b.x + sp.ox, b.y + sp.oy, sp.w, sp.h);
+            if (b.type === 'floor_wood') ctx.drawImage(floorTile(world.hash[i] * 4), b.x - 0.004, b.y - 0.004, 1.008, 1.008);
+            else {
+              const sp = structSprite(b.type, b, now);
+              if (sp) this.drawLandmark(sp, b.x, b.y, 1);
+              this.ground();
+            }
           } else this.push(tx + ty + 1, K_BUILDING, b);
         }
         const n = world.nodeGrid[i];
         if (n && this.visible(tx + 0.5, ty + 0.5, 2)) {
           if (n.hp < n.maxHp) this.damagedNodes.push(n);
+          if (!isPixelNode(n.kind)) {
+            // soft shadow on the ground, falling away from the light
+            const r = floraSprite(n.kind, world.hash[i], ZONES[zoneOfTile(world, n.x, n.y)].palette).sh;
+            if (r) ctx.drawImage(shade, tx + 0.5 - r * 0.9, ty + 0.5 - r * 1.1, r * 3.1, r * 2.3);
+          }
           this.push(tx + ty + 1, K_NODE, n);
         }
       }
-    }
-    for (const h of world.cores.values()) {
-      // Houses (cores) can be big: tested by their own screen box.
-      this.houseBox(h);
-      const hb = this.hb;
-      if (hb.x1 > 0 && hb.x0 < W && hb.y1 > 0 && hb.y0 < H) this.push(h.x + h.y + 1, K_BUILDING, h);
     }
     const atlas = sc.atlas;
     if (atlas && !dg) {
@@ -597,12 +612,27 @@ export class Renderer implements EyeSink {
         if (l.status === 'cleared') this.push(l.x + l.y + 2.6, K_LAIR, l, 1);
       }
       for (const n of atlas.npcs.values()) {
+        if (n.at) continue; // inside a building
         const v = sc.live.view(n);
         if (this.visible(v.x, v.y, 2)) this.push(v.x + v.y, K_NPC, n);
       }
       for (const f of sc.live.fixtures.values()) if (this.visible(f.x + 0.5, f.y + 0.5, 2)) this.push(f.x + f.y + (f.hp > 0 ? 1 : 0.7), K_FIXTURE, f);
       for (const n of atlas.notes.values()) if (this.visible(n.x + 0.5, n.y + 0.5, 1)) this.push(n.x + n.y + 0.9, K_NOTE, n);
-      for (const l of atlas.locations.values()) if (ZPLACE[l.kind] && this.visible(l.x + 0.5, l.y + 0.5, 3)) this.push(l.x + l.y + 1, K_ZPLACE, l);
+      for (const l of atlas.locations.values()) {
+        if (!ZPLACE[l.kind] || !this.visible(l.x + 0.5, l.y + 0.5, 6)) continue;
+        if (l.kind === 'dock') {
+          this.drawPier(l);
+          this.ground();
+          continue;
+        }
+        this.push(l.x + l.y + 1, K_ZPLACE, l);
+        if (l.kind === 'zone_boss') {
+          for (let i = 0; i < ARENA_STONES; i++) {
+            const a = ((i + 0.5) / ARENA_STONES) * Math.PI * 2;
+            this.push(l.x + l.y + 1 + (Math.cos(a) + Math.sin(a)) * ARENA_R, K_ZPLACE, l, i + 1);
+          }
+        }
+      }
     }
     const self = sc.self;
     this.selfKey = self.x + self.y;
@@ -614,6 +644,15 @@ export class Renderer implements EyeSink {
       b.x1 = fx + 0.2 * this.s;
       b.y0 = fy - PLAYER_TOP * ISO_LIFT * this.s;
       b.y1 = fy - 0.15 * this.s;
+    }
+    const ext = this.exteriors;
+    if (!dg) {
+      ext.collect(this.view, now, self, this.selfBox, (id) => atlas?.locations.get(id)?.kind, (id) => this.wobble(sc, id, now));
+      this.ground();
+      ext.list.forEach((x, n) => {
+        ext.drawShadow(ctx, x);
+        for (let i = ext.strips(x) - 1; i >= 0; i--) this.push(ext.key(x, i), K_SITE, null, n * 64 + i);
+      });
     }
     if (this.visible(self.x, self.y, 2)) this.push(self.x + self.y, K_PLAYER, self, 1);
     for (const p of sc.players.values()) if (this.visible(p.x, p.y, 2)) this.push(p.x + p.y, K_PLAYER, p);
@@ -648,6 +687,7 @@ export class Renderer implements EyeSink {
       }
     }
 
+
     // 3–7. Upright things, back to front.
     const order = this.order;
     order.length = this.nItems;
@@ -655,6 +695,8 @@ export class Renderer implements EyeSink {
     order.sort(byKey);
     this.figures.setEyes(this);
     propsFrame();
+    this.crags.frame((W / 2 - this.ox) / this.s, (H / 2 - this.oy) / this.s);
+    this.selfHidden = false;
     for (let i = 0; i < order.length; i++) {
       const it = order[i];
       switch (it.k) {
@@ -680,7 +722,7 @@ export class Renderer implements EyeSink {
           this.drawMonsterFig(it.ref as MonsterView, it.f, now);
           break;
         case K_LAIR:
-          this.drawLairItem(sc, it.ref as LairState, it.i === 1, it.key, now);
+          this.drawLairItem(it.ref as LairState, it.i === 1, it.key, now);
           break;
         case K_NPC:
           this.drawNpc(sc, it.ref as NpcState, now);
@@ -700,23 +742,28 @@ export class Renderer implements EyeSink {
         case K_GATE:
           this.drawZoneGate(sc, it.i, now);
           break;
+        case K_SITE: {
+          const x = ext.list[it.i >> 6];
+          this.drawSiteStrip(x, it.i & 63, night, now);
+          break;
+        }
         case K_ZPLACE:
-          this.drawZonePlace(sc, it.ref as MapLocation, it.key, now);
+          this.drawZonePlace(sc, it.ref as MapLocation, it.i, it.key, now);
           break;
       }
     }
     for (let i = 0; i < order.length; i++) order[i].ref = null;
+    if (this.selfHidden) {
+      ctx.globalAlpha = 0.45;
+      this.drawFigure(self, true, now);
+    }
     ctx.globalAlpha = 1;
 
-    // Night (a dungeon floor is always dark: only players and portals light it).
-    // Shadowlands (rework phase 5) without a light: as dark as a dungeon all day, DARK_SIGHT tiles around the player.
-    const shadow = !dg && sc.zone.dark;
-    const dark = dg ? DUNGEON_DARK : shadow ? Math.max(SHADOW_DARK, darkness(sc.time.t, sc.dayFraction)) : darkness(sc.time.t, sc.dayFraction);
     if (dark > 0.01) {
       this.collectLights(sc, now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.lights.length = this.nLights;
-      this.lighting.render(ctx, dg || shadow ? dark : dark * 0.9, this.lights, this.dpr, !dg && !shadow && sc.time.bloodMoon, !!dg || shadow, LIGHT_SQUASH);
+      this.lighting.render(ctx, dg || shadow ? dark : dark * NIGHT_DEPTH, this.lights, this.dpr, !dg && !shadow && sc.time.bloodMoon, !!dg || shadow, LIGHT_SQUASH, night > 0.03 ? ext.windows : null);
     }
 
     // Weather (open world only), over the night so rain and fog stay readable.
@@ -743,7 +790,7 @@ export class Renderer implements EyeSink {
     this.drawCompass(sc);
   }
 
-  private shadow(x: number, y: number, r: number, a: number): void {
+  protected shadow(x: number, y: number, r: number, a: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = `rgba(0,0,0,${(a * 0.55).toFixed(3)})`;
     circle(ctx, x, y, r * 1.25);
@@ -755,7 +802,7 @@ export class Renderer implements EyeSink {
 
   // ---------------------------------------------------------------- world objects
 
-  private wobble(sc: Scene, id: string, now: number): number {
+  protected wobble(sc: Scene, id: string, now: number): number {
     const t = sc.hitAt.get(id);
     if (t === undefined) return 0;
     const e = now - t;
@@ -763,80 +810,89 @@ export class Renderer implements EyeSink {
     return Math.sin(e * 0.08) * 0.07 * (1 - e / 250);
   }
 
-  /** A sprite standing at device px (ax, ay): sprite tile coords with the foot at (0.5, foot); u = device px per tile. */
-  private billboard(sp: Sprite, ax: number, ay: number, u: number, foot: number, alpha: number): void {
-    const ctx = this.ctx;
-    if (alpha !== 1) ctx.globalAlpha = alpha;
-    ctx.drawImage(sp.c, ax + (sp.ox - 0.5) * u, ay + (sp.oy - foot) * u, sp.w * u, sp.h * u);
-    if (alpha !== 1) ctx.globalAlpha = 1;
-  }
-
-  private drawNode(sc: Scene, n: NodeState, key: number, now: number): void {
+  protected drawNode(sc: Scene, n: NodeState, key: number, now: number): void {
     if (isPixelNode(n.kind)) {
       this.drawPixelNode(sc, n, now);
       return;
     }
-    const sp = nodeSprite(n.kind, this.world.hash[n.y * this.world.w + n.x], ZONES[zoneOfTile(this.world, n.x, n.y)].palette);
-    const u = UPRIGHT_SCALE * this.s;
-    const ax = this.dx(n.x + 0.5, n.y + 0.5) + this.wobble(sc, n.id, now) * u;
+    const s = this.s;
+    const sp = floraSprite(n.kind, this.world.hash[n.y * this.world.w + n.x], ZONES[zoneOfTile(this.world, n.x, n.y)].palette);
+    const ax = this.dx(n.x + 0.5, n.y + 0.5) + this.wobble(sc, n.id, now) * s;
     const ay = this.dy(n.x + 0.5, n.y + 0.5);
-    const foot = NODE_FOOT[n.kind] ?? 0.8;
-    const x0 = ax + (sp.ox - 0.5) * u;
-    const y0 = ay + (sp.oy - foot) * u;
-    const x1 = x0 + sp.w * u;
-    const y1 = y0 + sp.h * u;
-    const alpha = n.kind === 'tree' || n.kind === 'elder_tree' ? this.seeThrough(key, x0 + 0.2 * u, y0, x1 - 0.2 * u, y1 - 0.3 * u) : 1;
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.billboard(sp, ax, ay, u, foot, alpha);
-    // pick box: the visible body (not the empty sprite margins)
-    this.pushBox('node', n.id, x0 + 0.12 * u, y0 + 0.05 * u, x1 - 0.12 * u, ay + 0.1 * u);
+    const x = ax + sp.x * s;
+    const y = ay + sp.y * s;
+    const tree = n.kind === 'tree' || n.kind === 'elder_tree';
+    const alpha = tree ? this.seeThrough(key, x + sp.w * 0.24 * s, y + 0.1 * s, x + sp.w * 0.76 * s, ay - 0.3 * s) : 1;
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (alpha !== 1) ctx.globalAlpha = alpha;
+    ctx.drawImage(sp.c, x, y, sp.w * s, sp.h * s);
+    if (alpha !== 1) ctx.globalAlpha = 1;
+    this.exteriors.wipe(sp.c, x, y, sp.w * s, sp.h * s, this.dpr);
+    if (sp.glow) for (const q of sp.glow) this.add(ax + q.x * s, ay + q.y * s, Math.max(1, q.r * 0.3 * s), q.rgb);
+    this.pushBox('node', n.id, ax - sp.bw * s, ay - sp.bh * s, ax + sp.bw * s, ay + 0.12 * s);
   }
 
-  private drawBuilding(sc: Scene, b: BuildingState, key: number, now: number): void {
+  protected drawBuilding(sc: Scene, b: BuildingState, key: number, now: number): void {
     const ctx = this.ctx;
     const wob = this.wobble(sc, b.id, now);
-    if (b.type === 'core') {
-      this.drawHouse(sc, b, key, wob, now);
-      return;
-    }
     if (isPixelProp(b.type)) {
       this.drawProp(b, key, wob, now);
       return;
     }
-    const sp = buildingSprite(b.type);
-    const u = UPRIGHT_SCALE * this.s;
-    const foot = BUILDING_FOOT[b.type] ?? 1;
-    const ax = this.dx(b.x + 0.5, b.y + 0.5) + wob * u;
+    const sp = structSprite(b.type, b, now);
+    if (!sp) return;
+    const s = this.s;
+    const y0 = this.dy(b.x, b.y) - sp.ay * s;
+    const top = (STRUCT_TOP[b.type] ?? 1) * ISO_LIFT * s;
+    const ax = this.dx(b.x + 0.5, b.y + 0.5) + wob * s;
     const ay = this.dy(b.x + 0.5, b.y + 0.5);
-    const x0 = ax + (sp.ox - 0.5) * u;
-    const y0 = ay + (sp.oy - foot) * u;
-    const alpha = b.type === 'tower' ? this.seeThrough(key, x0, y0, x0 + sp.w * u, y0 + sp.h * u) : 1;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.billboard(sp, ax, ay, u, foot, alpha);
-    this.pushBox('building', b.id, x0, y0, x0 + sp.w * u, ay + 0.1 * u);
-    const seed = b.x * 12.9898 + b.y * 78.233;
-    if (b.type === 'campfire' || b.type === 'torch' || b.type === 'tower') {
-      if (alpha !== 1) ctx.globalAlpha = alpha;
-      ctx.setTransform(u, 0, 0, u, ax, ay);
-      if (b.type === 'campfire') drawFlame(ctx, 0, 0.64 - foot, 0.44, now, seed);
-      else if (b.type === 'torch') drawFlame(ctx, 0, -0.13 - foot, 0.27, now, seed);
-      else drawFlame(ctx, 0, -1.06 - foot, 0.16, now, seed);
+    const alpha = b.type === 'tower' ? this.seeThrough(key, ax - 0.45 * s, ay - top, ax + 0.45 * s, ay) : 1;
+    if (b.type !== 'animal_pen') this.contact(b.x + 0.5, b.y + 0.5, b.type === 'tower' ? 0.75 : 0.3);
+    this.drawLandmark(sp, b.x, b.y, alpha, wob);
+    const half = b.type === 'torch' ? 0.18 : 0.46;
+    this.pushBox('building', b.id, ax - half * s, Math.max(y0, ay - top), ax + half * s, ay + 0.2 * s);
+    const z = FLAME_Z[b.type as keyof typeof FLAME_Z];
+    if (z) {
+      const u = UPRIGHT_SCALE * s;
+      ctx.setTransform(u, 0, 0, u, ax, this.dy(b.x + 0.5, b.y + 0.5, z));
+      ctx.globalAlpha = alpha;
+      drawFlame(ctx, 0, 0.02, b.type === 'torch' ? 0.32 : 0.26, now, b.x * 12.9898 + b.y * 78.233);
       ctx.globalAlpha = 1;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
   }
 
+  /** A picture of art/landmarks.ts whose own tile is (tx, ty). */
+  protected drawLandmark(sp: LandmarkSprite, tx: number, ty: number, alpha: number, wob = 0): void {
+    const ctx = this.ctx;
+    const s = this.s;
+    const x = this.dx(tx, ty) + (wob - sp.ax) * s;
+    const y = this.dy(tx, ty) - sp.ay * s;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sp.c, x, y, sp.w * s, sp.h * s);
+    ctx.globalAlpha = 1;
+    this.exteriors.shine(ctx, sp.c, alpha < 1 ? null : sp.glow, x, y, sp.w * s, sp.h * s, this.nightNow, this.dpr);
+  }
+
+  /** Soft shadow under a thing at a world point, falling away from the light; r in tiles. */
+  protected contact(x: number, y: number, r: number): void {
+    this.ground();
+    this.ctx.drawImage(softShade(), x - r * 0.9, y - r * 1.1, r * 3.1, r * 2.3);
+  }
+
   // ---------------------------------------------------------------- survival structures and nodes (pixel props)
 
   /** Device px of model point (f, r, u) of a prop whose foot is at (ax, ay); into this.pt. */
-  private readonly pt = { x: 0, y: 0 };
-  private propPt(ax: number, ay: number, f: number, r: number, u: number): void {
+  protected readonly pt = { x: 0, y: 0 };
+  protected propPt(ax: number, ay: number, f: number, r: number, u: number): void {
     this.pt.x = ax + ((f - r) * ISO_W * this.s) / 2;
     this.pt.y = ay + ((f + r) * ISO_H * this.s) / 2 - u * PROP_K * ISO_LIFT * this.s;
   }
 
   /** A pixel sprite with its foot at device px (ax, ay); returns its box in this.hb. */
-  private blitPixel(sp: PixelSprite, ax: number, ay: number, alpha: number): void {
+  protected blitPixel(sp: PixelSprite, ax: number, ay: number, alpha: number): void {
     const d = this.s * VIEW_PER_PX;
     const x = Math.round(ax - sp.ox * d);
     const y = Math.round(ay - sp.oy * d);
@@ -859,7 +915,7 @@ export class Renderer implements EyeSink {
     for (let i = 0, j = 0; i < g.length; i += 3, j++) this.add(x + g[i] * d, y + g[i + 1] * d, Math.max(1, g[i + 2] * d * 0.35), sp.glowRgb[j]);
   }
 
-  private drawProp(b: BuildingState, key: number, wob: number, now: number): void {
+  protected drawProp(b: BuildingState, key: number, wob: number, now: number): void {
     const L = propLook(b);
     const sp = structureSprite(b.type, L, this.propLast.get(b) ?? null);
     if (!sp) return;
@@ -880,7 +936,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Live bits on top of a prop: flames, sparks, steam, drips, bubbles. */
-  private propFx(b: BuildingState, L: ReturnType<typeof propLook>, ax: number, ay: number, alpha: number, now: number): void {
+  protected propFx(b: BuildingState, L: ReturnType<typeof propLook>, ax: number, ay: number, alpha: number, now: number): void {
     const ctx = this.ctx;
     const s = this.s;
     const u = UPRIGHT_SCALE * s;
@@ -966,7 +1022,7 @@ export class Renderer implements EyeSink {
     if (alpha !== 1) ctx.globalAlpha = 1;
   }
 
-  private sparks(x: number, y: number, now: number, seed: number, k: number, n: number): void {
+  protected sparks(x: number, y: number, now: number, seed: number, k: number, n: number): void {
     const ctx = this.ctx;
     for (let i = 0; i < n; i++) {
       const e = (now * 0.0008 + i / n + (seed % 1)) % 1;
@@ -978,7 +1034,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Dark chimney smoke. */
-  private smoke(x: number, y: number, now: number, seed: number, k: number, rgb: string): void {
+  protected smoke(x: number, y: number, now: number, seed: number, k: number, rgb: string): void {
     const ctx = this.ctx;
     for (let i = 0; i < 4; i++) {
       const e = (now * 0.00032 + i / 4 + (seed % 1)) % 1;
@@ -989,7 +1045,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Magic motes rising in a spiral of model radius rad from height u0 by h. */
-  private motes(ax: number, ay: number, rad: number, u0: number, h: number, now: number, seed: number, k: number, rgb: string): void {
+  protected motes(ax: number, ay: number, rad: number, u0: number, h: number, now: number, seed: number, k: number, rgb: string): void {
     const ctx = this.ctx;
     for (let i = 0; i < 7; i++) {
       const e = (now * 0.00035 + i / 7 + (seed % 1)) % 1;
@@ -1000,7 +1056,7 @@ export class Renderer implements EyeSink {
     }
   }
 
-  private steam(x: number, y: number, now: number, seed: number, k: number): void {
+  protected steam(x: number, y: number, now: number, seed: number, k: number): void {
     const ctx = this.ctx;
     for (let i = 0; i < 4; i++) {
       const e = (now * 0.0005 + i / 4 + (seed % 1)) % 1;
@@ -1013,7 +1069,7 @@ export class Renderer implements EyeSink {
   }
 
   /** A falling water drop from model height u0 to u1 at (f, r). */
-  private drip(ax: number, ay: number, f: number, r: number, u0: number, u1: number, now: number, seed: number, k: number): void {
+  protected drip(ax: number, ay: number, f: number, r: number, u0: number, u1: number, now: number, seed: number, k: number): void {
     const e = (now * 0.0016 + (seed % 1)) % 1;
     this.propPt(ax, ay, f, r, u0 + (u1 - u0) * e * e);
     const ctx = this.ctx;
@@ -1021,7 +1077,7 @@ export class Renderer implements EyeSink {
     ctx.fillRect(Math.round(this.pt.x - k / 2), Math.round(this.pt.y), k, 2 * k);
   }
 
-  private drawPixelNode(sc: Scene, n: NodeState, now: number): void {
+  protected drawPixelNode(sc: Scene, n: NodeState, now: number): void {
     const sp = pixelNodeSprite(n, this.world.hash[n.y * this.world.w + n.x]);
     const ax = this.dx(n.x + 0.5, n.y + 0.5) + this.wobble(sc, n.id, now) * UPRIGHT_SCALE * this.s;
     const ay = this.dy(n.x + 0.5, n.y + 0.5);
@@ -1033,7 +1089,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Placement ghost (ground matrix on entry). */
-  private drawGhost(g: { type: BuildingType; x: number; y: number; ok: boolean }): void {
+  protected drawGhost(g: { type: BuildingType; x: number; y: number; ok: boolean }): void {
     const ctx = this.ctx;
     this.ground();
     ctx.fillStyle = g.ok ? 'rgba(90,235,120,0.3)' : 'rgba(255,70,60,0.32)';
@@ -1053,9 +1109,18 @@ export class Renderer implements EyeSink {
       ctx.globalAlpha = 1;
       ctx.imageSmoothingEnabled = true;
     } else {
-      const bs = buildingSprite(g.type);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      this.billboard(bs, ax, ay, UPRIGHT_SCALE * this.s, BUILDING_FOOT[g.type] ?? 1, 0.6);
+      const m = BUILD_MAT[g.type];
+      const ls = structSprite(g.type, null, 0);
+      if (m) {
+        ctx.globalAlpha = 0.6;
+        this.walls.draw(ctx, this.s, this.ox, this.oy, g.x, g.y, m, STRUCT_TOP[g.type] ?? 1);
+        ctx.globalAlpha = 1;
+      } else if (ls) this.drawLandmark(ls, g.x, g.y, 0.65);
+      else if (g.type === 'floor_wood') {
+        ctx.globalAlpha = 0.65;
+        ctx.drawImage(floorTile(0), g.x, g.y, 1, 1);
+        ctx.globalAlpha = 1;
+      }
     }
     this.ground();
   }
@@ -1063,7 +1128,7 @@ export class Renderer implements EyeSink {
   /**
    * Screen space (CSS px): what a nearby structure has ready to take (bobbing item icon and count), and ripe crops.
    */
-  private drawStructMarks(sc: Scene, now: number): void {
+  protected drawStructMarks(sc: Scene, now: number): void {
     const self = sc.self;
     const ctx = this.ctx;
     for (const b of this.world.buildings.values()) {
@@ -1118,65 +1183,71 @@ export class Renderer implements EyeSink {
     ctx.textBaseline = 'alphabetic';
   }
 
-  /** House sprite box into this.hb (device px), plus its scale u (device px per sprite tile) and foot (ax, ay). */
-  private houseBox(b: BuildingState): void {
-    const sp = buildingSprite('core');
-    const u = UPRIGHT_SCALE * this.s * HOUSE_ISO;
-    const ax = this.dx(b.x + 0.5, b.y + 0.5);
-    const ay = this.dy(b.x + 0.5, b.y + 0.5);
-    const hb = this.hb;
-    hb.u = u;
-    hb.ax = ax;
-    hb.ay = ay;
-    hb.x0 = ax + (sp.ox - 0.5) * u;
-    hb.y0 = ay + (sp.oy - 1) * u;
-    hb.x1 = hb.x0 + sp.w * u;
-    hb.y1 = hb.y0 + sp.h * u;
-  }
-
-  /** Height of a house's top above the ground, tiles. */
-  private houseTop(_b: BuildingState): number {
-    const sp = buildingSprite('core');
-    return (1 - sp.oy) * HOUSE_ISO;
-  }
-
-  /** The house whose sprite covers world point (x, y) on screen, if any (hover / right click). */
+  /** The house whose picture covers world point (x, y) on screen, if any (hover / right click). */
   houseAt(x: number, y: number): BuildingState | null {
-    const px = this.dx(x, y);
-    const py = this.dy(x, y);
-    for (const b of this.world.cores.values()) {
-      this.houseBox(b);
-      const hb = this.hb;
-      const inset = (hb.x1 - hb.x0) * 0.08;
-      if (px >= hb.x0 + inset && px <= hb.x1 - inset && py >= hb.y0 + (hb.y1 - hb.y0) * 0.12 && py <= hb.ay + 0.25 * hb.u) return b;
-    }
-    return null;
+    const hit = this.pick(this.dx(x, y) / this.dpr, this.dy(x, y) / this.dpr);
+    return hit?.kind === 'building' ? this.exteriors.byId.get(hit.id)?.core ?? null : null;
   }
 
-  private drawHouse(sc: Scene, b: BuildingState, key: number, wob: number, now: number): void {
+  protected drawSiteStrip(e: Exterior, i: number, night: number, now: number): void {
+    const ext = this.exteriors;
+    ext.drawStrip(this.ctx, e, i, this.s, night, this.dpr);
+    this.pushBox(e.core ? 'building' : 'site', e.id, ...ext.box(e, i, this.s));
+    if (i === e.w) ext.drawSmoke(this.ctx, e, this.s, now);
+  }
+
+  /** Name over the door of a building the player stands at or points at; nothing else floats over buildings. */
+  protected drawDoorNames(sc: Scene): void {
+    const h = sc.hover;
+    const hovered = h?.kind === 'site' ? h.site.id : h?.kind === 'building' && h.b.type === 'core' ? h.b.id : null;
+    for (const e of this.exteriors.list) {
+      if (e.id !== hovered && e.id !== sc.doorHint && Math.hypot(e.apron.x + 0.5 - sc.self.x, e.apron.y + 0.5 - sc.self.y) > DOOR_NAME_RANGE) continue;
+      const [x, y] = this.project(e.apron.x + (e.side === 'S' ? 0.5 : 0), e.apron.y + (e.side === 'S' ? 0 : 0.5), 1.85);
+      if (e.core) {
+        const own = e.core.owner === sc.username;
+        this.label(own ? '🏠 Nhà của bạn' : `🏠 Nhà của ${sc.nameOf(e.core.owner)}`, x, y, own ? '#ffe9a8' : sc.townId && e.core.town === sc.townId ? '#9be08a' : '#e8e0d0', 12, 700);
+        const r = e.core.hp / Math.max(1, e.core.maxHp);
+        if (r < 1) this.bar(x - 30, y + 5, 60, r, r > 0.5 ? '#d0a060' : r > 0.25 ? '#e8a040' : '#e85040');
+      } else this.label(`${e.site!.locked ? '🔒 ' : ''}${e.site!.name}`, x, y, '#ffe9c0', 12, 700);
+    }
+  }
+
+  /** A soft golden frame around the door E would use now, and a chevron on the ground before it. */
+  protected drawDoorHint(e: Exterior, now: number): void {
     const ctx = this.ctx;
-    const sp = buildingSprite('core');
-    this.houseBox(b);
-    const { x0, y0, x1, y1, u, ax, ay } = this.hb;
-    const alpha = this.seeThrough(key, x0 + (x1 - x0) * 0.1, y0, x1 - (x1 - x0) * 0.1, y1 - 0.25 * u);
-    this.pushBox('building', b.id, x0, y0 + (y1 - y0) * 0.1, x1, ay + 0.15 * u);
-    ctx.globalAlpha = alpha;
-    ctx.setTransform(u, 0, 0, u, ax + wob * u, ay);
-    ctx.drawImage(sp.c, sp.ox - 0.5, sp.oy - 1, sp.w, sp.h);
-    // chimney smoke: someone lives here
-    const seed = b.x * 12.9898 + b.y * 78.233;
-    for (let i = 0; i < 3; i++) {
-      const t = ((now * 0.0003 + i / 3 + seed) % 1 + 1) % 1;
-      ctx.fillStyle = `rgba(200,200,205,${(0.22 * (1 - t)).toFixed(3)})`;
-      circle(ctx, 0.25 + Math.sin(t * 6 + i) * 0.08, sp.oy - 1 + 0.15 - t * 0.9, 0.08 + t * 0.16);
-      ctx.fill();
-    }
-    void sc;
-    ctx.globalAlpha = 1;
+    const p = 0.55 + 0.35 * Math.sin(now * 0.005);
+    const { door: d, apron: a, side } = e;
+    const hw = 0.55;
+    // the wall stands 0.45 tiles back from the footprint's edge
+    const pts: [number, number][] = side === 'S' ? [[d.x + 0.5 - hw, d.y + 0.55], [d.x + 0.5 + hw, d.y + 0.55]] : [[d.x + 0.55, d.y + 0.5 + hw], [d.x + 0.55, d.y + 0.5 - hw]];
+    ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath();
+    ctx.moveTo(this.dx(...pts[0]), this.dy(...pts[0], 0.12));
+    ctx.lineTo(this.dx(...pts[0]), this.dy(...pts[0], 1.5));
+    ctx.lineTo(this.dx(...pts[1]), this.dy(...pts[1], 1.5));
+    ctx.lineTo(this.dx(...pts[1]), this.dy(...pts[1], 0.12));
+    ctx.lineJoin = ctx.lineCap = 'round';
+    for (const [w, al] of [[0.1, 0.16], [0.055, 0.3], [0.022, 0.95]]) {
+      ctx.strokeStyle = `rgba(255,224,130,${(al * p).toFixed(3)})`;
+      ctx.lineWidth = w * this.s;
+      ctx.stroke();
+    }
+    this.ground();
+    const [cx, cy, ux, uy] = side === 'S' ? [a.x + 0.5, a.y + 0.45, 0, -1] : [a.x + 0.45, a.y + 0.5, -1, 0];
+    const bob = 0.08 * Math.sin(now * 0.005);
+    ctx.lineWidth = 0.09;
+    ctx.strokeStyle = `rgba(255,224,130,${(p + 0.1).toFixed(3)})`;
+    ctx.beginPath();
+    const tip = 0.2 + bob;
+    ctx.moveTo(cx - ux * 0.02 + uy * 0.24 + ux * bob, cy - uy * 0.02 + ux * 0.24 + uy * bob);
+    ctx.lineTo(cx + ux * tip, cy + uy * tip);
+    ctx.lineTo(cx - ux * 0.02 - uy * 0.24 + ux * bob, cy - uy * 0.02 - ux * 0.24 + uy * bob);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  private drawFigure(p: PlayerView, own: boolean, now: number): void {
+  protected drawFigure(p: PlayerView, own: boolean, now: number): void {
     const ctx = this.ctx;
     const ax = this.dx(p.x, p.y);
     const ay = this.dy(p.x, p.y);
@@ -1203,7 +1274,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Tile under (x, y) is deep water (or a broken bridge gap): the player there is in a boat. */
-  private onDeepWater(x: number, y: number): boolean {
+  protected onDeepWater(x: number, y: number): boolean {
     const w = this.world;
     const tx = Math.floor(x);
     const ty = Math.floor(y);
@@ -1213,8 +1284,8 @@ export class Renderer implements EyeSink {
   }
 
   /** Fishing: where the bobber lands, the nearest lake tile within 3 tiles (world offset from the player). */
-  private readonly bob = { ok: false, x: 0, y: 0 };
-  private bobberTarget(p: PlayerView): void {
+  protected readonly bob = { ok: false, x: 0, y: 0 };
+  protected bobberTarget(p: PlayerView): void {
     const w = this.world;
     const tx0 = Math.floor(p.x);
     const ty0 = Math.floor(p.y);
@@ -1246,7 +1317,7 @@ export class Renderer implements EyeSink {
     }
   }
 
-  private drawMonsterFig(m: MonsterView, dying: number, now: number): void {
+  protected drawMonsterFig(m: MonsterView, dying: number, now: number): void {
     const ctx = this.ctx;
     const ax = this.dx(m.x, m.y);
     const ay = this.dy(m.x, m.y);
@@ -1263,7 +1334,7 @@ export class Renderer implements EyeSink {
     }
   }
 
-  private drawTreasureItem(sc: Scene, t: TreasureState, now: number): void {
+  protected drawTreasureItem(sc: Scene, t: TreasureState, now: number): void {
     const u = UPRIGHT_SCALE * this.s;
     const ax = this.dx(t.x + 0.5, t.y + 0.5);
     const ay = this.dy(t.x + 0.5, t.y + 0.5);
@@ -1272,13 +1343,23 @@ export class Renderer implements EyeSink {
   }
 
   /** A raised block on tile index i: terrain (mountain, city wall, locked door, dungeon wall) or a player wall / door b. */
-  private drawWall(i: number, key: number, b: BuildingState | null): void {
+  protected drawWall(i: number, key: number, b: BuildingState | null): void {
     const walls = this.walls;
     const tx = i % this.world.w;
     const ty = (i - tx) / this.world.w;
     const blk = this.blk;
     if (!walls.blockAt(tx, ty, blk)) return;
     const s = this.s;
+    if (blk.m === Mat.Mountain) {
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.crags.draw(this.ctx, s, this.ox, this.oy, tx, ty);
+      if (key > this.selfKey + 0.05) {
+        const sb = this.selfBox;
+        const mx = (sb.x0 + sb.x1) / 2;
+        if (mx > this.dx(tx, ty + 1) && mx < this.dx(tx + 1, ty) && this.dy(tx + 0.5, ty + 0.5, blk.h * 0.8) < (sb.y0 + sb.y1) / 2 + 0.2 * s) this.selfHidden = true;
+      }
+      return;
+    }
     const x0 = this.dx(tx, ty + 1);
     const x1 = this.dx(tx + 1, ty);
     const y0 = this.dy(tx, ty, blk.h);
@@ -1298,13 +1379,13 @@ export class Renderer implements EyeSink {
   // ---------------------------------------------------------------- zones (rework phase 5)
 
   /** Island beach tiles near a dock or zone gate place (only those get a barrier); rebuilt when the places change. */
-  private islandGates: { n: number; set: Set<number> } | null = null;
+  protected islandGates: { n: number; set: Set<number> } | null = null;
 
   /**
    * Whether a ZoneGate tile draws the gate barrier. Ring-zone gate openings always do; the celestial islands' gate is
    * their whole 1-tile shore (mapgen), so only the shore by a dock / zone_gate place gets one, the rest is beach.
    */
-  private gateBarrierAt(sc: Scene, i: number): boolean {
+  protected gateBarrierAt(sc: Scene, i: number): boolean {
     const w = this.world;
     const tx = i % w.w;
     const ty = (i - tx) / w.w;
@@ -1323,13 +1404,13 @@ export class Renderer implements EyeSink {
     return this.islandGates.set.has(i);
   }
 
-  private isGate(tx: number, ty: number): boolean {
+  protected isGate(tx: number, ty: number): boolean {
     const w = this.world;
     return w.inBounds(tx, ty) && w.terrain[ty * w.w + tx] === Terrain.ZoneGate;
   }
 
   /** Blocks the way on either side of a gate opening (the ridge the gate cuts through). */
-  private isRidge(tx: number, ty: number): boolean {
+  protected isRidge(tx: number, ty: number): boolean {
     const w = this.world;
     if (!w.inBounds(tx, ty)) return true;
     const t = w.terrain[ty * w.w + tx];
@@ -1340,7 +1421,7 @@ export class Renderer implements EyeSink {
    * One zone gate tile: a glowing barrier across the opening (teal when the own level passes, red when not) under a
    * torii crossbar; posts stand at the ends of the opening. The barrier runs along the ridge the gate cuts through.
    */
-  private drawZoneGate(sc: Scene, i: number, now: number): void {
+  protected drawZoneGate(sc: Scene, i: number, now: number): void {
     const w = this.world;
     const tx = i % w.w;
     const ty = (i - tx) / w.w;
@@ -1360,29 +1441,62 @@ export class Renderer implements EyeSink {
     drawGateBarrier(ctx, a, b, hp, open, now, postA, postB);
   }
 
-  /** A waystone, dock, outpost or zone boss arena at its location center. */
-  private drawZonePlace(sc: Scene, l: MapLocation, key: number, now: number): void {
-    const kind = ZPLACE[l.kind];
-    if (!kind) return;
+  /** Darkness of this frame outdoors, 0–1. */
+  protected nightNow = 0;
+  private readonly piers = new Map<string, LandmarkSprite>();
+  /** The pier of a dock: planks from its tile out over the nearest water. */
+  protected drawPier(l: MapLocation): void {
+    let sp = this.piers.get(l.id);
+    if (!sp) {
+      const w = this.world;
+      let best: ['E' | 'W' | 'S' | 'N', number, number] = ['S', 0, 4];
+      for (const [d, vx, vy] of [['W', -1, 0], ['S', 0, 1], ['E', 1, 0], ['N', 0, -1]] as const) {
+        let wet = 0;
+        let first = 0;
+        for (let i = 1; i <= 6; i++) {
+          const [x, y] = [l.x + vx * i, l.y + vy * i];
+          const t = w.inBounds(x, y) ? w.terrain[y * w.w + x] : -1;
+          if (t !== Terrain.Water && t !== Terrain.Shallow) continue;
+          wet++;
+          if (!first) first = i;
+        }
+        if (first && wet > best[1]) best = [d, wet, Math.min(6, first + 3)];
+      }
+      sp = dockSprite(best[0], best[2]);
+      this.piers.set(l.id, sp);
+    }
+    this.drawLandmark(sp, l.x, l.y, 1);
+  }
+
+  /** A waystone, or the banner (i = 0) and standing stones of a zone boss arena. */
+  protected drawZonePlace(sc: Scene, l: MapLocation, i: number, key: number, now: number): void {
     const ctx = this.ctx;
-    const u = UPRIGHT_SCALE * this.s;
+    const s = this.s;
+    if (l.kind === 'zone_boss') {
+      const a = ((i - 0.5) / ARENA_STONES) * Math.PI * 2;
+      const x = i ? l.x + Math.cos(a) * ARENA_R : l.x;
+      const y = i ? l.y + Math.sin(a) * ARENA_R : l.y;
+      this.contact(x + 0.5, y + 0.5, 0.42);
+      this.drawLandmark(arenaSprite(i ? (i * 5) % 3 : 3, !!l.hostile), x, y, 1);
+      return;
+    }
     const ax = this.dx(l.x + 0.5, l.y + 0.5);
     const ay = this.dy(l.x + 0.5, l.y + 0.5);
-    const top = ZONE_PLACE_TOP[kind];
-    const a = top > 1 ? this.seeThrough(key, ax - 0.6 * u, ay - top * u, ax + 0.6 * u, ay - 0.2 * u) : 1;
-    if (a !== 1) ctx.globalAlpha = a;
-    ctx.setTransform(u, 0, 0, u, ax, ay);
+    const a = this.seeThrough(key, ax - 0.3 * s, ay - 2.7 * ISO_LIFT * s, ax + 0.3 * s, ay - 0.2 * s);
     const z = ZONES[zoneAt(l.x + 0.5, l.y + 0.5, this.world.w, this.world.h)];
-    if (kind === 'waystone') drawWaystone(ctx, sc.zone.attuned.has(z.id), hexRgb(z.color), now);
-    else if (kind === 'dock') drawDock(ctx, now);
-    else if (kind === 'zone_boss') drawArena(ctx, !!l.hostile, now);
-    else drawOutpost(ctx, z.color, now);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1;
+    const on = sc.zone.attuned.has(z.id);
+    this.contact(l.x + 0.5, l.y + 0.5, 0.8);
+    this.drawLandmark(waystoneSprite(on), l.x, l.y, a);
+    if (on) {
+      const u = UPRIGHT_SCALE * s;
+      ctx.setTransform(u, 0, 0, u, ax, ay);
+      drawWaystoneGlow(ctx, now);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
   }
 
   /** Zone gate level ("⛩️ Cấp N") at the nearest gate tile in range; waystone / place names and E prompts. */
-  private drawZoneLabels(sc: Scene): void {
+  protected drawZoneLabels(sc: Scene): void {
     const self = sc.self;
     const w = this.world;
     const R = GATE_LABEL_RANGE;
@@ -1411,25 +1525,22 @@ export class Renderer implements EyeSink {
     const atlas = sc.atlas;
     if (!atlas) return;
     for (const l of atlas.locations.values()) {
-      const kind = ZPLACE[l.kind];
-      if (!kind || !this.visible(l.x + 0.5, l.y + 0.5, 2)) continue;
+      const top = ZPLACE[l.kind];
+      if (!top || !this.visible(l.x + 0.5, l.y + 0.5, 2)) continue;
       const d = Math.hypot(l.x + 0.5 - self.x, l.y + 0.5 - self.y);
       if (d > 10) continue;
-      const [x, y] = this.project(l.x + 0.5, l.y + 0.5, ZONE_PLACE_TOP[kind] + 0.25);
-      if (kind === 'waystone') {
+      const [x, y] = this.project(l.x + 0.5, l.y + 0.5, top + 0.2);
+      if (l.kind === 'waystone') {
         const z = ZONES[zoneAt(l.x + 0.5, l.y + 0.5, w.w, w.h)];
         const on = sc.zone.attuned.has(z.id);
         this.label(`🗿 Cột dịch chuyển · ${z.name}`, x, y - 4, on ? '#a8dcff' : '#e8e0d0', 12, 800);
-        if (d <= WAYSTONE_RANGE) {
-          const [, by] = this.project(l.x + 1.4, l.y + 1.4, 0);
-          const lock = sc.zone.level < z.gate;
-          this.label(on ? 'E: dịch chuyển' : lock ? `🔒 Cần cấp ${z.gate} để kết nối` : 'E: kết nối cột', x, by + 12, lock ? '#ffb0a0' : '#fff2a8', 12, 800);
-        } else if (!on) this.label('chưa kết nối', x, y + 9, '#bdb4a4', 10, 600);
-      } else if (d <= 6) this.label(l.name, x, y - 4, kind === 'zone_boss' ? '#ffb4a0' : '#f0dcb4', 12, 800);
+        const lock = sc.zone.level < z.gate;
+        if (!on) this.label(lock && d <= WAYSTONE_RANGE ? `🔒 Cần cấp ${z.gate} để kết nối` : 'chưa kết nối', x, y + 9, lock ? '#ffb0a0' : '#bdb4a4', 10, 600);
+      } else if (d <= 6) this.label(l.name, x, y - 4, l.kind === 'zone_boss' ? '#ffb4a0' : '#f0dcb4', 12, 800);
     }
   }
 
-  private drawLairItem(sc: Scene, l: LairState, chest: boolean, key: number, now: number): void {
+  protected drawLairItem(l: LairState, chest: boolean, key: number, now: number): void {
     const ctx = this.ctx;
     const u = UPRIGHT_SCALE * this.s;
     const seed = hashString(l.id) % 97;
@@ -1437,28 +1548,33 @@ export class Renderer implements EyeSink {
       // reward chest one tile to the side of the entrance
       const ax = this.dx(l.x + 1.5, l.y + 1.3);
       const ay = this.dy(l.x + 1.5, l.y + 1.3);
-      ctx.setTransform(u, 0, 0, u, ax, ay);
-      drawRewardChest(ctx, !!l.claimable, now);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.contact(l.x + 1.5, l.y + 1.3, 0.35);
+      this.drawLandmark(rewardChestSprite(!!l.claimable), l.x + 1, l.y + 0.8, 1);
+      if (l.claimable) this.motes(ax, ay, 0.3, 0.3, 0.8, now, seed, Math.max(1, Math.round(this.s * VIEW_PER_PX)), '255,232,140');
       this.pushBox('lair', l.id, ax - 0.35 * u, ay - 0.6 * u, ax + 0.35 * u, ay + 0.1 * u);
       return;
     }
     const ax = this.dx(l.x + 0.5, l.y + 0.5);
     const ay = this.dy(l.x + 0.5, l.y + 0.5);
-    const top = LAIR_TOP[l.theme] ?? 1.2;
-    const x0 = ax - 1.0 * u;
-    const y0 = ay - top * u;
-    const a = top > 1 ? this.seeThrough(key, x0, y0, ax + 1.0 * u, ay - 0.2 * u) : 1;
-    if (a !== 1) ctx.globalAlpha = a;
-    ctx.setTransform(u, 0, 0, u, ax, ay);
-    drawLairEntrance(ctx, l.theme, l.status === 'active', now, seed);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1;
-    this.pushBox('lair', l.id, x0, y0, ax + 1.0 * u, ay + 0.15 * u);
-    void sc;
+    const s = this.s;
+    const h = LAIR_TOP[l.theme] * ISO_LIFT * s;
+    const alpha = h > 0.9 * s ? this.seeThrough(key, ax - 0.55 * s, ay - h, ax + 0.55 * s, ay - 0.1 * s) : 1;
+    const active = l.status === 'active';
+    const sp = lairSprite(l.theme, active);
+    this.contact(l.x + 0.5, l.y + 0.5, 1.15);
+    this.drawLandmark(sp, l.x, l.y, alpha);
+    if (active && sp.glow && alpha === 1) {
+      // something breathes in there
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.3 + 0.3 * Math.sin(now * 0.003 + seed);
+      ctx.drawImage(sp.glow, this.dx(l.x, l.y) - sp.ax * s, this.dy(l.x, l.y) - sp.ay * s, sp.w * s, sp.h * s);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    this.pushBox('lair', l.id, ax - 0.65 * s, ay - h, ax + 0.65 * s, ay + 0.35 * s);
   }
 
-  private drawNpc(sc: Scene, n: NpcState, now: number): void {
+  protected drawNpc(sc: Scene, n: NpcState, now: number): void {
     const v = sc.live.view(n);
     const ax = this.dx(v.x, v.y);
     const ay = this.dy(v.x, v.y);
@@ -1472,7 +1588,7 @@ export class Renderer implements EyeSink {
   }
 
   /** A settlement structure (art/props.ts fixtureSprite): shakes when hit, smokes when badly damaged. */
-  private drawFixture(sc: Scene, f: FixtureState, key: number, now: number): void {
+  protected drawFixture(sc: Scene, f: FixtureState, key: number, now: number): void {
     const stage = fixtureStage(f);
     const sp = fixtureSprite(f.kind, stage);
     const hit = sc.live.fixHitAt.get(f.id);
@@ -1511,7 +1627,7 @@ export class Renderer implements EyeSink {
     }
   }
 
-  private drawNoteItem(sc: Scene, n: NoteState, now: number): void {
+  protected drawNoteItem(sc: Scene, n: NoteState, now: number): void {
     const u = UPRIGHT_SCALE * this.s;
     const ax = this.dx(n.x + 0.5, n.y + 0.5);
     const ay = this.dy(n.x + 0.5, n.y + 0.5);
@@ -1525,7 +1641,7 @@ export class Renderer implements EyeSink {
   // ---------------------------------------------------------------- safe zone, claims
 
   /** Days 1..EARLY_DAYS: subtle dashed red circle (an ellipse on the iso ground) SAFE_RADIUS around the own core. */
-  private drawSafeZone(home: BuildingState, now: number, alpha: number): void {
+  protected drawSafeZone(home: BuildingState, now: number, alpha: number): void {
     const R = SAFE_RADIUS;
     const cx = home.x + 0.5;
     const cy = home.y + 0.5;
@@ -1551,7 +1667,7 @@ export class Renderer implements EyeSink {
    * Home claims (HOME_CLAIM_RADIUS around every known core), faint: own / town green, others' red. Shown while
    * placing a building (sc.showClaims) and, for a claim the own player stands in, always.
    */
-  private drawClaims(sc: Scene): void {
+  protected drawClaims(sc: Scene): void {
     const ctx = this.ctx;
     const R = HOME_CLAIM_RADIUS;
     const self = sc.self;
@@ -1576,7 +1692,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Upright standing stone at device px (ax, ay), u device px per tile; rune = rgba colour of its glowing rune. */
-  private standingStone(ax: number, ay: number, u: number, fill: string, w: number, h: number, rune: string | null): void {
+  protected standingStone(ax: number, ay: number, u: number, fill: string, w: number, h: number, rune: string | null): void {
     const ctx = this.ctx;
     ctx.setTransform(u, 0, 0, u, ax, ay);
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
@@ -1596,7 +1712,7 @@ export class Renderer implements EyeSink {
     }
   }
 
-  private drawLair(lm: Landmark, now: number): void {
+  protected drawLair(lm: Landmark, now: number): void {
     const ctx = this.ctx;
     const cx = lm.x + 0.5;
     const cy = lm.y + 0.5;
@@ -1631,7 +1747,7 @@ export class Renderer implements EyeSink {
    * A portal on the ground at (cx, cy), radius R: a ring of standing stones with glowing runes around a swirling
    * vortex in `rgb` (dungeon gate: purple; dungeon exit: blue). Inactive: dim, no swirl.
    */
-  private drawVortex(cx: number, cy: number, R: number, rgb: [number, number, number], active: boolean, now: number, seed: number): void {
+  protected drawVortex(cx: number, cy: number, R: number, rgb: [number, number, number], active: boolean, now: number, seed: number): void {
     const ctx = this.ctx;
     const [r, g, b] = rgb;
     const t = now * 0.001;
@@ -1715,7 +1831,7 @@ export class Renderer implements EyeSink {
    * Stairs down on a dungeon floor (tile x, y): steps sinking into the dark inside a stone frame. Locked (boss alive):
    * dim, crossed chains and a padlock. Open: a pulsing gold rim.
    */
-  private drawStairs(x: number, y: number, open: boolean, now: number): void {
+  protected drawStairs(x: number, y: number, open: boolean, now: number): void {
     const ctx = this.ctx;
     const cx = x + 0.5;
     const cy = y + 0.5;
@@ -1790,7 +1906,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Monster eyes glowing through the dark (positions recorded while drawing the figures; device px). */
-  private drawEyeGlow(dark: number): void {
+  protected drawEyeGlow(dark: number): void {
     const ctx = this.ctx;
     for (let i = 0; i < this.nEyes; i++) {
       const e = this.eyes[i];
@@ -1804,7 +1920,7 @@ export class Renderer implements EyeSink {
   }
 
   /** Adds a light: a pool of radius rTiles on the ground at (x, y) (an ellipse on screen). */
-  private light(x: number, y: number, rTiles: number, warm: boolean, glow?: [number, number, number]): void {
+  protected light(x: number, y: number, rTiles: number, warm: boolean, glow?: [number, number, number]): void {
     let l = this.lights[this.nLights];
     if (!l) {
       l = { x: 0, y: 0, r: 0, warm: false };
@@ -1819,7 +1935,7 @@ export class Renderer implements EyeSink {
     this.nLights++;
   }
 
-  private collectLights(sc: Scene, now: number): void {
+  protected collectLights(sc: Scene, now: number): void {
     this.nLights = 0;
     const self = sc.self;
     const dg = sc.dungeon;
@@ -1862,8 +1978,8 @@ export class Renderer implements EyeSink {
       }
     }
     for (const b of this.world.buildings.values()) {
-      // Home cores light their yard.
-      let radius = b.type === 'core' ? CORE_LIGHT : BUILDINGS[b.type].light;
+      if (b.type === 'core') continue; // its lamps, below
+      let radius = BUILDINGS[b.type].light;
       // survival fires light only while burning (fuel left); the boiling pot's small fire too
       if (BUILDINGS[b.type].fire) radius = propLook(b).lit ? (radius ?? 2.2) : 0;
       if (!radius) continue;
@@ -1874,6 +1990,12 @@ export class Renderer implements EyeSink {
       const f = 1 + 0.04 * Math.sin(now * 0.011 + seed) + 0.02 * Math.sin(now * 0.027 + seed * 1.7);
       const tint = b.type === 'forge' ? FORGE_LIGHT[propLook(b).art] : STATION_LIGHT[b.type];
       this.light(cx, cy, radius * f, !tint, tint);
+    }
+    for (const e of this.exteriors.list) {
+      for (const l of e.sp.lamps) {
+        const f = 1 + 0.03 * Math.sin(now * 0.009 + e.x + l.x * 3);
+        this.light(e.x + l.x, e.y + l.y, l.r * f * (e.core ? 1.35 : 1), true);
+      }
     }
     if (sc.atlas) {
       for (const l of sc.atlas.lairs.values()) {
@@ -1890,7 +2012,6 @@ export class Renderer implements EyeSink {
           const on = sc.zone.attuned.has(zoneAt(l.x + 0.5, l.y + 0.5, w.w, w.h));
           this.light(l.x + 0.5, l.y + 0.5, (on ? 3 : 1.6) * (1 + 0.05 * Math.sin(now * 0.003)), false, on ? [120, 200, 255] : [200, 190, 170]);
         } else if (l.kind === 'dock') this.light(l.x - 0.1, l.y + 0.3, 2, true);
-        else if (l.kind === 'outpost') this.light(l.x + 0.5, l.y + 0.5, 3, true);
       }
       for (const f of sc.live.fixtures.values()) {
         if (f.hp <= 0 || !this.visible(f.x + 0.5, f.y + 0.5, 4)) continue;
@@ -1913,18 +2034,16 @@ export class Renderer implements EyeSink {
   // ---------------------------------------------------------------- overlays
 
   /** Height of a building's top above the ground, tiles. */
-  private buildingTop(b: BuildingState): number {
-    if (b.type === 'core') return this.houseTop(b);
+  protected buildingTop(b: BuildingState): number {
     if (isPixelProp(b.type)) {
       const ps = this.propLast.get(b);
       return ps ? (ps.oy * VIEW_PER_PX) / ISO_LIFT : 0.8;
     }
-    const sp = buildingSprite(b.type);
-    return (BUILDING_FOOT[b.type] ?? 1) - sp.oy;
+    return STRUCT_TOP[b.type] ?? 1;
   }
 
   /** Holding a ranged weapon (bow): faint dashed circle of its range around the own player (ground matrix). */
-  private drawBowRange(sc: Scene): void {
+  protected drawBowRange(sc: Scene): void {
     const p = sc.self;
     const ranged = p.state.dead ? null : rangedOf(p.state.held);
     if (!ranged) return;
@@ -1938,11 +2057,14 @@ export class Renderer implements EyeSink {
     ctx.restore();
   }
 
-  /** Hover highlight on the ground (ground matrix): tile diamond, ring under a monster, ring around a house. */
-  private drawInteraction(sc: Scene, now: number): void {
+  /** Hover highlight on the ground (ground matrix): tile diamond, ring under a monster, the tile before a hovered door. */
+  protected drawInteraction(sc: Scene, now: number): void {
+    const hint = sc.doorHint ? this.exteriors.byId.get(sc.doorHint) : undefined;
+    if (hint) this.drawDoorHint(hint, now);
     const h = sc.hover;
     if (!h) return;
     const ctx = this.ctx;
+    this.ground();
     ctx.lineWidth = 0.06;
     ctx.strokeStyle = h.inRange ? 'rgba(255,255,255,0.9)' : 'rgba(255,150,150,0.6)';
     if (!h.inRange) ctx.setLineDash([0.15, 0.12]);
@@ -1955,14 +2077,18 @@ export class Renderer implements EyeSink {
     } else {
       const pulse = 0.6 + 0.4 * Math.sin(now * 0.008);
       if (h.inRange) ctx.strokeStyle = `rgba(255,225,130,${pulse.toFixed(3)})`;
-      if (h.b.type === 'core') circle(ctx, h.b.x + 0.5, h.b.y + 0.5, 1.15);
-      else rrect(ctx, h.b.x + 0.02, h.b.y + 0.02, 0.96, 0.96, 0.12);
+      const id = h.kind === 'site' ? h.site.id : h.b.type === 'core' ? h.b.id : null;
+      if (id) {
+        const e = this.exteriors.byId.get(id);
+        if (e && id !== sc.doorHint) rrect(ctx, e.apron.x + 0.06, e.apron.y + 0.06, 0.88, 0.88, 0.16);
+        else ctx.beginPath();
+      } else if (h.kind === 'building') rrect(ctx, h.b.x + 0.02, h.b.y + 0.02, 0.96, 0.96, 0.12);
       ctx.stroke();
     }
     ctx.setLineDash([]);
   }
 
-  private bar(x: number, y: number, w: number, ratio: number, color?: string): void {
+  protected bar(x: number, y: number, w: number, ratio: number, color?: string): void {
     const ctx = this.ctx;
     const r = Math.max(0, Math.min(1, ratio));
     ctx.fillStyle = 'rgba(0,0,0,0.65)';
@@ -1971,7 +2097,7 @@ export class Renderer implements EyeSink {
     ctx.fillRect(x, y, w * r, 4);
   }
 
-  private label(text: string, x: number, y: number, color: string, size = 12, weight = 600): void {
+  protected label(text: string, x: number, y: number, color: string, size = 12, weight = 600): void {
     const ctx = this.ctx;
     ctx.font = `${weight} ${size}px ${UI_FONT}`;
     ctx.lineWidth = 3;
@@ -1981,16 +2107,18 @@ export class Renderer implements EyeSink {
     ctx.fillText(text, x, y);
   }
 
-  private drawPlayerLabel(p: PlayerView): void {
+  /** Health (when hurt, or with the name) and name plate. The own character's name is never shown: it is in the HUD. */
+  protected drawPlayerLabel(p: PlayerView, named = true): void {
     if (!this.visible(p.x, p.y, 2)) return;
     const ctx = this.ctx;
     const [x, top] = this.project(p.x, p.y, p.state.dead || p.state.sleep ? 0.45 : PLAYER_TOP);
     const barY = top - 9;
-    this.bar(x - 17, barY, 34, p.state.hp / Math.max(1, p.state.maxHp));
+    if (named || p.state.hp < p.state.maxHp || p.state.sh) this.bar(x - 17, barY, 34, p.state.hp / Math.max(1, p.state.maxHp));
     if (p.state.sh) {
       ctx.fillStyle = '#7cc4ff';
       ctx.fillRect(x - 17, barY - 3, 34 * Math.min(1, p.state.sh), 2);
     }
+    if (!named) return;
     const shown = p.state.nick || p.state.name;
     const name = p.state.admin ? `👑 ${shown}` : shown;
     const lv = `Lv${p.state.level ?? 1}`;
@@ -2011,15 +2139,8 @@ export class Renderer implements EyeSink {
     if (mile && mile.level >= 20) this.label(`${mile.icon} ${mile.title}`, x, baseY - (p.state.town ? 27 : 14), mile.color, 10, 700);
   }
 
-  /** Owner line above a home core. */
-  private drawHouseOwner(sc: Scene, b: BuildingState, own: boolean): void {
-    const [x, top] = this.project(b.x + 0.5, b.y + 0.5, this.houseTop(b));
-    const owner = own ? '🏠 Nhà của bạn' : `🏠 ${sc.nameOf(b.owner)}`;
-    this.label(owner, x, top - 8, own ? '#ffe9a8' : sc.townId && b.town === sc.townId ? '#9be08a' : '#e8e0d0', 11, 600);
-  }
-
   /** Monster name plate shown: bosses, elite / champion, hurt, hovered, or with statuses. */
-  private plateShown(m: MonsterView, hovered: boolean): boolean {
+  protected plateShown(m: MonsterView, hovered: boolean): boolean {
     const def = MONSTERS[m.state.kind];
     if (!def) return false;
     if (def.nestBoss || def.dungeonBoss || def.boss) return true;
@@ -2028,7 +2149,7 @@ export class Renderer implements EyeSink {
   }
 
   /** A row of small status icons centered at (x, y) (CSS px). */
-  private drawStatusIcons(st: StatusId[] | undefined, x: number, y: number): void {
+  protected drawStatusIcons(st: StatusId[] | undefined, x: number, y: number): void {
     if (!st || !st.length) return;
     const ctx = this.ctx;
     const n = Math.min(6, st.length);
@@ -2047,7 +2168,7 @@ export class Renderer implements EyeSink {
     }
   }
 
-  private drawLabels(sc: Scene, now: number): void {
+  protected drawLabels(sc: Scene, now: number): void {
     const ctx = this.ctx;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -2060,7 +2181,7 @@ export class Renderer implements EyeSink {
       this.bar(x - 14, y - 7, 28, r, r > 0.5 ? '#d0a060' : r > 0.25 ? '#e8a040' : '#e85040');
     }
     for (const n of this.damagedNodes) {
-      const [x, y] = this.project(n.x + 0.5, n.y + 0.5, NODE_TOP[n.kind]);
+      const [x, y] = this.project(n.x + 0.5, n.y + 0.5, floraTop(n.kind));
       this.bar(x - 14, y - 6, 28, n.hp / n.maxHp, '#9ad06a');
     }
     const hovered = sc.hover && sc.hover.kind === 'monster' ? sc.hover.m : null;
@@ -2105,11 +2226,6 @@ export class Renderer implements EyeSink {
         if (!this.visible(lm.x + 0.5, lm.y + 0.5, 3)) continue;
         // The gate of a cleared lair is described by the lair's own label (drawAtlasLabels): only its E prompt here.
         if (lm.permanent && lm.lair && sc.atlas?.lairs.has(lm.lair) && !sc.dungeon) {
-          if (lm.active && this.inReach(sc, lm.x, lm.y)) {
-            const [x] = this.project(lm.x + 0.5, lm.y + 0.5, 0);
-            const [, by] = this.project(lm.x + 1.7, lm.y + 1.7, 0);
-            this.label('E: vào hầm ngục', x, by + 12, '#fff2a8', 12, 800);
-          }
           continue;
         }
         this.drawGateLabel(sc, lm, now);
@@ -2119,15 +2235,10 @@ export class Renderer implements EyeSink {
       const [x, y] = this.project(lm.x + 0.5 - 2, lm.y + 0.5 - 2, 1.2);
       this.label(lm.name, x, y, lm.active ? '#ffd27a' : '#b8b8b8', 13, 700);
     }
-    if (sc.dungeon) this.drawDungeonLabels(sc, sc.dungeon, now);
+    if (sc.dungeon) this.drawDungeonLabels(sc.dungeon, now);
     if (sc.atlas && !sc.dungeon) this.drawAtlasLabels(sc, now);
     if (!sc.dungeon) this.drawZoneLabels(sc);
-    for (const h of this.world.cores.values()) {
-      const own = h.owner === sc.username;
-      if (!this.visible(h.x + 0.5, h.y + 0.5, 3)) continue;
-      if (!own && Math.hypot(h.x + 0.5 - sc.self.x, h.y + 0.5 - sc.self.y) > HOME_LABEL_RANGE) continue;
-      this.drawHouseOwner(sc, h, own);
-    }
+    this.drawDoorNames(sc);
 
     for (const m of sc.minions.values()) {
       // Own minions always show their health, others only when hurt.
@@ -2136,14 +2247,14 @@ export class Renderer implements EyeSink {
       const [x, y] = this.project(m.x, m.y, minionTop(m.state.kind));
       this.bar(x - 11, y - 6, 22, m.state.hp, own ? '#6ee07a' : '#8ab890');
     }
-    for (const p of sc.players.values()) this.drawPlayerLabel(p);
-    this.drawPlayerLabel(sc.self);
+    for (const p of sc.players.values()) this.drawPlayerLabel(p, Math.hypot(p.x - sc.self.x, p.y - sc.self.y) <= PLAYER_NAME_RANGE);
+    this.drawPlayerLabel(sc.self, false);
     sc.treasures.drawScreen(ctx, this, sc.self, now);
 
     const h = sc.hover;
     if (h) {
       if (h.kind === 'node') {
-        const [x, y] = this.project(h.node.x + 0.5, h.node.y + 0.5, NODE_TOP[h.node.kind]);
+        const [x, y] = this.project(h.node.x + 0.5, h.node.y + 0.5, floraTop(h.node.kind));
         this.label(NODES[h.node.kind].name, x, y - 12, h.inRange ? '#ffffff' : '#ffb0b0', 11);
       } else if (h.kind === 'monster') {
         const why = h.blocked === 'ammo' ? ' · hết mũi tên' : '';
@@ -2154,20 +2265,17 @@ export class Renderer implements EyeSink {
         const plate = !h.m.state.hide && this.plateShown(h.m, true);
         if (!plate) this.label(def.name + why, x, y - 10, h.inRange ? '#ffdddd' : '#ffb0b0', 11);
         else if (why) this.label(why.replace(' · ', ''), x, y - (lord ? 50 : h.m.state.st?.length ? 46 : 34), h.inRange ? '#ffdddd' : '#ffb0b0', 11);
-      } else {
-        let name: string;
-        if (h.b.type === 'core') name = h.b.owner === sc.username ? '🏠 Nhà của bạn' : `📦 Kho nhà ${sc.nameOf(h.b.owner)}`;
-        else name = `${BUILDINGS[h.b.type].icon} ${BUILDINGS[h.b.type].name}`;
-        if (isCraftStation(h.b.type)) name += ` · Cấp ${stationLevel(h.b.type, h.b.lvl)}`;
-        const text = h.inRange ? `${name} — E để mở` : `${name} — lại gần để mở`;
+      } else if (h.kind === 'building' && h.b.type !== 'core') {
+        let text = `${BUILDINGS[h.b.type].icon} ${BUILDINGS[h.b.type].name}`;
+        if (isCraftStation(h.b.type)) text += ` · Cấp ${stationLevel(h.b.type, h.b.lvl)}`;
         const [x, y] = this.project(h.b.x + 0.5, h.b.y + 0.5, this.buildingTop(h.b));
-        this.label(text, x, y - (h.b.type === 'core' ? 40 : 12), h.inRange ? '#ffe9a8' : '#ffb0b0', 11);
+        this.label(text, x, y - 12, h.inRange ? '#ffe9a8' : '#ffb0b0', 11);
       }
     }
   }
 
   /** Boss HP bar: taller, framed, with the percentage. */
-  private bigBar(x: number, y: number, w: number, ratio: number, color: string): void {
+  protected bigBar(x: number, y: number, w: number, ratio: number, color: string): void {
     const ctx = this.ctx;
     const r = Math.max(0, Math.min(1, ratio));
     ctx.fillStyle = 'rgba(0,0,0,0.75)';
@@ -2181,12 +2289,12 @@ export class Renderer implements EyeSink {
   }
 
   /** Own player within INTERACT_RANGE of tile (x, y) (same measure as Game.distToTile). */
-  private inReach(sc: Scene, x: number, y: number): boolean {
+  protected inReach(sc: Scene, x: number, y: number): boolean {
     return Math.hypot(x + 0.5 - sc.self.x, y + 0.5 - sc.self.y) <= INTERACT_RANGE;
   }
 
   /** Dungeon gate: name (+ strength), time left, deepest floor, players inside; "E" prompt in reach. */
-  private drawGateLabel(sc: Scene, lm: Landmark, now: number): void {
+  protected drawGateLabel(sc: Scene, lm: Landmark, now: number): void {
     const [x, y] = this.project(lm.x + 0.5, lm.y + 0.5, 2.1);
     const pulse = 0.75 + 0.25 * Math.sin(now * 0.004 + lm.x);
     const p = powerText(lm.rank);
@@ -2195,20 +2303,16 @@ export class Renderer implements EyeSink {
     const parts = [lm.permanent ? '♾ mở mãi' : `⏳ ${clockText(gateLeft(sc, lm, now))}`, reached > 0 ? `sâu nhất tầng ${reached}/${DUNGEON_FLOORS}` : 'chưa ai vào'];
     if (lm.inside) parts.push(`👥 ${lm.inside}`);
     this.label(parts.join(' · '), x, y, '#e2d4ff', 11, 700);
-    if (lm.active && this.inReach(sc, lm.x, lm.y)) {
-      const [, by] = this.project(lm.x + 1.7, lm.y + 1.7, 0);
-      this.label('E: vào hầm ngục', x, by + 12, '#fff2a8', 12, 800);
-    }
   }
 
   /** Lair names (danger, status, progress), NPC name plates (role icon, quest mark), note prompts. */
-  private drawAtlasLabels(sc: Scene, now: number): void {
+  protected drawAtlasLabels(sc: Scene, now: number): void {
     const atlas = sc.atlas!;
     const self = sc.self;
     for (const l of atlas.lairs.values()) {
       if (l.hidden || !this.visible(l.x + 0.5, l.y + 0.5, 2)) continue;
       const theme = LAIR_THEMES[l.theme];
-      const [x, y] = this.project(l.x + 0.5, l.y + 0.5, (LAIR_TOP[l.theme] ?? 1.2) + 0.3);
+      const [x, y] = this.project(l.x + 0.5, l.y + 0.5, LAIR_TOP[l.theme] + 0.2);
       const danger = `Nguy hiểm ${Math.max(1, Math.min(5, l.danger))}/5`;
       const active = l.status === 'active';
       const pulse = 0.75 + 0.25 * Math.sin(now * 0.004 + l.x);
@@ -2225,14 +2329,6 @@ export class Renderer implements EyeSink {
       if (active && l.total) sub += ` · còn ${l.left ?? l.total}/${l.total}`;
       if (l.inside) sub += ` · 👥 ${l.inside}`;
       this.label(sub, x, y - 2, active ? '#ffc8b8' : '#d8e8c8', 11, 700);
-      if (this.inReach(sc, l.x, l.y)) {
-        const [, by] = this.project(l.x + 1.4, l.y + 1.4, 0);
-        const text = l.claimable ? 'E: nhận rương thưởng' : active ? 'E: vào hang' : 'E: vào hầm ngục';
-        this.label(text, x, by + 12, '#fff2a8', 12, 800);
-      } else if (!active && l.claimable && this.inReach(sc, l.x + 1, l.y + 1)) {
-        const [cx, cy] = this.project(l.x + 1.5, l.y + 1.3, 0.8);
-        this.label('E: nhận rương thưởng', cx, cy, '#fff2a8', 12, 800);
-      }
     }
     // Settlement structures: a bar while damaged, name and cost when close.
     for (const fx of sc.live.fixtures.values()) {
@@ -2252,6 +2348,7 @@ export class Renderer implements EyeSink {
     if (!sc.careHint) {
       let bd = NPC_TALK_RANGE;
       for (const n of atlas.npcs.values()) {
+        if (n.at && !this.world.room) continue;
         const d = Math.hypot(n.x - self.x, n.y - self.y);
         if (d <= bd && !sc.live.down(n.id)) {
           bd = d;
@@ -2260,6 +2357,7 @@ export class Renderer implements EyeSink {
       }
     }
     for (const n of atlas.npcs.values()) {
+      if (n.at && !this.world.room) continue;
       const v = sc.live.view(n);
       if (!this.visible(v.x, v.y, 2)) continue;
       const l = v.live;
@@ -2301,15 +2399,10 @@ export class Renderer implements EyeSink {
         this.label(sc.careHint!.text, x, by + (lying ? 28 : 18), sc.careHint!.ok ? '#fff2a8' : '#ffb0a0', 12, 800);
       }
     }
-    for (const n of atlas.notes.values()) {
-      if (!this.inReach(sc, n.x, n.y)) continue;
-      const [x, y] = this.project(n.x + 0.5, n.y + 0.5, 0.5);
-      this.label(sc.loreRead.has(n.lore) ? 'E: đọc lại ghi chép' : '📜 E: đọc ghi chép', x, y - 8, '#fff2a8', 12, 800);
-    }
   }
 
   /** Small round speech bubble with a state icon, tail down; (x, y) = its center. */
-  private npcBubble(icon: string, x: number, y: number, urgent: boolean, k: number): void {
+  protected npcBubble(icon: string, x: number, y: number, urgent: boolean, k: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = urgent ? '#fff0e8' : '#f4efe2';
     ctx.strokeStyle = urgent ? '#d83a2a' : '#4a4038';
@@ -2325,16 +2418,12 @@ export class Renderer implements EyeSink {
     ctx.textBaseline = 'alphabetic';
   }
 
-  /** Dungeon floor: exit portal and stairs labels, "E" prompts in reach. */
-  private drawDungeonLabels(sc: Scene, d: DungeonView, now: number): void {
+  /** Dungeon floor: exit portal and stairs labels. */
+  protected drawDungeonLabels(d: DungeonView, now: number): void {
     const ex = d.exit;
     if (this.visible(ex.x + 0.5, ex.y + 0.5, 3)) {
       const [x, y] = this.project(ex.x + 0.5, ex.y + 0.5, 1.9);
       this.label('🌀 Lối ra', x, y, '#a8d4ff', 13, 800);
-      if (this.inReach(sc, ex.x, ex.y)) {
-        const [, by] = this.project(ex.x + 1.5, ex.y + 1.5, 0);
-        this.label(d.lair ? 'E: rời ổ quái' : 'E: rời hầm ngục', x, by + 12, '#d8ecff', 12, 800);
-      }
     }
     const st = d.stairs;
     if (st && this.visible(st.x + 0.5, st.y + 0.5, 3)) {
@@ -2342,10 +2431,6 @@ export class Renderer implements EyeSink {
       if (d.cleared) {
         const pulse = 0.8 + 0.2 * Math.sin(now * 0.006);
         this.label(`⬇ Xuống tầng ${d.floor + 1}`, x, y, `rgba(255,${Math.round(214 * pulse)},${Math.round(110 * pulse)},1)`, 14, 800);
-        if (this.inReach(sc, st.x, st.y)) {
-          const [, by] = this.project(st.x + 1.3, st.y + 1.3, 0);
-          this.label(`E: xuống tầng ${d.floor + 1}`, x, by + 12, '#fff2a8', 12, 800);
-        }
       } else {
         this.label('🔒 Cầu thang · hạ Chúa hầm ngục để mở', x, y, '#bdb4c8', 12, 700);
       }
@@ -2353,12 +2438,12 @@ export class Renderer implements EyeSink {
   }
 
   /** The monster is attacking the own house (MonsterState.raid). */
-  private raidsHome(sc: Scene, m: MonsterView): boolean {
+  protected raidsHome(sc: Scene, m: MonsterView): boolean {
     return !!sc.home && m.state.raid === sc.home.id;
   }
 
   /** Bobbing red "⚔ + ▼" over a monster attacking the own house; (x, y) = screen point just above its head. */
-  private drawRaidMarker(x: number, y: number, now: number): void {
+  protected drawRaidMarker(x: number, y: number, now: number): void {
     const ctx = this.ctx;
     const bob = Math.sin(now * 0.008) * 3;
     const pulse = 0.65 + 0.35 * Math.sin(now * 0.012);
@@ -2384,7 +2469,7 @@ export class Renderer implements EyeSink {
    * Edge-of-screen arrows: the boss lair, the own house whenever it is off-screen, and every monster
    * attacking the own home (red, pulsing) so you know where the raid comes from.
    */
-  private drawCompass(sc: Scene): void {
+  protected drawCompass(sc: Scene): void {
     const dg = sc.dungeon;
     if (dg) {
       // Open stairs (or, once the last floor is cleared, the exit) when off-screen.
@@ -2410,7 +2495,7 @@ export class Renderer implements EyeSink {
     }
   }
 
-  private edgeArrow(sc: Scene, wx: number, wy: number, emoji: string, color: string, prefix: string): void {
+  protected edgeArrow(sc: Scene, wx: number, wy: number, emoji: string, color: string, prefix: string): void {
     const ctx = this.ctx;
     const W = this.cssW;
     const H = this.cssH;

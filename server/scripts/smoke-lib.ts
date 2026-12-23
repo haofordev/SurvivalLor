@@ -14,7 +14,12 @@ import {
   PLAYER_SPEED,
   circleHitsTile,
   computePower,
+  furnitureBlocks,
+  furnitureTiles,
   gearStats,
+  houseApron,
+  houseTiles,
+  roomPlacementError,
   talentEffects,
   withPower,
   moveCircle,
@@ -163,6 +168,13 @@ export async function createAccount(admin: Client, username: string, password: s
 
 export type Msg<K extends S2C['t']> = Extract<S2C, { t: K }>;
 
+/** Tiles a building covers: a house its whole footprint. */
+const tilesOf = (b: BuildingState): { x: number; y: number }[] => {
+  if (b.type === 'core') return houseTiles(b);
+  if (b.room) return furnitureBlocks(b.type) ? furnitureTiles(b) : [];
+  return [b];
+};
+
 /** Collision world built from `welcome` and kept current from node / building messages. */
 export class LiveWorld implements CollisionWorld {
   readonly w: number;
@@ -201,9 +213,9 @@ export class LiveWorld implements CollisionWorld {
 
   private setBuilding(b: BuildingState): void {
     const old = this.buildings.get(b.id);
-    if (old) this.bGrid.delete(old.y * this.w + old.x);
+    if (old) for (const t of tilesOf(old)) this.bGrid.delete(t.y * this.w + t.x);
     this.buildings.set(b.id, b);
-    this.bGrid.set(b.y * this.w + b.x, b);
+    for (const t of tilesOf(b)) this.bGrid.set(t.y * this.w + t.x, b);
   }
 
   apply(m: S2C): void {
@@ -219,6 +231,9 @@ export class LiveWorld implements CollisionWorld {
         for (const [k, n] of this.nodes) if (Math.floor(n.x / NODE_CHUNK) === cx && Math.floor(n.y / NODE_CHUNK) === cy) this.nodes.delete(k);
         for (const n of ch.nodes) this.nodes.set(n.y * this.w + n.x, n);
       }
+    } else if (m.t === 'interior') {
+      // The own house grew: a new layout.
+      if (m.terrain) for (let i = 0; i < this.terrain.length; i++) this.terrain[i] = charTerrain(m.terrain[i] ?? '0');
     } else if (m.t === 'terrainPatch') {
       for (const [x, y, t] of m.tiles) if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.terrain[y * this.w + x] = t;
     } else if (m.t === 'building') this.setBuilding(m.b);
@@ -226,7 +241,7 @@ export class LiveWorld implements CollisionWorld {
       const b = this.buildings.get(m.id);
       if (b) {
         this.buildings.delete(m.id);
-        this.bGrid.delete(b.y * this.w + b.x);
+        for (const t of tilesOf(b)) this.bGrid.delete(t.y * this.w + t.x);
       }
     }
   }
@@ -483,4 +498,79 @@ export function tileOccupied(clients: Iterable<Client>, tx: number, ty: number, 
     if (circleHitsTile(c.pos.x, c.pos.y, PLAYER_RADIUS + margin, tx, ty)) return true;
   }
   return false;
+}
+
+// ---------------------------------------------------------------- The player house (interiors 2026-12-23)
+
+/** The room `c` is in (its last welcome), if any. */
+export function roomView(c: Client): Msg<'welcome'>['interior'] {
+  for (let i = c.msgs.length - 1; i >= 0; i--) {
+    const m = c.msgs[i];
+    if (m.t === 'interior') return m.v;
+    if (m.t === 'welcome') return m.interior;
+  }
+  return undefined;
+}
+
+/** Walks to the door of house `h` (default: the own one) and goes in. */
+export async function enterHouse(c: Client, h?: { id: string; x: number; y: number }): Promise<void> {
+  if (roomView(c)) return;
+  const house = h ?? c.world?.buildings.get(c.me?.coreId ?? '');
+  assert(house, `${c.label}: no house to enter`);
+  const a = houseApron(house);
+  await walkNear(c, a.x + 0.5, a.y + 0.5, 1.2);
+  const mark = c.mark();
+  c.send({ t: 'enter', id: house.id });
+  await c.waitFor('welcome', (m) => m.interior?.core === house.id, { since: mark });
+}
+
+/** Walks to the front door inside and leaves. */
+export async function leaveHouse(c: Client): Promise<void> {
+  const v = roomView(c);
+  if (!v) return;
+  await walkNear(c, v.exit.x + 0.5, v.exit.y + 0.5, 1.2);
+  const mark = c.mark();
+  c.send({ t: 'leave' });
+  await c.waitFor('welcome', (m) => !m.interior, { since: mark });
+}
+
+/** Walks next to a piece of furniture. */
+export async function walkToFurniture(c: Client, b: BuildingState): Promise<void> {
+  const tiles = furnitureTiles(b);
+  const path = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => tiles.some((t) => Math.hypot(t.x - tx, t.y - ty) <= 1.5) && !tiles.some((t) => t.x === tx && t.y === ty));
+  assert(path, `${c.label}: no way to the ${b.type}`);
+  await walkPath(c, path);
+}
+
+/** Inside the own house: next to the home chest; returns its id (container messages use it). */
+export async function toHomeChest(c: Client): Promise<string> {
+  await enterHouse(c);
+  const b = [...c.world!.buildings.values()].find((x) => x.type === 'home_chest');
+  assert(b, 'no home chest in the house');
+  await walkToFurniture(c, b);
+  return b.id;
+}
+
+/** Builds or places `type` inside the own house on the first place that fits and stays next to it. The bag must hold its cost. */
+export async function placeInside(c: Client, type: BuildingType, t: 'build' | 'place' = 'build'): Promise<BuildingState> {
+  await enterHouse(c);
+  const v = roomView(c)!;
+  const objs = [...c.world!.buildings.values()];
+  let last = 'no place fits';
+  for (let y = 0; y < c.world!.h; y++) {
+    for (let x = 0; x < c.world!.w; x++) {
+      if (roomPlacementError(v.level ?? 1, v.floor ?? 0, objs, type, x, y, 0)) continue;
+      const tiles = furnitureTiles({ type, x, y, rot: 0 });
+      const path = planPath(c.world!, c.pos.x, c.pos.y, (tx, ty) => tiles.some((q) => Math.hypot(q.x - tx, q.y - ty) <= 2) && !tiles.some((q) => Math.hypot(q.x - tx, q.y - ty) < 1));
+      if (!path) continue;
+      await walkPath(c, path);
+      const mark = c.mark();
+      c.send({ t, type, x, y, rot: 0 } as C2S);
+      const m = await c.waitMatch((q) => (q.t === 'building' && q.b.type === type && q.b.x === x && q.b.y === y) || (q.t === 'toast' && q.level === 'error'), { since: mark, what: `${type} in the house` });
+      if (m.t === 'building') return m.b;
+      last = (m as Msg<'toast'>).text;
+      if (!/đứng ở đó/.test(last)) throw new Error(`${type} in the house: ${last}`);
+    }
+  }
+  throw new Error(`${type} in the house: ${last}`);
 }
