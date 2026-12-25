@@ -495,6 +495,8 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Kiểm tra: typecheck, 42 bộ test-* (mới: test-streaming), check-emoji, smoke đủ 15 phần, thử tải 25 người, Chrome headless (ra vào nhà 25 lần, 24 lần dịch chuyển, bản đồ lớn, nối lại, khởi động lại server, cỡ điện thoại).
 - Hạn chế: CPU và bộ nhớ server không giảm; chưa thử điện thoại thật. Smoke đôi khi hỏng vì bot bị quái giết; test-gods thỉnh thoảng hỏng một bước, có từ trước.
 
+**ĐÃ LÊN SERVER THẬT lúc 14:12 ngày 2026-12-25 (commit `ad8bf89`), người dùng đồng ý:** mọi giai đoạn 1–11. Thế giới bản 7 (ngày 17, 4 nhân vật, 3 nhà) chuyển sang bản 8 không lỗi. Bản sao: `data/backups/manual-pre-v8-{world,config,accounts}-*.json` và `pre-v8-20261225-141213-887.json`. Các dòng "CHƯA lên server thật" ở trên là trạng thái lúc viết.
+
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
 ## Kiến trúc
