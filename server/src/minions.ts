@@ -51,7 +51,7 @@ import { sightClear } from './dungeons';
 import { isCalm } from './hostility';
 import type { Game } from './game';
 import { DODGE_RADIUS, attackRate, behaviorOf, type Host } from './monsterai';
-import { isPassive, monsterRadius, type Monster } from './monsters';
+import { MAX_RADIUS, isPassive, monsterRadius, type Monster } from './monsters';
 import { setAuras, zoneOf, type Player } from './players';
 import { monsterMapOf } from './projectiles';
 import { resourceEvent } from './resource';
@@ -460,7 +460,7 @@ export class MinionSystem {
     const rooted = u.spec.speed <= 0;
     let best: Monster | undefined;
     let bestD = Infinity;
-    for (const m of this.monsters(u.zone)) {
+    for (const m of rooted ? this.monsters(u.zone, u.x, u.y, u.spec.range) : this.monsters(u.zone, p.x, p.y, Math.max(TARGET_LEASH, ATTACK_RANGE))) {
       if (m.hp <= 0 || m.hidden || isPassive(m) || !free(m) || (isCalm(m, now) && m !== u.target)) continue;
       const own = Math.hypot(m.x - p.x, m.y - p.y);
       const gap = Math.hypot(m.x - u.x, m.y - u.y) - monsterRadius(m.kind);
@@ -475,8 +475,8 @@ export class MinionSystem {
     return best;
   }
 
-  private monsters(zone: string | undefined): Iterable<Monster> {
-    return (zone === undefined ? this.game.monsters : this.game.dungeons.monstersOf(zone))?.values() ?? [];
+  private monsters(zone: string | undefined, x: number, y: number, r: number): Monster[] {
+    return (zone === undefined ? this.game.monsters : this.game.dungeons.monstersOf(zone))?.within(x, y, r + MAX_RADIUS) ?? [];
   }
 
   /** `m` hit one of the squad's units a moment ago. */
@@ -528,7 +528,7 @@ export class MinionSystem {
   }
 
   private monstersNear(zone: string | undefined, x: number, y: number, r: number): Monster[] {
-    return [...this.monsters(zone)].filter((m) => m.hp > 0 && !isPassive(m) && Math.hypot(m.x - x, m.y - y) <= r + monsterRadius(m.kind) && this.sight(zone, x, y, m.x, m.y));
+    return this.monsters(zone, x, y, r).filter((m) => m.hp > 0 && !isPassive(m) && Math.hypot(m.x - x, m.y - y) <= r + monsterRadius(m.kind) && this.sight(zone, x, y, m.x, m.y));
   }
 
   private explode(p: Player, u: Unit, k: number, r: number, st?: Hit): void {

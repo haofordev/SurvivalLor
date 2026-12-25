@@ -14,7 +14,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CloseCode, HOTBAR_SIZE, ITEMS, LAYERS, NODES, countItem, insideClaim, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
+import {
+  GROUND_CHUNK, CloseCode, HOTBAR_SIZE, ITEMS, LAYERS, NODES, countItem, insideClaim, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
 import {
   ADMIN_PASSWORD,
   Client,
@@ -152,7 +153,7 @@ async function main(): Promise<void> {
       welcome = await tester.waitFor('welcome');
       const st = await tester.waitFor('status');
       assert(st.open && !st.isAdmin, 'tester status wrong');
-      assert(welcome.terrain.length === welcome.w * (welcome.layer ? LAYERS[welcome.layer].h : welcome.h), 'terrain size mismatch');
+      assert(welcome.terrain === '' && welcome.ground!.length > 8 && welcome.ground!.every(([, t]) => t.length === GROUND_CHUNK ** 2), 'ground chunks');
       assert(welcome.cycleSeconds > 0, 'welcome.cycleSeconds missing');
       const house = welcome.buildings.find((b) => b.id === welcome.me.coreId);
       assert(house && house.type === 'core' && house.owner === 'tester', 'tester has no house in welcome');

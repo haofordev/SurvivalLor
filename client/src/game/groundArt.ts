@@ -34,11 +34,15 @@ const LIGHT: RGB = [255, 244, 206];
 export const darker = (c: RGB, t: number): RGB => mixRgb(c, DARK, t);
 export const lighter = (c: RGB, t: number): RGB => mixRgb(c, LIGHT, t);
 
-export function canvasOf(w: number, h: number): [HTMLCanvasElement, G] {
+/**
+ * A new canvas. `art` = painted once with very many small shapes: drawn by the processor, so the work ends inside the painting
+ * budget (paintClock.ts) instead of piling up at the graphics card and stopping the picture for half a second.
+ */
+export function canvasOf(w: number, h: number, art = false): [HTMLCanvasElement, G] {
   const c = document.createElement('canvas');
   c.width = Math.ceil(w);
   c.height = Math.ceil(h);
-  const g = c.getContext('2d')!;
+  const g = c.getContext('2d', art ? { willReadFrequently: true } : undefined)!;
   g.lineCap = 'round';
   g.lineJoin = 'round';
   return [c, g];

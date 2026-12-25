@@ -309,7 +309,12 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const h = houseFor(mayor);
     const cw = mayor.world!;
     // The north side first, from outside; then the rest from the apron (BUILD_RANGE does not reach over the house).
-    await walkNear(mayor, h.x + 0.5, h.y - 3.5, 2.2);
+    {
+      // not on the wall line itself: with trees around it the mayor would wall itself in
+      const path = planPath(cw, mayor.pos.x, mayor.pos.y, (x, y) => y < h.y - 3 && y >= h.y - 5 && Math.abs(x - h.x) <= 1);
+      assert(path, 'no way to the north side');
+      await walkPath(mayor, path);
+    }
     const tiles: { x: number; y: number }[] = [];
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === 3) tiles.push({ x: h.x + dx, y: h.y + dy });
     inner = houseApron(h);

@@ -11,6 +11,7 @@
 import { FLAT_FURNITURE, NODE_CHUNK, WALL_FURNITURE, charTerrain, furnitureBlocks, furnitureTiles, houseTiles, LAYERS, MAP_H, Terrain } from '../../../shared/index';
 import type { BuildingState, BuildingType, ClaimCore, CollisionWorld, InteriorView, LayerId, NodeKind, NodeState, SiteBuilding } from '../../../shared/index';
 import { tileHash } from '../util/color';
+import type { GroundStore } from './groundStore';
 
 /** Tile rectangle, x1 / y1 exclusive. */
 export interface TileWindow {
@@ -62,7 +63,8 @@ export class ClientWorld implements CollisionWorld {
   /** The part of the grid that is known and drawn. */
   readonly win: TileWindow;
 
-  constructor(w: number, h: number, terrain: string, layer?: LayerId) {
+  /** `ground`: the streamed open world; its arrays are used as they are. Without it `terrain` holds the whole map (rooms, dungeons). */
+  constructor(w: number, h: number, terrain: string, layer?: LayerId, readonly ground: GroundStore | null = null) {
     this.w = w;
     this.h = h;
     this.chunksW = Math.ceil(w / NODE_CHUNK);
@@ -71,6 +73,15 @@ export class ClientWorld implements CollisionWorld {
     this.layer = layer ?? (tall ? 'surface' : null);
     const L = this.layer && tall ? LAYERS[this.layer] : null;
     const win = (this.win = L ? { x0: L.x, y0: L.y, x1: Math.min(w, L.x + L.w), y1: Math.min(h, L.y + L.h) } : { x0: 0, y0: 0, x1: w, y1: h });
+    // indexed by tile like the terrain; far down the grid a plain array would be megabytes of holes, so those stay sparse
+    const cells = win.y0 > 0 ? 0 : win.y1 * w;
+    this.nodeGrid = new Array<NodeState | undefined>(cells);
+    this.buildingGrid = new Array<BuildingState | undefined>(cells);
+    if (ground) {
+      this.terrain = ground.terrain;
+      this.hash = ground.hash;
+      return;
+    }
     this.terrain = new Uint8Array(n);
     this.hash = new Float32Array(n);
     if (L) this.terrain.fill(openLayer(this.layer!) ? Terrain.Chasm : Terrain.Mountain);
@@ -83,10 +94,6 @@ export class ClientWorld implements CollisionWorld {
       }
     }
     for (let y = Math.max(0, win.y0 - 40); y < Math.min(h, win.y1 + 40); y++) for (let x = 0; x < w; x++) this.hash[y * w + x] = tileHash(x, y);
-    // indexed by tile like the terrain; far down the grid a plain array would be megabytes of holes, so those stay sparse
-    const cells = win.y0 > 0 ? 0 : win.y1 * w;
-    this.nodeGrid = new Array<NodeState | undefined>(cells);
-    this.buildingGrid = new Array<BuildingState | undefined>(cells);
   }
 
   /** Turns this world into a room (or updates the view of the same room: rights, light, level). */
@@ -152,7 +159,8 @@ export class ClientWorld implements CollisionWorld {
   /** Changes one tile (S2C terrainPatch). */
   setTerrain(tx: number, ty: number, t: number): void {
     if (!this.inBounds(tx, ty)) return;
-    this.terrain[ty * this.w + tx] = t;
+    if (this.ground) this.ground.set(tx, ty, t);
+    else this.terrain[ty * this.w + tx] = t;
     this.terrainVersion++;
   }
 
@@ -204,6 +212,17 @@ export class ClientWorld implements CollisionWorld {
     if (old) for (const id of [...old]) this.removeNode(id);
     this.chunks.set(c, new Set());
     for (const n of nodes) this.setNode(n);
+  }
+
+  /** The server forgot these chunks (S2C nodeChunks.drop): their nodes and buildings go, except houses and `own` ones, which it keeps sending. */
+  dropChunks(list: readonly number[], own: string): void {
+    const gone = new Set(list);
+    for (const c of list) {
+      const ids = this.chunks.get(c);
+      if (ids) for (const id of [...ids]) this.removeNode(id);
+      this.chunks.delete(c);
+    }
+    for (const b of [...this.buildings.values()]) if (b.type !== 'core' && b.owner !== own && gone.has(this.chunkOf(b.x, b.y))) this.removeBuilding(b.id);
   }
 
   setBuilding(b: BuildingState): void {

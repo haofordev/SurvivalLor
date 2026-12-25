@@ -489,6 +489,12 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 
 **Tối ưu hiệu năng (giai đoạn 11):** việc kế tiếp, nguyên văn ở `docs/OPTIMIZATION_SPEC.md` (người dùng: "when we finish all of those"). Từ 10:55 ngày 2026-12-23 người dùng yêu cầu làm lần lượt từng phần, không chạy nhiều agent.
 
+**Tối ưu, tải thế giới theo mảnh (giai đoạn 11): xong, đã kiểm tra ngày 2026-12-25; đã push lên `ether`; CHƯA lên server thật.**
+- Kiến trúc, cấu hình, số đo trước và sau: `docs/STREAMING.md`; hằng số ở `shared/streaming.ts`. File thế giới không đổi. Giao thức đổi (client game nối `?lean=1`), nên server và client phải lên cùng lúc, mọi người F5.
+- Quy tắc khi sửa: thêm trường vào `PlayerState`, `MonsterState`, `NpcLive`, `SelfState` thì tự được gửi khi thay đổi; ảnh vẽ sẵn mới phải đi qua `paintClock` và `bake()`; công trình của người khác ở xa thì client không biết.
+- Kiểm tra: typecheck, 42 bộ test-* (mới: test-streaming), check-emoji, smoke đủ 15 phần, thử tải 25 người, Chrome headless (ra vào nhà 25 lần, 24 lần dịch chuyển, bản đồ lớn, nối lại, khởi động lại server, cỡ điện thoại).
+- Hạn chế: CPU và bộ nhớ server không giảm; chưa thử điện thoại thật. Smoke đôi khi hỏng vì bot bị quái giết; test-gods thỉnh thoảng hỏng một bước, có từ trước.
+
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 
 ## Kiến trúc
@@ -529,6 +535,7 @@ npm run smoke -w server   # smoke test headless (cổng 3999, data tạm)
 npm run test-world -w server  # test bản đồ, vùng, ổ quái, rương báu (không cần server, ~3 giây)
 npm run test-rules -w server  # test màn sương, ổ quái + Chúa ổ, vùng an toàn ngày 1–2, cung (không cần server, <1 giây)
 npm run test-house -w server; npm run test-rooms -w server   # nhà, phòng, nội thất, NPC trong nhà
+npm run test-streaming -w server  # tải theo mảnh, snapshot phần thay đổi, quái ngủ
 npm run test-dungeon -w server  # test hầm ngục + trang bị (không cần server, ~1 giây; thêm seed: npx tsx scripts/test-dungeon.ts 1 2 3)
 npm run class-doc -w server     # ghi lại docs/CLASSES.md từ shared/class
 npm run class-balance -w server # bảng sát thương từng lớp

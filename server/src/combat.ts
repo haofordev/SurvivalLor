@@ -8,6 +8,7 @@
  * - damagePlayer: defense → minionShare → absorb shield → hp. A hit the shield takes completely is not a hit (no statuses, no `hurt`).
  * - Elite / champion kill rewards are here: more XP, coins, a chance of a rolled weapon / gear piece.
  */
+import { SpatialMap } from './spatial';
 import { submerged } from './breath';
 import {
   UNDERWATER_LIGHTNING,
@@ -65,7 +66,7 @@ import { houseChanged } from './playerHouse';
 import { untouchable } from './protection';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { monsterRadius, type Monster } from './monsters';
+import { MAX_RADIUS, monsterRadius, type Monster } from './monsters';
 import { usableHeld, zoneOf, type Player } from './players';
 import { wearArmor } from './durability';
 import { isBackstab, sunderOf, weaponElement } from './weaponTraits';
@@ -130,9 +131,9 @@ export function monsterArmor(m: Monster): number {
 }
 
 /** The monster map of the player's own map (dungeon floor or open world). */
-export function monstersOfPlayer(game: Game, p: Player): Map<string, Monster> {
+export function monstersOfPlayer(game: Game, p: Player): SpatialMap<Monster> {
   const z = zoneOf(p);
-  return (z ? game.dungeons.monstersOf(z) : game.monsters) ?? new Map();
+  return (z ? game.dungeons.monstersOf(z) : game.monsters) ?? new SpatialMap();
 }
 
 export interface PlayerHitOpts {
@@ -194,7 +195,7 @@ function conditionMult(game: Game, p: Player, t: Monster | undefined): number {
     minions: minionsOf(game, p).length,
     near: (r) => {
       let n = 0;
-      for (const m of monstersOfPlayer(game, p).values()) if (m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= r + monsterRadius(m.kind)) n++;
+      for (const m of monstersOfPlayer(game, p).within(p.x, p.y, r + MAX_RADIUS)) if (m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= r + monsterRadius(m.kind)) n++;
       return n;
     },
   });
@@ -308,7 +309,7 @@ export function knockbackHit(game: Game, m: Monster, x: number, y: number, dist:
 export function resourceBurst(game: Game, p: Player, b: { mult: number; radius: number; status?: { id: StatusId; dur: number; power: number } }): void {
   const type = (['melee', 'ranged', 'magic'] as const).reduce((x, y) => (typeMult(p.power, y) > typeMult(p.power, x) ? y : x));
   game.sendNear(p.x, p.y, { t: 'fx', kind: 'burst', x: round2(p.x), y: round2(p.y), r: b.radius }, zoneOf(p));
-  for (const m of [...monstersOfPlayer(game, p).values()]) {
+  for (const m of monstersOfPlayer(game, p).within(p.x, p.y, b.radius + MAX_RADIUS)) {
     if (m.hp <= 0 || Math.hypot(m.x - p.x, m.y - p.y) > b.radius + monsterRadius(m.kind)) continue;
     const hit = playerHit(game, p, b.mult, undefined, { type, target: m, magicBase: type === 'magic', skill: true });
     landHit(game, p, m, hit, { skill: true });

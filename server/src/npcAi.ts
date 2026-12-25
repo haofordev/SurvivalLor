@@ -21,6 +21,7 @@ import {
   NODES,
   NPC_AI,
   NPC_CORNERED_RANGE,
+  NPC_FULL_LEAVE,
   NPC_FULL_RANGE,
   NPC_HEAL_BELOW,
   NPC_HEAL_COOLDOWN,
@@ -510,6 +511,17 @@ export class NpcAiSystem {
 
   // ---------------------------------------------------------------- Tick
 
+  /** For the developer overlay. */
+  stats(): { all: number; full: number } {
+    let all = 0;
+    let full = 0;
+    for (const s of this.settlements) {
+      all += s.npcs.length;
+      if (s.full) full += s.npcs.length;
+    }
+    return { all, full };
+  }
+
   update(dt: number): void {
     if (!this.settlements.length) return;
     const game = this.game;
@@ -528,7 +540,7 @@ export class NpcAiSystem {
       if (hidden) continue;
       if (now >= s.nextScan) {
         s.nextScan = now + NPC_AI.threatInterval;
-        s.full = !!this.raids.at(s.id) || players.some((p) => Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy) <= s.plan.r + NPC_FULL_RANGE && sameLayer(p.x, p.y, s.plan.cx, s.plan.cy));
+        s.full = !!this.raids.at(s.id) || players.some((p) => Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy) <= s.plan.r + NPC_FULL_RANGE + (s.full ? NPC_FULL_LEAVE : 0) && sameLayer(p.x, p.y, s.plan.cx, s.plan.cy));
         if (s.full) {
           s.grid.refresh(now);
           this.scan(s);
@@ -576,9 +588,9 @@ export class NpcAiSystem {
     const { cx, cy, r } = s.plan;
     const list: Monster[] = [];
     const { post } = s.plan.npcs[0]!;
-    for (const m of this.game.monsters.values()) {
+    for (const m of this.game.monsters.within(cx, cy, r + NPC_AI.threatRange)) {
       if (m.leaving || m.hidden || isPassive(m) || isCalm(m, this.now)) continue;
-      if (Math.hypot(m.x - cx, m.y - cy) > r + NPC_AI.threatRange || !sameLayer(m.x, m.y, cx, cy)) continue;
+      if (!sameLayer(m.x, m.y, cx, cy)) continue;
       // A melee monster shut off by water or rock is no danger (it would keep the place alarmed for ever).
       if (!MONSTERS[m.kind].ranged && s.grid.free(m.x, m.y) && (s.grid.field(post.x, post.y)?.[s.grid.index(m.x, m.y)] ?? 0) < 0) continue;
       list.push(m);

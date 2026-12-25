@@ -129,13 +129,13 @@ export class NpcSystem {
   /** NPCs of locations known to p (with p's quest marks); in a room only those inside it, in its coordinates. */
   views(p: Player): NpcState[] {
     if (p.dungeon) return this.ai.inRoom(p.dungeon.id).map((n) => this.state(n.places.site, p));
-    return [...this.known(p).filter((n) => this.game.layers.sees(p, n)), ...(this.game.diplomacy?.npcViews(p) ?? [])];
+    return [...this.known(p, (n) => this.game.layers.sees(p, this.outdoor(n))), ...(this.game.diplomacy?.npcViews(p) ?? [])];
   }
 
   /** NPCs of the known places of every layer (outdoor positions). */
-  known(p: Player): NpcState[] {
+  known(p: Player, where?: (n: NpcSite) => boolean): NpcState[] {
     return this.sites()
-      .filter((n) => this.game.explore.knows(p, this.locOf(n)))
+      .filter((n) => (!where || where(n)) && this.game.explore.knows(p, this.locOf(n)))
       .map((n) => (this.hidden(n) ? { ...this.state(n, p), gone: true as const } : this.state(n, p)));
   }
 

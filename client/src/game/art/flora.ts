@@ -5,6 +5,7 @@
  */
 import type { NodeKind } from '../../../../shared/index';
 import { rng } from '../../util/color';
+import { bake, paintClock } from '../paintClock';
 import { blade, canvasOf, css, darker, lighter, mixRgb } from '../groundArt';
 import type { RGB, ZonePaletteName } from '../zonePalette';
 import { branch, crown, crystal, facets, foot, leaf, ramp, rockRings, trunk, type Blob, type G, type Leaf, type R, type V3 } from './floraKit';
@@ -51,8 +52,13 @@ const SIZE: Partial<Record<NodeKind, [h: number, shadow: number, bw: number, bh:
 const cache = new Map<string, FloraSprite>();
 const VARIANTS = 6;
 
-/** The sprite of a node; hash 0..1 picks the variant. Only for kinds in SIZE (the small herbs are pixel props). */
-export function floraSprite(kind: NodeKind, hash: number, pal: ZonePaletteName): FloraSprite {
+/** Shadow radius of a node on the ground. */
+export const floraShadow = (kind: NodeKind): number => (SIZE[kind] ?? SIZE.rock!)[1];
+
+/**
+ * The sprite of a node; hash 0..1 picks the variant. While this frame has no painting time left another variant stands in,
+ * or null when none is painted yet. Only for kinds in SIZE (the small herbs are pixel props). */
+export function floraSprite(kind: NodeKind, hash: number, pal: ZonePaletteName): FloraSprite | null {
   const [h, sh, bw, bh] = SIZE[kind] ?? SIZE.rock!;
   for (const base of [`nodes/${kind}_${pal}`, `nodes/${kind}`]) {
     const files = artVariants(base);
@@ -70,10 +76,19 @@ export function floraSprite(kind: NodeKind, hash: number, pal: ZonePaletteName):
   const v = Math.floor(hash * VARIANTS) % VARIANTS;
   const key = `${kind}|${pal}|${v}`;
   let s = cache.get(key);
+  if (!s && !paintClock.room()) {
+    paintClock.missed();
+    for (let i = 1; i < VARIANTS; i++) {
+      const other = cache.get(`${kind}|${pal}|${(v + i) % VARIANTS}`);
+      if (other) return other;
+    }
+    return null;
+  }
   if (!s) {
+    const t0 = performance.now();
     const W = kind === 'elder_tree' ? 2.6 : kind === 'tree' ? 1.9 : kind === 'ambrosia_tree' ? 1.6 : 1.2;
     const H = h + 0.35;
-    const [c, g] = canvasOf(W * P, H * P);
+    const [c, g] = canvasOf(W * P, H * P, true);
     g.translate((W / 2) * P, (H - 0.2) * P);
     g.scale(P / 100, P / 100); // paint in 1/100 view units
     const out: FloraOut = { glow: [] };
@@ -83,6 +98,8 @@ export function floraSprite(kind: NodeKind, hash: number, pal: ZonePaletteName):
     else paint(g, kind, pal, v, r, glow);
     s = { c, x: -W / 2, y: -(H - 0.2), w: W, h: H, bw, bh, sh, glow: glow.length ? glow : undefined, sway: out.sway, light: out.light };
     cache.set(key, s);
+    bake(c);
+    paintClock.add(performance.now() - t0);
   }
   return s;
 }

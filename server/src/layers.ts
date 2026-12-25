@@ -212,7 +212,8 @@ export class LayerSystem {
     this.game.send(s, {
       t: 'mapLayer',
       layer,
-      terrain: m.have === true ? '' : game.world.layerTerrain(layer),
+      terrain: s.lean || m.have === true ? '' : game.world.layerTerrain(layer),
+      ...(s.lean ? { ground: game.nodeStream.groundExplored(s, layer, game.explore.union(p)) } : {}),
       explored: game.explore.exploredFor(p),
       locations: game.explore.knownLocations(p).filter(here),
       lairs: game.explore.lairViews(p).filter(here),

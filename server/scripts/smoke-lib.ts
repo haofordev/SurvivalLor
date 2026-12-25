@@ -7,6 +7,10 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import {
+  LeanStatics,
+  SnapDecoder,
+  eachGroundTile,
+  type GroundChunk,
   NODE_CHUNK,
   LAYERS,
   charTerrain,
@@ -185,16 +189,29 @@ export class LiveWorld implements CollisionWorld {
   readonly nodes = new Map<number, NodeState>();
   readonly buildings = new Map<string, BuildingState>();
   private readonly bGrid = new Map<number, BuildingState>();
+  /** Account name of the receiver. */
+  own = '';
 
-  constructor(wel: Msg<'welcome'>) {
+  /** `ground`: the open-world terrain this connection was sent so far (lean clients get every chunk once). */
+  constructor(wel: Msg<'welcome'>, ground?: Uint8Array) {
     this.w = wel.w;
     this.h = wel.h;
     // Open world: only the rows of the receiver's layer come along; the rest is rock, as in the client.
-    this.terrain = new Uint8Array(wel.w * wel.h).fill(Terrain.Mountain);
+    this.terrain = wel.ground && ground?.length === wel.w * wel.h ? ground : new Uint8Array(wel.w * wel.h).fill(Terrain.Mountain);
+    for (const g of wel.ground ?? []) this.setGround(g);
     const from = wel.layer ? LAYERS[wel.layer].y * wel.w : 0;
     for (let i = 0; i < wel.terrain.length; i++) this.terrain[from + i] = charTerrain(wel.terrain[i]!);
     for (const n of wel.nodes) this.nodes.set(n.y * this.w + n.x, n);
     for (const b of wel.buildings) this.setBuilding(b);
+  }
+
+  private setGround(g: GroundChunk): void {
+    eachGroundTile(this.w, g, (x, y, c) => (this.terrain[y * this.w + x] = charTerrain(c)));
+  }
+
+  /** The terrain of the open world, to hand to the next one. */
+  get ground(): Uint8Array {
+    return this.terrain;
   }
 
   terrainAt(x: number, y: number): Terrain {
@@ -233,7 +250,16 @@ export class LiveWorld implements CollisionWorld {
         const cy = Math.floor(ch.c / cols);
         for (const [k, n] of this.nodes) if (Math.floor(n.x / NODE_CHUNK) === cx && Math.floor(n.y / NODE_CHUNK) === cy) this.nodes.delete(k);
         for (const n of ch.nodes) this.nodes.set(n.y * this.w + n.x, n);
+        for (const b of ch.b ?? []) this.setBuilding(b);
       }
+      // Dropped: nodes and strangers' buildings there (houses and own ones stay known).
+      for (const c of m.drop ?? []) {
+        const at = (o: { x: number; y: number }): boolean => Math.floor(o.y / NODE_CHUNK) * cols + Math.floor(o.x / NODE_CHUNK) === c;
+        for (const [k, n] of this.nodes) if (at(n)) this.nodes.delete(k);
+        for (const b of [...this.buildings.values()]) if (at(b) && b.type !== 'core' && b.owner !== this.own) this.apply({ t: 'buildingGone', id: b.id });
+      }
+    } else if (m.t === 'ground') {
+      for (const g of m.chunks) this.setGround(g);
     } else if (m.t === 'interior') {
       // The own house grew: a new layout.
       if (m.terrain) for (let i = 0; i < this.terrain.length; i++) this.terrain[i] = charTerrain(m.terrain[i] ?? '0');
@@ -263,6 +289,11 @@ export class Client {
   private waiters: ((m: S2C) => boolean)[] = [];
   private closeWaiters: (() => void)[] = [];
 
+  private name = '';
+  private ground: Uint8Array | undefined;
+  private readonly decoder = new SnapDecoder();
+  private readonly statics = new LeanStatics();
+
   private constructor(
     readonly ws: WebSocket,
     readonly label: string,
@@ -274,10 +305,16 @@ export class Client {
       } catch {
         return;
       }
+      // Like the game client: snapshots come as differences, terrain in chunks (shared/streaming.ts).
+      if (msg.t === 'sd') msg = this.decoder.apply(msg);
+      if (msg.t === 'status') this.name = msg.username;
       if (msg.t === 'welcome') {
+        msg = this.statics.fill(msg);
         this.me = msg.me;
         this.pos = { x: msg.x, y: msg.y };
-        this.world = new LiveWorld(msg);
+        this.world = new LiveWorld(msg, this.ground);
+        this.world.own = this.name;
+        if (msg.ground) this.ground = this.world.ground;
       } else if (msg.t === 'snap') {
         this.me = msg.me;
         this.lastSnap = msg;
@@ -296,7 +333,7 @@ export class Client {
   /** Characters start classless ("Người sống sót") and can hit and gather; a class comes from a class scroll. */
   static open(token: string, label = ''): Promise<Client> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`);
+      const ws = new WebSocket(`${WS_URL}?lean=1&token=${encodeURIComponent(token)}`);
       const c = new Client(ws, label);
       ws.once('open', () => resolve(c));
       ws.once('error', reject);
@@ -325,7 +362,7 @@ export class Client {
       };
       const timer = setTimeout(() => {
         this.waiters = this.waiters.filter((w) => w !== waiter);
-        reject(new Error(`${this.label ? `${this.label}: ` : ''}timed out waiting for ${opts.what ?? 'message'}`));
+        reject(new Error(`${this.label ? `${this.label}: ` : ''}timed out waiting for ${opts.what ?? 'message'} (last: ${this.recent()})`));
       }, opts.timeout ?? 5000);
       this.waiters.push(waiter);
     });
@@ -340,8 +377,17 @@ export class Client {
   }
 
   /** Next snapshot whose own state satisfies `pred`. */
+  /** The last messages besides snapshots (failure messages). */
+  private recent(): string {
+    return this.msgs.filter((m) => m.t !== 'snap').slice(-6).map((m) => (m.t === 'toast' ? `toast: ${m.text}` : m.t)).join(', ');
+  }
+
   waitMe(pred: (me: SelfState) => boolean, opts: { since?: number; timeout?: number } = {}): Promise<SelfState> {
-    return this.waitFor('snap', (s) => pred(s.me), { since: opts.since ?? this.mark(), timeout: opts.timeout }).then((s) => s.me);
+    const at = opts.since ?? this.mark();
+    return this.waitFor('snap', (s) => pred(s.me), { since: at, timeout: opts.timeout }).then((s) => s.me, (e: Error) => {
+      const n = this.msgs.slice(at).filter((m) => m.t === 'snap').length;
+      throw new Error(`${e.message} (${n} came; goal ${this.me?.goal}, built ${this.me?.built}, hp ${this.me?.hp}) wanted ${String(pred)}`);
+    });
   }
 
   waitClose(timeout = 5000): Promise<{ code: number; reason: string }> {
@@ -485,12 +531,27 @@ export async function walkPath(c: Client, path: { x: number; y: number }[]): Pro
   return sent;
 }
 
+/** The tiles around a point as the client knows them (failure messages): @ client, X goal, T node, B building, # blocked. */
+function sketch(c: Client, px: number, py: number): string {
+  const cw = c.world!;
+  const rows: string[] = [];
+  for (let y = Math.floor(py) - 9; y <= py + 6; y++) {
+    let row = '';
+    for (let x = Math.floor(px) - 10; x <= px + 10; x++) {
+      const here = (o: { x: number; y: number }): boolean => Math.floor(o.x) === x && Math.floor(o.y) === y;
+      row += here(c.pos) ? '@' : here({ x: px, y: py }) ? 'X' : cw.nodeAt(x, y) ? 'T' : cw.buildingAt(x, y) ? 'B' : tileBlocked(cw, x, y, false) ? '#' : '.';
+    }
+    rows.push(row);
+  }
+  return rows.join('\n');
+}
+
 /** Walks to the nearest walkable tile whose center is within `r` of (px, py). */
 export async function walkNear(c: Client, px: number, py: number, r: number): Promise<number> {
   assert(c.world, 'client has no world');
   if (Math.hypot(c.pos.x - px, c.pos.y - py) <= r) return 0;
   const path = planPath(c.world, c.pos.x, c.pos.y, (tx, ty) => Math.hypot(tx + 0.5 - px, ty + 0.5 - py) <= r);
-  assert(path, `${c.label}: no path to ${px.toFixed(1)},${py.toFixed(1)}`);
+  assert(path, `${c.label}: no path from ${c.pos.x.toFixed(1)},${c.pos.y.toFixed(1)} to ${px.toFixed(1)},${py.toFixed(1)}\n${sketch(c, px, py)}`);
   return walkPath(c, path);
 }
 

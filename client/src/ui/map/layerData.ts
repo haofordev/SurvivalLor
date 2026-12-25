@@ -2,12 +2,13 @@
  * What the client knows about each layer, kept in a module variable because Game (and the Minimap) is rebuilt at every layer change. The
  * layer the player is on registers its live atlas; the others are asked for with C2S mapLayer while the big map is open.
  */
-import { EXPLORE_CELL, LAYERS, LAYER_ORDER, LAYER_REGIONS, WORLD_H, WORLD_W, ZONES, charTerrain, decodeBits } from '../../../../shared/index';
+import { EXPLORE_CELL, LAYERS, LAYER_ORDER, LAYER_REGIONS, WORLD_H, WORLD_W, ZONES, decodeBits } from '../../../../shared/index';
 import type { BuildingState, C2S, Landmark, LayerId, QuestView, S2C, SiteBuilding } from '../../../../shared/index';
+import { groundStore } from '../../game/groundStore';
 import type { ClientAtlas } from '../atlasUi';
 import type { MapScene } from '../minimap';
 import type { Rect } from './cam';
-import { Fog, layerRect, renderSketch, renderTerrain } from './terrainImage';
+import { Fog, layerRect, renderSketch } from './terrainImage';
 
 export type MapLayerMsg = Extract<S2C, { t: 'mapLayer' }>;
 
@@ -54,6 +55,11 @@ export function layered(sc: MapScene): boolean {
   return !sc.dungeon && !!sc.world.layer && sc.world.h >= WORLD_H;
 }
 
+/** Paints map pictures that wait (new ground) for at most `ms`. */
+export function paintMaps(ms: number): void {
+  if (groundStore()?.paintMaps(ms)) dataVersion++;
+}
+
 /** Called by the Minimap of every new Game. */
 export function rememberLive(sc: MapScene, base: HTMLCanvasElement, fog: Fog): void {
   // Another account, or the clock went back (the world was reset): nothing cached is true any more.
@@ -61,6 +67,7 @@ export function rememberLive(sc: MapScene, base: HTMLCanvasElement, fog: Fog): v
   if (sc.username !== owner || t < clock - 0.01) entries.clear();
   owner = sc.username;
   clock = t;
+  liveAsked = -1e9;
   const layer = sc.world.layer;
   if (!layered(sc) || !layer || !sc.atlas) return;
   entries.set(layer, {
@@ -107,15 +114,10 @@ export function storeLayer(m: MapLayerMsg, live: LayerId | null): void {
   if (asked?.layer === m.layer) asked = null;
   if (m.layer === live) return; // the live atlas is fresher
   const old = entries.get(m.layer);
-  if (!m.terrain && !old) return;
+  // the ground itself is in the store already (net/socket.ts)
+  const base = groundStore()?.mapOf(m.layer);
+  if (!base) return;
   const win = layerRect(m.layer);
-  let base = old?.base;
-  if (m.terrain) {
-    const n = WORLD_W * (win.y1 - win.y0);
-    const terrain = new Uint8Array(n);
-    for (let i = 0; i < n; i++) terrain[i] = charTerrain(m.terrain[i] ?? '7');
-    base = renderTerrain({ w: WORLD_W, h: WORLD_H, terrain, y0: win.y0, win, layer: m.layer });
-  }
   const atlas = emptyAtlas();
   atlas.version = ++dataVersion;
   atlas.explored = decodeBits(m.explored, atlas.explored.length);
@@ -128,7 +130,7 @@ export function storeLayer(m: MapLayerMsg, live: LayerId | null): void {
   entries.set(m.layer, {
     layer: m.layer,
     win,
-    base: base!,
+    base,
     fog: new Fog(win, WORLD_W),
     atlas,
     sites: m.sites ?? old?.sites ?? [],
@@ -142,6 +144,12 @@ export function storeLayer(m: MapLayerMsg, live: LayerId | null): void {
 /** The open map wants these layers, most wanted first: asks for one at a time. */
 export function wantLayers(list: LayerId[], live: LayerId | null, send: (m: C2S) => void): void {
   const now = performance.now();
+  // the explored ground of the own layer beyond what was streamed around the player
+  if (live && now - liveAsked > STALE_MS && now - lastSend >= GAP_MS) {
+    liveAsked = lastSend = now;
+    send({ t: 'mapLayer', layer: live, have: true });
+    return;
+  }
   if (asked && now - asked.at < (entries.has(asked.layer) ? RETRY_MS * 2 : RETRY_MS)) return;
   if (now - lastSend < GAP_MS) return;
   for (const l of list) {
@@ -160,6 +168,7 @@ export function wantLayers(list: LayerId[], live: LayerId | null, send: (m: C2S)
   }
 }
 let lastSend = -1e9;
+let liveAsked = -1e9;
 
 /** Layers worth knowing for the overview: those whose easiest region this level can enter, and any with an attuned waystone. */
 export function reachable(sc: MapScene): LayerId[] {

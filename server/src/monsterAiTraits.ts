@@ -192,9 +192,8 @@ export function onMonsterHurt(game: Game, m: Monster, key: string): void {
 export function alertPackmates(host: Host, m: Monster, p: Player): void {
   if (!m.packId) return;
   const now = host.game.world.simTime;
-  for (const o of host.monsters()) {
+  for (const o of host.near(m.x, m.y, PACK_ALERT_RANGE)) {
     if (o === m || o.packId !== m.packId || o.hp <= 0 || (o.packKey && (o.packUntil ?? 0) > now)) continue;
-    if (Math.hypot(o.x - m.x, o.y - m.y) > PACK_ALERT_RANGE) continue;
     o.packKey = p.key;
     o.packUntil = now + PROVOKE_SEC / 2;
     if (MONSTERS[o.kind].behavior === 'neutral') provoke(host.game, o, p.key);
@@ -629,9 +628,8 @@ function tryHeal(host: Host, m: Monster, now: number): void {
   m.nextHeal ??= now + h.every * 0.5;
   if (now < m.nextHeal) return;
   let best: Monster | null = null;
-  for (const o of host.monsters()) {
+  for (const o of host.near(m.x, m.y, h.r)) {
     if (o.hp <= 0 || o.hp >= o.maxHp * HEAL_BELOW || MONSTERS[o.kind].behavior === 'static') continue;
-    if (Math.hypot(o.x - m.x, o.y - m.y) > h.r) continue;
     if (!best || o.hp / o.maxHp < best.hp / best.maxHp) best = o;
   }
   m.nextHeal = now + (best ? h.every : 1);

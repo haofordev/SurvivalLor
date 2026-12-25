@@ -4,7 +4,7 @@
  */
 import { EXPLORE_CELL, LAYERS, LAYER_REGIONS, Terrain, ZONES, ZONE_ORDER, getBit } from '../../../../shared/index';
 import type { LayerId, ZoneId } from '../../../../shared/index';
-import { PALETTES, ZONE_TERRAIN_MAP, zoneColor, zoneGrid } from '../../game/zonePalette';
+import { PALETTES, ZONE_TERRAIN_MAP, zoneColor } from '../../game/zonePalette';
 import { tileHash } from '../../util/color';
 import type { RGB, Rect } from './cam';
 
@@ -39,30 +39,59 @@ const WALLS = new Set<number>([Terrain.Mountain, Terrain.Crystal, Terrain.RootWa
 export interface TerrainSrc {
   w: number;
   h: number;
-  /** Terrain codes, full rows from row `y0` on. */
+  /** Terrain codes of the whole grid. */
   terrain: Uint8Array;
-  y0: number;
-  win: Rect;
-  layer: LayerId | null;
+  /** ZONE_ORDER index per tile (surface only), null = no zones. */
+  zones: Uint8Array | null;
+  /** Streamed ground: is this tile known? */
+  knows?(tx: number, ty: number): boolean;
 }
 
-export function renderTerrain(src: TerrainSrc): HTMLCanvasElement {
-  const { win, terrain: ter, y0, layer } = src;
+/** A picture of the terrain of one layer (or a whole small map), painted in rectangles. */
+export interface TerrainMap {
+  canvas: HTMLCanvasElement;
+  win: Rect;
+  layer: LayerId | null;
+  /** Px per tile: big maps get fewer (768² × 2² px ≈ 9 MB). */
+  K: number;
+}
+
+/** What a tile's color depends on: tiles up to this far. */
+export const MAP_MARGIN = 3;
+
+export function mapCanvas(layer: LayerId | null, win: Rect = layerRect(layer ?? 'surface')): TerrainMap {
   const W = win.x1 - win.x0;
   const H = win.y1 - win.y0;
-  // px per tile: big maps get fewer (768² × 2² px ≈ 9 MB)
   const K = Math.max(W, H) > 512 ? 2 : 4;
-  const c = document.createElement('canvas');
-  c.width = W * K;
-  c.height = H * K;
-  const g = c.getContext('2d');
-  if (!g) return c;
+  const canvas = document.createElement('canvas');
+  canvas.width = W * K;
+  canvas.height = H * K;
+  return { canvas, win, layer, K };
+}
+
+/** A whole small map at once (dungeon and lair floors, old worlds). */
+export function renderTerrain(src: TerrainSrc, win: Rect, layer: LayerId | null): HTMLCanvasElement {
+  const m = mapCanvas(layer, win);
+  paintTerrain(m, src, win);
+  return m.canvas;
+}
+
+/** Paints the known tiles of a rectangle of the grid. */
+export function paintTerrain(m: TerrainMap, src: TerrainSrc, rect: Rect): void {
+  const { layer, K } = m;
+  const { terrain: ter } = src;
+  const full = m.win;
+  const win: Rect = { x0: Math.max(full.x0, rect.x0), y0: Math.max(full.y0, rect.y0), x1: Math.min(full.x1, rect.x1), y1: Math.min(full.y1, rect.y1) };
+  const W = win.x1 - win.x0;
+  const H = win.y1 - win.y0;
+  const g = m.canvas.getContext('2d');
+  if (!g || W <= 0 || H <= 0) return;
   const upper = !layer || layer === 'surface';
-  const zones = upper ? zoneGrid({ w: src.w, h: src.h, win } as { w: number; h: number }) : null;
+  const zones = upper ? src.zones : null;
   const cols: ZoneId[] = [];
   if (!upper) for (let x = win.x0; x < win.x1; x++) cols.push(LAYER_REGIONS.find((r) => r.layer === layer && x >= r.x && x < r.x + r.w)?.zone ?? 'start');
   const outside = upper ? Terrain.Water : Terrain.Mountain;
-  const at = (x: number, y: number): number => (x < win.x0 || y < win.y0 || x >= win.x1 || y >= win.y1 ? outside : ter[(y - y0) * src.w + x]);
+  const at = (x: number, y: number): number => (x < full.x0 || y < full.y0 || x >= full.x1 || y >= full.y1 ? outside : ter[y * src.w + x]);
   const back = layer ? BACKDROP[LAYERS[layer].backdrop] : BACKDROP.none;
   const buried = layer === 'underground' || layer === 'deep' || layer === 'underwater';
   const img = g.createImageData(W * K, H * K);
@@ -70,6 +99,7 @@ export function renderTerrain(src: TerrainSrc): HTMLCanvasElement {
   const shoreTint: RGB = [150, 200, 228];
   for (let y = win.y0; y < win.y1; y++) {
     for (let x = win.x0; x < win.x1; x++) {
+      if (src.knows && !src.knows(x, y)) continue;
       const t = at(x, y);
       const hash = tileHash(x, y);
       const zone: ZoneId = zones ? ZONE_ORDER[zones[y * src.w + x]] : (cols[x - win.x0] ?? 'start');
@@ -115,8 +145,7 @@ export function renderTerrain(src: TerrainSrc): HTMLCanvasElement {
       }
     }
   }
-  g.putImageData(img, 0, 0);
-  return c;
+  g.putImageData(img, (win.x0 - full.x0) * K, (win.y0 - full.y0) * K);
 }
 
 /** A layer the player has no map of yet: its regions as flat colors. */

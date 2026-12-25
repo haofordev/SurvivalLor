@@ -17,6 +17,8 @@
  * snapshots, fx (sendNear zone) and broadcasts are per map. Nothing here is saved: a save stores a player inside
  * at their gate (playerToSave), and closing the world or restarting the server ends every dungeon.
  */
+import { paths } from './perf';
+import { SpatialMap } from './spatial';
 import { neutralCalm } from './monsterAiTraits';
 import { dungeonLevel, dungeonLevelAt, lairLevelAt, levelScale, LAIR_BOSS_HP, rewardMult, xpGapMult, DUNGEON_NORMAL_SPEED_MAX } from '../../shared/index'; // agent W (2026-12-18)
 import { leashAllows, leashGiveUp, leashReturning } from './eliteDash'; // agent W (2026-12-18)
@@ -144,7 +146,7 @@ interface Floor {
   zone: string;
   layout: FloorLayout;
   map: DungeonFloorMap;
-  monsters: Map<string, Monster>;
+  monsters: SpatialMap<Monster>;
   /** Monsters at the start (boss included). */
   total: number;
   bossId: string | null;
@@ -386,7 +388,7 @@ export class DungeonSystem {
       zone: info.zone,
       layout: { w: info.map.w, h: info.map.h, terrain: info.map.terrain, rooms: [], exit: info.exit, boss: info.exit, bossRoom: -1, spots: [] },
       map: info.map,
-      monsters: new Map(),
+      monsters: new SpatialMap(),
       total: 0,
       bossId: null,
       cleared: false,
@@ -432,7 +434,11 @@ export class DungeonSystem {
     return this.zones.get(zone)?.host;
   }
 
-  monstersOf(zone: string): Map<string, Monster> | undefined {
+  get zoneCount(): number {
+    return this.zones.size;
+  }
+
+  monstersOf(zone: string): SpatialMap<Monster> | undefined {
     return this.zones.get(zone)?.monsters;
   }
 
@@ -519,7 +525,7 @@ export class DungeonSystem {
       zone: `${d.id}:${n}`,
       layout,
       map,
-      monsters: new Map(),
+      monsters: new SpatialMap(),
       total: 0,
       bossId: null,
       cleared: false,
@@ -664,7 +670,7 @@ export class DungeonSystem {
       zone: `${d.id}:1`,
       layout: { w: layout.w, h: layout.h, terrain: layout.terrain, rooms: [], exit: layout.exit, boss: layout.boss, bossRoom: -1, spots: layout.guards },
       map,
-      monsters: new Map(),
+      monsters: new SpatialMap(),
       total: 0,
       bossId: null,
       cleared: false,
@@ -1037,6 +1043,7 @@ export class DungeonSystem {
   }
 
   private updateFloor(f: Floor, players: Player[], dt: number): void {
+    f.monsters.refresh();
     for (const m of [...f.monsters.values()]) {
       if (f.monsters.get(m.id) !== m) continue;
       if (behaviorOf(m.kind) === 'static') {
@@ -1095,6 +1102,7 @@ export class DungeonSystem {
         return null;
       },
       monsters: () => f.monsters.values(),
+      near: (x, y, r) => f.monsters.within(x, y, r),
     };
   }
 
@@ -1371,6 +1379,7 @@ export class DungeonSystem {
     const now = this.game.world.simTime;
     const cached = f.fields.get(key);
     if (cached && now - cached.at < FIELD_TTL) return cached.dist;
+    paths.n++;
     const w = map.w;
     const dist = new Int32Array(w * map.h).fill(-1);
     if (map.isFloor(tx, ty)) {

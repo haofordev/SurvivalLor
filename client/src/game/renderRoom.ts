@@ -105,6 +105,11 @@ export class RoomRenderer extends Renderer {
     super(canvas, world, true);
   }
 
+  /** Rooms have no streamed ground. */
+  override get settled(): boolean {
+    return true;
+  }
+
   // ---------------------------------------------------------------- layout
 
   private layout(): void {

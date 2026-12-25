@@ -30,6 +30,7 @@ export * from './power';
 export * from './protocol';
 export * from './survival';
 export * from './atlas';
+export * from './streaming'; // what is sent and simulated at which distance, delta snapshots (optimization 2026-12-25)
 export * from './build';
 export * from './interiors'; // buildings you walk into, player houses, furniture (2026-12-23)
 export * from './party'; // rework phase 8: parties, party quests, shared buildings, funds

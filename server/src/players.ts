@@ -132,7 +132,7 @@ import { protectView, tickProtection, type Guard } from './protection';
 import { actView, dodgeAllowance, selfAct, useDodge } from './action';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { monsterRadius } from './monsters';
+import { MAX_RADIUS, monsterRadius } from './monsters';
 import { addSlot, hasKey, isInt, isNum, round1, round2, sanitizeSlotList, sanitizeSlots } from './util';
 import {
   clearActivity,
@@ -979,7 +979,7 @@ export function tileHasEntity(game: Game, tx: number, ty: number, players: boole
     for (const p of game.worldPlayers()) if (circleHitsTile(p.x, p.y, PLAYER_RADIUS, tx, ty)) return true;
   }
   if (monsters) {
-    for (const m of game.monsters.values()) if (circleHitsTile(m.x, m.y, monsterRadius(m.kind), tx, ty)) return true;
+    for (const m of game.monsters.within(tx + 0.5, ty + 0.5, MAX_RADIUS + 1)) if (circleHitsTile(m.x, m.y, monsterRadius(m.kind), tx, ty)) return true;
   }
   return false;
 }

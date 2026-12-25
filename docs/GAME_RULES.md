@@ -1220,6 +1220,7 @@ Cầm vũ khí nào là có kỹ năng của loại đó, không cần cuộn, k
 - Tiến trình người đang online: đặt lớp, đặt bậc lớp, cộng XP thông thạo, đặt cấp kỹ năng, đặt bậc thiên phú, cộng / trừ tinh hoa, cho quay lại vòng quay, đặt cấp thợ rèn, cho bản vẽ, xem tóm tắt.
 - Bản đồ: dọn ổ ngay, tới cửa ổ, mở hết bản đồ, dịch chuyển tới tọa độ.
 - Lệnh `setLevel` (chỉ cho test tự động).
+- **F9:** bảng đo hiệu năng (`docs/STREAMING.md`).
 - **Reset thế giới** (gõ `RESET`, ô "Bản đồ mới" mặc định bật): chơi lại từ ngày 1 không cần tắt server. Mất mọi thứ trong thế giới; giữ tài khoản, mật khẩu, biệt danh, cài đặt. File cũ cất ở `data/backups/reset-world-<giờ>.json`.
 
 ## 32. NPC sống và phòng thủ khu dân cư

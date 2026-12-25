@@ -96,7 +96,8 @@ import { ExteriorLayer, type Exterior } from './exteriorLayer';
 import type { FxLayer } from './fx';
 import { ISO_H, ISO_LIFT, ISO_W, UPRIGHT_SCALE, isoMatrix, isoX, isoY, unIso } from './iso';
 import { Lighting, type Light } from './lighting';
-import { drawFlora, floraSprite, floraTop, isTallFlora } from './art/flora';
+import { paintClock } from './paintClock';
+import { drawFlora, floraShadow, floraSprite, floraTop, isTallFlora } from './art/flora';
 import { glowProp } from './art/floraProps';
 import { layerAt, type ArchStyle, type CityDecor, type LayerLink } from '../../../shared/index';
 import { ObjectLayer } from './objectLayer';
@@ -364,12 +365,32 @@ export class Renderer implements EyeSink {
     protected readonly dungeon = false,
   ) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
-    this.terrain = new TerrainLayer(world, dungeon);
-    this.walls = new WallBlocks(world);
-    this.crags = new Crags(world);
+    // the streamed open world keeps what was painted: only the world it reads from is another one after a door
+    const kept = world.ground?.kept ?? { terrain: new TerrainLayer(world, dungeon), walls: new WallBlocks(world), crags: new Crags(world) };
+    kept.terrain.world = kept.walls.world = kept.crags.world = world;
+    if (world.ground) world.ground.kept = kept;
+    this.terrain = kept.terrain;
+    this.walls = kept.walls;
+    this.crags = kept.crags;
     this.exteriors = new ExteriorLayer(world);
     this.objects = new ObjectLayer(world);
     this.resize();
+  }
+
+  /** The ground and the rock on screen are painted (after a jump it takes a few frames; the fade waits for it). */
+  get settled(): boolean {
+    return !this.terrain.arriving && !this.crags.arriving && !paintClock.arriving;
+  }
+
+  // ---- Developer overlay (ui/perf.ts)
+  get itemsDrawn(): number {
+    return this.nItems;
+  }
+  get tileRect(): { x0: number; y0: number; x1: number; y1: number } {
+    return { x0: this.tx0, y0: this.ty0, x1: this.tx1, y1: this.ty1 };
+  }
+  cacheStats(): { ground: number; rocks: number } {
+    return { ground: this.terrain.size, rocks: this.crags.size };
   }
 
   /** Terrain tiles changed (S2C terrainPatch, world.setTerrain already done): redraw their chunks and blocks. */
@@ -385,7 +406,9 @@ export class Renderer implements EyeSink {
       x1 = Math.max(x1, x);
       y1 = Math.max(y1, y);
     }
-    if (x1 >= 0) this.walls.rebuild(x0, y0, x1, y1);
+    if (x1 < 0) return;
+    this.walls.rebuild(x0, y0, x1, y1);
+    if (this.world.ground) this.crags.changed(x0, y0, x1, y1);
   }
 
   /** The canvas fills the square game view (viewSquare); Game lays out the `.game` box with the same numbers. */
@@ -545,6 +568,7 @@ export class Renderer implements EyeSink {
     const world = this.world;
     const W = this.canvas.width;
     const H = this.canvas.height;
+    paintClock.frame();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -624,7 +648,7 @@ export class Renderer implements EyeSink {
           if (n.hp < n.maxHp) this.damagedNodes.push(n);
           if (!isPixelNode(n.kind)) {
             // soft shadow on the ground, falling away from the light
-            const r = floraSprite(n.kind, world.hash[i], ZONES[zoneOfTile(world, n.x, n.y)].palette).sh;
+            const r = floraShadow(n.kind);
             if (r) ctx.drawImage(shade, tx + 0.5 - r * 0.9, ty + 0.5 - r * 1.1, r * 3.1, r * 2.3);
           }
           this.push(tx + ty + 1, K_NODE, n);
@@ -855,6 +879,7 @@ export class Renderer implements EyeSink {
     }
     const s = this.s;
     const sp = floraSprite(n.kind, this.world.hash[n.y * this.world.w + n.x], ZONES[zoneOfTile(this.world, n.x, n.y)].palette);
+    if (!sp) return;
     const ax = this.dx(n.x + 0.5, n.y + 0.5) + this.wobble(sc, n.id, now) * s;
     const ay = this.dy(n.x + 0.5, n.y + 0.5);
     const x = ax + sp.x * s;
@@ -2064,7 +2089,7 @@ export class Renderer implements EyeSink {
         const i = ty * w.w + tx;
         if (w.layer && w.layer !== 'surface') {
           const n = w.nodeGrid[i];
-          const lit = n && !isPixelNode(n.kind) ? floraSprite(n.kind, w.hash[i], ZONES[zoneOfTile(w, tx, ty)].palette).light : undefined;
+          const lit = n && !isPixelNode(n.kind) ? floraSprite(n.kind, w.hash[i], ZONES[zoneOfTile(w, tx, ty)].palette)?.light : undefined;
           if (lit) this.light(tx + 0.5, ty + 0.5, lit.r, false, lit.rgb);
           if (w.terrain[i] === Terrain.Crystal && w.hash[i] < 0.6) this.light(tx + 0.5, ty + 0.5, 1.7 + w.hash[i], false, crystalSprite(ZONES[zoneOfTile(w, tx, ty)].palette, w.hash[i]).rgb);
           const g = glowProp(ZONES[zoneOfTile(w, tx, ty)].palette, w.terrain[i] as Terrain, w.hash[i]);

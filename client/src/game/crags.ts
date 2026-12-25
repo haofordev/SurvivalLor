@@ -4,7 +4,9 @@
  * sprite (that patch of the surface, seen from the camera), so the usual depth order with people and trees keeps working and the
  * patches join without seams. Sprites are painted on demand (about 0.5 ms each) within a time budget and kept in an LRU cache.
  */
+import { bake } from './paintClock';
 import { Terrain, ZONE_ORDER, ZONES } from '../../../shared/index';
+import { rockScale } from './groundStore';
 import { ISO_LIFT } from './iso';
 import { NOISE_CELL, noise } from './noise';
 import { zoneGrid, type RGB } from './zonePalette';
@@ -20,6 +22,7 @@ const CACHE = 1500;
 const HR = 16;
 const HG = HR + 4;
 const BUDGET_MS = 6;
+const ARRIVE_MS = 24;
 /** Distance to the edge is counted up to this many tiles. */
 const CAP = 7;
 
@@ -73,57 +76,93 @@ const step = (a: number, b: number, x: number): number => {
 export class Crags {
   private readonly dist: Uint8Array;
   private readonly cache = new Map<number, HTMLCanvasElement>();
-  /** Rock is lower off the surface, so a cave wall never hides who stands behind it. */
-  private readonly tall: number;
   private spent = 0;
+  private missing = false;
+  /** After a jump, until all rock on screen is painted. */
+  arriving = true;
+
+  get size(): number {
+    return this.cache.size;
+  }
   private camX = 1e9;
   private camY = 1e9;
   private readonly img = new ImageData(SPR_W, SPR_H);
   private readonly hgrid = new Float32Array(HG * HG);
 
-  constructor(private readonly world: ClientWorld) {
-    // distance to the nearest tile that is not rock, in 1/16 tiles (two chamfer passes)
-    const { w, h, terrain, win } = world;
-    this.tall = world.layer && world.layer !== 'surface' ? 0.6 : 1;
-    const d = new Uint8Array(w * h);
+  /** `world` is replaced when a new Game takes over the streamed ground. */
+  constructor(public world: ClientWorld) {
+    // distance to the nearest tile that is not rock, in 1/16 tiles; what is not known counts as rock
+    const { w, h, win, ground } = world;
+    this.dist = new Uint8Array(w * h).fill(CAP * 16);
+    if (ground) {
+      for (const c of ground.known) this.measure(...ground.rect(c));
+      ground.on((x0, y0, x1, y1) => this.changed(x0, y0, x1, y1));
+    } else this.measure(0, Math.max(0, win.y0 - 1), w - 1, Math.min(h, win.y1 + 1) - 1);
+  }
+
+  /** The terrain of these tiles (inclusive) changed: measures again and drops the sprites around. */
+  changed(x0: number, y0: number, x1: number, y1: number): void {
+    this.measure(x0, y0, x1, y1);
+    const M = CAP + 2;
+    for (const k of [...this.cache.keys()]) {
+      const x = k % this.world.w;
+      const y = Math.floor(k / this.world.w);
+      if (x >= x0 - M && x <= x1 + M && y >= y0 - M && y <= y1 + M) this.cache.delete(k);
+    }
+  }
+
+  /** Distances of the tiles x0..x1, y0..y1 and CAP around them (nothing further away depends on them): two chamfer passes. */
+  private measure(x0: number, y0: number, x1: number, y1: number): void {
+    const { w, h, terrain } = this.world;
     const cap = CAP * 16;
-    for (let i = 0; i < d.length; i++) d[i] = isRock(terrain[i]) ? cap : 0;
-    const y1 = Math.min(h, win.y1 + 1);
-    const y0 = Math.max(0, win.y0 - 1);
-    for (let y = y0; y < y1; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x;
+    const ax = Math.max(0, x0 - 2 * CAP);
+    const ay = Math.max(0, y0 - 2 * CAP);
+    const W = Math.min(w - 1, x1 + 2 * CAP) - ax + 1;
+    const H = Math.min(h - 1, y1 + 2 * CAP) - ay + 1;
+    const d = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) d[y * W + x] = isRock(terrain[(ay + y) * w + ax + x]) ? cap : 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
         if (!d[i]) continue;
         let v = d[i];
         if (x) v = Math.min(v, d[i - 1] + 16);
         if (y) {
-          v = Math.min(v, d[i - w] + 16);
-          if (x) v = Math.min(v, d[i - w - 1] + 22);
-          if (x < w - 1) v = Math.min(v, d[i - w + 1] + 22);
+          v = Math.min(v, d[i - W] + 16);
+          if (x) v = Math.min(v, d[i - W - 1] + 22);
+          if (x < W - 1) v = Math.min(v, d[i - W + 1] + 22);
         }
         d[i] = v;
       }
     }
-    for (let y = y1 - 1; y >= y0; y--) {
-      for (let x = w - 1; x >= 0; x--) {
-        const i = y * w + x;
+    for (let y = H - 1; y >= 0; y--) {
+      for (let x = W - 1; x >= 0; x--) {
+        const i = y * W + x;
         if (!d[i]) continue;
         let v = d[i];
-        if (x < w - 1) v = Math.min(v, d[i + 1] + 16);
-        if (y < h - 1) {
-          v = Math.min(v, d[i + w] + 16);
-          if (x < w - 1) v = Math.min(v, d[i + w + 1] + 22);
-          if (x) v = Math.min(v, d[i + w - 1] + 22);
+        if (x < W - 1) v = Math.min(v, d[i + 1] + 16);
+        if (y < H - 1) {
+          v = Math.min(v, d[i + W] + 16);
+          if (x < W - 1) v = Math.min(v, d[i + W + 1] + 22);
+          if (x) v = Math.min(v, d[i + W - 1] + 22);
         }
         d[i] = v;
       }
     }
-    this.dist = d;
+    const bx0 = Math.max(0, x0 - CAP);
+    const bx1 = Math.min(w - 1, x1 + CAP);
+    for (let y = Math.max(0, y0 - CAP); y <= Math.min(h - 1, y1 + CAP); y++) {
+      const from = (y - ay) * W - ax;
+      this.dist.set(d.subarray(from + bx0, from + bx1 + 1), y * w + bx0);
+    }
   }
 
-  /** Call once per frame with the screen center in view units: renews the painting budget (the first picture after a jump gets all it needs). */
+  /** Call once per frame with the screen center in view units: renews the painting budget (more after a jump, behind the fade). */
   frame(x: number, y: number): void {
-    this.spent = Math.hypot(x - this.camX, y - this.camY) > 4 ? -900 : 0;
+    if (Math.hypot(x - this.camX, y - this.camY) > 4) this.arriving = true;
+    else if (!this.missing) this.arriving = false;
+    this.missing = false;
+    this.spent = this.arriving ? -ARRIVE_MS : 0;
     this.camX = x;
     this.camY = y;
   }
@@ -167,7 +206,7 @@ export class Crags {
     // broken rock on the ledges
     const crest = 1 - Math.abs(n) * 5;
     h += Math.min(Math.max(d, 0), 6) * 0.07 + n2 * 0.26 + (crest > 0 ? crest * 0.24 * deep : 0);
-    return Math.max(0.16, Math.min(MAX_H, h) * this.tall);
+    return Math.max(0.16, Math.min(MAX_H, h) * rockScale(this.world, y));
   }
 
   /** Draws the rock patch of tile (tx, ty); s = device px per view unit, (ox, oy) = the world origin on the canvas. */
@@ -184,7 +223,10 @@ export class Crags {
       this.cache.set(key, c);
       if (this.cache.size > CACHE) this.cache.delete(this.cache.keys().next().value!);
     }
-    if (!c) return;
+    if (!c) {
+      this.missing = true;
+      return;
+    }
     const k = s / Q;
     ctx.drawImage(c, ((tx - ty) / 2 - 0.5) * s + ox - k, ((tx + ty + 2) / 4) * s + oy - (SPR_H - 2) * k, SPR_W * k, SPR_H * k);
   }
@@ -301,7 +343,7 @@ export class Crags {
     c.width = SPR_W;
     c.height = SPR_H;
     c.getContext('2d')!.putImageData(this.img, 0, 0);
-    return c;
+    return bake(c);
   }
 }
 

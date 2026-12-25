@@ -11,6 +11,7 @@ import type { NpcRole, SiteBuilding } from '../../../../shared/index';
 import type { RGB, ZonePaletteName } from '../zonePalette';
 import { css, darker, lighter, mixRgb } from '../groundArt';
 import { archTall, drawArch, hasArch } from './arch/index';
+import { bake, paintClock } from '../paintClock';
 import { artImage, artVariants, hasArt } from './images';
 import { EXT_RES, Kit, beam, bricks, cracks, ivy, moss, stones, type Lamp, type RoofMat, type V3, type WallMat } from './exteriorKit';
 
@@ -1962,16 +1963,12 @@ const cache = new Map<string, ExteriorSprite>();
 let cachedPx = 0;
 /** Pictures kept at most, in million px (a town is about 15). */
 const CACHE_MPX = 60;
-let spentMs = 0;
 /** Painted pictures, their time, and pictures thrown out of the cache (many of those while standing still = the cache is too small). */
 export const exteriorStats = { n: 0, ms: 0, max: 0, dropped: 0, mpx: 0 };
 
-/** New frame: at most a few ms of building pictures are painted (the first frame paints everything). */
-export function exteriorsFrame(): void {
-  spentMs = 0;
-}
-
 function finish(k: Kit): ExteriorSprite {
+  bake(k.c);
+  if (k.hasGlow) bake(k.glowC);
   return { c: k.c, w: k.c.width / EXT_RES, h: k.c.height / EXT_RES, ax: k.ax, ay: k.ay, glow: k.hasGlow ? k.glowC : null, lamps: k.lamps, smoke: k.smoke, top: k.top };
 }
 
@@ -2001,11 +1998,11 @@ function get(key: string, paint: () => ExteriorSprite, force: boolean): Exterior
     cache.set(key, hit);
     return hit;
   }
-  if (!force && spentMs > 6) return null;
+  if (!force && !paintClock.room()) return null;
   const t = performance.now();
   const sp = paint();
   const ms = performance.now() - t;
-  spentMs += ms;
+  paintClock.add(ms);
   exteriorStats.n++;
   exteriorStats.ms += ms;
   exteriorStats.max = Math.max(exteriorStats.max, ms);

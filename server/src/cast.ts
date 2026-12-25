@@ -41,7 +41,7 @@ import { isBossKind, knockbackHit, landHit, monstersOfPlayer, playerHit } from '
 import { wearWeapon } from './durability';
 import type { Game, Session } from './game';
 import { commandMinions, summonMinions } from './minions';
-import { monsterRadius, type Monster } from './monsters';
+import { MAX_RADIUS, monsterRadius, type Monster } from './monsters';
 import { zoneOf, type Player } from './players';
 import { arrowFx, fireArrow } from './projectiles';
 import { resourceEvent } from './resource';
@@ -205,7 +205,7 @@ function flurry(c: Cast, fn: (i: number) => boolean | void): void {
 const alive = (c: Cast, m: Monster): boolean => m.hp > 0 && monstersOfPlayer(c.game, c.p).get(m.id) === m;
 
 function monstersIn(c: Cast, x: number, y: number, r: number): Monster[] {
-  return [...monstersOfPlayer(c.game, c.p).values()].filter((m) => m.hp > 0 && Math.hypot(m.x - x, m.y - y) <= r + monsterRadius(m.kind));
+  return monstersOfPlayer(c.game, c.p).within(x, y, r + MAX_RADIUS).filter((m) => m.hp > 0 && Math.hypot(m.x - x, m.y - y) <= r + monsterRadius(m.kind));
 }
 
 /** Living players of the caster's map within `r` of (x, y). */
@@ -295,7 +295,7 @@ function shootAt(c: Cast, m: Monster): boolean {
 /** Monsters along the ray from (x, y), nearest first, with their distance. */
 function alongRay(c: Cast, x: number, y: number, ux: number, uy: number, range: number, half: number): { m: Monster; t: number }[] {
   const hits: { m: Monster; t: number }[] = [];
-  for (const m of monstersOfPlayer(c.game, c.p).values()) {
+  for (const m of monstersOfPlayer(c.game, c.p).within(x, y, range + half + 2 * MAX_RADIUS)) {
     if (m.hp <= 0 || m.hidden) continue;
     const vx = m.x - x;
     const vy = m.y - y;

@@ -11,7 +11,8 @@ import type { CityDecor, LayerLink, MapLocation, SpotState } from '../../../shar
 import { linkZone } from '../ui/map/route';
 import { decorSprite, decorTop } from './art/cityDecor';
 import { altarSprite, linkSprite, sealSprite, shrineSprite, trialSprite } from './art/layerObjects';
-import { objectsFrame, puff, type ObjFx, type ObjectSprite } from './art/objectKit';
+import { paintClock } from './paintClock';
+import { puff, type ObjFx, type ObjectSprite } from './art/objectKit';
 import type { ExteriorLayer } from './exteriorLayer';
 import { ISO_LIFT } from './iso';
 import type { ViewRect } from './terrain';
@@ -105,7 +106,6 @@ export class ObjectLayer {
   }
 
   collect(view: ViewRect, now: number, self: { x: number; y: number }, box: { x0: number; y0: number; x1: number; y1: number }): void {
-    objectsFrame();
     this.list.length = 0;
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
@@ -126,7 +126,10 @@ export class ObjectLayer {
         continue;
       }
       const sp = t.paint();
-      if (!sp) continue;
+      if (!sp) {
+        paintClock.missed();
+        continue;
+      }
       const px = Math.round(((t.x - t.y) / 2 - sp.ax) * s + ox);
       const py = Math.round(((t.x + t.y) / 4 - sp.ay) * s + oy);
       let want = 1;

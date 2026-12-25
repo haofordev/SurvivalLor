@@ -113,9 +113,7 @@ export class DayBeats {
       if (p.hunterAcc < HUNTER_EVERY) continue;
       p.hunterAcc = 0;
       if (p.huntersSent >= HUNTERS_PER_TRIP_BASE + w.day) continue;
-      let near = 0;
-      for (const m of game.monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNTER_COUNT_RANGE) near++;
-      if (near >= 3 + w.day) continue;
+      if (game.monsters.within(p.x, p.y, HUNTER_COUNT_RANGE).length >= 3 + w.day) continue;
       const night = isNight(w.t, game.dayFraction);
       p.huntersSent += game.mobs.spawnAround(night ? 'zombie' : 'wolf', p.x, p.y, 1, HUNTER_MIN_DIST, HUNTER_MAX_DIST, {
         huntKey: p.key,
@@ -152,9 +150,7 @@ export class DayBeats {
       if (p.stalkAcc < NIGHT_STALK_EVERY) continue;
       p.stalkAcc = 0;
       if (p.stalkSent >= nightStalkers(w.day)) continue;
-      let near = 0;
-      for (const m of game.monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNTER_COUNT_RANGE) near++;
-      if (near >= 3 + w.day) continue;
+      if (game.monsters.within(p.x, p.y, HUNTER_COUNT_RANGE).length >= 3 + w.day) continue;
       p.stalkSent += game.mobs.spawnAround('zombie', p.x, p.y, 1, NIGHT_STALK_MIN, NIGHT_STALK_MAX, { huntKey: p.key, stalker: true });
     }
   }

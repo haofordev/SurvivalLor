@@ -9,11 +9,15 @@
  * Days 1..EARLY_DAYS: a player inside their own safe zone (SAFE_RADIUS) is "sheltered": only night raiders attack
  * them, and every monster hunting them gives up (see recruitHunters / HUNT_ALERT_RANGE).
  */
+import { paths } from './perf';
 import { neutralCalm } from './monsterAiTraits';
 import { onTrialWraithDeath, spawnTrialWraiths, trialWraithTick } from './trialWraith';
 import { levelEquipment } from './worldLevel';
 import { putSlot } from './util';
 import {
+  SLEEP_TICKS,
+  SLEEP_AT,
+  WAKE_AT,
   BOSS_SKILLS,
   BUILDINGS,
   BUILD_MENU,
@@ -131,6 +135,10 @@ export interface Monster {
   stalker?: boolean;
   /** Building hits so far (raids, or blocked while chasing); at RAID_BUILDING_HITS the monster leaves. */
   raidHits: number;
+  /** Far from every player (MonsterSystem.due): thinks less often; which ticks, and the time not yet simulated. */
+  asleep?: boolean;
+  sleepDt?: number;
+  phase0: number;
   /** Core of the home whose building it hit last, and when (simTime): counts as attacking that home for RAID_MARK_SEC (MonsterState.raid). */
   hitCoreId?: string;
   hitCoreAt?: number;
@@ -402,6 +410,9 @@ export function onSurface(p: { x: number; y: number }): boolean {
   return layerOf(p) === 'surface';
 }
 
+/** No kind is bigger: how much further than its reach a query must look (SpatialMap.within goes by centres). */
+export const MAX_RADIUS = Math.max(...Object.values(MONSTERS).map((d) => d.radius ?? MONSTER_RADIUS));
+
 export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
 }
@@ -488,6 +499,8 @@ export class MonsterSystem {
     this.updateSheltered(players);
     this.spawn(dt, players);
     const map = this.game.monsters;
+    map.refresh();
+    this.tick++;
     for (const m of [...map.values()]) {
       if (map.get(m.id) !== m) continue;
       // A necromancer's minion crumbles when its summoner is gone.
@@ -496,12 +509,28 @@ export class MonsterSystem {
         this.game.sendNear(m.x, m.y, { t: 'fx', kind: 'summon', x: round2(m.x), y: round2(m.y) });
         continue;
       }
+      const sec = this.due(m, dt, players);
+      if (!sec) continue;
       bossTick(this.game, m, players);
-      if (!preTick(this.game, m, map, dt)) continue; // died of a status, or stunned
-      if (MONSTERS[m.kind].boss) this.game.boss.ai(m, dt, players);
-      else this.updateOne(m, dt, players);
+      if (!preTick(this.game, m, map, sec)) continue; // died of a status, or stunned
+      if (MONSTERS[m.kind].boss) this.game.boss.ai(m, sec, players);
+      else this.updateOne(m, sec, players);
     }
     this.separate();
+  }
+
+  private tick = 0;
+  /** Monsters far from everybody think in every SLEEP_TICKS-th tick only, with the time summed up; 0 = not now. */
+  private due(m: Monster, dt: number, players: Player[]): number {
+    const range = m.asleep ? WAKE_AT : SLEEP_AT;
+    m.asleep = !MONSTERS[m.kind].boss && !players.some((p) => Math.abs(p.x - m.x) <= range && Math.abs(p.y - m.y) <= range);
+    const sec = dt + (m.sleepDt ?? 0);
+    if (m.asleep && (this.tick + m.phase0) % SLEEP_TICKS) {
+      m.sleepDt = sec;
+      return 0;
+    }
+    m.sleepDt = 0;
+    return Math.min(sec, 0.25);
   }
 
   // ---------------------------------------------------------------- Safe zone (days 1–2)
@@ -530,11 +559,11 @@ export class MonsterSystem {
    * (ambient monsters, hunters), except raiders, the bosses and monsters walking away / home.
    */
   recruitHunters(p: Player): void {
-    for (const m of this.game.monsters.values()) {
+    for (const m of this.game.monsters.within(p.x, p.y, HUNT_ALERT_RANGE)) {
       if (m.huntKey || m.raidCoreId || m.settleId || m.leaving || m.stance === 'neutral') continue;
       const def = MONSTERS[m.kind];
       if (def.boss || def.nestBoss || def.behavior === 'passive' || !canBeTargeted(p, m, this.game.world.simTime)) continue;
-      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE && this.sameZone(m, p)) m.huntKey = p.key;
+      if (this.sameZone(m, p)) m.huntKey = p.key;
     }
   }
 
@@ -543,11 +572,11 @@ export class MonsterSystem {
    * bosses, monsters walking away) become night stalkers after them.
    */
   recruitStalkers(p: Player): void {
-    for (const m of this.game.monsters.values()) {
+    for (const m of this.game.monsters.within(p.x, p.y, HUNT_ALERT_RANGE)) {
       if (m.huntKey || m.raidCoreId || m.settleId || m.leaving || m.stance === 'neutral') continue;
       const def = MONSTERS[m.kind];
       if (def.boss || def.nestBoss || def.behavior === 'passive' || !canBeTargeted(p, m, this.game.world.simTime)) continue;
-      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE && this.sameZone(m, p)) {
+      if (this.sameZone(m, p)) {
         m.huntKey = p.key;
         m.stalker = true;
       }
@@ -584,6 +613,7 @@ export class MonsterSystem {
       dmgMult,
       nextAttack: 0,
       raidHits: 0,
+      phase0: this.nextId % SLEEP_TICKS,
       wanderDir: Math.random() * Math.PI * 2,
       wanderUntil: 0,
       wandering: false,
@@ -701,8 +731,9 @@ export class MonsterSystem {
     // The surface, as always: only its own players and monsters count.
     const players = layers.get('surface') ?? [];
     const alive = players.filter((p) => !untouchable(p));
-    const monsters = new Map<string, Monster>();
-    for (const m of this.game.monsters.values()) if (onSurface(m)) monsters.set(m.id, m);
+    // Counted only when a timer below asks.
+    let onTop: Monster[] | null = null;
+    const monsters = (): Monster[] => (onTop ??= [...this.game.monsters.values()].filter(onSurface));
 
     this.zombieTimer += dt;
     if (this.zombieTimer >= ZOMBIE_SPAWN_INTERVAL) {
@@ -715,8 +746,7 @@ export class MonsterSystem {
           if (this.nearHome(p.x, p.y)) continue; // at home only the raiders come (bloodmoon.ts)
           for (let k = 0; k < (blood ? 2 : 1); k++) {
             if (this.roomAt(p.x, p.y) <= 0) break;
-            let near = 0;
-            for (const m of this.game.monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= ZOMBIE_LOCAL_RANGE) near++;
+            const near = this.game.monsters.within(p.x, p.y, ZOMBIE_LOCAL_RANGE).length;
             if (near < limit) this.trySpawnZombie(p, players);
           }
         }
@@ -728,11 +758,11 @@ export class MonsterSystem {
       this.wolfTimer = 0;
       // Ambient non-zombie monsters (wolves and the biome kinds of MONSTER_ECOLOGY's day table).
       let wild = 0;
-      for (const m of monsters.values()) {
+      for (const m of monsters()) {
         if (!MONSTERS[m.kind].nightOnly && !m.huntKey && !m.raidCoreId && !m.settleId && !m.minionOf && !isBossKind(m.kind) && !isPassive(m)) wild++;
       }
       const limit = Math.max(1, Math.ceil(players.length * WILD_PER_PLAYER));
-      if (alive.length && wild < limit && monsters.size < this.cap) this.trySpawnWild(alive, players);
+      if (alive.length && wild < limit && monsters().length < this.cap) this.trySpawnWild(alive, players);
     }
 
     // Passive animals (deer): day and night, up to PASSIVE_ANIMALS_PER_PLAYER per open-world player.
@@ -740,8 +770,8 @@ export class MonsterSystem {
     if (this.passiveTimer >= PASSIVE_SPAWN_INTERVAL) {
       this.passiveTimer = 0;
       let animals = 0;
-      for (const m of monsters.values()) if (isPassive(m)) animals++;
-      if (alive.length && animals < PASSIVE_ANIMALS_PER_PLAYER * players.length && monsters.size < this.cap) this.trySpawnPassive(alive, players);
+      for (const m of monsters()) if (isPassive(m)) animals++;
+      if (alive.length && animals < PASSIVE_ANIMALS_PER_PLAYER * players.length && monsters().length < this.cap) this.trySpawnPassive(alive, players);
     }
   }
 
@@ -761,8 +791,7 @@ export class MonsterSystem {
       const limit = Math.ceil(players.length * LAYER_WILD_PER_PLAYER);
       for (let i = 0; i < LAYER_SPAWN_TRIES && alive.length && wild < limit; i++) {
         const p = alive[Math.floor(Math.random() * alive.length)]!;
-        let near = 0;
-        for (const m of this.game.monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= ZOMBIE_LOCAL_RANGE) near++;
+        const near = this.game.monsters.within(p.x, p.y, ZOMBIE_LOCAL_RANGE).length;
         if (near >= LAYER_LOCAL_MAX || this.roomAt(p.x, p.y) <= 0) continue;
         if (this.trySpawnLayer(p, players)) wild++;
       }
@@ -1224,6 +1253,7 @@ export class MonsterSystem {
       }
     }
     const dist = new Int32Array(n).fill(-1);
+    paths.n++;
     const heap = new MinHeap();
     for (let ty = y0; ty < y0 + h; ty++) {
       for (let tx = x0; tx < x0 + w; tx++) {
@@ -1552,7 +1582,7 @@ export class MonsterSystem {
   private separate(): void {
     const world = this.game.world;
     // Flyers (bats) ignore crowding; hidden ambushers too.
-    separateMonsters([...this.game.monsters.values()].filter((m) => behaviorOf(m.kind) !== 'flyer' && !m.hidden), (m, dx, dy) => {
+    separateMonsters([...this.game.monsters.values()].filter((m) => !m.asleep && behaviorOf(m.kind) !== 'flyer' && !m.hidden), (m, dx, dy) => {
       const r = monsterRadius(m.kind);
       const res = moveCircle(world, m.x, m.y, dx, dy, r, true);
       m.x = res.x;

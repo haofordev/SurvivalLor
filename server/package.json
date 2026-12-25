@@ -32,6 +32,7 @@
     "test-layers": "tsx scripts/test-layers.ts",
     "test-cities": "tsx scripts/test-cities.ts",
     "test-layer-travel": "tsx scripts/test-layer-travel.ts",
+    "test-streaming": "tsx scripts/test-streaming.ts",
     "test-factions": "tsx scripts/test-factions.ts",
     "test-diplomacy": "tsx scripts/test-diplomacy.ts",
     "test-gods": "tsx scripts/test-gods.ts",

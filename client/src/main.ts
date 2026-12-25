@@ -12,6 +12,7 @@ import { NoticeScreen, type NoticeButton } from './screens/notice';
 import { WaitingScreen } from './screens/waiting';
 import { clearBanners, mountBanner, showBanner } from './ui/banner';
 import { ChatStore } from './ui/chat';
+import { perfOverlay } from './ui/perf';
 import { roomFade } from './ui/roomFade';
 import { mountToasts, toast } from './ui/toast';
 import { clearSession, clearToken, getToken, getUsername, saveSession } from './util/session';
@@ -68,6 +69,7 @@ class App {
   }
 
   private showLogin(message?: string): void {
+    perfOverlay.close();
     this.teardown();
     this.login = new LoginScreen(this.root, {
       message,
@@ -110,7 +112,8 @@ class App {
     // Through a door (interiors.ts): dark while the maps are swapped; what the server does not send again is carried over.
     const door = !!this.game && (!!w.interior || !!this.game.world.room);
     const carry = this.game?.carry();
-    if (door) roomFade.cut(w.interior?.name ?? '');
+    // Another layer or the first picture: the ground is painted behind the same fade.
+    roomFade.cut(door ? (w.interior?.name ?? '') : '');
     this.teardown();
     const status: Status = this.status ?? {
       t: 'status',
@@ -125,9 +128,12 @@ class App {
       chat: this.chat,
       status,
       getPing: () => this.ping,
+      getReceived: () => this.sock?.received ?? 0,
       logout: () => this.logout(),
     }, carry);
-    if (door) roomFade.in();
+    const game = this.game;
+    roomFade.in(() => game.renderer.settled);
+    perfOverlay.attach(game.perfSource());
   }
 
   private logout(): void {
@@ -224,6 +230,12 @@ class App {
         break;
       case 'pong':
         this.ping = Math.max(0, Math.round(performance.now() - m.n));
+        break;
+      case 'sd':
+      case 'ground':
+        break; // net/socket.ts
+      case 'perf':
+        perfOverlay.onServer(m.v);
         break;
       default:
         // world state, chests, market, town, landmarks (+ landmarkGone), dungeon floor updates (a map switch is a

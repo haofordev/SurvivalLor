@@ -81,8 +81,8 @@ export class Kit {
     this.ay = zMax * ISO_LIFT + 0.2;
     const cw = Math.ceil(((w + h) / 2 + pad * 2) * EXT_RES);
     const ch = Math.ceil((this.ay + (w + h) / 4 + 0.45) * EXT_RES);
-    [this.c, this.g] = canvasOf(cw, ch);
-    [this.glowC, this.glow] = canvasOf(cw, ch);
+    [this.c, this.g] = canvasOf(cw, ch, true);
+    [this.glowC, this.glow] = canvasOf(cw, ch, true);
     this.g.lineJoin = this.glow.lineJoin = 'round';
     this.r = rngOf(seed);
     this.top = new Float32Array(Math.ceil((cw / EXT_RES) * 8)).fill(99);

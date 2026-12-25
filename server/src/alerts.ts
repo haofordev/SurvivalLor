@@ -52,6 +52,14 @@ function recent(map: Map<string, number>, key: string, now: number, sec: number)
   return at !== undefined && now - at >= 0 && now - at <= sec;
 }
 
+const raided = new WeakMap<Game, { at: number; n: number; ids: Set<string | undefined> }>();
+/** Houses a monster is after right now (one pass per moment, for everybody). */
+function raidedCores(game: Game, now: number): Set<string | undefined> {
+  let r = raided.get(game);
+  if (!r || r.at !== now || r.n !== game.monsters.size) raided.set(game, (r = { at: now, n: game.monsters.size, ids: new Set([...game.monsters.values()].map((m) => raidTarget(m, now))) }));
+  return r.ids;
+}
+
 /** Current HUD alerts of `p` (SelfState.alerts), in ALERTS order. */
 export function alertsFor(game: Game, p: Player): AlertId[] {
   const out: AlertId[] = [];
@@ -64,19 +72,13 @@ export function alertsFor(game: Game, p: Player): AlertId[] {
   if (!raid) {
     const core = game.world.coreOf(p.key);
     if (core) {
-      for (const m of game.monsters.values()) {
-        if (raidTarget(m, now) === core.id) {
-          raid = true;
-          break;
-        }
-      }
+      raid = raidedCores(game, now).has(core.id);
     }
   }
   if (raid) out.push('raid');
   if (recent(t.wallDown, p.key, now, WALL_DOWN_ALERT_SEC)) out.push('wall_down');
-  for (const m of monstersOfPlayer(game, p).values()) {
+  for (const m of monstersOfPlayer(game, p).within(p.x, p.y, BOSS_ALERT_RANGE)) {
     if (!isBossKind(m.kind) || m.hp <= 0) continue;
-    if (Math.hypot(m.x - p.x, m.y - p.y) > BOSS_ALERT_RANGE) continue;
     if (m.hp < m.maxHp || m.ai === 'chase' || m.ai === 'attack' || m.ai === 'skill' || m.windUntil !== undefined) {
       out.push('boss');
       break;

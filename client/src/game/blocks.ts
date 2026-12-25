@@ -17,6 +17,7 @@ import { crystal } from './art/floraKit';
 import { LAYER_PALETTES, LAYER_ROCK, type LayerPalette } from './art/floraLayers';
 import { zoneOfTile } from './zonePalette';
 import { ISO_H, ISO_LIFT, ISO_W, isoMatrix, isoX, isoY } from './iso';
+import { rockScale } from './groundStore';
 import type { ClientWorld } from './world';
 import type { RGB } from './zonePalette';
 
@@ -54,12 +55,17 @@ export class WallBlocks {
   private readonly faces: HTMLCanvasElement[][] = [];
   private readonly tops: HTMLCanvasElement[][] = [];
 
-  constructor(private readonly world: ClientWorld) {
+  /** `world` is replaced when a new Game takes over the streamed ground. */
+  constructor(public world: ClientWorld) {
     const { w, h } = world;
     this.raised = new Uint8Array(w * h);
     this.height = new Float32Array(w * h);
     const { win } = world;
-    this.rebuild(win.x0, win.y0, win.x1 - 1, win.y1 - 1);
+    if (world.ground) {
+      for (const c of world.ground.known) this.rebuild(...world.ground.rect(c));
+      // rock looks two tiles around
+      world.ground.on((x0, y0, x1, y1) => this.rebuild(x0 - 1, y0 - 1, x1 + 1, y1 + 1));
+    } else this.rebuild(win.x0, win.y0, win.x1 - 1, win.y1 - 1);
   }
 
   /** Recomputes the terrain blocks of a tile rectangle (and one tile around it). */
@@ -103,7 +109,7 @@ export class WallBlocks {
           let n = 0;
           for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (world.inBounds(x + dx, y + dy) && T[(y + dy) * w + x + dx] === Terrain.Mountain) n++;
           const hs = world.hash[i];
-          hh = (1.1 + (n / 25) * 0.9 + hs * 0.35 * (n / 25)) * (world.layer && world.layer !== 'surface' ? 0.6 : 1);
+          hh = (1.1 + (n / 25) * 0.9 + hs * 0.35 * (n / 25)) * rockScale(world, y);
         } else if (t === Terrain.Wall) {
           const k = tileHash(Math.floor(x / 7) * 31 + 5, Math.floor(y / 7) * 17 + 3);
           m = k < 0.4 ? Mat.Concrete : k < 0.75 ? Mat.Brick : Mat.Plaster;

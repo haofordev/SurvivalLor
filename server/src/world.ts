@@ -12,6 +12,8 @@
  * only as long as the process.
  */
 import {
+  GROUND_CHUNK,
+  groundCols,
   BIOMES,
   BUILDINGS,
   HOME_STORAGE,
@@ -458,6 +460,21 @@ export class World implements CollisionWorld {
     return s;
   }
 
+  private readonly groundCache = new Map<number, string>();
+  /** Terrain of one GROUND_CHUNK² chunk as terrainChar text (shared/streaming.ts). Cached until a tile of it changes. */
+  groundText(c: number): string {
+    let s = this.groundCache.get(c);
+    if (s === undefined) {
+      const cols = groundCols(this.w);
+      const x0 = (c % cols) * GROUND_CHUNK;
+      const y0 = Math.floor(c / cols) * GROUND_CHUNK;
+      s = '';
+      for (let y = y0; y < Math.min(this.h, y0 + GROUND_CHUNK); y++) for (let x = x0; x < Math.min(this.w, x0 + GROUND_CHUNK); x++) s += terrainChar(this.terrain[y * this.w + x] as Terrain);
+      this.groundCache.set(c, s);
+    }
+    return s;
+  }
+
   /**
    * Changes one tile at runtime (bridge repair…). Saved (terrainMods). The caller tells clients (S2C terrainPatch).
    * Returns false when out of bounds or unchanged.
@@ -470,6 +487,7 @@ export class World implements CollisionWorld {
     if (t === this.baseTerrain[i]) this.changed.delete(i);
     else this.changed.add(i);
     this.terrainCache = null;
+    this.groundCache.delete(Math.floor(ty / GROUND_CHUNK) * groundCols(this.w) + Math.floor(tx / GROUND_CHUNK));
     const layer = layerAt(tx, ty);
     if (layer) this.layerCache.delete(layer);
     return true;

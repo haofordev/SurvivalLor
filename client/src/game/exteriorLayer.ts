@@ -10,7 +10,8 @@
 import { ZONES, houseLevel } from '../../../shared/index';
 import { HOUSE_FOOT, houseApron, houseDoor } from '../../../shared/index';
 import type { BuildingState, MapLocation, SiteBuilding } from '../../../shared/index';
-import { exteriorsFrame, houseSprite, siteSprite, type ExteriorSprite } from './art/exteriors';
+import { paintClock } from './paintClock';
+import { houseSprite, siteSprite, type ExteriorSprite } from './art/exteriors';
 import { ISO_LIFT } from './iso';
 import type { ViewRect } from './terrain';
 import type { ClientWorld } from './world';
@@ -63,7 +64,7 @@ export class ExteriorLayer {
 
   /** Finds the buildings on screen; `locKind` tells ruined city blocks from villages. */
   collect(view: ViewRect, now: number, self: { x: number; y: number }, box: { x0: number; y0: number; x1: number; y1: number }, locKind: (id: string) => MapLocation['kind'] | undefined, wob: (id: string) => number): void {
-    exteriorsFrame();
+    const ahead: (() => ExteriorSprite | null)[] = [];
     const w = this.world;
     this.list.length = 0;
     this.byId.clear();
@@ -78,10 +79,15 @@ export class ExteriorLayer {
       const m = AHEAD * 0.5 * s;
       if (cx + rx < -m || cx - rx > cw + m || cy + ry < -m || cy - ry - TALL * s > ch + m) return;
       const seen = cx + rx > 0 && cx - rx < cw && cy + ry > 0 && cy - ry - TALL * s < ch;
-      let sp: ExteriorSprite | null;
-      if (core) sp = houseSprite(houseLevel(core.lvl), core.hp / Math.max(1, core.maxHp), !!core.breached, seen);
-      else sp = siteSprite(site!, ZONES[zoneOfTile(w, x, y)].palette, CITY.has(locKind(site!.loc) ?? 'village'), seen);
-      if (!sp || !seen) return;
+      const paint = (): ExteriorSprite | null => core
+        ? houseSprite(houseLevel(core.lvl), core.hp / Math.max(1, core.maxHp), !!core.breached, seen && !paintClock.arriving)
+        : siteSprite(site!, ZONES[zoneOfTile(w, x, y)].palette, CITY.has(locKind(site!.loc) ?? 'village'), false);
+      if (!seen) {
+        ahead.push(paint);
+        return;
+      }
+      const sp = paint();
+      if (!sp) return paintClock.missed();
       const px = Math.round(((x - y) / 2 - sp.ax + wob(id) * 0.5) * s + ox);
       const py = Math.round(((x + y) / 4 - sp.ay) * s + oy);
       // hidden own player: it stands behind the block and under the outline of the picture
@@ -108,6 +114,8 @@ export class ExteriorLayer {
     };
     for (const b of w.sites) place(b.id, b, null, b.x, b.y, b.w, b.h);
     for (const c of w.cores.values()) place(c.id, null, c, c.x + HOUSE_FOOT.dx0, c.y + HOUSE_FOOT.dy0, HOUSE_FOOT.dx1 - HOUSE_FOOT.dx0 + 1, HOUSE_FOOT.dy1 - HOUSE_FOOT.dy0 + 1);
+    // the rim gets what the buildings on screen left of this frame's painting time
+    for (const paint of ahead) if (!paint()) break;
   }
 
   strips(e: Exterior): number {

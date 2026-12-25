@@ -102,6 +102,7 @@ import type { EqPart } from './equipment';
 import type { HazardKind, ZoneId } from './zones';
 import type { PlanId } from './smithing';
 import type { FixtureState, NpcLive, SettlementAlert } from './npcAi';
+import type { GroundChunk, PerfView, SnapDelta } from './streaming';
 import type { DatePlanId, DateSceneView, FerryStop, NpcMood, NpcTopic, SocialActions, SocialEntry, WorkshopPass } from './npcSocial';
 import type { HouseAccess, HouseRight, InteriorView, SiteBuilding } from './interiors';
 import type { BuildingShare, PartyLoot, PartyView, ShareMode } from './party';
@@ -932,6 +933,8 @@ export type C2S =
   | { t: 'trialAct'; id: string }
   /** Map panel: ask for the compact map of a layer or city the player is not on. */
   | { t: 'mapLayer'; layer: LayerId; /** The client still has this layer's terrain: answer with terrain ''. */ have?: true }
+  /** Developer overlay on / off (admins only): S2C perf once a second. */
+  | { t: 'perf'; on: boolean }
   /** Change the look (free, anywhere). The first one also sets SelfState.lookSet (first-login look picker). */
   | { t: 'look'; look: Look }
   /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */
@@ -1113,6 +1116,11 @@ export type S2C =
       landmarks: Landmark[];
       town: TownInfo | null;
       // ---- Atlas (open world only; missing on a dungeon / lair map)
+      /**
+       * Lean clients (streaming.ts): `terrain` is '' and this is the terrain around the player they do not have yet; `buildings` holds the
+       * near ones, every house and the own ones. regions, sites and decor come once per connection and layer.
+       */
+      ground?: GroundChunk[];
       /** Region grid, one char per REGION_CELL² cell (atlas.ts regionAt). */
       regions?: string;
       /** Explored cells, own ∪ town (encodeBits of a (w / EXPLORE_CELL) × (h / EXPLORE_CELL) bitset, row-major). */
@@ -1153,7 +1161,7 @@ export type S2C =
    * Answer to mapLayer: terrain as in welcome (that layer's rows, full width; '' when asked with `have`), explored = the bitset of the
    * whole grid as in welcome, plus what the receiver knows there. sites / npcs: that layer's only, for the city maps.
    */
-  | { t: 'mapLayer'; layer: LayerId; terrain: string; explored: string; locations: MapLocation[]; lairs: LairState[]; links: LayerLink[]; sites?: SiteBuilding[]; npcs?: NpcState[] }
+  | { t: 'mapLayer'; layer: LayerId; terrain: string; explored: string; locations: MapLocation[]; lairs: LairState[]; links: LayerLink[]; /** Lean clients, instead of terrain: explored chunks they do not have yet. */ ground?: GroundChunk[]; sites?: SiteBuilding[]; npcs?: NpcState[] }
   /** Reputation of every faction (after welcome and on change), why = short text for the notice. */
   | { t: 'rep'; rep: Record<FactionId, number>; change?: { f: FactionId; n: number; why: string }; /** Points taken today per capped source (REP_SOURCES day). */ today?: Partial<Record<FactionId, Partial<Record<RepSource, number>>>> }
   /** Every rival pair (factions.ts, server diplomacy.ts): after welcome and when one changes. */
@@ -1171,6 +1179,12 @@ export type S2C =
    * ~SNAPSHOT_HZ. Players (including self) and monsters within VIEW_RANGE.
    * treasures: hidden chests within TREASURE_SEE_RANGE of this player (missing = none).
    */
+  /** The same as differences, for lean clients (streaming.ts SnapDecoder turns it back into `snap`). */
+  | SnapDelta
+  /** Lean clients: more terrain of the receiver's layer (or, after mapLayer, of the asked one). */
+  | { t: 'ground'; chunks: GroundChunk[] }
+  /** Numbers for the developer overlay, once a second while C2S perf is on. */
+  | { t: 'perf'; v: PerfView }
   | { t: 'snap'; time: TimeState; players: PlayerState[]; monsters: MonsterState[]; me: SelfState; minions?: MinionState[]; treasures?: TreasureState[]; notes?: NoteState[]; npcs?: NpcLive[] } // npcs: living NPCs in view (npcAi.ts)
   // --- living NPCs and settlement defense (2026-12-21, npcAi.ts)
   /** Settlement fixtures of a known location: full list at welcome / discovery, then the changed ones. */
@@ -1246,7 +1260,7 @@ export type S2C =
   | { t: 'dungeon'; d: DungeonView }
   // ---- Atlas 2026-12-18 (atlas.ts)
   /** More resource node chunks (the player moved); the client replaces what it had for those chunks. */
-  | { t: 'nodeChunks'; chunks: { c: number; nodes: NodeState[] }[] }
+  | { t: 'nodeChunks'; chunks: { c: number; nodes: NodeState[]; /** Lean clients: the buildings standing there. */ b?: BuildingState[] }[]; /** Chunks to forget, with what stands there (never houses or own buildings). */ drop?: number[] }
   /** Terrain changed (a bridge was repaired): [x, y, Terrain] triples. */
   | { t: 'terrainPatch'; tiles: [number, number, number][] }
   /** Newly explored cells (by the player or a town mate). */

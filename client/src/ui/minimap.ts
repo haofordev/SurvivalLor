@@ -44,7 +44,7 @@ import {
   gateLevelAt,
   zoneAt,
 } from '../../../shared/index';
-import { ZONE_TERRAIN_MAP, zoneOfTile } from '../game/zonePalette';
+import { ZONE_TERRAIN_MAP, zoneGrid, zoneOfTile } from '../game/zonePalette';
 import { ZONE_ORDER as ZONE_ORDER_IDS } from '../../../shared/index';
 import type { BiomeId, C2S, DungeonView, LairState, LayerId, LayerLink, LocationKind, MapLocation, NpcState, QuestView, SiteBuilding, ZoneId } from '../../../shared/index';
 import { PARTY_COLOR, partySpots } from '../game/party';
@@ -58,7 +58,7 @@ import { clockText, lairObjectiveText, powerText } from './dungeon';
 import { emoji, onCanvas, questGlyph, sx, sy, text, toWorld, worldMatrix, FONT } from './map/cam';
 import type { Cam, G, Hit, Label, RGB, Rect } from './map/cam';
 import { CITY_PPT, cityAt, cityDirectory, drawBuildings, keeperOf, openNow } from './map/city';
-import { dataVersion, layerSource, layered, liveSource, reachable, rememberLive, wantLayers } from './map/layerData';
+import { dataVersion, layerSource, layered, liveSource, paintMaps, reachable, rememberLive, wantLayers } from './map/layerData';
 import type { MapSource } from './map/layerData';
 import { drawLinks, linkGlyph, linkRows } from './map/links';
 import { Crumbs, LayerRail, QuestList } from './map/nav';
@@ -84,6 +84,9 @@ export type MapScene = Pick<
 /** Big enough to be cut into zones (dungeon and lair floors are not). */
 const zoned = (w: { w: number; h: number }): boolean => w.w >= 200 && w.h >= 200;
 const REDRAW_MS = 100;
+/** Painting new ground on the map pictures, per frame. */
+const MAP_PAINT_MS = 1.5;
+const MAP_PAINT_OPEN_MS = 6;
 /** Big map zoom, CSS px per tile. */
 const MAX_PPT = 12;
 const MIN_PPT_CAP = 2;
@@ -129,7 +132,7 @@ export class Minimap {
   ) {
     registry.set(sc, this);
     const w = sc.world;
-    const base = renderTerrain({ w: w.w, h: w.h, terrain: w.terrain, y0: 0, win: w.win, layer: w.layer });
+    const base = w.ground && w.layer ? w.ground.mapOf(w.layer) : renderTerrain({ w: w.w, h: w.h, terrain: w.terrain, zones: zoneGrid(w) }, w.win, w.layer);
     const fog = new Fog(w.win, w.w);
     this.live = liveSource(sc, base, fog);
     rememberLive(sc, base, fog);
@@ -154,6 +157,7 @@ export class Minimap {
 
   /** Every frame; the minimap redraws at most every REDRAW_MS, the big map right away when its camera moved. */
   update(now: number): void {
+    paintMaps(this.panel.isOpen ? MAP_PAINT_OPEN_MS : MAP_PAINT_MS);
     if (this.panel.isOpen && (this.panel.camDirty || now - this.lastFull >= REDRAW_MS)) {
       this.lastFull = now;
       this.panel.draw(now);

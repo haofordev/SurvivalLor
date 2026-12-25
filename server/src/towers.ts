@@ -24,7 +24,7 @@ export function updateTurrets(game: Game): void {
       const cy = b.y + 0.5;
       let best: Monster | undefined;
       let bestD = attack.range;
-      for (const m of game.monsters.values()) {
+      for (const m of game.monsters.within(cx, cy, attack.range)) {
         if (m.hidden || isPassive(m) || isCalm(m, now)) continue;
         const d = Math.hypot(m.x - cx, m.y - cy);
         if (d <= bestD) {

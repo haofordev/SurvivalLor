@@ -7,6 +7,7 @@
  * target tile) shared by every NPC and raider going to the same place, so path searches stay few. RoomGrid is the same for
  * the inside of a building.
  */
+import { paths } from './perf';
 import { CITIES, NPC_PURSUIT_MAX, NPC_ROLE_DEFS, Terrain, inCity, siteRoom, tileBlocked, type CollisionWorld, type FixtureKind, type MapLocation, type PropKind } from '../../shared/index';
 import type { NpcSite, Tile } from './atlasTypes';
 import { sitePlan } from './roomgen';
@@ -488,6 +489,7 @@ export class WalkGrid {
       return f;
     }
     this.searches++;
+    paths.n++;
     const { w, h, blocked } = this;
     f = new Int16Array(w * h).fill(-1);
     f[goal] = 0;

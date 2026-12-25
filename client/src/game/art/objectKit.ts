@@ -3,6 +3,7 @@
  * organic shapes: turned stone (lathe), crystals, foliage, silhouettes with volume, statues, cloth. Same light as Kit: from the upper left.
  * Live parts (flames, orbs, bubbles, falling water) are only noted in `fx`; objectLayer.ts animates them.
  */
+import { bake, paintClock } from '../paintClock';
 import { canvasOf, css, darker, lighter, mixRgb } from '../groundArt';
 import { ISO_LIFT } from '../iso';
 import type { RGB } from '../zonePalette';
@@ -607,15 +608,10 @@ export function figure(k: OKit, x: number, y: number, z: number, h: number, col:
 const MAX_PX = 14_000_000;
 const cache = new Map<string, ObjectSprite & { area: number }>();
 let area = 0;
-let builds = 0;
-/** Paint budget per frame: a street coming into view fills over a few frames instead of one long one. */
-export function objectsFrame(): void {
-  builds = 0;
-}
 export const objectStats = { ms: 0, max: 0, n: 0, area: 0 };
 
-/** Paints a w × h tile footprint once; null when this frame's budget is spent. */
-export function objectSprite(key: string, w: number, h: number, zMax: number, paint: (k: OKit) => void, budget = 5): ObjectSprite | null {
+/** Paints a w × h tile footprint once; null when this frame's painting time is spent (paintClock). */
+export function objectSprite(key: string, w: number, h: number, zMax: number, paint: (k: OKit) => void): ObjectSprite | null {
   const art = hasArt(`landmarks/${key}`) ? artImage(`landmarks/${key}`) : null;
   const id = art ? `i:${key}` : key;
   const hit = cache.get(id);
@@ -624,14 +620,15 @@ export function objectSprite(key: string, w: number, h: number, zMax: number, pa
     cache.set(id, hit);
     return hit;
   }
-  if (builds >= budget) return null;
-  builds++;
+  if (!paintClock.room()) return null;
   const t0 = performance.now();
   let seed = 11;
   for (let i = 0; i < key.length; i++) seed = (seed * 31 + key.charCodeAt(i)) >>> 0;
   const k = new OKit(w, h, zMax, seed);
   paint(k);
   k.screen();
+  bake(k.c);
+  if (k.hasGlow) bake(k.glowC);
   let sp: ObjectSprite;
   if (art) {
     const vw = (w + h) / 2;
@@ -650,6 +647,7 @@ export function objectSprite(key: string, w: number, h: number, zMax: number, pa
     cache.delete(o);
   }
   const ms = performance.now() - t0;
+  paintClock.add(ms);
   objectStats.ms += ms;
   objectStats.n++;
   objectStats.max = Math.max(objectStats.max, ms);

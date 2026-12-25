@@ -11,6 +11,7 @@
  *  3. bridges, lane marks, then upright stamps (tufts, flowers, stones, reeds…) by zone.
  * Water glints, lava glow and bog bubbles are drawn live (drawShimmer).
  */
+import { bake, paintClock } from './paintClock';
 import { groundArtStamp } from './art/images';
 import { glowProp, regionStamp } from './art/floraProps';
 import { CURRENT_CELL, Terrain, ZONE_ORDER, ZONES, currentDir } from '../../../shared/index';
@@ -38,6 +39,7 @@ const PRE = 8;
 const MAX_CHUNKS = 96;
 /** Chunk building per frame, ms: visible chunks, and the ring around the screen when nothing visible is missing. */
 const BUDGET_MS = 9;
+const ARRIVE_MS = 32;
 const PREFETCH_MS = 4;
 
 const BASE: Record<number, RGB> = {
@@ -189,11 +191,32 @@ export class TerrainLayer {
   private camX = 1e9;
   private camY = 1e9;
   private artStamp = 0;
+  /** After a jump, until everything on screen is painted. */
+  arriving = true;
+
+  get size(): number {
+    return this.cache.size;
+  }
 
   constructor(
-    private readonly world: ClientWorld,
+    /** Replaced when a new Game takes over the streamed ground. */
+    public world: ClientWorld,
     private readonly dungeon = false,
-  ) {}
+  ) {
+    world.ground?.on((x0, y0, x1, y1) => this.invalidateRect(x0, y0, x1, y1));
+  }
+
+  /** New ground: drops what was painted next to it while it was unknown. */
+  private invalidateRect(x0: number, y0: number, x1: number, y1: number): void {
+    const M = 6;
+    for (const k of [...this.cache.keys()]) {
+      const [cx, cy] = unkey(k);
+      const vx = cx * CV;
+      const vy = cy * CV;
+      if (vx + CV + 2 * (vy + CV) < x0 - M || vx + 2 * vy > x1 + M || 2 * (vy + CV) - vx < y0 - M || 2 * vy - vx - CV > y1 + M) continue;
+      this.cache.delete(k);
+    }
+  }
 
   /** Drops the chunks showing tile (tx, ty) (terrain patch: a repaired bridge). */
   invalidate(tx: number, ty: number): void {
@@ -218,10 +241,14 @@ export class TerrainLayer {
     const cx1 = Math.floor((v.cw - v.ox) / cs);
     const cy1 = Math.floor((v.ch - v.oy) / cs);
     const t0 = performance.now();
-    // first picture of a map or after a jump: paint everything at once rather than showing bare ground for half a second
+    // first picture of a map or after a jump: more per frame, behind the fade (Renderer.settled)
     const camX = (v.cw / 2 - v.ox) / v.s;
     const camY = (v.ch / 2 - v.oy) / v.s;
-    const budget = Math.hypot(camX - this.camX, camY - this.camY) > 4 ? 700 : BUDGET_MS;
+    if (Math.hypot(camX - this.camX, camY - this.camY) > 4) {
+      this.arriving = true;
+      paintClock.arrive();
+    }
+    const budget = this.arriving ? ARRIVE_MS : BUDGET_MS;
     this.camX = camX;
     this.camY = camY;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -245,6 +272,7 @@ export class TerrainLayer {
       }
     }
     if (!missing) {
+      this.arriving = false;
       // one ring ahead, so walking never shows a missing chunk
       for (let cy = cy0 - 1; cy <= cy1 + 1; cy++) {
         for (let cx = cx0 - 1; cx <= cx1 + 1; cx++) {
@@ -419,7 +447,7 @@ export class TerrainLayer {
     this.flatThings(g, gx0, gy0);
     g.setTransform(1, 0, 0, 1, -vx0 * RES, -vy0 * RES);
     this.stamps(g, gx0, gy0, vx0, vy0);
-    return c;
+    return bake(c);
   }
 
   /** The colour pass: fills `out` (SN × SN RGBA) and `cover` (coverage per class + palette). */
@@ -865,20 +893,21 @@ export class TerrainLayer {
     const flow = new Path2D();
     const pulse = new Path2D();
     const sea = w.layer === 'underwater';
-    const caustic = new Path2D();
+    /** Sea floor that the light net lies on: runs of tiles. */
+    const floor = new Path2D();
     for (let ty = ty0; ty <= ty1; ty++) {
+      let run = 0;
       for (let tx = tx0; tx <= tx1; tx++) {
         const i = ty * w.w + tx;
         const ter = w.terrain[i];
         const h = w.hash[i];
-        if (sea && ter !== Terrain.Chasm && ter !== Terrain.Mountain && ter !== Terrain.Current) {
-          // the net of light that waves throw on the sea floor
-          const a = Math.sin(tx * 1.7 + t * 0.9) * 0.22;
-          const b = Math.cos(ty * 1.9 - t * 0.75 + tx * 0.6) * 0.22;
-          caustic.moveTo(tx + a, ty);
-          caustic.quadraticCurveTo(tx + 0.5, ty + 0.3 + b, tx + 1 + Math.sin((tx + 1) * 1.7 + t * 0.9) * 0.22, ty);
-          caustic.moveTo(tx, ty + b);
-          caustic.quadraticCurveTo(tx + 0.35 + a, ty + 0.5, tx, ty + 1 + Math.cos((ty + 1) * 1.9 - t * 0.75 + tx * 0.6) * 0.22);
+        if (sea) {
+          if (ter !== Terrain.Chasm && ter !== Terrain.Mountain && ter !== Terrain.Current) run++;
+          else if (run) {
+            floor.rect(tx - run, ty, run, 1);
+            run = 0;
+          }
+          if (run && tx === tx1) floor.rect(tx + 1 - run, ty, run, 1);
         }
         if (ter === Terrain.Current) {
           // streaks running with the push, and an arrow head now and then
@@ -957,12 +986,16 @@ export class TerrainLayer {
     ctx.fillStyle = 'rgba(206,90,255,0.2)';
     ctx.fill(pulse);
     if (sea) {
-      ctx.lineWidth = 0.11;
-      ctx.strokeStyle = 'rgba(190,250,255,0.07)';
-      ctx.stroke(caustic);
-      ctx.lineWidth = 0.035;
-      ctx.strokeStyle = 'rgba(230,255,255,0.16)';
-      ctx.stroke(caustic);
+      // the net of light that waves throw on the sea floor: two neighbouring pictures of the loop, faded into each other
+      const f = ((now / CAUSTIC_LOOP_MS) % 1) * CAUSTIC_FRAMES;
+      const k = Math.floor(f);
+      const alpha = ctx.globalAlpha;
+      for (const [n, a] of [[k, 1 - (f - k)], [(k + 1) % CAUSTIC_FRAMES, f - k]] as const) {
+        ctx.globalAlpha = alpha * a;
+        ctx.fillStyle = caustics(ctx, n);
+        ctx.fill(floor);
+      }
+      ctx.globalAlpha = alpha;
       ctx.strokeStyle = 'rgba(226,252,255,0.5)';
       ctx.lineWidth = 0.05;
       ctx.stroke(flow);
@@ -970,7 +1003,47 @@ export class TerrainLayer {
   }
 }
 
+// ---------------------------------------------------------------- Light net on the sea floor
+
+/** The net repeats every CAUSTIC_TILES tiles and CAUSTIC_LOOP_MS; drawing it line by line every frame cost 20 ms of raster time. */
+const CAUSTIC_TILES = 8;
+const CAUSTIC_PX = 320;
+const CAUSTIC_FRAMES = 32;
+const CAUSTIC_LOOP_MS = 5600;
+const causticFrames: CanvasPattern[] = [];
+
+function caustics(ctx: CanvasRenderingContext2D, n: number): CanvasPattern {
+  const had = causticFrames[n];
+  if (had) return had;
+  const [c, g] = canvasOf(CAUSTIC_PX, CAUSTIC_PX);
+  g.scale(CAUSTIC_PX / CAUSTIC_TILES, CAUSTIC_PX / CAUSTIC_TILES);
+  const t = (n / CAUSTIC_FRAMES) * Math.PI * 2;
+  const u = (Math.PI * 2) / CAUSTIC_TILES;
+  const wa = (tx: number): number => Math.sin(tx * 2 * u + t) * 0.22;
+  const wb = (tx: number, ty: number): number => Math.cos(ty * 3 * u - t + tx * u) * 0.22;
+  const net = new Path2D();
+  for (let ty = -1; ty <= CAUSTIC_TILES; ty++) for (let tx = -1; tx <= CAUSTIC_TILES; tx++) {
+    const a = wa(tx);
+    const b = wb(tx, ty);
+    net.moveTo(tx + a, ty);
+    net.quadraticCurveTo(tx + 0.5, ty + 0.3 + b, tx + 1 + wa(tx + 1), ty);
+    net.moveTo(tx, ty + b);
+    net.quadraticCurveTo(tx + 0.35 + a, ty + 0.5, tx, ty + 1 + wb(tx, ty + 1));
+  }
+  g.lineCap = 'round';
+  g.lineWidth = 0.11;
+  g.strokeStyle = 'rgba(190,250,255,0.07)';
+  g.stroke(net);
+  g.lineWidth = 0.035;
+  g.strokeStyle = 'rgba(230,255,255,0.16)';
+  g.stroke(net);
+  const p = ctx.createPattern(c, 'repeat')!;
+  p.setTransform(new DOMMatrix().scale(CAUSTIC_TILES / CAUSTIC_PX));
+  return (causticFrames[n] = p);
+}
+
 const key = (cx: number, cy: number): number => (cy + 512) * 4096 + cx + 2048;
+const unkey = (k: number): [number, number] => [(k % 4096) - 2048, Math.floor(k / 4096) - 512];
 const mod = (a: number, n: number): number => ((a % n) + n) % n;
 
 function put(m: number, at: number, v: number): void {

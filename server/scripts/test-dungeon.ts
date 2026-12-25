@@ -304,7 +304,7 @@ function floorOf(game: Game, p: Player): FloorInternals {
 }
 
 function sendSnapshots(game: Game): void {
-  (game as unknown as { sendSnapshots(): void }).sendSnapshots();
+  game.snapshots.send();
 }
 
 /** Puts the player at the centre of a tile of the gate and sends dungeonEnter. */

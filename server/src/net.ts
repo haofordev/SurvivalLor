@@ -1,7 +1,7 @@
 /** WebSocket endpoint (/ws?token=...): auth, frame limits, rate limiting, heartbeat. */
 import type { Server } from 'node:http';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { CloseCode } from '../../shared/index';
+import { CloseCode, DEFLATE_OVER } from '../../shared/index';
 import type { Accounts } from './auth';
 import type { Game } from './game';
 import { logError } from './log';
@@ -24,7 +24,7 @@ function rawText(data: RawData): string {
 /** getGame: the game running now (a world reset swaps it; each socket stays with the game it joined). */
 export function attachWebSocket(server: Server, getGame: () => Game, accounts: Accounts): WebSocketServer {
   // maxPayload is generous so oversized frames are dropped by us (ignored), not fatal to the socket.
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: { threshold: DEFLATE_OVER, serverNoContextTakeover: true, clientNoContextTakeover: true, zlibDeflateOptions: { level: 4 } } });
   const alive = new WeakMap<WebSocket, boolean>();
 
   server.on('upgrade', (req, socket, head) => {
@@ -42,10 +42,10 @@ export function attachWebSocket(server: Server, getGame: () => Game, accounts: A
       return;
     }
     const token = url.searchParams.get('token');
-    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, token));
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, token, url.searchParams.get('lean') === '1'));
   });
 
-  function onConnection(ws: WebSocket, token: string | null): void {
+  function onConnection(ws: WebSocket, token: string | null, lean: boolean): void {
     ws.on('error', () => undefined);
     alive.set(ws, true);
     ws.on('pong', () => alive.set(ws, true));
@@ -56,7 +56,7 @@ export function attachWebSocket(server: Server, getGame: () => Game, accounts: A
       return;
     }
     const game = getGame();
-    const session = game.connect(ws, account);
+    const session = game.connect(ws, account, lean);
 
     ws.on('message', (data, isBinary) => {
       if (isBinary || game.sessions.get(session.key) !== session) return;

@@ -296,6 +296,8 @@ export interface Host {
   summon(kind: MonsterKind, x: number, y: number, by: Monster): Monster | null;
   /** Living monsters of this map. */
   monsters(): Iterable<Monster>;
+  /** Those whose centre is within r tiles of (x, y). */
+  near(x: number, y: number, r: number): Monster[];
 }
 
 export function openWorldHost(game: Game): Host {
@@ -335,6 +337,7 @@ export function openWorldHost(game: Game): Host {
       return made;
     },
     monsters: () => game.monsters.values(),
+    near: (x, y, r) => game.monsters.within(x, y, r),
   };
 }
 
@@ -579,10 +582,9 @@ export function alertPack(host: Host, m: Monster, p: Player): void {
   if (m.packId) alertPackmates(host, m, p); // bestiary packs (monsterAiTraits.ts)
   if (m.kind !== 'wolf' && m.kind !== 'corrupted_wolf') return;
   const now = host.game.world.simTime;
-  for (const o of host.monsters()) {
+  for (const o of host.near(m.x, m.y, PACK_RANGE)) {
     if (o === m || (o.kind !== 'wolf' && o.kind !== 'corrupted_wolf') || o.huntKey || o.raidCoreId || o.leaving) continue;
     if (o.packKey && (o.packUntil ?? 0) > now) continue;
-    if (Math.hypot(o.x - m.x, o.y - m.y) > PACK_RANGE) continue;
     o.packKey = p.key;
     o.packUntil = now + PACK_SEC;
   }

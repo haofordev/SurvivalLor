@@ -150,6 +150,8 @@ const grids = new WeakMap<object, Uint8Array | null>();
 
 /** ZONE_ORDER index of every tile (y * w + x), or null for small (dungeon) maps. Built once per world. */
 export function zoneGrid(world: { w: number; h: number }): Uint8Array | null {
+  const kept = (world as { ground?: { zones: Uint8Array } | null }).ground;
+  if (kept) return kept.zones; // the streamed world: filled per chunk
   let g = grids.get(world);
   if (g !== undefined) return g;
   if (world.w < MIN_ZONED || world.h < MIN_ZONED) g = null;
@@ -169,6 +171,8 @@ export function zoneGrid(world: { w: number; h: number }): Uint8Array | null {
 export function zoneOfTile(world: { w: number; h: number }, tx: number, ty: number): ZoneId {
   const g = zoneGrid(world);
   if (!g || tx < 0 || ty < 0 || tx >= world.w || ty >= world.h) return 'start';
+  const kept = (world as { ground?: { knows(x: number, y: number): boolean } | null }).ground;
+  if (kept && !kept.knows(tx, ty)) return zoneAt(tx + 0.5, ty + 0.5, world.w, world.h);
   return ZONE_ORDER[g[ty * world.w + tx]];
 }
 

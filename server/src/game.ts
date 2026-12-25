@@ -111,6 +111,9 @@ import { BridgeSystem } from './bridges';
 import { TraderSystem } from './traders'; // economy round (agent E)
 import { ExploreSystem } from './explore';
 import { NodeStream } from './nodestream';
+import { Perf } from './perf';
+import { Snapshots } from './snapshots';
+import { SpatialMap } from './spatial';
 import { NoteSystem } from './notes';
 import { NpcSystem } from './npcs';
 import { FactionSystem } from './factions';
@@ -131,6 +134,8 @@ export interface Session {
   /** What others see: nickname if set, else the username. */
   display: string;
   readonly isAdmin: boolean;
+  /** Gets streamed ground, streamed buildings and `sd` snapshots (shared/streaming.ts); the game client, not the test tools. */
+  readonly lean: boolean;
   inWorld: boolean;
   player: Player | null;
   /** Id of the chest whose window this player has open (gets `container` pushes). */
@@ -199,7 +204,9 @@ export interface GameOptions {
 export class Game {
   readonly world: World;
   readonly players: Map<string, Player>;
-  readonly monsters = new Map<string, Monster>();
+  readonly monsters = new SpatialMap<Monster>();
+  readonly snapshots = new Snapshots(this);
+  readonly perf = new Perf(this);
   readonly sessions = new Map<string, Session>();
   readonly cfg: GameConfig;
   readonly accounts: Accounts;
@@ -389,7 +396,9 @@ export class Game {
   // ---------------------------------------------------------------- Sending
 
   send(s: Session, msg: S2C): void {
-    if (s.ws.readyState === 1) s.ws.send(JSON.stringify(msg));
+    if (s.ws.readyState !== 1) return;
+    if (msg.t === 'correct' && s.player) this.nodeStream.push(s, s.player); // moved by the server, maybe far: what is there comes first
+    s.ws.send(JSON.stringify(msg));
   }
 
   broadcastAll(msg: S2C): void {
@@ -405,6 +414,7 @@ export class Game {
     // Atlas node streaming (nodestream.ts): node events only to sessions that have the node's chunk.
     // Things that stand somewhere go only to the players of that layer (layers.ts reaches).
     if (msg.t === 'node' || msg.t === 'nodeGone') return this.nodeStream.broadcast(msg);
+    if (msg.t === 'terrainPatch') this.nodeStream.groundChanged(msg.tiles);
     const data = JSON.stringify(msg);
     for (const s of this.sessions.values()) if (s.inWorld && s.player && !s.player.dungeon && s.ws.readyState === 1 && this.layers.reaches(s.player, msg)) s.ws.send(data);
   }
@@ -491,7 +501,7 @@ export class Game {
     for (const s of this.sessions.values()) {
       const p = s.player;
       if (!s.inWorld || !p || p.dungeon?.id !== b.room || s.ws.readyState !== 1) continue;
-      if (!b.room && !this.layers.sees(p, b)) continue;
+      if (!b.room && (!this.layers.sees(p, b) || !this.nodeStream.hasBuilding(s, p, b))) continue;
       const kind = b.type === 'core' ? s.key : p.key === b.ownerKey ? 'own' : usableBy(this, b, p) ? 'use' : 'no';
       let text = texts.get(kind);
       if (!text) texts.set(kind, (text = JSON.stringify({ t: 'building', b: this.bState(b, p) } satisfies S2C)));
@@ -555,7 +565,7 @@ export class Game {
 
   // ---------------------------------------------------------------- Connections
 
-  connect(ws: WebSocket, account: Account): Session {
+  connect(ws: WebSocket, account: Account, lean = false): Session {
     const key = account.username.toLowerCase();
     const old = this.sessions.get(key);
     if (old) {
@@ -572,6 +582,7 @@ export class Game {
       name: account.username,
       display: displayName(account),
       isAdmin: account.isAdmin,
+      lean,
       inWorld: false,
       player: null,
       openChest: null,
@@ -683,6 +694,7 @@ export class Game {
    */
   sendWelcome(s: Session, p: Player): void {
     p.lastPosAt = performance.now();
+    this.snapshots.reset(s);
     const base = {
       t: 'welcome' as const,
       you: p.id,
@@ -733,9 +745,10 @@ export class Game {
       ...base,
       w: this.world.w,
       h: this.world.h,
-      terrain: layer ? this.world.layerTerrain(layer) : this.world.terrainString,
+      terrain: s.lean ? '' : layer ? this.world.layerTerrain(layer) : this.world.terrainString,
+      ...(s.lean ? { ground: this.nodeStream.groundNear(s, p) } : {}),
       ...this.nodeStream.welcome(s, p.x, p.y), // atlas: nodes + chunks around the player (agent N)
-      buildings: [...this.world.buildings.values()].filter((b) => !b.room && here(b)).map((b) => this.bState(b, p)),
+      buildings: [...this.world.buildings.values()].filter((b) => !b.room && here(b) && this.nodeStream.hasBuilding(s, p, b)).map((b) => this.bState(b, p)),
       landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks(), ...this.events.landmarks(), ...this.diplomacy.landmarks()].filter(here),
       ...this.explore.welcomeFields(s, p), // atlas fields (agent N)
     });
@@ -934,6 +947,8 @@ export class Game {
         return this.gods.trials.handleAct(p, m.id);
       case 'layerUse':
         return this.layers.handleUse(s, p, m);
+      case 'perf':
+        return this.perf.watch(s, m.on === true);
       case 'mapLayer':
         return this.layers.handleMapLayer(s, p, m);
       // Survival 2026-12-18 (survival.ts)
@@ -1171,7 +1186,7 @@ export class Game {
           this.toast(s, 'Đã chuyển sang ban đêm');
         } else return;
         log(`Time set to ${m.value} by ${s.name} (day ${w.day})`);
-        if (this.open) this.sendSnapshots();
+        if (this.open) this.snapshots.send();
         return;
       }
       case 'bloodMoon': {
@@ -1182,7 +1197,7 @@ export class Game {
         this.blood.forceTonight();
         log(`Blood Moon forced by ${s.name} (day ${this.world.day})`);
         this.toast(s, 'Đã kích hoạt Đêm trăng máu tối nay');
-        this.sendSnapshots();
+        this.snapshots.send();
         return;
       }
       case 'resetWorld': {
@@ -1211,7 +1226,7 @@ export class Game {
         this.blood.resetDay();
         log(`Day set to ${m.day} by ${s.name}`);
         this.toast(s, `Đã đặt ngày ${m.day}`);
-        if (this.open) this.sendSnapshots();
+        if (this.open) this.snapshots.send();
         return;
       }
       case 'spawn': {
@@ -1428,6 +1443,7 @@ export class Game {
     const dt = Math.min(Math.max(rawDt, 0), 0.25);
     if (dt <= 0) return;
 
+    this.perf.begin();
     const w = this.world;
     w.simTime += dt;
     // Night skip (survival.ts): every open-world player asleep at night = the clock runs SLEEP_TIME_MULT times faster.
@@ -1448,35 +1464,45 @@ export class Game {
     this.boss.update();
     this.zoneBosses.update(dt);
     this.minions.update(dt);
+    this.perf.mark('world, players, units');
     this.mobs.update(dt);
+    this.perf.mark('monsters');
     this.events.update(dt); // agent W: world events
     this.diplomacy.update(dt);
     this.gods.tick(dt);
+    this.perf.mark('events, diplomacy, gods');
     this.dungeons.update(dt);
     updateBreaches(this); // raiders inside houses (playerHouse.ts)
     this.lairs.update(dt);
+    this.perf.mark('dungeons, rooms');
     updateActions(this, dt); // swings, shots, dodges, guards
     this.projectiles.update();
     updateTurrets(this);
     updateStructures(this, dt);
     updateNodeRegrowth(this, dt);
+    this.perf.mark('combat, buildings');
     this.treasures.update(dt);
     this.trades.update();
     updateSmithing(this, dt);
     // Atlas (agent N)
     this.explore.tick(dt);
     this.nodeStream.tick(dt);
+    this.perf.mark('exploring, chunks');
     this.npcs.tick(dt);
+    this.perf.mark('npcs');
     this.social.tick(dt);
     this.factions.tick(dt);
     this.traders.tick(dt); // economy round (agent E): restock in active time
     this.quests.tick(dt);
     this.party.tick(dt);
+    this.perf.mark('social, quests, trade');
 
     if (++this.tickCount % SNAPSHOT_EVERY_TICKS === 0) {
-      this.sendSnapshots();
+      this.snapshots.send();
       checkChestViewers(this);
     }
+    this.perf.mark('snapshots');
+    this.perf.end();
 
     this.autosaveAcc += dt;
     this.backupAcc += dt;
@@ -1487,45 +1513,6 @@ export class Game {
     } else if (this.autosaveAcc >= AUTOSAVE_SEC) {
       this.autosaveAcc = 0;
       void this.save(false, 'autosave');
-    }
-  }
-
-  /**
-   * Snapshots per map: everybody sees the players and monsters of their own map (open world, dungeon floor, room). Chests, notes
-   * and NPCs filter by the map the player is on themselves.
-   */
-  private sendSnapshots(): void {
-    const entries: { s: Session; p: Player; zone: string | undefined; st: ReturnType<typeof publicState> }[] = [];
-    for (const s of this.sessions.values()) {
-      const p = s.player;
-      if (s.inWorld && p && s.ws.readyState === 1) entries.push({ s, p, zone: zoneOf(p), st: publicState(p, this.towns.townOf(p.key)?.name ?? null, this.world.simTime) });
-    }
-    if (!entries.length) return;
-    const now = this.world.simTime;
-    const byZone = new Map<string | undefined, { m: Monster; st: ReturnType<typeof monsterState> }[]>();
-    const monstersIn = (zone: string | undefined) => {
-      let list = byZone.get(zone);
-      if (!list) {
-        const src = zone === undefined ? this.monsters : this.dungeons.monstersOf(zone);
-        list = src ? [...src.values()].map((m) => ({ m, st: monsterState(m, now) })) : [];
-        byZone.set(zone, list);
-      }
-      return list;
-    };
-    const time = this.timeState();
-    for (const e of entries) {
-      this.story.check(e.p);
-      const players = entries
-        .filter((o) => o === e || (o.zone === e.zone && Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) <= VIEW_RANGE))
-        .map((o) => o.st);
-      const monsters = monstersIn(e.zone)
-        .filter((o) => Math.hypot(o.m.x - e.p.x, o.m.y - e.p.y) <= VIEW_RANGE)
-        .map((o) => o.st);
-      const treasures = this.treasures.visibleTo(e.p);
-      const notes = this.notes.visibleTo(e.p); // atlas (agent N)
-      const npcs = this.npcs.ai.liveFor(e.p);
-      const minions = this.minions.snapshot(e.zone, e.p.x, e.p.y, VIEW_RANGE);
-      this.send(e.s, { t: 'snap', time, players, monsters, me: this.selfStateFor(e.p), ...(treasures.length ? { treasures } : {}), ...(notes.length ? { notes } : {}), ...(npcs.length ? { npcs } : {}), ...(minions.length ? { minions } : {}) });
     }
   }
 

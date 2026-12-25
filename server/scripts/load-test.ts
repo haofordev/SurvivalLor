@@ -20,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import {
+  SnapDecoder,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   POS_SEND_HZ,
@@ -70,6 +71,8 @@ class Bot {
   world!: LiveWorld;
   wel!: Msg<'welcome'>;
   snap: Msg<'snap'> | null = null;
+  private readonly decoder = new SnapDecoder();
+  private ground: Uint8Array | undefined;
   snapAt = 0;
   x = 0;
   y = 0;
@@ -111,12 +114,13 @@ class Bot {
     });
     const auth = (await res.json()) as { token?: string; error?: string };
     if (!auth.token) throw new Error(`${this.name}: ${auth.error ?? res.status}`);
-    this.ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?token=${auth.token}`);
+    this.ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?lean=1&token=${auth.token}`);
     this.ws.on('message', (d: Buffer) => this.receive(d));
     this.ws.on('error', () => undefined);
     this.ws.on('close', () => (this.closed = true));
     for (let i = 0; i < 100 && !this.snap; i++) await sleep(100);
     if (!this.snap) throw new Error(`${this.name}: no snapshot in 10 s`);
+    if (!admin) players.add(this);
     this.send({ t: 'look', look: { body: 'm', skin: 1, hair: 1, hairColor: 1 } });
   }
 
@@ -125,12 +129,15 @@ class Bot {
   }
 
   private receive(d: Buffer): void {
-    const m = JSON.parse(d.toString()) as S2C;
+    let m = JSON.parse(d.toString()) as S2C;
     const now = performance.now();
     this.bytes.set(m.t, (this.bytes.get(m.t) ?? 0) + d.length);
+    if (m.t === 'sd') m = this.decoder.apply(m);
     if (m.t === 'welcome') {
       this.wel = m;
-      this.world = new LiveWorld(m);
+      this.world = new LiveWorld(m, this.ground);
+      this.world.own = this.name;
+      if (m.ground) this.ground = this.world.ground;
       this.x = m.x;
       this.y = m.y;
       this.zone = m.interior ? `room ${m.interior.room}` : m.dungeon ? `dungeon ${m.dungeon.id} ${m.dungeon.floor}` : 'world';
@@ -161,7 +168,11 @@ class Bot {
       if (recording && this.role !== 'admin') this.record(m);
     } else {
       if (m.t === 'landmark' && m.lm.id.startsWith('dg')) this.gates.push(m.lm.id);
-      if (m.t === 'building' && (m.b.type === 'torch' || m.b.type === 'floor_wood')) this.buildAt.set(m.b.id, this.buildAt.get(m.b.id) ?? now);
+      if (m.t === 'building' && (m.b.type === 'torch' || m.b.type === 'floor_wood')) {
+        this.buildAt.set(m.b.id, this.buildAt.get(m.b.id) ?? now);
+        // Who should hear of it now: everybody near it, not somebody just respawning far away.
+        if (!nearNew.has(m.b.id)) nearNew.set(m.b.id, [...players].filter((o) => o.zone === 'world' && o.hp > 0 && o.disturbedUntil < now + 1200 && Math.hypot(o.x - m.b.x, o.y - m.b.y) < 40));
+      }
       if (m.t === 'building' && Math.hypot(m.b.x + 0.5 - this.x, m.b.y + 0.5 - this.y) < 1.5) this.nearBuildAt = now;
       this.world?.apply(m);
     }
@@ -203,6 +214,8 @@ class Bot {
   }
 }
 
+const players = new Set<Bot>();
+const nearNew = new Map<string, Bot[]>();
 let recording = false;
 let measuring = false;
 
@@ -455,8 +468,8 @@ async function main(): Promise<void> {
   const byType = new Map<string, number>();
   for (const b of bots) for (const [t, n] of b.bytes) byType.set(t, (byType.get(t) ?? 0) + n);
   const rate = (n: number): string => `${(n / N / seconds / 1024).toFixed(1)}`;
-  const perBot = bots.map((b) => (b.bytes.get('snap') ?? 0) / seconds / 1024);
-  console.log(`  KB/s per player   snap ${avg(perBot).toFixed(1)} (max ${Math.max(...perBot).toFixed(1)}), ${[...byType].filter(([t]) => t !== 'snap').sort((a, b) => b[1] - a[1]).slice(0, 6).map(([t, n]) => `${t} ${rate(n)}`).join(', ')}`);
+  const perBot = bots.map((b) => (b.bytes.get('sd') ?? 0) / seconds / 1024);
+  console.log(`  KB/s per player   snap ${avg(perBot).toFixed(1)} (max ${Math.max(...perBot).toFixed(1)}), ${[...byType].filter(([t]) => t !== 'sd').sort((a, b) => b[1] - a[1]).slice(0, 6).map(([t, n]) => `${t} ${rate(n)}`).join(', ')}`);
   console.log('  busiest functions (% of busy time):');
   for (const [name, share] of report.profile ?? []) console.log(`    ${share.toFixed(1).padStart(5)}  ${name}`);
 
@@ -477,8 +490,9 @@ async function main(): Promise<void> {
   const spread: number[] = [];
   const stayed = bots.filter((b) => b.role !== 'visitor'); // visitors get what they missed with the welcome
   for (const id of new Set(stayed.flatMap((b) => [...b.buildAt.keys()]))) {
-    const times = stayed.map((b) => b.buildAt.get(id)).filter((t): t is number => t !== undefined);
-    spread.push(times.length === stayed.length ? Math.max(...times) - Math.min(...times) : Infinity);
+    const there = nearNew.get(id)!.filter((b) => stayed.includes(b));
+    const times = there.map((b) => b.buildAt.get(id)).filter((t): t is number => t !== undefined);
+    if (there.length > 1) spread.push(times.length === there.length ? Math.max(...times) - Math.min(...times) : Infinity);
   }
   check('a new building reaches everybody within one snapshot (100 ms)', pct(spread, 0.95) <= 100, `${spread.length} buildings, p95 ${pct(spread, 0.95).toFixed(1)} ms, max ${pct(spread, 1).toFixed(1)} ms`);
 

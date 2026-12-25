@@ -58,7 +58,7 @@ import { breakBossSkills } from './bossSkills';
 import { damageMonster, isBossKind, knockbackHit, landHit, monstersOfPlayer, playerHit, type PlayerHitResult } from './combat';
 import { wearWeapon } from './durability';
 import type { Game, Session } from './game';
-import { monsterRadius, type Monster } from './monsters';
+import { MAX_RADIUS, monsterRadius, type Monster } from './monsters';
 import { attackCooldownMult, usableHeld, zoneOf, type Player } from './players';
 import { arrowFx } from './projectiles';
 import { resourceEvent } from './resource';
@@ -303,7 +303,7 @@ export function inShape(shape: HitShape, x: number, y: number, a: number, reach:
 /** The melee hits of this tick. */
 function resolveSwing(game: Game, p: Player, sw: Swing): void {
   const near: { m: Monster; d: number }[] = [];
-  for (const m of monstersOfPlayer(game, p).values()) {
+  for (const m of monstersOfPlayer(game, p).within(p.x, p.y, 8)) {
     if (m.hp <= 0 || m.hidden || sw.hit.has(m) || Math.abs(m.x - p.x) > 5 || Math.abs(m.y - p.y) > 5) continue;
     if (inShape(sw.move.shape!, p.x, p.y, sw.a, sw.reach, m)) near.push({ m, d: Math.hypot(m.x - p.x, m.y - p.y) });
   }
@@ -382,7 +382,7 @@ function fly(game: Game, o: Shot, dt: number): boolean {
   if (p.dead || zoneOf(p) !== sw.zone) return false;
   const step = Math.min(o.left, o.speed * dt);
   const met: { m: Monster; t: number; perp: number }[] = [];
-  for (const m of monstersOfPlayer(game, p).values()) {
+  for (const m of monstersOfPlayer(game, p).within(o.x, o.y, step + 4)) {
     if (m.hp <= 0 || m.hidden || sw.hit.has(m)) continue;
     const r = monsterRadius(m.kind);
     const vx = m.x - o.x;
@@ -643,7 +643,7 @@ export function reactionOf(game: Game, p: Player, m: Monster, elem: Element | un
     game.sendNear(m.x, m.y, { t: 'fx', kind: 'reaction', x: r2(m.x), y: r2(m.y), text: re.name, ...(re.radius ? { r: re.radius } : {}) }, m.zone);
     const by = { player: p, session: game.sessionOf(p.key) ?? null };
     const amount = Math.max(1, Math.round(hit.amount * re.mult));
-    const all = re.radius ? [...monstersOfPlayer(game, p).values()].filter((o) => o.hp > 0 && Math.hypot(o.x - m.x, o.y - m.y) <= re.radius! + monsterRadius(o.kind)) : m.hp > 0 ? [m] : [];
+    const all = re.radius ? monstersOfPlayer(game, p).within(m.x, m.y, re.radius + MAX_RADIUS).filter((o) => o.hp > 0 && Math.hypot(o.x - m.x, o.y - m.y) <= re.radius! + monsterRadius(o.kind)) : m.hp > 0 ? [m] : [];
     for (const o of all) damageMonster(game, o, amount, by, true, false, { elem });
   };
 }

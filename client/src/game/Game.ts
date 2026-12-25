@@ -35,7 +35,7 @@ import {
   type SiteBuilding,
 } from '../../../shared/index';
 import { ZoneTracker } from './zoneHud';
-import { ITEMS as REALM_ITEMS, FALLEN_GODS, GODS, LINK_KINDS, LINK_RANGE, UNDERWATER_RANGE, LAYER_ORDER, MAP_H, MAP_W, finalPrice, groundMove, layerAt, layerOfZone, relDiscount, type FactionId, type LayerLink } from '../../../shared/index'; // races and layers
+import { ITEMS as REALM_ITEMS, FALLEN_GODS, GODS, LINK_KINDS, LINK_RANGE, UNDERWATER_RANGE, LAYER_ORDER, MAP_H, MAP_W, WORLD_H, finalPrice, groundMove, layerAt, layerOfZone, relDiscount, type FactionId, type LayerLink } from '../../../shared/index'; // races and layers
 import { blessingLeft, blessingOf, civ, civFor, factionLabel, factionOf, isUsable, onRep, repOf } from './civ';
 import { TrialOverlay } from './trialOverlay';
 import { PeoplesPanel } from '../ui/peoples';
@@ -230,6 +230,7 @@ import { StationPanel } from '../ui/station';
 import { NpcPanel } from '../ui/npc';
 import { SocialPanel } from '../ui/social';
 import { DungeonHud, GatePanel } from '../ui/dungeon';
+import { perfOverlay, type PerfSource } from '../ui/perf';
 import { roomFade } from '../ui/roomFade';
 import { RoomRenderer } from './renderRoom';
 import { HelpPanel } from '../ui/help';
@@ -266,6 +267,7 @@ import { play, wakeSound, type Sfx } from './sound';
 import { ownAct, remoteAct, type ActAnim } from './entities';
 import { Treasures } from './treasures';
 import { showDeathScreen, showRaidReports } from '../ui/lifecycle';
+import { groundStore } from './groundStore';
 import { ClientWorld } from './world';
 
 export type Welcome = Extract<S2C, { t: 'welcome' }>;
@@ -336,6 +338,8 @@ export interface GameDeps {
   chat: ChatStore;
   status: Status;
   getPing(): number | null;
+  /** Characters received on this connection. */
+  getReceived(): number;
   logout(): void;
 }
 
@@ -428,6 +432,8 @@ function readTilesPref(): number {
   return Number.isFinite(v) && v > 0 ? clamp(v, TILES_MIN, TILES_MAX) : TILES_DEFAULT;
 }
 const MAX_DT = 0.1;
+/** Moved further than this by the server: fade. */
+const JUMP_FADE = 20;
 const POS_INTERVAL = 1 / POS_SEND_HZ;
 const SEL_GRACE_MS = 600;
 /** A player seen in a snapshot this recently counts as online (town member list). */
@@ -542,7 +548,7 @@ export class Game implements Scene {
   /** The square game view inside root: canvas, HUD, chat. */
   private readonly view: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
-  private readonly renderer: Renderer;
+  readonly renderer: Renderer;
   private readonly input: Input;
   private touch: TouchControls | null = null;
   private readonly hud: Hud;
@@ -672,7 +678,7 @@ export class Game implements Scene {
     this.deps = deps;
     this.status = deps.status;
     this.shareDeps.username = deps.status.username;
-    this.world = new ClientWorld(w.w, w.h, w.terrain, w.layer);
+    this.world = new ClientWorld(w.w, w.h, w.terrain, w.layer, !w.dungeon && !w.interior && w.h === WORLD_H ? groundStore() : null);
     if (w.interior) this.world.setRoom(w.interior); // before the furniture: its tiles depend on it
     this.world.setSites(w.sites);
     for (const n of w.nodes) this.world.setNode(n);
@@ -1153,6 +1159,12 @@ export class Game implements Scene {
     return { quests: this.atlas.quests, nicks: this.nicks, seenAt: this.seenAt, wheelLater: this.wheelLater, lastCombatAt: this.lastCombatAt, alerts: this.live.alerts, party: this.partyView, partyInvites: this.partyInvites };
   }
 
+  /** What the developer overlay reads (ui/perf.ts). */
+  perfSource(): PerfSource {
+    const { world, renderer, monsters, players, live, self } = this;
+    return { world, renderer, monsters, players, live: { views: () => live.views.size }, self, send: (m) => this.deps.send(m), received: () => this.deps.getReceived(), ping: () => this.deps.getPing() };
+  }
+
   /** Freeze input while the socket is reconnecting (the frame keeps rendering under the overlay). */
   setPaused(paused: boolean): void {
     this.paused = paused;
@@ -1248,6 +1260,11 @@ export class Game implements Scene {
         }
         break;
       case 'correct':
+        // moved far by the server (waystone, respawn, ship): the new place is painted behind the fade
+        if (!this.world.room && Math.hypot(m.x - this.px, m.y - this.py) > JUMP_FADE) {
+          roomFade.cut('');
+          roomFade.in(() => this.renderer.settled);
+        }
         this.px = m.x;
         this.py = m.y;
         this.sentX = m.x;
@@ -1318,7 +1335,11 @@ export class Game implements Scene {
         this.adminPanel.showInspect(m.name, m.text);
         break;
       case 'nodeChunks':
-        for (const c of m.chunks) this.world.replaceChunk(c.c, c.nodes);
+        for (const c of m.chunks) {
+          this.world.replaceChunk(c.c, c.nodes);
+          for (const b of c.b ?? []) this.world.setBuilding(b);
+        }
+        if (m.drop) this.world.dropChunks(m.drop, this.status.username);
         break;
       case 'terrainPatch':
         for (const [x, y, t] of m.tiles) this.world.setTerrain(x, y, t);
@@ -1974,9 +1995,12 @@ export class Game implements Scene {
     const dt = Math.min(MAX_DT, Math.max(0, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     try {
+      const t0 = performance.now();
       this.update(dt, now);
+      const t1 = performance.now();
       this.renderer.draw(this, now);
       this.trials.draw(this.projectTile, now, dt, this.px, this.py);
+      if (perfOverlay.open) perfOverlay.frame(t1 - t0, performance.now() - t1);
     } catch (err) {
       console.error('[game] frame error', err);
     }
@@ -4589,6 +4613,11 @@ export class Game implements Scene {
       if (a instanceof HTMLButtonElement) a.blur(); // Space / Enter must not re-click the last pressed button
     }
 
+    if (code === 'F9' && (this.status.isAdmin || readPref('wso_debug') === '1')) {
+      e?.preventDefault();
+      perfOverlay.toggle(this.perfSource());
+      return;
+    }
     if (code === 'Enter' || code === 'NumpadEnter') {
       e?.preventDefault();
       this.chat.open();

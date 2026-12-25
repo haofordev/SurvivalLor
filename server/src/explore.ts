@@ -15,6 +15,7 @@
  */
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import {
+  type LayerId,
   LAYERS,
   layerAt,
   DISCOVER_MARGIN,
@@ -259,6 +260,8 @@ export class ExploreSystem {
     return this.atlas ? this.atlas.locations.filter((l) => this.knows(p, l.id)) : [];
   }
 
+  private readonly statics = new WeakMap<Session, Set<LayerId | null>>();
+
   private state(s: Session): SessAtlas {
     let st = this.sess.get(s);
     if (!st) {
@@ -291,16 +294,19 @@ export class ExploreSystem {
     const lairs = this.lairViews(p).filter(here);
     for (const l of lairs) st.lairs.add(l.id);
     const layer = layers.of(p);
+    // What never changes comes once per connection and layer to clients that keep it (streaming.ts LeanStatics).
+    let sent = this.statics.get(s);
+    if (!sent) this.statics.set(s, (sent = new Set()));
+    const known = s.lean && sent.has(layer);
+    sent.add(layer);
     return {
-      regions: a.regionStr,
+      ...(known ? {} : { regions: a.regionStr, sites: a.sites.filter(here), ...(a.decor?.length ? { decor: a.decor.filter(here) } : {}) }),
       explored: this.exploredFor(p),
       locations,
       lairs,
       npcs: this.game.npcs.views(p),
       bridges: this.game.bridges.views().filter(here),
-      sites: a.sites.filter(here),
       ...(layer ? { layer, links: layers.knownLinks(p) } : {}),
-      ...(a.decor?.length ? { decor: a.decor.filter(here) } : {}),
       ...(a.spots?.length ? { spots: this.spotViews(p) } : {}),
     };
   }

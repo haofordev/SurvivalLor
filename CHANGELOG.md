@@ -4,6 +4,12 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-25 · Chạy mượt hơn
+
+- **Dưới nước hết giật:** trước khoảng 33 hình mỗi giây, giờ khoảng 100 (đo trên máy có card tích hợp).
+- **Tới nơi mới không còn khựng nửa giây.** Màn hình tối đi một chút rồi mở ra khi cảnh đã vẽ xong.
+- **Tốn ít mạng hơn nhiều:** game chỉ tải vùng quanh bạn và chỉ nhận phần vừa thay đổi. Ra vào nhà nhanh hơn.
+
 ## 2026-12-25 · Thế giới của các tộc
 
 - **Chọn tộc cho nhân vật:** 11 tộc, từ Người, Elf, Người lùn, Yêu tinh tới Ma cà rồng, Lamia, Slime và người Atlantis. Mỗi tộc khác hình dáng và có một năng khiếu nhỏ. Nhân vật cũ được chọn một lần khi vào lại.

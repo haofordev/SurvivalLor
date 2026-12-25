@@ -39,7 +39,7 @@ Bản yêu cầu "Major Game System Rework" (19 mục) của người dùng, chi
 | 10a | Chủng tộc và tầng: 7 tầng, 12 vùng tầng, 12 phe, thành phố, dưới nước, chuyển save bản 7 (yêu cầu 2026-12-23) | xong 2026-12-25 |
 | 10b | Thần giới, thần bảo hộ, bảng danh tiếng, bản đồ phân cấp, hình quái tầng, vẽ lại mặt đất từng vương quốc | xong 2026-12-25 |
 | 10c | Cốt truyện giữa các tộc, xung đột phe, boss vùng, nhánh truyện quan hệ | xong 2026-12-25 |
-| 11 | Tối ưu: chỉ vẽ phần nhìn thấy, tải thế giới theo mảnh, chỉ mục không gian, bật tắt quái và NPC theo khoảng cách, chỉ gửi phần liên quan, bảng đo hiệu năng (yêu cầu 2026-12-23, làm sau các mục trên; nguyên văn `docs/OPTIMIZATION_SPEC.md`) | chưa |
+| 11 | Tối ưu: chỉ vẽ phần nhìn thấy, tải thế giới theo mảnh, chỉ mục không gian, bật tắt quái và NPC theo khoảng cách, chỉ gửi phần liên quan, bảng đo hiệu năng (yêu cầu 2026-12-23, làm sau các mục trên; nguyên văn `docs/OPTIMIZATION_SPEC.md`) | xong 2026-12-25 (`docs/STREAMING.md`) |
 
 ## Đã bỏ
 

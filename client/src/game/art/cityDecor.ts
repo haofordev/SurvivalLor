@@ -1356,14 +1356,14 @@ const TOP: Record<DecorKind, [number, number]> = {
 };
 
 /** Picture of a piece; mask = wall neighbours N1 E2 S4 W8 (wall, ruin_wall). */
-export function decorSprite(kind: DecorKind, style: ArchStyle, rot: Rot = 0, v = 0, mask = 0, budget?: number): ObjectSprite | null {
+export function decorSprite(kind: DecorKind, style: ArchStyle, rot: Rot = 0, v = 0, mask = 0): ObjectSprite | null {
   const D = DECOR[kind];
   const r: Rot = D.turn ? rot : 0;
   const [zMax, nv] = TOP[kind];
   const vv = (((kind === 'wall' && v !== 2 ? 0 : v) % 4) + 4) % 4 % (kind === 'wall' ? 4 : nv);
   const m = kind === 'wall' || kind === 'ruin_wall' ? mask : 0;
   const L = DLOOK[style] ?? DLOOK.human;
-  return objectSprite(`decor_${kind}_${style}${r ? '_r' : ''}${vv ? `_${vv}` : ''}${m ? `_m${m}` : ''}`, r ? D.h : D.w, r ? D.w : D.h, zMax, (k) => DRAW[kind](k, L, style, vv, r, m), budget);
+  return objectSprite(`decor_${kind}_${style}${r ? '_r' : ''}${vv ? `_${vv}` : ''}${m ? `_m${m}` : ''}`, r ? D.h : D.w, r ? D.w : D.h, zMax, (k) => DRAW[kind](k, L, style, vv, r, m));
 }
 export function decorTop(kind: DecorKind): number {
   return TOP[kind][0] * 0.85;
