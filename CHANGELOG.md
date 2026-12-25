@@ -4,6 +4,10 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-25 · Màn hình gọn hơn
+
+- Bỏ mũi tên 👹 chỉ hang Hộ vệ cổ đại ở mép màn hình. Hang vẫn có trên bản đồ (M) và bản đồ nhỏ; muốn được dẫn đường tới đâu thì bấm địa điểm đó trên bản đồ M.
+
 ## 2026-12-23 · Chỉ đường tới nơi bí mật
 
 - **Sửa lỗi:** trả xu cho trinh sát ở trong nhà mà không thấy gì xảy ra. Giờ họ nói rõ nơi đó ở đâu và có thông báo ngay. Những nơi bạn đã trả xu trước đây vẫn được đánh dấu trên bản đồ (M).

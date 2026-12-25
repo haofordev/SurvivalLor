@@ -2553,10 +2553,6 @@ export class Renderer implements EyeSink {
       else if (dg.cleared) this.edgeArrow(sc, dg.exit.x + 0.5, dg.exit.y + 0.5, '🌀', '#7ab8ff', 'Lối ra · ');
       return;
     }
-    for (const lm of sc.landmarks.values()) {
-      if (lm.kind !== 'boss_lair') continue;
-      this.edgeArrow(sc, lm.x + 0.5, lm.y + 0.5, lm.active ? '👹' : '💤', lm.active ? '#ff5a4a' : '#9a9a9a', '');
-    }
     // A settlement under attack nearby, while its square is off-screen.
     for (const al of sc.live.alerts.values()) {
       if (Math.hypot(al.x - sc.self.x, al.y - sc.self.y) <= SETTLE_ARROW_RANGE) this.edgeArrow(sc, al.x, al.y, '🔔', al.kind === 'raid' ? '#ff5a46' : '#ffb04a', '');
