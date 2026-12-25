@@ -17,7 +17,8 @@
  *   (stand inside one of its buildings: only possible with the key card) → read the final report (LORE_STORY_END) → big
  *   reward (STORY_FINAL_* plus STORY_FINAL_ESSENCE essence: QuestDef.reward has no essence field).
  *
- * - Personal requests (minRel, ids "pq_…"): personalQuests.ts.
+ * - Personal requests (minRel, ids "pq_…"): personalQuests.ts. Civilizations (ids "fq_…"): raceQuests.ts; their places get none of the
+ *   settlement templates.
  *
  * PROGRESS (Player.quests, Player.questsDone, saved): counts after accepting.
  * - kill: onKill (combat.ts) within the target location's r + KILL_NEAR tiles (any monster unless `monster` is set).
@@ -35,6 +36,7 @@ import {
   questLevel,
   xpLevelMult,
   BLUEPRINTS,
+  FACTIONS,
   LORE_STORY_END,
   LORE_STORY_START,
   NPC_TALK_RANGE,
@@ -43,6 +45,7 @@ import {
   countItem,
   removeItem,
   type BlueprintId,
+  type FactionId,
   type ItemId,
   type MapLocation,
   type MonsterKind,
@@ -64,6 +67,8 @@ import type { Game, Session } from './game';
 import { log } from './log';
 import { NPC_RANGE_SLACK } from './npcs';
 import { personalQuests } from './personalQuests';
+import { raceQuests } from './raceQuests';
+import { SAGAS } from './raceQuestData';
 import type { Player } from './players';
 import { learnBlueprint } from './survival';
 import { itemLabel } from './util';
@@ -71,6 +76,8 @@ import { giveXp } from './xp';
 
 export const QUESTS_MIN = 3;
 export const QUESTS_MAX = 5;
+/** Reputation with the giver's people for an ordinary side quest (quests of a faction bring their own). */
+export const SIDE_QUEST_REP = 10;
 /** Targets farther than this (tiles) from the settlement are not used. */
 export const TEMPLATE_RANGE = 130;
 /** Kill quests count kills within the target location's r + this. */
@@ -80,7 +87,7 @@ export const VISIT_MARGIN = 2;
 export const STORY_FINAL_XP = 1500;
 export const STORY_FINAL_COINS = 300;
 export const STORY_FINAL_ESSENCE = 3;
-export const KIND_MULT: Record<QuestKind, number> = { kill: 1, clear_lair: 1.6, bring: 0.8, visit: 0.8, repair_bridge: 1.2, read_note: 0.6 };
+export const KIND_MULT: Record<QuestKind, number> = { kill: 1, clear_lair: 1.6, bring: 0.8, visit: 0.8, repair_bridge: 1.2, read_note: 0.6, deliver: 0.8, repair: 1 };
 const GIVER_ORDER: NpcRole[] = ['quest', 'elder', 'scout', 'medic', 'smith', 'trader'];
 /** What a settlement asks for, by its region (what that region lacks). */
 const BRING_BY_REGION: Record<RegionId, { item: ItemId; count: number }[]> = {
@@ -272,6 +279,7 @@ export function generateQuests(atlas: Atlas, seed: number, mapW = 0, mapH = 0): 
           ...(dr.monster ? { monster: dr.monster } : {}),
           ...(dr.item ? { item: dr.item } : {}),
           count: dr.count, reward, zone,
+          ...(loc.faction ? { faction: loc.faction } : {}),
           ...(i >= 2 && prevZ ? { after: prevZ } : {}),
         };
         out.push(q);
@@ -279,6 +287,8 @@ export function generateQuests(atlas: Atlas, seed: number, mapW = 0, mapH = 0): 
       });
       continue;
     }
+
+    if (zoned && loc.faction && loc.faction !== 'kingdom') continue; // raceQuests.ts
 
     const hostile = near(atlas.locations.filter((l) => l.id !== loc.id && !l.friendly && (l.hostile || l.danger >= 2)))[0];
     if (hostile) {
@@ -383,7 +393,7 @@ export function generateQuests(atlas: Atlas, seed: number, mapW = 0, mapH = 0): 
     const q = boatFallback.find((x) => x.kind === 'repair_bridge') ?? boatFallback[0];
     if (q) q.reward.blueprints = ['boat'];
   }
-  out.push(...personalQuests(atlas, seed, mapW, mapH));
+  out.push(...personalQuests(atlas, seed, mapW, mapH), ...raceQuests(atlas, seed, mapW, mapH));
   return out;
 }
 
@@ -396,6 +406,7 @@ interface QuestsSave {
 export class QuestSystem {
   defs: QuestDef[] = [];
   private byId = new Map<string, QuestDef>();
+  /** By everybody a quest has to do with: giver, both sides, receiver. */
   private byGiver = new Map<string, QuestDef[]>();
   private nextOf = new Set<string>();
   /** NPCs each player talked to this run (their offers appear in S2C quests). */
@@ -411,9 +422,11 @@ export class QuestSystem {
     this.byGiver = new Map();
     this.nextOf = new Set();
     for (const q of this.defs) {
-      let l = this.byGiver.get(q.giver);
-      if (!l) this.byGiver.set(q.giver, (l = []));
-      l.push(q);
+      for (const id of new Set([...offeredBy(q), ...turnInAt(q)])) {
+        const l = this.byGiver.get(id);
+        if (l) l.push(q);
+        else this.byGiver.set(id, [q]);
+      }
       if (q.after) this.nextOf.add(q.after);
     }
   }
@@ -424,10 +437,11 @@ export class QuestSystem {
     const d = raw as Partial<QuestsSave> | undefined;
     if (d && d.v === 1 && Array.isArray(d.defs) && d.defs.length) {
       const npcs = new Set(a?.npcs.map((x) => x.id) ?? []);
-      this.defs = d.defs.filter((q) => q && typeof q.id === 'string' && typeof q.giver === 'string' && (!a || npcs.has(q.giver)));
-      // A world saved before the personal requests gets the missing ones.
+      this.defs = d.defs.filter((q) => q && typeof q.id === 'string' && typeof q.giver === 'string' && (!a || [...offeredBy(q), ...turnInAt(q)].every((id) => npcs.has(id))));
+      // A world saved before the personal requests or the civilizations' quests gets the missing ones.
       const have = new Set(this.defs.map((q) => q.id));
-      if (a) this.defs.push(...personalQuests(a, this.game.world.seed, this.game.world.w, this.game.world.h).filter((q) => !have.has(q.id)));
+      const { seed, w, h } = this.game.world;
+      if (a) this.defs.push(...[...personalQuests(a, seed, w, h), ...raceQuests(a, seed, w, h)].filter((q) => !have.has(q.id)));
     } else {
       this.defs = a ? generateQuests(a, this.game.world.seed, this.game.world.w, this.game.world.h) : [];
       if (a) log(`Quests generated: ${this.defs.length} (${this.defs.filter((q) => q.story).length} story)`);
@@ -461,7 +475,11 @@ export class QuestSystem {
     switch (q.kind) {
       case 'bring':
         return Math.min(q.count, countItem(p.inv, q.item ?? 'wood'));
+      case 'deliver':
+        return q.count;
       case 'clear_lair':
+        // A storyline must not end because somebody else was faster.
+        if (q.saga && q.target && lairsOf(this.game)?.isCleared?.(q.target)) return q.count;
         return q.target && this.lairEligible(p, q.target) ? q.count : Math.min(q.count, st.progress);
       case 'repair_bridge':
         return q.target && this.game.bridges.isRepaired(q.target) ? q.count : Math.min(q.count, st.progress);
@@ -474,21 +492,33 @@ export class QuestSystem {
   private locked(p: Player, q: QuestDef): boolean {
     if (q.after && !p.questsDone.has(q.after)) return true;
     if (q.minRel && this.game.social.level(p, q.giver) < q.minRel) return true; // a personal request (social.ts)
-    if (q.kind === 'clear_lair' && q.target && lairsOf(this.game)?.isCleared?.(q.target) && !this.lairEligible(p, q.target)) return true;
+    if (q.minLv && p.level < q.minLv) return true;
+    if (q.faction && q.tier && this.game.factions.rank(p, q.faction).questTier < q.tier) return true;
+    if (q.kind === 'clear_lair' && !q.saga && q.target && lairsOf(this.game)?.isCleared?.(q.target) && !this.lairEligible(p, q.target)) return true;
     if (q.kind === 'repair_bridge' && q.target && this.game.bridges.isRepaired(q.target)) return true;
     return false;
   }
 
   status(p: Player, q: QuestDef): QuestView['status'] | 'locked' {
-    if (p.questsDone.has(q.id)) return 'done';
     if (p.quests.has(q.id)) return this.progress(p, q) >= q.count ? 'ready' : 'active';
+    if (p.questsDone.has(q.id) && !(q.again && q.faction && this.game.factions.rep(p, q.faction) < 0)) return 'done';
     return this.locked(p, q) ? 'locked' : 'offer';
   }
 
   view(p: Player, q: QuestDef, status: QuestView['status']): QuestView {
     const a = atlasOf(this.game);
     const v: QuestView = { ...q, status, progress: status === 'done' ? q.count : this.progress(p, q), giverName: this.npc(q.giver)?.name ?? '?' };
-    if (!a || !q.target) return v;
+    if (!a) return v;
+    if (q.to || q.sides) {
+      const at = turnInAt(q).flatMap((id) => this.npc(id) ?? []);
+      v.turnIn = at.map((n) => ({ npc: n.id, name: `${n.name} (${a.locationById.get(n.loc)?.name ?? '?'})` }));
+      if (q.to && at[0] && (status === 'ready' || !q.target)) {
+        v.tx = Math.floor(at[0].x);
+        v.ty = Math.floor(at[0].y);
+        return v;
+      }
+    }
+    if (!q.target) return v;
     const ex = this.game.explore;
     const put = (name: string | undefined, x?: number, y?: number) => {
       if (name) v.targetName = name;
@@ -499,6 +529,7 @@ export class QuestSystem {
     };
     switch (q.kind) {
       case 'kill':
+      case 'repair':
       case 'visit': {
         const l = a.locationById.get(q.target);
         if (l) ex.knows(p, l.id) ? put(l.name, l.x, l.y) : put(q.kind === 'visit' ? '???' : l.name);
@@ -529,13 +560,22 @@ export class QuestSystem {
     return v;
   }
 
+  /** Accepted side quests of p as their views (soul_guide blessing). */
+  activeViews(p: Player): QuestView[] {
+    return [...p.quests.keys()].flatMap((id) => {
+      const q = this.byId.get(id);
+      return q ? [this.view(p, q, this.status(p, q) === 'ready' ? 'ready' : 'active')] : [];
+    });
+  }
+
   /** Quests of an NPC for p (offers, active, ready; done ones are left out). */
   forNpc(p: Player, npcId: string): QuestView[] {
     const out: QuestView[] = [];
     for (const q of this.byGiver.get(npcId) ?? []) {
       const st = this.status(p, q);
-      if (st === 'locked' || st === 'done') continue;
-      out.push(this.view(p, q, st));
+      if (st === 'locked' || st === 'done' || (st === 'offer' && !offeredBy(q).includes(npcId))) continue;
+      // Done but taken elsewhere: here it is only under way.
+      out.push(this.view(p, q, st === 'ready' && !turnInAt(q).includes(npcId) ? 'active' : st));
     }
     return out;
   }
@@ -544,8 +584,8 @@ export class QuestSystem {
     let offer = false;
     for (const q of this.byGiver.get(npcId) ?? []) {
       const st = this.status(p, q);
-      if (st === 'ready') return 'turnin';
-      if (st === 'offer') offer = true;
+      if (st === 'ready' && turnInAt(q).includes(npcId)) return 'turnin';
+      if (st === 'offer' && offeredBy(q).includes(npcId)) offer = true;
     }
     return offer ? 'offer' : undefined;
   }
@@ -556,7 +596,7 @@ export class QuestSystem {
     const out: QuestView[] = [];
     for (const q of this.defs) {
       const st = this.status(p, q);
-      if (st === 'locked' || (st === 'offer' && !talked?.has(q.giver))) continue;
+      if (st === 'locked' || (st === 'offer' && !offeredBy(q).some((id) => talked?.has(id)))) continue;
       out.push(this.view(p, q, st));
     }
     return out;
@@ -567,13 +607,13 @@ export class QuestSystem {
   }
 
   /** SelfState.quests. */
-  summary(p: Player): { id: string; progress: number; ready: boolean }[] {
-    const out: { id: string; progress: number; ready: boolean }[] = [];
+  summary(p: Player): { id: string; progress: number; ready: boolean; free?: boolean }[] {
+    const out: { id: string; progress: number; ready: boolean; free?: boolean }[] = [];
     for (const id of p.quests.keys()) {
       const q = this.byId.get(id);
       if (!q) continue;
       const progress = this.progress(p, q);
-      out.push({ id, progress, ready: progress >= q.count });
+      out.push({ id, progress, ready: progress >= q.count, ...(uncounted(q) ? { free: true } : {}) });
     }
     return out;
   }
@@ -586,30 +626,32 @@ export class QuestSystem {
 
   activeSideCount(p: Player): number {
     let n = 0;
-    for (const id of p.quests.keys()) if (!this.byId.get(id)?.story) n++;
+    for (const id of p.quests.keys()) if (!uncounted(this.byId.get(id))) n++;
     return n;
   }
 
   // ---------------------------------------------------------------- Messages
 
-  private atGiver(s: Session, p: Player, q: QuestDef): boolean {
-    const n = this.npc(q.giver);
-    if (!n || this.game.npcs.dist(p, n) > NPC_TALK_RANGE + NPC_RANGE_SLACK) {
-      this.game.toast(s, `Hãy tới gặp ${n?.name ?? 'người giao việc'}`, 'error');
-      return false;
+  /** The nearest of the NPCs `ids` in talking range; null (and p is told why) when there is none or they cannot talk now. */
+  private atOneOf(s: Session, p: Player, ids: string[]): string | null {
+    const all = ids.flatMap((id) => this.npc(id) ?? []);
+    const n = all.map((o) => ({ o, d: this.game.npcs.dist(p, o) })).sort((a, b) => a.d - b.d)[0];
+    if (!n || n.d > NPC_TALK_RANGE + NPC_RANGE_SLACK) {
+      this.game.toast(s, `Hãy tới gặp ${all.map((o) => o.name).join(' hoặc ') || 'người giao việc'}`, 'error');
+      return null;
     }
-    const why = this.game.npcs.ai.block(q.giver, false);
+    const why = this.game.npcs.ai.block(n.o.id, false);
     if (why) {
       this.game.toast(s, why, 'error');
-      return false;
+      return null;
     }
-    this.game.npcs.ai.hold(q.giver, p);
-    return true;
+    this.game.npcs.ai.hold(n.o.id, p);
+    return n.o.id;
   }
 
-  private changed(s: Session, p: Player, q: QuestDef, gain?: number): void {
+  private changed(s: Session, p: Player, npc: string, gain?: number): void {
     this.sendList(s, p);
-    this.game.npcs.refresh(s, p, q.giver, gain);
+    this.game.npcs.refresh(s, p, npc, gain);
     this.game.social.flush(p);
   }
 
@@ -620,8 +662,9 @@ export class QuestSystem {
       this.game.toast(s, 'Nhiệm vụ này không nhận được', 'error');
       return;
     }
-    if (!this.atGiver(s, p, q)) return;
-    if (!q.story && this.activeSideCount(p) >= QUEST_MAX_ACTIVE) {
+    const at = this.atOneOf(s, p, offeredBy(q));
+    if (!at) return;
+    if (!uncounted(q) && this.activeSideCount(p) >= QUEST_MAX_ACTIVE) {
       this.game.toast(s, `Đang làm tối đa ${QUEST_MAX_ACTIVE} nhiệm vụ: xong hoặc bỏ bớt một cái`, 'error');
       return;
     }
@@ -629,16 +672,19 @@ export class QuestSystem {
     this.revealFor(p, q);
     log(`${p.name} accepted quest ${q.id} "${q.title}"`);
     this.game.toast(s, `📜 Nhận nhiệm vụ: ${q.title}`);
-    this.changed(s, p, q);
+    this.changed(s, p, at);
   }
 
   /** On accept: the place the quest sends p to becomes known (visit target, the lair's location, the note's location). */
   private revealFor(p: Player, q: QuestDef): void {
     const a = atlasOf(this.game);
-    if (!a || !q.target) return;
+    if (!a) return;
     const by = this.npc(q.giver)?.name;
+    const home = q.to && this.npc(q.to)?.loc;
+    if (home) this.game.explore.reveal(p, home, by);
+    if (!q.target) return;
     let loc: string | null | undefined;
-    if (q.kind === 'visit' || q.kind === 'kill') loc = q.target;
+    if (q.kind === 'visit' || q.kind === 'kill' || q.kind === 'repair') loc = q.target;
     else if (q.kind === 'clear_lair') {
       const l = a.lairs.find((x) => x.id === q.target);
       loc = l?.loc;
@@ -652,8 +698,9 @@ export class QuestSystem {
     if (!q || !p.quests.has(q.id)) return;
     p.quests.delete(q.id);
     this.readyTold.get(p.key)?.delete(q.id);
+    this.game.gods.taboo(p, 'break_quest');
     this.game.toast(s, `Đã bỏ nhiệm vụ: ${q.title}`);
-    this.changed(s, p, q);
+    this.changed(s, p, q.giver);
   }
 
   handleTurnIn(s: Session, p: Player, m: Record<string, unknown>): void {
@@ -663,17 +710,41 @@ export class QuestSystem {
       this.game.toast(s, 'Nhiệm vụ chưa xong', 'error');
       return;
     }
-    if (!this.atGiver(s, p, q)) return;
+    const at = this.atOneOf(s, p, turnInAt(q));
+    if (!at) return;
+    const again = p.questsDone.has(q.id);
     if (q.kind === 'bring' && q.item) removeItem(p.inv, q.item, q.count);
     p.quests.delete(q.id);
     p.questsDone.add(q.id);
     this.readyTold.get(p.key)?.delete(q.id);
-    this.pay(s, p, q);
+    this.pay(s, p, q, at, again);
     log(`${p.name} turned in quest ${q.id} "${q.title}"`);
-    this.changed(s, p, q, this.game.social.onQuest(p, q.giver));
+    this.changed(s, p, at, this.game.social.onQuest(p, at));
   }
 
-  private pay(s: Session, p: Player, q: QuestDef): void {
+  /** Reputation (and tension) for quest `q` turned in to NPC `at`; what was paid, for the toast. */
+  private payRep(p: Player, q: QuestDef, at: string): string[] {
+    const own = q.sides?.find((o) => o.npc === at)?.rep ?? q.rep;
+    const n = this.npc(at);
+    const f = this.game.factions;
+    const side = q.faction ?? (q.story || !n ? null : f.ofNpc(n));
+    const rep: Partial<Record<FactionId, number | undefined>> = own ?? (side ? { [side]: q.faction ? undefined : SIDE_QUEST_REP } : {});
+    const list = Object.entries(rep) as [FactionId, number | undefined][];
+    const out: string[] = [];
+    for (const [id, v] of list) {
+      // Quests that name several peoples say exactly what each takes: nothing more spills over.
+      const got = Math.round(f.repAdd(p, id, v, q.saga ? 'story' : 'quest', list.length > 1 ? { raw: true } : {}));
+      if (got) out.push(`${got > 0 ? '+' : '−'}${Math.abs(got)} danh tiếng ${FACTIONS[id].icon} ${FACTIONS[id].name}`);
+    }
+    if (q.tension) (this.game as { diplomacy?: { move(pair: string, by: number, why: string): void } }).diplomacy?.move(q.tension.pair, q.tension.by, q.title);
+    return out;
+  }
+
+  private pay(s: Session, p: Player, q: QuestDef, at: string, again = false): void {
+    if (again) {
+      this.game.toast(s, `🎯 Hoàn thành: ${q.title} (${this.payRep(p, q, at).join(', ')})`);
+      return;
+    }
     const r = q.reward;
     const final = !!q.story && !this.nextOf.has(q.id);
     const parts = [`+${r.xp} XP`];
@@ -693,11 +764,13 @@ export class QuestSystem {
       p.essence += STORY_FINAL_ESSENCE;
       parts.push(`+${STORY_FINAL_ESSENCE} ✨`);
     }
+    parts.push(...this.payRep(p, q, at));
     this.game.toast(s, `🎯 Hoàn thành: ${q.title} (${parts.join(', ')})`);
     if (lost) this.game.toast(s, 'Túi đồ đã đầy, một phần phần thưởng bị mất', 'error');
     for (const loc of r.reveal ?? []) this.game.explore.reveal(p, loc, this.npc(q.giver)?.name);
     giveXp(this.game, p, r.xp);
     if (final) this.game.systemChat(`📡 ${p.display} đã biết được sự thật về Dự án Bình Minh!`);
+    if (q.saga && q.faction && !this.nextOf.has(q.id)) this.game.systemChat(`✨ ${p.display} ${SAGAS[q.faction]?.end}!`);
   }
 
   // ---------------------------------------------------------------- Hooks
@@ -709,7 +782,7 @@ export class QuestSystem {
     for (const [id, st] of p.quests) {
       const q = this.byId.get(id);
       if (!q || q.kind !== 'kill' || st.progress >= q.count) continue;
-      if (q.monster && q.monster !== kind) continue;
+      if (q.kinds ? !q.kinds.includes(kind) : q.monster && q.monster !== kind) continue;
       if (q.zone && q.zone !== 'start' && q.monster === ZONE_BOSS_KIND[q.zone]) continue; // the zone boss counts through onZoneBoss (every contributor)
       if (q.zone && !q.target && zoneAt(x, y, this.game.world.w, this.game.world.h) !== q.zone) continue;
       if (q.target) {
@@ -730,9 +803,11 @@ export class QuestSystem {
 
   /** A lair was cleared (lairs.ts): its eligible players' clear_lair quests are done. */
   onLairCleared(lairId: string, eligibleKeys: string[]): void {
+    const lair = atlasOf(this.game)?.lairs.find((l) => l.id === lairId);
     for (const key of eligibleKeys) {
       const p = this.game.players.get(key);
       if (!p) continue;
+      if (lair) this.game.factions.repAdd(p, this.game.factions.at(lair.x, lair.y, lair.loc), undefined, 'lair');
       for (const [id, st] of p.quests) {
         const q = this.byId.get(id);
         if (q?.kind === 'clear_lair' && q.target === lairId) st.progress = q.count;
@@ -765,9 +840,16 @@ export class QuestSystem {
     if (p.dungeon && !site) return;
     for (const [id, st] of p.quests) {
       const q = this.byId.get(id);
-      if (!q || q.kind !== 'visit' || !q.target || st.progress >= q.count) continue;
+      if (!q || (q.kind !== 'visit' && q.kind !== 'repair') || !q.target || st.progress >= q.count) continue;
       const l = a.locationById.get(q.target);
-      if (l && (site ? site.loc === l.id : visited(l, p.x, p.y))) st.progress = q.count;
+      if (!l || !(site ? site.loc === l.id : visited(l, p.x, p.y))) continue;
+      if (q.kind === 'repair' && q.item) {
+        if (countItem(p.inv, q.item) < q.count) continue;
+        removeItem(p.inv, q.item, q.count);
+        const s = this.game.sessionOf(p.key);
+        if (s) this.game.toast(s, `🔨 Đã dùng ${itemLabel(q.item, q.count)} sửa ${l.name}`);
+      }
+      st.progress = q.count;
     }
   }
 
@@ -787,12 +869,19 @@ export class QuestSystem {
         if (!told) this.readyTold.set(p.key, (told = new Set()));
         told.add(id);
         any = true;
-        this.game.toast(s, `✔ ${q.title}: về gặp ${this.npc(q.giver)?.name ?? 'người giao việc'} để nhận thưởng`);
+        const who = turnInAt(q).flatMap((id) => this.npc(id)?.name ?? []).join(' hoặc ') || 'người giao việc';
+        if (q.kind !== 'deliver') this.game.toast(s, `✔ ${q.title}: ${q.to ? 'tới' : 'về'} gặp ${who} để nhận thưởng`);
       }
       if (any) this.sendList(s, p);
     }
   }
 }
+
+/** Who offers `q`, and who takes it back (a conflict quest: both sides for both). */
+export const offeredBy = (q: QuestDef): string[] => q.sides?.map((o) => o.npc) ?? [q.giver];
+export const turnInAt = (q: QuestDef): string[] => q.sides?.map((o) => o.npc) ?? [q.to ?? q.giver];
+/** Does not take one of the QUEST_MAX_ACTIVE places. */
+const uncounted = (q: QuestDef | undefined): boolean => !!q && (!!q.story || !!q.free);
 
 /** p outdoors at (x, y) counts as visiting `l`: within r + VISIT_MARGIN. A lab only counts from the inside (checkVisits). */
 export function visited(l: MapLocation, x: number, y: number): boolean {

@@ -28,6 +28,7 @@ export async function socialMode(ctx: SocialModeContext): Promise<void> {
   let sites: NpcSite[] = [];
   let doc!: NpcSite;
   let points = 0;
+  let price = 0;
 
   async function open(): Promise<void> {
     admin = await Client.open(await login('admin', ADMIN_PASSWORD), 'admin');
@@ -87,7 +88,10 @@ export async function socialMode(ctx: SocialModeContext): Promise<void> {
     const persona = npcPersona(doc);
     assert(d.gain === REL_GAIN.talk && d.social.points === REL_GAIN.talk, `gain ${d.gain}, points ${d.social.points}`);
     assert(Number.isInteger(d.look) && d.text && d.actions.topics.length > 0, 'persona fields');
-    assert(d.services.some((s) => s.id === 'workshop' && s.cost === workshopCost(LEVEL, d.social.points)), JSON.stringify(d.services));
+    // The people's reputation with the player takes some percent off (factions.ts price).
+    price = d.services.find((s) => s.id === 'workshop')?.cost ?? 0;
+    const full = workshopCost(LEVEL, d.social.points);
+    assert(price > full * 0.75 && price <= full, JSON.stringify(d.services));
     await admin.waitFor('social', (m) => !m.full && m.list.some((e) => e.npc === doc.id && e.points === REL_GAIN.talk), { since: mark });
     const again = await ask(doc, { t: 'npcTalk', id: doc.id });
     assert(!again.gain, 'a second talk the same day gave points');
@@ -124,7 +128,7 @@ export async function socialMode(ctx: SocialModeContext): Promise<void> {
     await ask(doc, { t: 'npcService', npc: doc.id, service: 'workshop' });
     const me = await admin.waitMe((m) => m.workshop?.npc === doc.id);
     assert(me.workshop!.station === def.station && me.workshop!.level === def.level, JSON.stringify(me.workshop));
-    assert(before - count(me, 'coin') === workshopCost(LEVEL, points), `paid ${before - count(me, 'coin')}`);
+    assert(before - count(me, 'coin') <= price && before - count(me, 'coin') > price * 0.85, `paid ${before - count(me, 'coin')}`);
     const had = count(me, rec.out);
     await goTo(doc);
     const mark = admin.mark();

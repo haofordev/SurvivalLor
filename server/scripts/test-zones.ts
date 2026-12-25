@@ -11,9 +11,17 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import {
+  BLUEPRINTS,
   BOG_POISON_EVERY_SEC,
+  CORRUPT_CLEANSE_PER_SEC,
+  CORRUPT_PER_SEC,
   DEFAULT_DAY_SECONDS,
   DEFAULT_NIGHT_SECONDS,
+  FACTION_ORDER,
+  FOLK_BLUEPRINT_IDS,
+  FOLK_GOODS,
+  FOLK_PRICES,
+  FOLK_RECIPES,
   HAZARDS,
   ITEMS,
   LAVA_DAMAGE_FRAC,
@@ -25,6 +33,8 @@ import {
   ROCKFALL_WARN_SEC,
   SMITH_RECIPES,
   START_LEVEL_CAP,
+  SURFACE_ZONES,
+  STATIONS,
   STORY,
   THIN_AIR_STAMINA,
   Terrain,
@@ -32,10 +42,15 @@ import {
   ZONES,
   ZONE_ORDER,
   addItem,
+  blueprintsOfTiers,
   countItem,
   emptyInventory,
   gatherPower,
+  layerMatsForTier,
   outpostGoods,
+  smithBlock,
+  smithCost,
+  stationUpgradeLevel,
   tileBlocked,
   waystoneCost,
   zoneAt,
@@ -74,7 +89,7 @@ const { Accounts } = await import('../src/auth');
 const { generateMap } = await import('../src/mapgen');
 const { playerFromSave, playerToSave, refreshEffects } = await import('../src/players');
 const { damageMonster } = await import('../src/combat');
-const { zoneTempOffset, hazardStaminaMult, LAVA_WARD_MULT } = await import('../src/hazards');
+const { zoneTempOffset, hazardStaminaMult, LAVA_WARD_MULT, addCorruption, CORRUPT_AFTER_SHADE, CORRUPT_FADE_PER_SEC, SHADE_KIND } = await import('../src/hazards');
 const { waystones } = await import('../src/waystones');
 const { weatherOf } = await import('../src/survival');
 const { hasStatus } = await import('../../shared/status');
@@ -134,6 +149,41 @@ check('smithing: gear of tier t needs zoneMatQty(t) of each zoneMatsForTier(t); 
   const t6 = SMITH_RECIPES.find((r) => r.id === 'sm_armor_t6')!;
   assert(t6.cost.frost_shard === 3 && t6.cost.sunstone === 3, `armor t6 ${JSON.stringify(t6.cost)}`);
   return `${n} zone material lines`;
+});
+
+check('layer materials: every one replaces a surface material of its tier; one kind at a time, never a mix', () => {
+  const used = new Set<string>();
+  for (let t = 3; t <= 10; t++) for (const m of layerMatsForTier(t)) used.add(m);
+  const layered = ZONE_ORDER.filter((z) => !SURFACE_ZONES.includes(z) && ZONES[z].material).map((z) => ZONES[z].material as string);
+  for (const m of layered) assert(used.has(m), `${m} in no tier`);
+  const bag = (b: Record<string, number>) => (i: string) => b[i] ?? 0;
+  const s3 = SMITH_RECIPES.find((r) => r.id === 'sm_sword_t3')!;
+  assert(smithCost(s3, bag({ heartwood: 2, glowcap: 9 })).heartwood === 2, 'surface first');
+  const g = smithCost(s3, bag({ heartwood: 1, moonleaf: 1, glowcap: 2 }));
+  assert(g.glowcap === 2 && !g.heartwood && !g.moonleaf, JSON.stringify(g));
+  assert(smithCost(s3, bag({ heartwood: 1, moonleaf: 1 })).heartwood === 2, 'nothing enough: the surface one is asked');
+  // Tier 6 wants two surface materials; both may be serpent scales, but then twice as many.
+  const a6 = SMITH_RECIPES.find((r) => r.id === 'sm_armor_t6')!;
+  const half = smithCost(a6, bag({ serpent_scale: 3 }));
+  assert(half.serpent_scale === 3 && (half.frost_shard ?? 0) + (half.sunstone ?? 0) === 3, JSON.stringify(half));
+  assert(smithCost(a6, bag({ serpent_scale: 6 })).serpent_scale === 6, 'six scales');
+  const text = smithBlock(s3, { smith: 100, plans: new Set<string>(), level: () => 10, count: () => 0 }, (i) => i).find((b) => b.item === 'heartwood')?.text ?? '';
+  assert(text.includes('moonleaf') && text.includes('glowcap'), `missing text: ${text}`);
+  return `${used.size} layer materials`;
+});
+
+check('civilization recipes: blueprint, reachable building and level, real ingredients, price; never in a random pool', () => {
+  assert(!blueprintsOfTiers([1, 2, 3]).some((b) => (FOLK_BLUEPRINT_IDS as string[]).includes(b)), 'random pool');
+  for (const b of FOLK_BLUEPRINT_IDS) assert(BLUEPRINTS[b].tier === 0 && FOLK_RECIPES.some((r) => r.blueprint === b), `${b} teaches nothing`);
+  for (const r of FOLK_RECIPES) {
+    assert(ITEMS[r.out] && r.blueprint && r.level, r.id);
+    for (const i of Object.keys(r.cost)) assert(ITEMS[i as ItemId], `${r.id}: ${i}`);
+    assert(r.lv <= STATIONS[r.station!].maxLevel, `${r.id}: level ${r.lv}`);
+    assert(r.lv <= 1 || stationUpgradeLevel(r.station!, r.lv) <= r.level!, `${r.id}: building ${r.lv} needs ${stationUpgradeLevel(r.station!, r.lv)}, recipe ${r.level}`);
+  }
+  assert(new Set(RECIPES.map((r) => r.id)).size === RECIPES.length, 'recipe id twice');
+  for (const f of FACTION_ORDER) assert(FOLK_GOODS[f].length >= 2 && FOLK_GOODS[f].every((i) => i in FOLK_PRICES || ITEMS[i].ward), f);
+  return `${FOLK_RECIPES.length} recipes`;
 });
 
 check('traders: outpost goods = supplies + the zone ward + its material, priced by zone level', () => {
@@ -408,6 +458,48 @@ check('coast: its own weather, storm and heavy rain much more often; players the
   const s = landIn('start');
   place(A, s.x, s.y);
   assert(weatherOf(game, A.p) === 'clear', 'start weather');
+});
+
+check('corruption: grows on corrupted ground, ward stops it, an altar cleanses, fades elsewhere; at 100 the shade comes', () => {
+  reset(A, 95);
+  clearMonsters();
+  const s = landIn('fallen');
+  place(A, s.x, s.y);
+  const tx = Math.floor(s.x);
+  const ty = Math.floor(s.y);
+  const old = world.terrainAt(tx, ty);
+  const atlas = world.atlas!;
+  const spots = atlas.spots;
+  atlas.spots = [];
+  world.setTerrain(tx, ty, Terrain.Corrupt);
+  A.p.corruption = 0;
+  game.hazards.tick(10);
+  assert(Math.abs(A.p.corruption - CORRUPT_PER_SEC * 10) < 1e-6, `grew ${A.p.corruption}`);
+  A.p.wards.corrupt = 100;
+  game.hazards.tick(10);
+  assert(Math.abs(A.p.corruption - CORRUPT_PER_SEC * 10) < 1e-6, 'ward');
+  const back = playerFromSave(A.p.key, playerToSave(A.p), world);
+  assert(back?.corruption === Math.round(CORRUPT_PER_SEC * 10), `save ${back?.corruption}`);
+  A.p.wards = {};
+  atlas.spots = [{ id: 'spx', kind: 'altar', x: tx, y: ty, zone: 'fallen', loc: '' }];
+  A.p.corruption = 50;
+  game.hazards.tick(1);
+  assert(Math.abs(A.p.corruption - (50 - CORRUPT_CLEANSE_PER_SEC)) < 1e-6, `altar ${A.p.corruption}`);
+  atlas.spots = [];
+  A.p.corruption = 99.9;
+  game.hazards.tick(1);
+  assert(A.p.corruption === CORRUPT_AFTER_SHADE, `after the shade ${A.p.corruption}`);
+  const shade = [...game.monsters.values()].find((m) => m.kind === SHADE_KIND);
+  assert(shade?.provokeKey === A.p.key, 'no shade after its player');
+  world.setTerrain(tx, ty, old);
+  atlas.spots = spots;
+  clearMonsters();
+  const st = landIn('start');
+  place(A, st.x, st.y);
+  game.hazards.tick(5);
+  assert(Math.abs(A.p.corruption - (CORRUPT_AFTER_SHADE - 5 * CORRUPT_FADE_PER_SEC)) < 1e-6, 'fade');
+  addCorruption(game, A.p, -1000);
+  assert(!(A.p.corruption > 0), 'clamp');
 });
 
 check('rockfall: a telegraph near a player in stonefall, then ROCKFALL_DAMAGE_FRAC to whoever stays in the circle', () => {

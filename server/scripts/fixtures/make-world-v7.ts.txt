@@ -1,0 +1,139 @@
+/**
+ * Makes world-v7.json.gz for test-migrate.ts with the code of commit f92db2c (world file v7). Not part of the build: it needs that code.
+ *   git archive f92db2c server shared package.json | tar -x -C <dir>   (node_modules linked in), copy this file to <dir>/server/scripts/
+ *   DATA_DIR=<tmp> npx tsx server/scripts/make-world-v7.ts <out.json.gz>
+ */
+import fs from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import {
+  BUILDINGS, DEFAULT_DAY_SECONDS, DEFAULT_NIGHT_SECONDS, HOUSE_LEVELS, HOUSE_NEED, HOUSE_ROOM_H, HOUSE_ROOM_W, INV_SIZE, ITEMS, freshMax, hasRarity, houseFloors, houseRoom, isUpgradeable, perishable,
+  placeWhere, rollAffixes, roomPlacementError, type BuildingType, type ItemId, type Slot,
+} from '../../shared/index';
+import { Accounts } from '../src/auth';
+import { Game } from '../src/game';
+import { generateMap, mulberry32 } from '../src/mapgen';
+import { serializeWorld } from '../src/persist';
+import type { Player } from '../src/players';
+import { sanitizeSlots } from '../src/util';
+import { World, type Building } from '../src/world';
+
+const seed = 4242;
+const rng = mulberry32(99);
+const int = (a: number, b: number) => a + Math.floor(rng() * (b - a + 1));
+const items = Object.keys(ITEMS) as ItemId[];
+let nextItem = 0;
+/** Goes round every item of the game; gear with levels, rarity, affixes, quality, wear. */
+function anySlot(accepts?: ItemId[]): Slot {
+  const item = accepts ? accepts[int(0, accepts.length - 1)] : items[nextItem++ % items.length];
+  const s: Slot = { item, qty: ITEMS[item].maxStack > 1 ? int(1, 900) : 1 };
+  if (isUpgradeable(item) && rng() < 0.6) s.lvl = int(1, 5);
+  if (ITEMS[item].maxStack === 1) Object.assign(s, { rar: int(0, 5), dur: int(1, 60), q: int(0, 4) });
+  if (hasRarity(item)) s.aff = rollAffixes(s.rar ?? 0, null, rng);
+  if (perishable(item)) s.fresh = Math.round(freshMax(item) * (0.3 + 0.6 * rng()));
+  return sanitizeSlots([s], 1)[0]!; // only what a real save can hold
+}
+
+const cfg = { autoClose: false, daySeconds: DEFAULT_DAY_SECONDS, nightSeconds: DEFAULT_NIGHT_SECONDS, seed, bloodMoonEvery: 3 };
+const names = ['Hero1', 'Hero2', 'Hero3', 'Hero4', 'Hero5', 'Hero6', 'Hero7', 'Hero8', 'Fallen', 'Homeless'];
+const accounts = new Accounts(`${process.env.DATA_DIR}/accounts.json`);
+const gen = generateMap(seed);
+const world = World.fromMap(seed, gen);
+const game = new Game({ world, players: new Map(), generated: gen, cfg, accounts, saveConfig: async () => {} } as never);
+game.openWorld('make');
+const players: Player[] = names.map((n) => {
+  const s = game.connect({ readyState: 1, send() {}, close() {}, terminate() {} } as never, { username: n, salt: '', hash: '', isAdmin: false, createdAt: '' } as never);
+  return s.player as Player;
+});
+const outdoorTypes = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => t !== 'core' && placeWhere(t) !== 'indoor');
+const indoorTypes = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => t !== 'core' && t !== 'home_chest' && placeWhere(t) !== 'outdoor');
+
+function fill(b: Building, share: number): void {
+  const def = BUILDINGS[b.type];
+  if (b.slots && b.type !== 'core') b.slots = b.slots.map(() => (rng() < share ? anySlot(def.accepts as ItemId[] | undefined) : null));
+  if (!b.proc) return;
+  if (def.process) {
+    const r = def.process.recipes[0];
+    Object.assign(b.proc, { in: { item: r.in, qty: int(1, 5) }, out: { item: r.out, qty: int(1, 5) }, prog: 0.4 });
+    if (def.process.fuel) b.proc.fuel = def.process.fuel[0].units * 3;
+  }
+  if (def.power?.fuel) b.proc.fuel = def.power.fuel[0].sec * 2;
+  if (def.farm) Object.assign(b.proc, { crop: rng() < 0.5 ? 'carrot_seed' : 'potato_seed', grow: rng() < 0.5 ? 1 : 0.5, water: 100, fert: rng() < 0.5 });
+}
+
+const refs = game as unknown as Record<string, never> & { quests: { defs: { id: string; story?: boolean }[] } };
+const story = refs.quests.defs.filter((q) => q.story).map((q) => q.id);
+const side = refs.quests.defs.filter((q) => !q.story).map((q) => q.id);
+players.forEach((p, i) => {
+  const lvl = Math.min(8, i + 1);
+  p.lookSet = true;
+  p.guard = null;
+  p.level = [3, 8, 14, 22, 33, 47, 60, 100, 12, 5][i];
+  p.xp = i * 7;
+  p.essence = 10 * i;
+  p.goal = i * 3;
+  p.found = i;
+  p.lore = ['a', 'b'].slice(0, i % 3);
+  p.inv = Array.from({ length: INV_SIZE }, (_, k) => (k % 3 === 2 && i % 2 ? null : anySlot()));
+  p.owed = i % 4 === 3 ? [anySlot(), anySlot()] : [];
+  p.smith = { level: 1 + i * 5, xp: 3 } as never;
+  for (const n of world.atlas.npcs.slice(i, i + i)) p.social.npcs.set(n.id, { points: 50 * (i + 1), dates: 1, tastes: {}, last: 1, talkDay: 1, giftDay: 0, helpDay: 0, rumorDay: 0, dateDay: 0, keepDay: 0, careDay: 0, topicDay: 0, topics: [] } as never);
+  if (i === 7) [...p.social.npcs.values()][0].romance = 'promised';
+  for (const id of story.slice(0, i % (story.length + 1))) p.questsDone.add(id);
+  if (i % (story.length + 1) < story.length) p.quests.set(story[i % (story.length + 1)], { progress: 0 });
+  for (const id of side.slice(i, i + 2)) p.quests.set(id, { progress: 1 });
+  p.known = new Set(world.atlas.locations.slice(0, 5 * i).map((l) => l.id));
+  p.waystones = new Set(world.atlas.locations.filter((l) => l.kind === 'waystone').slice(0, i).map((l) => l.id));
+  const core = world.coreOf(p.key)!;
+  if (p.name === 'Homeless') return void world.removeBuilding(core);
+  if (p.name === 'Fallen') {
+    p.dead = true;
+    p.hp = 0;
+  }
+  core.lvl = lvl;
+  core.maxHp = HOUSE_LEVELS[lvl].hp;
+  core.hp = Math.round(core.maxHp * 0.7);
+  core.access = { visit: 'guests', town: false, guests: { hero1: 'use', hero2: 'build' } };
+  core.slots = core.slots!.map((_, k) => (p.name === 'Hero3' && k > 3 ? null : anySlot())); // storages full, but one
+  for (const type of [...indoorTypes, ...indoorTypes, ...indoorTypes]) {
+    if ((HOUSE_NEED[type] ?? 1) > lvl) continue;
+    search: for (const floor of houseFloors(lvl)) {
+      const room = houseRoom(core.id, floor);
+      for (let t = 0; t < 60; t++) {
+        const [x, y, rot] = [int(0, HOUSE_ROOM_W - 1), int(0, HOUSE_ROOM_H - 1), int(0, 3)];
+        if (roomPlacementError(lvl, floor, world.inRoom(room), type, x, y, rot)) continue;
+        fill(world.addBuilding(type, x, y, p.name, { room, rot }), 1);
+        break search;
+      }
+    }
+  }
+  let n = 0;
+  for (let r = 4; r < 12 && n < 60; r++) {
+    for (let d = -r; d <= r && n < 60; d++) {
+      const [x, y] = [core.x + d, core.y + r];
+      if (!world.inBounds(x, y) || world.buildingObjAt(x, y) || world.nodeObjAt(x, y)) continue;
+      fill(world.addBuilding(outdoorTypes[n++ % outdoorTypes.length], x, y, p.name), 0.7);
+    }
+  }
+});
+world.addBuilding('wall_stone', 300, 300, 'Ghost');
+game.towns.load({ nextId: 3, towns: [{ id: 't1', name: 'Làng Gỗ', mayor: 'hero1', members: ['hero1', 'hero2', 'fallen'], created: 1 }, { id: 't2', name: 'Phố Đá', mayor: 'hero8', members: ['hero8'], created: 2 }] });
+game.market.load({
+  nextId: 9,
+  listings: [
+    { id: 'l1', sellerKey: 'hero1', seller: 'Hero1', give: { item: 'wood', qty: 500 }, want: { item: 'coin', qty: 90 }, created: 5, status: 'open' },
+    { id: 'l2', sellerKey: 'homeless', seller: 'Homeless', give: { item: 'berries', qty: 30, fresh: 700 }, want: { item: 'stone', qty: 7 }, created: 6, status: 'open' },
+    { id: 'l3', sellerKey: 'hero4', seller: 'Hero4', give: { item: 'stone', qty: 3 }, want: { item: 'coin', qty: 44 }, created: 7, status: 'sold', buyer: 'Hero2', buyerKey: 'hero2' },
+  ],
+});
+const lair = world.atlas.lairs[0].id;
+world.day = 12;
+world.t = 0.3;
+world.simTime = 9876;
+const file = JSON.parse(serializeWorld(game));
+file.lairs.lairs[lair] = { status: 'cleared', eligible: ['hero1', 'hero2'], claimed: ['hero1'], reached: 2 };
+if (file.version !== 7) throw new Error('not the v7 code');
+console.log(Object.keys(file), file.buildings.length, 'buildings', file.nodes.length, 'nodes', story, new Set(file.buildings.map((b: { type: string }) => b.type)).size, 'types', nextItem, 'slots of', items.length, 'items');
+const NODES_KEPT = 500; // the rest only makes the fixture big; a migration drops them all
+file.nodes = file.nodes.slice(0, NODES_KEPT);
+fs.writeFileSync(process.argv[2], gzipSync(JSON.stringify(file), { level: 9 }));
+process.exit(0);

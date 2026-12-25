@@ -6,6 +6,7 @@
  *   VERBOSE=1 npx tsx scripts/test-crafting.ts
  */
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';

@@ -3,6 +3,7 @@
  * within its range. Damage × the owner's engineer talent × the engineer class passive (online or offline owner).
  * Spikes (BuildingDef.damage) hurt monsters standing on them (monsters.ts).
  */
+import { isCalm } from './hostility';
 import { BUILDINGS } from '../../shared/index';
 import { classTurretMult } from './classes';
 import { damageMonster } from './combat';
@@ -24,7 +25,7 @@ export function updateTurrets(game: Game): void {
       let best: Monster | undefined;
       let bestD = attack.range;
       for (const m of game.monsters.values()) {
-        if (m.hidden || isPassive(m)) continue;
+        if (m.hidden || isPassive(m) || isCalm(m, now)) continue;
         const d = Math.hypot(m.x - cx, m.y - cy);
         if (d <= bestD) {
           best = m;

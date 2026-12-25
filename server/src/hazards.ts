@@ -15,10 +15,17 @@
  *   players in the coast zone live in it (survival.ts weatherOf). Not announced in chat; TimeState.coastWeather.
  * - dark (shadowlands): nothing on the server (the client draws it, DARK_SIGHT); the ward is only shown in SelfState.wards.
  * - thin_air (celestial): stamina regen × THIN_AIR_STAMINA, unwarded.
+ * - corrupt (fallen realm, shared/gods.ts): Player.corruption 0..100, saved. A Terrain.Corrupt tile adds CORRUPT_PER_SEC (ward 'corrupt'
+ *   stops it), a cleansing altar (atlas.spots kind 'altar') within ALTAR_RADIUS takes CORRUPT_CLEANSE_PER_SEC away, outside the zone it
+ *   fades by CORRUPT_FADE_PER_SEC. At 100 the player's own shade (SHADE_KIND at the player's level) comes for that player and the value
+ *   falls to CORRUPT_AFTER_SHADE. Other systems (blessings, seals) go through addCorruption.
+ * - water (underwater layer): breath and swimming are in breath.ts; here only the ward timer.
  * Dungeons and lairs have no hazard.
  */
 import {
   BOG_POISON_EVERY_SEC,
+  CORRUPT_CLEANSE_PER_SEC,
+  CORRUPT_PER_SEC,
   DARK_SIGHT,
   HAZARDS,
   LAVA_DAMAGE_FRAC,
@@ -34,6 +41,7 @@ import {
   zoneAt,
   type HazardKind,
   type ItemId,
+  type MonsterKind,
   type ZoneId,
 } from '../../shared/index';
 import { damagePlayer } from './combat';
@@ -54,6 +62,17 @@ export const ROCKFALL_SAFE_MARGIN = 2;
 export const ROCKFALL_SPREAD = 1.5;
 /** Desert night offset (zones.ts: "đêm lạnh"). */
 export const DESERT_NIGHT_TEMP = -6;
+
+/** Cleansing altars work within this many tiles. */
+export const ALTAR_RADIUS = 4;
+/** Corruption lost per second outside the fallen realm (dungeons and rooms too). */
+export const CORRUPT_FADE_PER_SEC = 1;
+/** Left after the shade tore itself out. */
+export const CORRUPT_AFTER_SHADE = 40;
+export const SHADE_KIND: MonsterKind = 'hollow_echo';
+/** The shade hunts its player this long, then behaves like any other. */
+export const SHADE_HUNT_SEC = 60;
+const CORRUPT_WARN = [50, 80] as const;
 
 void DARK_SIGHT; // client-side rule, listed in the header
 
@@ -115,6 +134,39 @@ export function hazardStaminaMult(game: Game, p: Player): number {
   return 1;
 }
 
+/** Corruption of a player changes by `delta` (clamped 0..100): warnings on the way up, the shade at 100. */
+export function addCorruption(game: Game, p: Player, delta: number): void {
+  const old = p.corruption;
+  p.corruption = Math.max(0, Math.min(100, old + delta));
+  if (delta <= 0) return;
+  const s = game.sessionOf(p.key);
+  if (s && CORRUPT_WARN.some((w) => old < w && p.corruption >= w)) {
+    game.toast(s, `💔 Tha hóa ${Math.round(p.corruption)}%: tìm đàn thanh tẩy hoặc dùng Nước thánh`, 'error');
+  }
+  if (p.corruption >= 100 && !p.dungeon && !p.dead) shadeOf(game, p);
+}
+
+/** The player's shade steps out. No free tile nearby: tried again at the next tick. */
+function shadeOf(game: Game, p: Player): void {
+  let made = false;
+  game.mobs.spawnAround(SHADE_KIND, p.x, p.y, 1, 3, 8, {
+    level: p.level,
+    noTier: true,
+    noBurn: true,
+    minPlayerDist: 2,
+    onSpawn: (m) => {
+      made = true;
+      m.provokeKey = p.key;
+      m.provokeUntil = game.world.simTime + SHADE_HUNT_SEC;
+      game.sendNear(m.x, m.y, { t: 'fx', kind: 'summon', x: round2(m.x), y: round2(m.y) });
+    },
+  });
+  if (!made) return;
+  p.corruption = CORRUPT_AFTER_SHADE;
+  const s = game.sessionOf(p.key);
+  if (s) game.toast(s, '💔 Phần tha hóa trong bạn tách ra thành một cái bóng và quay lại tấn công!', 'error');
+}
+
 interface FallingRock {
   x: number;
   y: number;
@@ -142,7 +194,9 @@ export class HazardSystem {
         if (left > 0) p.wards[k] = left;
         else delete p.wards[k];
       }
-      if (p.dead || p.dungeon) continue;
+      if (p.dead) continue;
+      this.corruption(p, dt);
+      if (p.dungeon) continue;
       const ter = game.world.terrainAt(Math.floor(p.x), Math.floor(p.y));
       if (ter === Terrain.Lava) {
         const mult = hasWard(p, 'lava') ? LAVA_WARD_MULT : 1;
@@ -172,6 +226,24 @@ export class HazardSystem {
       this.rocks.splice(i, 1);
       this.land(r);
     }
+  }
+
+  private corruption(p: Player, dt: number): void {
+    const game = this.game;
+    if (playerZone(game, p) !== 'fallen') {
+      if (p.corruption > 0) addCorruption(game, p, -CORRUPT_FADE_PER_SEC * dt);
+      return;
+    }
+    if (p.corruption > 0) {
+      const spots = atlasOf(game)?.spots ?? [];
+      if (spots.some((a) => a.kind === 'altar' && Math.hypot(a.x + 0.5 - p.x, a.y + 0.5 - p.y) <= ALTAR_RADIUS)) {
+        addCorruption(game, p, -CORRUPT_CLEANSE_PER_SEC * dt);
+        return;
+      }
+    }
+    // Protected time (choosing a look, the wheel) stops it like every other need.
+    if (p.guard || hasWard(p, 'corrupt')) return;
+    if (game.world.terrainAt(Math.floor(p.x), Math.floor(p.y)) === Terrain.Corrupt) addCorruption(game, p, CORRUPT_PER_SEC * dt);
   }
 
   /** Starts a falling rock at (x, y): telegraph now, hit after ROCKFALL_WARN_SEC. */

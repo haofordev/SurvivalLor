@@ -9,6 +9,7 @@
  */
 import { attacker } from './action-lib';
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
@@ -400,7 +401,7 @@ function testGame(seed: number): void {
     assert(ad?.id === gateId && ad.floor === 1 && ad.backX === backX && ad.backY === backY, json(ad));
     assert(banners(A, mark).includes(`⛓ HẦM NGỤC · TẦNG 1/${DUNGEON_FLOORS}`), `banners ${banners(A, mark)}`);
     assert(toasts(A, mark).includes('Giao dịch đã bị hủy vì bạn chuyển bản đồ'), `A toasts ${toasts(A, mark)}`);
-    assert(toasts(B, markB).some((t) => /đã chuyển bản đồ \(hầm ngục\), giao dịch bị hủy/.test(t)), `B toasts ${toasts(B, markB)}`);
+    assert(toasts(B, markB).some((t) => /đã chuyển bản đồ, giao dịch bị hủy/.test(t)), `B toasts ${toasts(B, markB)}`);
     assert(!game.trades.trading(A.p.key) && msgsOf(A, 'trade', mark).at(-1)?.trade === null, 'trade still open');
     const lm = msgsOf(B, 'landmark', markB).map((m) => m.lm).filter((l) => l.id === gateId).at(-1);
     assert(lm && lm.inside === 1 && lm.reached === 1, `B landmark ${json(lm)}`);

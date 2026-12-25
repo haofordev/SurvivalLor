@@ -12,12 +12,15 @@
  * tower, the first step) and `lab_final` (inside the research lab, the last step).
  */
 import type { LocationKind } from './atlas';
+import type { LayerZoneId } from './zones';
 
 export interface LoreDef {
   title: string;
   text: string;
   /** Location kinds where this note may lie (mapgen picks one location of these kinds). Missing = any camp / cabin. */
   where?: LocationKind[];
+  /** A note of a layer region: lies at one of its landmarks (server mapgenLayers.ts), never on the surface. */
+  zone?: LayerZoneId;
   /** Chapter order in the journal (lower first). */
   order: number;
 }
@@ -189,5 +192,150 @@ export const LORE: Record<string, LoreDef> = {
       'Tôi để lại công thức và mẫu kháng thể trong két này. Ai đọc được: tín hiệu radio sẽ dẫn người còn sống tới đây. Hãy làm điều chúng tôi đã không làm được.',
     where: ['lab'],
     order: 20,
+  },
+  // Notes of the layers (2026-12-23), two per region. The voice behind the fungus of "Dự án Bình Minh" was a fallen god's.
+  canopy_1: {
+    title: 'Biên bản họp hội đồng',
+    text: 'Trưởng lão thứ ba đề nghị cắt mọi thang cây xuống mặt đất cho tới khi người dưới kia hết bệnh. Biểu quyết: bảy thuận, bảy chống. Lá phiếu cuối cùng còn để trống.',
+    zone: 'canopy',
+    order: 30,
+  },
+  canopy_2: {
+    title: 'Thư cài trong tổ chim',
+    text: 'Con chim lớn bay về phía cột khói rồi không trở lại. Tôi giữ tổ cho nó. Nếu bạn đọc thư này thì đừng lấy chiếc lông xanh, nó nhận ra tổ nhờ chiếc lông đó.',
+    zone: 'canopy',
+    order: 31,
+  },
+  ironroot_1: {
+    title: 'Sổ nợ của người lái goòng',
+    text: 'Nợ Zikka: hai thùng nấm. Zikka nợ: một lời xin lỗi. Tuyến số bảy đã sập, goòng cuối vẫn còn hàng. Ai lấy thì ghi tên vào đây, tôi tính lãi sau.',
+    zone: 'ironroot',
+    order: 32,
+  },
+  ironroot_2: {
+    title: 'Lời dặn bên rừng nấm',
+    text: 'Đừng hắt hơi. Đừng cười to. Bào tử giống hệt loại nấm mà mấy người áo trắng trên kia từng xuống xin. Họ xin đúng một giỏ, rồi quay lại với cả xe.',
+    zone: 'ironroot',
+    order: 33,
+  },
+  stonehalls_1: {
+    title: 'Bệ tượng trống',
+    text: 'Bệ này dành cho vị vua sẽ mở lại cửa bắc. Đã chín đời vua đi ngang qua nó và nhìn chỗ khác.',
+    zone: 'stonehalls',
+    order: 34,
+  },
+  stonehalls_2: {
+    title: 'Nhật ký người đo nhịp núi',
+    text: 'Suốt ba trăm năm nhịp núi là bốn mươi hai lần một khắc. Từ khi loài người khoan xuống ở phía đông, nó nhanh dần. Tôi không nghĩ đó là tiếng của chúng ta.',
+    zone: 'stonehalls',
+    order: 35,
+  },
+  grotto_1: {
+    title: 'Khắc trên vách tím',
+    text: 'Tôi vào đây tìm pha lê để bán. Một giọt nước hỏi tôi tên gì. Tôi ở lại ba tháng để dạy nó đếm. Bây giờ nó dạy lại tôi cách ngồi yên.',
+    zone: 'grotto',
+    order: 36,
+  },
+  grotto_2: {
+    title: 'Lời giọt nước kể',
+    text: 'Chúng tôi nhớ mọi thứ đã chảy qua mình. Năm ấy nước từ sông xuống có vị của kim loại và của sợ hãi. Chúng tôi giữ nó lại dưới đáy, không cho đi tiếp.',
+    zone: 'grotto',
+    order: 37,
+  },
+  serpent_1: {
+    title: 'Tấm đất sét trong sân cột',
+    text: 'Nữ hoàng nhìn thẳng vào kẻ phản bội và khóc suốt lúc hắn hóa đá. Người đời chỉ kể lại nửa đầu của câu chuyện.',
+    zone: 'serpent',
+    order: 38,
+  },
+  serpent_2: {
+    title: 'Sổ tay vườn độc dược',
+    text: 'Một giọt thì ngủ, hai giọt thì mơ, ba giọt thì thôi. Có người từ mặt đất xin phương thuốc làm người chết ngồi dậy. Tôi nói không có. Họ đã không tin.',
+    zone: 'serpent',
+    order: 39,
+  },
+  crypts_1: {
+    title: 'Lá thư chưa giao',
+    text: 'Gửi mẹ. Con vẫn làm việc, chỉ là xương hơi kêu khi trời lạnh. Ở đây ai cũng nhớ tên mình, đó là luật duy nhất. Mẹ đừng để ai quên tên con nhé.',
+    zone: 'crypts',
+    order: 40,
+  },
+  crypts_2: {
+    title: 'Bia của người quét mộ',
+    text: 'Kẻ sống dậy trên kia không phải người của chúng tôi. Họ không có tên, không biết đau, không ai gọi họ về. Mỗi đêm tôi đào thêm một ngôi mộ trống, để khi nhớ ra thì họ có chỗ mà nằm.',
+    zone: 'crypts',
+    order: 41,
+  },
+  abyss_1: {
+    title: 'Khế ước bị trả lại',
+    text: 'Bên A muốn chấm dứt mọi bệnh tật trên đời. Bên B từ chối ký: điều khoản không ghi ai được phép còn sống. Asmodai cũng có những thứ ông ta không mua.',
+    zone: 'abyss',
+    order: 42,
+  },
+  abyss_2: {
+    title: 'Khắc trên lan can',
+    text: 'Tôi đã nhìn xuống vực chín trăm ngày. Hôm qua có người dưới đó vẫy tay. Người đó mặc áo của tôi.',
+    zone: 'abyss',
+    order: 43,
+  },
+  reef_1: {
+    title: 'Nhật ký hải trình tàu Hải Âu',
+    text: 'Chở hai trăm người từ bến phía nam. Trong khoang có mấy người sốt đỏ, thuyền phó giấu tôi tới nửa đêm. Tôi đã tự tay mở van. Xin biển giữ họ hộ tôi.',
+    zone: 'reef',
+    order: 44,
+  },
+  reef_2: {
+    title: 'Vỏ ốc có chữ',
+    text: 'Con tàu không tên thả sáu thùng xuống rồi mới chìm. Chúng tôi trồng san hô lên năm thùng. Thùng thứ sáu trôi về phía rãnh sâu.',
+    zone: 'reef',
+    order: 45,
+  },
+  atlantis_1: {
+    title: 'Bảng quan sát sao',
+    text: 'Đêm cuối cùng còn thấy trời, sao thứ bảy tắt. Thần Thủy Triều tới từng nhà và bảo hít một hơi thật sâu. Ngài không nói dối, ngài chỉ không nói là bao lâu.',
+    zone: 'atlantis',
+    order: 46,
+  },
+  atlantis_2: {
+    title: 'Vé nhà hát cá voi',
+    text: 'Ghế hàng hai, cạnh lối đi. Năm nay chỉ có một con tới, và nó hát phần của cả đàn. Không ai trong chúng tôi dám đứng dậy trước.',
+    zone: 'atlantis',
+    order: 47,
+  },
+  dragonsky_1: {
+    title: 'Khắc bằng móng vuốt',
+    text: 'Ta đếm bốn mươi lần đốt lửa sưởi quả trứng này. Con ta không nở. Bão Tố vẫn hỏi thăm nó mỗi mùa đông như thể nó chỉ đang ngủ.',
+    zone: 'dragonsky',
+    order: 48,
+  },
+  dragonsky_2: {
+    title: 'Mảnh yên cũ',
+    text: 'Đừng gọi là cưỡi. Nó cho tôi đi cùng. Lần cuối bay thấp, tôi thấy thành phố dưới kia tắt đèn theo từng dãy phố, và nó tự quay đầu trở lên mây.',
+    zone: 'dragonsky',
+    order: 49,
+  },
+  divine_1: {
+    title: 'Tấm thẻ bên suối',
+    text: 'Câu hỏi dành cho tôi là: nếu không ai biết, ngươi có làm không. Tôi trả lời rất nhanh. Tôi mất mười năm để hiểu vì sao suối bật cười.',
+    zone: 'divine',
+    order: 50,
+  },
+  divine_2: {
+    title: 'Ghi chép của người quét thềm',
+    text: 'Tám vị thần, hai tòa án, một chiếc ghế trống ở giữa. Không ai nói về ba cái tên đã bị cạo khỏi thềm. Nhưng khi quét ngang qua, chổi vẫn vướng vào nét khắc.',
+    zone: 'divine',
+    order: 51,
+  },
+  fallen_1: {
+    title: 'Lời thề khắc ngược',
+    text: 'Ta đã hứa sẽ không để ai phải chết. Ta giữ lời. Hãy nhìn xem họ vẫn đi lại kia, và đừng bảo rằng ta sai.',
+    zone: 'fallen',
+    order: 52,
+  },
+  fallen_2: {
+    title: 'Tro viết thành chữ',
+    text: 'Người áo trắng nghe thấy tiếng ta trong giấc mơ và gọi nó là phát minh. Họ đặt tên cho nó theo ánh sáng đầu ngày. Ta vẫn thấy cái tên ấy buồn cười.',
+    zone: 'fallen',
+    order: 53,
   },
 };

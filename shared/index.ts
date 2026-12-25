@@ -47,8 +47,18 @@ export * from './milestones'; // agent L (2026-12-21): level 100 milestones
 export * from './worldLevel'; // agent L (2026-12-21): monster level by place, level curves, xp and loot by level
 export * from './wheel'; // the two awakening wheels: slices and spin physics (2026-12-21)
 export * from './protection'; // protected time while creating a character / awakening (2026-12-21)
+export * from './folk'; // specialties and blueprints of the civilizations
 export * from './zones'; // rework phase 5: ten world zones, gates, waystones, hazards
 export * from './npcSocial'; // rework phase 7: NPC personas, relationships, dating, workshops, ferry
 export * from './action'; // action combat 2026-12-23: action states, move sets, dodge, guard, stagger, perks
 export * from './weaponArts'; // one skill per weapon category (key Q)
 export * from './bestiary'; // rework phase 6: elements, monster families, zone fauna, zone bosses
+export * from './bestiaryLayers'; // monsters of the layer zones and outlaws
+export * from './layers'; // races rework 2026-12-23: world layers and links
+export * from './races';
+export * from './factions'; // civilizations, reputation, outlaws
+export * from './underwater';
+export * from './gods'; // patrons, favour, trials, blessings
+export * from './trials'; // the 24 trials of the gods and their view
+export * from './cities'; // city templates of the civilizations
+export * from './decor'; // street furniture of the civilizations

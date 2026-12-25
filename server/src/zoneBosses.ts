@@ -20,6 +20,7 @@ import { randomInt } from 'node:crypto';
 import {
   BOSS_LOOT_MIN_SHARE,
   BOSS_RETURN_HEAL_PER_SEC,
+  EXTRA_ZONE_BOSSES,
   MASTERY_XP,
   MONSTERS,
   ZONES,
@@ -30,6 +31,7 @@ import {
   addItem,
   rewardMult,
   zoneAt,
+  factionOfZone,
   type ItemId,
   type MapLocation,
   type MonsterKind,
@@ -58,7 +60,10 @@ export const ZONE_BOSS_LEASH = 18;
 /** Heals to full when no living player is within this many tiles. */
 const CLEAR_RANGE = 24;
 /** Zones from the coast up give relics: zone → relics. */
-export const ZONE_BOSS_RELICS: Partial<Record<ZoneId, number>> = { coast: 2, volcano: 3, shadow: 4, celestial: 5 };
+export const ZONE_BOSS_RELICS: Partial<Record<ZoneId, number>> = {
+  coast: 2, volcano: 3, shadow: 4, celestial: 5,
+  serpent: 2, reef: 2, atlantis: 3, dragonsky: 3, crypts: 4, abyss: 4, divine: 5, fallen: 5,
+};
 /** Coins: (ZONE_BOSS_COINS + 2 × zone.max ± 20) × rewardMult; XP: (300 + 10 × zone.max) × rewardMult; essence 2 + ⌊max / 25⌋. */
 const ZONE_BOSS_COINS = 60;
 export function zoneBossXp(z: ZoneId): number {
@@ -81,11 +86,21 @@ interface ZoneBoss {
   kind: MonsterKind;
   /** The roaming world boss: waypoints (atlas places of the celestial islands) and the one it heads for. */
   world?: { points: MapLocation[]; at: number; stuck: number };
-  loc: MapLocation;
+  /** A further boss of the zone (EXTRA_ZONE_BOSSES): own save key, does not count as "the" boss of its zone. */
+  extra?: boolean;
+  loc: { x: number; y: number };
   bossId: string | null;
   deadUntil: number | null;
   damage: Map<string, number>;
   returning: boolean;
+}
+
+/** Save key of a boss: its zone, or `extra:<kind>` / `world:<kind>`. */
+function saveKey(b: ZoneBoss): string {
+  return b.world ? `world:${b.kind}` : b.extra ? `extra:${b.kind}` : b.zone;
+}
+function bossName(b: ZoneBoss): string {
+  return b.world || b.extra ? MONSTERS[b.kind].name : ZONES[b.zone].boss ?? MONSTERS[b.kind].name;
 }
 
 export class ZoneBossSystem {
@@ -102,7 +117,7 @@ export class ZoneBossSystem {
 
   toSave(): Record<string, number> {
     const out: Record<string, number> = { ...this.saved };
-    for (const b of this.bosses ?? []) if (b.deadUntil !== null) out[b.world ? `world:${b.kind}` : b.zone] = b.deadUntil;
+    for (const b of this.bosses ?? []) if (b.deadUntil !== null) out[saveKey(b)] = b.deadUntil;
     return out;
   }
 
@@ -121,6 +136,17 @@ export class ZoneBossSystem {
       out.push({ zone, kind: ZONE_BOSS_KIND[zone], loc, bossId: null, deadUntil: isNum(dead) ? dead : null, damage: new Map(), returning: false });
       delete this.saved[zone];
     }
+    // Further bosses of a zone: the fallen gods stand at their broken seals (atlas spots).
+    for (const [zone, kinds] of Object.entries(EXTRA_ZONE_BOSSES) as [ZoneId, MonsterKind[]][]) {
+      for (const kind of kinds) {
+        const seal = a.spots?.find((q) => q.kind === 'seal' && q.zone === zone && !!q.fallen && kind === `fallen_${q.fallen}`);
+        if (!seal) continue;
+        const key = `extra:${kind}`;
+        const dead = this.saved[key];
+        delete this.saved[key];
+        out.push({ zone, kind, extra: true, loc: { x: seal.x, y: seal.y }, bossId: null, deadUntil: isNum(dead) ? dead : null, damage: new Map(), returning: false });
+      }
+    }
     // The world boss: only on a zoned map with celestial island places.
     if (zonedMap(w.w, w.h)) {
       const points = a.locations.filter((l) => zoneAt(l.x, l.y, w.w, w.h) === 'celestial' && l.kind !== 'zone_boss');
@@ -136,8 +162,9 @@ export class ZoneBossSystem {
     return out;
   }
 
-  current(zone: ZoneId): Monster | undefined {
-    const b = this.list().find((x) => x.zone === zone && !x.world);
+  /** The living boss of a zone (`kind`: one of its further bosses). */
+  current(zone: ZoneId, kind?: MonsterKind): Monster | undefined {
+    const b = this.list().find((x) => x.zone === zone && !x.world && (kind ? x.kind === kind : !x.extra));
     return b?.bossId ? this.game.monsters.get(b.bossId) : undefined;
   }
 
@@ -156,8 +183,8 @@ export class ZoneBossSystem {
   }
 
   /** Admin / tests: spawn the boss of `zone` now (replacing a living one). */
-  forceSpawn(zone: ZoneId | 'world'): Monster | null {
-    const b = this.list().find((x) => (zone === 'world' ? !!x.world : x.zone === zone && !x.world));
+  forceSpawn(zone: ZoneId | 'world', kind?: MonsterKind): Monster | null {
+    const b = this.list().find((x) => (zone === 'world' ? !!x.world : x.zone === zone && !x.world && (kind ? x.kind === kind : !x.extra)));
     if (!b) return null;
     if (b.bossId) {
       this.game.monsters.delete(b.bossId);
@@ -176,7 +203,7 @@ export class ZoneBossSystem {
     const m = b.world
       ? game.mobs.add(b.kind, spot.x, spot.y, { level: WORLD_BOSS_LEVEL, power: WORLD_BOSS_POWER, noBurn: true, noTier: true })
       : game.mobs.add(b.kind, spot.x, spot.y, { level: z.max, power: ZONE_BOSS_POWER, noBurn: true, noTier: true });
-    if (!b.world) m.name = z.boss ?? undefined;
+    if (!b.world) m.name = bossName(b);
     m.homeX = spot.x;
     m.homeY = spot.y;
     b.bossId = m.id;
@@ -189,8 +216,8 @@ export class ZoneBossSystem {
       log(`World boss ${b.kind} spawned at ${Math.round(spot.x)},${Math.round(spot.y)}`);
       return m;
     }
-    if (announce) game.systemChat(`👑 ${z.boss} đã trở lại ${z.icon} ${z.name}.`);
-    log(`Zone boss ${b.zone} spawned at ${Math.round(spot.x)},${Math.round(spot.y)} (level ${z.max})`);
+    if (announce) game.systemChat(`👑 ${bossName(b)} đã trở lại ${z.icon} ${z.name}.`);
+    log(`Zone boss ${saveKey(b)} spawned at ${Math.round(spot.x)},${Math.round(spot.y)} (level ${z.max})`);
     return m;
   }
 
@@ -220,7 +247,7 @@ export class ZoneBossSystem {
       const p = game.players.get(key);
       if (!p) continue;
       names.push(p.display);
-      this.reward(p, b.zone);
+      this.reward(p, b.zone, b.extra ? b.kind : undefined);
       if (b.world) this.rewardWorld(p);
     }
     if (!b.world) game.party.quests.onZoneBoss(ranked, b.zone);
@@ -229,13 +256,13 @@ export class ZoneBossSystem {
       log(`World boss ${b.kind} defeated by ${names.join(', ') || 'nobody'}`);
       return true;
     }
-    game.systemChat(`👑 ${z.boss} (${z.icon} ${z.name}) đã bị hạ${names.length ? ` bởi ${names.join(', ')}` : ''}!`);
+    game.systemChat(`👑 ${bossName(b)} (${z.icon} ${z.name}) đã bị hạ${names.length ? ` bởi ${names.join(', ')}` : ''}!`);
     log(`Zone boss ${b.zone} defeated by ${names.join(', ') || 'nobody'}`);
     return true;
   }
 
   /** One contributor's reward. Exported shape for tests: returns the parts text. */
-  reward(p: Player, zone: ZoneId): string[] {
+  reward(p: Player, zone: ZoneId, extra?: MonsterKind): string[] {
     const game = this.game;
     const z = ZONES[zone];
     const level = z.max;
@@ -262,10 +289,12 @@ export class ZoneBossSystem {
     giveEssence(game, p, zoneBossEssence(zone));
     giveMastery(game, p, MASTERY_XP.boss);
     trialAdd(game, p, 'boss');
-    game.quests.onZoneBoss?.(p, zone);
+    game.gods.onBoss(p, extra);
+    if (!extra) game.quests.onZoneBoss?.(p, zone);
+    game.factions?.repAdd(p, factionOfZone(zone), undefined, 'boss');
     const s = game.sessionOf(p.key);
     if (s) {
-      game.toast(s, `👑 Phần thưởng hạ ${z.boss}: ${parts.join(' ')}`);
+      game.toast(s, `👑 Phần thưởng hạ ${extra ? MONSTERS[extra].name : z.boss}: ${parts.join(' ')}`);
       if (lost) game.toast(s, 'Túi đồ đã đầy, một phần phần thưởng bị mất', 'error');
     }
     return parts;

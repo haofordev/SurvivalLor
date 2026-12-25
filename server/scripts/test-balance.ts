@@ -6,6 +6,7 @@
  *   npm run test-balance -w server
  */
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
@@ -412,7 +413,7 @@ await check('story goals: iron equipment by tier, any ranged or magic weapon, re
     game.story.check(p);
     assert(p.goal === at('gate'), 'not in greenwood yet');
     p.x = world.w * 0.2;
-    p.y = world.h / 2;
+    p.y = 384; // the surface is the first 768 rows of the grid
   }
   game.story.check(p);
   assert(p.goal === at('boss'), 'gate');

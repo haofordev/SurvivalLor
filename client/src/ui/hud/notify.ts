@@ -65,6 +65,19 @@ export class NotificationManager {
     this.push(this.ev, this.events, text, cat, prio, ms, EVENTS_MAX);
   }
 
+  /** A note whose text changes while it is up (a running sum): same id = same card, its time starts again. */
+  tally(id: string, text: string, cat: NoteCat, ms: number): void {
+    const hidden = this.events.isConnected && !this.events.offsetParent;
+    if (!hudPrefs.notifications) return;
+    const map = hidden ? this.fb : this.ev;
+    const k = `=${id}`;
+    const old = map.get(k);
+    if (!old) return this.push(map, hidden ? this.feedback : this.events, text, cat, 1, ms, hidden ? FEEDBACK_MAX : EVENTS_MAX, k);
+    old.text.textContent = text;
+    window.clearTimeout(old.timer);
+    old.timer = window.setTimeout(() => this.drop(map, k), ms);
+  }
+
   /** A warning that stays until clear(id) (survival, danger). Same id = same card, text updated. */
   setSticky(id: string, text: string, level: 'warn' | 'danger' = 'warn', tip?: string): void {
     let e = this.sticky.get(id);
@@ -92,8 +105,7 @@ export class NotificationManager {
     return [...this.sticky.keys()];
   }
 
-  private push(map: Map<string, Note>, lane: HTMLElement, text: string, cat: NoteCat, prio: NotePriority, ms: number, max: number): void {
-    const k = `${cat}|${text}`;
+  private push(map: Map<string, Note>, lane: HTMLElement, text: string, cat: NoteCat, prio: NotePriority, ms: number, max: number, k = `${cat}|${text}`): void {
     const old = map.get(k);
     if (old) {
       old.count++;

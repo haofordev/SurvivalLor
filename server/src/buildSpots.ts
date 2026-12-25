@@ -29,7 +29,7 @@ function staticSpots(atlas: Atlas): StaticSpots {
     lairs: atlas.lairs.map((l) => ({ x: l.x + 0.5, y: l.y + 0.5 })),
     // Outdoors only: the ones with `site` stand in rooms.
     spots: [...atlas.notes, ...Object.values(atlas.chestSpots ?? {}).flat()].filter((n) => !n.site).map((n) => ({ x: n.x, y: n.y })),
-    doors: atlas.sites.map((b) => b.apron),
+    doors: [...atlas.sites.map((b) => b.apron), ...(atlas.links ?? []).flatMap((l) => [{ x: l.x, y: l.y }, { x: l.ax, y: l.ay }])],
     passes: atlas.locations.filter((l) => l.kind === 'pass').map((l) => ({ x: l.x, y: l.y, r: l.r })),
     zones: atlas.locations.filter((l) => NO_BUILD_KINDS.includes(l.kind)).map((l) => ({ x: l.x, y: l.y, r: l.r + NO_BUILD_MARGIN })),
   };

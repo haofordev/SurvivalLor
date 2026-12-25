@@ -8,6 +8,7 @@
  *   VERBOSE=1 npx tsx scripts/test-structures.ts
  */
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
@@ -543,7 +544,7 @@ function testSeed(seed: number): void {
     for (const k of Object.keys(SURVIVAL_NODE_DENSITY) as NodeKind[]) assert((counts[k] ?? 0) > 0, `no ${k} on the new map`);
     for (const n of gen.nodes) {
       if (n.kind === 'sand') assert(gen.terrain[n.y * gen.w + n.x] === Terrain.Sand, `sand node on terrain ${gen.terrain[n.y * gen.w + n.x]}`);
-      if (n.kind === 'mushroom') assert(gen.terrain[n.y * gen.w + n.x] === Terrain.Forest, 'mushroom off forest');
+      if (n.kind === 'mushroom' && n.y < 768) assert(gen.terrain[n.y * gen.w + n.x] === Terrain.Forest, 'mushroom off forest');
     }
     assert((world.nodeTargets.herb ?? 0) > 0 && (world.nodeTargets.tree ?? 0) > 0, JSON.stringify(world.nodeTargets));
     for (const n of world.nodes.values()) {
@@ -647,6 +648,7 @@ function testSeed(seed: number): void {
     }
     for (const id of Object.keys(BLUEPRINTS) as BlueprintId[]) {
       const item = `bp_${id}` as ItemId;
+      if (BLUEPRINTS[id].tier === 0) continue; // of a people: priced by its own traders (folk.ts)
       assert(traderBasePrice(item) === (BLUEPRINTS[id].price ?? null), `${item} price ${traderBasePrice(item)}`);
       assert(ITEMS[item], `no item ${item}`);
     }

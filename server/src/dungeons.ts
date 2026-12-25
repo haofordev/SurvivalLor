@@ -1052,6 +1052,7 @@ export class DungeonSystem {
       }
       if (m.id === f.bossId) bossTick(this.game, m, players);
       if (!preTick(this.game, m, f.monsters, dt)) continue; // died of a status, or stunned
+      if (m.scripted) continue;
       if (m.id === f.bossId) this.bossAi(f, m, players, dt);
       else this.mobAi(f, m, players, dt);
     }
@@ -1581,6 +1582,7 @@ export class DungeonSystem {
       giveEssence(game, p, BOSS_ESSENCE.dungeon(f.n));
       giveMastery(game, p, MASTERY_XP.boss);
       trialAdd(game, p, 'boss');
+      game.gods.onBoss(p);
       let gear: ItemId | null = null;
       let gearLost = false;
       let gearSlot: Slot | null = null;

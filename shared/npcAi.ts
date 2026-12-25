@@ -65,6 +65,7 @@
  * start (without the perfect bonus). An NPC serving a customer is held for NPC_TRADE_HOLD_SEC, an alert ends it at once.
  */
 import type { NpcRole } from './atlas';
+import { RACES, type RaceId } from './races';
 import type { ItemId } from './types';
 
 export type NpcAiState =
@@ -206,8 +207,34 @@ export const NPC_ROLE_DEFS: Record<NpcRole, NpcRoleDef> = {
   radio: { fighter: false, hp: 110, armor: 0, walk: 1.3, run: 3, weapon: FIST_WEAPON, retreatHp: 0.6, schedule: CIVIL_DAY },
 };
 
+/** The hour a people lives by: nocturnal races run the same schedules 12 hours later (their morning is 18:00). */
+export function raceHour(hour: number, race?: RaceId): number {
+  return race && RACES[race].nocturnal ? (hour + 12) % 24 : hour;
+}
+
+/** Weapon guards of each people carry (same damage and reach as the human spear, only the item drawn differs). */
+const GUARD_ARMS: Partial<Record<RaceId, ItemId>> = {
+  dwarf: 'eq_hammer_t3', goblin: 'eq_dagger_t3', dragonkin: 'eq_greatsword_t3', undead: 'eq_axe_t3', vampire: 'eq_sword_t3', demon: 'eq_axe_t3', elf: 'eq_sword_t3', celestial: 'eq_sword_t3',
+};
+const raceDefs = new Map<string, NpcRoleDef>();
+/** NPC_ROLE_DEFS[role] with the multipliers of a people (RaceDef.stats); humans get the table itself. */
+export function npcRoleDef(role: NpcRole, race?: RaceId): NpcRoleDef {
+  const base = NPC_ROLE_DEFS[role];
+  if (!race || race === 'human') return base;
+  const key = `${role}|${race}`;
+  let def = raceDefs.get(key);
+  if (!def) {
+    const { hp, dmg, speed } = RACES[race].stats;
+    const item = role === 'guard' ? (GUARD_ARMS[race] ?? base.weapon.item) : base.weapon.item;
+    def = { ...base, hp: Math.round(base.hp * hp), walk: base.walk * speed, run: base.run * speed, weapon: { ...base.weapon, item, damage: base.weapon.damage * dmg } };
+    raceDefs.set(key, def);
+  }
+  return def;
+}
+
 /** The schedule entry at game hour `hour` (0..24); before the first entry the last one still runs. `shift`: guards only (missing = A). */
-export function scheduleAt(role: NpcRole, hour: number, shift?: GuardShift): ScheduleEntry {
+export function scheduleAt(role: NpcRole, hour: number, shift?: GuardShift, race?: RaceId): ScheduleEntry {
+  hour = raceHour(hour, race);
   const list = role === 'guard' && shift ? GUARD_SHIFTS[shift] : NPC_ROLE_DEFS[role].schedule;
   let cur = list[list.length - 1];
   for (const e of list) if (hour >= e.from) cur = e;

@@ -9,9 +9,10 @@
  *  5. effects, labels and the placement ghost as outdoors.
  */
 import { drawWindups } from './telegraph';
-import { FLAT_FURNITURE, MINIONS, MONSTERS, Terrain, WALL_FURNITURE, darkness, furnitureSize } from '../../../shared/index';
-import type { BuildingState, BuildingType, NoteState, NpcState, RoomProp, TreasureState } from '../../../shared/index';
+import { FLAT_FURNITURE, LAYERS, MINIONS, MONSTERS, Terrain, WALL_FURNITURE, darkness, furnitureSize } from '../../../shared/index';
+import type { BuildingState, BuildingType, LayerId, NoteState, NpcState, RoomProp, TreasureState } from '../../../shared/index';
 import { FLAT, HANGING, buildingFurnSprite, furnLight, furnSprite, furnitureFx, turn, typeFurnSprite, type FurnKind } from './art/furniture';
+import { BED_KINDS } from './art/furniturePeoples2';
 import { artImage, hasArt } from './art/images';
 import { PROP_K, propLook, propsFrame } from './art/props';
 import { tintOf, type PixelSprite } from './art/raster';
@@ -24,7 +25,8 @@ import { drawFlame, rrect } from './sprites';
 import type { ClientWorld } from './world';
 
 /** Pieces a window behind them would shine through or be hidden by. */
-const TALL_KINDS = new Set<FurnKind>(['bookshelf', 'shelf', 'shop_shelf', 'wardrobe', 'fireplace', 'painting', 'trophy', 'banner', 'blackboard', 'medicine_cabinet', 'locker', 'furnace', 'machine', 'forge', 'fridge', 'cell', 'net', 'weapon_rack', 'armor_stand', 'alchemy_lab', 'carpenter_shop', 'tailor_shop', 'console', 'loom', 'stove']);
+const TALL_KINDS = new Set<FurnKind>(['bookshelf', 'shelf', 'shop_shelf', 'wardrobe', 'fireplace', 'painting', 'trophy', 'banner', 'blackboard', 'medicine_cabinet', 'locker', 'furnace', 'machine', 'forge', 'fridge', 'cell', 'net', 'weapon_rack', 'armor_stand', 'alchemy_lab', 'carpenter_shop', 'tailor_shop', 'console', 'loom', 'stove',
+  'throne', 'statue', 'column', 'organ', 'scroll_shelf', 'mirror', 'chains', 'gear_machine', 'snake_idol', 'pearl_shell', 'coral_growth', 'vat', 'star_globe', 'scales', 'crystal_cluster', 'basin']);
 /** Small survival gear: its live bits are those of outdoors. */
 const GEAR = new Set<BuildingType>(['water_filter', 'charcoal_filter', 'boiling_pot', 'purifier']);
 
@@ -73,6 +75,13 @@ interface Furn {
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
+/** What lies behind the windows of a layer without a sky: colours from top to bottom, specks, the light falling in. */
+const OUTSIDE: Partial<Record<LayerId, { top: string; low: string; dot: string; rise: boolean; shaft: number; rgb: string }>> = {
+  underwater: { top: 'rgb(60,158,176)', low: 'rgb(14,64,98)', dot: 'rgba(205,246,255,0.8)', rise: true, shaft: 0.17, rgb: '110,225,235' },
+  underground: { top: 'rgb(26,22,30)', low: 'rgb(62,48,42)', dot: 'rgb(255,190,96)', rise: false, shaft: 0.05, rgb: '255,180,100' },
+  deep: { top: 'rgb(18,12,26)', low: 'rgb(58,26,50)', dot: 'rgb(226,110,190)', rise: false, shaft: 0.05, rgb: '220,110,190' },
+  divine: { top: 'rgb(86,92,168)', low: 'rgb(246,214,166)', dot: 'rgb(255,250,226)', rise: false, shaft: 0.22, rgb: '255,232,178' },
+};
 const mixRgb = (a: number[], b: number[], t: number): string => `rgb(${a.map((v, i) => Math.round(lerp(v, b[i], t))).join(',')})`;
 
 export class RoomRenderer extends Renderer {
@@ -139,7 +148,7 @@ export class RoomRenderer extends Renderer {
     }
     const noWindow = new Set<number>();
     for (const f of this.furn) if (TALL_KINDS.has(f.kind)) for (let y = f.y; y < f.y + f.h; y++) for (let x = f.x; x < f.x + f.w; x++) noWindow.add(y * w.w + x);
-    const key = `${w.terrainVersion}|${v.floorStyle}|${v.wallStyle}|${shellArtKey(v)}|${v.exit.x},${v.exit.y}|${(v.stairs ?? []).map((s) => `${s.x},${s.y},${s.to}`).join(';')}|${[...noWindow].sort((a, b) => a - b).join(',')}`;
+    const key = `${w.terrainVersion}|${v.floorStyle}|${v.wallStyle}|${v.style ?? ''}|${shellArtKey(v)}|${v.exit.x},${v.exit.y}|${(v.stairs ?? []).map((s) => `${s.x},${s.y},${s.to}`).join(';')}|${[...noWindow].sort((a, b) => a - b).join(',')}`;
     if (key !== this.shellKey) {
       this.shellKey = key;
       this.shell = buildShell({ w: w.w, h: w.h, terrain: w.terrain, view: v, noWindow });
@@ -239,15 +248,17 @@ export class RoomRenderer extends Renderer {
     this.nEyes = 0;
     this.nLights = 0;
     const under = view.floor === 2;
-    const night = darkness(sc.time.t, sc.dayFraction);
+    // layers without a sky keep their own hour
+    const layer = view.layer && !LAYERS[view.layer].sky ? view.layer : null;
+    const night = layer ? 1 - LAYERS[layer].light : darkness(sc.time.t, sc.dayFraction);
 
     // 1. sky and shell
-    this.sky(sc, shell, night);
+    this.sky(sc, shell, night, layer, now);
     this.blitPixel(shell.base, this.ox, this.oy, 1);
 
     // 2. the floor
     this.ground();
-    if (!under) this.shafts(shell, night);
+    if (!under) this.shafts(shell, night, layer, now);
     for (const f of this.flats) if (f.b?.id !== this.movingId || !f.b) this.drawFurn(f, now);
     this.ground();
     for (const f of this.furn) {
@@ -388,7 +399,7 @@ export class RoomRenderer extends Renderer {
   /** The bed or chair under an NPC. */
   private seatOn(v: PlayerView, n: NpcState): boolean {
     for (const f of this.furn) {
-      if (f.kind !== 'bed' && f.kind !== 'chair' && f.kind !== 'bench') continue;
+      if (!BED_KINDS.has(f.kind) && f.kind !== 'chair' && f.kind !== 'bench') continue;
       if (v.x >= f.x && v.x <= f.x + f.w && v.y >= f.y && v.y <= f.y + f.h) return this.onto(f, v, n);
     }
     return false;
@@ -399,7 +410,7 @@ export class RoomRenderer extends Renderer {
     let best: Furn | null = null;
     let bd = 3;
     for (const f of this.furn) {
-      if (f.kind !== 'bed' || this.bodies.has(f)) continue;
+      if (!BED_KINDS.has(f.kind) || this.bodies.has(f)) continue;
       const d = Math.hypot(f.x + f.w / 2 - v.x, f.y + f.h / 2 - v.y);
       if (d < bd) [bd, best] = [d, f];
     }
@@ -409,8 +420,9 @@ export class RoomRenderer extends Renderer {
     const list = this.bodies.get(f);
     if (!list) return;
     for (const { v, npc } of list) {
-      if (f.kind === 'bed' && v.state.sleep) {
-        this.drawSleeper(v, v === sc.self, now, f.x + f.w / 2, f.y + f.h / 2, [1, 2, 3, 0][f.rot & 3], { w: f.w0, h: f.h0, seed: f.seed, kind: hasArt('furniture/bed') ? 'art' : 'bed' });
+      if (BED_KINDS.has(f.kind) && v.state.sleep) {
+        // whoever lives here sleeps with the lid closed
+        if (f.kind !== 'coffin' || !npc) this.drawSleeper(v, v === sc.self, now, f.x + f.w / 2, f.y + f.h / 2, [1, 2, 3, 0][f.rot & 3], { w: f.w0, h: f.h0, seed: f.seed, arch: this.world.room?.style, kind: hasArt('furniture/bed') ? 'art' : 'bed' });
         if (npc) {
           const [x, y] = [this.dx(v.x, v.y), this.dy(v.x, v.y)];
           this.pushBox('npc', npc.id, x - 0.6 * this.s, y - 0.7 * this.s, x + 0.6 * this.s, y + 0.3 * this.s);
@@ -432,8 +444,9 @@ export class RoomRenderer extends Renderer {
     return [this.dx(x, y), this.dy(x, y, u * PROP_K)];
   }
 
-  private sky(sc: Scene, shell: RoomShell, night: number): void {
+  private sky(sc: Scene, shell: RoomShell, night: number, layer: LayerId | null, now: number): void {
     const ctx = this.ctx;
+    const out = layer ? OUTSIDE[layer] : undefined;
     const wet = sc.time.weather === 'rain' || sc.time.weather === 'heavy_rain' || sc.time.weather === 'storm' || sc.time.weather === 'fog';
     const day = wet ? [150, 166, 178] : [158, 208, 236];
     const low = wet ? [176, 184, 186] : [214, 232, 214];
@@ -445,8 +458,8 @@ export class RoomRenderer extends Renderer {
       const [cx, cy] = this.winPt(w, WIN.a1 + 0.03, WIN.u0 - 0.03);
       const [ex, ey] = this.winPt(w, WIN.a0 - 0.03, WIN.u0 - 0.03);
       const g = ctx.createLinearGradient(0, Math.min(ay, by), 0, Math.max(cy, ey));
-      g.addColorStop(0, mixRgb(day, nTop, night));
-      g.addColorStop(1, mixRgb(low, nLow, night));
+      g.addColorStop(0, out ? out.top : mixRgb(day, nTop, night));
+      g.addColorStop(1, out ? out.low : mixRgb(low, nLow, night));
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(ax, ay);
@@ -455,6 +468,20 @@ export class RoomRenderer extends Renderer {
       ctx.lineTo(ex, ey);
       ctx.closePath();
       ctx.fill();
+      if (out) {
+        // bubbles rising, stars, or far lights of the cavern
+        ctx.fillStyle = out.dot;
+        for (let i = 0; i < 7; i++) {
+          const q = WIN.a0 + ((i * 0.377 + w.x * 0.23 + w.y * 0.61) % 1) * (WIN.a1 - WIN.a0);
+          const k = (i * 0.291 + w.y * 0.17 + w.x * 0.37 + (out.rise ? now * 0.00009 * (1 + (i % 3) * 0.4) : 0)) % 1;
+          const [px, py] = this.winPt(w, q, WIN.u0 + k * (WIN.u1 - WIN.u0));
+          ctx.globalAlpha = out.rise ? 0.6 : 0.45 + 0.4 * Math.sin(now * 0.0011 + i * 2.1);
+          ctx.beginPath();
+          ctx.arc(px, py, (out.rise ? 0.03 : 0.02) * (1 + (i % 3) * 0.4) * this.s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
       // a slanted reflection
       const [r0x, r0y] = this.winPt(w, 0.24, WIN.u1);
       const [r1x, r1y] = this.winPt(w, 0.42, WIN.u1);
@@ -472,13 +499,15 @@ export class RoomRenderer extends Renderer {
   }
 
   /** Daylight (or a breath of moonlight) falling through the windows onto the floor. Ground matrix. */
-  private shafts(shell: RoomShell, night: number): void {
+  private shafts(shell: RoomShell, night: number, layer: LayerId | null, now: number): void {
     const ctx = this.ctx;
     const world = this.world;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const a = lerp(0.2, 0.05, night);
-    const rgb = night > 0.6 ? '120,150,255' : '255,232,176';
+    const out = layer ? OUTSIDE[layer] : undefined;
+    // under water the light wavers
+    const a = out ? out.shaft * (out.rise ? 1 + 0.25 * Math.sin(now * 0.0013) : 1) : lerp(0.2, 0.05, night);
+    const rgb = out ? out.rgb : night > 0.6 ? '120,150,255' : '255,232,176';
     for (const w of shell.windows) {
       const n = w.side === 'N';
       const g = n ? ctx.createLinearGradient(0, w.y + 0.2, 0, w.y + 2.3) : ctx.createLinearGradient(w.x + 0.2, 0, w.x + 2.3, 0);
@@ -533,7 +562,7 @@ export class RoomRenderer extends Renderer {
   // ---------------------------------------------------------------- furniture
 
   private sprite(f: Furn): PixelSprite {
-    if (!f.b) return furnSprite(f.kind, { w: f.w0, h: f.h0, rot: f.rot, stage: 0, lit: true, seed: f.seed });
+    if (!f.b) return furnSprite(f.kind, { w: f.w0, h: f.h0, rot: f.rot, stage: 0, lit: true, seed: f.seed, arch: this.world.room?.style });
     const b = f.b.rot === f.rot || !f.hang ? f.b : { ...f.b, rot: f.rot };
     const sp = buildingFurnSprite(b, f.seed, this.spriteOf.get(f.b) ?? null);
     this.spriteOf.set(f.b, sp);
@@ -578,13 +607,13 @@ export class RoomRenderer extends Renderer {
     const seed = f.x * 12.9898 + f.y * 78.233;
     const u = UPRIGHT_SCALE * s;
     if (alpha !== 1) ctx.globalAlpha = alpha;
-    for (const e of furnitureFx(f.kind, f.w0, f.h0)) {
+    for (const e of furnitureFx(f.kind, f.w0, f.h0, this.world.room?.style)) {
       const [tx, ty] = turn(f.rot, e.x, e.y);
       this.propPt(ax, ay, tx, ty, e.u);
       const { x, y } = this.pt;
       if (e.k === 'fire' || e.k === 'flame') {
         ctx.setTransform(u, 0, 0, u, x, y);
-        drawFlame(ctx, 0, 0, e.size, now, seed + e.x);
+        drawFlame(ctx, 0, 0, e.size, now, seed + e.x, e.rgb);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
       } else if (e.k === 'steam') this.steam(x, y, now, seed, k);
       else if (e.k === 'sparks') this.sparks(x, y, now, seed, k, 4);
@@ -662,7 +691,7 @@ export class RoomRenderer extends Renderer {
     }
     for (const list of [this.furn, this.flats]) {
       for (const f of list) {
-        const l = furnLight(f.kind);
+        const l = furnLight(f.kind, this.world.room?.style);
         if (!l) continue;
         const flick = l.rgb ? 1 : 1 + 0.03 * Math.sin(now * 0.009 + f.x * 3) + 0.02 * Math.sin(now * 0.023 + f.y);
         this.light(f.x + f.w / 2, f.y + f.h / 2, l.r * flick, !l.rgb, l.rgb ?? undefined);

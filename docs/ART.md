@@ -46,6 +46,19 @@ Làm một căn nhà trước, xem trong game, ưng rồi mới làm tiếp.
 | `shop`, `workshop`, `clinic`, `community` | cửa hàng, xưởng, trạm xá, nhà chung |
 | `apartment`, `hospital`, `supermarket`, `mall`, `school`, `police`, `factory`, `warehouse`, `power_station`, `water_plant`, `lab` | nhà trong thành phố và khu công nghiệp |
 
+| `market`, `guild`, `palace`, `townhall`, `barracks`, `training`, `storage`, `inn`, `temple`, `library`, `arena`, `theatre`, `alchemist`, `forge_hall` | nhà trong thành phố các tộc |
+
+**Nhà riêng của từng tộc:** thêm mã kiểu nhà ở **trước**, ví dụ `gothic_palace.png`, `treehouse_inn.png`, `coral_shop_1.png`. Ảnh không có mã kiểu chỉ dùng cho loài người. Cung điện dài khoảng 13 × 8 ô nên vẽ chân nhà theo tỉ lệ đó.
+
+| Mã kiểu | Của tộc nào | Mã kiểu | Của tộc nào |
+|---|---|---|---|
+| `treehouse` | tiên tộc (Hội Đồng Tán Cây) | `serpent` | Lamia (Triều Đình Rắn) |
+| `burrow` | yêu tinh (Liên Minh Rễ Sắt) | `dragonstone` | long tộc (Long Tích Hội) |
+| `dwarfhall` | người lùn (Vương Quốc Lò Đá) | `crypt` | người chết (Vương Quốc Lãng Quên) |
+| `crystal` | Cộng Đồng Pha Lê | `infernal` | quỷ tộc (Triều Đình Vực Thẳm) |
+| `gothic` | huyết tộc (Lãnh Địa Huyết Sắc) | `coral` | Đế Chế Atlantis |
+| `divine` | Điện Chư Thần | | |
+
 - Nhà trên bản đồ to nhỏ khác nhau, một ảnh dùng cho mọi cỡ. Nên vẽ chân nhà gần vuông (5 × 4).
 - Muốn riêng theo nghề: thêm mã nghề, ví dụ `workshop_smith.png` (mã nghề như trong `docs/PORTRAITS.md`).
 - Muốn nhiều kiểu: thêm số, ví dụ `house.png`, `house_1.png`, `house_2.png`.
@@ -62,6 +75,8 @@ Làm một căn nhà trước, xem trong game, ưng rồi mới làm tiếp.
 | `iron_vein`, `copper_vein` | mạch sắt, mạch đồng |
 | `elder_tree`, `silver_vein`, `bog_lotus`, `frost_crystal`, `sun_cactus`, `coral`, `obsidian_vein`, `shadow_bloom`, `star_crystal` | tài nguyên riêng của từng vùng |
 
+| `moonleaf_vine`, `glowcap_cluster`, `mithril_vein`, `prism_cluster`, `venom_orchid`, `kelp_forest`, `orichalcum_vein`, `sky_ore_vein`, `soul_bloom`, `brimstone_vein`, `ambrosia_tree`, `ruin_crystal` | tài nguyên của các tầng: tán cây, lòng đất, đáy biển, trời cao, cõi thần |
+
 - Nhiều kiểu: `tree.png`, `tree_1.png`, `tree_2.png`… (tối đa 10).
 - Riêng một vùng: thêm mã vùng (bảng dưới), ví dụ `tree_snow.png`, `rock_ash.png`.
 - Thảo dược, nấm, đất sét và cát chưa thay bằng ảnh được.
@@ -77,6 +92,7 @@ Làm một căn nhà trước, xem trong game, ưng rồi mới làm tiếp.
 | `road`, `pavement`, `floor`, `farmland` | đường mòn, đường nhựa và vỉa hè, sàn đổ nát, ruộng |
 | `water`, `bog`, `lava` | nước, bùn, dung nham |
 | `gate`, `dungeon` | cổng vùng, sàn hầm ngục |
+| `chasm`, `platform`, `moss`, `cave`, `seabed`, `current`, `marble`, `corrupt` | vực, sàn gỗ trên cây, rêu, nền hang, đáy biển, dòng chảy, đá cẩm thạch, đất ô uế |
 
 Riêng một vùng: thêm mã vùng, ví dụ `grass_snow.png`.
 
@@ -87,6 +103,12 @@ Riêng một vùng: thêm mã vùng, ví dụ `grass_snow.png`.
 | `stone` | Núi Đá Lở | `ash` | Núi Lửa Tro Tàn |
 | `swamp` | Đầm Lầy Thì Thầm | `shadow` | Vùng Đất Bóng Tối |
 | `snow` | Cao Nguyên Băng Giá | `sky` | Quần Đảo Thiên Không |
+| `canopy` | tán cây của tiên tộc | `reef` | rạn san hô |
+| `ironroot` | hang yêu tinh | `atlantis` | thành Atlantis |
+| `stonehalls` | sảnh đá người lùn | `dragonsky` | trời của long tộc |
+| `grotto` | hang pha lê | `crypts` | hầm mộ người chết |
+| `serpent` | hang rắn | `abyss` | vực quỷ |
+| `divine` | cõi thần | `fallen` | đất thần sa ngã |
 
 ## Cửa ổ quái và vật mốc (`landmarks/`)
 
@@ -98,6 +120,9 @@ Chiều ngang ảnh = đúng chiều ngang hình thoi, không lề. Góc trướ
 | như trên, thêm `_cleared` | 3 × 3 ô | cửa ổ đã dọn xong |
 | `waystone`, `waystone_on` | 2 × 2 ô | cột dịch chuyển chưa và đã kết nối |
 | `reward_chest`, `reward_chest_done` | 1 × 1 ô | rương thưởng của ổ, chưa và đã nhận |
+| `altar`, `shrine_<thần>`, `trial_<thần>` | xem trong game | bàn tế, đền, cửa thử thách; `shrine_any`, `trial_any` khi không thuộc thần nào |
+| `seal_<thần sa ngã>`, thêm `_broken` | xem trong game | phong ấn còn nguyên và đã vỡ |
+| `link_<loại>`, thêm `_up`, `_locked` | xem trong game | lối xuống tầng dưới, lối đi lên, lối bị khóa |
 | `tower`, `torch`, `spikes` | 1 × 1 ô | tháp canh, đuốc, bẫy gai |
 
 ## Trong nhà (`rooms/`, `furniture/`)

@@ -17,6 +17,7 @@
  *   such tile (your own walled room) is fine. Roads themselves cannot be built on, so the road network always stays
  *   open; this keeps fords, bridge heads and door gaps reachable.
  */
+import { LAYERS, layerAt } from './layers';
 import { tileBlocked, type CollisionWorld } from './collision';
 import { Terrain } from './types';
 
@@ -72,6 +73,8 @@ export function isFordTile(world: CollisionWorld, tx: number, ty: number): boole
 /** Why the terrain at / around (tx, ty) forbids building, or null. */
 export function terrainBuildReason(world: CollisionWorld, tx: number, ty: number): string | null {
   if (tx < 1 || ty < 1 || tx >= world.w - 1 || ty >= world.h - 1) return 'Không xây ở mép bản đồ';
+  const layer = world.solidAt ? null : layerAt(tx, ty);
+  if (layer && !LAYERS[layer].build) return `Không xây được ở ${LAYERS[layer].name}`;
   switch (world.terrainAt(tx, ty)) {
     case Terrain.Road:
     case Terrain.Pavement:

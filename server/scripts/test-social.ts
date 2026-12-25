@@ -7,6 +7,7 @@
  *   VERBOSE=1 npx tsx scripts/test-social.ts  (also print the server log)
  */
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
@@ -51,6 +52,7 @@ import {
   npcPersona,
   npcRepairCoins,
   refineRecipe,
+  finalPrice,
   relDiscount,
   relLevel,
   relPrice,
@@ -278,7 +280,7 @@ function testSeed(seed: number): void {
     assert(datables.length >= 5, `${datables.length} datable NPCs`);
     for (const n of sites) {
       const p = persona(n);
-      assert(json(p) === json(npcPersona({ id: n.id, name: n.name, role: n.role })), 'not pure');
+      assert(json(p) === json(npcPersona({ id: n.id, name: n.name, role: n.role, race: n.race, g: n.g, ages: n.ages })), 'not pure');
       assert(p.age >= 22 && NPC_TRAITS[p.trait], `${n.name} ${p.age}`);
       if (n.role === 'elder' || p.ageGroup === 'old') assert(!p.datable, `${n.name} is datable`);
       assert(new Set([...p.loves, ...p.dislikes]).size === 4 && [...p.loves, ...p.dislikes].every((i) => ITEMS[i]), `${n.name}: ${json(p)}`);
@@ -659,7 +661,7 @@ function testSeed(seed: number): void {
     const trader = byRole('trader');
     setPoints(trader, pts);
     goTo(trader);
-    const entry = game.traders.view(game.traders.info(trader.id)!).stock.find((e) => e.item === 'arrow')!;
+    const entry = game.traders.view(game.traders.info(trader.id)!, p).stock.find((e) => e.item === 'arrow')!;
     const price = traderBuyTotal(traderBasePrice('arrow')!, game.traders.stockOf(trader.id, 'arrow')!, entry.max, 20, p.eff.shopBuyMult * (1 - relDiscount(pts)));
     const full = traderBuyTotal(traderBasePrice('arrow')!, game.traders.stockOf(trader.id, 'arrow')!, entry.max, 20, p.eff.shopBuyMult);
     assert(paid(() => send({ t: 'shopBuy', npc: trader.id, item: 'arrow', qty: 20 })) === price && price < full, `trader ${price} of ${full}`);
@@ -669,11 +671,11 @@ function testSeed(seed: number): void {
     p.inv = emptyInventory(INV_SIZE);
     p.inv[3] = { item: 'eq_sword_t4', qty: 1 };
     setSlotDur(p.inv[3], Math.floor(slotMaxDur(p.inv[3]) / 4));
-    const fix = relPrice(npcRepairCoins('eq_sword_t4', slotWear(p.inv[3])), pts);
+    const fix = finalPrice(npcRepairCoins('eq_sword_t4', slotWear(p.inv[3])), relDiscount(pts), 0);
     assert(paid(() => send({ t: 'repairItem', where: 'bag', slot: 3, npc: smith.id })) === fix, 'repair');
     const rec = smithRecipe('sm_sword_t2')!;
     for (const [it, q] of Object.entries(rec.cost)) addItem(p.inv, it as ItemId, q ?? 0);
-    assert(paid(() => send({ t: 'npcForge', npc: smith.id, recipe: 'sm_sword_t2' })) === relPrice(rec.npcFee, pts) + (rec.cost.coin ?? 0), 'forge');
+    assert(paid(() => send({ t: 'npcForge', npc: smith.id, recipe: 'sm_sword_t2' })) === finalPrice(rec.npcFee, relDiscount(pts), 0) + (rec.cost.coin ?? 0), 'forge');
     return `fee ${rec.npcFee} → ${relPrice(rec.npcFee, pts)}`;
   });
 

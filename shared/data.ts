@@ -4,6 +4,7 @@
  * Talents and XP live in progression.ts.
  */
 import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem, type BlueprintId, type ProcState } from './survival';
+import { FOLK_RECIPES, folkItems } from './folk';
 import { SKILLS, SKILL_IDS, STAGE_LEVEL, STAGE_NAMES, type SkillId } from './class';
 import { AWAKEN_LEVEL, EVO_SCROLL_STAGES, evoScrollItem, setEvolutionItemNames, type EvoScrollStage } from './awakening';
 import { scrollBound, skillScrollItem } from './scrolls';
@@ -11,8 +12,9 @@ import { EQ_BASES, EQ_BASE_IDS, EQ_TIERS, EQ_TIER_IDS, eqId, eqName, eqStats, ty
 import { EQ_FAMILIES, PLAN_FAMILIES, PLAN_TIERS, SMITH_MATERIALS, planId, planItem, type PlanId, type PlanItemId, type SmithMaterialId } from './smithing';
 import { CRAFT_STATIONS, STATIONS, type CraftStation, type MadeAt } from './stations';
 import type { HazardKind, ZoneId } from './zones';
-import type { Element, MonsterArt, MonsterFamily } from './bestiary';
+import type { Element, LayerTraits, MonsterArt, MonsterFamily } from './bestiary';
 import { BESTIARY_MONSTERS } from './bestiaryMonsters';
+import { Terrain } from './types';
 import type { BiomeId, BuildingType, Cost, GearPart, GearTier, ItemId, MonsterKind, MonsterMod, MonsterTier, NodeKind, StatusId, TreasureTier } from './types';
 
 // ---------------------------------------------------------------- Items
@@ -210,8 +212,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   bouquet: { id: 'bouquet', name: 'Bó hoa', icon: '💐', kind: 'resource', maxStack: STACK_MAX },
   promise_ring: { id: 'promise_ring', name: 'Nhẫn ước hẹn', icon: '💞', kind: 'resource', maxStack: STACK_MAX },
   bandage: { id: 'bandage', name: 'Băng gạc', icon: '🩹', kind: 'medical', maxStack: STACK_MAX, heal: 25, cures: ['bleed'] },
-  stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3, elder_tree: 1, sun_cactus: 1 } },
-  stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3, iron_vein: 1, copper_vein: 1, silver_vein: 1, frost_crystal: 1, coral: 1, obsidian_vein: 1, star_crystal: 1 } },
+  stone_axe: { id: 'stone_axe', name: 'Rìu đá', icon: '🪓', kind: 'tool', maxStack: 1, damage: 8, cooldown: 0.6, gather: { tree: 3, elder_tree: 1, sun_cactus: 1, kelp_forest: 1, ambrosia_tree: 1 } },
+  stone_pickaxe: { id: 'stone_pickaxe', name: 'Cuốc đá', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 7, cooldown: 0.6, gather: { rock: 3, iron_vein: 1, copper_vein: 1, silver_vein: 1, frost_crystal: 1, coral: 1, obsidian_vein: 1, star_crystal: 1, mithril_vein: 1, prism_cluster: 1, orichalcum_vein: 1, sky_ore_vein: 1, brimstone_vein: 1, ruin_crystal: 1 } },
   // Weapons and gear: generated from equipment.ts (equipment rework 2026-12-21).
   ...equipmentItems(),
   ...smithMaterialItems(),
@@ -325,6 +327,19 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   obsidian: { id: 'obsidian', name: 'Đá vỏ chai', icon: '⬛', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'volcano' },
   void_shard: { id: 'void_shard', name: 'Mảnh hư không', icon: '🌌', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'shadow' },
   starshard: { id: 'starshard', name: 'Mảnh sao', icon: '🌟', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'celestial' },
+  // Layer zones (2026-12-23, layers.ts): an alternative to the surface material of the same gear tier (zones.ts layerMatsForTier).
+  moonleaf: { id: 'moonleaf', name: 'Lá trăng', icon: '🍃', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'canopy' },
+  glowcap: { id: 'glowcap', name: 'Nấm sáng', icon: '🔆', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'ironroot' },
+  mithril_ore: { id: 'mithril_ore', name: 'Quặng mithril', icon: '💿', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'stonehalls' },
+  prism_shard: { id: 'prism_shard', name: 'Mảnh lăng kính', icon: '🔹', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'grotto' },
+  serpent_scale: { id: 'serpent_scale', name: 'Vảy rắn thần', icon: '🐍', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'serpent' },
+  sea_silk: { id: 'sea_silk', name: 'Tơ biển', icon: '🧶', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'reef' },
+  orichalcum: { id: 'orichalcum', name: 'Quặng orichalcum', icon: '🔱', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'atlantis' },
+  dragon_ore: { id: 'dragon_ore', name: 'Quặng long huyết', icon: '🐲', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'dragonsky' },
+  soul_ash: { id: 'soul_ash', name: 'Tro linh hồn', icon: '🌫️', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'crypts' },
+  hellstone: { id: 'hellstone', name: 'Đá hỏa ngục', icon: '🔥', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'abyss' },
+  ambrosia: { id: 'ambrosia', name: 'Quả ambrosia', icon: '🍑', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'divine' },
+  fallen_halo: { id: 'fallen_halo', name: 'Vầng quang vỡ', icon: '⭕', kind: 'resource', maxStack: STACK_MAX, zoneMat: 'fallen' },
   // Hazard wards (zones.ts HAZARDS): WARD_SEC each, not potions (no shared potion cooldown), bottle back.
   ward_bog: { id: 'ward_bog', name: 'Thuốc chống độc đầm', icon: '🐸', kind: 'medical', maxStack: STACK_MAX, ward: 'poison', returns: 'empty_bottle' },
   ward_frost: { id: 'ward_frost', name: 'Thuốc giữ ấm', icon: '♨️', kind: 'medical', maxStack: STACK_MAX, ward: 'cold', returns: 'empty_bottle' },
@@ -332,9 +347,15 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   ward_ember: { id: 'ward_ember', name: 'Thuốc kháng lửa', icon: '🧯', kind: 'medical', maxStack: STACK_MAX, ward: 'lava', returns: 'empty_bottle' },
   ward_light: { id: 'ward_light', name: 'Thuốc soi sáng', icon: '💡', kind: 'medical', maxStack: STACK_MAX, ward: 'dark', returns: 'empty_bottle' },
   ward_air: { id: 'ward_air', name: 'Thuốc thở sâu', icon: '🎈', kind: 'medical', maxStack: STACK_MAX, ward: 'thin_air', returns: 'empty_bottle' },
+  ward_tide: { id: 'ward_tide', name: 'Thuốc thở dưới nước', icon: '🐚', kind: 'medical', maxStack: STACK_MAX, ward: 'water', returns: 'empty_bottle' },
+  ward_grace: { id: 'ward_grace', name: 'Nước thánh', icon: '🕊️', kind: 'medical', maxStack: STACK_MAX, ward: 'corrupt', returns: 'empty_bottle' },
+  ...folkItems(STACK_MAX),
+  // Diving gear (underwater.ts DIVE_GEAR): cloak slot.
+  diving_suit: { id: 'diving_suit', name: 'Đồ lặn', icon: '🤿', kind: 'gear', maxStack: 1, gear: { part: 'cloak', tier: 1, atk: 0, def: 3 }, warmth: 4, rain: 0 },
+  tide_mantle: { id: 'tide_mantle', name: 'Áo choàng thủy triều', icon: '👘', kind: 'gear', maxStack: 1, gear: { part: 'cloak', tier: 1, atk: 0, def: 6 }, warmth: 10, rain: 0 },
   scrap_metal: { id: 'scrap_metal', name: 'Sắt vụn', icon: '⚙️', kind: 'resource', maxStack: STACK_MAX },
-  iron_axe: { id: 'iron_axe', name: 'Rìu sắt', icon: '🪓', kind: 'tool', maxStack: 1, damage: 11, cooldown: 0.55, gather: { tree: 5, elder_tree: 2, sun_cactus: 2 } },
-  iron_pickaxe: { id: 'iron_pickaxe', name: 'Cuốc sắt', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 10, cooldown: 0.55, gather: { rock: 5, iron_vein: 2, copper_vein: 2, silver_vein: 2, frost_crystal: 2, coral: 2, obsidian_vein: 2, star_crystal: 2 } },
+  iron_axe: { id: 'iron_axe', name: 'Rìu sắt', icon: '🪓', kind: 'tool', maxStack: 1, damage: 11, cooldown: 0.55, gather: { tree: 5, elder_tree: 2, sun_cactus: 2, kelp_forest: 2, ambrosia_tree: 2 } },
+  iron_pickaxe: { id: 'iron_pickaxe', name: 'Cuốc sắt', icon: '⛏️', kind: 'tool', maxStack: 1, damage: 10, cooldown: 0.55, gather: { rock: 5, iron_vein: 2, copper_vein: 2, silver_vein: 2, frost_crystal: 2, coral: 2, obsidian_vein: 2, star_crystal: 2, mithril_vein: 2, prism_cluster: 2, orichalcum_vein: 2, sky_ore_vein: 2, brimstone_vein: 2, ruin_crystal: 2 } },
   /** In the bag: deep water and broken bridges are walkable (collision.ts Mover.boat). */
   boat: { id: 'boat', name: 'Thuyền gỗ', icon: '🛶', kind: 'tool', maxStack: 1 },
   /** Opens the locked doors of the research lab (SiteBuilding.key). Bound: no trade, market or shop. */
@@ -404,6 +425,8 @@ export interface NodeDef {
   regrowSec?: number;
   /** Terrain the node is generated / regrown on (survival.ts nodes; trees, rocks, bushes keep the mapgen rules). */
   on?: ('grass' | 'forest' | 'sand' | 'rocky' | 'shore')[];
+  /** Layer zone nodes: exact terrain list, used instead of `on` (generation and regrowth). */
+  ground?: Terrain[];
   /**
    * Needs a tool (2026-12-17, user: "tay không không thể chặt đập đá, cần có dụng cụ"): only an item with
    * `gather[kind]` gathers it (bare hands and weapons cannot). `tool` names the basic one, for hints.
@@ -494,11 +517,62 @@ export const NODES: Record<NodeKind, NodeDef> = {
     kind: 'star_crystal', name: 'Pha lê sao', maxHp: 8, blocks: true, drops: [{ item: 'starshard', perPower: 1 }],
     bonus: [{ item: 'stone', qty: 1, chance: 0.3 }], tool: 'stone_pickaxe', regrowSec: 3600, on: ['rocky', 'grass'], color: '#f2e9a8',
   },
+  // Layer zone nodes (2026-12-23, layers.ts), same yields as the surface ones; `ground` instead of `on`.
+  moonleaf_vine: {
+    kind: 'moonleaf_vine', name: 'Dây lá trăng', maxHp: 6, blocks: false, drops: [{ item: 'moonleaf', perPower: 1 }],
+    bonus: [{ item: 'fiber', qty: 1, chance: 0.5 }, { item: 'herb', qty: 1, chance: 0.2 }], regrowSec: 1800, ground: [Terrain.Platform, Terrain.Moss, Terrain.Grass, Terrain.Forest], color: '#9fe0c0',
+  },
+  glowcap_cluster: {
+    kind: 'glowcap_cluster', name: 'Cụm nấm sáng', maxHp: 6, blocks: false, drops: [{ item: 'glowcap', perPower: 1 }],
+    bonus: [{ item: 'mushroom', qty: 1, chance: 0.4 }], regrowSec: 1800, ground: [Terrain.Moss, Terrain.CaveFloor], color: '#e0b040',
+  },
+  mithril_vein: {
+    kind: 'mithril_vein', name: 'Mạch mithril', maxHp: 8, blocks: true, drops: [{ item: 'mithril_ore', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.5 }, { item: 'iron_ore', qty: 1, chance: 0.25 }], tool: 'stone_pickaxe', regrowSec: 3000, ground: [Terrain.CaveFloor, Terrain.Rocky], color: '#cfe0ea',
+  },
+  prism_cluster: {
+    kind: 'prism_cluster', name: 'Cụm pha lê lăng kính', maxHp: 8, blocks: true, drops: [{ item: 'prism_shard', perPower: 1 }],
+    bonus: [{ item: 'slime_gel', qty: 1, chance: 0.2 }], tool: 'stone_pickaxe', regrowSec: 3000, ground: [Terrain.CaveFloor, Terrain.Moss, Terrain.Rocky], color: '#8fe0f0',
+  },
+  venom_orchid: {
+    kind: 'venom_orchid', name: 'Lan độc', maxHp: 6, blocks: false, drops: [{ item: 'serpent_scale', perPower: 1 }],
+    bonus: [{ item: 'herb', qty: 1, chance: 0.3 }, { item: 'venom_sac', qty: 1, chance: 0.12 }], regrowSec: 2400, ground: [Terrain.Moss, Terrain.CaveFloor, Terrain.Sand], color: '#a050c0',
+  },
+  kelp_forest: {
+    kind: 'kelp_forest', name: 'Rừng tảo bẹ', maxHp: 8, blocks: false, drops: [{ item: 'sea_silk', perPower: 1 }],
+    bonus: [{ item: 'fiber', qty: 1, chance: 0.4 }, { item: 'fish_raw', qty: 1, chance: 0.12 }], tool: 'stone_axe', regrowSec: 2400, ground: [Terrain.Seabed], color: '#3f8a5a',
+  },
+  orichalcum_vein: {
+    kind: 'orichalcum_vein', name: 'Mạch orichalcum', maxHp: 8, blocks: true, drops: [{ item: 'orichalcum', perPower: 1 }],
+    bonus: [{ item: 'copper_ore', qty: 1, chance: 0.3 }, { item: 'pearl', qty: 1, chance: 0.08 }], tool: 'stone_pickaxe', regrowSec: 3600, ground: [Terrain.Seabed, Terrain.Rocky], color: '#e0a050',
+  },
+  sky_ore_vein: {
+    kind: 'sky_ore_vein', name: 'Mạch long huyết', maxHp: 8, blocks: true, drops: [{ item: 'dragon_ore', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.4 }, { item: 'iron_ore', qty: 1, chance: 0.2 }], tool: 'stone_pickaxe', regrowSec: 3600, ground: [Terrain.Rocky, Terrain.Grass], color: '#c0503a',
+  },
+  soul_bloom: {
+    kind: 'soul_bloom', name: 'Hoa linh hồn', maxHp: 6, blocks: false, drops: [{ item: 'soul_ash', perPower: 1 }],
+    bonus: [{ item: 'bone_dust', qty: 1, chance: 0.3 }, { item: 'ectoplasm', qty: 1, chance: 0.1 }], regrowSec: 2400, ground: [Terrain.CaveFloor, Terrain.Moss, Terrain.Grass], color: '#8fb8e0',
+  },
+  brimstone_vein: {
+    kind: 'brimstone_vein', name: 'Mạch đá hỏa ngục', maxHp: 8, blocks: true, drops: [{ item: 'hellstone', perPower: 1 }],
+    bonus: [{ item: 'charcoal', qty: 1, chance: 0.4 }, { item: 'stone', qty: 1, chance: 0.4 }], tool: 'stone_pickaxe', regrowSec: 3600, ground: [Terrain.CaveFloor, Terrain.Rocky], color: '#e0502a',
+  },
+  ambrosia_tree: {
+    kind: 'ambrosia_tree', name: 'Cây ambrosia', maxHp: 8, blocks: true, drops: [{ item: 'ambrosia', perPower: 1 }],
+    bonus: [{ item: 'berries', qty: 2, chance: 0.3 }, { item: 'wood', qty: 1, chance: 0.4 }], tool: 'stone_axe', regrowSec: 3600, ground: [Terrain.Grass, Terrain.Forest, Terrain.Marble], color: '#f0d080',
+  },
+  ruin_crystal: {
+    kind: 'ruin_crystal', name: 'Pha lê tàn tích', maxHp: 8, blocks: true, drops: [{ item: 'fallen_halo', perPower: 1 }],
+    bonus: [{ item: 'stone', qty: 1, chance: 0.3 }, { item: 'mana_crystal', qty: 1, chance: 0.08 }], tool: 'stone_pickaxe', regrowSec: 3600, ground: [Terrain.Corrupt, Terrain.Marble, Terrain.CaveFloor, Terrain.Rocky], color: '#8a5fb0',
+  },
 };
 
 /** Rework phase 5: the zone nodes (zones.ts ZONES[].node), zero in every old biome table. */
-export const ZONE_NODE_KINDS: NodeKind[] = ['elder_tree', 'silver_vein', 'bog_lotus', 'frost_crystal', 'sun_cactus', 'coral', 'obsidian_vein', 'shadow_bloom', 'star_crystal'];
-const NO_ZONE_NODES = { elder_tree: 0, silver_vein: 0, bog_lotus: 0, frost_crystal: 0, sun_cactus: 0, coral: 0, obsidian_vein: 0, shadow_bloom: 0, star_crystal: 0 } as const;
+export const ZONE_NODE_KINDS: NodeKind[] = ['elder_tree', 'silver_vein', 'bog_lotus', 'frost_crystal', 'sun_cactus', 'coral', 'obsidian_vein', 'shadow_bloom', 'star_crystal',
+  'moonleaf_vine', 'glowcap_cluster', 'mithril_vein', 'prism_cluster', 'venom_orchid', 'kelp_forest', 'orichalcum_vein', 'sky_ore_vein', 'soul_bloom', 'brimstone_vein', 'ambrosia_tree', 'ruin_crystal'];
+const NO_ZONE_NODES = { elder_tree: 0, silver_vein: 0, bog_lotus: 0, frost_crystal: 0, sun_cactus: 0, coral: 0, obsidian_vein: 0, shadow_bloom: 0, star_crystal: 0,
+  moonleaf_vine: 0, glowcap_cluster: 0, mithril_vein: 0, prism_cluster: 0, venom_orchid: 0, kelp_forest: 0, orichalcum_vein: 0, sky_ore_vein: 0, soul_bloom: 0, brimstone_vein: 0, ambrosia_tree: 0, ruin_crystal: 0 } as const;
 
 /** Target node counts per 100 land tiles for the survival nodes (generation and regrowth; trees / rocks / bushes keep the mapgen counts). */
 export const SURVIVAL_NODE_DENSITY: Partial<Record<NodeKind, number>> = { herb: 0.5, mushroom: 0.4, clay: 0.25, sand: 0.3 };
@@ -509,7 +583,7 @@ export const REGROW_PLAYER_MIN = 12;
 
 // ---------------------------------------------------------------- Monsters
 
-export interface MonsterDef {
+export interface MonsterDef extends LayerTraits {
   kind: MonsterKind;
   name: string;
   maxHp: number;
@@ -1011,6 +1085,7 @@ export const RECIPES: RecipeDef[] = [
   // Tailor
   { id: 'warm_cloak', out: 'warm_cloak', qty: 1, cost: { hide: 3, cloth: 4 }, blueprint: 'warm_cloak', station: 'tailor_shop', lv: 1, bench: true },
   { id: 'raincoat', out: 'raincoat', qty: 1, cost: { cloth: 6, hide: 2, charcoal: 2 }, blueprint: 'raincoat', station: 'tailor_shop', lv: 1 },
+  { id: 'diving_suit', out: 'diving_suit', qty: 1, cost: { leather: 8, slime_gel: 6, hard_plate: 2, pearl: 4 }, level: 48, station: 'tailor_shop', lv: 5 },
   { id: 'winter_coat', out: 'winter_coat', qty: 1, cost: { hide: 8, cloth: 6, wolf_pelt: 2 }, blueprint: 'winter_coat', station: 'tailor_shop', lv: 3 },
   // Alchemist
   { id: 'herbal_medicine', out: 'herbal_medicine', qty: 1, cost: { herb: 3, water_filtered: 1 }, returns: { empty_bottle: 1 }, blueprint: 'herbal_medicine', station: 'alchemy_lab', lv: 1 },
@@ -1033,6 +1108,12 @@ export const RECIPES: RecipeDef[] = [
   { id: 'ward_ember', out: 'ward_ember', qty: 2, cost: { obsidian: 2, herb: 3, water: 1 }, returns: { empty_bottle: 1 }, level: 60, station: 'alchemy_lab', lv: 4 },
   { id: 'ward_light', out: 'ward_light', qty: 2, cost: { void_shard: 2, herb: 3, water: 1 }, returns: { empty_bottle: 1 }, level: 70, station: 'alchemy_lab', lv: 4 },
   { id: 'ward_air', out: 'ward_air', qty: 2, cost: { starshard: 2, herb: 3, water_pure: 1 }, returns: { empty_bottle: 1 }, level: 85, station: 'alchemy_lab', lv: 5 },
+  // The first alchemy recipe of a ward uses the material a player can reach BEFORE the zone that needs it (coast pearls for the sea).
+  { id: 'ward_tide', out: 'ward_tide', qty: 2, cost: { pearl: 2, herb: 3, water: 1 }, returns: { empty_bottle: 1 }, level: 50, station: 'alchemy_lab', lv: 4 },
+  { id: 'ward_tide_silk', out: 'ward_tide', qty: 3, cost: { sea_silk: 2, herb: 3, water: 1 }, returns: { empty_bottle: 1 }, level: 50, station: 'alchemy_lab', lv: 4 },
+  { id: 'ward_grace', out: 'ward_grace', qty: 2, cost: { ambrosia: 2, herb: 3, water_pure: 1 }, returns: { empty_bottle: 1 }, level: 88, station: 'alchemy_lab', lv: 5 },
+  // The dragon peaks have thin air at level 62, long before the islands' starshards.
+  { id: 'ward_air_dragon', out: 'ward_air', qty: 2, cost: { dragon_ore: 2, herb: 3, water_pure: 1 }, returns: { empty_bottle: 1 }, level: 62, station: 'alchemy_lab', lv: 5 },
   // Cook
   { id: 'meat_skewer', out: 'meat_skewer', qty: 1, cost: { cooked_meat: 1, mushroom: 1, berries: 2 }, station: 'cook_station', lv: 1 },
   { id: 'omelet', out: 'omelet', qty: 1, cost: { egg: 2, mushroom: 1 }, station: 'cook_station', lv: 1 },
@@ -1052,6 +1133,8 @@ export const RECIPES: RecipeDef[] = [
   { id: 'evo_2', out: 'evo_2', qty: 1, station: 'summon_altar', lv: 1, level: 12, cost: { skill_fragment: 12, coin: 200, bone_dust: 3 } },
   { id: 'evo_3', out: 'evo_3', qty: 1, station: 'summon_altar', lv: 3, level: 26, cost: { skill_fragment: 40, coin: 800, shadow_essence: 3, relic: 1 } },
   { id: 'evo_4', out: 'evo_4', qty: 1, station: 'summon_altar', lv: 5, level: 46, cost: { skill_fragment: 90, coin: 2500, golem_core: 4, relic: 3 } },
+  // Specialties of the civilizations (folk.ts), each behind its faction's blueprint.
+  ...FOLK_RECIPES,
 ];
 
 // ---------------------------------------------------------------- Story (kịch bản sinh tồn)

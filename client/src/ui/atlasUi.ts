@@ -19,13 +19,15 @@
  */
 import { setGuide } from '../game/guide';
 import { REGIONS } from '../../../shared/index';
-import type { BridgeState, C2S, LairState, MapLocation, NoteState, NpcLive, NpcState, QuestView, S2C, SelfState } from '../../../shared/index';
+import type { BridgeState, C2S, LairState, CityDecor, LayerLink, MapLocation, NoteState, NpcLive, NpcState, QuestView, S2C, SelfState } from '../../../shared/index';
 import { el } from '../util/dom';
 import { LorePanel, rememberLore } from './lore';
+import { storeLayer } from './map/layerData';
+import type { MapLayerMsg } from './map/layerData';
 import { minimapOf, questMarkPos } from './minimap';
 import { NpcPanel } from './npc';
 import type { Panel } from './panel';
-import { QuestLogPanel } from './quests';
+import { QuestLogPanel, turnInName } from './quests';
 import { toast } from './toast';
 import './atlas.css';
 
@@ -40,6 +42,10 @@ export interface ClientAtlas {
   npcs: Map<string, NpcState>;
   bridges: Map<string, BridgeState>;
   notes: Map<string, NoteState>;
+  /** Known links of this layer (layers.ts). */
+  links?: Map<string, LayerLink>;
+  /** Street furniture outside the known cities (welcome.decor). */
+  decor?: CityDecor[];
   quests: QuestView[];
   version: number;
 }
@@ -142,6 +148,8 @@ export function atlasPanels(game: AtlasGame, host: AtlasHost): { npc: Panel; que
     close,
   );
   s.lore = new LorePanel(close);
+  const mm = minimapOf(game);
+  if (mm) mm.send = (m) => host.send(m);
   return { npc: s.npc, quests: s.quests, lore: s.lore };
 }
 
@@ -174,7 +182,7 @@ export function onQuests(game: AtlasGame, list: QuestView[]): void {
     const was = s.qStatus.get(q.id);
     s.qStatus.set(q.id, q.status);
     if (first || was === q.status) continue;
-    if (q.status === 'ready') showCard(`✔ Xong nhiệm vụ: ${q.title}`, `Về gặp ${q.giverName} để nhận thưởng`, 'quest');
+    if (q.status === 'ready') showCard(`✔ Xong nhiệm vụ: ${q.title}`, `Gặp ${turnInName(q)} để nhận thưởng`, 'quest');
     else if (q.status === 'active' && was === 'offer') showCard(`📜 Nhận nhiệm vụ: ${q.title}`, '[[quests]]: sổ nhiệm vụ', 'quest');
   }
   s.quests?.refresh(true);
@@ -205,6 +213,11 @@ export function onLairEvent(game: AtlasGame, lair: LairState): void {
   const now = !!lair.claimable;
   s.claim.set(lair.id, now);
   if (now && was === false) showCard(`🎁 Phần thưởng ổ quái đang chờ bạn`, `ở cửa ${lair.name} ([[interact]] để nhận)`, 'claim');
+}
+
+/** S2C mapLayer: the map of a layer the player is not on. */
+export function onMapLayer(game: AtlasGame, m: MapLayerMsg): void {
+  storeLayer(m, minimapOf(game)?.live.layer ?? null);
 }
 
 export function openQuestLog(game: AtlasGame): void {

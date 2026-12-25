@@ -20,6 +20,10 @@
  * - Zone outposts (rework phase 5): outpostGoods(zone) instead of the region goods; zone materials and wards are priced
  *   by zone level (zoneMaterialPrice, zoneWardPrice).
  *
+ * - Peoples (2026-12-23): cityGoods(zone, capital) in the cities of other peoples, folkGoods(faction) in every capital, town and
+ *   village: their specialties and blueprints, some only from a reputation rank, never bought back. The server sends the final
+ *   multipliers of the player with S2C trader (`buy`, `sell`).
+ *
  * CURRENCIES: CURRENCY_USES is the "dùng để làm gì" tooltip line of each currency-like item.
  */
 import { ITEMS } from './data';
@@ -28,6 +32,8 @@ import { BLUEPRINTS, BLUEPRINT_IDS, blueprintItem } from './survival';
 import type { RegionId } from './atlas';
 import { EQ_FAMILIES, planItem } from './smithing';
 import { eqId, eqOf, type EqBase } from './equipment';
+import type { FactionId, RepRankId } from './factions';
+import { FOLK_BLUEPRINTS, FOLK_BLUEPRINT_IDS, FOLK_GOODS, FOLK_PRICES } from './folk';
 import type { ItemId } from './types';
 import { HAZARDS, ZONES, ZONE_ORDER, type ZoneId } from './zones';
 
@@ -48,6 +54,10 @@ export interface TraderGood {
   max: number;
   /** Units restocked per active world minute (default traderRestock). */
   restock?: number;
+  /** Reputation rank with the trader's people needed to buy it (factions.ts). */
+  rank?: RepRankId;
+  /** The trader sells it but never buys it. */
+  noBuy?: true;
 }
 
 /** Base prices of items SHOP_ITEMS does not list (coins per unit at full stock). */
@@ -176,7 +186,8 @@ for (const z of ZONE_ORDER) {
   const m = ZONES[z].material;
   if (m) TRADER_EXTRA_PRICES[m] = zoneMaterialPrice(z);
   const w = HAZARDS[ZONES[z].hazard].ward;
-  if (w) TRADER_EXTRA_PRICES[w] = zoneWardPrice(z);
+  // Several zones share a hazard: its ward costs what the lowest of them asks.
+  if (w) TRADER_EXTRA_PRICES[w] = Math.min(TRADER_EXTRA_PRICES[w] ?? Infinity, zoneWardPrice(z));
 }
 /** What every outpost trader carries besides its zone's ward and material. */
 export const OUTPOST_SUPPLIES: TraderGood[] = [
@@ -201,6 +212,33 @@ export function outpostGoods(z: ZoneId): TraderGood[] {
   const m = ZONES[z].material;
   if (m) out.push({ item: m, max: 10, restock: 0.3 });
   return out.filter((g) => traderBasePrice(g.item) !== null);
+}
+
+for (const [item, price] of Object.entries(FOLK_PRICES) as [ItemId, number][]) TRADER_EXTRA_PRICES[item] = price;
+for (const id of FOLK_BLUEPRINT_IDS) TRADER_EXTRA_PRICES[blueprintItem(id)] = FOLK_BLUEPRINTS[id].price;
+
+/** Larger max wins; only priced goods. */
+function mergeGoods(...lists: TraderGood[][]): TraderGood[] {
+  const out = new Map<ItemId, TraderGood>();
+  for (const g of lists.flat()) {
+    if (traderBasePrice(g.item) === null) continue;
+    const old = out.get(g.item);
+    if (!old || g.max > old.max) out.set(g.item, g);
+  }
+  return [...out.values()];
+}
+
+/** Specialties of a people: ready-made goods (all but the first from rank friendly) and its two blueprints. */
+export function folkGoods(f: FactionId): TraderGood[] {
+  return mergeGoods(
+    FOLK_GOODS[f].map((item, i) => ({ item, max: i ? 3 : 6, restock: i ? 0.1 : 0.3, noBuy: true as const, ...(i ? { rank: 'friendly' as const } : {}) })),
+    FOLK_BLUEPRINT_IDS.filter((id) => FOLK_BLUEPRINTS[id].faction === f).map((id) => ({ item: blueprintItem(id), max: 1, restock: 0.05, noBuy: true as const, rank: FOLK_BLUEPRINTS[id].rank })),
+  );
+}
+
+/** The trader of a village or capital of another people: what its zone needs and gives, common goods, city goods in a capital. */
+export function cityGoods(z: ZoneId, capital: boolean): TraderGood[] {
+  return mergeGoods(outpostGoods(z), TRADER_COMMON, capital ? TRADER_REGION_GOODS.city : []);
 }
 
 /** Items a trader never buys nor sells. */
@@ -269,6 +307,10 @@ export interface TraderStockEntry {
   item: ItemId;
   stock: number;
   max: number;
+  /** Rank with the trader's people needed to buy it (missing = anybody). */
+  rank?: RepRankId;
+  /** Sold only, never bought. */
+  noBuy?: true;
 }
 
 // ---------------------------------------------------------------- Currencies

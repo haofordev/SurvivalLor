@@ -14,6 +14,7 @@
  * - biomes: distinct home regions (forest / rocky / meadow, monsterai.ts biomeAt within BIOME_RADIUS) stood in;
  *   which ones is the saved bitmask Player.featBiomes.
  */
+import { onSurface } from './monsters';
 import {
   FEAT_IDS,
   FOG_BLOOD_MOON_SEC,
@@ -38,6 +39,9 @@ export const BIOME_RADIUS = 22;
 const BIOME_BITS: Record<BiomeId, number> = { forest: 1, rocky: 2, meadow: 4 };
 
 /** Runtime feat state (not saved). */
+/** Tiles walked for one 'travel' deed. */
+const GOD_TRAVEL_TILES = 100;
+
 interface FeatRuntime {
   lastX: number;
   lastY: number;
@@ -45,6 +49,8 @@ interface FeatRuntime {
   world: boolean;
   /** Fractional tiles walked not yet added to feats.walked. */
   walkAcc: number;
+  /** Tiles walked towards the next 'travel' deed (gods.ts). */
+  godAcc?: number;
   /** Seconds in the night fog during the Blood Moon night of day `fogDay` (−1 = none). */
   fogSec: number;
   fogDay: number;
@@ -119,6 +125,11 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
       if (r.walkAcc >= 1) {
         const whole = Math.floor(r.walkAcc);
         featAdd(p, 'walked', whole);
+        r.godAcc = (r.godAcc ?? 0) + whole;
+        if (r.godAcc >= GOD_TRAVEL_TILES) {
+          r.godAcc = 0;
+          game.gods.deed(p, 'travel');
+        }
         r.walkAcc -= whole;
       }
     }
@@ -137,7 +148,7 @@ export function tickFeats(game: Game, p: Player, dt: number): void {
       r.fogDay = w.day;
       r.fogSec = 0;
     }
-    if (inWorld && !insideAnyClaim(w.byType('core'), p.x, p.y)) r.fogSec += dt;
+    if (inWorld && onSurface(p) && !insideAnyClaim(w.byType('core'), p.x, p.y)) r.fogSec += dt;
   } else if (r.fogDay >= 0 && w.day > r.fogDay && !night) {
     if (r.fogSec >= FOG_BLOOD_MOON_SEC) featAdd(p, 'fogBloodMoon', 1);
     r.fogDay = -1;

@@ -32,6 +32,8 @@ interface Look {
   cover: number;
   /** Glowing cracks (volcano, shadow). */
   glow?: RGB;
+  /** Roots and bark: fibres run up instead of strata. */
+  bark?: boolean;
 }
 const LOOKS: Record<string, Look> = {
   start: { rock: [146, 136, 120], dark: [62, 57, 62], top: [104, 134, 66], cover: 0.62 },
@@ -44,7 +46,24 @@ const LOOKS: Record<string, Look> = {
   ash: { rock: [92, 80, 78], dark: [34, 28, 32], top: [70, 60, 60], cover: 0.4, glow: [255, 116, 36] },
   shadow: { rock: [82, 70, 108], dark: [28, 22, 44], top: [66, 54, 92], cover: 0.5, glow: [160, 96, 255] },
   sky: { rock: [202, 208, 222], dark: [104, 112, 148], top: [186, 218, 178], cover: 0.7 },
+  canopy: { rock: [136, 104, 72], dark: [52, 38, 32], top: [92, 140, 58], cover: 0.7, bark: true },
+  ironroot: { rock: [124, 94, 70], dark: [38, 28, 28], top: [84, 100, 50], cover: 0.45 },
+  stonehalls: { rock: [128, 120, 118], dark: [42, 38, 44], top: [106, 100, 98], cover: 0.4 },
+  grotto: { rock: [88, 108, 132], dark: [22, 32, 56], top: [60, 134, 124], cover: 0.45, glow: [96, 226, 240] },
+  serpent: { rock: [186, 140, 98], dark: [78, 48, 40], top: [112, 132, 62], cover: 0.45 },
+  reef: { rock: [152, 136, 142], dark: [48, 48, 74], top: [96, 158, 120], cover: 0.6 },
+  atlantis: { rock: [128, 148, 162], dark: [34, 52, 84], top: [92, 150, 146], cover: 0.5 },
+  dragonsky: { rock: [192, 146, 110], dark: [92, 56, 56], top: [160, 164, 86], cover: 0.65 },
+  crypts: { rock: [110, 112, 130], dark: [34, 34, 52], top: [98, 104, 92], cover: 0.4 },
+  abyss: { rock: [88, 58, 62], dark: [26, 14, 22], top: [84, 48, 48], cover: 0.35, glow: [255, 84, 34] },
+  divine: { rock: [234, 226, 212], dark: [138, 124, 150], top: [182, 208, 118], cover: 0.65 },
+  fallen: { rock: [126, 112, 140], dark: [40, 30, 58], top: [92, 80, 106], cover: 0.45, glow: [186, 92, 255] },
 };
+/** Walls of living roots (Terrain.RootWall). */
+const ROOTS: Look = { rock: [138, 100, 66], dark: [40, 27, 24], top: [96, 116, 56], cover: 0.35, bark: true };
+/** The same terrain under the sea: ridges of old coral. */
+const CORAL: Look = { rock: [214, 124, 116], dark: [84, 38, 74], top: [236, 176, 128], cover: 0.45, bark: true };
+const isRock = (t: number): boolean => t === Terrain.Mountain || t === Terrain.RootWall;
 
 const step = (a: number, b: number, x: number): number => {
   const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a);
@@ -54,6 +73,8 @@ const step = (a: number, b: number, x: number): number => {
 export class Crags {
   private readonly dist: Uint8Array;
   private readonly cache = new Map<number, HTMLCanvasElement>();
+  /** Rock is lower off the surface, so a cave wall never hides who stands behind it. */
+  private readonly tall: number;
   private spent = 0;
   private camX = 1e9;
   private camY = 1e9;
@@ -62,11 +83,14 @@ export class Crags {
 
   constructor(private readonly world: ClientWorld) {
     // distance to the nearest tile that is not rock, in 1/16 tiles (two chamfer passes)
-    const { w, h, terrain } = world;
+    const { w, h, terrain, win } = world;
+    this.tall = world.layer && world.layer !== 'surface' ? 0.6 : 1;
     const d = new Uint8Array(w * h);
     const cap = CAP * 16;
-    for (let i = 0; i < d.length; i++) d[i] = terrain[i] === Terrain.Mountain ? cap : 0;
-    for (let y = 0; y < h; y++) {
+    for (let i = 0; i < d.length; i++) d[i] = isRock(terrain[i]) ? cap : 0;
+    const y1 = Math.min(h, win.y1 + 1);
+    const y0 = Math.max(0, win.y0 - 1);
+    for (let y = y0; y < y1; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
         if (!d[i]) continue;
@@ -80,7 +104,7 @@ export class Crags {
         d[i] = v;
       }
     }
-    for (let y = h - 1; y >= 0; y--) {
+    for (let y = y1 - 1; y >= y0; y--) {
       for (let x = w - 1; x >= 0; x--) {
         const i = y * w + x;
         if (!d[i]) continue;
@@ -143,7 +167,7 @@ export class Crags {
     // broken rock on the ledges
     const crest = 1 - Math.abs(n) * 5;
     h += Math.min(Math.max(d, 0), 6) * 0.07 + n2 * 0.26 + (crest > 0 ? crest * 0.24 * deep : 0);
-    return Math.max(0.16, Math.min(MAX_H, h));
+    return Math.max(0.16, Math.min(MAX_H, h) * this.tall);
   }
 
   /** Draws the rock patch of tile (tx, ty); s = device px per view unit, (ox, oy) = the world origin on the canvas. */
@@ -167,7 +191,9 @@ export class Crags {
 
   private look(tx: number, ty: number): Look {
     const zg = zoneGrid(this.world);
-    return LOOKS[zg ? ZONES[ZONE_ORDER[zg[ty * this.world.w + tx]]].palette : 'start'];
+    const pal = zg ? ZONES[ZONE_ORDER[zg[ty * this.world.w + tx]]].palette : 'start';
+    if (this.world.terrain[ty * this.world.w + tx] === Terrain.RootWall) return pal === 'reef' || pal === 'atlantis' ? CORAL : ROOTS;
+    return LOOKS[pal] ?? LOOKS.start;
   }
 
   private paint(tx: number, ty: number): HTMLCanvasElement {
@@ -175,7 +201,7 @@ export class Crags {
     const px = this.img.data;
     px.fill(0);
     const { w, h, terrain } = this.world;
-    const rock = (x: number, y: number): boolean => x < 0 || y < 0 || x >= w || y >= h || terrain[y * w + x] === Terrain.Mountain;
+    const rock = (x: number, y: number): boolean => x < 0 || y < 0 || x >= w || y >= h || isRock(terrain[y * w + x]);
     const openL = !rock(tx, ty + 1);
     const openR = !rock(tx + 1, ty);
     const LIFT = ISO_LIFT * Q;
@@ -238,9 +264,9 @@ export class Crags {
           // strata across the cliff, cracks down it
           const wall = r < r1 - 2;
           const steep = wall ? 1 : 1 - nz;
-          const st = noise(u * 5 + (x - y) * 3 + 40, z * 26) - 0.5;
+          const st = (L.bark ? noise((x - y) * 26 + 40 + z * 2.5, z * 2.2) : noise(u * 5 + (x - y) * 3 + 40, z * 26)) - 0.5;
           const cr = noise((x - y) * 24 + 11, z * 7 + (x + y) * 3) - 0.5;
-          let k = (wall ? face : lit) + st * 0.34 * steep + grain * 0.2;
+          let k = (wall ? face : lit) + st * (L.bark ? 0.85 : 0.34) * steep + grain * 0.2;
           if (cr < -0.24) k -= 0.2 * steep;
           k = Math.max(0.04, Math.min(1.12, k));
           // the foot of a cliff is darker, its rim catches the light

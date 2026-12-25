@@ -6,14 +6,19 @@
  * How a room is made: a template (one per NPC role, else one per purpose) lays out a main room with the exit in its south wall and
  * 0–4 side rooms, then furnishes each. Every solid prop goes through put(), which refuses a place that would cut any free floor tile
  * off from the exit; so all work / rest / chest tiles are reachable by construction. Half of the plans are mirrored at the end.
- * Without a role the building is abandoned: rubble, dim light, less order.
+ * Without a role the building is abandoned: rubble, dim light, less order. Buildings with a `style` (races.ts ArchStyle, the cities of
+ * 2026-12-23) are always lived in.
+ *
+ * Civic buildings (CIVIC: market, palace, temple ...) are furnished by purpose even when somebody with a role lives there; their first
+ * work place belongs to the head of the house (the throne of a palace, the altar of a temple). KITS gives every architecture its floors,
+ * walls, beds and ornaments: the same template looks different for every people.
  */
-import { Terrain, ringWalls, type BuildingPurpose, type FloorStyle, type NpcRole, type PropKind, type RoomProp, type SiteBuilding, type WallStyle } from '../../shared/index';
+import { Terrain, ringWalls, type ArchStyle, type BuildingPurpose, type FloorStyle, type NpcRole, type PropKind, type RoomProp, type SiteBuilding, type WallStyle } from '../../shared/index';
 import type { Atlas, Tile } from './atlasTypes';
 import type { PlanSeat, SiteRoomPlan } from './roomTypes';
 
 /** What the plan depends on (the map generator calls it before names exist). */
-export type RoomSite = Pick<SiteBuilding, 'id' | 'purpose' | 'role' | 'w' | 'h' | 'look'>;
+export type RoomSite = Pick<SiteBuilding, 'id' | 'purpose' | 'role' | 'w' | 'h' | 'look' | 'style'>;
 
 type Side = 'N' | 'W' | 'E' | 'S';
 interface Rect {
@@ -26,9 +31,11 @@ const FACE: Record<Side, 0 | 1 | 2 | 3> = { N: 0, E: 1, S: 2, W: 3 };
 /** Where a body on a bed / chair with this rot looks (its back or head is at the wall side). */
 const LOOK = [Math.PI / 2, Math.PI, -Math.PI / 2, 0] as const;
 /** Lie on the floor (other things may stand on them). */
-const FLAT = new Set<PropKind>(['rug', 'enchant_circle']);
+const FLAT = new Set<PropKind>(['rug', 'enchant_circle', 'sigil', 'stage', 'pool']);
 /** Walked through: small or hanging things. */
-const SOFT = new Set<PropKind>(['chair', 'painting', 'banner', 'candles', 'net', 'rug', 'enchant_circle']);
+const SOFT = new Set<PropKind>(['chair', 'painting', 'banner', 'candles', 'net', 'chains', 'mirror', ...FLAT]);
+/** Hang on a north or west wall (the ones drawn at full height). */
+const HANG = new Set<PropKind>(['painting', 'banner', 'chains', 'mirror']);
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 
 function rngOf(id: string, seed: number): () => number {
@@ -58,7 +65,7 @@ class Room {
   west?: Rect;
   east?: Rect;
 
-  constructor(readonly rng: () => number) {}
+  constructor(readonly rng: () => number, readonly kit: Kit, readonly ruin: boolean) {}
 
   chance(p: number): boolean {
     return this.rng() < p;
@@ -154,6 +161,7 @@ class Room {
   }
 
   put(k: PropKind, x: number, y: number, w = 1, h = 1, rot: 0 | 1 | 2 | 3 = 0): RoomProp | null {
+    k = this.kit.swap[k] ?? k;
     if (!this.can(k, x, y, w, h)) return null;
     const solid = !SOFT.has(k);
     const bit = FLAT.has(k) ? 8 : solid ? 1 : 4;
@@ -173,6 +181,8 @@ class Room {
   /** Against a wall of r (`len` along it, `depth` into the room): into corners and next to other furniture first. */
   wall(r: Rect, sides: string, k: PropKind, len = 1, depth = 1): RoomProp | null {
     const at: { x: number; y: number; w: number; h: number; s: Side; v: number }[] = [];
+    const hang = HANG.has(k);
+    if (hang) sides = sides.replace(/[ES]/g, '') || 'N';
     for (const s of sides as Iterable<Side>) {
       const along = s === 'N' || s === 'S';
       const [w, h] = along ? [len, depth] : [depth, len];
@@ -181,7 +191,7 @@ class Room {
       for (let k2 = 0; k2 <= (along ? r.x1 - r.x0 + 1 - w : r.y1 - r.y0 + 1 - h); k2++) {
         const x = along ? r.x0 + k2 : x0;
         const y = along ? y0 : r.y0 + k2;
-        if (!this.can(k, x, y, w, h)) continue;
+        if (!this.can(k, x, y, w, h) || (hang && (along ? this.isFloor(x, y - 1) : this.isFloor(x - 1, y)))) continue;
         const edge = (tx: number, ty: number) => !this.isFloor(tx, ty) || !!(this.use[ty * this.w + tx] & 1);
         const snug = along ? Number(edge(x - 1, y)) + Number(edge(x + w, y)) : Number(edge(x, y - 1)) + Number(edge(x, y + h));
         at.push({ x, y, w, h, s, v: snug + this.rng() * 1.3 });
@@ -265,6 +275,12 @@ class Room {
     this.keep(b.at.x, b.at.y);
     this.work.push({ role, at: b.at, face: face ?? b.face, prop: p!.k });
   }
+  /** Somebody at a given tile (on a dais, a stage). */
+  stand(role: NpcRole, x: number, y: number, face = Math.PI / 2): void {
+    if (!this.free(x, y) || this.used(x, y)) return;
+    this.keep(x, y);
+    this.work.push({ role, at: { x, y }, face });
+  }
   bed(r: Rect, k: PropKind = 'bed'): void {
     const b = this.wall(r, 'NWE', k, 1, 2) ?? this.wall(r, 'NWE', k, 2, 1);
     if (!b) return;
@@ -317,6 +333,39 @@ class Room {
   }
 }
 
+// ---------------------------------------------------------------- Peoples
+
+/** What an architecture changes in every room. */
+interface Kit {
+  /** Homes and workshops. */
+  floor: FloorStyle[];
+  wall: WallStyle[];
+  /** Civic halls (missing = floor). */
+  hall?: FloorStyle[];
+  light: number;
+  /** Furniture of this people in place of the usual one: both solid, or neither. */
+  swap: Partial<Record<PropKind, PropKind>>;
+  /** Ornaments along the walls. */
+  deco: PropKind[];
+  /** What stands behind an altar, and in the middle of a hall ([kind, w, h]). */
+  idol: PropKind;
+  heart: [PropKind, number, number];
+}
+const HUMAN: Kit = { floor: [], wall: [], light: 0, swap: {}, deco: ['plant', 'banner', 'painting', 'lamp'], idol: 'statue', heart: ['map_table', 2, 1] };
+const KITS: Record<Exclude<ArchStyle, 'human'>, Kit> = {
+  treehouse: { floor: ['livingwood'], wall: ['livingwood'], light: 0.85, swap: { bed: 'pod_bed', bookshelf: 'scroll_shelf', fireplace: 'crystal_cluster', locker: 'wardrobe' }, deco: ['plant', 'plant', 'lamp', 'banner', 'scroll_shelf', 'mushrooms'], idol: 'statue', heart: ['basin', 2, 2] },
+  dwarfhall: { floor: ['carved', 'stone'], wall: ['carved'], hall: ['carved'], light: 0.65, swap: { lamp: 'brazier', plant: 'keg' }, deco: ['brazier', 'keg', 'statue', 'banner', 'weapon_rack', 'gold_pile'], idol: 'statue', heart: ['brazier', 1, 1] },
+  burrow: { floor: ['earth'], wall: ['earth'], light: 0.55, swap: { bed: 'pod_bed', plant: 'mushrooms', wardrobe: 'crate', painting: 'chains', machine: 'gear_machine' }, deco: ['mushrooms', 'crate', 'gear_machine', 'sack', 'barrel', 'mushrooms', 'gold_pile'], idol: 'gear_machine', heart: ['gear_machine', 2, 1] },
+  crystal: { floor: ['crystal'], wall: ['crystal'], light: 0.8, swap: { bed: 'pod_bed', lamp: 'crystal_cluster', fireplace: 'crystal_cluster', barrel: 'vat', painting: 'mirror' }, deco: ['crystal_cluster', 'crystal_cluster', 'vat', 'mushrooms', 'mirror'], idol: 'crystal_cluster', heart: ['pool', 2, 2] },
+  dragonstone: { floor: ['carved', 'stone'], wall: ['carved'], hall: ['carved'], light: 0.65, swap: { lamp: 'brazier', plant: 'brazier' }, deco: ['brazier', 'gold_pile', 'armor_stand', 'weapon_rack', 'banner', 'statue'], idol: 'statue', heart: ['gold_pile', 1, 1] },
+  crypt: { floor: ['bone', 'stone'], wall: ['bone'], hall: ['bone'], light: 0.45, swap: { bed: 'coffin', plant: 'bone_pile', lamp: 'brazier', bookshelf: 'scroll_shelf', painting: 'chains' }, deco: ['bone_pile', 'candles', 'scroll_shelf', 'banner', 'candles', 'bone_pile'], idol: 'sarcophagus', heart: ['sigil', 2, 2] },
+  gothic: { floor: ['carpet', 'wood'], wall: ['gothic'], hall: ['marble', 'carpet'], light: 0.5, swap: { bed: 'coffin' }, deco: ['candles', 'painting', 'mirror', 'bookshelf', 'banner', 'armor_stand', 'candles'], idol: 'statue', heart: ['organ', 2, 1] },
+  infernal: { floor: ['carved', 'carpet'], wall: ['gothic'], hall: ['carved'], light: 0.5, swap: { lamp: 'brazier', plant: 'brazier' }, deco: ['brazier', 'mirror', 'chains', 'banner', 'scroll_shelf', 'candles'], idol: 'statue', heart: ['sigil', 2, 2] },
+  serpent: { floor: ['carved', 'tile'], wall: ['carved'], hall: ['carved'], light: 0.65, swap: { bed: 'pod_bed', bookshelf: 'scroll_shelf', lamp: 'brazier', fireplace: 'brazier' }, deco: ['snake_idol', 'brazier', 'vat', 'plant', 'banner', 'scroll_shelf'], idol: 'snake_idol', heart: ['pool', 2, 2] },
+  coral: { floor: ['coral'], wall: ['coral'], light: 0.8, swap: { bed: 'pod_bed', plant: 'coral_growth', lamp: 'pearl_shell', fireplace: 'coral_growth', bookshelf: 'scroll_shelf', painting: 'mirror' }, deco: ['coral_growth', 'pearl_shell', 'coral_growth', 'net', 'statue', 'banner'], idol: 'pearl_shell', heart: ['pool', 2, 2] },
+  divine: { floor: ['marble'], wall: ['marble'], light: 0.95, swap: { bookshelf: 'scroll_shelf' }, deco: ['column', 'star_globe', 'scales', 'plant', 'banner', 'candles'], idol: 'statue', heart: ['star_globe', 1, 1] },
+};
+
 // ---------------------------------------------------------------- Parts shared by the templates
 
 const COSY: PropKind[] = ['plant', 'painting', 'lamp', 'wardrobe', 'bookshelf', 'shelf', 'crate', 'barrel'];
@@ -360,7 +409,28 @@ function shopFront(R: Room, r: Rect, role?: NpcRole): void {
   const front = { ...r, y0: r.y0 + 4 };
   R.walls(front, 'WE', [['shop_shelf', 2], ['shop_shelf', 2], 'barrel', 'sack', 'crate']);
 }
+/** Ornaments of the people. */
+function deco(R: Room, r: Rect | undefined, n: number): void {
+  if (r) for (let k = 0; k < n; k++) R.wall(r, 'NWE', R.pick(R.kit.deco));
+}
+/** Pairs of pillars along a hall, leaving the middle and the walls free. */
+function pillars(R: Room, r: Rect, inset: number, step: number): void {
+  for (let y = r.y0 + 2; y <= r.y1 - 2; y += step) for (const x of [r.x0 + inset, r.x1 - inset]) R.put('column', x, y);
+}
+/** A long table with chairs on both sides. */
+function feast(R: Room, r: Rect, w = 3): RoomProp | null {
+  const t = R.mid(r, 'long_table', w, 1);
+  if (t) for (let x = t.x; x < t.x + w; x++) (R.put('chair', x, t.y - 1, 1, 1, 0), R.put('chair', x, t.y + 1, 1, 1, 2));
+  return t;
+}
+/** Shelf, seller, counter: one stall of a market hall, w tiles wide; `north` = the customers come from the north. */
+function stall(R: Room, role: NpcRole, x: number, y: number, w: number, north = false): void {
+  if (!R.put('counter', x, north ? y : y + 2, w, 1, north ? 2 : 0)) return;
+  R.stand(role, x + (w >> 1), y + 1, north ? -Math.PI / 2 : Math.PI / 2);
+  R.put(R.pick(['shop_shelf', 'shop_shelf', 'shelf', 'crate'] as PropKind[]), x, north ? y + 2 : y, w, 1, 0);
+}
 function rubble(R: Room, n: number): void {
+  if (!R.ruin) return;
   for (const t of R.spots(n, 2, false)) {
     R.use[t.y * R.w + t.x] &= ~2;
     R.put('rubble', t.x, t.y);
@@ -595,8 +665,269 @@ const ROLES: Record<NpcRole, Template> = {
   }),
 };
 
+/** Civic halls: always in use, furnished by purpose first. */
+type Civic = 'market' | 'guild' | 'palace' | 'townhall' | 'barracks' | 'training' | 'storage' | 'inn' | 'temple' | 'library' | 'arena' | 'theatre' | 'alchemist' | 'forge_hall';
+const CIVIC: Record<Civic, Template> = {
+  market: T(['stone', 'tile'], ['timber', 'brick'], 0.85, (R) => {
+    R.layout(17, 12, { east: 4 });
+    const m = R.main;
+    const sellers: NpcRole[] = ['trader', 'farmer', 'cook', 'trader', 'alchemist', 'trader', 'smith', 'carpenter'];
+    for (let k = 0; k < 4; k++) stall(R, sellers[k]!, m.x0 + 1 + k * 4, m.y0, 3);
+    for (const [k, x] of [[4, 1], [5, 5], [6, 10], [7, 14]] as const) stall(R, sellers[k]!, m.x0 + x, m.y0 + 6, k === 7 ? 2 : 3, true);
+    for (const x of [m.x0 + 1, m.x0 + 5, m.x1 - 5, m.x1 - 1]) R.put(R.pick(['sack', 'barrel', 'crate'] as PropKind[]), x, m.y1);
+    R.walls(m, 'WE', ['sack', 'barrel', 'crate']);
+    deco(R, m, 5);
+    store(R, R.east, 9);
+  }),
+  guild: T(['wood'], ['timber', 'stone'], 0.75, (R) => {
+    R.layout(R.int(13, 14), 9, { n: 2, nh: 4, west: 4 });
+    const m = R.main;
+    R.job('quest', R.wall(m, 'N', 'blackboard', 3));
+    R.job('quest', R.put('counter', m.x1 - 4, m.y0 + 2, 3, 1), 'N', Math.PI / 2);
+    feast(R, { ...m, x1: m.x0 + 6, y0: m.y0 + 3 });
+    R.job('explorer', R.mid({ ...m, x0: m.x1 - 5, y0: m.y0 + 4 }, 'map_table', 2, 1));
+    R.walls(m, 'NWE', [['weapon_rack', 2], 'armor_stand', 'banner', 'banner']);
+    deco(R, m, 4);
+    const o = R.north[0]!;
+    R.job('trader', R.wall(o, 'N', 'desk', 2));
+    R.walls(o, 'NWE', [['bookshelf', 2], 'gold_pile', 'scales', ['bookshelf', 2]]);
+    store(R, R.north[1], 5);
+    bedroom(R, R.west, 2);
+  }),
+  palace: T(['carpet', 'tile'], ['stone', 'brick'], 0.8, (R) => {
+    R.layout(15, 13, { n: 2, nh: 5, west: 5, east: 5 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    R.put('stage', cx - 2, m.y0, 5, 3);
+    R.put('rug', cx - 1, m.y0 + 3, 3, m.y1 - m.y0 - 3);
+    R.put('throne', cx, m.y0);
+    R.stand('elder', cx, m.y0 + 1);
+    for (const s of [-1, 1]) {
+      R.put(R.kit.idol, cx + s * 2, m.y0);
+      R.put('brazier', cx + s * 3, m.y0 + 3);
+      R.put('column', cx + s * 4, m.y0 + 2);
+    }
+    for (const y of [4, 8]) for (const s of [-1, 1]) R.stand('guard', cx + s * 2, m.y0 + y, s < 0 ? 0 : Math.PI);
+    pillars(R, { ...m, y0: m.y0 + 3 }, 3, 3);
+    R.walls(m, 'N', ['banner', 'banner']);
+    deco(R, m, 8);
+    // the royal chamber, the treasury, the council, the scribes
+    bedroom(R, R.north[0]);
+    R.walls(R.north[0]!, 'NWE', ['mirror', 'candles']);
+    R.walls(R.north[1]!, 'NWE', ['gold_pile', 'gold_pile', 'gold_pile', 'armor_stand', ['crate', 2], 'gold_pile', ['weapon_rack', 2]]);
+    const e = R.east!;
+    R.job('quest', feast(R, { ...e, y1: e.y0 + 5 }), 'E');
+    R.walls(e, 'NE', ['banner', 'candles', ['bookshelf', 2]]);
+    const w = R.west!;
+    R.job('explorer', R.wall(w, 'NW', 'map_table', 2));
+    R.job('enchanter', R.wall(w, 'NW', 'desk', 2));
+    R.walls(w, 'NWE', [['bookshelf', 2], ['bookshelf', 2], 'star_globe', 'candles']);
+  }),
+  townhall: T(['wood', 'tile'], ['plaster', 'brick'], 0.85, (R) => {
+    R.layout(13, 9, { n: 2, nh: 4, east: 4 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    R.put('desk', cx - 1, m.y0 + 2, 3, 1);
+    R.stand('elder', cx, m.y0 + 1);
+    R.put('scales', cx - 3, m.y0 + 2);
+    R.put('banner', cx, m.y0);
+    R.put('rug', cx - 1, m.y0 + 3, 3, 4);
+    for (const [x0, x1] of [[m.x0 + 1, cx - 2], [cx + 2, m.x1 - 1]] as const) R.rows({ x0, x1, y0: m.y0 + 4, y1: m.y1 - 1 }, 'bench', 3, 1, 1, 1);
+    R.walls(m, 'NWE', [['blackboard', 2], 'banner', 'banner', ['bookshelf', 2]]);
+    deco(R, m, 3);
+    for (const [o, role] of [[R.north[0]!, 'quest'], [R.north[1]!, 'trader']] as [Rect, NpcRole][]) {
+      R.job(role, R.wall(o, 'N', 'desk', 2));
+      R.walls(o, 'NWE', [['bookshelf', 2], 'shelf', 'lamp', 'crate']);
+    }
+    R.job('scout', R.wall(R.east!, 'N', 'map_table', 2));
+    R.walls(R.east!, 'NWE', [['bookshelf', 2], ['bookshelf', 2], ['bench', 2]]);
+    for (const x of [m.x0, m.x1]) R.stand('guard', x, m.y1 - 1, x === m.x0 ? 0 : Math.PI);
+  }),
+  barracks: T(['stone', 'wood'], ['stone', 'timber'], 0.7, (R) => {
+    R.layout(R.int(14, 15), 8, { n: 3, nh: 5, east: 4 });
+    const m = R.main;
+    R.job('guard', R.wall(m, 'N', 'map_table', 2));
+    feast(R, { ...m, x1: m.x0 + 6, y0: m.y0 + 2 });
+    feast(R, { ...m, x0: m.x1 - 6, y0: m.y0 + 2 });
+    R.walls(m, 'NWE', [['weapon_rack', 2], 'keg', 'banner', 'armor_stand', 'barrel', 'banner']);
+    R.job('guard', R.wall(m, 'W', 'weapon_rack', 2));
+    for (const r of R.north) {
+      for (let k = 0; k < 4; k++) R.bed(r);
+      R.walls(r, 'NWES', ['locker', 'locker']);
+    }
+    const a = R.east!;
+    R.walls(a, 'NWE', [['weapon_rack', 2], ['weapon_rack', 2], 'armor_stand', 'armor_stand', 'crate']);
+    R.job('smith', R.wall(a, 'NWES', 'workbench', 2));
+    deco(R, m, 2);
+  }),
+  training: T(['wood', 'dirt'], ['timber', 'stone'], 0.85, (R) => {
+    R.layout(15, 11, { west: 4 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    R.put('rug', cx - 2, m.y0 + 4, 5, 4);
+    R.stand('instructor', cx, m.y0 + 5);
+    R.rows({ x0: m.x0 + 2, x1: m.x1 - 2, y0: m.y0 + 2, y1: m.y0 + 2 }, 'training_dummy', 1, 1, 2, 0);
+    const d = R.props.filter((p) => p.k === 'training_dummy');
+    R.job('instructor', d[0]);
+    R.job('guard', d.at(-1));
+    R.job('hunter', d[d.length >> 1]);
+    R.walls(m, 'NWE', [['weapon_rack', 3], ['weapon_rack', 2], 'armor_stand', ['bench', 3], ['bench', 3], ['bench', 2], 'banner', 'banner', ['blackboard', 2]]);
+    deco(R, m, 4);
+    bedroom(R, { ...R.west!, y1: R.west!.y0 + 4 }, 2);
+    R.walls(R.west!, 'WES', ['locker', 'locker', ['bench', 2]]);
+  }),
+  storage: T(['stone', 'dirt'], ['timber', 'brick'], 0.6, (R) => {
+    R.layout(R.int(13, 15), 10, { east: 4 });
+    const m = R.main;
+    R.rows({ x0: m.x0 + 1, x1: m.x1 - 1, y0: m.y0 + 1, y1: m.y1 - 4 }, 'crate', 2, 2, 1, 1, { skip: 0.15 });
+    for (let k = 0; k < 12; k++) R.wall(m, 'NWE', R.pick(['barrel', 'sack', 'crate', 'barrel', 'shelf'] as PropKind[]));
+    R.job('trader', R.mid({ ...m, y0: m.y1 - 3, y1: m.y1 - 1, x1: m.x0 + 5 }, 'scales'));
+    R.job('trader', R.wall(R.east!, 'N', 'desk', 2));
+    R.job('farmer', R.props.find((p) => p.k === 'crate'));
+    R.job('carpenter', R.wall(m, 'E', 'workbench', 2));
+    R.walls(R.east!, 'NWE', [['shelf', 2], ['shelf', 2]]);
+    R.bed(R.east!);
+    deco(R, m, 2);
+  }),
+  inn: T(['wood'], ['timber', 'stone'], 0.8, (R) => {
+    R.layout(R.int(16, 17), 10, { n: 4, nh: 4, east: 4 });
+    const m = R.main;
+    R.job('innkeeper', R.put('bar', m.x1 - 5, m.y0 + 2, 5, 1), 'N', Math.PI / 2);
+    R.walls({ ...m, x0: m.x1 - 5, y1: m.y0 }, 'N', ['keg', 'keg', ['shelf', 2], 'keg']);
+    R.wall({ ...m, x1: m.x0 + 5 }, 'NW', 'fireplace', 2);
+    // a corner for music
+    R.put('stage', m.x0, m.y1 - 2, 3, 3);
+    R.stand('trader', m.x0 + 1, m.y1 - 1, 0);
+    feast(R, { x0: m.x0 + 4, x1: m.x0 + 8, y0: m.y0 + 2, y1: m.y0 + 5 });
+    for (const [x, y] of [[1, 3], [10, 5], [4, 7], [12, 7]] as const) R.dining({ x0: m.x0 + x, x1: m.x0 + x + 3, y0: m.y0 + y, y1: Math.min(m.y1, m.y0 + y + 2) }, 2);
+    deco(R, m, 5);
+    R.north.forEach((r) => {
+      R.bed(r);
+      if (r.x1 - r.x0 > 1) R.bed(r);
+      R.wall(r, 'NWE', R.pick(['lamp', 'candles', 'shelf'] as PropKind[]));
+      if (R.chance(0.6)) R.wall(r, 'NW', 'painting');
+    });
+    kitchen(R, R.east, 'cook');
+  }),
+  temple: T(['tile', 'stone'], ['stone', 'plaster'], 0.7, (R) => {
+    R.layout(13, 13, { n: 2, nh: 4 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    R.put('stage', cx - 2, m.y0, 5, 4);
+    R.put('rug', cx - 1, m.y0 + 4, 3, m.y1 - m.y0 - 4);
+    const idol = R.put(R.kit.idol, cx, m.y0) ?? R.put('statue', cx, m.y0);
+    const y = m.y0 + (idol ? 2 : 1);
+    R.put('altar', cx - 1, y, 3, 1);
+    R.stand('elder', cx, y + 1, -Math.PI / 2);
+    for (const s of [-1, 1]) {
+      R.put('brazier', cx + s * 3, m.y0 + 1);
+      R.put('candles', cx + s * 2, m.y0 + 1);
+    }
+    R.job('medic', R.put('basin', m.x0, m.y0 + 4, 2, 2), 'E');
+    R.job('enchanter', R.wall({ ...m, x0: cx + 3, y1: m.y0 + 4 }, 'NE', 'scroll_shelf', 2));
+    pillars(R, m, 3, 3);
+    for (const [x0, x1] of [[m.x0, m.x0 + 2], [m.x1 - 2, m.x1]] as const) R.rows({ x0, x1, y0: m.y0 + 7, y1: m.y1 - 1 }, 'bench', 2, 1, 1, 1);
+    deco(R, { ...m, y1: m.y0 + 7 }, 4);
+    bedroom(R, R.north[0], 2);
+    const o = R.north[1]!;
+    R.job('summoner', R.wall(o, 'N', 'desk', 2));
+    R.walls(o, 'NWE', [['scroll_shelf', 2], 'candles', 'shelf', 'crate']);
+  }),
+  library: T(['wood', 'carpet'], ['timber', 'stone'], 0.75, (R) => {
+    R.layout(15, 11, { n: 2, nh: 4, west: 4 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    for (const x of [m.x0 + 1, cx + 2]) for (let y = m.y0 + 2; y <= m.y1 - 5; y += 2) R.put(R.chance(0.5) ? 'bookshelf' : 'scroll_shelf', x, y, 5, 1);
+    for (let k = 0; k < 5; k++) R.wall(m, 'NWE', R.chance(0.6) ? 'bookshelf' : 'scroll_shelf', 2);
+    R.job('elder', R.put('desk', cx - 1, m.y1 - 3, 3, 1), 'N', Math.PI / 2);
+    R.put('star_globe', cx, m.y0 + 1);
+    for (const x of [m.x0 + 1, m.x1 - 3]) R.dining({ x0: x, x1: x + 2, y0: m.y1 - 3, y1: m.y1 }, 2);
+    deco(R, m, 3);
+    const s = R.north[0]!;
+    R.job('enchanter', R.wall(s, 'N', 'desk', 2));
+    R.walls(s, 'NWE', [['scroll_shelf', 2], 'candles', 'star_globe', ['scroll_shelf', 2]]);
+    R.job('explorer', R.mid(R.north[1]!, 'map_table', 2, 1));
+    R.walls(R.north[1]!, 'NWE', [['bookshelf', 2], ['bookshelf', 2], 'lamp']);
+    bedroom(R, R.west, 2);
+  }),
+  arena: T(['dirt'], ['stone', 'brick'], 0.85, (R) => {
+    R.layout(19, 14, { west: 4, east: 4 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    // the ring: pillars at the corners, seats around it
+    const [x0, x1, y0, y1] = [cx - 4, cx + 4, m.y0 + 4, m.y1 - 3];
+    for (const x of [x0, x1]) for (const y of [y0, y1]) R.put('column', x, y);
+    R.put('rug', cx - 2, y0 + 2, 5, 3);
+    R.stand('instructor', cx - 2, y0 + 3, 0);
+    R.stand('guard', cx + 2, y0 + 3, Math.PI);
+    R.put('throne', cx, m.y0);
+    for (const y of [m.y0, m.y0 + 2]) R.rows({ x0: m.x0 + 1, x1: m.x1 - 1, y0: y, y1: y }, 'bench', 3, 1, 1, 0);
+    for (const x of [m.x0 + 1, m.x1 - 1]) for (let y = m.y0 + 5; y < m.y1 - 1; y += 4) R.put('bench', x, y, 1, 3, 1);
+    R.walls(m, 'N', ['banner', 'banner', 'banner', 'banner']);
+    for (const s of [-1, 1]) (R.put('brazier', cx + s * 5, m.y0 + 3), R.put('brazier', cx + s * 5, m.y1 - 2));
+    R.walls(m, 'WE', [['weapon_rack', 2], ['weapon_rack', 2]]);
+    const w = R.west!;
+    for (let k = 0; k < 2; k++) R.wall(w, 'NW', 'medical_bed', 1, 2);
+    R.job('medic', R.wall(w, 'NWES', 'medicine_cabinet', 1));
+    R.walls(w, 'NWES', [['bench', 2], ['bench', 2], 'locker']);
+    const e = R.east!;
+    R.wall(e, 'N', 'cell', 3, 1);
+    R.job('smith', R.wall(e, 'E', 'workbench', 2));
+    R.walls(e, 'NWES', [['weapon_rack', 2], 'armor_stand', 'armor_stand', 'training_dummy']);
+    deco(R, m, 3);
+  }),
+  theatre: T(['carpet', 'wood'], ['plaster', 'timber'], 0.65, (R) => {
+    R.layout(15, 12, { n: 2, nh: 4 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    R.put('stage', cx - 4, m.y0, 9, 4);
+    R.put('organ', cx, m.y0, 2, 1) ?? R.put('organ', cx - 1, m.y0, 2, 1);
+    for (const s of [-4, 4]) (R.put('banner', cx + s, m.y0), R.put('column', cx + s, m.y0 + 3));
+    R.stand('innkeeper', cx, m.y0 + 2);
+    R.stand('trader', cx + 2, m.y0 + 2);
+    R.stand('explorer', cx - 2, m.y0 + 2);
+    for (const [x0, x1] of [[m.x0 + 1, cx - 2], [cx + 2, m.x1 - 1]] as const) R.rows({ x0, x1, y0: m.y0 + 5, y1: m.y1 - 1 }, 'bench', 4, 1, 1, 1);
+    R.put('rug', cx - 1, m.y0 + 5, 3, m.y1 - m.y0 - 5);
+    deco(R, { ...m, y0: m.y0 + 4 }, 6);
+    for (const r of R.north) {
+      R.walls(r, 'NWE', [['wardrobe', 2], 'mirror', 'mirror', ['desk', 2], 'candles', 'crate']);
+      R.bed(r);
+    }
+  }),
+  alchemist: T(['stone', 'wood'], ['stone', 'plaster'], 0.6, (R) => {
+    R.layout(R.int(11, 12), 9, { n: 2, nh: 4 });
+    const m = R.main;
+    R.job('alchemist', R.wall({ ...m, x1: m.x0 + 5 }, 'NW', 'alchemy_table', 2));
+    R.job('alchemist', R.mid({ ...m, x1: m.x0 + 6, y1: m.y1 - 2 }, 'cauldron'), 'N', Math.PI / 2);
+    R.job('trader', R.put('counter', m.x1 - 3, m.y0 + 4, 3, 1), 'N', Math.PI / 2);
+    R.walls({ ...m, x0: m.x1 - 4, y1: m.y0 + 2 }, 'NE', [['shop_shelf', 2], ['shelf', 2]]);
+    R.job('alchemist', R.wall(m, 'W', 'alchemy_table', 2));
+    R.walls(m, 'NWE', ['vat', 'vat', 'mushrooms', ['shelf', 2], 'mushrooms', 'candles', 'barrel']);
+    deco(R, m, 3);
+    R.walls(R.north[0]!, 'NWE', ['vat', ['bookshelf', 2], 'mushrooms', 'sack', 'shelf', 'crate']);
+    bedroom(R, R.north[1]);
+  }),
+  forge_hall: T(['stone'], ['stone', 'brick'], 0.6, (R) => {
+    R.layout(R.int(15, 16), 11, { west: 4, east: 4 });
+    const m = R.main;
+    const cx = (m.x0 + m.x1) >> 1;
+    for (const x of [m.x0 + 2, cx, m.x1 - 3]) R.job('smith', R.put('furnace', x, m.y0, 2, 2));
+    for (const s of [-3, 3]) R.put('column', cx + s, m.y0 + 2);
+    for (const x of [m.x0 + 3, cx, m.x1 - 3]) {
+      R.job('smith', R.put('anvil', x, m.y0 + 5), 'N', Math.PI / 2);
+      R.put('vat', x - 1, m.y0 + 6);
+    }
+    R.job('engineer', R.wall(m, 'W', 'gear_machine', 2));
+    R.job('engineer', R.wall(m, 'E', 'workbench', 2));
+    R.walls(m, 'WE', [['weapon_rack', 2], ['weapon_rack', 2], 'armor_stand', 'crate', 'barrel']);
+    deco(R, m, 2);
+    store(R, R.west, 8);
+    bedroom(R, R.east, 2);
+  }),
+};
+
 /** Buildings nobody works in any more, and tents, cabins and barns. */
-const EMPTY: Record<BuildingPurpose, Template> = {
+const EMPTY: Record<Exclude<BuildingPurpose, Civic>, Template> = {
   apartment: T(['wood', 'tile', 'carpet'], ['plaster', 'brick'], 0.4, (R) => {
     R.layout(R.int(9, 11), 6, { n: 3, nh: 4 });
     const m = R.main;
@@ -792,25 +1123,33 @@ const EMPTY: Record<BuildingPurpose, Template> = {
 };
 
 /** Loot chests a building offers (the last tile is for a note). */
-const CHESTS: Partial<Record<BuildingPurpose, number>> = { hospital: 8, supermarket: 7, mall: 7, factory: 7, police: 5, warehouse: 6, lab: 6, school: 5, power_station: 5, water_plant: 6, workshop: 5, clinic: 4, apartment: 4 };
+const CHESTS: Partial<Record<BuildingPurpose, number>> = { hospital: 8, supermarket: 7, mall: 7, factory: 7, police: 5, warehouse: 6, lab: 6, school: 5, power_station: 5, water_plant: 6, workshop: 5, clinic: 4, apartment: 4, storage: 4, market: 3, palace: 4 };
 
 /** The room of a site building: deterministic for (site id, purpose, role, seed). */
 export function generateSiteRoom(site: RoomSite, seed: number): SiteRoomPlan {
   const rng = rngOf(site.id, seed);
-  const R = new Room(rng);
-  const lived = !!site.role && site.purpose !== 'tent' && site.purpose !== 'barn';
-  const tpl = lived ? ROLES[site.role!] : EMPTY[site.purpose];
-  const floorStyle = R.pick(tpl.floor);
-  const wallStyle = R.pick(tpl.wall);
+  const kit = !site.style || site.style === 'human' ? HUMAN : KITS[site.style];
+  const R = new Room(rng, kit, !site.style);
+  const civic = CIVIC[site.purpose as Civic] as Template | undefined;
+  const lived = !!site.role && !civic && site.purpose !== 'tent' && site.purpose !== 'barn';
+  const tpl = civic ?? (lived ? ROLES[site.role!] : EMPTY[site.purpose as Exclude<BuildingPurpose, Civic>]);
+  const floorStyle = R.pick(kit === HUMAN ? tpl.floor : (civic && kit.hall) || kit.floor);
+  const wallStyle = R.pick(kit === HUMAN ? tpl.wall : kit.wall);
   tpl.make(R);
-  if (site.role && !lived) R.job(site.role, R.props.find((p) => p.solid));
+  if (kit !== HUMAN && !civic) {
+    deco(R, R.main, 3);
+    // the heart of the house, where there is room for it
+    if (R.main.x1 - R.main.x0 > 7) R.mid({ ...R.main, y0: R.main.y0 + 2, y1: R.main.y1 - 1 }, ...kit.heart);
+  }
+  const light = kit !== HUMAN ? kit.light : site.style ? Math.max(0.7, tpl.light) : tpl.light;
+  if (site.role && !lived && !civic) R.job(site.role, R.props.find((p) => p.solid));
   const chests = R.spots((CHESTS[site.purpose] ?? 2) + 1, 2);
   // Spare places for the others who live, shelter or work here.
   R.rest.push(...R.spots(10, 2, false));
   if (R.rest.length < 4) R.rest.push(...R.spots(4, 1, false));
   const plan: SiteRoomPlan = {
     w: R.w, h: R.h, terrain: R.t, floorStyle, wallStyle,
-    light: Math.round(Math.min(1, tpl.light + (rng() - 0.5) * 0.12) * 100) / 100,
+    light: Math.round(Math.min(1, light + (rng() - 0.5) * 0.12) * 100) / 100,
     exit: R.exit, props: R.props, work: R.work, rest: R.rest, beds: R.beds, seats: R.seats(), chests,
   };
   if (rng() < 0.5) mirror(plan);

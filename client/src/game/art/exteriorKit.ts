@@ -23,6 +23,8 @@ export interface Lamp {
   x: number;
   y: number;
   r: number;
+  /** Colour of the light (missing = warm). */
+  rgb?: RGB;
 }
 
 export function rngOf(seed: number): () => number {
@@ -138,7 +140,8 @@ export class Kit {
     g.closePath();
   }
 
-  private record(pts: readonly V3[]): void {
+  /** Outline of something painted without poly() (for `top`). */
+  record(pts: readonly V3[]): void {
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i];
       const b = pts[(i + 1) % pts.length];
@@ -215,7 +218,7 @@ export class Kit {
     const n: V3 = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]];
     const wall = Math.abs(n[2]) < 0.05;
     const f = -0.62 * n[0] + 0.12 * n[1] + 0.77 * n[2];
-    const d = wall ? (n[0] > 0.3 ? 0.36 : 0) : (0.62 - f) * 0.62;
+    const d = wall ? (n[0] > 0 ? 0.36 * n[0] ** 1.5 : 0.1 * n[0]) : (0.62 - f) * 0.62;
     this.screen();
     if (d + lift > 0.01) {
       this.g.fillStyle = css(SHADE, Math.min(0.6, d + lift));

@@ -10,7 +10,8 @@
  *   scout / explorer 'reveal' (SCOUT_REVEAL_COST coins: one undiscovered hidden location, preferring one with an active lair, then
  *   the nearest), trader 'shop' (the client sends traderOpen: traders.ts), smith 'smith' (the client opens the upgrade tab;
  *   nearSmith(p) allows item / gear upgrades within SMITH_RANGE), 'workshop', 'train' and the captain's ferry (social.ts),
- *   'classes' (client only). Every price is cut by the friendship with that NPC (relPrice).
+ *   'classes' (client only). Every price goes through price().
+ * - Civilizations: price() is factions.ts price (friendship and reputation); an envoy also takes tribute (npcDialog.tribute).
  * - S2C npcs is re-sent when a player's marks change or an NPC went through a door (checked once a second, in rooms too: there
  *   the list is who is inside, and who left comes once as `gone`).
  */
@@ -22,9 +23,8 @@ import {
   SMITH_RANGE,
   STATIONS,
   countItem,
-  relPrice,
   removeItem,
-  workshopCost,
+  sameLayer,
   workshopLevel,
   type FerryStop,
   type NpcState,
@@ -45,6 +45,8 @@ import { round2 } from './util';
 export const NPC_RANGE_SLACK = 0.5;
 const CURED: StatusId[] = ['sick', 'infected', 'poison', 'bleed', 'burn'];
 const MARK_TICK_SEC = 1;
+/** NpcState / npcDialog fields of a people. */
+const people = (n: NpcSite) => ({ ...(n.race ? { race: n.race } : {}), ...(n.faction ? { faction: n.faction } : {}), ...(n.g ? { g: n.g } : {}), ...(n.ages ? { ages: n.ages } : {}) });
 
 type Service = Extract<S2C, { t: 'npcDialog' }>['services'][number];
 
@@ -70,7 +72,12 @@ export class NpcSystem {
 
   /** Hidden by a world event (events.ts: an infected settlement). */
   hidden(n: NpcSite): boolean {
-    return !!this.game.events?.npcHidden(n.loc);
+    return !!this.game.events?.npcHidden(this.locOf(n));
+  }
+
+  /** The settlement NPC `n` is in now: its own, or the one it visits (travellers.ts). */
+  locOf(n: NpcSite): string {
+    return this.game.diplomacy?.away(n.id)?.loc ?? n.loc;
   }
 
   /** Where NPC `n` stands now: in the tiles of `room` when it is inside a building. */
@@ -116,14 +123,19 @@ export class NpcSystem {
     const live = this.ai.byId.get(n.id);
     const inside = live && this.ai.siteOf(live);
     const { x, y } = p.dungeon ? this.at(n) : this.outdoor(n);
-    return { id: n.id, name: n.name, role: n.role, x: round2(x), y: round2(y), a: round2(this.at(n).a), loc: n.loc, look: n.look, ...(mark ? { mark } : {}), ...(inside ? { at: inside } : {}) };
+    return { id: n.id, name: n.name, role: n.role, x: round2(x), y: round2(y), a: round2(this.at(n).a), loc: this.locOf(n), look: n.look, ...people(n), ...(mark ? { mark } : {}), ...(inside ? { at: inside } : {}) };
   }
 
   /** NPCs of locations known to p (with p's quest marks); in a room only those inside it, in its coordinates. */
   views(p: Player): NpcState[] {
     if (p.dungeon) return this.ai.inRoom(p.dungeon.id).map((n) => this.state(n.places.site, p));
+    return [...this.known(p).filter((n) => this.game.layers.sees(p, n)), ...(this.game.diplomacy?.npcViews(p) ?? [])];
+  }
+
+  /** NPCs of the known places of every layer (outdoor positions). */
+  known(p: Player): NpcState[] {
     return this.sites()
-      .filter((n) => this.game.explore.knows(p, n.loc))
+      .filter((n) => this.game.explore.knows(p, this.locOf(n)))
       .map((n) => (this.hidden(n) ? { ...this.state(n, p), gone: true as const } : this.state(n, p)));
   }
 
@@ -134,9 +146,9 @@ export class NpcSystem {
     return closed ? list.map((v) => ({ ...v, closed })) : list;
   }
 
-  /** `cost` at NPC `n` for `p` (friendship discount). */
+  /** `cost` at NPC `n` for `p` (friendship and reputation, factions.ts). */
   price(p: Player, n: NpcSite, cost: number): number {
-    return relPrice(cost, this.game.social.points(p, n.id));
+    return this.game.factions.price(p, n, cost);
   }
 
   private allServices(n: NpcSite, p: Player): Service[] {
@@ -145,7 +157,7 @@ export class NpcSystem {
     if (shop) {
       const pts = this.game.social.points(p, n.id);
       const st = STATIONS[shop.station];
-      const cost = workshopCost(p.level, pts);
+      const cost = this.game.social.rentPrice(p, n);
       out.push({ id: 'workshop', label: `${st.icon} Mượn ${st.name} (cấp ${workshopLevel(n.role, pts)}, 10 phút)`, ...(cost ? { cost } : {}) });
     }
     if (n.role === 'instructor' || n.role === 'summoner') {
@@ -173,11 +185,14 @@ export class NpcSystem {
 
   /** S2C npcDialog for p at NPC n; an open date with them shows its scene. */
   dialog(n: NpcSite, p: Player, r?: Reply): S2C {
-    const { social } = this.game;
+    const { social, factions } = this.game;
+    const faction = factions.ofNpc(n);
+    const tribute = factions.tributeOf(p, n);
     const date = social.dateView(p, n.id);
     const line = date?.line ?? r?.line ?? social.greeting(p, n);
     return {
       t: 'npcDialog', npc: n.id, name: n.name, role: n.role, look: n.look, text: line.text, mood: line.mood,
+      ...people(n), ...(faction ? { faction, rep: Math.round(factions.rep(p, faction)) } : {}), ...(n.title ? { title: n.title } : {}), ...(tribute ? { tribute } : {}),
       quests: this.game.quests.forNpc(p, n.id), services: this.services(n, p),
       social: social.entry(p, n), actions: social.actions(p, n),
       ...(r?.gain ? { gain: r.gain } : {}), ...(date ? { date: date.date } : {}),
@@ -219,6 +234,7 @@ export class NpcSystem {
   }
 
   handleTalk(s: Session, p: Player, m: Record<string, unknown>): void {
+    if (this.game.diplomacy.talk(s, p, m.id)) return; // caravans, border patrols
     const n = this.approach(s, p, m.id, false);
     if (!n) return;
     this.game.quests.noteTalk(p, n.id);
@@ -228,6 +244,7 @@ export class NpcSystem {
   }
 
   handleService(s: Session, p: Player, m: Record<string, unknown>): void {
+    if (this.game.diplomacy.service(s, p, m.npc, m.service)) return;
     const n = this.approach(s, p, m.npc, true);
     if (!n) return;
     if (m.service === 'heal' && n.role === 'medic') this.heal(s, p, n);
@@ -262,7 +279,7 @@ export class NpcSystem {
     log(`${p.name} healed by ${n.name} for ${cost} coins`);
   }
 
-  /** Undiscovered hidden locations for p, best first: with an active lair, then nearest. */
+  /** Undiscovered hidden locations for p, best first: on their layer, with an active lair, then nearest. */
   revealCandidates(p: Player): string[] {
     const a = atlasOf(this.game);
     if (!a) return [];
@@ -271,8 +288,8 @@ export class NpcSystem {
     const activeLair = new Set(a.lairs.filter((l) => !(lairs?.isCleared?.(l.id) ?? false)).map((l) => l.loc));
     return a.locations
       .filter((l) => l.hidden && !this.game.explore.knows(p, l.id))
-      .map((l) => ({ id: l.id, lair: activeLair.has(l.id) ? 0 : 1, d: Math.hypot(l.x - at.x, l.y - at.y) }))
-      .sort((x, y) => x.lair - y.lair || x.d - y.d)
+      .map((l) => ({ id: l.id, lair: activeLair.has(l.id) ? 0 : 1, d: Math.hypot(l.x - at.x, l.y - at.y), far: sameLayer(l.x, l.y, at.x, at.y) ? 0 : 1 }))
+      .sort((x, y) => x.far - y.far || x.lair - y.lair || x.d - y.d)
       .map((c) => c.id);
   }
 
@@ -320,5 +337,5 @@ export class NpcSystem {
 }
 
 function sigMap(list: NpcState[]): Map<string, { sig: string; state: NpcState }> {
-  return new Map(list.map((n) => [n.id, { sig: `${n.mark ?? ''}|${n.at ?? ''}|${n.gone ? 1 : 0}`, state: n }]));
+  return new Map(list.map((n) => [n.id, { sig: `${n.mark ?? ''}|${n.at ?? ''}|${n.gone ? 1 : 0}|${n.loc}`, state: n }]));
 }

@@ -4,6 +4,7 @@
  * (players.ts refreshEffects). The randomness goes through `talentRandom` (tests replace it).
  */
 import { MONSTERS, type ItemId, type MonsterKind, type TalentEffects } from '../../shared/index';
+import { perkOf } from './factions';
 import type { Game } from './game';
 import type { Player } from './players';
 import { addHp } from './status';
@@ -89,6 +90,12 @@ export function gatherYieldMult(p: Player): number {
   return p.eff.doubleGather > 0 && rng() < p.eff.doubleGather ? 2 : 1;
 }
 
+/** Race perks forager / miner: 1 when this hit gives one unit more (`mined`: the node needs a pickaxe). */
+export function raceGatherExtra(p: Player, mined: boolean): number {
+  const chance = perkOf(p, mined ? 'miner' : 'forager');
+  return chance > 0 && rng() < chance ? 1 : 0;
+}
+
 /** thrifty: true when this craft takes no ingredients. */
 export function craftIsFree(p: Player): boolean {
   return p.eff.craftRefund > 0 && rng() < p.eff.craftRefund;
@@ -96,9 +103,9 @@ export function craftIsFree(p: Player): boolean {
 
 // ---------------------------------------------------------------- XP
 
-/** Every XP gain × this: scholar talent and the xp passive. xp.ts giveXp applies it, so callers pass the base amount. */
-export function xpGainMult(p: Pick<Player, 'eff' | 'power'>): number {
-  return p.eff.xpMult * (1 + (p.power.mods.xp ?? 0));
+/** Every XP gain × this: scholar talent, the xp passive and the race perk learner. xp.ts giveXp applies it, so callers pass the base amount. */
+export function xpGainMult(p: Pick<Player, 'eff' | 'power' | 'look'>): number {
+  return p.eff.xpMult * (1 + (p.power.mods.xp ?? 0)) * (1 + perkOf(p, 'learner'));
 }
 
 // ---------------------------------------------------------------- survival

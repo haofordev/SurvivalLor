@@ -2,6 +2,7 @@
  * One game session (from `welcome` until the world closes / the socket drops).
  * Owns the canvas, HUD, panels and input; predicts own movement; interpolates everyone else.
  */
+import { exteriorStats } from './art/exteriors';
 import { NO_BUILD_KINDS, NO_BUILD_MARGIN, SPRINT_MULT, SPRINT_STAMINA_FRAC, buildRestriction, type BuildSpots } from '../../../shared/index'; // agent W (2026-12-18)
 import { Sprint } from './sprint'; // agent W (2026-12-18)
 import { WORKSHOP_RANGE, type SocialEntry, type WorkshopPass } from '../../../shared/index'; // rework phase 7
@@ -34,6 +35,14 @@ import {
   type SiteBuilding,
 } from '../../../shared/index';
 import { ZoneTracker } from './zoneHud';
+import { ITEMS as REALM_ITEMS, FALLEN_GODS, GODS, LINK_KINDS, LINK_RANGE, UNDERWATER_RANGE, LAYER_ORDER, MAP_H, MAP_W, finalPrice, groundMove, layerAt, layerOfZone, relDiscount, type FactionId, type LayerLink } from '../../../shared/index'; // races and layers
+import { blessingLeft, blessingOf, civ, civFor, factionLabel, factionOf, isUsable, onRep, repOf } from './civ';
+import { TrialOverlay } from './trialOverlay';
+import { PeoplesPanel } from '../ui/peoples';
+import { FaithPanel } from '../ui/faith';
+import { FieldRepairPanel } from '../ui/fieldRepair';
+import { onMapLayer } from '../ui/atlasUi';
+import { linkZone } from '../ui/map/route';
 import { WaystonePanel } from '../ui/waystone';
 import {
   ART_IDS,
@@ -309,7 +318,15 @@ export type GameMsg = Extract<
       | 'trader' // economy round (agent E)
       | 'death' // lifecycle (agent T)
       | 'raidReport' // lifecycle (agent T)
-      | 'adminAccounts'; // lifecycle (agent T)
+      | 'adminAccounts' // lifecycle (agent T)
+      | 'spots' // races and layers
+      | 'links'
+      | 'mapLayer'
+      | 'rep'
+      | 'tension'
+      | 'faith'
+      | 'trial'
+      | 'sense';
   }
 >;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -357,6 +374,9 @@ type PanelName =
   | 'help'
   | 'map'
   | 'gate'
+  | 'peoples'
+  | 'faith'
+  | 'fieldRepair'
   | 'structure'
   | 'journal'
   | 'changelog'
@@ -638,6 +658,13 @@ export class Game implements Scene {
   private takeArm: { id: string; at: number } | null = null;
   private lastWakeAt = -1e9;
   private lastFishAt = -1e9;
+  /** Gods: marks of a running trial and of a sensing blessing over the view. */
+  private readonly trials = new TrialOverlay();
+  private readonly faithPanel: FaithPanel;
+  private readonly fieldRepair: FieldRepairPanel;
+  private lastBlessAt = -1e9;
+  /** Reputation gains of the last moments, shown as one line per faction. */
+  private readonly repTally = new Map<FactionId, { n: number; at: number }>();
   /** The first frame sets the zone without a banner for the start zone. */
   private zoneFirst = true;
 
@@ -645,7 +672,7 @@ export class Game implements Scene {
     this.deps = deps;
     this.status = deps.status;
     this.shareDeps.username = deps.status.username;
-    this.world = new ClientWorld(w.w, w.h, w.terrain);
+    this.world = new ClientWorld(w.w, w.h, w.terrain, w.layer);
     if (w.interior) this.world.setRoom(w.interior); // before the furniture: its tiles depend on it
     this.world.setSites(w.sites);
     for (const n of w.nodes) this.world.setNode(n);
@@ -665,7 +692,12 @@ export class Game implements Scene {
         notes: new Map(),
         quests: carry?.quests ?? [],
         version: 1,
+        links: new Map((w.links ?? []).map((l) => [l.id, l])),
+        decor: w.decor ?? [],
       };
+      civFor(deps.status.username, w.me.look?.race);
+      civ.spots = w.spots ?? [];
+      civ.v++;
     }
     for (const b of w.buildings) this.world.setBuilding(b);
     const t0 = performance.now();
@@ -722,6 +754,7 @@ export class Game implements Scene {
       onRespawn: () => this.deps.send({ t: 'respawn' }),
       onMenu: (id: MenuId) => this.openMenu(id),
       onWake: () => this.wake(),
+      onBless: () => this.useBlessing(),
       onParty: () => this.openParty(),
       onFund: () => this.openHouseVisit(),
       onAwaken: () => (this.me.spin ? this.openWheel() : this.me.awakenReady ? this.openAwaken() : this.openTree()),
@@ -800,6 +833,8 @@ export class Game implements Scene {
     this.offBindings = onBindings(() => this.skillBar.labelKeys());
     this.minimap = new Minimap(this, this.treasures, () => this.toggleMap(), close);
     this.hud.addOverlay(this.minimap.root);
+    this.hud.addMenuEntry({ id: 'peoples', icon: '🏛️', label: 'Các tộc', key: 'peoples', cat: 'world' });
+    this.hud.addMenuEntry({ id: 'faith', icon: '🙏', label: 'Đức tin', key: 'faith', cat: 'world' });
     this.hud.addMenuEntry({ id: 'bestiary', icon: '📖', label: 'Sổ quái', key: 'bestiary', cat: 'world' }); // rework phase 6 panel
     if (this.dungeon) {
       this.dungeonHud = new DungeonHud(() => this.deps.send({ t: 'dungeonLeave' }));
@@ -891,6 +926,8 @@ export class Game implements Scene {
       { getMe, send, openAwaken: () => this.openAwaken(), sinceCombat: () => (performance.now() - this.lastCombatAt) / 1000 },
       close,
     );
+    this.faithPanel = new FaithPanel({ me: getMe, send, corruption: () => this.me.corruption ?? 0 }, close);
+    this.fieldRepair = new FieldRepairPanel(this.smithDeps, () => this.blessActive('field_anvil'), close);
     this.panels = {
       character: new CharacterPanel(
         {
@@ -997,8 +1034,10 @@ export class Game implements Scene {
         {
           getInv,
           send,
-          getEffects: () => this.talents,
-          relPoints: (npc) => this.social.get(npc)?.points ?? 0,
+          rep: (npc) => {
+            const f = this.npcFaction(npc);
+            return f ? repOf(f) : null;
+          },
           npcs: () => this.atlas.npcs.values(),
           pos: () => ({ x: this.px, y: this.py }),
           open: () => {
@@ -1015,6 +1054,9 @@ export class Game implements Scene {
       structure: this.structPanel,
       journal: new JournalPanel(getMe, close),
       bestiary: new BestiaryPanel(this.status.username, () => this.zone.zone, close),
+      peoples: new PeoplesPanel(() => (this.dungeon ? null : factionOf(this.zone.zone)), close),
+      faith: this.faithPanel,
+      fieldRepair: this.fieldRepair,
       social: new SocialPanel(
         {
           list: () => this.social.values(),
@@ -1028,7 +1070,7 @@ export class Game implements Scene {
       ...this.makeAtlasPanels(send),
     };
     // The square game view (canvas + HUD + chat) sits centered on a black stage; panels float over the whole window.
-    this.view = el('div', { class: 'game' }, [this.canvas, this.meter.root, this.ghost.root, this.hud.root, this.chat.root]);
+    this.view = el('div', { class: 'game' }, [this.canvas, this.trials.canvas, this.meter.root, this.ghost.root, this.hud.root, this.chat.root]);
     this.root = el('div', { class: 'game-stage' }, [
       this.view,
       el('div', { class: 'panels' }, Object.values(this.panels).map((p) => p.root)),
@@ -1078,7 +1120,7 @@ export class Game implements Scene {
     this.hud.setChangelogNew(changelogUnseen());
     this.maybeShowChangelog();
     // Test hook (headless E2E): localStorage wso_debug = 1 exposes the running game as window.__game.
-    if (readPref('wso_debug') === '1') (window as unknown as { __game?: Game }).__game = this;
+    if (readPref('wso_debug') === '1') Object.assign(window, { __game: this, __paint: exteriorStats });
     this.lastFrame = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -1339,6 +1381,41 @@ export class Game implements Scene {
       case 'lore':
         onLore(this, m);
         break;
+      case 'links':
+        for (const l of m.links) this.atlas.links!.set(l.id, l);
+        this.bumpAtlas();
+        break;
+      case 'mapLayer':
+        onMapLayer(this, m);
+        break;
+      case 'spots':
+        civ.spots = m.spots;
+        civ.v++;
+        this.bumpAtlas();
+        break;
+      case 'rep':
+        this.onReputation(m, now);
+        break;
+      case 'tension':
+        civ.tension = m.pairs;
+        civ.v++;
+        break;
+      case 'faith': {
+        const anvil = this.blessActive('field_anvil') > 0;
+        const lab = this.blessActive('field_alchemy') > 0;
+        civ.faith = m.v;
+        civ.faithAt = now;
+        civ.v++;
+        if (!anvil && this.blessActive('field_anvil') > 0 && !this.anyPanelOpen()) this.togglePanel('fieldRepair');
+        if (!lab && this.blessActive('field_alchemy') > 0 && !this.anyPanelOpen()) this.openWorkshop();
+        break;
+      }
+      case 'trial':
+        this.trials.setTrial(m.v, now);
+        break;
+      case 'sense':
+        this.trials.setSense(m.v, now);
+        break;
       // Lifecycle (agent T, ui/lifecycle.ts): permadeath screen, night raid reports, registration admin.
       case 'death':
         showDeathScreen(this.root, m.info, () => this.deps.send({ t: 'respawn' }));
@@ -1350,6 +1427,54 @@ export class Game implements Scene {
         this.adminPanel.showAccounts(m);
         break;
     }
+  }
+
+  /** S2C rep: gains of one faction within 4 seconds add up in one note; a new rank is news of its own. */
+  private onReputation(m: Extract<S2C, { t: 'rep' }>, now: number): void {
+    const { change, ranks } = onRep(m);
+    if (change?.n) {
+      const t = this.repTally.get(change.f);
+      const n = change.n + (t && now - t.at < 4000 ? t.n : 0);
+      this.repTally.set(change.f, { n, at: now });
+      this.hud.notes.tally(`rep_${change.f}`, `${factionLabel(change.f)}: ${n > 0 ? '+' : '−'}${Math.abs(n)} danh tiếng`, n > 0 ? 'info' : 'error', 4000);
+    }
+    for (const r of ranks) this.hud.notes.note(`${r.up ? '⬆️' : '⬇️'} ${factionLabel(r.f)}: ${r.rank.name}`, r.up ? 'level' : 'error', 6000, 2);
+  }
+
+  /** Seconds a timed blessing still runs (0 = not this one, or not running). */
+  private blessActive(id: string): number {
+    const f = civ.faith;
+    if (!f || f.blessing !== id || !f.active) return 0;
+    return Math.max(0, f.active - (performance.now() - civ.faithAt) / 1000);
+  }
+
+  /** The blessing key: aimed at the cursor, without a mouse at the nearest monster or a little ahead. */
+  private useBlessing(): void {
+    const now = performance.now();
+    if (now - this.lastBlessAt < 300) return;
+    this.lastBlessAt = now;
+    const b = blessingOf(civ.faith?.blessing);
+    if (!b) return this.warn(civ.faith?.patron ? '🙏 Chưa chọn phước lành: chọn ở đền thờ' : '🙏 Chưa theo vị thần nào ([[faith]])');
+    if (this.blessActive('field_anvil') > 0) return this.togglePanel('fieldRepair');
+    if (this.blessActive('field_alchemy') > 0) return this.openWorkshop();
+    const left = blessingLeft(now);
+    const why = !isUsable(b.def) ? `${b.def.icon} ${b.def.name} tự có tác dụng, không cần bấm` : left > 0.05 ? `⏳ ${b.def.name}: còn ${mmss(left)}` : '';
+    this.hud.realm.pressed(!why);
+    if (why) return this.warn(why);
+    const p = this.aimPoint(8);
+    this.deps.send({ t: 'blessUse', x: p.x, y: p.y });
+  }
+
+  /** Breath, corruption, trial and blessing on the HUD. */
+  private updateRealm(now: number): void {
+    const r = this.hud.realm;
+    r.setBreath(this.me.breath ?? null, this.me.breathMax ?? 1);
+    r.setCorruption(this.me.corruption ?? 0);
+    r.setTrial(this.trials.trial, this.trials.left(now));
+    const b = blessingOf(civ.faith?.blessing);
+    r.setBlessing(b && isUsable(b.def) ? { god: b.god, def: b.def, left: blessingLeft(now), active: this.blessActive(b.def.id), marked: !!civ.faith?.marked } : null);
+    this.touch?.setBless(b && isUsable(b.def) ? b.def.icon : null, blessingLeft(now) > 0.05);
+    if (this.fieldRepair.isOpen) this.fieldRepair.refresh();
   }
 
   private bumpAtlas(): void {
@@ -1393,7 +1518,7 @@ export class Game implements Scene {
 
   /** Movement rules of the own player: a boat in the bag, the level. */
   private refreshMover(): void {
-    this.mover.boat = countItem(this.me.inv, BOAT_ITEM) > 0;
+    this.mover.boat = countItem(this.me.inv, BOAT_ITEM) > 0 || civ.faith?.blessing === 'water_walk';
     this.mover.level = this.me.level;
   }
 
@@ -1401,6 +1526,23 @@ export class Game implements Scene {
   private *npcsHere(): Generator<NpcState> {
     const room = !!this.world.room;
     for (const n of this.atlas.npcs.values()) if (room || !n.at) yield n;
+  }
+
+  /** The people an NPC answers to (server factions.ts ofNpc): their own, else that of the zone their settlement stands in. */
+  private npcFaction(id: string): FactionId | null {
+    const n = this.atlas.npcs.get(id);
+    if (n?.faction) return n.faction;
+    const z = this.social.get(id)?.zone;
+    if (z) return factionOf(z);
+    const at = n ? (this.atlas.locations.get(n.loc) ?? n) : null;
+    return at ? factionOf(zoneAt(at.x, at.y, MAP_W, MAP_H)) : null;
+  }
+
+  /** Price of an NPC's service for the own player (server factions.price). */
+  private npcPrice(id: string, base: number): number {
+    if (base <= 0) return 0;
+    const f = this.npcFaction(id);
+    return finalPrice(base, relDiscount(this.social.get(id)?.points ?? 0), f ? repOf(f) : 0);
   }
 
   /** Within SMITH_RANGE of a smith NPC (every item can be upgraded, repaired and reforged there). */
@@ -1420,11 +1562,14 @@ export class Game implements Scene {
     qualityBonus: () => Math.min(0.2, 0.02 * this.talents.craftRarity), // server/src/smithing.ts ARTISAN_QUALITY
     send: (m) => this.deps.send(m),
     underground: () => !!this.dungeon,
-    relPoints: (npc) => this.social.get(npc)?.points ?? 0,
+    npcPrice: (npc, base) => this.npcPrice(npc, base),
   };
 
   /** The rented NPC workshop: whose it is and how far they are (their live position); null = none, or the NPC is gone. */
   private workshopPass(): { pass: WorkshopPass; name: string; dist: number } | null {
+    // Field Alchemy (blessing): the lab in the pocket, like the best one seen.
+    const lab = this.blessActive('field_alchemy');
+    if (lab > 0) return { pass: { npc: '@god', station: 'alchemy_lab', level: Math.max(1, this.seenStation('alchemy_lab')), sec: lab }, name: GODS.ssethis.name, dist: 0 };
     const pass = this.me.workshop;
     const n = pass && this.atlas.npcs.get(pass.npc);
     return n ? { pass, name: n.name, dist: Math.hypot(n.x - this.px, n.y - this.py) } : null;
@@ -1822,6 +1967,8 @@ export class Game implements Scene {
 
   // ================================================================ frame
 
+  private readonly projectTile = (x: number, y: number, h = 0): [number, number] => this.renderer.project(x, y, h);
+
   private readonly frame = (now: number): void => {
     this.raf = requestAnimationFrame(this.frame);
     const dt = Math.min(MAX_DT, Math.max(0, (now - this.lastFrame) / 1000));
@@ -1829,6 +1976,7 @@ export class Game implements Scene {
     try {
       this.update(dt, now);
       this.renderer.draw(this, now);
+      this.trials.draw(this.projectTile, now, dt, this.px, this.py);
     } catch (err) {
       console.error('[game] frame error', err);
     }
@@ -1904,7 +2052,7 @@ export class Game implements Scene {
     if (open) {
       this.picker.hide();
       this.view.append(this.chat.root);
-      if (open === 'look' && this.me.lookSet) {
+      if (open === 'look' && this.me.lookSet && !this.me.cls && this.me.level < 2) {
         toast(`🧍 Bạn là ${NO_CLASS_NAME}. Lên cấp ${AWAKEN_LEVEL} để Thức tỉnh và chọn lớp ✨.`, 'info', 6000);
         if (this.helpAfterPick) {
           this.helpAfterPick = false;
@@ -1919,7 +2067,7 @@ export class Game implements Scene {
     if (mode) {
       this.closePanels();
       this.dropInput();
-      this.picker.show(mode, this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 }, this.me.cls);
+      this.picker.show(mode, this.me.look ?? { body: 'm', skin: 0, hair: 0, hairColor: 0 }, this.me.cls, this.me.level);
       this.picker.chatSlot.append(this.chat.root); // chat stays usable while choosing
     }
   }
@@ -2058,6 +2206,13 @@ export class Game implements Scene {
       // No mouse (touch): face where we walk.
       if ((dx !== 0 || dy !== 0) && !this.input.mouseIn && this.touch) this.pa = Math.atan2(dy, dx);
       const roll = this.combat.dodgeSpeed(now / 1000, dt);
+      // The ground: shallow water slows, roads speed up, swimming, and the push of a current (also while standing still).
+      const ground = groundMove(this.world, this.px, this.py, this.me.equip?.cloak?.item);
+      if (ground.px || ground.py) {
+        const r = moveCircle(this.world, this.px, this.py, ground.px * dt, ground.py * dt, PLAYER_RADIUS, false, this.mover);
+        this.px = r.x;
+        this.py = r.y;
+      }
       if (roll > 0) {
         // The dodge carries the player by itself; small steps, so a slow frame does not jump a fence.
         const a = this.combat.st.a ?? this.pa;
@@ -2071,11 +2226,7 @@ export class Game implements Scene {
         // Attacks, guarding, charging and gathering slow the walk (shared/action.ts actionMove): no free hit-and-run.
         // Class / attribute move speed (power.ts moveMult), talent Lanh lẹ (eff.moveMult) and statuses (slow, root, iron wall) as on the server.
         const tiredMult = this.me.cond?.includes('exhausted') ? EXHAUSTED_MOVE : 1;
-        // Terrain under the player: shallow water slows, roads speed up, a boat on deep water (atlas.ts TERRAIN_SPEED).
-        const tx = Math.floor(this.px);
-        const ty = Math.floor(this.py);
-        const ter = this.world.inBounds(tx, ty) ? this.world.terrain[ty * this.world.w + tx] : Terrain.Grass;
-        const base = PLAYER_SPEED * this.powerStats.moveMult * this.talents.moveMult * this.statusMove(now) * tiredMult * terrainSpeed(ter as Terrain);
+        const base = PLAYER_SPEED * this.powerStats.moveMult * this.talents.moveMult * this.statusMove(now) * tiredMult * ground.mult;
         const speed = base * this.combat.move(now / 1000) * (sprinting ? SPRINT_MULT : 1);
         const step = speed * dt;
         const r = moveCircle(this.world, this.px, this.py, dx * step, dy * step, PLAYER_RADIUS, false, this.mover);
@@ -2313,6 +2464,7 @@ export class Game implements Scene {
     // Warnings are HUD alert icons now (SelfState.alerts, set on every snapshot).
     this.hud.setSettlement(this.settlementView());
     this.hud.setHazard(this.zone.hazardView(now));
+    this.updateRealm(now);
 
     this.hud.setStory(this.storyView());
     // HUD redesign 2026-12-22: one contextual prompt, the build bar while placing, the HUD mode.
@@ -2572,7 +2724,8 @@ export class Game implements Scene {
   /** Range of the held ranged weapon: the bow gets the ranger passive's extra range (power.ts rangeBonus). */
   private rangedRange(ws: WeaponStats): number {
     if (!ws.ranged) return ws.range;
-    return ws.ranged.range + (ws.ranged.magic ? 0 : this.powerStats.rangeBonus);
+    const wet = !ws.ranged.magic && !this.world.room && !this.dungeon && layerAt(this.px, this.py) === 'underwater';
+    return (ws.ranged.range + (ws.ranged.magic ? 0 : this.powerStats.rangeBonus)) * (wet ? UNDERWATER_RANGE : 1);
   }
 
   /**
@@ -2708,6 +2861,7 @@ export class Game implements Scene {
         out.push({ dist: d, line: { key: 'interact', verb: up ? 'Đi lên' : 'Đi xuống', name: HOUSE_FLOOR_NAMES[st.to] }, run: () => this.throughDoor({ t: 'stairs', to: st.to }) });
       }
     }
+    out.push(...this.realmTargets());
     const care = this.careHint?.e ? this.careHint : null;
     if (care) out.push({ dist: -1, line: this.careLine(care), run: () => this.doCare() });
     for (const n of this.npcsHere()) {
@@ -3571,10 +3725,49 @@ export class Game implements Scene {
       const d = Math.hypot(l.x + 0.5 - this.px, l.y + 0.5 - this.py);
       if (d <= WAYSTONE_RANGE) cands.push({ dist: d, run: () => this.useWaystone(l.x, l.y) });
     }
+    for (const c of this.realmTargets()) cands.push(c);
     if (!cands.length) return false;
     cands.sort((a, b) => a.dist - b.dist);
     cands[0].run();
     return true;
+  }
+
+  /** The ways between layers, shrines, fallen seals and trial marks in reach (nearest first is the caller's work). */
+  private realmTargets(): { dist: number; line: PromptLine; run: () => void }[] {
+    const out: { dist: number; line: PromptLine; run: () => void }[] = [];
+    const act = this.trials.actNear(this.px, this.py);
+    if (act) out.push({ dist: -2, line: { key: 'interact', verb: act.act!, name: act.icon }, run: () => this.deps.send({ t: 'trialAct', id: act.id }) });
+    if (!this.world.room && !this.dungeon) {
+      for (const l of this.atlas.links?.values() ?? []) {
+        const d = Math.hypot(l.x + 0.5 - this.px, l.y + 0.5 - this.py);
+        if (d > LINK_RANGE) continue;
+        const k = LINK_KINDS[l.kind];
+        const ok = this.me.level >= l.level;
+        out.push({ dist: d, line: { key: 'interact', verb: this.linkVerb(l), name: `${k.icon} ${l.to}`, ok, note: ok ? undefined : `🔒 cần cấp ${l.level}` }, run: () => this.useLink(l) });
+      }
+    }
+    const f = civ.faith;
+    if (f?.nearSeal) {
+      const s = f.nearSeal;
+      out.push({ dist: 1, line: { key: 'interact', verb: 'Phong ấn', name: FALLEN_GODS[s.id].name, note: s.needs.map((n) => `${REALM_ITEMS[n.item].icon} ${n.qty}`).join('  ') }, run: () => { this.closePanels(); this.faithPanel.openSeals(); } });
+    }
+    if (f?.shrine) out.push({ dist: 1.4, line: { key: 'interact', verb: 'Cầu nguyện', name: f.shrine === 'any' ? '🙏 Đền thờ' : `${GODS[f.shrine].icon} ${GODS[f.shrine].name}` }, run: () => this.togglePanel('faith') });
+    return out;
+  }
+
+  /** The way back is named the other way round: down the cave, out of the cave. */
+  private linkVerb(l: LayerLink): string {
+    const from = LAYER_ORDER.indexOf(layerAt(l.x, l.y) ?? 'surface');
+    const up = LAYER_ORDER.indexOf(layerOfZone(linkZone(l))) < from;
+    if (up && l.kind === 'cave') return 'Ra khỏi hang';
+    if (up && l.kind === 'dive') return 'Ngoi lên';
+    const v = LINK_KINDS[l.kind].verb;
+    return v[0].toUpperCase() + v.slice(1);
+  }
+
+  private useLink(l: LayerLink): void {
+    if (this.me.level < l.level) return this.warn(`🔒 Cần cấp ${l.level} để đi tới ${l.to}`);
+    this.throughDoor({ t: 'layerUse', id: l.id });
   }
 
   /** E at the waystone on tile (x, y): attune it (C2S waystoneAttune) or open the travel list. */
@@ -3979,6 +4172,7 @@ export class Game implements Scene {
       const on = (this.me.waystones ?? []).includes(z);
       cands.push({ dist: d, line: { key: 'interact', verb: on ? 'Dịch chuyển' : 'Kết nối cột đá', name: `${ZONES[z].icon} ${ZONES[z].name}`, ok: on || this.me.level >= ZONES[z].gate } });
     }
+    for (const c of this.realmTargets()) cands.push(c);
     if (cands.length) {
       cands.sort((a, b) => a.dist - b.dist);
       return cands[0].line;
@@ -4353,7 +4547,7 @@ export class Game implements Scene {
       this.warn('🏠 Đang ở hầm ngục: rời hầm ngục để về nhà');
       return;
     }
-    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'bestiary' && name !== 'social' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && name !== 'smith' && !this.canAct) return;
+    if (name !== 'help' && name !== 'character' && name !== 'admin' && name !== 'town' && name !== 'players' && name !== 'market' && name !== 'shop' && name !== 'talents' && name !== 'skills' && name !== 'map' && name !== 'journal' && name !== 'bestiary' && name !== 'social' && name !== 'peoples' && name !== 'faith' && name !== 'changelog' && name !== 'quests' && name !== 'lore' && name !== 'npc' && name !== 'smith' && !this.canAct) return;
     this.panels[name].show();
   }
 
@@ -4460,6 +4654,8 @@ export class Game implements Scene {
       case 'journal':
       case 'bestiary':
       case 'social':
+      case 'peoples':
+      case 'faith':
         return this.togglePanel(act);
       case 'map':
         return this.toggleMap();
@@ -4479,6 +4675,8 @@ export class Game implements Scene {
         return this.combat.pressDodge();
       case 'interact':
         return this.pressInteract();
+      case 'bless':
+        return this.useBlessing();
       case 'repair':
         return this.quickRepair();
       case 'art':

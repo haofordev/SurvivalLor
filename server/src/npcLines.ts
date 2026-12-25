@@ -2,7 +2,7 @@
  * What NPCs say (rework phase 7, shared/npcSocial.ts): greeting, topics, gifts, dating scenes. Pure text: the tables are in
  * lines/*.ts (voice.ts: address terms and placeholders), the rules live in social.ts and npcs.ts. Lines differ by personality (trait), place (zone, settlement kind) and relationship.
  */
-import type { DatePlanId, DateTone, GiftTaste, ItemId, NpcMood, NpcPersona, NpcRole, NpcTopic, Romance, ZoneId } from '../../shared/index';
+import type { DatePlanId, DateTone, GiftTaste, ItemId, NpcMood, NpcPersona, NpcRole, NpcTopic, RaceId, Romance, ZoneId, FactionId } from '../../shared/index';
 import { dateScene, reactionText } from './lines/dates';
 import { eventText, giftText } from './lines/events';
 import { greeting as greetingText } from './lines/greet';
@@ -35,6 +35,17 @@ export interface LineCtx {
   since: number;
   /** Rotates lines: grows with every talk to this NPC. */
   n: number;
+  /** The NPC's people (missing = human: only the shared tables speak). */
+  race?: RaceId;
+  faction?: FactionId;
+  /** The player's reputation with that faction. */
+  rep?: number;
+  /** The player's people (missing = human). */
+  you?: RaceId;
+  /** Name of the settlement a travelling NPC is a guest in (locName and zone stay home). */
+  visiting?: string;
+  /** Envoy outside the gate: takes tribute. */
+  envoy?: boolean;
 }
 export interface Line { text: string; mood: NpcMood }
 export interface DateScript { scene: string; say: string; mood: NpcMood; /** Exactly 3, different tones. */ replies: { text: string; tone: DateTone }[] }

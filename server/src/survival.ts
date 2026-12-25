@@ -12,8 +12,11 @@
  * - Bed sleep at night does not end at full rest: the sleeper stays asleep until dawn, so the night skip can happen.
  * - Spoilage runs on online players' bags and every house storage; offline bags do not spoil.
  */
+import { submerged } from './breath';
+import { layerOf } from './monsters';
 import { hazardStaminaMult, playerZone, zoneTempOffset } from './hazards';
 import {
+  LAYERS,
   BLUEPRINTS,
   BODY_COLD,
   BODY_FREEZING,
@@ -94,6 +97,7 @@ import { canUse } from './share';
 import { pushContainer } from './chests';
 import { damagePlayer } from './combat';
 import { wearWeapon } from './durability';
+import { perkOf } from './factions';
 import { feelsWithColdResist, illnessChance } from './talentHooks';
 import type { Game, Session } from './game';
 import { log } from './log';
@@ -274,7 +278,7 @@ function clothing(p: Player): { warmth: number; rain: number } {
 
 /** The weather a player is in (dungeons: none). */
 export function weatherOf(game: Game, p: Player): WeatherKind {
-  if (p.dungeon) return 'clear';
+  if (p.dungeon || !LAYERS[layerOf(p)].sky) return 'clear';
   // Coast (rework phase 5, hazards.ts): its own stormier weather.
   if (playerZone(game, p) === 'coast') return game.weather.coastKind;
   return game.weather.kind;
@@ -419,7 +423,11 @@ export function tentSleep(game: Game, s: Session, p: Player): void {
     game.toast(s, 'Ở nhà thì ngủ trên giường trong nhà', 'error');
     return;
   }
-  if (isNight(game.world.t, game.dayFraction)) {
+  if (submerged(p)) {
+    game.toast(s, 'Dưới nước không dựng lều được', 'error');
+    return;
+  }
+  if (LAYERS[layerOf(p)].sky && isNight(game.world.t, game.dayFraction)) {
     game.toast(s, 'Ban đêm không dựng lều ngoài hoang dã được: về nhà mà ngủ', 'error');
     return;
   }
@@ -506,7 +514,10 @@ function tickFishing(game: Game, p: Player): void {
       game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${got} ${ITEMS[c.item].icon}` });
     } else game.toast(s, 'Túi đồ đã đầy: con cá sổng mất', 'error');
   }
-  if (got > 0) giveXp(game, p, got * XP_REWARDS.gatherPerUnit * 2);
+  if (got > 0) {
+    giveXp(game, p, got * XP_REWARDS.gatherPerUnit * 2);
+    game.gods.deed(p, 'fish');
+  }
   game.story.check(p);
 }
 
@@ -536,7 +547,7 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
     else if (p.lastCombatSim > sl.since) wake(game, p, '⚠ Bị tấn công, bạn bừng tỉnh!');
     else if (monsterNear(game, p)) wake(game, p, '⚠ Có quái lại gần, bạn bừng tỉnh!');
     else if (sv.rest >= REST_MAX && !(sl.kind === 'bed' && night)) wake(game, p, '☀️ Bạn đã ngủ đủ giấc');
-    else if (sl.kind === 'tent' && night) wake(game, p, '🌙 Trời tối: ngủ ngoài hoang dã quá nguy hiểm');
+    else if (sl.kind === 'tent' && night && LAYERS[layerOf(p)].sky) wake(game, p, '🌙 Trời tối: ngủ ngoài hoang dã quá nguy hiểm');
   }
   tickFishing(game, p);
 
@@ -548,7 +559,7 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
 
   // Thirst.
   const hot = sv.temp > BODY_HOT;
-  const drain = (max / THIRST_EMPTY_SEC) * weather.thirst * (hot ? HOT_THIRST : 1) * (sick ? SICK_DRAIN : 1) * p.eff.thirstMult; // camel talent
+  const drain = (max / THIRST_EMPTY_SEC) * weather.thirst * (hot ? HOT_THIRST : 1) * (sick ? SICK_DRAIN : 1) * p.eff.thirstMult * (1 - perkOf(p, 'soft_body')); // camel talent, race
   sv.thirst = Math.max(0, sv.thirst - drain * dt);
   if (sv.thirst <= 0) {
     damagePlayer(game, p, p.eff.maxHp * THIRST_DAMAGE_FRAC * dt, { fx: false, by: 'thirst' });
@@ -570,8 +581,10 @@ export function tickSurvival(game: Game, p: Player, dt: number): void {
   if (inDungeon) sv.feels = 22;
   else {
     // cold_blood talent: warmer while it feels cold (talentHooks feelsWithColdResist).
-    const env = inRoom ? Math.max(ROOM_ENV_MIN, Math.min(ROOM_ENV_MAX, worldEnv(game))) : worldEnv(game) + zoneTempOffset(game, p);
-    sv.feels = feelsWithColdResist(feelsLike({ env, warmth: cloth.warmth, wet: sv.wet, indoors: inside, nearFire: fire }), p.eff);
+    const place = LAYERS[layerOf(inRoom ? { x: p.dungeon!.backX, y: p.dungeon!.backY } : p)];
+    const base = place.sky ? worldEnv(game) + place.temp : place.temp;
+    const env = inRoom ? Math.max(ROOM_ENV_MIN, Math.min(ROOM_ENV_MAX, base)) : base + zoneTempOffset(game, p);
+    sv.feels = feelsWithColdResist(feelsLike({ env, warmth: cloth.warmth, wet: sv.wet, indoors: inside, nearFire: fire }), { coldResist: p.eff.coldResist + perkOf(p, 'heat_blood') });
     target = bodyTarget(sv.feels);
   }
   const step = BODY_DRIFT * dt;

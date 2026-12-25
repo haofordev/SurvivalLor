@@ -5,13 +5,14 @@
  * rage, maybe a new skill; true = the boss is casting now). resetBossSkills when the boss heals to full.
  * Monster AI reads bossRage (enraged speed and attack rate) and bossReach (shared) in engage().
  */
-import { BOSS_SKILLS, MONSTERS, type BossSkills, type BossSpecial, type MonsterKind, type StatusId } from '../../shared/index';
+import { BOSS_SKILLS, CHASE_STEP_SEC, MONSTERS, PLAYER_RADIUS, moveCircle, type BossSkills, type BossSpecial, type MonsterKind, type StatusId } from '../../shared/index';
 import { monsterHitsPlayer } from './combat';
 import type { Game } from './game';
 import { log } from './log';
 import { phaseFor } from './monsterai';
 import type { Monster } from './monsters';
 import type { Player } from './players';
+import { untouchable } from './protection';
 import { applyStatus, monsterMoveMult } from './status';
 import { round2 } from './util';
 
@@ -56,6 +57,10 @@ interface Zone {
   status?: { id: StatusId; dur: number; power: number };
   /** A lasting pool here afterwards (special 'lava'): `dur` s of `status` every POOL_TICK. */
   lava?: { dur: number; status: { id: StatusId; dur: number; power: number } };
+  /** Special 'gaze': only players facing the boss are hit. */
+  gaze?: boolean;
+  /** Special 'sanctuary': no hit inside one of these. */
+  safe?: { x: number; y: number; r: number }[];
 }
 
 interface Pool {
@@ -96,6 +101,10 @@ interface SkillState {
   phyl: string | null;
   phylTaken: number;
   phylDone: boolean;
+  /** Special 'chase': circles still to come at the target's spot. */
+  chase: { left: number; next: number; key: string; spec: BossSpecial; dmg: number; status?: Zone['status'] } | null;
+  /** Special 'whirl': pulls until `until`. */
+  whirl: { until: number; spec: BossSpecial } | null;
 }
 
 /** Special status power: damage over time = power × the boss hit per second; slow / weaken = a fraction. */
@@ -125,7 +134,7 @@ function stateOf(m: Monster, sk: BossSkills, now: number): SkillState {
   if (!st) {
     st = {
       nextSlam: 0, nextCharge: 0, nextThrow: 0, lastFight: now, zones: [], castUntil: 0, charge: null, summoned: 0, enraged: false, pools: [],
-      nextSpecial: [], fly: null, shieldUntil: 0, shieldTaken: 1, phyl: null, phylTaken: 1, phylDone: false,
+      nextSpecial: [], fly: null, shieldUntil: 0, shieldTaken: 1, phyl: null, phylTaken: 1, phylDone: false, chase: null, whirl: null,
     };
     freshTimers(st, sk, now);
     states.set(m, st);
@@ -141,14 +150,32 @@ function say(game: Game, m: Monster, text: string): void {
   game.sendNear(m.x, m.y, { t: 'fx', kind: 'text', x: round2(m.x), y: round2(m.y - 1), text });
 }
 
-function hitPlayersIn(game: Game, m: Monster, players: Player[], x: number, y: number, r: number, dmg: number, by: string, status?: Zone['status']): void {
+function hitPlayersIn(game: Game, m: Monster, players: Player[], x: number, y: number, r: number, dmg: number, by: string, status?: Zone['status'], miss?: (p: Player) => boolean): void {
   game.minions.areaHit(m, x, y, r, dmg);
   // Boss skills: the boss hit cap (COMBAT.bossHitCapFraction, monsterHitsPlayer knows bosses).
   for (const p of players) {
-    if (p.dead || p.dungeon || Math.hypot(p.x - x, p.y - y) > r) continue;
+    if (p.dead || p.dungeon || Math.hypot(p.x - x, p.y - y) > r || miss?.(p)) continue;
     const dealt = monsterHitsPlayer(game, m, p, dmg, by);
     if (dealt > 0 && status && !p.dead) applyStatus(game, { kind: 'player', p }, status.id, status.dur, status.power, m.id);
   }
+}
+
+/** Looking away from (x, y): more than 100° off it. */
+export function facesAway(p: { x: number; y: number; a: number }, x: number, y: number): boolean {
+  const d = Math.atan2(y - p.y, x - p.x) - p.a;
+  return Math.cos(d) < -0.17;
+}
+
+/** Special 'whirl' and beams that pull: moves p `dist` tiles toward (x, y) by the collision rules and corrects the client. */
+function drag(game: Game, p: Player, x: number, y: number, dist: number): void {
+  const d = Math.hypot(x - p.x, y - p.y);
+  if (d < 1.2) return;
+  const k = Math.min(dist, d - 1.2) / d;
+  const res = moveCircle(game.world, p.x, p.y, (x - p.x) * k, (y - p.y) * k, PLAYER_RADIUS, false);
+  p.x = res.x;
+  p.y = res.y;
+  const s = game.sessionOf(p.key);
+  if (s) game.send(s, { t: 'correct', x: p.x, y: p.y });
 }
 
 /** Damage taken multiplier of a boss now: special 'shield' and 'phylactery' (combat.ts damageMonster). 1 for every other monster. */
@@ -204,7 +231,7 @@ export function tickBossSkills(game: Game, m: Monster, players: Player[], dt: nu
   if (st.zones.length) {
     st.zones = st.zones.filter((z) => {
       if (now < z.at) return true;
-      hitPlayersIn(game, m, players, z.x, z.y, z.r, z.dmg, `${m.kind} skill`, z.status);
+      hitPlayersIn(game, m, players, z.x, z.y, z.r, z.dmg, `${m.kind} skill`, z.status, (p) => (!!z.gaze && facesAway(p, z.x, z.y)) || !!z.safe?.some((q) => Math.hypot(p.x - q.x, p.y - q.y) <= q.r));
       if (z.pool) {
         st.pools.push({ x: z.x, y: z.y, r: z.r, until: now + POOL_SEC, next: now, dps: (z.dmg / 1.5) * POOL_DPS });
         game.sendNear(z.x, z.y, { t: 'fx', kind: 'poison', x: round2(z.x), y: round2(z.y), r: z.r, dur: POOL_SEC });
@@ -229,6 +256,27 @@ export function tickBossSkills(game: Game, m: Monster, players: Player[], dt: nu
       }
       return true;
     });
+  }
+  if (st.chase && now >= st.chase.next) {
+    const c = st.chase;
+    const t = game.players.get(c.key);
+    if (!t || t.dead || t.dungeon) st.chase = null;
+    else {
+      st.zones.push({ x: t.x, y: t.y, r: c.spec.r, at: now + c.spec.delay, dmg: c.dmg, status: c.status });
+      telegraph(game, t.x, t.y, c.spec.r, c.spec.delay);
+      c.next = now + CHASE_STEP_SEC;
+      if (--c.left <= 0) st.chase = null;
+    }
+  }
+  if (st.whirl) {
+    if (now >= st.whirl.until) st.whirl = null;
+    else {
+      const w = st.whirl.spec;
+      for (const p of players) {
+        if (p.dead || p.dungeon || untouchable(p) || Math.hypot(p.x - m.x, p.y - m.y) > w.range) continue;
+        drag(game, p, m.x, m.y, (w.spread ?? 2) * dt);
+      }
+    }
   }
   if (st.fly) {
     // In the air: cannot be hit, drifts after its target, then dives on its spot.
@@ -443,6 +491,37 @@ function startSpecial(game: Game, m: Monster, sk: BossSkills, st: SkillState, ta
         }
         break;
       }
+      case 'gaze':
+        st.zones.push({ x: m.x, y: m.y, r: sp.r, at: now + sp.delay, dmg, status, gaze: true });
+        telegraph(game, m.x, m.y, sp.r, sp.delay);
+        st.castUntil = now + sp.delay;
+        break;
+      case 'chase':
+        st.chase = { left: sp.n ?? 5, next: now, key: target.key, spec: sp, dmg, status };
+        break;
+      case 'whirl':
+        push(m.x, m.y, sp.r, sp.delay);
+        st.whirl = { until: now + (sp.dur ?? sp.delay), spec: sp };
+        st.castUntil = now + sp.delay;
+        game.sendNear(m.x, m.y, { t: 'fx', kind: 'zone', x: round2(m.x), y: round2(m.y), r: sp.range, dur: sp.dur ?? sp.delay, skin: 'wind' });
+        break;
+      case 'sanctuary': {
+        // The first light is always near the target, so everyone alone can reach one.
+        const safe: NonNullable<Zone['safe']> = [];
+        const sr = sp.spread ?? 1.6;
+        for (let k = 0; k < (sp.n ?? 2); k++) {
+          const a = Math.random() * Math.PI * 2;
+          const from = k === 0 ? target : m;
+          const off = k === 0 ? 2.5 + Math.random() * 1.5 : 4 + Math.random() * 4;
+          const at = moveCircle(game.world, from.x, from.y, Math.cos(a) * off, Math.sin(a) * off, PLAYER_RADIUS, false);
+          safe.push({ x: at.x, y: at.y, r: sr });
+          game.sendNear(at.x, at.y, { t: 'fx', kind: 'zone', x: round2(at.x), y: round2(at.y), r: sr, dur: sp.delay, skin: 'holy' });
+        }
+        st.zones.push({ x: m.x, y: m.y, r: sp.r, at: now + sp.delay, dmg, status, safe });
+        telegraph(game, m.x, m.y, sp.r, sp.delay);
+        st.castUntil = now + sp.delay;
+        break;
+      }
       case 'shield':
         st.shieldUntil = now + (sp.dur ?? 5);
         st.shieldTaken = sp.taken ?? 0.25;
@@ -456,7 +535,7 @@ function startSpecial(game: Game, m: Monster, sk: BossSkills, st: SkillState, ta
     }
     say(game, m, sp.name);
     log(`${MONSTERS[m.kind].name}: ${sp.id}`);
-    return sp.id === 'breath' || sp.id === 'heads' || sp.id === 'nova' || sp.id === 'fly';
+    return ['breath', 'heads', 'nova', 'fly', 'gaze', 'whirl', 'sanctuary'].includes(sp.id);
   }
   return false;
 }

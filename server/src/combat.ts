@@ -8,7 +8,9 @@
  * - damagePlayer: defense → minionShare → absorb shield → hp. A hit the shield takes completely is not a hit (no statuses, no `hurt`).
  * - Elite / champion kill rewards are here: more XP, coins, a chance of a rolled weapon / gear piece.
  */
+import { submerged } from './breath';
 import {
+  UNDERWATER_LIGHTNING,
   BLOCK_TAKEN,
   BOSS_BREAK_TAKEN,
   COMBAT,
@@ -53,6 +55,8 @@ import {
   type StatusId,
   type Slot,
 } from '../../shared/index';
+import { perkOf } from './factions';
+import { outlawOf } from './hostility';
 import { defend, isStaggered, reactionOf } from './action';
 import { noteRaidHit } from './alerts';
 import { onMonsterKilled, onPlayerDeath } from './lifecycle';
@@ -66,7 +70,7 @@ import { usableHeld, zoneOf, type Player } from './players';
 import { wearArmor } from './durability';
 import { isBackstab, sunderOf, weaponElement } from './weaponTraits';
 import { bossTakenMult } from './bossSkills';
-import { monsterDealtMult, onMonsterHurt, onTraitDeath, onTraitHit } from './monsterAiTraits';
+import { monsterDealtMult, onMonsterHurt, onTraitDeath, onTraitHit, parryTaken } from './monsterAiTraits';
 import { minionsOf, minionTakes } from './minions';
 import { resourceEvent, resourceEventOnce, resourceHurt, stillSec } from './resource';
 import { trialAdd } from './trial';
@@ -169,7 +173,7 @@ export interface DamageMeta {
   from?: { x: number; y: number };
 }
 
-const nightNow = (game: Game): boolean => isNight(game.world.t, game.dayFraction);
+export const nightNow = (game: Game): boolean => isNight(game.world.t, game.dayFraction);
 
 /** Conditional passives (PowerStats.when) of `p` on `t` right now. */
 function conditionMult(game: Game, p: Player, t: Monster | undefined): number {
@@ -353,6 +357,9 @@ export function damagePlayer(
         boss: !!opts.boss,
       })
     : amount;
+  // Race perks: fire and lava on ember_soul, poison on venom_blood.
+  if (opts.by === 'lava' || opts.by === 'burn') dmg *= 1 - perkOf(p, 'ember_soul');
+  else if (opts.by === 'poison') dmg *= 1 - perkOf(p, 'venom_blood');
   if (!(dmg > 0)) return 0;
   if (opts.fromMonster) {
     p.lastCombatSim = now;
@@ -366,11 +373,13 @@ export function damagePlayer(
   p.hp -= dmg;
   p.lastDamageSim = now;
   if (opts.fx !== false) game.sendNear(p.x, p.y, { t: 'fx', kind: 'dmg', x: round2(p.x), y: round2(p.y), amount: Math.round(dmg) }, zoneOf(p));
+  if (p.hp <= 0 && game.gods?.saves(p)) return dmg; // a trial of the gods is lost, or Second Dawn
   if (p.hp <= 0) {
     p.hp = 0;
     p.dead = true;
     p.status = []; // every status ends with death (Battle Focus too; skill cooldowns keep running)
     p.shield = p.empower = null;
+    game.gods?.onDeath(p, [...monstersOfPlayer(game, p).values()].some((m) => isBossKind(m.kind) && Math.hypot(m.x - p.x, m.y - p.y) <= 25));
     // Permadeath (lifecycle.ts, agent T): the character ends here (its own chat line); otherwise the old line.
     if (!onPlayerDeath(game, p, opts.by)) game.systemChat(`${p.display} đã gục ngã`);
     // `by` (the monster kind, or what else killed them) only goes to the server log.
@@ -483,6 +492,7 @@ function tierKillBonus(m: Monster, pay: KillPay): void {
 export function damageMonster(game: Game, m: Monster, amount: number, attacker?: Attacker | NpcAttacker, showFx = true, crit = false, meta: DamageMeta = {}): number {
   const map = m.zone ? game.dungeons.monstersOf(m.zone) : game.monsters;
   if (!map || map.get(m.id) !== m || m.burrowed || m.untargetable) return 0; // underground / in the air: cannot be hit
+  if (attacker && 'player' in attacker && game.gods?.trialHit(m, amount)) return 0;
   const def = MONSTERS[m.kind];
   // Elements (bestiary): player hits carry the resistance already (playerHitDamage); raw hits get it here, once.
   const r = meta.elem ? resistMult(def.resist, meta.elem) : 1;
@@ -492,9 +502,11 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
     return 0;
   }
   if (!(amount > 0)) return 0;
+  if (meta.elem === 'lightning' && !m.zone && submerged(m)) amount *= UNDERWATER_LIGHTNING;
   if (attacker && 'player' in attacker) amount *= talentBossMult(attacker.player, m); // boss_slayer talent
   if (m.zone) amount *= game.lairs.damageTakenMult(m); // lair totems shield (lairs.ts)
   amount *= bossTakenMult(game, m); // boss shields, phylactery (bossSkills.ts)
+  if (attacker && 'player' in attacker && !meta.raw) amount *= parryTaken(game, m, attacker.player); // duelists on guard (monsterAiTraits.ts)
   if (isStaggered(m, game.world.simTime) && isBossKind(m.kind)) amount *= BOSS_BREAK_TAKEN;
   if (meta.elem === 'fire') m.fireUntil = game.world.simTime + REGEN_FIRE_STOP_SEC;
   if (attacker && 'player' in attacker) onMonsterHurt(game, m, attacker.player.key); // neutral provoked, pack alerted
@@ -527,6 +539,10 @@ export function damageMonster(game: Game, m: Monster, amount: number, attacker?:
 
 /** The rewards of a kill (the monster is already off its map). */
 function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker): void {
+  if (game.gods?.trials.owns(m)) {
+    game.gods.trials.onDead(m);
+    return;
+  }
   const def = MONSTERS[m.kind];
   if (attacker && 'npc' in attacker) attacker = game.npcs.ai.killCredit(m);
   // Bestiary traits: splits, death bursts, stolen coins; treasure goblin loot, trial wraiths.
@@ -556,6 +572,9 @@ function onMonsterDead(game: Game, m: Monster, attacker?: Attacker | NpcAttacker
   // The killer (or tower owner) and the party members together with them (kills.ts).
   const pay = killerP ? new KillPay(game, m, killerP) : null;
   if (pay && attacker) game.party.quests.onKill(pay.team, m);
+  if (pay && killerP) game.gods?.onKill(m, killerP, pay.team, def.family, def.behavior === 'neutral' || def.behavior === 'passive');
+  // Outlaws: reputation with the people they plague (factions.ts, REP_SOURCES 'outlaw').
+  if (pay && !m.minionOf && !m.faction && outlawOf(m.kind)) for (const p of pay.team) game.factions.onKill(p, m.kind);
   // Class mastery (awakening.ts MASTERY_XP): kills; minions count half; bosses pay their contributors instead.
   if (pay && attacker && 'player' in attacker && !def.boss && !def.nestBoss && !def.dungeonBoss) {
     pay.mastery(MASTERY_XP.kill * (m.minionOf ? def.xp / 2 : def.xp));

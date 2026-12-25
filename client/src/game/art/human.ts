@@ -5,22 +5,23 @@
 import { CLASSES, LOOK_HAIR_COLORS, LOOK_SKINS } from '../../../../shared/index';
 import { eqOf, type EqTier } from '../../../../shared/equipment';
 import { KIND_OF_BASE, TIER_LOOK, TWO_HANDED, drawEqBow, drawEqShield, drawEqWeapon } from './equip';
-import type { ClassId, ItemId, NpcRole } from '../../../../shared/index';
+import type { ClassId, ItemId, NpcRole, RaceId } from '../../../../shared/index';
 import { classOutfit, drawClassGear, headCover, type ClassGear } from './classOutfit';
 import { drawNpcExtras, npcHatted, npcOutfit } from './npcOutfits';
+import { RACE_BODY, VAMPIRE_CAPE, drawArmParts, drawBlob, drawFishTail, drawHipWrap, drawRaceParts, drawSerpent, faceShader, raceHair, raceMats, ribShader, skinShader, type LowerCtx } from './raceBody';
 import { RASTER, mat, type Mat, type PixelSprite, type Raster, type Sample } from './raster';
 
 export type V3 = [number, number, number];
 
 export type WeaponKind = 'none' | 'sword' | 'greatsword' | 'knife' | 'spear' | 'bow' | 'staff' | 'axe' | 'pick' | 'hammer' | 'waraxe' | 'crossbow' | 'wand' | 'holystaff' | 'grimoire' | 'item' | 'rod' | 'mallet' | 'hoe' | 'sack' | 'dual';
-/** sleep (survival 2026-12-18): lying on the back, breathing (2 frames). */
+/** sleep (survival 2026-12-18): lying on the back, breathing (2 frames). swim, float: moving and resting under water. */
 /**
  * back / sweep / chop / thrust (combat rework 2026-12-23): the other swings of shared/action.ts MOVESET, with whatever weapon is held; 'attack' is
  * the weapon's own first motion. seat / eat: on a chair (hips at its seat, the foot point under it). talk / tend: standing people's gestures. dodge: a low lunge. guard: the weapon, shield or staff raised.
  */
-export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep' | 'sit' | 'back' | 'sweep' | 'chop' | 'thrust' | 'dodge' | 'guard' | 'seat' | 'eat' | 'talk' | 'tend';
-export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep', 'sit', 'back', 'sweep', 'chop', 'thrust', 'dodge', 'guard', 'seat', 'eat', 'talk', 'tend'];
-export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4, sleep: 2, sit: 2, back: 6, sweep: 6, chop: 6, thrust: 6, dodge: 4, guard: 1, seat: 2, eat: 4, talk: 4, tend: 4 };
+export type HumanAnim = 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'hurt' | 'death' | 'reach' | 'sleep' | 'sit' | 'back' | 'sweep' | 'chop' | 'thrust' | 'dodge' | 'guard' | 'seat' | 'eat' | 'talk' | 'tend' | 'swim' | 'float';
+export const HUMAN_ANIMS: HumanAnim[] = ['idle', 'walk', 'run', 'attack', 'cast', 'hurt', 'death', 'reach', 'sleep', 'sit', 'back', 'sweep', 'chop', 'thrust', 'dodge', 'guard', 'seat', 'eat', 'talk', 'tend', 'swim', 'float'];
+export const HUMAN_FRAMES: Record<HumanAnim, number> = { idle: 4, walk: 8, run: 8, attack: 6, cast: 4, hurt: 1, death: 6, reach: 4, sleep: 2, sit: 2, back: 6, sweep: 6, chop: 6, thrust: 6, dodge: 4, guard: 1, seat: 2, eat: 4, talk: 4, tend: 4, swim: 8, float: 4 };
 /** Swings: e runs 0..1 over their frames; wind-up up to about 0.3, the blow around 0.55, then the recovery. */
 const SWINGS = new Set<HumanAnim>(['attack', 'back', 'sweep', 'chop', 'thrust']);
 
@@ -71,6 +72,12 @@ export interface HumanSpec {
   bag?: number;
   /** Settlement NPC: the profession's outfit (art/npcOutfits.ts) instead of a class outfit. */
   npc?: NpcRole | null;
+  /** Missing = human (raceBody.ts). */
+  race?: RaceId;
+  /** Atlanteans of the reef: a mermaid tail instead of legs. */
+  tail?: boolean;
+  /** Under water: feet off the ground in every pose. */
+  wet?: boolean;
 }
 
 // ---------------------------------------------------------------- vector helpers
@@ -232,6 +239,13 @@ interface HumanPose {
   nod: number;
   /** Staff orb brightness boost 0..1. */
   charge: number;
+  /** Animation phase (radians) of tails, coils and wings. */
+  ph: number;
+  move: boolean;
+  /** Lying forward in the water. */
+  swim: boolean;
+  /** Height factor of gel bodies. */
+  squash: number;
 }
 
 const IDLE_WD: Record<WeaponKind, V3> = {
@@ -295,7 +309,7 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
   const p: HumanPose = {
     lean: 0, bob: 0, twist: 0, fall: 0,
     hr: [0.03, 0.2, 0.44], hl: [0.03, -0.2, 0.44], fl: [0, -0.075, 0], fr: [0, 0.075, 0],
-    wd: IDLE_WD[w], wdL: [0.72, -0.4, 0.35], draw: false, nock: w === 'bow', sway: 0, nod: 0, charge: 0,
+    wd: IDLE_WD[w], wdL: [0.72, -0.4, 0.35], draw: false, nock: w === 'bow', sway: 0, nod: 0, charge: 0, ph: e * Math.PI * 2, move: anim === 'walk' || anim === 'run', swim: false, squash: 1,
   };
   // a shield arm: a worn shield with a one-handed weapon
   const guard = shieldInHand(spec);
@@ -544,6 +558,32 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
       p.nod = 0.15;
       break;
     }
+    case 'swim': {
+      // breast stroke with a flutter kick
+      p.fall = -0.98;
+      p.swim = true;
+      const glide = 0.5 + 0.5 * Math.cos(ph);
+      const h: V3 = [0.12, 0.09 + 0.2 * (1 - glide), 0.7 + 0.36 * glide];
+      p.hr = [...h];
+      p.hl = guard || both ? [0.16, -0.14, 0.62] : [h[0], -h[1], h[2]];
+      if (w !== 'none') p.hr = [0.14, 0.2, 0.52];
+      p.wd = [0.25, 0.1, 1];
+      p.fl = [-0.03 + 0.11 * Math.sin(ph * 2), -0.07, -0.05];
+      p.fr = [-0.03 - 0.11 * Math.sin(ph * 2), 0.07, -0.05];
+      p.nod = 0.6;
+      p.sway = 0.75 + 0.15 * Math.sin(ph);
+      break;
+    }
+    case 'float': {
+      // treading water
+      const s = Math.sin(ph);
+      p.bob = 0.018 * s;
+      p.lean = 0.05;
+      p.hr = [p.hr[0] + 0.05, p.hr[1] + 0.05, p.hr[2] + 0.08 + 0.02 * s];
+      if (!guard && !both) p.hl = [0.09, -0.27, 0.55 - 0.03 * s];
+      p.sway = 0.35 + 0.15 * s;
+      break;
+    }
     case 'seat':
     case 'eat': {
       // hips on the seat, thighs forward, feet on the floor
@@ -590,6 +630,13 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
       break;
     }
   }
+  if (spec.wet && anim !== 'swim' && anim !== 'sleep' && anim !== 'sit' && anim !== 'death') {
+    // no ground under the feet
+    const k = Math.sin(ph) * 0.05;
+    p.fl = [-0.05 + k, -0.07, 0.03 + k * 0.4];
+    p.fr = [0.06 - k, 0.075, 0.09 - k * 0.4];
+  }
+  if (spec.race && spec.race !== 'human') fitRace(p, spec.race, anim, e);
   if (w === 'sack' && anim !== 'death') {
     // both arms around a load in front of the chest
     p.hr = [0.22, 0.1, 0.56 + p.bob];
@@ -675,6 +722,33 @@ function drawWeapon(R: Raster, w: WeaponKind, g: V3, d: V3, side: V3, pose: Huma
   }
 }
 
+/** Moves a human pose onto a race's proportions. */
+function fitRace(p: HumanPose, race: RaceId, anim: HumanAnim, e: number): void {
+  const b = RACE_BODY[race];
+  p.hr = [p.hr[0], p.hr[1] * b.sh, p.hr[2] + b.dz];
+  p.hl = [p.hl[0], p.hl[1] * b.sh, p.hl[2] + b.dz];
+  if (anim !== 'sleep' && anim !== 'death' && anim !== 'swim') p.lean += b.stoop;
+  if (b.lower === 'blob') {
+    if (anim === 'idle') p.squash = 1 + 0.025 * Math.sin(p.ph);
+    else if (p.move) p.squash = 1 + 0.06 * Math.sin(p.ph * 2);
+    else if (anim === 'death') {
+      // melts into a puddle instead of falling over
+      p.fall = 0;
+      p.squash = 1 - 0.8 * smooth(Math.min(1, e * 1.2));
+      p.hr = [0.05, 0.26, 0.42];
+      p.hl = [0.05, -0.26, 0.42];
+    } else if (anim === 'sleep') {
+      p.fall = 0;
+      p.squash = 0.52 + 0.02 * Math.sin(p.ph);
+    } else if (anim === 'sit') p.squash = 0.8;
+  } else if (b.lower === 'serpent' && anim === 'sit') {
+    // rests low on the coils
+    p.bob = -0.13;
+    p.hl = [0.14, -0.16, 0.38];
+    p.hr = [0.14, 0.16, 0.38];
+  }
+}
+
 /** A worn shield is on the arm when the left hand is free, else on the back. */
 function shieldInHand(spec: HumanSpec): boolean {
   return !spec.npc && !!spec.shield && !TWO_HANDED.has(spec.weapon) && spec.weapon !== 'grimoire' && spec.weapon !== 'sack' && spec.weapon !== 'rod';
@@ -683,7 +757,8 @@ function shieldInHand(spec: HumanSpec): boolean {
 // ---------------------------------------------------------------- hair
 
 function drawHair(R: Raster, spec: HumanSpec, hc: V3, hr: number, covered: 'none' | 'hood' | 'helmet', sway: number): void {
-  const hm = mat(LOOK_HAIR_COLORS[spec.hair === 7 ? 0 : spec.hairColor] ?? '#3a2416', { shiny: true });
+  const race = spec.race ?? 'human';
+  const hm = race === 'human' ? mat(LOOK_HAIR_COLORS[spec.hair === 7 ? 0 : spec.hairColor] ?? '#3a2416', { shiny: true }) : mat(raceHair(race, spec.hairColor, spec.skin), { shiny: true, alpha: race === 'slime' ? 0.92 : undefined });
   const style = spec.hair;
   const f = spec.body === 'f';
   const [cf, cr, cu] = hc;
@@ -754,16 +829,32 @@ export const HUMAN_W = 104;
 export const HUMAN_H = 92;
 export const HUMAN_AX = 52;
 export const HUMAN_AY = 78;
+const RACE_W = 168;
+const RACE_H = 148;
+const RACE_AX = 84;
+const RACE_AY = 104;
 
 export function buildHuman(spec: HumanSpec, dir: number, anim: HumanAnim, frame: number): PixelSprite {
   const n = HUMAN_FRAMES[anim];
   const e = anim === 'death' ? frame / (n - 1) : frame / n;
   const pose = poseOf(anim, SWINGS.has(anim) || anim === 'reach' || anim === 'dodge' ? frame / (n - 1) : e, spec.weapon, spec);
   const R = RASTER;
-  // who lies with the head toward the viewer needs room below the foot point
-  R.begin(HUMAN_W, HUMAN_H + (pose.fall ? 22 : 0), HUMAN_AX, HUMAN_AY, dirAngle(dir), 1, pose.fall);
+  const race = spec.race ?? 'human';
+  if (race === 'human' && !spec.wet) {
+    // who lies with the head toward the viewer needs room below the foot point
+    R.begin(HUMAN_W, HUMAN_H + (pose.fall ? 22 : 0), HUMAN_AX, HUMAN_AY, dirAngle(dir), 1, pose.fall);
+    drawHumanInto(R, spec, pose);
+    return R.finish();
+  }
+  // Tails, wings and swimmers need more room; under water the body hangs above its foot point.
+  const lift = !spec.wet || anim === 'sleep' || anim === 'sit' || anim === 'death' ? 0 : pose.swim ? 18 : 7;
+  R.begin(RACE_W, RACE_H + (pose.fall && !pose.swim ? 22 : 0), RACE_AX, RACE_AY - lift, dirAngle(dir), RACE_BODY[race].k, pose.fall);
+  R.squash = pose.squash;
+  if (pose.swim) R.offU = -0.52; // turns around the hips
   drawHumanInto(R, spec, pose);
-  return R.finish();
+  const sp = R.finish();
+  sp.oy += lift;
+  return sp;
 }
 
 export function rotZ(v: V3, a: number): V3 {
@@ -775,15 +866,24 @@ export function rotZ(v: V3, a: number): V3 {
 function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   const fem = spec.body === 'f';
   const art = spec.cls && !spec.npc ? CLASSES[spec.cls]?.art : undefined;
-  const out = spec.npc ? npcOutfit(spec.npc) : art ? classOutfit(art, spec.asc ?? 0) : survivorOutfit(spec.tier);
-  const skin = mat(LOOK_SKINS[spec.skin] ?? LOOK_SKINS[0]);
-  const hipU = 0.41 + pose.bob;
-  const chestU = 0.68 + pose.bob;
+  const race = spec.race ?? 'human';
+  const alien = race !== 'human';
+  const body = RACE_BODY[race];
+  const lower = spec.tail && race === 'atlantean' ? 'fish' : body.lower;
+  const rm = alien ? raceMats(race, spec.skin) : null;
+  const armFx = rm ? skinShader(race, rm) : undefined;
+  let out = spec.npc ? npcOutfit(spec.npc) : art ? classOutfit(art, spec.asc ?? 0) : survivorOutfit(spec.tier);
+  if (race === 'vampire' && !out.cape) out = { ...out, ...VAMPIRE_CAPE };
+  const skin = rm ? rm.skin : mat(LOOK_SKINS[spec.skin] ?? LOOK_SKINS[0]);
+  const hipU = 0.41 + pose.bob + body.dz;
+  const chestU = 0.68 + pose.bob + body.dz;
+  const legK = alien ? hipU / 0.41 : 1;
   const lean = pose.lean;
   const tw = pose.twist;
-  const shW = fem ? 0.125 : 0.145;
-  const hipW = fem ? 0.08 : 0.07;
-  const headR = fem ? 0.126 : 0.13;
+  const lk = body.limb;
+  const shW = (fem ? 0.125 : 0.145) * body.sh;
+  const hipW = (fem ? 0.08 : 0.07) * Math.min(1.2, body.tr);
+  const headR = (fem ? 0.126 : 0.13) * body.head;
 
   const pelvis: V3 = [lean * 0.25, 0, hipU + 0.04];
   const chest: V3 = [lean, 0, chestU];
@@ -799,46 +899,59 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   const drawLeg = (s: number, foot: V3) => {
     const hip = legHip(s);
     const ankle: V3 = [foot[0], foot[1], foot[2] + 0.05];
-    const [knee, ank] = ik(hip, ankle, 0.205, 0.205, [1, s * 0.1, 0]);
-    R.capsule(...hip, ...knee, 0.058, 0.046, out.pants);
-    R.capsule(...knee, ...ank, 0.046, 0.04, out.shin, (smp) => (smp.u < 0.17 ? out.boots : undefined));
-    R.capsule(...ank, ank[0] + 0.075, ank[1], ank[2] - 0.025, 0.042, 0.036, out.boots);
+    const bone = 0.205 + body.dz * 0.5;
+    const footR = alien ? Math.max(0.85, lk) : 1;
+    const bootU = alien ? foot[2] + 0.17 * legK : 0.17;
+    const [knee, ank] = ik(hip, ankle, bone, bone, [1, s * 0.1, 0]);
+    R.capsule(...hip, ...knee, 0.058 * lk, 0.046 * lk, out.pants);
+    R.capsule(...knee, ...ank, 0.046 * lk, 0.04 * lk, out.shin, (smp) => (smp.u < bootU ? out.boots : undefined));
+    R.capsule(...ank, ank[0] + 0.075, ank[1], ank[2] - 0.025, 0.042 * footR, 0.036 * footR, out.boots);
     if (out.knee) R.sphere(...add(knee, [0.012, 0, 0]), 0.043, out.knee);
   };
-  drawLeg(-1, pose.fl);
-  drawLeg(1, pose.fr);
+  const low: LowerCtx = { hipU, pelvis, ph: pose.ph, move: pose.move, fall: Math.max(0, pose.fall) / (Math.PI / 2), wet: !!spec.wet, swim: pose.swim };
+  if (lower === 'legs') {
+    drawLeg(-1, pose.fl);
+    drawLeg(1, pose.fr);
+  } else if (lower === 'serpent') drawSerpent(R, rm!, low);
+  else if (lower === 'fish') drawFishTail(R, rm!, low);
+  else drawBlob(R, rm!, low);
 
   // torso
   const tctx: TorsoCtx = { beltU: hipU + 0.08, chestU, tier: spec.tier };
-  const tfx = (s: Sample) => out.torso(s, tctx);
-  const tr = fem ? 0.082 : 0.092;
+  const ribs = race === 'undead' && !out.robe ? ribShader(chestU) : null;
+  const tfx = ribs ? (s: Sample) => ribs(s) ?? out.torso(s, tctx) : (s: Sample) => out.torso(s, tctx);
+  const tk = body.tr;
+  const tr = (fem ? 0.082 : 0.092) * tk;
   R.capsule(...pelvis, ...chest, tr * 0.95, tr, out.shirt, tfx);
   for (const s of [-1, 1]) {
-    const hp: V3 = [pelvis[0], s * (fem ? 0.05 : 0.042), pelvis[2]];
-    const cp: V3 = add(chest, rotZ([0, s * (fem ? 0.055 : 0.068), 0.01], tw));
-    R.capsule(...hp, ...cp, fem ? 0.072 : 0.07, fem ? 0.07 : 0.08, out.shirt, tfx, true);
+    const hp: V3 = [pelvis[0], s * (fem ? 0.05 : 0.042) * tk, pelvis[2]];
+    const cp: V3 = add(chest, rotZ([0, s * (fem ? 0.055 : 0.068) * tk, 0.01], tw));
+    R.capsule(...hp, ...cp, (fem ? 0.072 : 0.07) * tk, (fem ? 0.07 : 0.08) * tk, out.shirt, tfx, true);
   }
   const cloakKind = spec.cloak ?? 0;
-  if (cloakKind > 0) drawCloak(R, cloakKind, pelvis, chest, shL, shR, tr, chestU, hipU, shW, tw, pose.sway, fem);
+  if (cloakKind > 0) drawCloak(R, cloakKind, pelvis, chest, shL, shR, tr, chestU, hipU, shW, tw, pose.sway, fem, body);
 
   // hips / pants top
-  R.capsule(pelvis[0], -hipW, hipU, pelvis[0], hipW, hipU, 0.07, 0.07, out.pants);
-  if (out.skirt) {
-    R.capsule(pelvis[0], 0, hipU + 0.06, pelvis[0] - 0.01, 0, hipU - 0.14, 0.095, 0.12, out.skirt, (s) => (s.nf < -0.35 || s.u < hipU - 0.16 ? null : Math.abs(s.u - (hipU - 0.12)) < 0.018 ? (out.skirtTrim ?? GOLD) : undefined));
+  if (lower === 'legs') R.capsule(pelvis[0], -hipW, hipU, pelvis[0], hipW, hipU, 0.07 * tk, 0.07 * tk, out.pants);
+  else drawHipWrap(R, pelvis, hipU, out.skirt ?? out.pants, out.skirtTrim ?? out.belt);
+  if (out.skirt && lower === 'legs') {
+    R.capsule(pelvis[0], 0, hipU + 0.06, pelvis[0] - 0.01, 0, hipU - 0.14, 0.095 * tk, 0.12 * tk, out.skirt, (s) => (s.nf < -0.35 || s.u < hipU - 0.16 ? null : Math.abs(s.u - (hipU - 0.12)) < 0.018 ? (out.skirtTrim ?? GOLD) : undefined));
   }
   if (out.robe) {
     const sw = (pose.fl[0] - pose.fr[0]) * 0.2;
-    R.capsule(pelvis[0], 0, hipU + 0.1, pelvis[0] - 0.03 + sw, 0, 0.07, 0.1, 0.165, out.robe, (s) => {
-      if (s.u < 0.035) return null;
-      if (s.u < 0.085) return out.robeHem;
+    // Races without legs wear it down to the knees.
+    const cut = lower === 'legs' ? 0 : hipU * 0.52;
+    R.capsule(pelvis[0], 0, hipU + 0.1, pelvis[0] - 0.03 + sw, 0, 0.07 + cut * 0.6, 0.1 * tk, 0.165 * Math.max(1, tk), out.robe, (s) => {
+      if (s.u < 0.035 + cut) return null;
+      if (s.u < 0.085 + cut) return out.robeHem;
       if (s.nf > 0.5 && Math.abs(s.r) < 0.014) return out.robeSeam;
       return undefined;
     });
   }
 
   // neck, head, face
-  R.capsule(...neck, ...head, 0.045, 0.045, skin);
-  R.sphere(...head, headR, skin);
+  R.capsule(...neck, ...head, 0.045 * lk, 0.045 * lk, skin, armFx);
+  R.sphere(...head, headR, skin, rm ? faceShader(race, rm) : undefined);
   const helm = spec.helm && !spec.npc ? (spec.helm as EqTier) : 0;
   const covered0 = art ? headCover(art) : out.hood || (!!spec.npc && npcHatted(spec.npc)) ? 'hood' : 'none';
   // A worn helmet hides the hair cap but keeps the face (the class full helm is replaced by it).
@@ -851,11 +964,11 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     const ef = head[0] + headR * 0.9 * nf;
     const er = head[1] + headR * 0.92 * nr;
     if (covered !== 'helmet') {
-      R.dot(ef, er, head[2] - 0.012, DARK, 1, 2, 2.5, nf, nr, 0);
-      if (fem) R.dot(ef, er + s * 0.02, head[2] + 0.02, DARK, 1, 1, 2.5, nf, nr, 0.1);
+      R.dot(ef, er, head[2] - 0.012, rm ? rm.eye : DARK, 1, race === 'undead' ? 1 : 2, 2.5, nf, nr, 0, rm?.eyeGlow ?? 0);
+      if (fem && race !== 'undead') R.dot(ef, er + s * 0.02, head[2] + 0.02, DARK, 1, 1, 2.5, nf, nr, 0.1);
     }
   }
-  if (covered !== 'helmet') R.dot(head[0] + headR * 0.97, head[1], head[2] - 0.07, fem ? mat('#b4484a', { flat: true }) : MOUTH, fem ? 2 : 1, 1, 2.5, 1, 0, -0.3);
+  if (covered !== 'helmet' && race !== 'undead') R.dot(head[0] + headR * 0.97, head[1], head[2] - 0.07, fem ? mat('#b4484a', { flat: true }) : MOUTH, fem ? 2 : 1, 1, 2.5, 1, 0, -0.3);
   drawHair(R, spec, head, headR, covered, pose.sway);
   if (helm) drawWornHelmet(R, helm, head, headR, pose.sway);
   if (out.hood && !helm) {
@@ -874,11 +987,12 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   const arm = (s: number, hand: V3): V3 => {
     const shp = s < 0 ? shL : shR;
     const [elbow, hd] = ik(shp, hand, 0.165, 0.165, hint(s));
-    R.capsule(...shp, ...elbow, 0.045, 0.04, out.sleeve);
-    R.capsule(...elbow, ...hd, 0.038 + out.sleeveWide * 0.4, 0.034 + out.sleeveWide, out.forearm ?? skin, (smp) =>
-      out.sleeveWide > 0.02 && smp.t > 0.82 ? out.cuff : undefined,
+    R.capsule(...shp, ...elbow, 0.045 * lk, 0.04 * lk, out.sleeve);
+    R.capsule(...elbow, ...hd, 0.038 * lk + out.sleeveWide * 0.4, 0.034 * lk + out.sleeveWide, out.forearm ?? skin, (smp) =>
+      out.sleeveWide > 0.02 && smp.t > 0.82 ? out.cuff : armFx && !out.forearm ? armFx(smp) : undefined,
     );
-    R.sphere(...hd, 0.036, out.glove ?? skin);
+    R.sphere(...hd, 0.036 * (alien ? Math.max(0.9, lk) : 1), out.glove ?? skin);
+    if (rm) drawArmParts(R, race, rm, elbow, hd, s);
     if (out.pauldron) R.sphere(...add(shp, [-0.005, s * 0.012, 0.012]), out.pauldronR, out.pauldron, (smp) => (smp.nu < -0.2 ? out.pauldronTrim : arm3 && smp.nu < 0.15 ? arm3.metal : undefined));
     else if (arm3 && spec.cls) R.sphere(...add(shp, [0, s * 0.01, 0.012]), 0.054, spec.tier === 1 ? LEATHER : arm3.metal, (smp) => (spec.tier > 1 && smp.nu < -0.1 ? arm3.trim : undefined));
     if (arm3 && arm3.stage >= 3) {
@@ -898,15 +1012,24 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     R.capsule(...add(shL, [-0.015, 0.025, 0.03]), ...add(shR, [-0.015, -0.025, 0.03]), 0.062, 0.062, out.collar, (s) => (Math.abs(Math.sin(s.f * 97 + s.u * 131 + s.r * 71)) > 0.85 ? LEATHER : undefined));
   const ctx: ExtraCtx = { head, headR, shL, shR, chest, pelvis, chestU, hipU, hipW, handL, handR, sway: pose.sway, cloak: cloakKind > 0, helm: !!helm };
   if (out.gear) drawClassGear(R, out.gear, ctx);
-  if (spec.npc) drawNpcExtras(R, spec.npc, ctx, fem, mat(LOOK_HAIR_COLORS[spec.hairColor] ?? '#3a2416'));
+  if (spec.npc) drawNpcExtras(R, spec.npc, ctx, fem, mat(alien ? raceHair(race, spec.hairColor, spec.skin) : (LOOK_HAIR_COLORS[spec.hairColor] ?? '#3a2416')));
   if (spec.bag && !spec.npc) drawWornBag(R, ctx, spec.bag);
+  if (rm)
+    drawRaceParts(R, {
+      ...ctx, race, m: rm, fem, hairStyle: spec.hair, low,
+      hair: mat(raceHair(race, spec.hairColor, spec.skin), { shiny: true }),
+      cover: covered === 'helmet' ? 2 : covered === 'hood' ? 1 : 0,
+      hasWings: !!art && art.back === 'wings',
+      hasHorns: !helm && ((!!art && (art.head === 'horns' || art.head === 'antlers')) || spec.npc === 'summoner'),
+      bearded: spec.npc === 'elder',
+    });
 
   // cape (two panels folding toward a center line)
   if (out.cape && !cloakKind) {
     const sway = pose.sway;
     const topF = chest[0] - 0.095;
-    const botF = -0.13 - sway * 0.16;
-    const botU = out.capeLen + sway * 0.1;
+    const botF = -0.13 - sway * 0.16 - (race === 'vampire' && out.robe ? 0.08 : 0);
+    const botU = out.capeLen * legK + sway * 0.1;
     const cm = out.cape;
     const trim = out.capeTrim;
     const cfx = (s: Sample) => (trim && s.v > 0.9 ? trim : undefined);
@@ -993,10 +1116,12 @@ const CLOAKS = [
   { body: mat('#7a4a2a'), trim: mat('#d8c8a8'), fur: true, len: 0.3 }, // warm cloak: brown with a fur collar
   { body: mat('#f0c030'), trim: mat('#c89a18'), fur: false, len: 0.22 }, // raincoat: yellow
   { body: mat('#eae6dc'), trim: mat('#ffffff'), fur: true, len: 0.16 }, // winter coat: white fur
+  { body: mat('#33424f'), trim: mat('#e0a030'), fur: false, len: 0.36 }, // diving suit: dark, brass collar
+  { body: mat('#1f8f9f'), trim: mat('#e8dcae'), fur: false, len: 0.12 }, // tide mantle
 ];
 
 /** A coat over the torso (open at the front for the warm cloak), a back panel down to the knees, and a collar. */
-function drawCloak(R: Raster, kind: number, pelvis: V3, chest: V3, shL: V3, shR: V3, tr: number, chestU: number, hipU: number, shW: number, tw: number, sway: number, fem: boolean): void {
+function drawCloak(R: Raster, kind: number, pelvis: V3, chest: V3, shL: V3, shR: V3, tr: number, chestU: number, hipU: number, shW: number, tw: number, sway: number, fem: boolean, body: { dz: number; sh: number }): void {
   const c = CLOAKS[kind];
   if (!c) return;
   const furFx = (s: Sample): Mat | undefined => (c.fur && Math.abs(Math.sin(s.f * 97 + s.u * 131 + s.r * 71)) > 0.9 ? c.trim : undefined);
@@ -1014,18 +1139,18 @@ function drawCloak(R: Raster, kind: number, pelvis: V3, chest: V3, shL: V3, shR:
   // back panel to the knees
   const topF = chest[0] - 0.1;
   const botF = -0.14 - sway * 0.14;
-  const botU = c.len + sway * 0.08;
+  const botU = c.len * (1 + body.dz / 0.41) + sway * 0.08;
   const tl: V3 = add([topF, 0, chestU + 0.03], rotZ([0, -shW * 1.05, 0], tw));
   const trr: V3 = add([topF, 0, chestU + 0.03], rotZ([0, shW * 1.05, 0], tw));
   const tc: V3 = [topF - 0.02, 0, chestU + 0.03];
-  const bl: V3 = [botF, -0.21, botU];
+  const bl: V3 = [botF, -0.21 * body.sh, botU];
   const bc: V3 = [botF - 0.05, 0, botU - 0.02];
-  const br: V3 = [botF, 0.21, botU];
+  const br: V3 = [botF, 0.21 * body.sh, botU];
   const hem = (s: Sample) => (s.v > 0.92 ? c.trim : undefined);
   R.quad(tl, tc, bc, bl, c.body, hem, -1);
   R.quad(tc, trr, br, bc, c.body, hem, -1);
   // collar (fur ring for the warm / winter coats, hood bunched for the raincoat)
-  R.capsule(...add(shL, [-0.015, 0.025, 0.035]), ...add(shR, [-0.015, -0.025, 0.035]), c.fur ? 0.06 : 0.05, c.fur ? 0.06 : 0.05, c.fur ? c.trim : c.body);
+  R.capsule(...add(shL, [-0.015, 0.025, 0.035]), ...add(shR, [-0.015, -0.025, 0.035]), c.fur ? 0.06 : 0.05, c.fur ? 0.06 : 0.05, c.fur || kind === 4 ? c.trim : c.body);
 }
 
 /** The model-space direction toward the camera for the current raster facing (blade flats face it). */

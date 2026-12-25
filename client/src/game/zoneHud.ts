@@ -3,10 +3,11 @@
  * the HUD hazard chip (HAZARDS, wards from SelfState.wards) and whether the Shadowlands darkness applies
  * (no ward_light and no light held). The renderer reads `scene` (Scene.zone).
  */
-import { DARK_SIGHT, HAZARDS, ITEMS, ZONES, WARD_SEC } from '../../../shared/index';
+import { DARK_SIGHT, HAZARDS, ITEMS, LAYERS, ZONES, WARD_SEC, layerOfZone, repRank } from '../../../shared/index';
 import type { ItemId, SelfState, ZoneId } from '../../../shared/index';
 import { showBanner } from '../ui/banner';
 import type { HazardView } from '../ui/hud';
+import { factionLabel, factionOf, repOf } from './civ';
 import { zoneOfTile } from './zonePalette';
 
 /** What the renderer needs about zones (Scene.zone). */
@@ -92,7 +93,11 @@ export class ZoneTracker implements ZoneScene {
     const hz = HAZARDS[d.hazard];
     const extra = d.hazard !== 'none' ? `${hz.icon} ${hz.name}: ${hz.desc}` : undefined;
     const gate = d.gate ? ` · cổng cấp ${d.gate}` : '';
-    showBanner('info', `${d.icon} ${d.name}`, `Cấp ${d.min}–${d.max}${gate}`, { cls: 'banner-zone', color: d.color, extra });
+    const layer = layerOfZone(z);
+    const f = factionOf(z);
+    const under = layer !== 'surface' ? `${LAYERS[layer].icon} ${LAYERS[layer].name} · ` : '';
+    const people = f ? `\n${factionLabel(f)} · ${repRank(repOf(f)).icon} ${repRank(repOf(f)).name}` : '';
+    showBanner('info', `${d.icon} ${d.name}`, `${under}Cấp ${d.min}–${d.max}${gate}${people}`, { cls: 'banner-zone', color: d.color, extra });
   }
 
   /** HUD chip for the zone's hazard (null: no hazard here). */

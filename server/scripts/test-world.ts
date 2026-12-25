@@ -73,7 +73,7 @@ function nodeIndex(g: Gen): Uint8Array {
 
 function testSeed(seed: number): void {
   const t0 = performance.now();
-  const g = generateMap(seed);
+  const g = generateMap(seed, MAP_W, MAP_H);
   const ms = performance.now() - t0;
   const { w, h, terrain: ter, atlas } = g;
   const tag = `seed ${seed}`;
@@ -237,7 +237,7 @@ function testSeed(seed: number): void {
   check(`${tag} NPC ids unique`, new Set(atlas.npcs.map((n) => n.id)).size === atlas.npcs.length);
 
   // Notes.
-  const loreKeys = Object.keys(LORE);
+  const loreKeys = Object.keys(LORE).filter((k) => !LORE[k].zone); // layer notes: test-layers.ts
   check(`${tag} one note per lore entry`, atlas.notes.length === loreKeys.length && new Set(atlas.notes.map((n) => n.lore)).size === loreKeys.length, `${atlas.notes.length}/${loreKeys.length}`);
 
   // Nodes.
@@ -402,12 +402,12 @@ function testZones(g: Gen, tag: string, nidx: Uint8Array): void {
 }
 
 function testOnce(seed: number): void {
-  const a = generateMap(seed);
-  const b = generateMap(seed);
+  const a = generateMap(seed, MAP_W, MAP_H);
+  const b = generateMap(seed, MAP_W, MAP_H);
   const sameTer = a.terrain.length === b.terrain.length && a.terrain.every((v, i) => v === b.terrain[i]);
   const strip = (g: Gen) => JSON.stringify({ n: g.nodes, s: g.sites, l: g.atlas.lairs, p: g.atlas.npcs, c: g.atlas.chestSpots, r: g.atlas.regionStr, loc: g.atlas.locations, b: g.atlas.sites, nt: g.atlas.notes });
   check('determinism (same seed, same map)', sameTer && strip(a) === strip(b));
-  const c = generateMap(seed + 1);
+  const c = generateMap(seed + 1, MAP_W, MAP_H);
   check('different seed, different map', !c.terrain.every((v, i) => v === a.terrain[i]));
 
   // World round trip: terrain is rebuilt from the seed, tile changes saved as terrainMods.
@@ -417,7 +417,7 @@ function testOnce(seed: number): void {
   world.setTerrain(t.x, t.y, br ? Terrain.Bridge : Terrain.Floor);
   const save = JSON.parse(JSON.stringify(world.toSave()));
   check('save has no full terrain', typeof save.terrain !== 'string' && Array.isArray(save.terrainMods) && save.terrainMods.length === 1, JSON.stringify(save.terrainMods));
-  const back = World.fromSave(save, generateMap(seed));
+  const back = World.fromSave(save, generateMap(seed, MAP_W, MAP_H));
   check('terrain mod restored', back.terrainAt(t.x, t.y) === (br ? Terrain.Bridge : Terrain.Floor));
   check('terrainString', back.terrainString.length === a.w * a.h && back.terrainString === world.terrainString);
   check('nodes restored', back.nodes.size === world.nodes.size);

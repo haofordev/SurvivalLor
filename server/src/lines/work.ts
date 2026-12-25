@@ -1,6 +1,7 @@
 /** "Hỏi về nghề": useful tips per profession (keep them true to docs/GAME_RULES.md), one of them only for close friends. */
 import { BASIC_CLASSES, CLASSES, NEXT_CLASSES, STAGE_NEEDS, type NpcRole } from '../../../shared/index';
 import type { Line, LineCtx } from '../npcLines';
+import { folkTalk, oh, rulerTalk } from './race';
 import { line, pick, type ByTrait } from './voice';
 
 const OPEN: ByTrait<string[]> = {
@@ -204,8 +205,10 @@ function classTips(c: LineCtx): string[] {
 }
 
 export function workLine(c: LineCtx): Line {
+  const king = rulerTalk(c);
+  if (king && c.n % 2 === 0) return line(c, [king.work], king.face ?? 'neutral');
   const t = TIPS[c.npc.role];
   const tips = c.npc.role === 'instructor' ? classTips(c) : t.all;
-  const list = c.level >= 3 ? [...tips, t.close] : tips;
-  return line(c, [pick(c, 'open', OPEN[c.persona.trait]), pick(c, 'tip', list)]);
+  const list = [...tips, ...(folkTalk(c)?.work ?? []), ...(c.level >= 3 ? [t.close] : [])];
+  return line(c, [oh(c) ?? pick(c, 'open', OPEN[c.persona.trait]), pick(c, 'tip', list)]);
 }

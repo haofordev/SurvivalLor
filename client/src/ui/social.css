@@ -628,3 +628,21 @@
   .soc-face canvas { width: 52px !important; height: 52px !important; }
   .soc-map { width: 100%; min-height: 38px; }
 }
+
+.npc-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 9px;
+  font-size: 13px;
+}
+.npc-faction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.npc-rank {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+}

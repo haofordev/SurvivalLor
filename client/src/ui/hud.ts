@@ -17,6 +17,7 @@ import { setItemIcon } from './itemCard';
 import { itemTip, renderSlot, slotExtraSig } from './items';
 import { fmt, resourceLines } from './classText';
 import { bindTip } from './tooltip';
+import { RealmHud } from './hud/realm';
 import { NotificationManager, setNotifier } from './hud/notify';
 import { hudPrefs, loadHudPrefs, onHudPrefs, setHudPref } from './hud/prefs';
 import { InteractionPrompt, type PromptLine } from './hud/prompt';
@@ -58,6 +59,7 @@ export interface HudHandlers {
   onAwaken(): void;
   /** Sleeping overlay "Dậy" button (C2S wake). */
   onWake(): void;
+  onBless(): void;
   /** Party frames, party quest line: the party tab. */
   onParty(): void;
   /** "🤝 Góp" in somebody else's house. */
@@ -221,6 +223,8 @@ export class Hud {
   private sleepSig = '';
   private readonly slots: SlotEl[] = [];
   private readonly hotbar = el('div', { class: 'hotbar' });
+  /** Breath, corruption, trial, blessing (hud/realm.ts). */
+  readonly realm: RealmHud;
   /** Zone hazard chip (rework phase 5, zones.ts HAZARDS): red unwarded, green with the ward timer. */
   private readonly hazardChip = el('div', { class: 'hazard-chip hidden' });
   private hazardSig = '';
@@ -346,6 +350,7 @@ export class Hud {
     });
     this.mmFold.addEventListener('mousedown', (e) => e.stopPropagation());
 
+    this.realm = new RealmHud(this.notes, () => h.onBless());
     // Warnings strip (top-center): alerts, hazard, settlement, dusk, sticky critical notes.
     this.world.warnings.append(this.hazardChip, this.settleChip, this.notes.critical);
     const dock = el('div', { class: 'dock' }, [this.classRow, el('div', { class: 'dock-bar' }, [this.skillHost, el('span', { class: 'dock-sep' }), this.hotbar])]);
@@ -356,7 +361,7 @@ export class Hud {
       tc: el('div', { class: 'hud-r r-tc' }, [this.world.root, this.bossBar, this.targetBar, this.world.warnings]),
       tr: el('div', { class: 'hud-r r-tr' }, [this.menu.root, this.roomBar.root, this.invites, this.notes.events]),
       lm,
-      bc: el('div', { class: 'hud-r r-bc' }, [this.notes.feedback, this.prompt.root, this.buildBar, dock]),
+      bc: el('div', { class: 'hud-r r-bc' }, [this.notes.feedback, this.prompt.root, this.buildBar, this.realm.root, dock]),
       br: el('div', { class: 'hud-r r-br' }, [this.mmFold, this.mmHost]),
     };
     this.root = el('div', { class: 'hud', 'data-mode': 'explore' }, [
@@ -540,7 +545,7 @@ export class Hud {
 
   /** The skill bar (ui/skills.ts) goes left of the item hotbar in the action dock. */
   setSkillBar(node: HTMLElement): void {
-    this.skillHost.replaceChildren(node);
+    this.skillHost.replaceChildren(node, this.realm.slot);
   }
 
   /** Current target bar (null hides it). */

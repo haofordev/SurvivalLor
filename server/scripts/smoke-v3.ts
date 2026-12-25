@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   BUILDINGS,
+  RACE_PERKS,
   DEMOLISH_REFUND,
   HOME_MIN_DISTANCE,
   HOME_STORAGE,
@@ -236,7 +237,7 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
     const me1 = await mayor.waitMe((me) => me.goal === 1, { since: m1 });
     // Round B: the scholar talent (maybe the wheel's innate talent) multiplies XP, rounded at random.
     const xpOk = (gain: number, base: number) => {
-      const x = base * eff(me1).xpMult;
+      const x = base * eff(me1).xpMult * (1 + RACE_PERKS.learner.v); // the bots are human
       return gain === Math.floor(x) || gain === Math.ceil(x);
     };
     assert(xpOk(me1.xp - xp0, STORY[0].reward.xp), `xp ${xp0} -> ${me1.xp}`);
@@ -806,20 +807,20 @@ export async function houseMode(ctx: HouseModeContext): Promise<void> {
 
   // ---------------------------------------------------------------- Old world file
 
-  await step('a world.json of the previous version is backed up and replaced by a fresh world (accounts kept)', async () => {
+  await step('a world.json too old to migrate (v6) is backed up and replaced by a fresh world (accounts kept)', async () => {
     const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-smoke-v2-'));
     ctx.extraDirs.push(oldDir);
     for (const f of ['accounts.json', 'config.json']) fs.copyFileSync(path.join(dataDir, f), path.join(oldDir, f));
     const v3 = JSON.parse(fs.readFileSync(path.join(dataDir, 'world.json'), 'utf8')) as Record<string, unknown>;
-    const old = { ...v3, version: saveVersion - 1, w: 128, h: 128, terrain: '0'.repeat(128 * 128), nodes: [], buildings: [], regrow: [] };
+    const old = { ...v3, version: 6, w: 128, h: 128, terrain: '0'.repeat(128 * 128), nodes: [], buildings: [], regrow: [] };
     const oldText = JSON.stringify(old);
     fs.writeFileSync(path.join(oldDir, 'world.json'), oldText);
 
     for (const c of clients) c.close();
     await stopServer();
     await startServer(oldDir);
-    await waitForLog(new RegExp(`old save format v${saveVersion - 1}`));
-    await waitForLog(new RegExp(`World saved \\(new world \\(replaced v${saveVersion - 1}\\)`));
+    await waitForLog(new RegExp(`old save format v6`));
+    await waitForLog(new RegExp(`World saved \\(new world \\(replaced v6\\)`));
     const backups = fs.readdirSync(path.join(oldDir, 'backups')).filter((f) => f.startsWith(`pre-v${saveVersion}-`));
     assert(backups.length === 1, `no pre-v${saveVersion} backup of the old world`);
     assert(fs.readFileSync(path.join(oldDir, 'backups', backups[0]), 'utf8') === oldText, 'backup differs from the old file');

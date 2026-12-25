@@ -10,6 +10,7 @@
 import { ASCENSION, CLASSES, currentClass, type ClassId, type ClassPath, type FeatId } from './class';
 import type { AttrId, Attrs, Look } from './types';
 import { milestoneAttrPoints } from './milestones';
+import { PLAYABLE_RACES, RACES, type RaceId } from './races';
 
 export const ATTR_IDS: AttrId[] = ['str', 'agi', 'vit', 'int', 'end'];
 
@@ -133,19 +134,23 @@ export function sanitizeLook(v: unknown): Look {
     const i = Math.floor(Number(x));
     return Number.isFinite(i) && i >= 0 && i < n ? i : 0;
   };
+  const race = PLAYABLE_RACES.find((r) => r === o.race && r !== 'human');
   return {
+    ...(race ? { race } : null),
     body: o.body === 'f' ? 'f' : 'm',
-    skin: idx(o.skin, LOOK_SKINS.length),
+    skin: idx(o.skin, race ? RACES[race].skins.length : LOOK_SKINS.length),
     hair: idx(o.hair, LOOK_HAIRS.length),
     hairColor: idx(o.hairColor, LOOK_HAIR_COLORS.length),
   };
 }
 
 /** A random look (new characters before they pick, NPC-like defaults). */
-export function randomLook(rand: () => number = Math.random): Look {
+export function randomLook(rand: () => number = Math.random, race?: RaceId): Look {
+  const skins = race && race !== 'human' ? RACES[race].skins.length : LOOK_SKINS.length;
   return {
+    ...(race && race !== 'human' ? { race } : null),
     body: rand() < 0.5 ? 'm' : 'f',
-    skin: Math.floor(rand() * LOOK_SKINS.length),
+    skin: Math.floor(rand() * skins),
     hair: Math.floor(rand() * LOOK_HAIRS.length),
     hairColor: Math.floor(rand() * LOOK_HAIR_COLORS.length),
   };

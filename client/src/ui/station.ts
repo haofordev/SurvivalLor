@@ -34,6 +34,7 @@ import {
   refineXp,
   scrollCraftable,
   smithCraftXp,
+  altText,
   smithRecipe,
   stationLevel,
   stationUpgradeCost,
@@ -654,13 +655,13 @@ export class StationPanel extends Panel {
       this.cardSig = cardSig;
       this.renderCard(e, view);
     }
-    const cost = entryCost(e, v.qty);
-    const matSig = `${row.key}|${v.qty}|${Object.keys(cost).map((i) => view.count(i)).join()}`;
+    const cost = entryCost(e, v.qty, view.count);
+    const matSig = `${row.key}|${v.qty}|${Object.keys(cost).map((i) => `${i}:${view.count(i)}`).join()}`;
     if (matSig !== this.matSig) {
       this.matSig = matSig;
       this.dMats.replaceChildren(matRows(cost, view.count));
     }
-    this.most = Math.max(1, Math.min(e.max, ...Object.entries(entryCost(e, 1)).map(([i, n]) => Math.floor(view.count(i) / Math.max(1, n)))));
+    this.most = Math.max(1, Math.min(e.max, ...Object.entries(entryCost(e, 1, view.count)).map(([i, n]) => Math.floor(view.count(i) / Math.max(1, n)))));
     this.qtyBox.classList.toggle('hidden', e.max <= 1);
     if (document.activeElement !== this.qtyIn && this.qtyIn.value !== String(v.qty)) this.qtyIn.value = String(v.qty);
     this.qtyIn.max = String(e.max);
@@ -733,6 +734,7 @@ export class StationPanel extends Panel {
         el('div', { class: 'sm-h', text: view.smith < r.smith ? `Chất lượng khi đủ thợ rèn cấp ${r.smith}` : `Chất lượng có thể ra (thợ rèn cấp ${view.smith})` }),
         oddsBar(Math.max(view.smith, r.smith), r.smith, this.smith.qualityBonus()),
       );
+      if (r.alts.length) more.push(el('div', { class: 'muted', text: `🔁 ${altText(r, nameOf)}` }));
     }
     const back = e.kind === 'instant' ? RECIPES.find((r) => r.id === e.id)?.returns : undefined;
     if (back) more.push(el('div', { class: 'muted', text: `↩ Trả lại mỗi lần: ${Object.entries(back).map(([i, n]) => `${n} ${nameOf(i)}`).join(', ')}` }));

@@ -5,6 +5,7 @@
  * Same Raster pipeline, poses and animations as art/monsters.ts (idle 4, move 8, wind 3, hurt 1, death 6), 8 facings.
  * A few traits of the data change the look, never the kind id: `shield` = a big front plate, ranged skeletons hold a
  * bow, rare monsters carry gold, bosses get a crown / crest and glowing cracks.
+ * The layer monsters (canopy, underground, underwater, sky, crypts, abyss; layerArt.ts) have their own drawing each and win over the shape.
  * Kinds without art in the data (until the server agent's MONSTERS land) use FALLBACK_ART below.
  */
 import { MONSTERS } from '../../../../shared/index';
@@ -12,6 +13,8 @@ import type { MonsterArt, MonsterDef, MonsterKind, MonsterShape } from '../../..
 import { hashString } from '../../util/color';
 import { dim, lit } from './classOutfit';
 import { add, ik, lerpV, mul, norm, cross, smooth, type V3 } from './human';
+import { layerArt } from './layerArt';
+import type { LayerArt } from './layerKit';
 import { biped, eyes, noise, poseFor, skeleton as legacySkeleton, M, type MPose, type MonsterAnim } from './monsters';
 import { RASTER, hexRgb, mat, type Mat, type PixelSprite, type Raster, type Sample } from './raster';
 
@@ -135,18 +138,30 @@ export function beastScale(kind: MonsterKind): number {
 export function beastTop(kind: MonsterKind): number {
   const a = beastArt(kind);
   if (!a) return 1;
-  const b = SHAPE_BOX[a.shape];
+  const b = layerArt(kind) ?? SHAPE_BOX[a.shape];
   return (b.top + (b.fly ?? 0)) * beastScale(kind);
 }
 export function beastHalfW(kind: MonsterKind): number {
   const a = beastArt(kind);
-  return (a ? SHAPE_BOX[a.shape].half : 0.4) * beastScale(kind);
+  return (a ? (layerArt(kind) ?? SHAPE_BOX[a.shape]).half : 0.4) * beastScale(kind);
 }
 /** Hover height (tiles) of flying shapes, for shadows; 0 on the ground. */
 export function beastFly(kind: MonsterKind): number {
   const a = beastArt(kind);
-  return a ? (SHAPE_BOX[a.shape].fly ?? 0) * beastScale(kind) : 0;
+  return a ? ((layerArt(kind) ?? SHAPE_BOX[a.shape]).fly ?? 0) * beastScale(kind) : 0;
 }
+/** ms per frame of kinds that never stand still (wings, swimmers), 0 = none. */
+export function beastLoop(kind: MonsterKind): number {
+  const own = layerArt(kind);
+  if (own) return own.loop ?? 0;
+  const shape = beastArt(kind)?.shape;
+  return shape === 'bat' || shape === 'wyvern' ? 55 : 0;
+}
+/** Walk cycles per tile (before the scale) of kinds with their own drawing; undefined = by shape. */
+export const beastStride = (kind: MonsterKind): number | undefined => {
+  const own = layerArt(kind);
+  return own ? (own.stride ?? 3) : undefined;
+};
 
 // ---------------------------------------------------------------- look
 
@@ -1296,10 +1311,12 @@ export const BEAST_SHAPES = Object.keys(DRAW) as MonsterShape[];
 /** Builds a sprite from an art recipe (lookKey keys the material cache; def adds data traits: boss, shield, rare…). */
 export function buildBeastArt(art: MonsterArt, lookKey: string, def: MonsterDef | undefined, dir: number, anim: MonsterAnim, frame: number, phase: number, ink: number): PixelSprite {
   const l = lookOf(lookKey, art, def);
-  const sc = squeeze(art.scale);
-  const box = SHAPE_BOX[art.shape];
+  return rasterBeast((R, p) => DRAW[art.shape](R, l, p), SHAPE_BOX[art.shape], squeeze(art.scale), art.shape === 'bat', dir, anim, frame, phase, ink);
+}
+
+function rasterBeast(draw: (R: Raster, p: MPose) => void, box: Pick<LayerArt, 'top' | 'ext' | 'fly'>, sc: number, noFall: boolean, dir: number, anim: MonsterAnim, frame: number, phase: number, ink: number): PixelSprite {
   const pose = poseFor(anim, frame, phase);
-  const fall = anim === 'death' && art.shape !== 'bat' ? smooth(Math.min(1, pose.e * 1.3)) * (Math.PI / 2) * 0.95 : 0;
+  const fall = anim === 'death' && !noFall ? smooth(Math.min(1, pose.e * 1.3)) * (Math.PI / 2) * 0.95 : 0;
   const ppk = 44 * sc;
   const E = Math.max(box.ext, box.top) + 0.2;
   const W = Math.ceil(2 * E * ppk) + 14;
@@ -1308,11 +1325,13 @@ export function buildBeastArt(art: MonsterArt, lookKey: string, def: MonsterDef 
   const R = RASTER;
   R.begin(W, H, W >> 1, up, (dir * Math.PI) / 4, sc, fall);
   if (anim === 'hurt') R.offF = -0.06;
-  DRAW[art.shape](R, l, pose);
+  draw(R, pose);
   return R.finish(ink);
 }
 
 export function buildBeast(kind: MonsterKind, dir: number, anim: MonsterAnim, frame: number, phase: number, ink: number): PixelSprite {
+  const own = layerArt(kind);
+  if (own) return rasterBeast(own.draw, own, beastScale(kind), !!own.noFall, dir, anim, frame, phase, ink);
   return buildBeastArt(beastArt(kind)!, kind, MONSTERS[kind], dir, anim, frame, phase, ink);
 }
 
@@ -1327,5 +1346,5 @@ export const SHAPE_ICON: Record<MonsterShape, string> = {
 /** Emoji for any kind: the hand-made list's caller decides; beasts by shape. */
 export function beastIcon(kind: MonsterKind): string {
   const a = beastArt(kind);
-  return a ? SHAPE_ICON[a.shape] : '👹';
+  return layerArt(kind)?.icon ?? (a ? SHAPE_ICON[a.shape] : '👹');
 }

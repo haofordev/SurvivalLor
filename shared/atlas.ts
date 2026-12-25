@@ -93,7 +93,7 @@ import type { BlueprintId } from './survival';
 // ---------------------------------------------------------------- Terrain encoding
 
 /** One char per Terrain value (welcome.terrain, terrainPatch). */
-export const TERRAIN_CHARS = '0123456789abcdefghijklmn';
+export const TERRAIN_CHARS = '0123456789abcdefghijklmnopqrstuvwxyzABCDEF';
 export function terrainChar(t: Terrain): string {
   return TERRAIN_CHARS[t] ?? '0';
 }
@@ -139,6 +139,8 @@ export function regionAt(regions: string, cellsW: number, tx: number, ty: number
 // ---------------------------------------------------------------- Locations
 
 export type LocationKind =
+  | 'capital' // city of a civilization (cities.ts)
+  | 'shrine'
   | 'city'
   | 'district'
   | 'town'
@@ -189,6 +191,8 @@ export const LOCATION_KINDS: Record<LocationKind, { name: string; icon: string; 
   zone_boss: { name: 'Hang chúa vùng', icon: '👑', rank: 3 },
   dock: { name: 'Bến thuyền', icon: '⚓', rank: 3 },
   zone_gate: { name: 'Cổng vùng', icon: '⛩️', rank: 3 },
+  capital: { name: 'Kinh thành', icon: '🏰', rank: 5 },
+  shrine: { name: 'Miếu thờ', icon: '🛐', rank: 2 },
 };
 
 /** A known place (sent only once known to the player or their town). */
@@ -213,6 +217,10 @@ export interface MapLocation {
   lairs?: string[];
   /** Parent location (a district of the city). */
   parent?: string;
+  /** Civilization that holds it (factions.ts). */
+  faction?: import('./factions').FactionId;
+  /** Template of a civilization's city or village (cities.ts CITIES): the client derives its street furniture and districts. */
+  city?: string;
   /** One or two sentences of flavor (map info panel). */
   desc: string;
   /** Known resources, display names (map info panel): e.g. ['Gỗ', 'Quặng sắt']. */
@@ -223,6 +231,8 @@ export const DISCOVER_MARGIN = 6;
 
 /** Purpose of a building (its supply caches). */
 export type BuildingPurpose =
+  // Cities of the civilizations (2026-12-23, cities.ts).
+  | 'market' | 'guild' | 'palace' | 'townhall' | 'barracks' | 'training' | 'storage' | 'inn' | 'temple' | 'library' | 'arena' | 'theatre' | 'alchemist' | 'forge_hall'
   | 'apartment'
   | 'house'
   | 'hospital'
@@ -264,6 +274,20 @@ export const PURPOSES: Record<BuildingPurpose, { name: string; caches: TreasureK
   lab: { name: 'Phòng thí nghiệm', caches: ['medical', 'industrial'] },
   community: { name: 'Nhà văn hóa', caches: ['supply'] },
   tent: { name: 'Lều', caches: ['supply'] },
+  market: { name: 'Khu chợ', caches: ['food', 'supply'] },
+  guild: { name: 'Hội quán', caches: ['cache'] },
+  palace: { name: 'Cung điện', caches: ['cache'] },
+  townhall: { name: 'Tòa thị chính', caches: ['cache'] },
+  barracks: { name: 'Doanh trại', caches: ['tools'] },
+  training: { name: 'Võ đường', caches: ['tools'] },
+  storage: { name: 'Kho hàng', caches: ['supply', 'tools'] },
+  inn: { name: 'Quán trọ', caches: ['food'] },
+  temple: { name: 'Đền thờ', caches: ['medical'] },
+  library: { name: 'Thư viện', caches: ['cache'] },
+  arena: { name: 'Đấu trường', caches: ['supply'] },
+  theatre: { name: 'Nhà hát', caches: ['cache'] },
+  alchemist: { name: 'Tiệm giả kim', caches: ['medical'] },
+  forge_hall: { name: 'Sảnh rèn', caches: ['tools'] },
 };
 
 // ---------------------------------------------------------------- Random chests (low grade)
@@ -480,6 +504,12 @@ export interface NpcState {
   /** Facing angle (radians). */
   a: number;
   loc: string;
+  /** Missing = human / the faction of its location (races.ts, factions.ts). */
+  race?: import('./races').RaceId;
+  faction?: import('./factions').FactionId;
+  /** Explicit persona for races without Vietnamese honorifics. */
+  g?: 'm' | 'f';
+  ages?: 'young' | 'middle' | 'old';
   /** Sprite variant 0..7 (client picks skin / hair / outfit from it). */
   look: number;
   /** Has a quest to offer or turn in for the receiving player (❗ / ❓ over the head). */
@@ -498,7 +528,16 @@ export const SCOUT_REVEAL_COST = 40;
 /** Smith: item / gear upgrades allowed within this many tiles of a smith. */
 export const SMITH_RANGE = 4;
 
-export type QuestKind = 'clear_lair' | 'kill' | 'bring' | 'visit' | 'repair_bridge' | 'read_note';
+/** deliver: ready at once, turned in at `to`; repair: be inside the target location with `count` of `item` (used up there). */
+export type QuestKind = 'clear_lair' | 'kill' | 'bring' | 'visit' | 'repair_bridge' | 'read_note' | 'deliver' | 'repair';
+/** One of the two NPCs a conflict quest may be turned in to; the player chooses by going there. */
+export interface QuestSide {
+  npc: string;
+  faction: import('./factions').FactionId;
+  /** What this side says. */
+  text: string;
+  rep: Partial<Record<import('./factions').FactionId, number>>;
+}
 export interface QuestDef {
   id: string;
   /** NPC id of the giver (turn in there). */
@@ -520,6 +559,29 @@ export interface QuestDef {
   story?: boolean;
   /** Rework phase 5 (zones.ts): a zone outpost's quest; kill quests then count kills anywhere in this zone. */
   zone?: import('./zones').ZoneId;
+  /** Quest of a civilization (factions.ts): turning it in pays `rep` there; offered from RepRank.questTier `tier` (0 = everybody). */
+  faction?: import('./factions').FactionId;
+  tier?: 0 | 1 | 2 | 3;
+  /** Reputation per faction (missing with `faction` = REP_SOURCES.quest there). */
+  rep?: Partial<Record<import('./factions').FactionId, number>>;
+  /** Moves the tension of a rival pair when turned in ("a|b", factions.ts pairKey). */
+  tension?: { pair: string; by: number };
+  /** kill: any of these kinds counts (missing = `monster`). */
+  kinds?: MonsterKind[];
+  /** Name of what `kinds` are (goal text). */
+  mob?: string;
+  /** NPC it is turned in to instead of the giver. */
+  to?: string;
+  /** Conflict quest: both NPCs offer it and either takes it (their `rep` replaces `rep`). */
+  sides?: QuestSide[];
+  /** Not offered below this character level. */
+  minLv?: number;
+  /** Does not count for QUEST_MAX_ACTIVE (envoy quests, capital storylines). */
+  free?: boolean;
+  /** Capital storyline of `faction`: its name. */
+  saga?: string;
+  /** Envoy's way back: offered again whenever the reputation is below 0 (then only reputation is paid). */
+  again?: boolean;
 }
 export interface QuestView extends QuestDef {
   status: 'offer' | 'active' | 'ready' | 'done';
@@ -530,6 +592,8 @@ export interface QuestView extends QuestDef {
   /** Target position when known (map marker). */
   tx?: number;
   ty?: number;
+  /** Where to turn it in when not (only) at the giver: "Tên (Nơi)" of each NPC. */
+  turnIn?: { npc: string; name: string }[];
 }
 export const QUEST_MAX_ACTIVE = 5;
 

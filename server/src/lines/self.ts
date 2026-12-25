@@ -4,6 +4,8 @@
  */
 import type { NpcRole } from '../../../shared/index';
 import type { Line, LineCtx } from '../npcLines';
+import { folkTalk, forFolk, rulerTalk } from './race';
+import { folkOf, type FolkId } from './raceVoice';
 import { face, line, own, pick, type ByTrait } from './voice';
 
 const STRANGER: ByTrait<string[]> = {
@@ -105,11 +107,28 @@ const LOVE_STORY = [
   'Có hôm {i} đi ngang chỗ hai đứa mình từng ngồi, đứng lại cười một mình. Người ta nhìn {i} như nhìn người ốm.',
 ];
 
+/** PAST lines that only fit some peoples: city and evacuation stories nobody but humans has, bodies that wear no shoes, … */
+const PAST_NOT: Record<number, 'all' | FolkId[]> = {
+  0: 'all', 1: 'all', 5: 'all', 11: 'all', 2: ['slime', 'celestial'], 10: ['slime', 'celestial'], 3: ['lamia', 'slime', 'atlantean', 'celestial'],
+  7: ['undead', 'vampire', 'slime', 'atlantean', 'celestial'],
+};
+
 export function selfLine(c: LineCtx): Line {
+  const king = rulerTalk(c);
+  if (king) return line(c, [king.self[c.n % 2]!], king.face ?? 'neutral');
   if (c.romance && c.n % 3 === 2) return line(c, [pick(c, 'loveStory', LOVE_STORY)], 'blush');
   // The newest part, or on odd talks an earlier one.
   const part = c.level === 0 ? 0 : c.n % 2 === 0 ? c.level : 1 + ((c.n >> 1) % c.level);
   const t = c.persona.trait;
+  const f = folkTalk(c);
+  if (f) {
+    const me = folkOf(c)!;
+    const past = forFolk(c, PAST, PAST.map((_, i) => i).filter((i) => PAST_NOT[i] === 'all' || PAST_NOT[i]?.includes(me)));
+    if (part === 1) return line(c, [own(c, 'origin', f.origin)]);
+    if (part === 2) return line(c, [own(c, 'past', [...f.past, ...f.past, ...past])], 'sad');
+    if (part === 3) return line(c, [own(c, 'secret', [f.secret, ...SECRET[t]])], t === 'shy' ? 'blush' : 'sad');
+    if (part === 4) return line(c, [own(c, 'dream', [f.dream, DREAM[c.npc.role]]), own(c, 'dreamTail', DREAM_TAIL[t])], face(c));
+  }
   switch (part) {
     case 0: return line(c, [own(c, 'stranger', STRANGER[t])]);
     case 1: return line(c, [own(c, 'origin', ORIGIN[c.npc.role])]);

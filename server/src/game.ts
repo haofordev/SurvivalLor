@@ -5,6 +5,7 @@
  * chests, towns, market, trade, xp, monsters, boss, bloodmoon, towers); this file wires them together.
  */
 import { EventSystem } from './events'; // agent W (2026-12-18)
+import { DiplomacySystem } from './diplomacy';
 import type { WebSocket } from 'ws';
 import {
   BIOMES,
@@ -50,6 +51,9 @@ import { RoomSystem, onDungeonFloor } from './rooms';
 import { handleEquip, handleGearUpgrade, handleUnequip } from './gear';
 import { cancelJob, handleNpcForge, handleRepairItem, handleSmithCancel, handleSmithCraft, updateSmithing } from './smithing';
 import { HouseSystem } from './houses';
+import { LayerSystem } from './layers';
+import { GodSystem } from './gods';
+import { TRIAL_ALLOWED } from './godTrials';
 import { HazardSystem } from './hazards';
 import { ZoneBossSystem } from './zoneBosses';
 import { handleWaystoneAttune, handleWaystoneTravel } from './waystones';
@@ -109,6 +113,7 @@ import { ExploreSystem } from './explore';
 import { NodeStream } from './nodestream';
 import { NoteSystem } from './notes';
 import { NpcSystem } from './npcs';
+import { FactionSystem } from './factions';
 import { SocialSystem } from './social';
 import { QuestSystem } from './quests';
 import { clockMult, giveSurvivalKit, handleFish, handleSleep, handleWake, nightSkipActive, stopFishing, wake, worldEnv } from './survival';
@@ -171,7 +176,7 @@ const DUNGEON_BLOCKED = new Set([
 /** C2S messages refused in a room (rooms.ts); everything else checks the map it is on itself. */
 const ROOM_BLOCKED = new Set(['drink', 'fish']);
 /** C2S messages that wake a sleeping player (survival.ts) and stop fishing. */
-const WAKING = new Set(['attack', 'dodge', 'gather', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'stationUpgrade', 'repairItem', 'npcForge', 'enter', 'leave', 'stairs', 'furnMove']);
+const WAKING = new Set(['attack', 'dodge', 'gather', 'skill', 'craft', 'use', 'drink', 'equip', 'unequip', 'treasureOpen', 'buildRepair', 'dungeonEnter', 'npcHelp', 'fixtureRepair', 'smithCraft', 'stationUpgrade', 'repairItem', 'npcForge', 'enter', 'leave', 'stairs', 'furnMove', 'layerUse']);
 const STOP_FISHING = new Set([...WAKING, 'select', 'swap', 'sleep']);
 
 export interface GameOptions {
@@ -223,14 +228,21 @@ export class Game {
   readonly weather: WeatherSystem;
   // Atlas 2026-12-18 (agent N): map fog and discovery, node streaming, NPCs, side quests, lore notes, bridges.
   readonly explore: ExploreSystem;
+  /** World layers, links between them, moving players (layers.ts). */
+  readonly layers: LayerSystem;
   readonly nodeStream: NodeStream;
   readonly npcs: NpcSystem;
+  readonly factions: FactionSystem; // reputation with the civilizations
   readonly social: SocialSystem; // relationships with NPCs (rework phase 7)
   readonly quests: QuestSystem;
   readonly notes: NoteSystem;
   readonly bridges: BridgeSystem;
   /** World events (agent W 2026-12-18, events.ts). */
   readonly events: EventSystem;
+  /** Tension between the civilizations, caravans, border skirmishes, guests (diplomacy.ts). */
+  readonly diplomacy: DiplomacySystem;
+  /** Patrons, blessings, trials, seals (gods.ts). */
+  readonly gods: GodSystem;
   readonly traders: TraderSystem; // economy round (agent E): NPC trader stock
   /** Zone hazards (rework phase 5, hazards.ts). */
   readonly hazards: HazardSystem;
@@ -271,15 +283,19 @@ export class Game {
     this.rooms = new RoomSystem(this);
     this.projectiles = new ProjectileSystem(this);
     this.weather = new WeatherSystem(this);
+    this.layers = new LayerSystem(this);
     this.explore = new ExploreSystem(this);
     this.nodeStream = new NodeStream(this);
     this.npcs = new NpcSystem(this);
     this.social = new SocialSystem(this);
+    this.factions = new FactionSystem(this);
     this.quests = new QuestSystem(this);
     this.notes = new NoteSystem(this);
     this.bridges = new BridgeSystem(this);
     this.events = new EventSystem(this); // agent W
     this.traders = new TraderSystem(this); // economy round (agent E)
+    this.diplomacy = new DiplomacySystem(this);
+    this.gods = new GodSystem(this);
     this.hazards = new HazardSystem(this);
     this.zoneBosses = new ZoneBossSystem(this);
     const ex = opts.extras ?? {};
@@ -301,6 +317,8 @@ export class Game {
     loadPart('quests', () => this.quests.load(ex.quests)); // atlas (agent N)
     loadPart('traders', () => this.traders.load(ex.traders)); // economy round (agent E)
     loadPart('settlement NPCs', () => this.npcs.ai.load(ex.npcs));
+    loadPart('diplomacy', () => this.diplomacy.load(ex.diplomacy));
+    loadPart('gods', () => this.gods.load(ex.gods));
     this.boss.setup();
     if (opts.generated) {
       this.sites.init(opts.generated.sites);
@@ -385,9 +403,10 @@ export class Game {
    */
   broadcastWorld(msg: S2C): void {
     // Atlas node streaming (nodestream.ts): node events only to sessions that have the node's chunk.
+    // Things that stand somewhere go only to the players of that layer (layers.ts reaches).
     if (msg.t === 'node' || msg.t === 'nodeGone') return this.nodeStream.broadcast(msg);
     const data = JSON.stringify(msg);
-    for (const s of this.sessions.values()) if (s.inWorld && !s.player?.dungeon && s.ws.readyState === 1) s.ws.send(data);
+    for (const s of this.sessions.values()) if (s.inWorld && s.player && !s.player.dungeon && s.ws.readyState === 1 && this.layers.reaches(s.player, msg)) s.ws.send(data);
   }
 
   /** To in-world players within VIEW_RANGE of (x, y) in `zone` (undefined = the open world; see zoneOf). */
@@ -472,6 +491,7 @@ export class Game {
     for (const s of this.sessions.values()) {
       const p = s.player;
       if (!s.inWorld || !p || p.dungeon?.id !== b.room || s.ws.readyState !== 1) continue;
+      if (!b.room && !this.layers.sees(p, b)) continue;
       const kind = b.type === 'core' ? s.key : p.key === b.ownerKey ? 'own' : usableBy(this, b, p) ? 'use' : 'no';
       let text = texts.get(kind);
       if (!text) texts.set(kind, (text = JSON.stringify({ t: 'building', b: this.bState(b, p) } satisfies S2C)));
@@ -573,6 +593,7 @@ export class Game {
   disconnect(s: Session): void {
     if (this.sessions.get(s.key) !== s) return; // already replaced or kicked
     this.sessions.delete(s.key);
+    if (s.player) this.gods.onLeaveGame(s.player);
     if (s.player) this.dungeons.onLeaveGame(s.player);
     if (s.player) cancelJob(this, s.player); // materials back; the job never runs on without its smith
     s.inWorld = false;
@@ -615,6 +636,7 @@ export class Game {
   enterWorld(s: Session): void {
     const p = this.getOrCreatePlayer(s);
     // Reconnecting (or replacing an old tab) while on a dungeon floor: back out at the gate first.
+    this.gods.onLeaveGame(p);
     if (p.dungeon) this.dungeons.onLeaveGame(p);
     cancelJob(this, p); // a job left over from a replaced tab
     let newHouse = false;
@@ -641,7 +663,7 @@ export class Game {
     onEnterWorld(this, s, p); // lifecycle.ts (agent T): pending raid reports, the death screen, birth day
     this.party.onEnter(s.key);
     if (newHouse) {
-      this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Bấm E ở cửa để vào: bên trong có giường và kho. Thu gỗ, đá, đặt bàn chế tạo trong nhà, rồi xây tường bên ngoài trước khi trời tối.');
+      this.banner(s, 'info', '🏠 NHÀ CỦA BẠN', 'Bấm [[interact]] ở cửa để vào: bên trong có giường và kho. Thu gỗ, đá, đặt bàn chế tạo trong nhà, rồi xây tường bên ngoài trước khi trời tối.');
       const biome = this.world.coreOf(p.key)?.biome;
       if (biome) this.toast(s, `Vùng nhà bạn: ${BIOMES[biome].icon} ${BIOMES[biome].name} (${BIOMES[biome].desc})`);
     }
@@ -687,6 +709,9 @@ export class Game {
       });
       this.npcs.resetSession(s, p);
       this.social.sendFull(s, p);
+    this.factions.sendFull(s, p);
+    this.diplomacy.sendTo(s);
+    this.gods.sendFull(s, p);
       sendHouse(this, s, p);
       this.party.sendTo(s, p);
       return;
@@ -695,22 +720,31 @@ export class Game {
     if (floor) {
       this.send(s, { ...base, w: floor.w, h: floor.h, terrain: floor.terrain, nodes: [], buildings: [], landmarks: [], dungeon: floor.view });
       this.social.sendFull(s, p);
+    this.factions.sendFull(s, p);
+    this.diplomacy.sendTo(s);
+    this.gods.sendFull(s, p);
       sendHouse(this, s, p);
       this.party.sendTo(s, p);
       return;
     }
+    const layer = this.layers.of(p);
+    const here = (o: { x: number; y: number }) => this.layers.sees(p, o);
     this.send(s, {
       ...base,
       w: this.world.w,
       h: this.world.h,
-      terrain: this.world.terrainString,
+      terrain: layer ? this.world.layerTerrain(layer) : this.world.terrainString,
       ...this.nodeStream.welcome(s, p.x, p.y), // atlas: nodes + chunks around the player (agent N)
-      buildings: [...this.world.buildings.values()].filter((b) => !b.room).map((b) => this.bState(b, p)),
-      landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks(), ...this.events.landmarks()],
+      buildings: [...this.world.buildings.values()].filter((b) => !b.room && here(b)).map((b) => this.bState(b, p)),
+      landmarks: [this.boss.landmark(), ...this.lairs.dungeonGateLandmarks(p), ...this.dungeons.landmarks(), ...this.events.landmarks(), ...this.diplomacy.landmarks()].filter(here),
       ...this.explore.welcomeFields(s, p), // atlas fields (agent N)
     });
+    this.npcs.resetSession(s, p);
     this.npcs.ai.sendFixtures(s, p); // living NPCs 2026-12-21
     this.social.sendFull(s, p);
+    this.factions.sendFull(s, p);
+    this.diplomacy.sendTo(s);
+    this.gods.sendFull(s, p);
     sendHouse(this, s, p);
     this.party.sendTo(s, p);
   }
@@ -733,6 +767,7 @@ export class Game {
     if (!this.open) return true;
     this.trades.closeAll();
     // Everyone comes back out of the dungeons (at their gate) and every dungeon and gate ends: they are never saved.
+    this.gods.closeAll();
     this.dungeons.closeAll();
     for (const p of this.players.values()) cancelJob(this, p);
     this.open = false;
@@ -780,6 +815,16 @@ export class Game {
       const inRoom = !onDungeonFloor(this, p);
       if ((inRoom ? ROOM_BLOCKED : DUNGEON_BLOCKED).has(m.t)) {
         this.toast(s, inRoom ? 'Không làm được trong nhà' : 'Không làm được trong hầm ngục', 'error');
+        return;
+      }
+    }
+    if (typeof m.t === 'string' && this.gods.trials.of(p)) {
+      if (m.t === 'leave' || m.t === 'dungeonLeave') {
+        this.gods.trials.leave(s, p);
+        return;
+      }
+      if (!TRIAL_ALLOWED.has(m.t)) {
+        if (m.t !== 'gather') this.toast(s, 'Không làm được trong thử thách', 'error');
         return;
       }
     }
@@ -871,6 +916,26 @@ export class Game {
         return handleWaystoneAttune(this, s, p);
       case 'waystoneTravel':
         return handleWaystoneTravel(this, s, p, m);
+      // World layers (layers.ts)
+      // Gods (gods.ts, blessings.ts, godTrials.ts)
+      case 'godPledge':
+        return this.gods.handlePledge(s, p, m);
+      case 'godBless':
+        return this.gods.handleBless(s, p, m);
+      case 'godTrial':
+        return this.gods.handleTrial(s, p);
+      case 'blessUse':
+        return this.gods.bless.handleUse(s, p, m);
+      case 'godLegend':
+        return this.gods.handleLegend(s, p);
+      case 'sealGive':
+        return this.gods.handleSealGive(s, p);
+      case 'trialAct':
+        return this.gods.trials.handleAct(p, m.id);
+      case 'layerUse':
+        return this.layers.handleUse(s, p, m);
+      case 'mapLayer':
+        return this.layers.handleMapLayer(s, p, m);
       // Survival 2026-12-18 (survival.ts)
       case 'sleep':
         return handleSleep(this, s, p);
@@ -1008,6 +1073,8 @@ export class Game {
         return this.npcs.handleService(s, p, m);
       case 'npcHelp': // living NPCs 2026-12-21 (npcAi.ts)
         return this.handleNpcHelp(s, p, m);
+      case 'npcTribute':
+        return this.factions.handleTribute(s, p, m);
       // Relationships (rework phase 7, social.ts)
       case 'npcTopic':
         return this.social.handleTopic(s, p, m);
@@ -1044,6 +1111,7 @@ export class Game {
       return;
     }
     if (handleProgressionAdmin(this, s, m)) return;
+    if (this.gods.handleAdmin(s, m)) return;
     if (handleLifecycleAdmin(this, s, m)) return; // registration modes, invites, approvals (agent T)
     if (handleAtlasAdmin(this, s, m)) return; // revealMap, teleport (agent N)
     switch (m.cmd) {
@@ -1336,11 +1404,13 @@ export class Game {
     this.beats.onDawn(prevDay);
     this.blood.onDawn(prevDay);
     this.story.onDawn(wasBloodMoon);
+    this.gods.onDawn();
     deliverRaidReports(this); // lifecycle.ts (agent T): "Báo cáo đêm N"
   }
 
   /** npcHelp, and the thanks for it (social.ts): only when it really treated someone. */
   private handleNpcHelp(s: Session, p: Player, m: Record<string, unknown>): void {
+    if (this.diplomacy.help(s, p, m.id)) return;
     const n = typeof m.id === 'string' ? this.npcs.ai.byId.get(m.id) : undefined;
     const before = n?.hp ?? 0;
     this.npcs.ai.handleHelp(s, p, m);
@@ -1369,6 +1439,7 @@ export class Game {
       this.onDawn(prevDay);
     }
 
+    this.gods.updateVeils();
     this.weather.update(dt);
     updateVitals(this, dt);
     this.hazards.tick(dt);
@@ -1379,6 +1450,8 @@ export class Game {
     this.minions.update(dt);
     this.mobs.update(dt);
     this.events.update(dt); // agent W: world events
+    this.diplomacy.update(dt);
+    this.gods.tick(dt);
     this.dungeons.update(dt);
     updateBreaches(this); // raiders inside houses (playerHouse.ts)
     this.lairs.update(dt);
@@ -1395,6 +1468,7 @@ export class Game {
     this.nodeStream.tick(dt);
     this.npcs.tick(dt);
     this.social.tick(dt);
+    this.factions.tick(dt);
     this.traders.tick(dt); // economy round (agent E): restock in active time
     this.quests.tick(dt);
     this.party.tick(dt);

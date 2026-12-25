@@ -29,7 +29,7 @@
  * celestial sea islands, every WORLD_BOSS_RESPAWN_SEC). Trial wraiths (`evolution`) appear at night near a player
  * whose next evolution trial is unfinished, 1 per player per night; a kill counts as one boss for evolution trials.
  */
-import type { MonsterKind } from './types';
+import type { MonsterKind, StatusId } from './types';
 import type { SkillFx } from './class/types';
 import type { ZoneId } from './zones';
 
@@ -119,6 +119,26 @@ export interface MonsterArt {
   scale: number;
 }
 
+/**
+ * Traits of the layer zones (2026-12-23, server/src/monsterAiTraits.ts). MonsterDef extends this. Every hit is warned (telegraph / line).
+ */
+export interface LayerTraits {
+  /** Text of the bestiary panel. */
+  lore?: string;
+  /** Pulse around itself: every `every` s with a player within r (and at once when hurt from within r, onHurt): r tiles, `warn` s, × mult. */
+  shock?: { every: number; r: number; warn: number; mult: number; status?: StatusId; statusDur?: number; onHurt?: boolean };
+  /** Circles its target at r tiles while its charge recharges; bites only below half hp or when the target is right next to it. */
+  circle?: { r: number };
+  /** Throws something at the target's spot; `pool`: it keeps applying the status there for that many s; `flee`: runs away for that many s. */
+  lob?: { every: number; range: number; r: number; warn: number; mult: number; status?: StatusId; statusDur?: number; pool?: number; flee?: number };
+  /** Parry stance for `sec` s: hits from the front × taken, a melee hit within `reach` is answered with a warned strike × counter. */
+  parry?: { every: number; sec: number; taken: number; counter: number; reach: number };
+  /** A straight line of half-width `half` toward the target; `pull`: drags everyone hit that many tiles toward it. */
+  beam?: { every: number; range: number; warn: number; half: number; mult: number; status?: StatusId; statusDur?: number; pull?: number };
+  /** Every melee hit lands again `after` s later in a circle where the player stood. */
+  echo?: { after: number; r: number; mult: number };
+}
+
 export const REGEN_FIRE_STOP_SEC = 4;
 export const PACK_ALERT_RANGE = 8;
 export const PACK_BONUS_PER_MATE = 0.1;
@@ -149,7 +169,8 @@ export const ZONE_FAUNA: Record<Exclude<ZoneId, 'start'>, FaunaEntry[]> = {
   ],
   frozen: [
     { kind: 'frost_wolf', w: 5 }, { kind: 'ice_elemental', w: 2.5 }, { kind: 'snow_troll', w: 2.5 }, { kind: 'ice_golem', w: 2 },
-    { kind: 'frozen_knight', w: 1.5 }, { kind: 'treasure_goblin', w: 0.05 },
+    { kind: 'frozen_knight', w: 1.5 }, { kind: 'blood_thrall', w: 1.2 }, { kind: 'vampire_duelist', w: 0.8, time: 'night' },
+    { kind: 'blood_bat', w: 1.5, time: 'night' }, { kind: 'treasure_goblin', w: 0.05 },
   ],
   desert: [
     { kind: 'sand_scorpion', w: 4 }, { kind: 'desert_bandit', w: 3, time: 'day' }, { kind: 'sand_worm', w: 2 }, { kind: 'sun_elemental', w: 2, time: 'day' },
@@ -170,6 +191,43 @@ export const ZONE_FAUNA: Record<Exclude<ZoneId, 'start'>, FaunaEntry[]> = {
   celestial: [
     { kind: 'celestial_guardian', w: 3 }, { kind: 'astral_spirit', w: 3 }, { kind: 'divine_sentinel', w: 3 }, { kind: 'treasure_goblin', w: 0.05 },
   ],
+  // Layer zones (bestiaryLayers.ts). Zones without a sky have no day or night: no `time` there.
+  canopy: [
+    { kind: 'elf_renegade', w: 3 }, { kind: 'canopy_stalker', w: 3 }, { kind: 'sap_elemental', w: 3 }, { kind: 'venom_spider', w: 2 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  ironroot: [
+    { kind: 'goblin_bomber', w: 3 }, { kind: 'cave_crawler', w: 4 }, { kind: 'spore_brute', w: 2 }, { kind: 'forest_goblin', w: 2 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  stonehalls: [
+    { kind: 'dwarf_oathbreaker', w: 3 }, { kind: 'forge_construct', w: 2 }, { kind: 'deep_mole', w: 3 }, { kind: 'cave_crawler', w: 1.5 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  grotto: [
+    { kind: 'prism_slime', w: 4 }, { kind: 'crystal_bat', w: 3 }, { kind: 'shard_golem', w: 2 }, { kind: 'crystal_spider', w: 2 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  serpent: [
+    { kind: 'lamia_zealot', w: 2 }, { kind: 'temple_cobra', w: 4 }, { kind: 'stone_sentinel', w: 2 }, { kind: 'skeleton_warrior', w: 1 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  reef: [
+    { kind: 'reef_shark', w: 3 }, { kind: 'jelly_drifter', w: 3 }, { kind: 'spine_puffer', w: 3 }, { kind: 'reef_crab', w: 2 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  atlantis: [
+    { kind: 'deep_raider', w: 3 }, { kind: 'trident_automaton', w: 2.5 }, { kind: 'abyss_eel', w: 3 }, { kind: 'drowned_sailor', w: 2 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  dragonsky: [
+    { kind: 'drake_rider', w: 2 }, { kind: 'storm_harpy', w: 3 }, { kind: 'cloud_wyrmling', w: 3 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  crypts: [
+    { kind: 'bone_colossus', w: 2 }, { kind: 'wailing_shade', w: 3 }, { kind: 'grave_hound', w: 3 }, { kind: 'skeleton_archer', w: 2 }, { kind: 'undead_soldier', w: 2 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  abyss: [
+    { kind: 'imp', w: 4 }, { kind: 'pit_fiend', w: 2 }, { kind: 'hell_knight', w: 2 }, { kind: 'infernal_hound', w: 2 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  divine: [
+    { kind: 'trial_construct', w: 3 }, { kind: 'light_lion', w: 3 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
+  fallen: [
+    { kind: 'fallen_seraph', w: 3 }, { kind: 'corrupted_acolyte', w: 2 }, { kind: 'hollow_echo', w: 3 }, { kind: 'treasure_goblin', w: 0.05 },
+  ],
 };
 /** Start-zone additions (by biome, like the old kinds): forest wolves, boars, spiders, goblins, mushrooms. */
 export const START_FAUNA: FaunaEntry[] = [
@@ -186,6 +244,20 @@ export const ZONE_BOSS_KIND: Record<Exclude<ZoneId, 'start'>, MonsterKind> = {
   volcano: 'volcano_titan',
   shadow: 'lich_king',
   celestial: 'celestial_titan',
+  canopy: 'moth_queen',
+  ironroot: 'rootgnawer',
+  stonehalls: 'blind_drake',
+  grotto: 'slime_emperor',
+  serpent: 'medusa_queen',
+  reef: 'reef_king_crab',
+  atlantis: 'leviathan',
+  dragonsky: 'storm_matriarch',
+  crypts: 'bone_king',
+  abyss: 'demon_king',
+  divine: 'gate_warden',
+  fallen: 'fallen_morvath',
 };
+/** More bosses of a zone besides ZONE_BOSS_KIND: same machinery (respawn, rewards), each at its own arena. */
+export const EXTRA_ZONE_BOSSES: Partial<Record<ZoneId, MonsterKind[]>> = { fallen: ['fallen_ishkara', 'fallen_belthas'] };
 export const WORLD_BOSS_KINDS: MonsterKind[] = ['crystal_dragon'];
 export const TRIAL_KIND: MonsterKind = 'trial_wraith';

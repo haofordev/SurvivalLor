@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import {
   NODE_CHUNK,
+  LAYERS,
   charTerrain,
   HIT_RANGE,
   PLAYER_RADIUS,
@@ -34,7 +35,7 @@ import {
   type S2C,
   type SelfState,
   type TalentEffects,
-  type Terrain,
+  Terrain,
 } from '../../shared/index';
 
 export const SERVER_DIR = fileURLToPath(new URL('..', import.meta.url));
@@ -188,8 +189,10 @@ export class LiveWorld implements CollisionWorld {
   constructor(wel: Msg<'welcome'>) {
     this.w = wel.w;
     this.h = wel.h;
-    this.terrain = new Uint8Array(wel.w * wel.h);
-    for (let i = 0; i < this.terrain.length; i++) this.terrain[i] = charTerrain(wel.terrain[i] ?? '0');
+    // Open world: only the rows of the receiver's layer come along; the rest is rock, as in the client.
+    this.terrain = new Uint8Array(wel.w * wel.h).fill(Terrain.Mountain);
+    const from = wel.layer ? LAYERS[wel.layer].y * wel.w : 0;
+    for (let i = 0; i < wel.terrain.length; i++) this.terrain[from + i] = charTerrain(wel.terrain[i]!);
     for (const n of wel.nodes) this.nodes.set(n.y * this.w + n.x, n);
     for (const b of wel.buildings) this.setBuilding(b);
   }

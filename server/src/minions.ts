@@ -48,6 +48,7 @@ import {
 } from '../../shared/index';
 import { damageMonster, isBossKind, playerHit } from './combat';
 import { sightClear } from './dungeons';
+import { isCalm } from './hostility';
 import type { Game } from './game';
 import { DODGE_RADIUS, attackRate, behaviorOf, type Host } from './monsterai';
 import { isPassive, monsterRadius, type Monster } from './monsters';
@@ -460,7 +461,7 @@ export class MinionSystem {
     let best: Monster | undefined;
     let bestD = Infinity;
     for (const m of this.monsters(u.zone)) {
-      if (m.hp <= 0 || m.hidden || isPassive(m) || !free(m)) continue;
+      if (m.hp <= 0 || m.hidden || isPassive(m) || !free(m) || (isCalm(m, now) && m !== u.target)) continue;
       const own = Math.hypot(m.x - p.x, m.y - p.y);
       const gap = Math.hypot(m.x - u.x, m.y - u.y) - monsterRadius(m.kind);
       if (rooted ? gap > u.spec.range : own > (m === u.target ? TARGET_LEASH : ATTACK_RANGE)) continue;

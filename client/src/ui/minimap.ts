@@ -10,6 +10,8 @@
  *   cached in a canvas and redrawn only when atlas.version, the landmarks, the cores or the camera change; the
  *   moving markers (you, players, pulses) are drawn on top at ~10 Hz.
  * - The corner minimap is the same layers around the player at a fixed zoom.
+ * - Layers (layers.ts, 2026-12-23): both maps draw one layer (its rectangle of the grid). The big map also has a world overview (all
+ *   layers as a stack), a rail of layers, a breadcrumb (world > layer > region > city) and a city directory: ui/map/*.ts.
  * - On a dungeon / lair floor (scene.dungeon) the map is that floor: walls, floor, exit and stairs; no fog.
  * Hidden places are never drawn before they are in game.atlas (the server does not send them).
  */
@@ -29,54 +31,64 @@ import {
   Terrain,
   getBit,
   regionAt,
-  CELESTIAL_RADIUS,
-  RING_ORDER,
-  START_FRAC,
+  FACTIONS,
+  HAZARDS,
+  ITEMS,
+  LAYERS,
+  LINK_KINDS,
+  PURPOSES,
   ZONES,
+  factionOfZone,
+  layerAt,
+  layerOfZone,
   gateLevelAt,
   zoneAt,
 } from '../../../shared/index';
-import { PALETTES, ZONE_TERRAIN_MAP, zoneGrid, zoneOfTile } from '../game/zonePalette';
+import { ZONE_TERRAIN_MAP, zoneOfTile } from '../game/zonePalette';
 import { ZONE_ORDER as ZONE_ORDER_IDS } from '../../../shared/index';
-import type { BiomeId, DungeonView, LairState, LocationKind, MapLocation, NpcState, QuestView } from '../../../shared/index';
+import type { BiomeId, C2S, DungeonView, LairState, LayerId, LayerLink, LocationKind, MapLocation, NpcState, QuestView, SiteBuilding, ZoneId } from '../../../shared/index';
 import { PARTY_COLOR, partySpots } from '../game/party';
 import { gateLeft, type Scene } from '../game/render';
-import { emojiSprite } from '../game/sprites';
 import { TIER_COLOR, type Treasures } from '../game/treasures';
-import { nameColor, tileHash } from '../util/color';
+import { nameColor } from '../util/color';
 import { el } from '../util/dom';
 import type { LiveNpcs } from '../game/npcs';
 import type { ClientAtlas } from './atlasUi';
 import { clockText, lairObjectiveText, powerText } from './dungeon';
+import { emoji, onCanvas, questGlyph, sx, sy, text, toWorld, worldMatrix, FONT } from './map/cam';
+import type { Cam, G, Hit, Label, RGB, Rect } from './map/cam';
+import { CITY_PPT, cityAt, cityDirectory, drawBuildings, keeperOf, openNow } from './map/city';
+import { dataVersion, layerSource, layered, liveSource, reachable, rememberLive, wantLayers } from './map/layerData';
+import type { MapSource } from './map/layerData';
+import { drawLinks, linkGlyph, linkRows } from './map/links';
+import { Crumbs, LayerRail, QuestList } from './map/nav';
+import type { Crumb } from './map/nav';
+import { Overview } from './map/overview';
+import { mapPrefs, prefSig, setMapPref } from './map/prefs';
+import type { MapPrefs } from './map/prefs';
+import { linkZone, questMarkOn, questSpot, route, stepText } from './map/route';
+import { FOG_RGB, Fog, LAYER_BG, MAP_PAL, layerRect, renderTerrain } from './map/terrainImage';
+import { drawZones, routeLine, spanning, zoneCenters, zoneRect } from './map/zoneShapes';
 import { Panel } from './panel';
+import { turnInIds } from './quests';
 import './minimap.css';
 import './atlas.css';
+import './map/map.css';
 
 /** What the map reads from the game (Game satisfies it; `atlas` is C1's game.atlas, missing on old builds). */
 export type MapScene = Pick<
   Scene,
-  'world' | 'self' | 'players' | 'landmarks' | 'time' | 'username' | 'townId' | 'home' | 'nameOf' | 'dungeon' | 'landmarkAt' | 'zone' | 'party' | 'partyKeys'
+  'world' | 'self' | 'players' | 'landmarks' | 'time' | 'username' | 'townId' | 'home' | 'nameOf' | 'dungeon' | 'landmarkAt' | 'zone' | 'party' | 'partyKeys' | 'dayFraction'
 > & { readonly atlas?: ClientAtlas | null; readonly live?: LiveNpcs };
 
-type RGB = [number, number, number];
-type G = CanvasRenderingContext2D;
-
-/** Pixels per tile of the pre-rendered terrain (big worlds: fewer, 768² × 2² px ≈ 9 MB instead of 38 MB). */
-const BASE_PX = 4;
-const BASE_PX_BIG = 2;
-function basePx(world: { w: number; h: number }): number {
-  return Math.max(world.w, world.h) > 512 ? BASE_PX_BIG : BASE_PX;
-}
+/** Big enough to be cut into zones (dungeon and lair floors are not). */
+const zoned = (w: { w: number; h: number }): boolean => w.w >= 200 && w.h >= 200;
 const REDRAW_MS = 100;
 /** Big map zoom, CSS px per tile. */
 const MAX_PPT = 12;
 const MIN_PPT_CAP = 2;
 /** Corner minimap zoom, CSS px per tile (about 100 tiles across). */
 const MINI_PPT = 1.7;
-const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
-const SEA = '#17283a';
-const FOG_RGB = [26, 21, 15] as const;
-
 export const BIOME_TINT: Record<BiomeId, string> = { forest: '#56b84a', rocky: '#c2b49c', meadow: '#ecd55a' };
 const OWN_HOUSE = '#ffd24a';
 const MATE_HOUSE = '#8be07a';
@@ -88,70 +100,10 @@ const STAIRS_LOCKED = '#8a8296';
 const LAIR_RED = '#e0402e';
 const GOLD = '#ffd24a';
 
-/** Map colors per Terrain (all 17). */
-export const MAP_PAL: Record<number, RGB> = {
-  [Terrain.Grass]: [96, 150, 64],
-  [Terrain.Water]: [50, 100, 156],
-  [Terrain.Sand]: [214, 196, 138],
-  [Terrain.Forest]: [50, 92, 38],
-  [Terrain.Rocky]: [138, 128, 112],
-  [Terrain.DungeonFloor]: [104, 96, 112],
-  [Terrain.DungeonWall]: [30, 26, 36],
-  [Terrain.Mountain]: [104, 92, 84],
-  [Terrain.Shallow]: [96, 156, 186],
-  [Terrain.Road]: [176, 156, 120],
-  [Terrain.Pavement]: [128, 126, 132],
-  [Terrain.Floor]: [156, 128, 92],
-  [Terrain.Wall]: [56, 46, 40],
-  [Terrain.Bridge]: [150, 108, 66],
-  [Terrain.BrokenBridge]: [176, 64, 50],
-  [Terrain.Farmland]: [134, 112, 64],
-};
-const DEEP_WATER: RGB = [38, 78, 130];
-
 /** The Minimap of each scene (openMap finds it from the game). */
 const registry = new WeakMap<object, Minimap>();
 export function minimapOf(sc: object): Minimap | undefined {
   return registry.get(sc);
-}
-
-// ---------------------------------------------------------------- camera
-
-interface Cam {
-  /** World tile at the canvas center. */
-  cx: number;
-  cy: number;
-  /** Device px per tile. */
-  ppt: number;
-  /** Canvas size, device px. */
-  W: number;
-  H: number;
-}
-const C45 = Math.SQRT1_2;
-function sx(c: Cam, x: number, y: number): number {
-  return c.W / 2 + c.ppt * C45 * (x - c.cx - (y - c.cy));
-}
-function sy(c: Cam, x: number, y: number): number {
-  return c.H / 2 + c.ppt * C45 * (x - c.cx + (y - c.cy));
-}
-/** Device px → world tile. */
-function toWorld(c: Cam, px: number, py: number): { x: number; y: number } {
-  const dx = (px - c.W / 2) / (c.ppt * C45);
-  const dy = (py - c.H / 2) / (c.ppt * C45);
-  return { x: c.cx + (dx + dy) / 2, y: c.cy + (dy - dx) / 2 };
-}
-function worldMatrix(g: G, c: Cam): void {
-  const k = c.ppt * C45;
-  g.setTransform(k, k, -k, k, sx(c, 0, 0), sy(c, 0, 0));
-}
-
-/** A clickable marker of the big map (device px). */
-interface Hit {
-  x: number;
-  y: number;
-  r: number;
-  kind: 'loc' | 'lair' | 'npc';
-  id: string;
 }
 
 // ---------------------------------------------------------------- Minimap
@@ -163,9 +115,8 @@ export class Minimap {
   readonly panel: MapPanel;
   private readonly mini: HTMLCanvasElement;
   private readonly coords: HTMLElement;
-  private readonly base: HTMLCanvasElement;
-  private fog: HTMLCanvasElement | null = null;
-  private fogVersion = -1;
+  /** The layer (or floor) the player is on. */
+  readonly live: MapSource;
   private lastDraw = -1e9;
   private lastFull = -1e9;
   private coordText = '';
@@ -177,18 +128,25 @@ export class Minimap {
     onClose: () => void,
   ) {
     registry.set(sc, this);
-    this.base = renderTerrain(sc.world);
+    const w = sc.world;
+    const base = renderTerrain({ w: w.w, h: w.h, terrain: w.terrain, y0: 0, win: w.win, layer: w.layer });
+    const fog = new Fog(w.win, w.w);
+    this.live = liveSource(sc, base, fog);
+    rememberLive(sc, base, fog);
     this.mini = el('canvas', { class: 'minimap-canvas' });
     this.coords = el('span', { class: 'minimap-coords' });
     const dg = sc.dungeon;
     const title = dg ? (dg.lair ? `Bản đồ ổ quái ([[map]])` : 'Bản đồ tầng hầm ngục ([[map]])') : 'Bản đồ thế giới ([[map]])';
     this.root = el('div', { class: 'minimap', title, onclick: () => openFull() }, [
       this.mini,
-      el('div', { class: 'minimap-cap' }, [el('span', {}, [el('kbd', { text: 'M' }), dg ? (dg.lair ? ' Ổ quái' : ` Tầng ${dg.floor}`) : ' Bản đồ']), this.coords]),
+      el('div', { class: 'minimap-cap' }, [el('span', {}, [el('kbd', { text: 'M' }), dg ? (dg.lair ? ' Ổ quái' : ` Tầng ${dg.floor}`) : ` ${w.layer && w.layer !== 'surface' ? LAYERS[w.layer].name : 'Bản đồ'}`]), this.coords]),
     ]);
     this.root.addEventListener('mousedown', (e) => e.stopPropagation());
     this.panel = new MapPanel(this, onClose, dg);
   }
+
+  /** C2S for the map (mapLayer); atlasPanels sets it. */
+  send: (m: C2S) => void = () => {};
 
   get scene(): MapScene {
     return this.sc;
@@ -203,7 +161,7 @@ export class Minimap {
     if (now - this.lastDraw < REDRAW_MS) return;
     this.lastDraw = now;
     const self = this.sc.self;
-    const zi = this.sc.dungeon || !zoneGrid(this.sc.world) ? null : ZONES[zoneOfTile(this.sc.world, Math.floor(self.x), Math.floor(self.y))];
+    const zi = this.sc.dungeon || !zoned(this.sc.world) ? null : ZONES[zoneOfTile(this.sc.world, Math.floor(self.x), Math.floor(self.y))];
     const ct = `${zi ? `${zi.icon} ` : ''}${Math.floor(self.x)}, ${Math.floor(self.y)}`;
     if (ct !== this.coordText) {
       this.coordText = ct;
@@ -222,7 +180,7 @@ export class Minimap {
     const w = this.sc.world;
     const ppt = this.sc.dungeon ? (D / (Math.max(w.w, w.h) * Math.SQRT2)) * 1.0 : MINI_PPT * dpr;
     const cam: Cam = this.sc.dungeon ? { cx: w.w / 2, cy: w.h / 2, ppt, W: D, H: D } : { cx: self.x, cy: self.y, ppt, W: D, H: D };
-    this.drawStatic(g, cam, dpr, false, now, null);
+    this.drawStatic(g, cam, dpr, false, now, null, this.live);
     this.drawDynamic(g, cam, dpr, false, now);
   }
 
@@ -231,60 +189,30 @@ export class Minimap {
     return !!this.sc.world.room;
   }
 
-  /** Has the player (or the town) seen this tile? */
-  private seen(x: number, y: number): boolean {
-    const a = this.scene.atlas;
-    return !a || getBit(a.explored, Math.floor(y / EXPLORE_CELL) * Math.ceil(this.scene.world.w / EXPLORE_CELL) + Math.floor(x / EXPLORE_CELL));
-  }
-
-  /** The fog canvas (one px per explore cell; unexplored = dark), rebuilt when atlas.version changes. */
-  fogCanvas(): HTMLCanvasElement | null {
-    const a = this.sc.atlas;
-    if (!a || this.sc.dungeon || !a.cellsW) return null;
-    if (this.fog && this.fogVersion === a.version) return this.fog;
-    const c = this.fog ?? document.createElement('canvas');
-    const cw = a.cellsW;
-    const ch = a.cellsH || a.cellsW;
-    c.width = cw;
-    c.height = ch;
-    const g = c.getContext('2d');
-    if (g) {
-      const img = g.createImageData(cw, ch);
-      for (let i = 0; i < cw * ch; i++) {
-        const o = i * 4;
-        img.data[o] = FOG_RGB[0];
-        img.data[o + 1] = FOG_RGB[1];
-        img.data[o + 2] = FOG_RGB[2];
-        img.data[o + 3] = getBit(a.explored, i) ? 0 : 236;
-      }
-      g.putImageData(img, 0, 0);
-    }
-    this.fog = c;
-    this.fogVersion = a.version;
-    return c;
-  }
-
   /**
    * Terrain, fog, claims, locations, lairs, gates, bridges, NPCs, quests, cores: everything that only changes with
    * atlas.version / landmarks / cores / the camera. hits (big map) collects the clickable markers.
    */
-  drawStatic(g: G, cam: Cam, dpr: number, full: boolean, now: number, hits: Hit[] | null): void {
-    const sc = this.sc;
+  drawStatic(g: G, cam: Cam, dpr: number, full: boolean, now: number, hits: Hit[] | null, src: MapSource, picked: string | null = null): void {
+    const sc = src.sc;
     const world = sc.world;
     const u = dpr;
     const cssPpt = cam.ppt / dpr;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
-    g.fillStyle = sc.dungeon ? '#0b0a10' : SEA;
+    const layer: LayerId | null = sc.dungeon ? null : (src.layer ?? (zoned(world) ? 'surface' : null));
+    g.fillStyle = sc.dungeon ? '#0b0a10' : LAYER_BG[layer ?? 'surface'];
     g.fillRect(0, 0, cam.W, cam.H);
     g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = cssPpt > basePx(world) ? 'low' : 'high';
+    g.imageSmoothingQuality = cssPpt > src.base.width / (src.win.x1 - src.win.x0) ? 'low' : 'high';
     worldMatrix(g, cam);
-    g.drawImage(this.base, 0, 0, world.w, world.h);
-    const fog = this.fogCanvas();
-    if (fog) {
+    const win = src.win;
+    g.drawImage(src.base, win.x0, win.y0, win.x1 - win.x0, win.y1 - win.y0);
+    const known = sc.dungeon ? null : (sc.atlas ?? null);
+    if (known && src.known) {
+      const fog = src.fog.canvas(known.explored, known.version);
       g.imageSmoothingQuality = 'high';
-      g.drawImage(fog, 0, 0, fog.width * EXPLORE_CELL, fog.height * EXPLORE_CELL);
+      g.drawImage(fog, win.x0, win.y0, fog.width * EXPLORE_CELL, fog.height * EXPLORE_CELL);
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.lineJoin = 'round';
@@ -298,8 +226,14 @@ export class Minimap {
     }
     const atlas = sc.atlas ?? null;
     /** p: priority when labels collide (higher wins; lower ones are skipped). */
-    const labels: { x: number; y: number; t: string; sub?: string; color: string; size: number; p?: number }[] = [];
-    if (zoneGrid(world)) drawZoneOverlay(g, cam, u, full, cssPpt, world, labels);
+    const labels: Label[] = [];
+    if (layer && zoned(world)) drawZones(g, cam, u, full, cssPpt, layer, mapPrefs.land, labels, hits);
+    if (full && atlas && layer && mapPrefs.routes) {
+      const ws = [...atlas.locations.values()].filter((l) => l.kind === 'waystone' && sc.zone.attuned.has(zoneAt(l.x + 0.5, l.y + 0.5, world.w, world.h)));
+      for (const [i, j] of spanning(ws)) routeLine(g, X(ws[i].x + 0.5, ws[i].y + 0.5), Y(ws[i].x + 0.5, ws[i].y + 0.5), X(ws[j].x + 0.5, ws[j].y + 0.5), Y(ws[j].x + 0.5, ws[j].y + 0.5), u);
+    }
+    const seen = (x: number, y: number) => seenTile(src, x, y);
+    if (full) drawBuildings(g, cam, u, cssPpt, world.sites, seen, picked, labels, hits);
 
     // Own core: claim circle; days 1..EARLY_DAYS also the safe ring.
     const home = sc.home;
@@ -346,7 +280,7 @@ export class Minimap {
     }
 
     // Locations: icons (always) and labels (by rank vs zoom).
-    const minRank = !full ? 6 : cssPpt < 1.4 ? 4 : cssPpt < 2.4 ? 3 : cssPpt < 4.5 ? 2 : cssPpt < 7 ? 1 : 0;
+    const minRank = !full ? 6 : cssPpt < 0.9 ? 5 : cssPpt < 1.4 ? 4 : cssPpt < 2.4 ? 3 : cssPpt < 4.5 ? 2 : cssPpt < 7 ? 1 : 0;
     if (atlas) {
       const locs = [...atlas.locations.values()].sort((a, b) => LOCATION_KINDS[a.kind].rank - LOCATION_KINDS[b.kind].rank);
       for (const loc of locs) {
@@ -358,6 +292,8 @@ export class Minimap {
         // Districts and small places only when zoomed in enough on the minimap.
         if (!full && kd.rank < 3 && cssPpt < 2.5) continue;
         if (full && loc.kind === 'district' && cssPpt < 1.8) continue;
+        // The whole surface in one view: cities, waystones and the big places only.
+        if (full && cssPpt < 0.9 && kd.rank < 4 && loc.kind !== 'waystone') continue;
         const size = (full ? 10 + kd.rank * 2.2 + Math.min(6, cssPpt) : 8 + kd.rank * 1.4) * u;
         if (full && (kd.rank >= 3 || cssPpt >= 3)) {
           // Area of the place.
@@ -390,21 +326,10 @@ export class Minimap {
         }
       }
 
-      // Buildings you can enter (zoomed in, explored ground only): a small roof, the name closer still.
+      // People outdoors (zoomed in); those in a house are listed with it.
       if (full && cssPpt >= 6) {
-        for (const b of world.sites) {
-          const bx = X(b.x + b.w / 2, b.y + b.h / 2);
-          const by = Y(b.x + b.w / 2, b.y + b.h / 2);
-          if (!onCanvas(cam, bx, by, 40 * u) || !this.seen(b.apron.x, b.apron.y)) continue;
-          const s = Math.min(9, 3 + cssPpt * 0.5) * u;
-          houseGlyph(g, bx, by, s, '#c9a27c', 'rgba(20,14,8,0.8)', u * 0.8);
-          if (cssPpt >= 9) labels.push({ x: bx, y: by - s * 0.9, t: b.name, color: '#efd9b8', size: 10 * u, p: 4 });
-        }
-      }
-
-      // NPCs (zoomed in).
-      if (full && cssPpt >= 4) {
         for (const n of atlas.npcs.values()) {
+          if (n.at && !n.mark) continue;
           const nx = X(n.x, n.y);
           const ny = Y(n.x, n.y);
           if (!onCanvas(cam, nx, ny, 20 * u)) continue;
@@ -419,7 +344,7 @@ export class Minimap {
           emoji(g, NPC_ROLES[n.role]?.icon ?? '🙂', nx, ny, r * 1.5);
           if (n.mark) emoji(g, n.mark === 'offer' ? '❗' : '❓', nx + r, ny - r * 1.3, 11 * u);
           if (hits) hits.push({ x: nx, y: ny, r: r + 2 * u, kind: 'npc', id: n.id });
-          if (cssPpt >= 7 && !(n.at && cssPpt >= 9)) labels.push({ x: nx, y: ny + r + 10 * u, t: n.name, color: '#cfe6ff', size: 10 * u, p: 5 });
+          if (cssPpt >= 9 && !n.at) labels.push({ x: nx, y: ny + r + 10 * u, t: n.name, color: '#cfe6ff', size: 10 * u, p: 5 });
         }
       }
 
@@ -437,6 +362,8 @@ export class Minimap {
         }
       }
     }
+
+    if (atlas?.links) drawLinks(g, cam, u, full, cssPpt, atlas.links.values(), sc.zone.level, labels, hits);
 
     // Boss lair and dungeon gates (a cleared lair's permanent gate sits by the lair: only the admin / old gates here).
     for (const lm of sc.landmarks.values()) {
@@ -458,15 +385,17 @@ export class Minimap {
         // World event (agent W, events.ts): red pulse + its icon, name / timer / monsters left on the big map.
         const s = (full ? 22 : 12) * u;
         const pulse = 0.55 + 0.25 * Math.sin(now * 0.006);
-        g.fillStyle = `rgba(255,70,50,${pulse.toFixed(2)})`;
+        // A caravan on its way is no danger: gold and still, until somebody attacks it.
+        const calm = lm.dip === 'caravan' && !lm.total;
+        g.fillStyle = calm ? 'rgba(235,190,90,0.6)' : `rgba(255,70,50,${pulse.toFixed(2)})`;
         g.beginPath();
         g.arc(cx, cy, s * 0.62, 0, Math.PI * 2);
         g.fill();
         emoji(g, [...lm.name][0] ?? '!', cx, cy, s * 0.8);
         if (full) {
           const left = lm.left !== undefined && lm.total ? ` · còn ${lm.left}/${lm.total}` : '';
-          labels.push({ x: cx, y: cy + s * 0.5 + 12 * u, t: lm.name, color: '#ffb0a0', size: 11 * u, p: 80 });
-          text(g, `⏳ ${clockText(gateLeft(sc, lm, now))}${left}`, cx, cy + s * 0.5 + 25 * u, '#ffd0c0', 10 * u, 700);
+          labels.push({ x: cx, y: cy + s * 0.5 + 12 * u, t: lm.name, color: calm ? '#ffe0a0' : '#ffb0a0', size: 11 * u, p: 80 });
+          text(g, `⏳ ${calm ? 'tới nơi sau ' : ''}${clockText(gateLeft(sc, lm, now))}${left}`, cx, cy + s * 0.5 + 25 * u, calm ? '#f0dcb0' : '#ffd0c0', 10 * u, 700);
         }
         continue;
       }
@@ -493,14 +422,15 @@ export class Minimap {
     }
 
     // Quest markers: active → target, ready → giver.
-    if (atlas) {
+    if (atlas && (mapPrefs.quests || !full)) {
       for (const q of atlas.quests) {
-        const p = questMarkPos(q, atlas);
+        const p = questMarkOn(q, atlas, layer, sc.self);
         if (!p) continue;
         const qx = X(p.x + 0.5, p.y + 0.5);
         const qy = Y(p.x + 0.5, p.y + 0.5);
         if (!onCanvas(cam, qx, qy, 20 * u)) continue;
         questGlyph(g, qx, qy - (full ? 14 : 7) * u, (full ? 9 : 5) * u, u, q.status === 'ready');
+        if (full && p.link) labels.push({ x: qx, y: qy - 28 * u, t: `Lối tới: ${q.title}`, color: '#ffe08a', size: 11 * u, p: 85 });
       }
     }
 
@@ -519,8 +449,7 @@ export class Minimap {
   }
 
   /** Players, yourself, discovered treasures and pulses (every redraw). */
-  drawDynamic(g: G, cam: Cam, dpr: number, full: boolean, now: number): void {
-    const sc = this.sc;
+  drawDynamic(g: G, cam: Cam, dpr: number, full: boolean, now: number, sc: MapScene = this.sc): void {
     const u = dpr;
     g.setTransform(1, 0, 0, 1, 0, 0);
     const X = (x: number, y: number) => sx(cam, x, y);
@@ -650,19 +579,14 @@ export class Minimap {
   }
 }
 
-function onCanvas(c: Cam, x: number, y: number, m: number): boolean {
-  return x > -m && y > -m && x < c.W + m && y < c.H + m;
+/** Has the player (or the town) seen this tile? */
+function seenTile(src: MapSource, x: number, y: number): boolean {
+  const a = src.sc.atlas;
+  return !a || getBit(a.explored, Math.floor(y / EXPLORE_CELL) * Math.ceil(src.sc.world.w / EXPLORE_CELL) + Math.floor(x / EXPLORE_CELL));
 }
 
 /** Where a quest's map marker goes: active → its target, ready → its giver. */
-export function questMarkPos(q: QuestView, atlas: ClientAtlas): { x: number; y: number } | null {
-  if (q.status === 'ready') {
-    const n = atlas.npcs.get(q.giver);
-    return n ? { x: Math.floor(n.x), y: Math.floor(n.y) } : q.tx !== undefined && q.ty !== undefined ? { x: q.tx, y: q.ty } : null;
-  }
-  if (q.status !== 'active') return null;
-  return q.tx !== undefined && q.ty !== undefined ? { x: q.tx, y: q.ty } : null;
-}
+export const questMarkPos = questSpot;
 
 // ---------------------------------------------------------------- big map panel
 
@@ -671,8 +595,9 @@ export class MapPanel extends Panel {
   readonly canvas: HTMLCanvasElement = el('canvas', { class: 'bigmap-canvas' });
   private readonly stage = el('div', { class: 'bigmap-stage' });
   private readonly top = el('div', { class: 'bigmap-top' });
-  private readonly hover = el('div', { class: 'bigmap-hover' });
+  private readonly hover = el('div', { class: 'bigmap-hover hidden' });
   private readonly card = el('div', { class: 'map-card hidden' });
+  private readonly city = el('div', { class: 'map-city hidden' });
   private readonly legendBox: HTMLElement;
   private readonly cache = document.createElement('canvas');
   private readonly cam: Cam = { cx: 0, cy: 0, ppt: 3, W: 1, H: 1 };
@@ -688,6 +613,20 @@ export class MapPanel extends Panel {
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private drag: { x: number; y: number; moved: boolean } | null = null;
   private pinch: { d: number } | null = null;
+  // ---- layers
+  /** The map has layers: overview, rail, breadcrumb. */
+  private readonly deep: boolean;
+  private overview = false;
+  private readonly world = new Overview();
+  private readonly crumbs = new Crumbs();
+  private readonly rail = new LayerRail((l) => (l ? this.openLayer(l) : this.openWorld()));
+  private readonly quests: QuestList;
+  private view: LayerId | null;
+  /** Fit this rectangle once the canvas has its size. */
+  private pendingFit: Rect | null = null;
+  private citySig = '';
+  /** Settlement whose directory the player closed / opened by hand. */
+  private cityShut: string | null = null;
 
   constructor(
     private readonly mm: Minimap,
@@ -695,7 +634,10 @@ export class MapPanel extends Panel {
     dg: DungeonView | null,
   ) {
     super(dg ? (dg.lair ? `🗺️ ${dg.lair.name}` : `🗺️ Hầm ngục · Tầng ${dg.floor}/${DUNGEON_FLOORS}`) : '🗺️ Bản đồ', 'panel-map', onClose);
-    this.legendBox = el('div', { class: 'map-legend hidden' }, dg ? dungeonLegend() : legend());
+    this.deep = layered(mm.scene);
+    this.view = mm.live.layer;
+    this.quests = new QuestList((p) => this.focus(p.x, p.y), window.innerWidth < 760);
+    this.legendBox = el('div', { class: 'map-legend hidden' }, dg ? dungeonLegend() : legend(() => (this.camDirty = true)));
     const btn = (text: string, title: string, fn: () => void) => {
       const b = el('button', { class: 'bigmap-btn', text, title, onclick: fn });
       b.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -704,13 +646,24 @@ export class MapPanel extends Panel {
     const tools = el('div', { class: 'bigmap-tools' }, [
       btn('＋', 'Phóng to', () => this.zoomBy(1.4)),
       btn('－', 'Thu nhỏ', () => this.zoomBy(1 / 1.4)),
-      btn('⤢', 'Cả thế giới', () => this.fit()),
-      btn('◎', 'Về chỗ bạn', () => this.centerOn(this.mm.scene.self.x, this.mm.scene.self.y)),
-      btn('📖', 'Chú thích', () => this.legendBox.classList.toggle('hidden')),
+      btn('⤢', this.deep ? 'Cả tầng này' : 'Cả thế giới', () => this.fit()),
+      btn('◎', 'Về chỗ bạn', () => this.focus(this.mm.scene.self.x, this.mm.scene.self.y)),
+      btn('📖', 'Chú thích, bật tắt lớp hiển thị', () => this.legendBox.classList.toggle('hidden')),
     ]);
-    this.stage.append(this.canvas, this.top, this.hover, tools, this.legendBox, this.card);
+    this.stage.append(this.canvas, this.hover, tools, this.city, this.legendBox, this.card);
+    if (this.deep) {
+      this.stage.append(this.rail.root, this.quests.root);
+      this.stage.classList.add('layered');
+      this.body.append(this.crumbs.root);
+    } else this.stage.append(this.top);
     this.body.append(this.stage);
     this.bindInput();
+  }
+
+  /** What is drawn: the layer picked in the rail. */
+  private get src(): MapSource {
+    const live = this.mm.live;
+    return !this.deep || !this.view || this.view === live.layer ? live : layerSource(this.mm.scene, this.view);
   }
 
   override show(): void {
@@ -735,8 +688,39 @@ export class MapPanel extends Panel {
     if (force) this.camDirty = true;
   }
 
+  // ---------------------------------------------------------------- levels: world > layer > region > city
+
+  openWorld(): void {
+    if (!this.deep) return;
+    this.overview = true;
+    this.world.hover = null;
+    this.closeCard();
+    this.camDirty = true;
+    this.staticSig = '';
+  }
+
+  openLayer(l: LayerId): void {
+    this.setView(l);
+    this.fitRect(layerRect(l));
+  }
+
+  openZone(z: ZoneId): void {
+    this.setView(layerOfZone(z));
+    this.fitRect(zoneRect(z));
+  }
+
+  private setView(l: LayerId): void {
+    if (this.overview || this.view !== l) this.closeCard();
+    this.overview = false;
+    this.view = l;
+    this.staticSig = '';
+    this.hover.classList.add('hidden');
+    this.camDirty = true;
+  }
+
   /** Center on a tile (and zoom in a little if far out). */
   centerOn(x: number, y: number, ppt?: number): void {
+    this.pendingFit = null;
     this.cam.cx = x;
     this.cam.cy = y;
     if (ppt) this.cam.ppt = ppt * dpr();
@@ -744,27 +728,58 @@ export class MapPanel extends Panel {
     this.camDirty = true;
   }
 
-  /** Open centered on (x, y) at a readable zoom (quest log 📍). */
+  /** Open centered on (x, y), on its layer, at a readable zoom (quest log 📍). */
   focus(x: number, y: number): void {
+    const l = this.deep ? layerAt(x, y) : null;
+    if (l) this.setView(l);
     this.positioned = true;
     this.centerOn(x, y, Math.max(4, this.cam.ppt / dpr()));
   }
 
+  private fitRect(r: Rect): void {
+    this.positioned = true;
+    this.pendingFit = r;
+    this.camDirty = true;
+    if (this.cam.W > 50) this.applyFit();
+  }
+  private applyFit(): void {
+    const r = this.pendingFit;
+    if (!r) return;
+    this.pendingFit = null;
+    this.cam.cx = (r.x0 + r.x1) / 2;
+    this.cam.cy = (r.y0 + r.y1) / 2;
+    this.cam.ppt = Math.max(this.minPpt(), Math.min(MAX_PPT * dpr(), this.fitPpt(r) * 0.98));
+  }
+  /** Zoom at which a rectangle, turned 45°, fills the canvas. */
+  private fitPpt(r: Rect): number {
+    return Math.min(this.cam.W, this.cam.H) / ((r.x1 - r.x0 + r.y1 - r.y0) * Math.SQRT1_2);
+  }
+
   private minPpt(): number {
-    const w = this.mm.scene.world;
-    const fit = Math.min(this.cam.W, this.cam.H) / (Math.max(w.w, w.h) * Math.SQRT2);
-    return Math.min(fit, MIN_PPT_CAP * dpr());
+    return Math.min(this.fitPpt(this.src.win), MIN_PPT_CAP * dpr());
   }
 
   private fit(): void {
-    const w = this.mm.scene.world;
-    this.cam.cx = w.w / 2;
-    this.cam.cy = w.h / 2;
+    if (this.overview) return;
+    const r = this.src.win;
+    this.cam.cx = (r.x0 + r.x1) / 2;
+    this.cam.cy = (r.y0 + r.y1) / 2;
     this.cam.ppt = this.minPpt() || 1;
     this.camDirty = true;
   }
 
   private zoomBy(f: number, px = this.cam.W / 2, py = this.cam.H / 2): void {
+    if (this.overview) {
+      // zooming into the overview opens the region under the pointer
+      const o = f > 1 ? (this.world.hit(px, py) ?? null) : null;
+      if (o) this.openZone(o.zone);
+      return;
+    }
+    if (this.deep && f < 1 && this.cam.ppt <= this.minPpt() * 1.001) {
+      if (++this.outTicks >= 4) this.openWorld();
+      return;
+    }
+    this.outTicks = 0;
     const before = toWorld(this.cam, px, py);
     this.cam.ppt = Math.max(this.minPpt(), Math.min(MAX_PPT * dpr(), this.cam.ppt * f));
     const after = toWorld(this.cam, px, py);
@@ -773,11 +788,13 @@ export class MapPanel extends Panel {
     this.clampCam();
     this.camDirty = true;
   }
+  /** Zoom-out steps past the whole layer: a few more lead to the world overview. */
+  private outTicks = 0;
 
   private clampCam(): void {
-    const w = this.mm.scene.world;
-    this.cam.cx = Math.max(0, Math.min(w.w, this.cam.cx));
-    this.cam.cy = Math.max(0, Math.min(w.h, this.cam.cy));
+    const r = this.src.win;
+    this.cam.cx = Math.max(r.x0, Math.min(r.x1, this.cam.cx));
+    this.cam.cy = Math.max(r.y0, Math.min(r.y1, this.cam.cy));
   }
 
   private bindInput(): void {
@@ -864,31 +881,47 @@ export class MapPanel extends Panel {
   }
 
   private hoverAt(px: number, py: number): void {
+    if (this.overview) {
+      const o = this.world.hit(px, py);
+      this.canvas.style.cursor = o ? 'pointer' : 'default';
+      if (o?.zone !== this.world.hover?.zone) {
+        this.world.hover = o;
+        this.camDirty = true;
+        this.staticSig = '';
+      }
+      this.hover.textContent = o ? this.world.describe(o, this.mm.scene) : '';
+      this.hover.classList.toggle('hidden', !o);
+      return;
+    }
     const h = this.hitAt(px, py);
     this.canvas.style.cursor = h ? 'pointer' : 'grab';
-    const s = this.mm.scene;
+    const s = this.src.sc;
     const a = s.atlas;
-    if (!a || s.dungeon) {
-      this.hover.classList.add('hidden');
-      return;
-    }
     const w = toWorld(this.cam, px, py);
-    if (w.x < 0 || w.y < 0 || w.x >= s.world.w || w.y >= s.world.h) {
+    const r = this.src.win;
+    if (!a || s.dungeon || w.x < r.x0 || w.y < r.y0 || w.x >= r.x1 || w.y >= r.y1) {
       this.hover.classList.add('hidden');
       return;
     }
-    const ci = Math.floor(w.y / EXPLORE_CELL) * a.cellsW + Math.floor(w.x / EXPLORE_CELL);
-    const known = getBit(a.explored, ci);
-    const rg = REGIONS[regionAt(a.regions, a.cellsW, w.x, w.y)];
-    let t = known ? `${rg.icon} ${rg.name}` : '❔ Chưa khám phá';
-    if (h) t = this.hitName(h) ?? t;
+    const upper = !this.src.layer || this.src.layer === 'surface';
+    const place = upper && a.regions ? REGIONS[regionAt(a.regions, a.cellsW, w.x, w.y)] : ZONES[zoneAt(w.x, w.y, s.world.w, s.world.h)];
+    const t = (h && this.hitName(h)) ?? (seenTile(this.src, w.x, w.y) ? `${place.icon} ${place.name}` : '❔ Chưa khám phá');
     this.hover.textContent = `${t} · (${Math.floor(w.x)}, ${Math.floor(w.y)})`;
     this.hover.classList.remove('hidden');
   }
 
   private hitName(h: Hit): string | null {
-    const a = this.mm.scene.atlas;
+    const a = this.src.sc.atlas;
     if (!a) return null;
+    if (h.kind === 'zone') return `${ZONES[h.id as ZoneId].icon} ${ZONES[h.id as ZoneId].name}`;
+    if (h.kind === 'site') {
+      const b = this.src.sc.world.siteById.get(h.id);
+      return b ? `${b.name} · ${PURPOSES[b.purpose].name}` : null;
+    }
+    if (h.kind === 'link') {
+      const l = a.links?.get(h.id);
+      return l ? `${LINK_KINDS[l.kind].icon} ${LINK_KINDS[l.kind].name} → ${l.to || ZONES[linkZone(l)].name}` : null;
+    }
     if (h.kind === 'loc') {
       const l = a.locations.get(h.id);
       return l ? `${LOCATION_KINDS[l.kind]?.icon ?? ''} ${l.name}` : null;
@@ -902,17 +935,25 @@ export class MapPanel extends Panel {
   }
 
   private clickAt(px: number, py: number): void {
-    const h = this.hitAt(px, py);
-    if (!h) {
-      this.closeCard();
+    if (this.overview) {
+      const o = this.world.hit(px, py);
+      if (o) this.openZone(o.zone);
       return;
     }
-    this.selected = { kind: h.kind, id: h.id };
+    const h = this.hitAt(px, py);
+    if (h) this.select(h.kind, h.id);
+    else this.closeCard();
+  }
+
+  private select(kind: Hit['kind'], id: string): void {
+    this.selected = { kind, id };
     this.cardSig = '';
+    this.staticSig = '';
     this.renderCard();
   }
 
   private closeCard(): void {
+    if (this.selected?.kind === 'site') this.staticSig = '';
     this.selected = null;
     this.cardSig = '';
     this.card.classList.add('hidden');
@@ -935,65 +976,159 @@ export class MapPanel extends Panel {
         this.fit();
       }
       this.camDirty = true;
+      this.staticSig = '';
     }
     this.cam.W = W;
     this.cam.H = H;
-    if (this.cam.ppt < this.minPpt()) this.cam.ppt = this.minPpt();
-    const a = s.atlas;
-    let lmSig = '';
-    for (const lm of s.landmarks.values()) lmSig += `${lm.id}${lm.active ? 1 : 0}${lm.reached ?? ''},`;
-    const coreSig = `${s.world.cores.size}|${s.townId}|${s.time.day <= EARLY_DAYS}`;
-    const sig = `${a?.version ?? -1}|${this.cam.cx.toFixed(2)},${this.cam.cy.toFixed(2)},${this.cam.ppt.toFixed(3)}|${W}x${H}|${lmSig}|${coreSig}`;
+    this.applyFit();
+    if (!this.overview && this.cam.ppt < this.minPpt()) this.cam.ppt = this.minPpt();
+    if (this.deep) wantLayers(this.overview ? reachable(s) : [this.view ?? 'surface'], this.mm.live.layer, (m) => this.mm.send(m));
     const g = this.canvas.getContext('2d');
     const cg = this.cache.getContext('2d');
     if (!g || !cg) return;
+    if (this.overview) this.drawWorld(g, cg, d, now);
+    else this.drawLayer(g, cg, d, now);
+    this.camDirty = false;
+    this.renderNav();
+    if (this.selected) this.renderCard();
+  }
+
+  private drawWorld(g: G, cg: G, d: number, now: number): void {
+    const s = this.mm.scene;
+    const layer = layerAt(s.self.x, s.self.y);
+    const sig = `w|${dataVersion}|${s.atlas?.version}|${layer}|${s.zone.level}|${s.zone.attuned.size}|${prefSig()}|${this.world.hover?.zone}|${this.cam.W}x${this.cam.H}`;
+    if (sig !== this.staticSig) {
+      this.staticSig = sig;
+      this.world.draw(cg, this.cam.W, this.cam.H, d, s);
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(this.cache, 0, 0);
+    this.world.drawSelf(g, d, s, now);
+  }
+
+  private drawLayer(g: G, cg: G, d: number, now: number): void {
+    const src = this.src;
+    const s = src.sc;
+    let lmSig = '';
+    for (const lm of s.landmarks.values()) lmSig += `${lm.id}${lm.active ? 1 : 0}${lm.reached ?? ''},`;
+    const coreSig = `${s.world.cores.size}|${s.townId}|${s.time.day <= EARLY_DAYS}|${s.zone.level}|${s.zone.attuned.size}`;
+    const sig = `${src.layer}|${dataVersion}|${prefSig()}|${s.atlas?.version ?? -1}|${this.mm.scene.atlas?.version}|${this.cam.cx.toFixed(2)},${this.cam.cy.toFixed(2)},${this.cam.ppt.toFixed(3)}|${this.cam.W}x${this.cam.H}|${lmSig}|${coreSig}`;
     // Gate countdowns tick: refresh the static layer every few seconds anyway.
     if (sig !== this.staticSig || now - this.staticAt > 3000) {
       this.staticSig = sig;
       this.staticAt = now;
       this.hits = [];
-      this.mm.drawStatic(cg, this.cam, d, true, now, this.hits);
+      this.mm.drawStatic(cg, this.cam, d, true, now, this.hits, src, this.selected?.kind === 'site' ? this.selected.id : null);
+      if (!src.known) text(cg, 'Bạn chưa có bản đồ của tầng này', this.cam.W / 2, this.cam.H - 60 * d, '#f0e4c8', 14 * d, 700);
     }
-    this.camDirty = false;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.drawImage(this.cache, 0, 0);
-    this.mm.drawDynamic(g, this.cam, d, true, now);
-    this.renderTop();
-    if (this.selected) this.renderCard();
+    this.mm.drawDynamic(g, this.cam, d, true, now, s);
   }
 
-  /** Region name, position, day, places known (top bar). */
+  /** Breadcrumb, rail, quest list, city directory. */
+  private renderNav(): void {
+    this.stage.classList.toggle('overview', this.overview);
+    if (!this.deep) {
+      this.renderTop();
+      this.renderCity(null);
+      return;
+    }
+    const live = this.mm.scene;
+    const list: Crumb[] = [{ text: '🌐 Thế giới', go: () => this.openWorld() }];
+    let city: MapLocation | null = null;
+    if (!this.overview) {
+      const src = this.src;
+      const L = LAYERS[src.layer ?? 'surface'];
+      const z = ZONES[zoneAt(this.cam.cx, this.cam.cy, src.sc.world.w, src.sc.world.h)];
+      list.push({ text: `${L.icon} ${L.name}`, go: () => this.openLayer(L.id) });
+      if (src.sc.atlas && this.cam.ppt / dpr() >= CITY_PPT) city = cityAt(src.sc.atlas, this.cam.cx, this.cam.cy);
+      if (city || this.cam.ppt > this.minPpt() * 1.45) list.push({ text: `${z.icon} ${z.name}`, go: () => this.openZone(z.id) });
+      if (city) {
+        const c = city;
+        list.push({ text: `${LOCATION_KINDS[c.kind].icon} ${c.name}`, go: () => this.fitRect({ x0: c.x - c.r, y0: c.y - c.r, x1: c.x + c.r, y1: c.y + c.r }) });
+      }
+    }
+    this.crumbs.set(list, this.infoText());
+    this.rail.set(live, this.overview ? null : this.src.layer);
+    this.quests.set(live, `${dataVersion}|${live.atlas?.links?.size}`);
+    this.renderCity(city);
+  }
+
+  private renderCity(c: MapLocation | null): void {
+    const src = this.src;
+    const s = src.sc;
+    const a = s.atlas;
+    if (!c || !a) {
+      this.city.classList.add('hidden');
+      this.citySig = '';
+      this.cityShut = null;
+      return;
+    }
+    const narrow = this.stage.clientWidth < 760;
+    const open = narrow ? this.cityShut === c.id : this.cityShut !== c.id;
+    const picked = this.selected?.kind === 'site' ? this.selected.id : null;
+    const sig = `${c.id}|${open}|${a.version}|${Math.floor(s.time.t * 100)}|${picked}`;
+    this.city.classList.remove('hidden');
+    if (sig === this.citySig) return;
+    this.citySig = sig;
+    const scroll = this.city.scrollTop;
+    this.city.classList.toggle('shut', !open);
+    const flip = el('button', {
+      class: 'mapc-flip',
+      text: open ? '✕' : `📋 Nhà cửa ở ${c.name}`,
+      title: open ? 'Thu gọn' : 'Danh sách nhà và dịch vụ',
+      onclick: () => {
+        this.cityShut = open === narrow ? null : c.id;
+        this.citySig = '';
+        this.camDirty = true;
+      },
+    });
+    const rows = open
+      ? cityDirectory(c, a, s, s.world.sites, (x, y) => seenTile(src, x, y), picked, (b) => {
+          if (narrow) this.cityShut = null;
+          this.centerOn(b.x + b.w / 2, b.y + b.h / 2, Math.max(8, this.cam.ppt / dpr()));
+          this.select('site', b.id);
+        })
+      : [];
+    this.city.replaceChildren(flip, ...rows);
+    this.city.scrollTop = scroll;
+  }
+
+  private infoText(): string {
+    const s = this.mm.scene;
+    const a = this.overview ? s.atlas : this.src.sc.atlas;
+    const lairs = a ? [...a.lairs.values()] : [];
+    const cleared = lairs.filter((l) => l.status === 'cleared').length;
+    const parts = [`📍 (${Math.floor(s.self.x)}, ${Math.floor(s.self.y)})`, `Ngày ${s.time.day}`];
+    if (!this.overview && a) parts.push(`${a.locations.size} nơi đã biết`, `${lairs.length} ổ quái${cleared ? ` (${cleared} đã phá)` : ''}`);
+    return parts.join(' · ');
+  }
+
+  /** Dungeon and lair floors, old maps: one line on top. */
   private renderTop(): void {
     const s = this.mm.scene;
     const dg = s.dungeon;
     let t: string;
-    if (dg) {
-      if (dg.lair) t = `🕳️ ${dg.lair.name} · ${lairObjectiveText(dg.lair.objective)} · còn ${dg.left}/${dg.total}`;
-      else {
-        const last = dg.floor >= DUNGEON_FLOORS;
-        const state = dg.cleared ? (last ? '🏆 đã chinh phục' : `✔ cầu thang xuống tầng ${dg.floor + 1} đã mở`) : '👑 Chúa hầm ngục còn sống';
-        t = `⛓ Tầng ${dg.floor}/${DUNGEON_FLOORS} · quái còn ${dg.left}/${dg.total} · ${state}`;
-      }
-    } else {
-      const a = s.atlas;
-      const rg = a ? REGIONS[regionAt(a.regions, a.cellsW, s.self.x, s.self.y)] : null;
-      const known = a ? a.locations.size : 0;
-      const lairs = a ? [...a.lairs.values()] : [];
-      const cleared = lairs.filter((l) => l.status === 'cleared').length;
-      t = `${rg ? `${rg.icon} ${rg.name} · ` : ''}📍 (${Math.floor(s.self.x)}, ${Math.floor(s.self.y)}) · Ngày ${s.time.day} · ${known} nơi đã biết · ${lairs.length} ổ quái${cleared ? ` (${cleared} đã phá)` : ''}`;
+    if (!dg) t = this.infoText();
+    else if (dg.lair) t = `🕳️ ${dg.lair.name} · ${lairObjectiveText(dg.lair.objective)} · còn ${dg.left}/${dg.total}`;
+    else {
+      const last = dg.floor >= DUNGEON_FLOORS;
+      const state = dg.cleared ? (last ? '🏆 đã chinh phục' : `✔ cầu thang xuống tầng ${dg.floor + 1} đã mở`) : '👑 Chúa hầm ngục còn sống';
+      t = `⛓ Tầng ${dg.floor}/${DUNGEON_FLOORS} · quái còn ${dg.left}/${dg.total} · ${state}`;
     }
     if (t === this.topSig) return;
     this.topSig = t;
     this.top.textContent = t;
   }
 
-  /** The info card of the selected location / lair / NPC (re-rendered when its data changes). */
+  /** The info card of the selected marker (re-rendered when its data changes). */
   private renderCard(): void {
     const sel = this.selected;
-    const s = this.mm.scene;
+    const s = this.src.sc;
     const a = s.atlas;
     if (!sel || !a) return;
-    const sig = `${sel.kind}|${sel.id}|${a.version}|${currentGuide()?.id ?? ''}`;
+    const sig = `${sel.kind}|${sel.id}|${a.version}|${dataVersion}|${currentGuide()?.id ?? ""}|${sel.kind === 'site' ? Math.floor(s.time.t * 100) : ''}`;
     if (sig === this.cardSig) return;
     this.cardSig = sig;
     let content: HTMLElement[] | null = null;
@@ -1003,6 +1138,13 @@ export class MapPanel extends Panel {
     } else if (sel.kind === 'lair') {
       const l = a.lairs.get(sel.id);
       if (l) content = lairCard(l, a, s);
+    } else if (sel.kind === 'zone') content = zoneCard(sel.id as ZoneId, s, () => this.openZone(sel.id as ZoneId));
+    else if (sel.kind === 'link') {
+      const l = a.links?.get(sel.id);
+      if (l) content = linkCard(l, s, () => this.crossLink(l));
+    } else if (sel.kind === 'site') {
+      const b = s.world.siteById.get(sel.id);
+      if (b) content = siteCard(b, a, s);
     } else {
       const n = a.npcs.get(sel.id);
       if (n) content = npcCard(n, a, s);
@@ -1014,6 +1156,14 @@ export class MapPanel extends Panel {
     const close = el('button', { class: 'map-card-close', text: '✕', title: 'Đóng', onclick: () => this.closeCard() });
     this.card.replaceChildren(close, ...content);
     this.card.classList.remove('hidden');
+  }
+
+  /** The other end of a link: that very spot when it is known, else its region. */
+  private crossLink(l: LayerLink): void {
+    const z = linkZone(l);
+    const o = layerSource(this.mm.scene, layerOfZone(z)).sc.atlas?.links?.get(l.other);
+    if (o) this.focus(o.x, o.y);
+    else this.openZone(z);
   }
 }
 
@@ -1031,10 +1181,12 @@ function questsAt(a: ClientAtlas, locId: string, lairs: string[]): QuestView[] {
   return a.quests.filter((q) => {
     if (q.status === 'done') return false;
     if (q.target === locId || (q.target && lairs.includes(q.target))) return true;
-    const n = a.npcs.get(q.giver);
-    return !!n && n.loc === locId;
+    return npcsOf(q).some((id) => a.npcs.get(id)?.loc === locId);
   });
 }
+
+/** Who the player has to see about `q` now. */
+const npcsOf = (q: QuestView): string[] => (q.sides ? q.sides.map((o) => o.npc) : q.status === 'ready' ? turnInIds(q) : [q.giver]);
 
 function questLine(q: QuestView): HTMLElement {
   const st = q.status === 'offer' ? '❗ Có thể nhận' : q.status === 'ready' ? '❓ Xong, về trả' : `⏳ ${Math.min(q.progress, q.count)}/${q.count}`;
@@ -1063,7 +1215,7 @@ function locationCard(l: MapLocation, a: ClientAtlas, s: MapScene): HTMLElement[
     const p = a.locations.get(l.parent);
     if (p) out.push(row('Thuộc', p.name));
   }
-  if (zoneGrid(s.world)) {
+  if (zoned(s.world)) {
     const z = ZONES[zoneAt(l.x + 0.5, l.y + 0.5, s.world.w, s.world.h)];
     out.push(row('Vùng', `${z.icon} ${z.name} · cấp ${z.min}–${z.max}`));
     if (l.kind === 'waystone') {
@@ -1077,8 +1229,8 @@ function locationCard(l: MapLocation, a: ClientAtlas, s: MapScene): HTMLElement[
   }
   if (l.friendly) out.push(row('Người', '🤝 Có người sống sót', 'good'));
   if (l.hostile) out.push(row('Quái', '⚠ Nhiều quái', 'bad'));
-  const dist = Math.round(Math.hypot(l.x + 0.5 - s.self.x, l.y + 0.5 - s.self.y));
-  out.push(row('Cách bạn', `${dist} ô`));
+  if (l.faction) out.push(row('Thuộc về', `${FACTIONS[l.faction].icon} ${FACTIONS[l.faction].name}`));
+  out.push(wayRow(l, s));
   if (l.resources?.length) out.push(row('Tài nguyên', l.resources.join(', ')));
   const npcs = [...a.npcs.values()].filter((n) => n.loc === l.id);
   if (npcs.length) out.push(row('NPC', npcs.map((n) => `${NPC_ROLES[n.role]?.icon ?? ''} ${n.name}`).join(', ')));
@@ -1089,6 +1241,55 @@ function locationCard(l: MapLocation, a: ClientAtlas, s: MapScene): HTMLElement[
   if (l.desc) out.push(el('div', { class: 'map-card-desc', text: l.desc }));
   const led = currentGuide()?.id === l.id;
   out.push(el('button', { class: 'btn btn-small', type: 'button', text: led ? '✖ Bỏ dẫn đường' : '📍 Dẫn đường tới đây', onclick: () => setGuide(led ? null : l) }));
+  return out;
+}
+
+/** Distance on the same layer, else the first link to take. */
+function wayRow(p: { x: number; y: number }, s: MapScene): HTMLElement {
+  if (!layered(s) || layerAt(p.x, p.y) === layerAt(s.self.x, s.self.y)) return row('Cách bạn', `${Math.round(Math.hypot(p.x + 0.5 - s.self.x, p.y + 0.5 - s.self.y))} ô`);
+  const steps = route(s.self, p);
+  if (!steps?.length) return row('Lối đi', 'chưa biết');
+  return row('Lối đi', `${steps.map(stepText).join(', rồi ')}`);
+}
+
+function zoneCard(z: ZoneId, s: MapScene, zoom: () => void): HTMLElement[] {
+  const d = ZONES[z];
+  const f = factionOfZone(z);
+  const L = LAYERS[layerOfZone(z)];
+  const c = zoneCenters(z)[0];
+  const [x, y] = z === 'start' ? [LAYERS.surface.w / 2, LAYERS.surface.h / 2] : c;
+  const out: HTMLElement[] = [
+    cardHead(d.icon, d.name, `${L.icon} ${L.name}`),
+    row('Cấp', `${d.min}–${d.max}`),
+    row('Vào vùng', !d.gate ? 'Ai cũng vào được' : s.zone.level >= d.gate ? `✔ Cấp ${d.gate}` : `🔒 Cần cấp ${d.gate} (bạn cấp ${s.zone.level})`, s.zone.level >= d.gate ? 'good' : 'bad'),
+  ];
+  if (f) out.push(row('Thuộc về', `${FACTIONS[f].icon} ${FACTIONS[f].name}`), row('Người đứng đầu', FACTIONS[f].ruler));
+  if (f && FACTIONS[f].zones[0] === z) out.push(row('Kinh đô', FACTIONS[f].capital));
+  if (d.hazard !== 'none') out.push(row('Nguy hiểm', `${HAZARDS[d.hazard].icon} ${HAZARDS[d.hazard].name}`));
+  if (d.material) out.push(row('Nguyên liệu', `${ITEMS[d.material]?.icon ?? ''} ${ITEMS[d.material]?.name ?? ''}`));
+  if (d.boss) out.push(row('Chúa vùng', d.boss));
+  out.push(row('Cột dịch chuyển', s.zone.attuned.has(z) ? '✨ Đã kết nối' : 'Chưa kết nối', s.zone.attuned.has(z) ? 'good' : ''));
+  if (layered(s) && layerOfZone(z) !== layerAt(s.self.x, s.self.y)) out.push(wayRow({ x, y }, s));
+  out.push(el('button', { class: 'btn map-card-btn', text: '🔍 Phóng to vùng này', onclick: zoom }), el('div', { class: 'map-card-desc', text: d.desc }));
+  return out;
+}
+
+function linkCard(l: LayerLink, s: MapScene, cross: () => void): HTMLElement[] {
+  const v = linkRows(l, s.zone.level);
+  const other = LAYERS[layerOfZone(linkZone(l))];
+  return [cardHead(v.icon, v.name, v.sub), ...v.rows.map(([a, b, c]) => row(a, b, c)), wayRow(l, s), el('button', { class: 'btn map-card-btn', text: `${other.icon} Xem đầu bên kia`, onclick: cross })];
+}
+
+function siteCard(b: SiteBuilding, a: ClientAtlas, s: MapScene): HTMLElement[] {
+  const n = keeperOf(b, a);
+  const o = openNow(b.role, n, s);
+  const loc = a.locations.get(b.loc);
+  const out = [cardHead(b.role ? NPC_ROLES[b.role].icon : '🏠', b.name, `${PURPOSES[b.purpose].name}${loc ? ` · ${loc.name}` : ''}`)];
+  if (n) out.push(row('Người ở đây', `${n.name}, ${NPC_ROLES[n.role].name.toLowerCase()}`));
+  if (o) out.push(row('Phục vụ', o.note, o.open ? 'good' : 'bad'));
+  if (b.locked) out.push(row('Cửa', `🔒 Cần ${ITEMS[b.locked].icon} ${ITEMS[b.locked].name}`, 'bad'));
+  out.push(wayRow(b.apron, s), el('div', { class: 'map-card-desc', text: 'Đứng trước cửa bấm [[interact]] để vào.' }));
+  if (n) out.push(...a.quests.filter((q) => npcsOf(q).includes(n.id) && q.status !== 'done').map(questLine));
   return out;
 }
 
@@ -1125,7 +1326,7 @@ function npcCard(n: NpcState, a: ClientAtlas, s: MapScene): HTMLElement[] {
   const r = NPC_ROLES[n.role];
   const loc = a.locations.get(n.loc);
   const out = [cardHead(r?.icon ?? '🙂', n.name, `${r?.name ?? ''}${loc ? ` · ${loc.name}` : ''}`)];
-  const qs = a.quests.filter((q) => q.giver === n.id && q.status !== 'done');
+  const qs = a.quests.filter((q) => npcsOf(q).includes(n.id) && q.status !== 'done');
   if (qs.length) out.push(...qs.map(questLine));
   const at = n.at ? s.world.siteById.get(n.at) : undefined;
   out.push(el('div', { class: 'map-card-desc', text: at ? `Đang ở trong ${at.name}: vào nhà để gặp.` : 'Lại gần và bấm [[interact]] để nói chuyện.' }));
@@ -1155,16 +1356,29 @@ function swatch(rgb: RGB): HTMLElement {
 }
 const emo = (e: string) => el('span', { class: 'legend-ico legend-emoji', text: e });
 
-function legend(): HTMLElement[] {
+function legend(changed: () => void): HTMLElement[] {
   const fakeLair = (status: LairState['status'], claimable: boolean): LairState => ({ id: '', loc: '', name: '', theme: 'cave', x: 0, y: 0, danger: 3, objective: 'core', status, hidden: false, dungeon: null, inside: 0, claimable });
   const kinds = el(
     'div',
     { class: 'legend-kinds' },
     (Object.keys(LOCATION_KINDS) as LocationKind[]).map((k) => el('span', { title: LOCATION_KINDS[k].name }, [el('span', { class: 'legend-emoji', text: LOCATION_KINDS[k].icon }), LOCATION_KINDS[k].name])),
   );
+  const toggle = (k: keyof MapPrefs, label: string) => {
+    const box = el('input', { type: 'checkbox', checked: mapPrefs[k] });
+    box.addEventListener('change', () => {
+      setMapPref(k, box.checked);
+      changed();
+    });
+    return el('label', { class: 'legend-toggle' }, [box, label]);
+  };
   return [
+    el('h4', { text: 'Hiển thị' }),
+    toggle('land', 'Lãnh thổ các tộc'),
+    toggle('routes', 'Đường nối các cột dịch chuyển đã kết nối'),
+    toggle('quests', 'Mục tiêu nhiệm vụ'),
     el('h4', { text: 'Chú thích' }),
     legendRow(legendIcon((g, c, u) => selfArrow(g, c, c, -Math.PI / 4, 7 * u, u, 0, false)), 'Bạn'),
+    legendRow(legendIcon((g, c, u) => linkGlyph(g, c, c, 7 * u, u, { kind: 'cave' }, true)), 'Lối sang tầng khác', 'viền đỏ: chưa đủ cấp; [[interact]] ở gần để đi'),
     legendRow(
       legendIcon((g, c, u) => {
         g.fillStyle = MATE_HOUSE;
@@ -1179,7 +1393,7 @@ function legend(): HTMLElement[] {
       'người khác chỉ thấy khi ở gần',
     ),
     legendRow(legendIcon((g, c, u) => houseGlyph(g, c, c + 2 * u, 15 * u, OWN_HOUSE, 'rgba(20,14,8,0.9)', u)), 'Nhà của bạn', `vòng vàng: đất riêng ${HOME_CLAIM_RADIUS} ô`),
-    legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('active', false))), '☠️ Ổ quái', '💀 = mức nguy hiểm; E ở cửa để vào'),
+    legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('active', false))), '☠️ Ổ quái', '💀 = mức nguy hiểm; [[interact]] ở cửa để vào'),
     legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('cleared', false))), '⛓ Ổ đã phá', 'cổng hầm ngục mở mãi mãi'),
     legendRow(legendIcon((g, c, u) => lairGlyph(g, c, c, 7 * u, u, fakeLair('cleared', true))), '🎁 Thưởng đang chờ', 'về cửa ổ bấm [[interact]] để nhận'),
     legendRow(legendIcon((g, c, u) => questGlyph(g, c, c + 2 * u, 7 * u, u, false)), 'Mục tiêu nhiệm vụ', '❓ = về trả nhiệm vụ'),
@@ -1222,7 +1436,7 @@ function dungeonLegend(): HTMLElement[] {
     legendRow(legendIcon((g, c, u) => selfArrow(g, c, c, -Math.PI / 4, 7 * u, u, 0, false)), 'Bạn'),
     legendRow(legendIcon((g, c, u) => exitGlyph(g, c, c, 7.5 * u, u, 0)), '🌀 Lối ra', '[[interact]] (bấm 2 lần) để ra'),
     legendRow(legendIcon((g, c, u) => stairsGlyph(g, c, c, 7.5 * u, u, 0, false)), '🔒 Cầu thang (khóa)', 'hạ Chúa hầm ngục 👑 để mở'),
-    legendRow(legendIcon((g, c, u) => stairsGlyph(g, c, c, 7.5 * u, u, 0, true)), '⬇ Cầu thang (mở)', 'E để xuống tầng sau'),
+    legendRow(legendIcon((g, c, u) => stairsGlyph(g, c, c, 7.5 * u, u, 0, true)), '⬇ Cầu thang (mở)', '[[interact]] để xuống tầng sau'),
     el('h4', { text: 'Địa hình' }),
     el('div', { class: 'legend-terrain' }, [el('span', {}, [swatch(MAP_PAL[Terrain.DungeonFloor]), 'Sàn hầm']), el('span', {}, [swatch(MAP_PAL[Terrain.DungeonWall]), 'Tường'])]),
   ];
@@ -1260,25 +1474,6 @@ function lairGlyph(g: G, x: number, y: number, r: number, u: number, lr: LairSta
     g.stroke();
     emoji(g, '⛓', x + r * 0.85, y - r * 0.8, Math.max(9 * u, r * 1.1));
   } else emoji(g, '☠️', x, y, r * 1.45);
-}
-
-function questGlyph(g: G, x: number, y: number, r: number, u: number, ready: boolean): void {
-  g.fillStyle = ready ? '#4ab0e0' : GOLD;
-  g.strokeStyle = 'rgba(0,0,0,0.85)';
-  g.lineWidth = 1.4 * u;
-  g.beginPath();
-  g.moveTo(x, y - r);
-  g.lineTo(x + r * 0.8, y);
-  g.lineTo(x, y + r);
-  g.lineTo(x - r * 0.8, y);
-  g.closePath();
-  g.fill();
-  g.stroke();
-  g.fillStyle = '#1a1208';
-  g.font = `900 ${Math.round(r * 1.3)}px ${FONT}`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(ready ? '?' : '!', x, y + r * 0.05);
 }
 
 /** Dungeon gate: dark purple disc with a light rim and a pulse ring (now = 0: no pulse). */
@@ -1370,21 +1565,6 @@ function stairsGlyph(g: G, x: number, y: number, r: number, u: number, now: numb
   }
 }
 
-function emoji(g: G, ch: string, x: number, y: number, size: number): void {
-  g.drawImage(emojiSprite(ch), x - size / 2, y - size / 2, size, size);
-}
-
-function text(g: G, t: string, x: number, y: number, color: string, size: number, weight: number, align: CanvasTextAlign = 'center'): void {
-  g.font = `${weight} ${size}px ${FONT}`;
-  g.textBaseline = 'alphabetic';
-  g.textAlign = align;
-  g.lineWidth = size * 0.28;
-  g.strokeStyle = 'rgba(0,0,0,0.8)';
-  g.strokeText(t, x, y);
-  g.fillStyle = color;
-  g.fillText(t, x, y);
-}
-
 /** Little house: square body + roof, centered on (x, y), s = width. */
 function houseGlyph(g: G, x: number, y: number, s: number, fill: string, stroke: string, u: number): void {
   const w = s * 0.72;
@@ -1447,172 +1627,4 @@ function selfArrow(g: G, x: number, y: number, a: number, s: number, u: number, 
   g.strokeStyle = '#141414';
   g.lineWidth = 1.4 * u;
   g.stroke();
-}
-
-// ---------------------------------------------------------------- terrain base image
-
-/** Terrain at BASE_PX px per tile (MAP_PAL), with a little texture, water depth and mountain relief. */
-function renderTerrain(world: MapScene['world']): HTMLCanvasElement {
-  const W = world.w;
-  const H = world.h;
-  const K = basePx(world);
-  const zg = zoneGrid(world);
-  const c = document.createElement('canvas');
-  c.width = W * K;
-  c.height = H * K;
-  const g = c.getContext('2d');
-  if (!g) return c;
-  const img = g.createImageData(W * K, H * K);
-  const d = img.data;
-  const ter = world.terrain;
-  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? Terrain.Water : ter[y * W + x]);
-  const water = (x: number, y: number) => at(x, y) === Terrain.Water;
-  const shoreTint: RGB = [150, 200, 228];
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      const t = ter[i];
-      const zp = zg ? ZONES[ZONE_ORDER_IDS[zg[i]]].palette : 'start';
-      let rgb: RGB = t === Terrain.ZoneGate && zp === 'sky' ? PALETTES.sky.ground[Terrain.Sand] ?? [236, 226, 196] : ZONE_TERRAIN_MAP[t] ?? (zp !== 'start' ? PALETTES[zp].ground[t] : undefined) ?? MAP_PAL[t] ?? MAP_PAL[Terrain.Grass];
-      let shore = 0;
-      let relief = 1;
-      if (t === Terrain.Water) {
-        let near = 3;
-        for (let dy = -2; dy <= 2 && near > 1; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            if (!water(x + dx, y + dy)) near = Math.min(near, Math.max(Math.abs(dx), Math.abs(dy)));
-          }
-        }
-        if (near === 3) rgb = zp !== 'start' && PALETTES[zp].ground[Terrain.Water] ? darker(PALETTES[zp].ground[Terrain.Water]!) : DEEP_WATER;
-        else if (near === 1) shore = 0.22;
-        else shore = 0.08;
-      } else if (t === Terrain.Mountain) {
-        // Light from the top-left: brighter where the tile up-left is lower ground, darker below-right.
-        const ul = at(x - 1, y - 1) !== Terrain.Mountain;
-        const dr = at(x + 1, y + 1) !== Terrain.Mountain;
-        relief = ul ? 1.25 : dr ? 0.78 : 0.95 + world.hash[i] * 0.12;
-      }
-      const f0 = (0.95 + world.hash[i] * 0.1) * relief;
-      for (let py = 0; py < K; py++) {
-        for (let px = 0; px < K; px++) {
-          const n = tileHash(x * K + px, y * K + py);
-          let f = f0;
-          if (t === Terrain.Forest) f *= n < 0.3 ? 0.8 : 0.93 + n * 0.12;
-          else if (t === Terrain.Rocky || t === Terrain.Mountain) f *= n > 0.9 ? 1.18 : n < 0.15 ? 0.84 : 0.96 + n * 0.06;
-          else if (t === Terrain.Water || t === Terrain.Shallow) f *= 0.98 + n * 0.04;
-          else if (t === Terrain.Farmland) f *= (py + (x & 1)) % 2 ? 0.86 : 1.06;
-          else f *= 0.97 + n * 0.06;
-          let r = rgb[0] * f;
-          let gg = rgb[1] * f;
-          let b = rgb[2] * f;
-          if (shore) {
-            r += (shoreTint[0] - r) * shore;
-            gg += (shoreTint[1] - gg) * shore;
-            b += (shoreTint[2] - b) * shore;
-          }
-          const o = ((y * K + py) * W * K + x * K + px) * 4;
-          d[o] = r;
-          d[o + 1] = gg;
-          d[o + 2] = b;
-          d[o + 3] = 255;
-        }
-      }
-    }
-  }
-  g.putImageData(img, 0, 0);
-  return c;
-}
-
-
-
-function darker(c: RGB): RGB {
-  return [Math.round(c[0] * 0.78), Math.round(c[1] * 0.8), Math.round(c[2] * 0.85)];
-}
-
-/**
- * Zone borders and names (rework phase 5, zones.ts zoneAt): the start square, the eight ring sectors (rays between
- * them) and the celestial circle; big map labels "Rừng Xanh Thẳm 10–20" at each zone's middle.
- */
-function drawZoneOverlay(
-  g: G,
-  cam: Cam,
-  u: number,
-  full: boolean,
-  cssPpt: number,
-  world: { w: number; h: number },
-  labels: { x: number; y: number; t: string; sub?: string; color: string; size: number; p?: number }[],
-): void {
-  const W = world.w;
-  const H = world.h;
-  const cx = W / 2;
-  const cy = H / 2;
-  const half = (W * START_FRAC) / 2;
-  const R = CELESTIAL_RADIUS * W;
-  const X = (x: number, y: number) => sx(cam, x, y);
-  const Y = (x: number, y: number) => sy(cam, x, y);
-  const path = (pts: [number, number][], close = false) => {
-    g.beginPath();
-    pts.forEach(([x, y], i) => (i ? g.lineTo(X(x, y), Y(x, y)) : g.moveTo(X(x, y), Y(x, y))));
-    if (close) g.closePath();
-  };
-  const stroke = (color: string, w: number, dash: number[] = []) => {
-    g.setLineDash(dash.map((d) => d * u));
-    g.strokeStyle = 'rgba(0,0,0,0.55)';
-    g.lineWidth = (w + 2) * u;
-    g.stroke();
-    g.strokeStyle = color;
-    g.lineWidth = w * u;
-    g.stroke();
-    g.setLineDash([]);
-  };
-  const lw = full ? 1.6 : 1.1;
-  // Start square.
-  path([[cx - half, cy - half], [cx + half, cy - half], [cx + half, cy + half], [cx - half, cy + half]], true);
-  stroke('rgba(255,236,180,0.8)', lw);
-  // Sector rays (boundaries at 157.5° + 45° k, screen angle, y down) from the square to the circle.
-  for (let k = 0; k < 8; k++) {
-    const a = ((157.5 + 45 * k) * Math.PI) / 180;
-    const c = Math.cos(a);
-    const sn = Math.sin(a);
-    const t0 = half / Math.max(Math.abs(c), Math.abs(sn));
-    path([[cx + c * t0, cy + sn * t0], [cx + c * R, cy + sn * R]]);
-    stroke('rgba(255,236,180,0.65)', lw * 0.85, [6, 4]);
-  }
-  // Celestial circle.
-  const ring: [number, number][] = [];
-  for (let i = 0; i <= 128; i++) {
-    const a = (i / 128) * Math.PI * 2;
-    ring.push([cx + Math.cos(a) * R, cy + Math.sin(a) * (R * H) / W]);
-  }
-  path(ring);
-  stroke('rgba(190,215,255,0.75)', lw);
-  if (!full && cssPpt < 1) return;
-  // Names: ring sectors at their middle, the start zone near its top corner, the islands in the four corners.
-  const size = (full ? Math.max(12, Math.min(17, 10 + cssPpt * 2)) : 10) * u;
-  const put = (id: (typeof RING_ORDER)[number] | 'start' | 'celestial', x: number, y: number) => {
-    const z = ZONES[id];
-    const lx = X(x, y);
-    const ly = Y(x, y);
-    if (!onCanvas(cam, lx, ly, 80 * u)) return;
-    labels.push({ x: lx, y: ly, t: `${z.icon} ${z.name} ${z.min}–${z.max}`, color: tintText(z.color), size, p: 90 });
-    if (full && z.gate) labels.push({ x: lx, y: ly + size * 1.15, t: `⛩️ cổng cấp ${z.gate}`, color: '#e8dcc0', size: size * 0.72, p: 88 });
-  };
-  RING_ORDER.forEach((id, k) => {
-    const a = ((180 + 45 * k) * Math.PI) / 180;
-    const c = Math.cos(a);
-    const sn = Math.sin(a);
-    const t0 = half / Math.max(Math.abs(c), Math.abs(sn));
-    const t = (t0 + R) / 2;
-    put(id, cx + c * t, cy + sn * t);
-  });
-  put('start', cx - half * 0.72, cy - half * 0.72);
-  const k = W * 0.07;
-  for (const [x, y] of [[k, k], [W - k, H - k], [W - k, k], [k, H - k]] as const) put('celestial', x, y);
-}
-
-/** A readable light label color from a zone color. */
-function tintText(hex: string): string {
-  const n = parseInt(hex.slice(1), 16);
-  const mix = (v: number) => Math.round(v + (255 - v) * 0.55);
-  return `rgb(${mix((n >> 16) & 255)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
 }

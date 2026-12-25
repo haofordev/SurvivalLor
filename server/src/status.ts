@@ -13,7 +13,10 @@
  * - A shield (Player.shield) absorbs monster hits and damage over time; a new one keeps the larger amount and the later end.
  * - Stealth: monsters except bosses lose the player. It ends on a normal attack or a skill that harms monsters, which hits × (1 + power).
  */
+import { submerged } from './breath';
 import {
+  MONSTERS,
+  UNDERWATER_BURN,
   BOSS_CC_MULT,
   BOSS_STUN_AS_SLOW,
   SKILLS,
@@ -109,6 +112,8 @@ export function applyStatus(game: Game, target: StatusTarget, id: StatusId, dur:
       }
     }
   }
+  // Fire goes out in the open water.
+  if (sid === 'burn' && (target.kind === 'player' ? submerged(target.p) : !target.m.zone && submerged(target.m))) d *= UNDERWATER_BURN;
   const holder = target.kind === 'player' ? target.p : target.m;
   holder.cc ??= {};
   const group = ccGroup(sid);
@@ -277,7 +282,10 @@ export function addHp(game: Game, healer: Player, target: Player, hp: number): n
   const gain = target.dead ? 0 : Math.min(target.eff.maxHp - target.hp, hp);
   if (!(gain > 0)) return 0;
   trialAdd(game, healer, 'healed', gain);
-  if (healer !== target) game.party.noteSupport(healer.key);
+  if (healer !== target) {
+    game.party.noteSupport(healer.key);
+    game.gods.deed(healer, 'heal_other', gain / (0.2 * target.eff.maxHp));
+  }
   target.hp += gain;
   if (gain >= 1) game.sendNear(target.x, target.y, { t: 'fx', kind: 'heal', x: round2(target.x), y: round2(target.y), amount: Math.round(gain) }, zoneOf(target));
   return gain;
@@ -325,7 +333,16 @@ export function takeOpener(game: Game, p: Player): Opener {
 
 /** Whether `m` may pick `p` as a target now: alive, not protected, and not hidden from it by stealth (bosses see through it). */
 export function canBeTargeted(p: Player, m: Monster, now: number): boolean {
-  return !untouchable(p) && (isBossKind(m.kind) || !hasStatus(p.status, 'stealth', now));
+  if (untouchable(p)) return false;
+  if (isBossKind(m.kind)) return true;
+  if (hasStatus(p.status, 'stealth', now)) return false;
+  // Blessings (blessings.ts): a duel, peace with beasts, the veil of night. What was sent after the player or a home ignores the last two.
+  const g = p.gods;
+  if (g.duel && g.duel.until > now && g.duel.mob !== m.id) return false;
+  if (m.huntKey || m.raidCoreId || m.provokeKey === p.key) return true;
+  const def = MONSTERS[m.kind];
+  if (g.blessing === 'beast_peace' && def.family === 'beast' && !m.tier) return false;
+  return !(g.blessing === 'night_veil' && g.veil && m.targetKey !== p.key && m.ai !== 'chase' && m.ai !== 'attack' && Math.hypot(p.x - m.x, p.y - m.y) > def.aggroRange / 2);
 }
 
 /** Move speed multiplier of a monster from its statuses (0 = stunned or rooted). */

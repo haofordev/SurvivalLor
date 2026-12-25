@@ -479,7 +479,15 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 
 **Hành động của NPC: xong, đã kiểm tra ngày 2026-12-23; đã push lên `ether`; CHƯA lên server thật.** Không đổi file thế giới. `NpcLive.on` = đang nằm / ngồi trên đồ (x, y là chỗ trên món đồ); `Npc.seat` trên server; `SiteRoomPlan.beds`, `seats`, `work[].prop` tính từ đồ trong phòng, không dùng thêm số ngẫu nhiên. Vẽ: `drawSleeper` trong `render.ts`, `drawBodies` trong `renderRoom.ts`. Chưa thử điện thoại thật.
 
-**Chủng tộc và các tầng thế giới: đang làm dở ở nhánh local `races-wip` (chưa push).** Từ 10:55 ngày 2026-12-23 người dùng yêu cầu làm lần lượt từng phần, không chạy nhiều agent nữa. Sau đó tới bản tối ưu hiệu năng, nguyên văn ở `docs/OPTIMIZATION_SPEC.md` (người dùng: "when we finish all of those").
+**Chủng tộc, các tầng, thế lực, ngoại giao, các vị thần: xong, đã kiểm tra ngày 2026-12-25; đã push lên `ether`; CHƯA lên server thật.**
+- Luật ở đầu `shared/layers.ts`, `races.ts`, `factions.ts`, `underwater.ts`, `gods.ts`, `cities.ts`; GAME_RULES §34–§39. Server: `layers.ts`, `mapgenLayers.ts`, `cities.ts`, `factions.ts`, `raceQuests.ts`, `diplomacy.ts`, `caravans.ts`, `skirmish.ts`, `travellers.ts`, `gods.ts`, `blessings.ts`, `godTrials.ts`, `godTrialList.ts`, `migrate7.ts`. Client: `art/arch/` (nhà từng tộc), `ui/map/`, `ui/peoples.ts`, `ui/faith.ts`, `game/trialOverlay.ts`.
+- File thế giới bản 8, `MAPGEN_VERSION` 5: lưới 768 × 2048. Thế giới bản 7 được chuyển (giữ nhân vật, nhà, nội thất; mất bản đồ đã khám phá, cột dịch chuyển, nhiệm vụ phụ, thưởng ổ chưa nhận, quan hệ NPC; công trình ngoài trời hoàn 100%), bản sao ở `backups/pre-v8-*`. Bản cũ hơn 7 (server thật đang ở bản 5) vẫn tạo thế giới mới. Lần đổi định dạng sau phải thêm `MIGRATIONS[8]` và không sửa `migrate7.ts`.
+- `welcome.terrain` ngoài trời chỉ có các hàng của tầng người nhận (`welcome.layer`); địa điểm, NPC, ổ cũng chỉ của tầng đó. Id cây, đá chỉ sống trong một lần chạy server.
+- Do tôi (Claude) tự chọn, người dùng chưa duyệt: nhân vật cũ được chọn tộc lại một lần; phím `,` (Các tộc), `.` (Đức tin); mọi con số ngoại giao (căng thẳng 30–60 lúc đầu, giao tranh ở 100, đình chiến 3 ngày) và thần (ơn thần, 24 thử thách, phong ấn 120 / 40 / 20, Đèn Đầu Tiên cấp 60); đòn của quái thử thách trừ 10% máu tối đa bất kể đồ đang mặc.
+- Hạn chế: đoàn buôn và giao tranh đang chạy không lưu qua khởi động lại; người trong đoàn buôn đi xuyên vật cản; thủ phủ quê thiếu dịch vụ của NPC đang đi xa; chưa thử điện thoại thật; 24 thử thách mới được bot chơi, chưa có người chơi thật.
+- Ảnh: `docs/PORTRAITS.md` có thêm 119 nhân vật các tộc, `docs/ART.md` có tên file nhà và cảnh của từng tộc; chưa có ảnh thì dùng hình vẽ.
+
+**Tối ưu hiệu năng (giai đoạn 11):** việc kế tiếp, nguyên văn ở `docs/OPTIMIZATION_SPEC.md` (người dùng: "when we finish all of those"). Từ 10:55 ngày 2026-12-23 người dùng yêu cầu làm lần lượt từng phần, không chạy nhiều agent.
 
 **Việc tiếp theo:** chờ người dùng vừa chơi vừa thử và góp ý cân bằng (giá cửa hàng, chi phí nâng cấp, thể lực 60 giây, màn sương, hàng rào nhỏ, chúa ổ).
 

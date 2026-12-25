@@ -51,6 +51,7 @@ import type { EqBase, HazardKind, Quality } from '../../../shared/index';
 import { CONFESS_ITEM, DATE_EVERY_DAYS, GIFT_POINTS, PROMISE_DATES, PROMISE_ITEM, REL_GAIN, REL_LEVELS } from '../../../shared/index'; // rework phase 7
 import { HAZARDS, WARD_SEC, WAYSTONE_RANGE, ZONES, ZONE_ORDER, waystoneCost } from '../../../shared/index';
 
+import { LAYERS, LAYER_ORDER, PLAYABLE_RACES, REP_RANKS } from '../../../shared/index';
 import { COMBAT_PERKS, DODGE, PARRY, WEAPON_ARTS, WEAK_POINT } from '../../../shared/index';
 import { SKILL_ACTIONS, keyOf, onBindings, type Action } from '../game/bindings';
 
@@ -93,6 +94,9 @@ const controls = (): [string, string][] => {
     [k('town'), 'Thành (lập thành, mời bạn bè)'],
     [k('players'), 'Danh sách người chơi, tổ đội, mời giao dịch'],
     [k('social'), 'Quan hệ: những người đã gặp, mức thân, sở thích đã biết, xem họ ở đâu'],
+    [k('peoples'), 'Các tộc: danh tiếng của bạn với 12 thế lực, giá mua bán, ai thù ai'],
+    [k('faith'), 'Đức tin: tám vị thần, việc họ thích và kỵ, phước lành'],
+    [k('bless'), 'Dùng phước lành của vị thần đang theo'],
     [k('market'), 'Chợ (đổi đồ với người chơi khác)'],
     [k('shop'), 'Mua bán với 💰 thương nhân đứng gần (làng, trại, thị trấn): giá theo hàng còn trong kho'],
     ['Enter', 'Trò chuyện (Tab: đổi kênh Tất cả / Chợ / Thành / Tổ đội)'],
@@ -235,6 +239,20 @@ function zoneTips(): HTMLElement {
   ]);
 }
 
+/** Layers, peoples, reputation, water, gods (layers.ts, races.ts, factions.ts, underwater.ts, gods.ts). */
+function peopleTips(): HTMLElement {
+  const layers = LAYER_ORDER.filter((l) => l !== 'surface').map((l) => `${LAYERS[l].icon} ${LAYERS[l].name}`);
+  const best = REP_RANKS.reduce((a, b) => (b.price < a.price ? b : a));
+  return el('div', { class: 'tips tips-peoples' }, [
+    el('div', { class: 'tips-head', text: '🌍 Các tầng, các tộc và các vị thần' }),
+    el('div', { text: `🕳️ Ngoài mặt đất còn ${layers.length} tầng: ${layers.join(', ')}. Lên xuống bằng thang máy, thang dây, cửa hang, cổng… trên bản đồ: đứng gần bấm [[interact]]. Bản đồ ([[map]]) có nút đổi tầng; mũi tên dẫn đường tự chỉ tới lối đi gần nhất khi nơi cần tới ở tầng khác.` }),
+    el('div', { text: `🧬 Có ${PLAYABLE_RACES.length} tộc để chọn lúc tạo nhân vật. Mỗi tộc có một năng khiếu nhỏ và danh tiếng ban đầu khác nhau; tộc nào cũng vào được mọi thành phố, học được mọi lớp.` }),
+    el('div', { text: `🏰 Mỗi vương quốc nhớ việc bạn làm. Nhiệm vụ, hạ chúa vùng, giữ làng, buôn bán, quà tặng làm tăng danh tiếng; giúp một bên có thể mất lòng bên đối địch. Danh tiếng cao mua rẻ hơn (tới ${pct(1 - best.price)}%) và mua được hàng riêng; danh tiếng quá thấp thì lính gác mời ra khỏi thành. Sứ giả 🕊️ ngoài cổng nhận cống phẩm để làm hòa. Xem ở bảng Các tộc (phím [[peoples]]).` }),
+    el('div', { text: '🌊 Dưới biển có thanh hơi thở. Vòm khí, túi khí và bình khí làm đầy lại; hết hơi thì mất máu dần. Người cá và vài tộc khác nhịn thở lâu hơn.' }),
+    el('div', { text: '🛐 Thờ một vị thần ở đền thờ. Làm việc thần thích thì được ân sủng, đủ ân sủng thì nhận thử thách và phước lành (bảng Đức tin: phím [[faith]], dùng phước lành: phím [[bless]]).' }),
+  ]);
+}
+
 /** The dungeon section of the help card. */
 function dungeonTips(): HTMLElement {
   const lord = MONSTERS.dungeon_lord;
@@ -359,6 +377,7 @@ export class HelpPanel extends Panel {
       gearTips(),
       dungeonTips(),
       zoneTips(),
+      peopleTips(),
       el('div', { class: 'help-footer' }, [
         openChangelog ? el('button', { class: 'btn btn-small', text: '📰 Có gì mới', onclick: openChangelog }) : null,
         el('button', { class: 'btn btn-small btn-ghost', text: 'Đăng xuất', onclick: logout }),

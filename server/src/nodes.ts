@@ -69,7 +69,7 @@ function regionGrows(world: World, kind: NodeKind, x: number, y: number): boolea
 export function nodeSpotOk(game: Game, kind: NodeKind, x: number, y: number): boolean {
   const world = game.world;
   if (x < 1 || y < 1 || x >= world.w - 1 || y >= world.h - 1) return false;
-  if (!world.nodeTerrainOk(x, y) || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
+  if (!world.nodeTerrainOk(kind, x, y) || world.nodeObjAt(x, y) || world.buildingObjAt(x, y)) return false;
   if (forbiddenMask(world)[y * world.w + x]) return false;
   if (!zoneNodeFits(world, kind, x, y) || !regionGrows(world, kind, x, y)) return false;
   const cx = x + 0.5;

@@ -149,7 +149,7 @@ function setNight(night: boolean): void {
 let spot: { x: number; y: number } | null = null;
 for (let i = 0; i < 2000 && !spot; i++) {
   const x = 20 + Math.floor(Math.random() * (world.w - 40));
-  const y = 20 + Math.floor(Math.random() * (world.h - 40));
+  const y = 20 + Math.floor(Math.random() * (Math.min(world.h, world.w) - 40)); // the surface
   const c = findFreeSpot(world, x + 0.5, y + 0.5, 2);
   if (!c) continue;
   const far = [...world.byType('core')].every((h) => Math.hypot(h.x - c.x, h.y - c.y) > 25);

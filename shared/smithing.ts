@@ -15,6 +15,8 @@
  * - Nobody must be a smith: equipment can be traded, drops from lairs, dungeons and bosses at any tier, smith NPCs make tiers
  *   1..NPC_SMITH_MAX_TIER for coins + materials (C2S npcForge), and other players' stations in a town are shared.
  * - Rework phase 5: tier t also needs zoneMatQty(t) of each zoneMatsForTier(t) (zones.ts): better gear means going out.
+ *   Layers (2026-12-23): the same quantity of one of layerMatsForTier(t) does instead (SmithRecipe.alts). smithCost() settles which
+ *   material a crafter uses: the surface one when the bag has enough, else the first layer one it has enough of; never a mix of two.
  * - Old rule "one of each tool / weapon" (craftOnce) does not apply to equipment: smiths make things for others.
  */
 import {
@@ -32,7 +34,7 @@ import {
 } from './equipment';
 import { stationNeedText, stationServes, type CraftStation, type MadeAt } from './stations';
 import type { ItemId } from './types';
-import { zoneMatQty, zoneMatsForTier } from './zones';
+import { layerMatsForTier, zoneMatQty, zoneMatsForTier } from './zones';
 
 // ---------------------------------------------------------------- materials
 
@@ -181,7 +183,10 @@ export interface SmithRecipe extends MadeAt {
   tier: EqTier;
   out: EqItemId;
   smith: number;
+  /** With the surface materials; what a crafter really pays: smithCost(). */
   cost: Mats;
+  /** Materials of `cost` that others may replace, one for one. */
+  alts: { item: ItemId; or: ItemId[] }[];
   sec: number;
   plan: PlanId | null;
   /** Coins a smith NPC asks on top of the materials (tiers ≤ NPC_SMITH_MAX_TIER). */
@@ -222,6 +227,7 @@ function recipe(base: EqBase, tier: EqTier): SmithRecipe {
     lv: tier,
     ...(tier === 1 ? { bench: true } : {}),
     cost,
+    alts: layerMatsForTier(tier).length ? zoneMatsForTier(tier).map((item) => ({ item, or: layerMatsForTier(tier) })) : [],
     sec: Math.round(3 + 1.7 * tier),
     plan: tier >= PLAN_MIN_TIER ? planId(fam, tier) : null,
     npcFee: 15 * tier * tier,
@@ -231,6 +237,24 @@ export const SMITH_RECIPES: SmithRecipe[] = EQ_TIER_IDS.flatMap((t) => EQ_BASE_I
 const BY_ID = new Map(SMITH_RECIPES.map((r) => [r.id, r]));
 export function smithRecipe(id: string): SmithRecipe | undefined {
   return BY_ID.get(id);
+}
+
+/** The materials this recipe takes from a crafter holding count(item) of each: server and client both use it. */
+export function smithCost(r: SmithRecipe, count: (item: string) => number): Mats {
+  if (!r.alts.length) return { ...r.cost };
+  const out: Mats = {};
+  const swap = new Map(r.alts.map((a) => [a.item as string, a.or]));
+  for (const [item, need] of Object.entries(r.cost)) {
+    // `out` already holds what an earlier line of this recipe took (tier 6 has two zone materials with one alternative).
+    const enough = (m: string) => count(m) - (out[m] ?? 0) >= need;
+    const use = enough(item) ? item : (swap.get(item)?.find(enough) ?? item);
+    out[use] = (out[use] ?? 0) + need;
+  }
+  return out;
+}
+/** "3 Gỗ lõi = 3 Lá trăng / 3 Nấm sáng" lines of the replaceable materials ('' = none). */
+export function altText(r: SmithRecipe, nameOf: (item: string) => string): string {
+  return r.alts.map((a) => `${r.cost[a.item]} ${nameOf(a.item)} thay được bằng ${a.or.map((o) => `${r.cost[a.item]} ${nameOf(o)}`).join(' hoặc ')}`).join('; ');
 }
 
 /** Refining: at most this many units per job, and at most REFINE_MAX_SEC seconds in total. */
@@ -269,9 +293,10 @@ export function smithBlock(r: SmithRecipe, v: SmithView, nameOf: (item: string) 
   if (v.smith < r.smith) out.push({ kind: 'smith', text: `Cần cấp thợ rèn ${r.smith}`, have: v.smith, need: r.smith });
   if (r.plan && !v.plans.has(r.plan)) out.push({ kind: 'plan', text: `Chưa biết bản vẽ ${PLAN_FAMILIES[EQ_BASES[r.base].family].name} (${EQ_TIERS[r.tier].name})` });
   if (!stationServes(r, v.level)) out.push({ kind: 'station', text: stationNeedText(r) });
-  for (const [item, need] of Object.entries(r.cost)) {
+  for (const [item, need] of Object.entries(smithCost(r, v.count))) {
     const have = v.count(item);
-    if (have < need) out.push({ kind: 'material', text: `Thiếu ${need - have} ${nameOf(item)}`, item, have, need });
+    const or = r.alts.find((a) => a.item === item)?.or;
+    if (have < need) out.push({ kind: 'material', text: `Thiếu ${need - have} ${nameOf(item)}${or ? ` (hoặc đủ ${need} ${or.map(nameOf).join(' / ')})` : ''}`, item, have, need });
   }
   return out;
 }

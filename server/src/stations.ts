@@ -56,6 +56,8 @@ export function levelNear(game: Game, p: Player): (st: CraftStation) => number {
   for (const b of stationsNear(game, p)) best.set(b.type, Math.max(best.get(b.type) ?? 0, b.lvl));
   const w = game.social.workshopNear(p);
   if (w) best.set(w.station, Math.max(best.get(w.station) ?? 0, w.level));
+  // Field Alchemy (blessings.ts): the player's best own alchemy lab, anywhere.
+  if (game.gods.bless.works(p, 'field_alchemy')) best.set('alchemy_lab', Math.max(best.get('alchemy_lab') ?? 0, game.gods.bless.alchemyLevel(p)));
   return (st) => best.get(st) ?? 0;
 }
 

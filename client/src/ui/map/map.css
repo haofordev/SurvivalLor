@@ -1,0 +1,386 @@
+/* The layered world map (minimap.ts MapPanel, map/*.ts). The stage, tools, card and legend are in atlas.css. */
+.map-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 13px;
+}
+.map-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.map-crumb {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 13px var(--font), var(--emoji);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.map-crumb:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+.map-crumb.on {
+  color: #f7e9c8;
+}
+.map-crumb-sep {
+  flex: none;
+  color: var(--muted);
+  opacity: 0.6;
+}
+.map-info {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Layers, top to bottom like the world itself. */
+.map-rail {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 148px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(20, 18, 14, 0.93);
+  border: 1px solid var(--border);
+}
+.map-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: 600 12.5px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.map-tab:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.map-tab.on {
+  background: rgba(232, 180, 80, 0.2);
+  color: #f7e9c8;
+}
+.map-tab.dim {
+  opacity: 0.5;
+}
+.map-tab.world {
+  margin-bottom: 3px;
+}
+.map-tab-ico {
+  flex: none;
+  width: 20px;
+  font: 16px var(--emoji);
+  text-align: center;
+}
+.map-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-tab-me {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: #6fe08a;
+  border: 1.5px solid #10210f;
+}
+.map-tab-quest {
+  position: absolute;
+  left: 20px;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffd24a;
+  color: #2a1c00;
+  font: 800 11px/14px var(--font);
+  text-align: center;
+}
+.layered .map-card {
+  left: 168px;
+}
+
+.map-quests {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  width: 270px;
+  max-height: 42%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: rgba(20, 18, 14, 0.93);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.map-quests:empty {
+  display: none;
+}
+.layered .bigmap-hover {
+  left: 290px;
+}
+.mapq-head {
+  flex: none;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: #f7e9c8;
+  font: 700 12.5px var(--font), var(--emoji);
+  text-align: left;
+  cursor: pointer;
+}
+.mapq-list {
+  overflow-y: auto;
+  padding: 0 6px 6px;
+}
+.mapq-row + .mapq-row {
+  border-top: 1px solid var(--border-soft);
+}
+.mapq-title,
+.mapq-way {
+  display: block;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 12.5px var(--font), var(--emoji);
+  text-align: left;
+}
+.mapq-title b {
+  display: inline-block;
+  width: 14px;
+  color: #ffd24a;
+}
+.mapq-title small,
+.mapq-way small {
+  display: block;
+  color: var(--muted);
+}
+.mapq-title small {
+  padding-left: 14px;
+}
+.mapq-way {
+  padding-top: 0;
+  padding-left: 20px;
+  color: #9fe6d8;
+  font-size: 12px;
+}
+button.mapq-title:hover,
+button.mapq-way:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+/* Houses and services of the city in view. */
+.map-city {
+  position: absolute;
+  right: 58px;
+  top: 10px;
+  bottom: 10px;
+  width: 266px;
+  padding: 10px 8px;
+  overflow-y: auto;
+  border-radius: 12px;
+  background: rgba(20, 18, 14, 0.95);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.map-city.shut {
+  bottom: auto;
+  width: auto;
+  padding: 0;
+}
+.mapc-flip {
+  float: right;
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 13px var(--font), var(--emoji);
+  cursor: pointer;
+}
+.shut .mapc-flip {
+  float: none;
+  padding: 7px 12px;
+  color: var(--text);
+  font-weight: 600;
+}
+.mapc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 6px;
+}
+.mapc-ico {
+  flex: none;
+  width: 22px;
+  font: 17px var(--emoji);
+  text-align: center;
+}
+.mapc-name {
+  font-size: 15px;
+  font-weight: 800;
+  color: #f7e9c8;
+}
+.mapc-sub {
+  padding: 2px 6px 6px;
+  color: var(--muted);
+}
+.mapc-cat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px 3px;
+  font-weight: 700;
+}
+.mapc-cat i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.mapc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: 12.5px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.mapc-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.mapc-row.on {
+  background: rgba(232, 180, 80, 0.2);
+}
+.mapc-main {
+  flex: 1;
+  min-width: 0;
+}
+.mapc-main b,
+.mapc-main small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mapc-main small {
+  color: var(--muted);
+}
+.mapc-mark {
+  flex: none;
+  font: 13px var(--emoji);
+}
+.mapc-open {
+  flex: none;
+  font-size: 11px;
+}
+.mapc-open.yes {
+  color: var(--ok);
+}
+.mapc-open.no {
+  color: var(--bad);
+}
+.legend-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+/* The world view has no scale and no city. */
+.overview .bigmap-hover {
+  display: none;
+}
+
+/* Narrow: icons only, the city list is a bottom sheet. */
+@media (max-width: 760px) {
+  .map-info {
+    display: none;
+  }
+  .map-rail {
+    left: 6px;
+    top: 6px;
+    width: auto;
+    padding: 3px;
+  }
+  .map-tab {
+    justify-content: center;
+    min-width: 40px;
+    min-height: 36px;
+  }
+  .map-tab-name {
+    display: none;
+  }
+  .map-tab-me {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+  }
+  .map-quests {
+    left: 6px;
+    bottom: 6px;
+    width: min(270px, calc(100% - 12px));
+  }
+  .map-city {
+    left: 6px;
+    right: 6px;
+    top: auto;
+    bottom: 6px;
+    width: auto;
+    max-height: 48%;
+    z-index: 1;
+  }
+  .map-city.shut {
+    left: auto;
+    bottom: 50px;
+  }
+  .layered .bigmap-hover {
+    display: none;
+  }
+  .layered .map-card,
+  .game-stage.touch .layered .map-card {
+    left: 6px;
+    right: 6px;
+    top: auto;
+    bottom: 6px;
+    width: auto;
+    max-height: 48%;
+    z-index: 2;
+  }
+}

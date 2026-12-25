@@ -793,3 +793,15 @@
 .dungeon-hud .dungeon-power.shield {
   color: #c8a8ff;
 }
+
+.quest-saga {
+  color: #e6c46a;
+  font-size: 12px;
+}
+
+.quest-side {
+  margin: 3px 0;
+  padding-left: 8px;
+  border-left: 2px solid #8a7a50;
+  font-size: 12px;
+}

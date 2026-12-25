@@ -10,6 +10,7 @@
 import type { NpcRole, SiteBuilding } from '../../../../shared/index';
 import type { RGB, ZonePaletteName } from '../zonePalette';
 import { css, darker, lighter, mixRgb } from '../groundArt';
+import { archTall, drawArch, hasArch } from './arch/index';
 import { artImage, artVariants, hasArt } from './images';
 import { EXT_RES, Kit, beam, bricks, cracks, ivy, moss, stones, type Lamp, type RoofMat, type V3, type WallMat } from './exteriorKit';
 
@@ -54,7 +55,13 @@ const look = (wall: WallMat, col: RGB, trim: RGB, roof: RoofMat, rcol: RGB, o: P
   wall, col, trim, roof, rcol, steep: 0.72, shape: 'gable', chimney: STONE, door: WOOD, shutter: null, ivy: LEAF, ...o,
 });
 
-const LOOKS: Record<ZonePaletteName, Look[]> = {
+/** Human houses in the realms of other peoples borrow the look of a surface zone. */
+const palOf = (p: ZonePaletteName): keyof typeof LOOKS => (p in LOOKS ? (p as keyof typeof LOOKS) : BORROW[p] ?? 'start');
+const BORROW: Partial<Record<ZonePaletteName, keyof typeof LOOKS>> = {
+  canopy: 'greenwood', ironroot: 'swamp', stonehalls: 'stone', grotto: 'stone', serpent: 'sand', reef: 'coast', atlantis: 'coast', dragonsky: 'stone', crypts: 'shadow', abyss: 'ash', divine: 'sky', fallen: 'shadow',
+};
+type SurfacePal = 'start' | 'greenwood' | 'stone' | 'swamp' | 'snow' | 'sand' | 'coast' | 'ash' | 'shadow' | 'sky';
+const LOOKS: Record<SurfacePal, Look[]> = {
   start: [
     look('timber', [226, 208, 172], [96, 64, 42], 'tile', [172, 82, 54], { shutter: [70, 104, 92], door: [88, 104, 74] }),
     look('timber', [218, 196, 156], [84, 58, 42], 'shingle', [124, 88, 62], { shutter: [140, 62, 48] }),
@@ -403,15 +410,15 @@ function lantern(k: Kit, side: Side, m: Mass, u: number, v: number): void {
 
 // ---------------------------------------------------------------- signs
 
-type Icon = 'anvil' | 'cross' | 'bottle' | 'loaf' | 'mug' | 'coin' | 'saw' | 'star' | 'anchor' | 'book' | 'compass' | 'shield' | 'wheat' | 'bow' | 'gear' | 'wave' | 'flame' | 'scroll' | 'swords' | 'crown';
+export type Icon = 'anvil' | 'cross' | 'bottle' | 'loaf' | 'mug' | 'coin' | 'saw' | 'star' | 'anchor' | 'book' | 'compass' | 'shield' | 'wheat' | 'bow' | 'gear' | 'wave' | 'flame' | 'scroll' | 'swords' | 'crown' | 'mask' | 'crate' | 'sun' | 'skull' | 'note';
 
-const ROLE_SIGN: Partial<Record<NpcRole, Icon>> = {
+export const ROLE_SIGN: Partial<Record<NpcRole, Icon>> = {
   trader: 'coin', quest: 'scroll', medic: 'cross', smith: 'anvil', scout: 'compass', radio: 'wave', elder: 'crown', guard: 'shield', hunter: 'bow', farmer: 'wheat',
   engineer: 'gear', innkeeper: 'mug', carpenter: 'saw', alchemist: 'bottle', cook: 'loaf', instructor: 'swords', explorer: 'book', captain: 'anchor', enchanter: 'star', summoner: 'flame',
 };
 
 /** Icon in −1..1 (y up), in one colour with a darker second tone. */
-function icon(g: CanvasRenderingContext2D, i: Icon, a: string, b: string): void {
+export function icon(g: CanvasRenderingContext2D, i: Icon, a: string, b: string): void {
   const P = (...p: number[]): void => {
     g.beginPath();
     for (let j = 0; j < p.length; j += 2) g.lineTo(p[j], p[j + 1]);
@@ -566,6 +573,44 @@ function icon(g: CanvasRenderingContext2D, i: Icon, a: string, b: string): void 
       g.strokeStyle = b;
       L(0.14, -0.72, -0.28, -0.28, -0.72);
       L(0.14, 0.72, -0.28, 0.28, -0.72);
+      break;
+    case 'mask':
+      P(-0.95, 0.75, 0.15, 0.6, 0.1, -0.35, -0.4, -0.75, -0.9, -0.2);
+      g.fillStyle = b;
+      O(-0.65, 0.25, 0.14, 0.1);
+      O(-0.15, 0.2, 0.14, 0.1);
+      P(-0.7, -0.15, -0.1, -0.2, -0.4, -0.45);
+      g.fillStyle = a;
+      P(0.3, 0.45, 0.95, 0.2, 0.8, -0.7, 0.3, -0.85, 0.05, -0.5, 0.22, -0.35);
+      break;
+    case 'crate':
+      P(-0.8, 0.7, 0.8, 0.7, 0.8, -0.75, -0.8, -0.75);
+      g.strokeStyle = b;
+      L(0.12, -0.62, -0.55, 0.62, 0.5);
+      L(0.12, -0.72, 0.62, 0.72, 0.62, 0.72, -0.66, -0.72, -0.66, -0.72, 0.62);
+      break;
+    case 'sun':
+      for (let j = 0; j < 8; j++) {
+        const t = (j * Math.PI) / 4;
+        P(Math.cos(t) * 0.98, Math.sin(t) * 0.98, Math.cos(t + 0.3) * 0.5, Math.sin(t + 0.3) * 0.5, Math.cos(t - 0.3) * 0.5, Math.sin(t - 0.3) * 0.5);
+      }
+      O(0, 0, 0.48);
+      g.fillStyle = b;
+      O(0, 0, 0.22);
+      break;
+    case 'skull':
+      O(0, 0.2, 0.72, 0.66);
+      P(-0.42, -0.2, 0.42, -0.2, 0.36, -0.85, -0.36, -0.85);
+      g.fillStyle = b;
+      O(-0.3, 0.12, 0.2, 0.22);
+      O(0.3, 0.12, 0.2, 0.22);
+      P(0, -0.08, 0.12, -0.32, -0.12, -0.32);
+      for (const x of [-0.14, 0.14]) L(0.07, x, -0.55, x, -0.82);
+      break;
+    case 'note':
+      L(0.16, -0.35, -0.55, -0.35, 0.8, 0.6, 0.95, 0.6, -0.4);
+      O(-0.55, -0.58, 0.28, 0.22);
+      O(0.4, -0.42, 0.28, 0.22);
       break;
     case 'crown':
       P(-0.8, 0.5, -0.4, 0, 0, 0.7, 0.4, 0, 0.8, 0.5, 0.65, -0.6, -0.65, -0.6);
@@ -1548,11 +1593,11 @@ function drawSite(k: Kit, b: SiteBuilding, pal: ZonePaletteName, urban: boolean)
   ground(k, pal === 'snow' ? [196, 206, 222] : pal === 'sand' ? [196, 158, 108] : [122, 100, 72], 0.6);
   if (b.purpose === 'barn') return barn(k, b.side, doorU, m, pal);
   if (b.purpose === 'warehouse') return barnLike(k, b, m, doorU);
-  const looks = LOOKS[pal];
+  const looks = LOOKS[palOf(pal)];
   let l = looks[b.look % looks.length];
   if (b.purpose === 'cabin') l = pal === 'start' ? look('log', [136, 94, 60], [88, 60, 40], 'shingle', [112, 84, 58], { steep: 0.8 }) : looks[0];
   if (b.purpose === 'farmhouse' && pal === 'start') l = look('timber', [232, 218, 184], [98, 68, 46], 'thatch', [184, 152, 88], { steep: 0.85, shutter: [92, 120, 78] });
-  if (role === 'guard') return guardhouse(k, m, b.side, doorU, l, GUARD_TINT[pal]);
+  if (role === 'guard') return guardhouse(k, m, b.side, doorU, l, GUARD_TINT[palOf(pal)]);
   const o: HouseOpt = { m, l, floors: 1, side: b.side, doorU, box: pal !== 'shadow' && pal !== 'ash', sign: role ? ROLE_SIGN[role] : undefined };
   const small = W * D <= 20;
   switch (role) {
@@ -1623,7 +1668,7 @@ function drawSite(k: Kit, b: SiteBuilding, pal: ZonePaletteName, urban: boolean)
   extras(k, b, m, doorU, o, top, pal);
 }
 
-const GUARD_TINT: Record<ZonePaletteName, RGB> = {
+const GUARD_TINT: Record<SurfacePal, RGB> = {
   start: [54, 92, 150], greenwood: [58, 120, 66], stone: [150, 116, 58], swamp: [104, 126, 54], snow: [70, 128, 176], sand: [196, 96, 48], coast: [40, 116, 140], ash: [176, 58, 42], shadow: [122, 70, 170], sky: [92, 132, 206],
 };
 
@@ -1918,6 +1963,8 @@ let cachedPx = 0;
 /** Pictures kept at most, in million px (a town is about 15). */
 const CACHE_MPX = 60;
 let spentMs = 0;
+/** Painted pictures, their time, and pictures thrown out of the cache (many of those while standing still = the cache is too small). */
+export const exteriorStats = { n: 0, ms: 0, max: 0, dropped: 0, mpx: 0 };
 
 /** New frame: at most a few ms of building pictures are painted (the first frame paints everything). */
 export function exteriorsFrame(): void {
@@ -1957,7 +2004,11 @@ function get(key: string, paint: () => ExteriorSprite, force: boolean): Exterior
   if (!force && spentMs > 6) return null;
   const t = performance.now();
   const sp = paint();
-  spentMs += performance.now() - t;
+  const ms = performance.now() - t;
+  spentMs += ms;
+  exteriorStats.n++;
+  exteriorStats.ms += ms;
+  exteriorStats.max = Math.max(exteriorStats.max, ms);
   cache.set(key, sp);
   cachedPx += sp.w * sp.h;
   const max = (CACHE_MPX * 1e6) / (EXT_RES * EXT_RES * 2);
@@ -1965,14 +2016,19 @@ function get(key: string, paint: () => ExteriorSprite, force: boolean): Exterior
     if (cachedPx <= max || old === key) break;
     cache.delete(old);
     cachedPx -= o.w * o.h;
+    exteriorStats.dropped++;
   }
+  exteriorStats.mpx = (cachedPx * EXT_RES * EXT_RES * 2) / 1e6;
   return sp;
 }
 
 /** Outside of a site building; null while the paint budget of this frame is spent. */
 export function siteSprite(b: SiteBuilding, pal: ZonePaletteName, urban: boolean, force: boolean): ExteriorSprite | null {
+  const arch = hasArch(b.style);
   const base = `buildings/${b.purpose}`;
-  for (const f of b.role ? [`${base}_${b.role}`, base] : [base]) {
+  // a people's own picture first, then (humans only) the plain one
+  const names = arch ? [`buildings/${b.style}_${b.purpose}`] : b.role ? [`${base}_${b.role}`, base] : [base];
+  for (const f of names) {
     const vs = artVariants(f);
     if (!vs.length) continue;
     const key = vs[(b.look + b.x) % vs.length]!;
@@ -1981,6 +2037,15 @@ export function siteSprite(b: SiteBuilding, pal: ZonePaletteName, urban: boolean
     const own = east && hasArt(`${key}_e`);
     const img = artImage(own ? `${key}_e` : key);
     if (img) return get(`i:${b.id}:${key}`, () => fromImage(img, b.w, b.h, east && !own), true);
+  }
+  // equal buildings share a picture: same people, trade, size, door and look
+  if (arch) {
+    const d = b.side === 'S' ? b.door.x - b.x : b.door.y - b.y;
+    return get(`a:${b.style}:${b.purpose}:${b.role ?? ''}:${b.w}x${b.h}:${b.side}${d}:${b.look}:${pal}`, () => {
+      const k = new Kit(b.w, b.h, archTall(b), b.w * 7349 + b.h * 911 + b.look * 31 + b.purpose.length * 577);
+      drawArch(k, b, pal);
+      return finish(k);
+    }, force);
   }
   return get(`s:${b.id}:${b.x}:${pal}`, () => {
     const tall = b.purpose === 'tent' ? 2.6 : b.purpose === 'factory' ? 5.4 : 6;

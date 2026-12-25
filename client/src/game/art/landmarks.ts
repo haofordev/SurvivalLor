@@ -53,7 +53,7 @@ function get(key: string, w: number, h: number, zMax: number, ox: number, oy: nu
 // ---------------------------------------------------------------- shared shapes
 
 /** A faceted rock: ring of side faces and a tilted top, mossy where it is flat. */
-function rock(k: Kit, x: number, y: number, r: number, z1: number, col: RGB, moss = true, squash = 1): void {
+export function rock(k: Kit, x: number, y: number, r: number, z1: number, col: RGB, moss = true, squash = 1): void {
   const n = 7;
   const a0 = k.r() * 6;
   const lo: V3[] = [];
@@ -99,7 +99,7 @@ function rock(k: Kit, x: number, y: number, r: number, z1: number, col: RGB, mos
 
 type Paint = (g: CanvasRenderingContext2D) => void;
 /** A dark way in on the south plane: arch or square, red at the depth when `active`. */
-function hole(k: Kit, x: number, y: number, w: number, h: number, arch: boolean, active: boolean, z = 0): void {
+export function hole(k: Kit, x: number, y: number, w: number, h: number, arch: boolean, active: boolean, z = 0): void {
   k.south(x, y, z);
   const path: Paint = (g) => {
     g.beginPath();
@@ -129,7 +129,7 @@ function hole(k: Kit, x: number, y: number, w: number, h: number, arch: boolean,
 }
 
 /** A lit lantern: warm by day, bright on the glow layer. */
-function lantern(k: Kit, x: number, y: number, z: number, rgb = '255,205,110'): void {
+export function lantern(k: Kit, x: number, y: number, z: number, rgb = '255,205,110'): void {
   k.box(x - 0.06, y - 0.06, x + 0.06, y + 0.06, z, z + 0.16, IRON);
   k.screen();
   const X = k.px(x + 0.03, y + 0.03);
@@ -141,9 +141,9 @@ function lantern(k: Kit, x: number, y: number, z: number, rgb = '255,205,110'): 
   k.hasGlow = true;
 }
 
-const post = (k: Kit, x: number, y: number, z1: number, col = WOOD, t = 0.07, z0 = 0): void => k.box(x - t, y - t, x + t, y + t, z0, z1, col);
+export const post = (k: Kit, x: number, y: number, z1: number, col = WOOD, t = 0.07, z0 = 0): void => k.box(x - t, y - t, x + t, y + t, z0, z1, col);
 
-function skull(k: Kit, x: number, y: number, z: number): void {
+export function skull(k: Kit, x: number, y: number, z: number): void {
   k.facing(x, y, z);
   const g = k.g;
   g.fillStyle = '#e6dcc4';
@@ -406,7 +406,7 @@ const LAIRS: Record<LairTheme, (k: Kit, active: boolean) => void> = {
   },
 };
 
-const diamond = (x: number, y: number, z: number, r: number): V3[] => [[x - r, y, z], [x, y - r, z], [x + r, y, z], [x, y + r, z]];
+export const diamond = (x: number, y: number, z: number, r: number): V3[] => [[x - r, y, z], [x, y - r, z], [x + r, y, z], [x, y + r, z]];
 
 /** Stairs going down to the north between low walls with a rail. */
 function stairs(k: Kit, col: RGB, on: boolean): void {

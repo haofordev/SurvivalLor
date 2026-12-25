@@ -31,6 +31,7 @@ import {
   PURPOSES,
   RING_ORDER,
   START_MAP,
+  SURFACE_ZONES,
   SURVIVAL_NODE_DENSITY,
   Terrain,
   ZONES,
@@ -103,7 +104,38 @@ const ZONE_FEEL: Record<ZoneId, Partial<Record<NodeKind, number>>> = {
   volcano: { tree: 0.3, rock: 4, bush: 0.3 },
   shadow: { tree: 6, rock: 1.5, bush: 3 },
   celestial: { tree: 4, rock: 2.5, bush: 3 },
+  // Layer regions (mapgenLayers.ts): everything that grows there besides the region's own node, other zones' nodes included.
+  canopy: { tree: 2.5, bush: 4, herb: 1.5, mushroom: 0.8 },
+  ironroot: { mushroom: 3, rock: 1.5, iron_vein: 0.9, copper_vein: 0.9 },
+  stonehalls: { rock: 2, iron_vein: 1.6, copper_vein: 1, silver_vein: 0.4 },
+  grotto: { mushroom: 1.5, rock: 1.2, herb: 0.8, bog_lotus: 0.4 },
+  serpent: { herb: 2, bush: 1.5, rock: 0.8, sun_cactus: 0.4, sand: 0.5 },
+  crypts: { rock: 1.2, mushroom: 1, tree: 0.6, shadow_bloom: 0.3 },
+  abyss: { rock: 1.8, obsidian_vein: 0.6 },
+  reef: { rock: 1.2, coral: 1.6 },
+  atlantis: { rock: 0.8, coral: 0.6 },
+  dragonsky: { rock: 3, tree: 1.2, bush: 1, silver_vein: 0.5 },
+  divine: { tree: 2.5, bush: 3, herb: 1.5, star_crystal: 0.4 },
+  fallen: { rock: 1.5, star_crystal: 0.3 },
 };
+
+/** Where ordinary kinds stand on the ground of the layers (on surface ground the usual rules hold). */
+const LAYER_GROUND: Partial<Record<NodeKind, Terrain[]>> = {
+  tree: [Terrain.Moss],
+  bush: [Terrain.Moss],
+  herb: [Terrain.Moss],
+  mushroom: [Terrain.Moss, Terrain.CaveFloor],
+  rock: [Terrain.CaveFloor, Terrain.Seabed, Terrain.Corrupt],
+  iron_vein: [Terrain.CaveFloor],
+  copper_vein: [Terrain.CaveFloor],
+  silver_vein: [Terrain.CaveFloor],
+  obsidian_vein: [Terrain.CaveFloor],
+  bog_lotus: [Terrain.Moss],
+  coral: [Terrain.Seabed],
+  shadow_bloom: [Terrain.Moss, Terrain.CaveFloor],
+  star_crystal: [Terrain.Marble, Terrain.Corrupt],
+};
+const SURFACE_SET = new Set<ZoneId>(SURFACE_ZONES);
 
 /**
  * Tree / rock / bush / ore / survival density of `kind` at a tile of `zone` (regrowth, nodes.ts). Start: the old
@@ -111,9 +143,9 @@ const ZONE_FEEL: Record<ZoneId, Partial<Record<NodeKind, number>>> = {
  */
 export function zoneNodeDensity(zone: ZoneId, region: RegionId, kind: NodeKind): number {
   const owner = zoneOfNode(kind);
-  if (owner) return owner === zone ? ZONE_NODE_DENSITY : 0;
+  if (owner) return owner === zone ? ZONE_NODE_DENSITY : (ZONE_FEEL[zone][kind] ?? 0);
   if (zone === 'start') return SURVIVAL_KINDS.includes(kind) ? (region === 'city' ? 0 : (SURVIVAL_NODE_DENSITY[kind] ?? 0)) : regionNodeDensity(region, kind);
-  if (SURVIVAL_KINDS.includes(kind)) return (SURVIVAL_NODE_DENSITY[kind] ?? 0) * 0.6;
+  if (SURFACE_SET.has(zone) && SURVIVAL_KINDS.includes(kind)) return (SURVIVAL_NODE_DENSITY[kind] ?? 0) * 0.6;
   return ZONE_FEEL[zone][kind] ?? 0;
 }
 
@@ -140,13 +172,15 @@ const ZONE_NODE_GROUND: Partial<Record<NodeKind, Terrain[]>> = {
 export function zoneNodeFits(v: TerrainView, kind: NodeKind, x: number, y: number): boolean {
   const def = NODES[kind];
   if (!def) return false;
+  if (def.ground) return def.ground.includes(v.terrainAt(x, y));
+  if (LAYER_GROUND[kind]?.includes(v.terrainAt(x, y))) return true;
   if (def.on || !zoneOfNode(kind)) return nodeTerrainFits(v, kind, x, y);
   const t = v.terrainAt(x, y);
   return (ZONE_NODE_GROUND[kind] ?? [Terrain.Grass]).includes(t);
 }
 
 /** Plain ground of a zone (flattened places, carved paths). */
-function groundOf(z: number): Terrain {
+export function groundOf(z: number): Terrain {
   const id = ZONE_ORDER[z];
   return id === 'stonefall' || id === 'volcano' ? Terrain.Rocky : id === 'desert' ? Terrain.Sand : Terrain.Grass;
 }
@@ -156,7 +190,7 @@ function walk(t: number): boolean {
 }
 
 /** Danger 1–5 of a lair from its zone level. */
-function dangerOfLevel(lvl: number): number {
+export function dangerOfLevel(lvl: number): number {
   return lvl < 8 ? 1 : lvl < 18 ? 2 : lvl < 33 ? 3 : lvl < 52 ? 4 : 5;
 }
 
@@ -1142,6 +1176,11 @@ function zoneOfNodeKind(z: ZoneId): NodeKind | null {
 
 /** The whole zone world of a seed (mapgen.ts generateMap calls it at MAP_W × MAP_H). */
 export function generateZoneWorld(seed: number, w: number, h: number): GeneratedMap {
+  return zoneWorldGen(seed, w, h).assemble();
+}
+
+/** The same before assembly (mapgenLayers.ts goes on from here). */
+export function zoneWorldGen(seed: number, w: number, h: number): Gen {
   const S = START_MAP;
   const small = new Gen(seed, S, S);
   small.run(true);
@@ -1155,8 +1194,7 @@ export function generateZoneWorld(seed: number, w: number, h: number): Generated
   big.newcomersPlace();
   big.namePeople();
   big.houses();
-  const map = big.assemble();
-  return map;
+  return big;
 }
 
 /** Pastes the start world into the middle of the big one (every place shifted); its sea becomes beach. */

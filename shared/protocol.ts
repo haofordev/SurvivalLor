@@ -63,6 +63,11 @@
  * revokeClass is gone, setRank / addMastery are new, resetWheel resets the whole awakening. computePower also needs
  * line, rank and mastery (level) from SelfState.
  */
+import type { CityDecor, SpotState } from './decor';
+import type { LayerId, LayerLink } from './layers';
+import type { FactionId, RepSource, TensionView } from './factions';
+import type { FallenGodId, FaithView, GodId } from './gods';
+import type { SenseView, TrialView } from './trials';
 import type { ActView, SelfAct } from './action';
 import type { ProtectView } from './protection';
 import type { Feats } from './classes';
@@ -305,12 +310,19 @@ export interface PlayerState {
   cloak?: ItemId;
   /** Protected time (protection.ts): drawn as a bubble. */
   guard?: true;
+  /** Sun lantern (gods.ts): this player lights this many tiles, even in the dark zones. */
+  glow?: number;
   /** Action combat: what the player does right now (action.ts). */
   act?: ActView;
 }
 
 /** Private state of the receiving player. */
 export interface SelfState {
+  /** Underwater layer only (underwater.ts), seconds. */
+  breath?: number;
+  breathMax?: number;
+  /** Fallen realm only, 0..100 (gods.ts). */
+  corruption?: number;
   id: string;
   hp: number;
   maxHp: number; // hpMax(level) + talents (fix round 2026-12-18: 40 + 10 × level)
@@ -433,7 +445,7 @@ export interface SelfState {
   /** Locations discovered by the player (own, not the town's; story goal 'explore' counts these). */
   found: number;
   /** Side quests: active ones with progress (QuestView details come in S2C quests). */
-  quests: { id: string; progress: number; ready: boolean }[];
+  quests: { id: string; progress: number; ready: boolean; /** Not counted for QUEST_MAX_ACTIVE. */ free?: boolean }[];
   // ---- Blacksmithing 2026-12-21 (smithing.ts)
   /** Blacksmith level (1..SMITH_MAX), XP inside it, smithNext(level) (0 at the max). Separate from the character level. */
   smith: { level: number; xp: number; next: number };
@@ -472,6 +484,8 @@ export interface Landmark {
    */
   /** event (agent W 2026-12-18, events.ts): a world event (`ev`), `sec` left, `left` / `total` monsters. */
   kind: 'boss_lair' | 'dungeon' | 'event';
+  /** kind 'event' of the peoples (diplomacy.ts) instead of `ev`: a caravan (`sec` to arrival) or a border skirmish. */
+  dip?: 'caravan' | 'skirmish';
   /**
    * Atlas 2026-12-18: nests are gone (lairs are LairState, S2C lair). Dungeon gate of a cleared lair: permanent
    * (never closes, no `sec`), id "dg_<lairId>", `lair` = that lair, rank = lairDungeonRank(danger). Only the admin's
@@ -701,6 +715,12 @@ export type AdminCommand =
   | { cmd: 'grantClass'; name: string; cls: ClassId }
   /** Take an ascension offered next, without requirements. */
   | { cmd: 'grantAscension'; name: string; asc: string }
+  /** Faith (gods.ts), on an ONLINE player: patron, favour with it, rank 0..3, ready blessing. */
+  | { cmd: 'setFaith'; name: string; god: GodId | null; favour?: number; rank?: number }
+  /** Start a trial at once, anywhere outdoors or in a room (testing aid). */
+  | { cmd: 'startTrial'; name: string; god: GodId; n: number }
+  /** Progress of a fallen seal in percent (100 restores it). */
+  | { cmd: 'setSeal'; seal: FallenGodId; pct: number }
   /** Fill every counter of the class trial (testing aid). */
   | { cmd: 'fillTrial'; name: string }
   /** Set the class rank (awakened characters only). */
@@ -897,6 +917,21 @@ export type C2S =
   | { t: 'waystoneAttune' }
   /** Travel from an attuned waystone within WAYSTONE_RANGE to another attuned one; costs waystoneCost(to) xu; out of combat. Server answers S2C correct + toast. */
   | { t: 'waystoneTravel'; to: ZoneId }
+  /** Use the layer link standing within LINK_RANGE (layers.ts). */
+  | { t: 'layerUse'; id: string }
+  /** Gods (gods.ts): at a shrine or temple, except blessUse. */
+  | { t: 'godPledge'; god: GodId | null }
+  | { t: 'godBless'; id: string | null }
+  | { t: 'godTrial' }
+  | { t: 'blessUse'; x: number; y: number }
+  /** Next step of the court's legendary quest (FaithView.legend.can), at a shrine. */
+  | { t: 'godLegend' }
+  /** Give everything the seal within reach still needs from the bag. */
+  | { t: 'sealGive' }
+  /** [E] on a mark of the running trial (trials.ts). */
+  | { t: 'trialAct'; id: string }
+  /** Map panel: ask for the compact map of a layer or city the player is not on. */
+  | { t: 'mapLayer'; layer: LayerId; /** The client still has this layer's terrain: answer with terrain ''. */ have?: true }
   /** Change the look (free, anywhere). The first one also sets SelfState.lookSet (first-login look picker). */
   | { t: 'look'; look: Look }
   /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */
@@ -981,7 +1016,9 @@ export type C2S =
   /** E at an NPC (NPC_TALK_RANGE): S2C npcDialog. */
   | { t: 'npcTalk'; id: string }
   /** Use an NPC service from its dialog ('heal' medic, 'reveal' scout; 'shop' and 'smith' just open client panels). */
-  | { t: 'npcService'; npc: string; service: 'heal' | 'reveal' | 'workshop' | 'train' }
+  | { t: 'npcService'; npc: string; service: 'heal' | 'reveal' | 'workshop' | 'train' | /** Stand with a border patrol (skirmish.ts). */ 'side' }
+  /** A tribute to a faction envoy (S2C npcDialog.tribute): reputation, a few times a world day. */
+  | { t: 'npcTribute'; npc: string }
   // Rework phase 7 (npcSocial.ts). All need NPC_TALK_RANGE and an NPC free to talk; answered by S2C npcDialog (and social).
   | { t: 'npcTopic'; npc: string; topic: NpcTopic }
   /** One item from bag slot `slot` as a gift. */
@@ -1097,7 +1134,35 @@ export type S2C =
       interior?: InteriorView;
       /** Open world: every enterable building (their outsides are no secret). */
       sites?: SiteBuilding[];
+      /**
+       * Open world: the layer the receiver is on. `terrain` then holds only that layer's rows (LAYERS[layer].y .. + h, full width w);
+       * the client fills every other row with Terrain.Mountain. w × h stay the whole grid, all coordinates are grid coordinates.
+       */
+      layer?: LayerId;
+      /** Known links of that layer. */
+      links?: LayerLink[];
+      /** Street furniture and ruins of that layer (decor.ts), never changes. */
+      decor?: CityDecor[];
+      /** Shrines, trial grounds, cleansing altars and seals of that layer. */
+      spots?: SpotState[];
     }
+  /** All spots of the receiver's layer again (a seal was restored). */
+  | { t: 'spots'; spots: SpotState[] }
+  | { t: 'links'; links: LayerLink[] }
+  /**
+   * Answer to mapLayer: terrain as in welcome (that layer's rows, full width; '' when asked with `have`), explored = the bitset of the
+   * whole grid as in welcome, plus what the receiver knows there. sites / npcs: that layer's only, for the city maps.
+   */
+  | { t: 'mapLayer'; layer: LayerId; terrain: string; explored: string; locations: MapLocation[]; lairs: LairState[]; links: LayerLink[]; sites?: SiteBuilding[]; npcs?: NpcState[] }
+  /** Reputation of every faction (after welcome and on change), why = short text for the notice. */
+  | { t: 'rep'; rep: Record<FactionId, number>; change?: { f: FactionId; n: number; why: string }; /** Points taken today per capped source (REP_SOURCES day). */ today?: Partial<Record<FactionId, Partial<Record<RepSource, number>>>> }
+  /** Every rival pair (factions.ts, server diplomacy.ts): after welcome and when one changes. */
+  | { t: 'tension'; pairs: TensionView[] }
+  | { t: 'faith'; v: FaithView }
+  /** The running trial (trials.ts); null = over. */
+  | { t: 'trial'; v: TrialView | null }
+  /** A sensing blessing shows these for a while. */
+  | { t: 'sense'; v: SenseView }
   /** The room the receiver is in changed (house level, access, style); same map size, `terrain` when it changed. */
   | { t: 'interior'; v: InteriorView; terrain?: string }
   /** Own house: to the owner after welcome and on every change. */
@@ -1201,9 +1266,19 @@ export type S2C =
       text: string;
       /** Quests of this NPC for the receiver: offers, active (progress), ready to turn in. */
       quests: QuestView[];
-      services: { /** smith: upgrades, NPC repair (repairItem npc) and forging (npcForge). */ id: 'heal' | 'reveal' | 'shop' | 'smith' | 'workshop' | 'train' | /** Client opens the class tree at the next branches. */ 'classes'; label: string; cost?: number; /** Unavailable now, and why (npcAi.ts). */ closed?: string }[];
+      services: { /** smith: upgrades, NPC repair (repairItem npc) and forging (npcForge). */ id: 'heal' | 'reveal' | 'shop' | 'smith' | 'workshop' | 'train' | /** Stand with this side of a border skirmish. */ 'side' | /** Client opens the class tree at the next branches. */ 'classes'; label: string; cost?: number; /** Unavailable now, and why (npcAi.ts). */ closed?: string }[];
       // Rework phase 7 (npcSocial.ts); persona = npcPersona({ id: npc, name, role }).
       look: number;
+      /** Peoples (races.ts, factions.ts): missing = human persona; `rep` = the receiver's reputation with `faction`. */
+      race?: import('./races').RaceId;
+      g?: 'm' | 'f';
+      ages?: import('./npcSocial').NpcAgeGroup;
+      faction?: import('./factions').FactionId;
+      rep?: number;
+      /** Shown job instead of the role name ("Nữ hoàng", "Sứ giả"). */
+      title?: string;
+      /** Envoy of a faction: what C2S npcTribute costs now (`why` = not today). */
+      tribute?: { item: ItemId; count: number; points: number; why?: string };
       mood: NpcMood;
       social: SocialEntry;
       actions: SocialActions;
@@ -1230,4 +1305,4 @@ export type S2C =
   | { t: 'adminAccounts'; mode: RegistrationMode; invites: InviteView[]; pending: PendingAccountView[] }
   // Economy round 2026-12-18 (agent E, traders.ts): a trader's shop (reply to traderOpen, re-sent after trades and
   // restocks while open). region = region of its settlement; locName = settlement name.
-  | { t: 'trader'; npc: string; name: string; region: RegionId; locName: string; stock: TraderStockEntry[] };
+  | { t: 'trader'; npc: string; name: string; region: RegionId; locName: string; stock: TraderStockEntry[]; /** Final multipliers of this player on the buy and sell totals (talents, friendship, reputation). */ buy: number; sell: number };

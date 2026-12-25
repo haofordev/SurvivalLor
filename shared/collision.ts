@@ -5,7 +5,9 @@
 import { TERRAIN_SPEED } from './atlas';
 import { BOG_SPEED, gateLevelAt } from './zones';
 import { BUILDINGS, NODES } from './data';
-import { Terrain, type BuildingType, type ItemId, type NodeKind } from './types';
+import { Terrain, type BuildingType, type NodeKind } from './types';
+import { layerAt } from './layers';
+import { CURRENT_PUSH, DIVE_GEAR, SWIM_SPEED, currentDir } from './underwater';
 
 export interface CollisionWorld {
   readonly w: number;
@@ -28,8 +30,12 @@ export interface Mover {
 }
 
 /** Terrain that blocks everyone always. */
+const SOLID: ReadonlySet<Terrain> = new Set<Terrain>([
+  Terrain.DungeonWall, Terrain.Mountain, Terrain.Wall, Terrain.Building, Terrain.RoomWall, Terrain.RoomVoid,
+  Terrain.Chasm, Terrain.Crystal, Terrain.RootWall, Terrain.CarvedWall,
+]);
 function solid(ter: Terrain): boolean {
-  return ter === Terrain.DungeonWall || ter === Terrain.Mountain || ter === Terrain.Wall || ter === Terrain.Building || ter === Terrain.RoomWall || ter === Terrain.RoomVoid;
+  return SOLID.has(ter);
 }
 
 /** Stops arrows and bolts of players: rock and the walls of the map. They fly over water, trees and everything players build. */
@@ -137,7 +143,10 @@ export function nearWater(world: CollisionWorld, x: number, y: number, range: nu
 
 /** Structures, houses, nodes and chests may stand on these (not water, walls, mountains, roads inside buildings…). */
 export function buildableTerrain(t: Terrain): boolean {
-  return t === Terrain.Grass || t === Terrain.Sand || t === Terrain.Forest || t === Terrain.Rocky || t === Terrain.Farmland || t === Terrain.DungeonFloor;
+  return (
+    t === Terrain.Grass || t === Terrain.Sand || t === Terrain.Forest || t === Terrain.Rocky || t === Terrain.Farmland || t === Terrain.DungeonFloor ||
+    t === Terrain.Moss || t === Terrain.CaveFloor || t === Terrain.Platform
+  );
 }
 
 /**
@@ -147,9 +156,31 @@ export function buildableTerrain(t: Terrain): boolean {
 export function terrainSpeed(t: Terrain): number {
   if (t === Terrain.Shallow) return TERRAIN_SPEED.shallow;
   if (t === Terrain.Bog) return BOG_SPEED;
-  if (t === Terrain.Road || t === Terrain.Pavement || t === Terrain.Bridge) return TERRAIN_SPEED.road;
+  if (t === Terrain.Road || t === Terrain.Pavement || t === Terrain.Bridge || t === Terrain.Rail) return TERRAIN_SPEED.road;
   if (t === Terrain.Water || t === Terrain.BrokenBridge) return TERRAIN_SPEED.boat;
   return 1;
+}
+
+/** Paved ground of the sea floor: walking there is as fast as on land. */
+const SEA_ROADS: ReadonlySet<Terrain> = new Set<Terrain>([Terrain.Road, Terrain.Pavement, Terrain.Bridge, Terrain.Rail, Terrain.Marble, Terrain.Platform]);
+
+/**
+ * Everything the ground does to a walking player (client prediction and the server's speed check use the same function): terrainSpeed,
+ * the swim speed of the underwater layer (`cloak` = worn cloak item: a tide mantle swims better) and the push of a Current tile
+ * (tiles per second, also while standing still). Add `push × dt` to the step given to moveCircle.
+ */
+export function groundMove(world: CollisionWorld, x: number, y: number, cloak?: string | null): { mult: number; px: number; py: number } {
+  const tx = Math.floor(x);
+  const ty = Math.floor(y);
+  if (tx < 0 || ty < 0 || tx >= world.w || ty >= world.h) return { mult: 1, px: 0, py: 0 };
+  const t = world.terrainAt(tx, ty);
+  let mult = terrainSpeed(t);
+  if (!world.solidAt && layerAt(tx, ty) === 'underwater' && !SEA_ROADS.has(t)) {
+    mult *= SWIM_SPEED + (cloak && cloak in DIVE_GEAR ? DIVE_GEAR[cloak as keyof typeof DIVE_GEAR].swim : 0);
+  }
+  if (t !== Terrain.Current) return { mult, px: 0, py: 0 };
+  const [dx, dy] = currentDir(tx, ty);
+  return { mult, px: dx * CURRENT_PUSH, py: dy * CURRENT_PUSH };
 }
 
 /** Fresh water the player can drink / scoop / fish from (lake, river, shallow ford; the sea is checked separately). */

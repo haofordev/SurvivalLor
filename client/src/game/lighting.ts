@@ -30,15 +30,18 @@ export class Lighting {
 
   /**
    * Draws darkness with lights onto ctx (identity transform, device pixels).
-   * alpha = darkness × ~0.9; dpr converts CSS px to device px. dungeon: a purple-black underground darkness.
+   * alpha = darkness × ~0.9; dpr converts CSS px to device px. dungeon: a purple-black underground darkness;
+   * tone: colour of the darkness of a world layer (layerEnv.ts).
    */
-  render(ctx: CanvasRenderingContext2D, alpha: number, lights: readonly Light[], dpr: number, bloodMoon = false, dungeon = false, squash = 1, windows: HTMLCanvasElement | null = null): void {
+  render(ctx: CanvasRenderingContext2D, alpha: number, lights: readonly Light[], dpr: number, bloodMoon = false, dungeon = false, squash = 1, windows: HTMLCanvasElement | null = null, tone: readonly number[] | null = null): void {
     const g = this.g;
     const w = this.c.width;
     const h = this.c.height;
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, w, h);
-    g.fillStyle = dungeon
+    g.fillStyle = tone
+      ? `rgba(${tone[0]},${tone[1]},${tone[2]},${alpha.toFixed(3)})`
+      : dungeon
       ? `rgba(6,3,10,${alpha.toFixed(3)})`
       : bloodMoon
         ? `rgba(32,2,6,${alpha.toFixed(3)})`

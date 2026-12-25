@@ -7,10 +7,12 @@ import type { NodeKind } from '../../../../shared/index';
 import { rng } from '../../util/color';
 import { blade, canvasOf, css, darker, lighter, mixRgb } from '../groundArt';
 import type { RGB, ZonePaletteName } from '../zonePalette';
+import { branch, crown, crystal, facets, foot, leaf, ramp, rockRings, trunk, type Blob, type G, type Leaf, type R, type V3 } from './floraKit';
+import { LAYER_BUSHES, LAYER_GROUND, LAYER_ROCK, LAYER_ROCKS, LAYER_TREES, isLayerPalette, type FloraOut, type LayerPalette } from './floraLayers';
+import { LAYER_NODES, isLayerNode } from './floraNodes';
 import { artImage, artVariants } from './images';
 
-type G = CanvasRenderingContext2D;
-type R = () => number;
+type SurfacePalette = Exclude<ZonePaletteName, LayerPalette>;
 
 export interface FloraSprite {
   c: CanvasImageSource;
@@ -26,6 +28,10 @@ export interface FloraSprite {
   sh: number;
   /** Emissive spots for the night: x, y (view units from the foot), radius, colour. */
   glow?: { x: number; y: number; r: number; rgb: string }[];
+  /** Bends in water or wind: movement of the top, view units (drawFlora). */
+  sway?: number;
+  /** A real light source in the dark; r in tiles. */
+  light?: { r: number; rgb: RGB };
 }
 
 /** Sprite px per view unit. */
@@ -37,6 +43,9 @@ const SIZE: Partial<Record<NodeKind, [h: number, shadow: number, bw: number, bh:
   iron_vein: [0.62, 0.38, 0.38, 0.55], copper_vein: [0.62, 0.38, 0.38, 0.55], silver_vein: [0.66, 0.38, 0.38, 0.6], obsidian_vein: [0.7, 0.38, 0.38, 0.6],
   frost_crystal: [0.86, 0.3, 0.3, 0.8], star_crystal: [0.86, 0.3, 0.3, 0.8], sun_cactus: [1.05, 0.26, 0.28, 0.95], coral: [0.66, 0.24, 0.32, 0.6],
   bog_lotus: [0.36, 0.26, 0.34, 0.34], shadow_bloom: [0.66, 0.24, 0.26, 0.6],
+  moonleaf_vine: [0.7, 0.26, 0.32, 0.6], glowcap_cluster: [0.5, 0.26, 0.32, 0.45], mithril_vein: [0.66, 0.38, 0.38, 0.6], prism_cluster: [0.86, 0.3, 0.32, 0.8],
+  venom_orchid: [0.66, 0.24, 0.28, 0.6], kelp_forest: [1.5, 0.3, 0.32, 1.2], orichalcum_vein: [0.66, 0.38, 0.38, 0.6], sky_ore_vein: [0.7, 0.38, 0.38, 0.6],
+  soul_bloom: [0.7, 0.24, 0.28, 0.6], brimstone_vein: [0.7, 0.38, 0.38, 0.6], ambrosia_tree: [1.35, 0.4, 0.34, 1], ruin_crystal: [0.86, 0.32, 0.34, 0.8],
 };
 
 const cache = new Map<string, FloraSprite>();
@@ -62,15 +71,17 @@ export function floraSprite(kind: NodeKind, hash: number, pal: ZonePaletteName):
   const key = `${kind}|${pal}|${v}`;
   let s = cache.get(key);
   if (!s) {
-    const W = kind === 'elder_tree' ? 2.6 : kind === 'tree' ? 1.9 : 1.2;
+    const W = kind === 'elder_tree' ? 2.6 : kind === 'tree' ? 1.9 : kind === 'ambrosia_tree' ? 1.6 : 1.2;
     const H = h + 0.35;
     const [c, g] = canvasOf(W * P, H * P);
     g.translate((W / 2) * P, (H - 0.2) * P);
     g.scale(P / 100, P / 100); // paint in 1/100 view units
-    const glow: NonNullable<FloraSprite['glow']> = [];
+    const out: FloraOut = { glow: [] };
+    const glow = out.glow;
     const r = rng(v * 7919 + kind.length * 131 + kind.charCodeAt(0) * 17 + pal.charCodeAt(0) * 53 + pal.length);
-    paint(g, kind, pal, v, r, glow);
-    s = { c, x: -W / 2, y: -(H - 0.2), w: W, h: H, bw, bh, sh, glow: glow.length ? glow : undefined };
+    if (isLayerPalette(pal)) paintLayer(g, kind, pal, v, r, out);
+    else paint(g, kind, pal, v, r, glow);
+    s = { c, x: -W / 2, y: -(H - 0.2), w: W, h: H, bw, bh, sh, glow: glow.length ? glow : undefined, sway: out.sway, light: out.light };
     cache.set(key, s);
   }
   return s;
@@ -81,14 +92,7 @@ export const floraTop = (kind: NodeKind): number => (SIZE[kind]?.[0] ?? 0.4) / 0
 
 // ---------------------------------------------------------------- leaves
 
-interface Leaf {
-  deep: RGB;
-  mid: RGB;
-  light: RGB;
-  hi: RGB;
-}
-const leaf = (mid: RGB, warm: RGB = [236, 226, 110]): Leaf => ({ deep: darker(mid, 0.56), mid, light: lighter(mixRgb(mid, warm, 0.2), 0.1), hi: lighter(mixRgb(mid, warm, 0.42), 0.26) });
-const LEAVES: Record<ZonePaletteName, Leaf[]> = {
+const LEAVES: Record<SurfacePalette, Leaf[]> = {
   start: [leaf([74, 128, 52]), leaf([92, 140, 50]), leaf([62, 118, 62])],
   greenwood: [leaf([42, 104, 50]), leaf([54, 114, 44]), leaf([36, 92, 62])],
   stone: [leaf([92, 116, 72]), leaf([112, 122, 70])],
@@ -100,132 +104,6 @@ const LEAVES: Record<ZonePaletteName, Leaf[]> = {
   shadow: [leaf([96, 62, 142], [220, 150, 255]), leaf([74, 54, 130], [200, 150, 255])],
   sky: [leaf([240, 176, 204], [255, 244, 230]), leaf([138, 200, 150], [255, 250, 210])],
 };
-
-function ramp(l: Leaf, t: number): RGB {
-  if (t <= 0) return l.deep;
-  if (t < 0.45) return mixRgb(l.deep, l.mid, t / 0.45);
-  if (t < 0.8) return mixRgb(l.mid, l.light, (t - 0.45) / 0.35);
-  return mixRgb(l.light, l.hi, Math.min(1, (t - 0.8) / 0.25));
-}
-
-type Blob = [x: number, y: number, r: number];
-
-/** A crown of leaves: round masses from back to front, each built from leaf dabs shaded like a ball. */
-function crown(g: G, r: R, l: Leaf, blobs: Blob[], size: number, density = 1): void {
-  let top = 1e9;
-  let bottom = -1e9;
-  for (const [, y, q] of blobs) {
-    top = Math.min(top, y - q);
-    bottom = Math.max(bottom, y + q);
-  }
-  for (const [bx, by, q] of blobs) {
-    // dark core, ragged edge
-    g.fillStyle = css(l.deep);
-    g.beginPath();
-    g.ellipse(bx, by, q * 0.94, q * 0.86, 0, 0, Math.PI * 2);
-    g.fill();
-    const n = Math.round(((q * q) / (size * size)) * 5.2 * density);
-    const dabs: [number, number, number][] = [];
-    for (let i = 0; i < n; i++) {
-      const a = r() * Math.PI * 2;
-      const d = Math.sqrt(r()) * 1.02;
-      const nx = Math.cos(a) * d;
-      const ny = Math.sin(a) * d;
-      const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-      const y = by + ny * q * 0.92;
-      const t = 0.3 + (-nx * 0.42 - ny * 0.56 + nz * 0.24) * 0.62 + (1 - (y - top) / (bottom - top)) * 0.26 - 0.08 + (r() - 0.5) * 0.26;
-      dabs.push([bx + nx * q, y, t]);
-    }
-    dabs.sort((a, b) => a[2] - b[2]);
-    for (const [x, y, t] of dabs) {
-      const s = size * (0.7 + r() * 0.6);
-      const a = r() * Math.PI;
-      g.fillStyle = css(ramp(l, t));
-      g.beginPath();
-      g.ellipse(x, y, s, s * 0.55, a, 0, Math.PI * 2);
-      g.ellipse(x + Math.cos(a + 1.2) * s * 0.7, y + Math.sin(a + 1.2) * s * 0.6, s * 0.75, s * 0.42, a + 0.9, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
-}
-
-/** Trunk from the ground up to h, with roots; col = bark. Returns nothing: the crown covers its top. */
-function trunk(g: G, r: R, h: number, w: number, bend: number, col: RGB, birch = false): void {
-  const pts = (k: number): [number, number] => [bend * k * k, -h * k];
-  const side = (s: number): void => {
-    for (let i = 0; i <= 8; i++) {
-      const k = s > 0 ? i / 8 : 1 - i / 8;
-      const [x, y] = pts(k);
-      const ww = w * (1 - k * 0.45) + (k < 0.12 ? (0.12 - k) * w * 5 : 0);
-      g.lineTo(x + (s > 0 ? -ww : ww), y + (k < 0.01 ? 2 : 0));
-    }
-  };
-  g.save();
-  g.beginPath();
-  side(1);
-  side(-1);
-  g.closePath();
-  const gr = g.createLinearGradient(-w * 1.2, 0, w * 1.5 + bend * 0.4, 0);
-  gr.addColorStop(0, css(lighter(col, 0.16)));
-  gr.addColorStop(0.35, css(col));
-  gr.addColorStop(1, css(darker(col, 0.62)));
-  g.fillStyle = gr;
-  g.fill();
-  g.clip();
-  for (let i = 0; i < h * w * 0.1; i++) {
-    const k = r();
-    const [x, y] = pts(k);
-    const ox = (r() * 2 - 1) * w;
-    if (birch) {
-      g.fillStyle = 'rgba(40,36,40,0.7)';
-      if (r() < 0.45) g.fillRect(x + ox - 2, y, 3 + r() * 4, 1.4);
-      continue;
-    }
-    g.strokeStyle = css(r() < 0.6 ? darker(col, 0.6) : lighter(col, 0.24), 0.5);
-    g.lineWidth = 0.8 + r();
-    g.beginPath();
-    g.moveTo(x + ox, y);
-    g.lineTo(x + ox * 0.9 + (r() - 0.5) * 2, y - 5 - r() * 9);
-    g.stroke();
-  }
-  // shade under the crown
-  const top = g.createLinearGradient(0, -h, 0, -h * 0.45);
-  top.addColorStop(0, 'rgba(14,16,34,0.62)');
-  top.addColorStop(1, 'rgba(14,16,34,0)');
-  g.fillStyle = top;
-  g.fillRect(-w * 3 - Math.abs(bend), -h, w * 6 + Math.abs(bend) * 2, h * 0.6);
-  g.restore();
-}
-
-/** Grass around the foot so nothing stands on a hard line. */
-function foot(g: G, r: R, w: number, col: RGB, n = 9): void {
-  for (let i = 0; i < n; i++) {
-    g.fillStyle = css(r() < 0.5 ? darker(col, 0.28) : lighter(col, 0.06));
-    blade(g, (r() * 2 - 1) * w, 3 + r() * 3, 5 + r() * 6, (r() - 0.5) * 6, 1.8);
-  }
-}
-
-/** Bare branches, recursive. */
-function branch(g: G, r: R, x: number, y: number, a: number, len: number, w: number, col: RGB, depth: number, tips?: [number, number][]): void {
-  const bx = x + Math.cos(a) * len;
-  const by = y + Math.sin(a) * len;
-  const mx = (x + bx) / 2 + (r() - 0.5) * len * 0.25;
-  const my = (y + by) / 2 + (r() - 0.5) * len * 0.25;
-  for (const [dx, c, k] of [[0, darker(col, 0.4), 1], [-w * 0.2, lighter(col, 0.1), 0.45]] as [number, RGB, number][]) {
-    g.strokeStyle = css(c);
-    g.lineWidth = w * k;
-    g.beginPath();
-    g.moveTo(x + dx, y);
-    g.quadraticCurveTo(mx + dx, my, bx + dx * 0.6, by);
-    g.stroke();
-  }
-  if (!depth) {
-    tips?.push([bx, by]);
-    return;
-  }
-  const n = 2 + (r() < 0.4 ? 1 : 0);
-  for (let i = 0; i < n; i++) branch(g, r, bx, by, a + (i - (n - 1) / 2) * (0.75 + r() * 0.3) + (r() - 0.5) * 0.3, len * (0.62 + r() * 0.18), w * 0.6, col, depth - 1, tips);
-}
 
 const BARK: RGB = [116, 84, 58];
 
@@ -417,73 +295,13 @@ function hexed(g: G, r: R, l: Leaf, k: number, glow: NonNullable<FloraSprite['gl
 
 // ---------------------------------------------------------------- stones
 
-type V3 = [number, number, number];
-
-/** A convex-ish solid from rings of points, flat shaded. x right, y toward the viewer, z up; drawn as (x, y/2 − z). */
-export function facets(g: G, rings: V3[][], col: RGB, opt: { top?: RGB; gloss?: number; alpha?: number } = {}): void {
-  const quads: { p: V3[]; d: number }[] = [];
-  const n = rings[0].length;
-  for (let i = 0; i < rings.length - 1; i++) {
-    for (let j = 0; j < n; j++) {
-      const k = (j + 1) % n;
-      const p = [rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]];
-      quads.push({ p, d: p.reduce((s, q) => s + q[1] + q[2] * 0.5, 0) });
-    }
-  }
-  const last = rings[rings.length - 1];
-  quads.push({ p: last, d: 1e6 });
-  quads.sort((a, b) => a.d - b.d);
-  for (const { p } of quads) {
-    const c = p[2 % p.length];
-    const ux = p[1][0] - p[0][0];
-    const uy = p[1][1] - p[0][1];
-    const uz = p[1][2] - p[0][2];
-    const vx = c[0] - p[0][0];
-    const vy = c[1] - p[0][1];
-    const vz = c[2] - p[0][2];
-    let nx = uy * vz - uz * vy;
-    let ny = uz * vx - ux * vz;
-    let nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz) || 1;
-    nx /= len;
-    ny /= len;
-    nz /= len;
-    // rings run counter-clockwise seen from above, so normals point outward; skip what faces away
-    if (ny + nz * 0.9 < -0.02) continue;
-    const t = -nx * 0.55 + nz * 0.62 + ny * 0.3;
-    const base = opt.top && nz > 0.72 ? opt.top : col;
-    let f = t > 0.42 ? lighter(base, Math.min(0.55, (t - 0.42) * 0.8)) : darker(base, Math.min(0.62, (0.42 - t) * 0.78));
-    if (opt.gloss && t > 0.7) f = lighter(f, opt.gloss);
-    g.beginPath();
-    for (const q of p) g.lineTo(q[0], q[1] / 2 - q[2]);
-    g.closePath();
-    g.fillStyle = css(f, opt.alpha ?? 1);
-    g.fill();
-    g.strokeStyle = css(f, opt.alpha ?? 1);
-    g.lineWidth = 0.8;
-    g.stroke();
-  }
-}
-
-function rockRings(r: R, x: number, y: number, w: number, h: number, n = 8): V3[][] {
-  const rot = r() * 6;
-  const jit = Array.from({ length: n }, () => 0.84 + r() * 0.3);
-  const ring = (k: number, z: number, wob: number): V3[] =>
-    jit.map((j, i) => {
-      const a = rot + (i / n) * Math.PI * 2;
-      const q = w * k * j * (1 + (r() - 0.5) * wob);
-      return [x + Math.cos(a) * q, y + Math.sin(a) * q * 0.86, z * (1 + (r() - 0.5) * wob)];
-    });
-  return [ring(0.94, 0, 0), ring(1.02, h * 0.3, 0.16), ring(0.82, h * 0.72, 0.2), ring(0.46, h, 0.16)];
-}
-
-const ROCK: Record<ZonePaletteName, [RGB, RGB | undefined]> = {
+const ROCK: Record<SurfacePalette, [RGB, RGB | undefined]> = {
   start: [[142, 138, 134], undefined], greenwood: [[122, 128, 112], [98, 132, 70]], stone: [[158, 152, 146], undefined], swamp: [[112, 114, 92], [98, 112, 58]],
   snow: [[142, 154, 174], [240, 246, 252]], sand: [[194, 150, 104], undefined], coast: [[152, 152, 148], undefined], ash: [[84, 74, 74], undefined],
   shadow: [[90, 78, 116], undefined], sky: [[204, 210, 224], undefined],
 };
 
-function rocks(g: G, r: R, pal: ZonePaletteName, k = 1): void {
+function rocks(g: G, r: R, pal: SurfacePalette, k = 1): void {
   const [col, top] = ROCK[pal];
   const side = r() < 0.5 ? -1 : 1;
   const parts: [number, number, number, number][] = [[side * 13 * k, -8, 22 * k, 27 * k], [-side * 10 * k, 0, 25 * k, 36 * k * (0.85 + r() * 0.25)], [side * 17 * k, 13, 14 * k, 14 * k]];
@@ -506,23 +324,7 @@ function rocks(g: G, r: R, pal: ZonePaletteName, k = 1): void {
   g.stroke();
 }
 
-/** A pointed crystal leaning by (dx) with its foot at (x, y). */
-function crystal(g: G, x: number, y: number, w: number, h: number, dx: number, col: RGB): void {
-  const ring = (k: number, z: number, ox: number): V3[] => Array.from({ length: 6 }, (_, i) => {
-    const a = 0.35 + (i / 6) * Math.PI * 2;
-    return [x + ox + Math.cos(a) * w * k, y + Math.sin(a) * w * k, z];
-  });
-  facets(g, [ring(0.82, 0, 0), ring(1, h * 0.64, dx * 0.64), ring(0.06, h, dx)], col, { gloss: 0.35 });
-  g.strokeStyle = css(lighter(col, 0.75), 0.8);
-  g.lineWidth = 1;
-  g.beginPath();
-  g.moveTo(x - w * 0.36, y / 2 - h * 0.06);
-  g.lineTo(x - w * 0.42 + dx * 0.64, y / 2 - h * 0.6);
-  g.stroke();
-}
-
-function ore(g: G, r: R, pal: ZonePaletteName, col: RGB, shiny: boolean, glow: NonNullable<FloraSprite['glow']>, rgb: string | null): void {
-  const [rock] = ROCK[pal];
+function ore(g: G, r: R, rock: RGB, col: RGB, shiny: boolean, glow: NonNullable<FloraSprite['glow']>, rgb: string | null): void {
   const base = darker(mixRgb(rock, col, 0.1), 0.08);
   facets(g, rockRings(r, 12, -9, 25, 34), base);
   facets(g, rockRings(r, -9, 1, 29, 50), base);
@@ -548,11 +350,11 @@ function ore(g: G, r: R, pal: ZonePaletteName, col: RGB, shiny: boolean, glow: N
 
 // ---------------------------------------------------------------- all kinds
 
-const GROUND: Record<ZonePaletteName, RGB> = {
+const GROUND: Record<SurfacePalette, RGB> = {
   start: [90, 134, 58], greenwood: [54, 110, 44], stone: [112, 118, 88], swamp: [82, 96, 50], snow: [214, 226, 238], sand: [176, 154, 90], coast: [140, 162, 98], ash: [74, 64, 62], shadow: [62, 52, 84], sky: [164, 204, 158],
 };
 
-function paint(g: G, kind: NodeKind, pal: ZonePaletteName, v: number, r: R, glow: NonNullable<FloraSprite['glow']>): void {
+function paint(g: G, kind: NodeKind, pal: SurfacePalette, v: number, r: R, glow: NonNullable<FloraSprite['glow']>): void {
   const ls = LEAVES[pal];
   const l = ls[v % ls.length];
   const ground = GROUND[pal];
@@ -622,11 +424,11 @@ function paint(g: G, kind: NodeKind, pal: ZonePaletteName, v: number, r: R, glow
       foot(g, r, 26, ground, pal === 'snow' || pal === 'ash' ? 0 : 5);
       return;
     case 'iron_vein':
-      return ore(g, r, pal, [184, 104, 72], false, glow, null);
+      return ore(g, r, ROCK[pal][0], [184, 104, 72], false, glow, null);
     case 'copper_vein':
-      return ore(g, r, pal, v % 3 ? [226, 136, 72] : [92, 176, 148], true, glow, null);
+      return ore(g, r, ROCK[pal][0], v % 3 ? [226, 136, 72] : [92, 176, 148], true, glow, null);
     case 'silver_vein':
-      return ore(g, r, pal, [214, 224, 238], true, glow, '210,225,255');
+      return ore(g, r, ROCK[pal][0], [214, 224, 238], true, glow, '210,225,255');
     case 'obsidian_vein': {
       facets(g, rockRings(r, 6, 0, 30, 20), [70, 58, 62]);
       for (const [x, y, w, h, d] of [[13, -10, 10, 48, 9], [-14, -5, 11, 44, -9], [0, 3, 13, 64, 3], [20, 9, 8, 28, 8], [-20, 11, 7, 24, -8]]) crystal(g, x, y, w, h, d, [56, 42, 78]);
@@ -759,4 +561,37 @@ function paint(g: G, kind: NodeKind, pal: ZonePaletteName, v: number, r: R, glow
       return;
     }
   }
+}
+
+/** Layer regions: own trees, bushes and rocks (floraLayers.ts); their gatherable plants and veins are in floraNodes.ts. */
+function paintLayer(g: G, kind: NodeKind, pal: LayerPalette, v: number, r: R, out: FloraOut): void {
+  const k = 0.9 + r() * 0.2;
+  if (kind === 'tree' || kind === 'elder_tree') return LAYER_TREES[pal](g, r, v, kind === 'tree' ? k : 1.4, out);
+  if (isLayerNode(kind)) return LAYER_NODES[kind](g, r, v, pal, out);
+  if (kind === 'rock') return LAYER_ROCKS[pal](g, r, v, k, out);
+  const vein = LAYER_VEINS[kind];
+  if (!vein) return LAYER_BUSHES[pal](g, r, v, k, out);
+  ore(g, r, LAYER_ROCK[pal][0], vein[0], vein[1], out.glow, vein[1] ? vein[0].join(',') : null);
+  foot(g, r, 24, LAYER_GROUND[pal], 4);
+}
+const LAYER_VEINS: Partial<Record<NodeKind, [RGB, boolean]>> = {
+  iron_vein: [[184, 104, 72], false], copper_vein: [[226, 136, 72], true], silver_vein: [[214, 224, 238], true],
+};
+
+/** Tall enough to hide a character: goes see-through in front of one. */
+export const isTallFlora = (kind: NodeKind): boolean => kind === 'tree' || kind === 'elder_tree' || kind === 'kelp_forest' || kind === 'ambrosia_tree';
+
+/**
+ * Draws a sprite with its foot at (ax, ay), s = px per view unit, identity transform set. Swaying ones are sheared around the foot;
+ * phase (the tile hash, 0..1) keeps neighbours out of step.
+ */
+export function drawFlora(ctx: CanvasRenderingContext2D, sp: FloraSprite, ax: number, ay: number, s: number, now: number, phase: number): void {
+  if (!sp.sway) {
+    ctx.drawImage(sp.c, ax + sp.x * s, ay + sp.y * s, sp.w * s, sp.h * s);
+    return;
+  }
+  const lean = (Math.sin(now * 0.0011 + phase * 40) + 0.4 * Math.sin(now * 0.0023 + phase * 90)) * sp.sway;
+  ctx.setTransform(1, 0, lean / sp.y, 1, ax, ay);
+  ctx.drawImage(sp.c, sp.x * s, sp.y * s, sp.w * s, sp.h * s);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 }

@@ -7,8 +7,10 @@
  * Nothing here is saved: after a restart running events are gone (their monsters are not saved either), infected
  * NPCs are back, and the schedule starts over (first delays of WORLD_EVENTS).
  */
+import { onSurface } from './monsters';
 import { randomInt } from 'node:crypto';
 import {
+  MAP_H,
   TRAVEL_BOSS_LEVEL,
   rewardMult,
   MASTERY_XP,
@@ -187,7 +189,7 @@ export class EventSystem {
       else this.refreshLandmark(e);
     }
     if (!this.auto) return;
-    const players = game.worldPlayers();
+    const players = game.worldPlayers().filter(onSurface);
     const n = players.length;
     for (const kind of ['outbreak', 'elites', 'infected'] as const) {
       if (this.ofKind(kind)) continue;
@@ -240,7 +242,7 @@ export class EventSystem {
   /** Starts an event of `kind` now (admin, tests, scheduler). False = no place for it (or one is running). */
   start(kind: WorldEventKind, near?: Player): boolean {
     if (this.ofKind(kind)) return false;
-    const players = this.game.worldPlayers().filter((p) => !p.dead);
+    const players = this.game.worldPlayers().filter((p) => !p.dead && onSurface(p));
     const around = near ?? players[Math.floor(this.rand() * players.length)];
     let e: WorldEvent | null = null;
     if (kind === 'outbreak') e = this.startOutbreak(around, players.length);
@@ -256,7 +258,7 @@ export class EventSystem {
 
   /** Level of the traveling boss: a bit above the average player outside, WANDER_BOSS_MIN..WANDER_BOSS_MAX. */
   private bossLevel(): number {
-    const ps = this.game.worldPlayers();
+    const ps = this.game.worldPlayers().filter(onSurface);
     const avg = ps.reduce((n, p) => n + p.level, 0) / Math.max(1, ps.length);
     return Math.round(Math.max(TRAVEL_BOSS_LEVEL[0], Math.min(TRAVEL_BOSS_LEVEL[1], avg + 2)));
   }
@@ -331,7 +333,7 @@ export class EventSystem {
   /** Far enough from every core and friendly settlement, walkable ground. */
   private wildSpotOk(x: number, y: number): boolean {
     const world = this.game.world;
-    if (!world.inBounds(x, y) || !buildableTerrain(world.terrainAt(x, y)) || tileBlocked(world, x, y, true)) return false;
+    if (!world.inBounds(x, y) || !onSurface({ x, y }) || !buildableTerrain(world.terrainAt(x, y)) || tileBlocked(world, x, y, true)) return false;
     for (const c of world.byType('core')) if (Math.hypot(c.x - x, c.y - y) < OUTBREAK.homeGap) return false;
     for (const l of atlasOf(this.game)?.locations ?? []) if (l.friendly && Math.hypot(l.x - x, l.y - y) < l.r + 20) return false;
     return true;
@@ -344,7 +346,7 @@ export class EventSystem {
     let spot: Tile | null = null;
     let place = 'vùng hoang dã';
     // A ruin within reach first (half the time), else a wild spot OUTBREAK.dist away from the player.
-    const ruins = (atlasOf(game)?.locations ?? []).filter((l) => l.kind === 'ruin' && Math.hypot(l.x - around.x, l.y - around.y) <= OUTBREAK.dist[1] * 1.5);
+    const ruins = (atlasOf(game)?.locations ?? []).filter((l) => l.kind === 'ruin' && onSurface(l) && Math.hypot(l.x - around.x, l.y - around.y) <= OUTBREAK.dist[1] * 1.5);
     if (ruins.length && this.rand() < 0.5) {
       const L = ruins[Math.floor(this.rand() * ruins.length)];
       for (let i = 0; i < 40 && !spot; i++) {
@@ -391,7 +393,7 @@ export class EventSystem {
     const world = this.game.world;
     const out: { L: MapLocation; road: Tile }[] = [];
     for (const L of atlas.locations) {
-      if (!ROUTE_KINDS.has(L.kind) || L.hidden) continue;
+      if (!ROUTE_KINDS.has(L.kind) || L.hidden || L.city || !onSurface(L)) continue;
       let best: Tile | null = null;
       let bestD = Infinity;
       const R = Math.ceil(L.r + 8);
@@ -414,7 +416,8 @@ export class EventSystem {
   private roadBfs(from: Tile): { prev: Int32Array; dist: Int32Array } {
     const world = this.game.world;
     const w = world.w;
-    const n = w * world.h;
+    const h = Math.min(world.h, MAP_H); // roads of the surface
+    const n = w * h;
     const prev = new Int32Array(n).fill(-1);
     const dist = new Int32Array(n).fill(-1);
     const start = from.y * w + from.x;
@@ -430,7 +433,7 @@ export class EventSystem {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const nx = x + dx;
         const ny = y + dy;
-        if (!world.inBounds(nx, ny)) continue;
+        if (!world.inBounds(nx, ny) || ny >= h) continue;
         const j = ny * w + nx;
         if (dist[j] >= 0 || !isRoad(world.terrainAt(nx, ny))) continue;
         dist[j] = dist[i] + 1;
@@ -498,6 +501,8 @@ export class EventSystem {
     const cands = atlas.locations.filter(
       (L) =>
         (L.kind === 'village' || L.kind === 'camp') &&
+        !L.city && // the peoples keep their walls
+        onSurface(L) &&
         L.friendly &&
         npcLocs.has(L.id) &&
         !game.npcs.ai.raids.at(L.id) &&
@@ -593,6 +598,7 @@ export class EventSystem {
         giveEssence(game, p, BOSS_ESSENCE.nest);
         giveMastery(game, p, MASTERY_XP.boss);
         trialAdd(game, p, 'boss');
+        game.gods.onBoss(p);
         const loot = levelExtras(p, { from: 'travel_boss' }, { source: 'travel_boss', level: e.level });
         if (Math.random() < 0.35) loot.push(levelEquipment(p, e.level, 'boss'));
         lost = giveSlots(p, loot, parts) || lost;

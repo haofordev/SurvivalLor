@@ -20,7 +20,7 @@ import type { Game } from './game';
 import { log } from './log';
 import { furnishHouse } from './playerHouse';
 import { findFreeSpot, spotFree, tileHasEntity, worldSpawnPoint, type Player } from './players';
-import { nodeState, type Building } from './world';
+import { nodeState, type Building, type World } from './world';
 
 /** A site whose footprint does not fit moves at most this far (tiles). */
 const SITE_SHIFT_MAX = 14;
@@ -31,6 +31,39 @@ export function houseLike(b: Building): HouseLike {
 
 export function costLabel(cost: Cost): string {
   return (Object.entries(cost) as [ItemId, number][]).map(([item, qty]) => `${qty} ${ITEMS[item].icon}`).join(' ');
+}
+
+/** The footprint and the apron stand on free building ground (trees and rocks are cleared later). */
+function houseFits(world: World, x: number, y: number): boolean {
+  return [...houseTiles({ x, y }), houseApron({ x, y })].every((t) => world.inBounds(t.x, t.y) && buildableTerrain(world.terrainAt(t.x, t.y)) && !world.buildingObjAt(t.x, t.y));
+}
+
+/** The place nearest to a site (SITE_SHIFT_MAX) where the house fits, or null. */
+export function fitHouse(world: World, site: { x: number; y: number }): { x: number; y: number } | null {
+  for (let r = 0; r <= SITE_SHIFT_MAX; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) === r && houseFits(world, site.x + dx, site.y + dy)) return { x: site.x + dx, y: site.y + dy };
+      }
+    }
+  }
+  return null;
+}
+
+/** Removes the nodes on the footprint and one tile around it (the apron lies there). Returns their ids. */
+export function clearHouseGround(world: World, at: { x: number; y: number }): string[] {
+  const gone: string[] = [];
+  for (const t of houseTiles(at)) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const n = world.nodeObjAt(t.x + dx, t.y + dy);
+        if (!n) continue;
+        world.removeNode(n);
+        gone.push(n.id);
+      }
+    }
+  }
+  return gone;
 }
 
 export class HouseSystem {
@@ -109,18 +142,7 @@ export class HouseSystem {
       const own = game.sites.siteOf(p.key);
       if (own) Object.assign(own, at); // the site stays where the house stands
     }
-    // Clear the footprint and one tile around it (the apron lies there).
-    for (const t of houseTiles(at)) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const n = world.nodeObjAt(t.x + dx, t.y + dy);
-          if (!n) continue;
-          world.removeNode(n);
-          if (added.has(n.id)) added.delete(n.id);
-          else gone.add(n.id);
-        }
-      }
-    }
+    for (const id of clearHouseGround(world, at)) if (!added.delete(id)) gone.add(id);
     const blocker = houseTiles(at).map((t) => world.buildingObjAt(t.x, t.y)).find(Boolean);
     if (blocker) throw new Error(`home site ${at.x},${at.y} is taken by ${blocker.id}`);
     const b = world.addBuilding('core', at.x, at.y, p.name, { biome: site.biome });
@@ -136,21 +158,10 @@ export class HouseSystem {
     return true;
   }
 
-  /** The footprint and the apron stand on free building ground (trees and rocks are cleared later). */
-  private fits(x: number, y: number): boolean {
-    const world = this.game.world;
-    return [...houseTiles({ x, y }), houseApron({ x, y })].every((t) => world.inBounds(t.x, t.y) && buildableTerrain(world.terrainAt(t.x, t.y)) && !world.buildingObjAt(t.x, t.y));
-  }
-
   /** The place nearest to a site where the house fits (the site itself when nothing does). */
   private fitSite(site: { x: number; y: number }): { x: number; y: number } {
-    for (let r = 0; r <= SITE_SHIFT_MAX; r++) {
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) === r && this.fits(site.x + dx, site.y + dy)) return { x: site.x + dx, y: site.y + dy };
-        }
-      }
-    }
+    const at = fitHouse(this.game.world, site);
+    if (at) return at;
     log(`No room for the whole house near ${site.x},${site.y}`);
     return { x: site.x, y: site.y };
   }

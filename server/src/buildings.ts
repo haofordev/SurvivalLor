@@ -331,6 +331,7 @@ export function handleBuildRepair(game: Game, s: Session, p: Player, m: Msg): vo
   const xp = Math.floor(lo / REPAIR_HP_PER_XP);
   if (xp > 0) giveXp(game, p, xp);
   game.story.onRepair(p);
+  game.gods.deed(p, 'repair');
 }
 
 /**

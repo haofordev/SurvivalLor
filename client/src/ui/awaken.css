@@ -466,3 +466,20 @@ body:has(.protect-chip:not(.hidden)) .toasts {
     padding-top: 46px;
   }
 }
+
+/* While choosing, the chip sits over the title: leave it a line of its own. */
+body:has(.protect-chip:not(.hidden)) .class-picker .cp-title {
+  padding-top: 36px;
+}
+.class-picker .news-line {
+  display: none;
+}
+body:has(.protect-chip:not(.hidden)) .hud .ws-warnings {
+  margin-top: 30px;
+}
+
+@media (max-width: 1000px) {
+  .class-picker.mode-look .cp-main {
+    order: -2;
+  }
+}

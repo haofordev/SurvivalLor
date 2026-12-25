@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CloseCode, HOTBAR_SIZE, ITEMS, NODES, countItem, insideClaim, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
+import { CloseCode, HOTBAR_SIZE, ITEMS, LAYERS, NODES, countItem, insideClaim, weaponCooldown, type ItemId, type NodeState } from '../../shared/index';
 import {
   ADMIN_PASSWORD,
   Client,
@@ -152,7 +152,7 @@ async function main(): Promise<void> {
       welcome = await tester.waitFor('welcome');
       const st = await tester.waitFor('status');
       assert(st.open && !st.isAdmin, 'tester status wrong');
-      assert(welcome.terrain.length === welcome.w * welcome.h, 'terrain size mismatch');
+      assert(welcome.terrain.length === welcome.w * (welcome.layer ? LAYERS[welcome.layer].h : welcome.h), 'terrain size mismatch');
       assert(welcome.cycleSeconds > 0, 'welcome.cycleSeconds missing');
       const house = welcome.buildings.find((b) => b.id === welcome.me.coreId);
       assert(house && house.type === 'core' && house.owner === 'tester', 'tester has no house in welcome');
@@ -290,7 +290,7 @@ async function main(): Promise<void> {
       const wel = await tester.waitFor('welcome');
       const count = countItem(wel.me.inv, dropItem);
       assert(count === savedCount, `expected ${savedCount} ${dropItem}, got ${count}`);
-      const node = wel.nodes.find((n) => n.id === target.id);
+      const node = wel.nodes.find((n) => n.x === target.x && n.y === target.y) /* ids live only while the server runs */;
       assert(!node || node.hp < node.maxHp, 'node damage was not persisted');
       return `${count} ${dropItem}, node ${node ? `hp ${node.hp}/${node.maxHp}` : 'depleted'}`;
     });

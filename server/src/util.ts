@@ -76,7 +76,7 @@ export function sanitizeSlots(raw: unknown, size: number): (Slot | null)[] {
 }
 
 /** A saved list of slots of any length (items waiting for bag room), cleaned; empty entries dropped. */
-export function sanitizeSlotList(raw: unknown, max = 400): Slot[] {
+export function sanitizeSlotList(raw: unknown, max = 20_000): Slot[] {
   return Array.isArray(raw) ? sanitizeSlots(raw, Math.min(max, raw.length)).filter((s): s is Slot => !!s) : [];
 }
 

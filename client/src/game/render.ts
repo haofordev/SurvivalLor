@@ -26,6 +26,7 @@ import {
   EARLY_DAYS,
   FIXTURES,
   INTERACT_RANGE,
+  LINK_KINDS,
   MINIONS,
   MONSTER_RADIUS,
   MONSTERS,
@@ -87,7 +88,7 @@ import { tintOf, type PixelSprite } from './art/raster';
 import { WeatherFx } from './weather';
 import { clockText, powerText } from '../ui/dungeon';
 import { hashString } from '../util/color';
-import { BUILD_MAT, Mat, WallBlocks } from './blocks';
+import { BUILD_MAT, CRYSTAL_BOX, Mat, WallBlocks, crystalSprite } from './blocks';
 import { FLY_HEIGHT, Figures, MONSTER_HALF_W, PLAYER_TOP, VIEW_PER_PX, monsterTop, tierScale, type EyeSink } from './characters';
 import type { MinionView, MonsterView, PlayerView, RemotePlayer } from './entities';
 import { Crags } from './crags';
@@ -95,7 +96,13 @@ import { ExteriorLayer, type Exterior } from './exteriorLayer';
 import type { FxLayer } from './fx';
 import { ISO_H, ISO_LIFT, ISO_W, UPRIGHT_SCALE, isoMatrix, isoX, isoY, unIso } from './iso';
 import { Lighting, type Light } from './lighting';
-import { floraSprite, floraTop } from './art/flora';
+import { drawFlora, floraSprite, floraTop, isTallFlora } from './art/flora';
+import { glowProp } from './art/floraProps';
+import { layerAt, type ArchStyle, type CityDecor, type LayerLink } from '../../../shared/index';
+import { ObjectLayer } from './objectLayer';
+import { wayTo } from '../ui/map/route';
+import { civ } from './civ';
+import { drawBackdrop, layerEnv } from './layerEnv';
 import { circle, drawEmoji, drawFlame, ellipse, rrect } from './sprites';
 import { TerrainLayer, type ViewRect } from './terrain';
 import { CHEST_BOX, drawTreasure, type Treasures } from './treasures';
@@ -151,6 +158,8 @@ export interface Scene extends PartyScene {
     readonly lairs: ReadonlyMap<string, LairState>;
     readonly npcs: ReadonlyMap<string, NpcState>;
     readonly notes: ReadonlyMap<string, NoteState>;
+    readonly links?: ReadonlyMap<string, LayerLink>;
+    readonly decor?: readonly CityDecor[];
   } | null;
   /** Live NPC positions / actions, settlement fixtures and alerts (npcs.ts). */
   readonly live: LiveNpcs;
@@ -223,6 +232,10 @@ const K_GATE = 12;
 const K_ZPLACE = 13;
 /** One upright strip of a building's outside (exteriorLayer.ts); i = index in the list × 64 + strip. */
 const K_SITE = 14;
+/** Street furniture, layer links, shrines (objectLayer.ts); i = its index. */
+const K_OBJECT = 15;
+/** Names of the ways between layers show within this distance. */
+const LINK_NAME_RANGE = 7;
 /** Zone places with a picture of their own: height for labels, tiles. */
 const ZPLACE: Partial<Record<MapLocation['kind'], number>> = { waystone: 2.8, dock: 0.4, zone_boss: 2.7 };
 /** Standing stones around a zone boss arena. */
@@ -317,6 +330,7 @@ export class Renderer implements EyeSink {
   protected readonly walls: WallBlocks;
   protected readonly crags: Crags;
   protected readonly exteriors: ExteriorLayer;
+  protected readonly objects: ObjectLayer;
   /** The own player stands behind solid rock: drawn again as a faint figure on top. */
   protected selfHidden = false;
   protected readonly pool: Item[] = [];
@@ -354,6 +368,7 @@ export class Renderer implements EyeSink {
     this.walls = new WallBlocks(world);
     this.crags = new Crags(world);
     this.exteriors = new ExteriorLayer(world);
+    this.objects = new ObjectLayer(world);
     this.resize();
   }
 
@@ -533,8 +548,10 @@ export class Renderer implements EyeSink {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = this.dungeon ? '#0a080d' : '#28568a';
-    ctx.fillRect(0, 0, W, H);
+    if (this.dungeon || !drawBackdrop(ctx, world.layer, W, H, this.ox, this.oy, this.s, now)) {
+      ctx.fillStyle = this.dungeon ? '#0a080d' : '#28568a';
+      ctx.fillRect(0, 0, W, H);
+    }
     const { tx0, ty0, tx1, ty1 } = this;
     this.nBoxes = 0;
     this.nEyes = 0;
@@ -543,7 +560,10 @@ export class Renderer implements EyeSink {
     // Night (a dungeon floor is always dark: only players and portals light it).
     // Shadowlands (rework phase 5) without a light: as dark as a dungeon all day, DARK_SIGHT tiles around the player.
     const shadow = !dg && sc.zone.dark;
-    const dark = dg ? DUNGEON_DARK : shadow ? Math.max(SHADOW_DARK, darkness(sc.time.t, sc.dayFraction)) : darkness(sc.time.t, sc.dayFraction);
+    // Layers without a sky have their own fixed darkness.
+    const env = layerEnv(dg ? null : world.layer);
+    const day = env.dark ?? darkness(sc.time.t, sc.dayFraction);
+    const dark = dg ? DUNGEON_DARK : shadow ? Math.max(SHADOW_DARK, day) : day;
     const night = dg ? 0 : dark;
     this.nightNow = night;
     if (night > 0.03) this.exteriors.beginMask(this.cssW, this.cssH);
@@ -660,6 +680,13 @@ export class Renderer implements EyeSink {
         ext.drawShadow(ctx, x);
         for (let i = ext.strips(x) - 1; i >= 0; i--) this.push(ext.key(x, i), K_SITE, null, n * 64 + i);
       });
+      if (atlas) {
+        this.objects.sync(`${atlas.locations.size}|${atlas.links?.size}|${civ.spots.length}${civ.spots.map((o) => (o.restored ? 1 : 0)).join('')}|${sc.zone.level}`, atlas.locations.values(), atlas.decor ?? [], atlas.links?.values() ?? [], civ.spots, sc.zone.level);
+        this.objects.collect(this.view, now, self, this.selfBox);
+        this.objects.each((key, i) => this.push(key, K_OBJECT, null, i));
+        this.objects.drawVents(ctx, tx0, ty0, tx1, ty1, this.view, now);
+        this.ground();
+      }
     }
     if (this.visible(self.x, self.y, 2)) this.push(self.x + self.y, K_PLAYER, self, 1);
     for (const p of sc.players.values()) if (this.visible(p.x, p.y, 2)) this.push(p.x + p.y, K_PLAYER, p);
@@ -754,6 +781,9 @@ export class Renderer implements EyeSink {
           this.drawSiteStrip(x, it.i & 63, night, now);
           break;
         }
+        case K_OBJECT:
+          this.objects.draw(ctx, it.i, this.s, night, now, ext, this.dpr);
+          break;
         case K_ZPLACE:
           this.drawZonePlace(sc, it.ref as MapLocation, it.i, it.key, now);
           break;
@@ -770,11 +800,11 @@ export class Renderer implements EyeSink {
       this.collectLights(sc, now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.lights.length = this.nLights;
-      this.lighting.render(ctx, dg || shadow ? dark : dark * NIGHT_DEPTH, this.lights, this.dpr, !dg && !shadow && sc.time.bloodMoon, !!dg || shadow, LIGHT_SQUASH, night > 0.03 ? ext.windows : null);
+      this.lighting.render(ctx, dg || shadow || env.dark !== null ? dark : dark * NIGHT_DEPTH, this.lights, this.dpr, !dg && !shadow && env.dark === null && sc.time.bloodMoon, !!dg || shadow, LIGHT_SQUASH, night > 0.03 ? ext.windows : null, shadow || env.dark === null ? null : env.tone);
     }
 
     // Weather (open world only), over the night so rain and fog stay readable.
-    if (!dg) this.weatherFx.draw(ctx, sc.time.weather, W, H, now, dark, this.dpr, this.ox, this.oy);
+    if (!dg && env.dark === null) this.weatherFx.draw(ctx, sc.time.weather, W, H, now, dark, this.dpr, this.ox, this.oy);
 
     // World-space flat overlays (stay readable at night).
     this.ground();
@@ -829,12 +859,12 @@ export class Renderer implements EyeSink {
     const ay = this.dy(n.x + 0.5, n.y + 0.5);
     const x = ax + sp.x * s;
     const y = ay + sp.y * s;
-    const tree = n.kind === 'tree' || n.kind === 'elder_tree';
+    const tree = isTallFlora(n.kind);
     const alpha = tree ? this.seeThrough(key, x + sp.w * 0.24 * s, y + 0.1 * s, x + sp.w * 0.76 * s, ay - 0.3 * s) : 1;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (alpha !== 1) ctx.globalAlpha = alpha;
-    ctx.drawImage(sp.c, x, y, sp.w * s, sp.h * s);
+    drawFlora(ctx, sp, ax, ay, s, now, this.world.hash[n.y * this.world.w + n.x]);
     if (alpha !== 1) ctx.globalAlpha = 1;
     this.exteriors.wipe(sp.c, x, y, sp.w * s, sp.h * s, this.dpr);
     if (sp.glow) for (const q of sp.glow) this.add(ax + q.x * s, ay + q.y * s, Math.max(1, q.r * 0.3 * s), q.rgb);
@@ -1368,6 +1398,18 @@ export class Renderer implements EyeSink {
       }
       return;
     }
+    if (blk.m === Mat.Crystal) {
+      const { c } = crystalSprite(ZONES[zoneOfTile(this.world, tx, ty)].palette, this.world.hash[i]);
+      const [w, h] = [CRYSTAL_BOX.w * s, CRYSTAL_BOX.h * s];
+      const x = this.dx(tx + 0.5, ty + 0.5) - w / 2;
+      const y = this.dy(tx + 0.5, ty + 0.5) - CRYSTAL_BOX.foot * s;
+      this.contact(tx + 0.5, ty + 0.5, 0.42);
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.globalAlpha = this.seeThrough(key, x + w * 0.2, y, x + w * 0.8, y + h * 0.8);
+      this.ctx.drawImage(c, x, y, w, h);
+      this.ctx.globalAlpha = 1;
+      return;
+    }
     const x0 = this.dx(tx, ty + 1);
     const x1 = this.dx(tx + 1, ty);
     const y0 = this.dy(tx, ty, blk.h);
@@ -1586,9 +1628,9 @@ export class Renderer implements EyeSink {
    * Somebody asleep, tucked in: `quarter` = which way the feet point (0 +x, 1 +y, 2 −x, 3 −y) from the middle (x, y) of the bed; without a
    * bed on a bedroll.
    */
-  protected drawSleeper(v: PlayerView, own: boolean, now: number, x: number, y: number, quarter: number, bed: { w: number; h: number; seed: number; kind: 'bed' | 'art' } | null): void {
+  protected drawSleeper(v: PlayerView, own: boolean, now: number, x: number, y: number, quarter: number, bed: { w: number; h: number; seed: number; kind: 'bed' | 'art'; arch?: ArchStyle } | null): void {
     const rot = [3, 0, 1, 2][quarter];
-    const look = { w: bed?.w ?? 1, h: bed?.h ?? 2, rot, stage: 0, lit: true, seed: bed?.seed ?? 0 };
+    const look = { w: bed?.w ?? 1, h: bed?.h ?? 2, rot, stage: 0, lit: true, seed: bed?.seed ?? 0, arch: bed?.arch };
     const cx = this.dx(x, y);
     const cy = this.dy(x, y);
     if (!bed) this.blitPixel(furnSprite('bedroll', look), cx, cy, 1);
@@ -2010,16 +2052,24 @@ export class Renderer implements EyeSink {
       return;
     }
     const shadow = sc.zone.dark;
-    this.light(self.x, self.y, (shadow ? DARK_SIGHT : 3.5) * (1 + 0.015 * Math.sin(now * 0.004)), false);
+    this.light(self.x, self.y, (shadow ? DARK_SIGHT : Math.max(layerEnv(sc.world.layer).sight, self.state.glow ?? 0)) * (1 + 0.015 * Math.sin(now * 0.004)), false);
     for (const p of sc.players.values()) {
       if (p.state.dead || !this.visible(p.x, p.y, 3)) continue;
-      this.light(p.x, p.y, shadow ? DARK_SIGHT * 0.7 : 2.5, false);
+      this.light(p.x, p.y, shadow ? DARK_SIGHT * 0.7 : Math.max(2.5, p.state.glow ?? 0), false);
     }
     // Lava glows in the dark (a few tiles of it light their surroundings).
     const w = this.world;
     for (let ty = this.ty0; ty <= this.ty1; ty++) {
       for (let tx = this.tx0; tx <= this.tx1; tx++) {
         const i = ty * w.w + tx;
+        if (w.layer && w.layer !== 'surface') {
+          const n = w.nodeGrid[i];
+          const lit = n && !isPixelNode(n.kind) ? floraSprite(n.kind, w.hash[i], ZONES[zoneOfTile(w, tx, ty)].palette).light : undefined;
+          if (lit) this.light(tx + 0.5, ty + 0.5, lit.r, false, lit.rgb);
+          if (w.terrain[i] === Terrain.Crystal && w.hash[i] < 0.6) this.light(tx + 0.5, ty + 0.5, 1.7 + w.hash[i], false, crystalSprite(ZONES[zoneOfTile(w, tx, ty)].palette, w.hash[i]).rgb);
+          const g = glowProp(ZONES[zoneOfTile(w, tx, ty)].palette, w.terrain[i] as Terrain, w.hash[i]);
+          if (g) this.light(tx + 0.5, ty + 0.5, g.r, false, g.rgb);
+        }
         if (w.terrain[i] !== Terrain.Lava || w.hash[i] > 0.18) continue;
         this.light(tx + 0.5, ty + 0.5, 1.8 * (1 + 0.08 * Math.sin(now * 0.004 + w.hash[i] * 40)), false, [255, 120, 40]);
       }
@@ -2041,10 +2091,11 @@ export class Renderer implements EyeSink {
     for (const e of this.exteriors.list) {
       for (const l of e.sp.lamps) {
         const f = 1 + 0.03 * Math.sin(now * 0.009 + e.x + l.x * 3);
-        this.light(e.x + l.x, e.y + l.y, l.r * f * (e.core ? 1.35 : 1), true);
+        this.light(e.x + l.x, e.y + l.y, l.r * f * (e.core ? 1.35 : 1), !l.rgb, l.rgb);
       }
     }
     if (sc.atlas) {
+      this.objects.lights((x, y, r, rgb) => this.light(x, y, r, false, rgb), now);
       for (const l of sc.atlas.lairs.values()) {
         if (l.hidden || !this.visible(l.x + 0.5, l.y + 0.5, 3)) continue;
         if (l.status === 'active') this.light(l.x + 0.5, l.y + 0.5, 2.2 * (1 + 0.08 * Math.sin(now * 0.004 + l.x)), false, [255, 60, 40]);
@@ -2291,6 +2342,15 @@ export class Renderer implements EyeSink {
     if (sc.atlas && !sc.dungeon) this.drawAtlasLabels(sc, now);
     if (!sc.dungeon) this.drawZoneLabels(sc);
     this.drawDoorNames(sc);
+    if (!sc.dungeon) {
+      for (const { t, sp } of this.objects.list) {
+        const l = t.link;
+        if (!l || Math.hypot(l.x + 0.5 - sc.self.x, l.y + 0.5 - sc.self.y) > LINK_NAME_RANGE) continue;
+        const [x, y] = this.project(l.x + 0.5, l.y + 0.5, sp.tall + 0.15);
+        const ok = sc.zone.level >= l.level;
+        this.label(`${LINK_KINDS[l.kind].icon} ${l.to}${ok ? '' : ` · 🔒 cấp ${l.level}`}`, x, y, ok ? '#ffe9c0' : '#ff9a88', 12, 700);
+      }
+    }
 
     for (const m of sc.minions.values()) {
       // Own minions always show their health, others only when hurt.
@@ -2554,14 +2614,18 @@ export class Renderer implements EyeSink {
       return;
     }
     // A settlement under attack nearby, while its square is off-screen.
+    const layer = layerAt(sc.self.x, sc.self.y);
     for (const al of sc.live.alerts.values()) {
+      if (layerAt(al.x, al.y) !== layer) continue;
       if (Math.hypot(al.x - sc.self.x, al.y - sc.self.y) <= SETTLE_ARROW_RANGE) this.edgeArrow(sc, al.x, al.y, '🔔', al.kind === 'raid' ? '#ff5a46' : '#ffb04a', '');
     }
     const to = currentGuide();
-    if (to) this.edgeArrow(sc, to.x + 0.5, to.y + 0.5, '📍', '#ffd24a', `${to.name.length > 18 ? `${to.name.slice(0, 17)}…` : to.name} · `);
+    const way = to && wayTo('guide', sc.self, to);
+    if (to && way) this.edgeArrow(sc, way.x + 0.5, way.y + 0.5, way.via ?? '📍', '#ffd24a', `${to.name.length > 18 ? `${to.name.slice(0, 17)}…` : to.name} · `);
     const home = sc.home;
-    if (home) this.edgeArrow(sc, home.x + 0.5, home.y + 0.5, '🏠', '#7fe07a', 'Nhà · ');
     if (!home) return;
+    const back = wayTo('home', sc.self, home);
+    if (back) this.edgeArrow(sc, back.x + 0.5, back.y + 0.5, back.via ?? '🏠', '#7fe07a', 'Nhà · ');
     const now = performance.now();
     const red = `rgba(255,${Math.round(60 + 40 * Math.sin(now * 0.012))},45,1)`;
     for (const m of sc.monsters.values()) {
@@ -2571,7 +2635,8 @@ export class Renderer implements EyeSink {
 
   /** Party members off-screen: a small badge at the edge with name and distance, pushed apart when two would cover each other. */
   private partyArrows(sc: Scene, sameMap: boolean): void {
-    for (const m of partySpots(sc, sameMap)) this.edgeArrow(sc, m.x, m.y, m.dead ? '💀' : m.icon, m.dead ? '#b8b8b8' : PARTY_COLOR, '', m.name);
+    const layer = layerAt(sc.self.x, sc.self.y);
+    for (const m of partySpots(sc, sameMap)) if (sameMap || layerAt(m.x, m.y) === layer) this.edgeArrow(sc, m.x, m.y, m.dead ? '💀' : m.icon, m.dead ? '#b8b8b8' : PARTY_COLOR, '', m.name);
   }
 
   /** `mate`: name of a party member (small badge). */

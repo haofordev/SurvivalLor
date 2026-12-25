@@ -26,6 +26,9 @@
  * Zones (rework phase 5, 2026-12-22, shared/zones.ts): at the default MAP_W × MAP_H this generator runs at
  * START_MAP × START_MAP for the start zone only; mapgenZones.ts pastes it into the middle of the big map and builds the
  * ring zones, the celestial sea, the zone gates and the zone places around it (generateMap picks).
+ *
+ * Layers (races rework, 2026-12-23, shared/layers.ts): the full world is WORLD_H rows high. The surface is generated first, exactly
+ * as before; mapgenLayers.ts then grows the grid, fills the layer regions below it and adds the links, cities and shrines.
  */
 import {
   BIOMES,
@@ -56,6 +59,7 @@ import {
   SURVIVAL_NODE_DENSITY,
   TREASURES,
   Terrain,
+  WORLD_H,
   isSeaWater,
   type BiomeId,
   type BuildingPurpose,
@@ -63,6 +67,7 @@ import {
   type ItemId,
   type LairObjective,
   type LairTheme,
+  type LayerLink,
   type LocationKind,
   type MapLocation,
   type NodeKind,
@@ -75,15 +80,16 @@ import {
   zoneAt,
   zonedMap,
 } from '../../shared/index';
+import { generateLayeredWorld } from './mapgenLayers';
 import { generateZoneWorld } from './mapgenZones';
 import { npcNames } from './npcNames';
-import type { Atlas, AtlasBuilding, BridgeSite, LairSite, NoteSite, NpcSite, SpotTile, Tile } from './atlasTypes';
+import type { Atlas, AtlasBuilding, BridgeSite, LairSite, LayerSpot, NoteSite, NpcSite, SpotTile, Tile } from './atlasTypes';
 import { generateSiteRoom } from './roomgen';
 
 export type { Tile } from './atlasTypes';
 
 /** Bump when generation changes in a way that moves things (saved with the world; a mismatch is logged on load). */
-export const MAPGEN_VERSION = 4;
+export const MAPGEN_VERSION = 5;
 
 /** Deterministic PRNG in [0, 1). */
 export function mulberry32(seed: number): () => number {
@@ -206,13 +212,24 @@ export function walkableTerrain(t: Terrain): boolean {
     t !== Terrain.Wall &&
     t !== Terrain.DungeonWall &&
     t !== Terrain.BrokenBridge &&
-    t !== Terrain.Building
+    t !== Terrain.Building &&
+    !layerSolid(t)
   );
+}
+
+/** Blocking terrain that only exists in the layers. */
+export function layerSolid(t: number): boolean {
+  return t === Terrain.Chasm || t === Terrain.Crystal || t === Terrain.RootWall || t === Terrain.CarvedWall;
+}
+
+/** Natural ground that only exists in the layers. */
+function layerGround(t: number): boolean {
+  return t === Terrain.Platform || t === Terrain.Seabed || t === Terrain.Moss || t === Terrain.CaveFloor || t === Terrain.Marble || t === Terrain.Corrupt;
 }
 
 /** Ground a home core, structure or node may stand on (shared buildableTerrain minus DungeonFloor). */
 export function groundTerrain(t: Terrain): boolean {
-  return t === Terrain.Grass || t === Terrain.Sand || t === Terrain.Forest || t === Terrain.Rocky || t === Terrain.Farmland;
+  return t === Terrain.Grass || t === Terrain.Sand || t === Terrain.Forest || t === Terrain.Rocky || t === Terrain.Farmland || layerGround(t);
 }
 
 /** Share of tiles within radius r of (x, y) that are walkable land (out of bounds counts as water). */
@@ -275,6 +292,8 @@ const TERRAIN_OF: Record<'grass' | 'forest' | 'sand' | 'rocky', Terrain> = {
  */
 export function nodeTerrainFits(v: TerrainView, kind: NodeKind, x: number, y: number): boolean {
   const t = v.terrainAt(x, y);
+  const ground = NODES[kind].ground;
+  if (ground) return ground.includes(t);
   if (!groundTerrain(t) || t === Terrain.Farmland) return false;
   const on = NODES[kind].on ?? (kind === 'rock' ? ['rocky', 'grass', 'sand'] : ['grass', 'forest']);
   for (const o of on) {
@@ -510,6 +529,8 @@ const DESC: Record<LocationKind, string> = {
   zone_boss: 'Hang của chúa vùng. Chỉ nên tới khi đủ mạnh.',
   dock: 'Bến thuyền nhỏ. Có thuyền thì ra biển được.',
   zone_gate: 'Cổng đá giữa hai vùng. Chưa đủ cấp thì không qua được.',
+  capital: 'Kinh thành của một tộc.',
+  shrine: 'Miếu thờ một vị thần.',
 };
 
 const RESOURCES: Partial<Record<LocationKind, string[]>> = {
@@ -554,6 +575,8 @@ export class Gen {
   bridges: BridgeSite[] = [];
   npcs: NpcSite[] = [];
   notes: NoteSite[] = [];
+  links: LayerLink[] = [];
+  spots: LayerSpot[] = [];
   chestSpots = {} as Record<TreasureTier, SpotTile[]>;
   /** Node kind index + 1 per tile (0 = none). */
   readonly nodes: Uint8Array;
@@ -561,6 +584,8 @@ export class Gen {
   nextBuilding = 1;
   /** Friendly camps stamped so far (CAMP_TENTS). */
   camps = 0;
+  /** Places taken away again (mapgenLayers.ts makeRoom): ids go on counting past them. */
+  gone = { locs: 0, lairs: 0 };
   /** Tiles reached only by boat (the lake island; zone worlds add the celestial islands). */
   boatOnly: (x: number, y: number) => boolean = (x, y) => Math.hypot(x + 0.5 - this.island.x, y + 0.5 - this.island.y) < this.island.r + 2;
 
@@ -1110,7 +1135,7 @@ export class Gen {
   // ---------------------------------------------------------------- Locations: helpers
 
   addLoc(kind: LocationKind, name: string, x: number, y: number, r: number, opts: Partial<MapLocation> = {}): Loc {
-    const id = `L${this.locs.length + 1}`;
+    const id = `L${this.locs.length + 1 + this.gone.locs}`;
     const tx = Math.floor(x);
     const ty = Math.floor(y);
     const loc: MapLocation = {
@@ -1143,7 +1168,7 @@ export class Gen {
     if (!this.inb(x, y)) return true;
     const i = this.idx(x, y);
     const t = this.ter[i];
-    return !!this.wk[i] || t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.Floor || !!(this.occ[i] & OCC_BLD);
+    return !!this.wk[i] || t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.Floor || layerSolid(t) || !!(this.occ[i] & OCC_BLD);
   }
 
   /**
@@ -2140,7 +2165,7 @@ export class Gen {
     const name = L.loc.name.startsWith(prefix + ' ') ? L.loc.name : def.name.replace('{loc}', L.loc.name);
     const objective: LairObjective = def.objectives[Math.floor(rng() * def.objectives.length)];
     const lair: LairSite = {
-      id: `lr${this.lairs.length + 1}`,
+      id: `lr${this.lairs.length + 1 + this.gone.lairs}`,
       loc: L.loc.id,
       name,
       theme,
@@ -3017,6 +3042,7 @@ export class Gen {
     const usedSite = new Set<string>();
     for (const key of Object.keys(LORE)) {
       const def = LORE[key];
+      if (def.zone) continue; // layer notes: mapgenLayers.ts
       const kinds = def.where?.length ? def.where : (['cabin', 'camp'] as LocationKind[]);
       const cands = kinds.flatMap((k) => byKind.get(k) ?? []);
       if (!cands.length) continue;
@@ -3329,6 +3355,8 @@ export class Gen {
       npcs: this.npcs,
       notes: this.notes,
       bridges: this.bridges,
+      links: this.links,
+      spots: this.spots,
       chestSpots: this.chestSpots,
       noBuild,
       startKnown: locations.filter((l) => !l.hidden).map((l) => l.id),
@@ -3406,7 +3434,7 @@ function packSites(valid: Uint8Array, validList: Tile[], w: number, h: number, m
 
 /** Tile passable for the reachability checks (players). */
 function passable(t: number, boat: boolean): boolean {
-  if (t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.DungeonWall || t === Terrain.Building) return false;
+  if (t === Terrain.Mountain || t === Terrain.Wall || t === Terrain.DungeonWall || t === Terrain.Building || layerSolid(t)) return false;
   if (t === Terrain.Water || t === Terrain.BrokenBridge) return boat;
   return true;
 }
@@ -3563,11 +3591,13 @@ function astar(cost: Float32Array, w: number, h: number, a: number, b: number): 
 // ---------------------------------------------------------------- Entry
 
 /**
- * The map of a seed. At the default size (MAP_W × MAP_H, larger than START_MAP) it is the zone world (mapgenZones.ts:
+ * The map of a seed. The default size (MAP_W × WORLD_H) is the whole world with every layer (mapgenLayers.ts). MAP_W × MAP_H is its
+ * surface alone: the zone world (mapgenZones.ts:
  * the old generator in the middle START_MAP square, eight ring zones and the celestial sea around it); any other size
  * runs the old single-zone generator alone (tests, small worlds).
  */
-export function generateMap(seed: number, w = MAP_W, h = MAP_H): GeneratedMap {
+export function generateMap(seed: number, w = MAP_W, h = WORLD_H): GeneratedMap {
+  if (w === MAP_W && h === WORLD_H) return generateLayeredWorld(seed >>> 0);
   if (w === MAP_W && h === MAP_H && w > START_MAP && h > START_MAP) return generateZoneWorld(seed >>> 0, w, h);
   return new Gen(seed >>> 0, w, h).run();
 }

@@ -8,6 +8,7 @@ import {
   BOSS_LOOT_MIN_SHARE,
   BOSS_RESPAWN_SEC,
   BOSS_RETURN_HEAL_PER_SEC,
+  MAP_H,
   MONSTERS,
   Terrain,
   addItem,
@@ -41,8 +42,11 @@ const HEAL_CLEAR_EXTRA = 8;
 const RETURN_PROGRESS = 0.5;
 const RETURN_STUCK_SEC = 3;
 
+/** The Guardian lives on the surface (rows below MAP_H are other layers). */
+const surfaceRows = (world: World): number => Math.min(world.h, MAP_H);
+
 function lairTileOk(world: World, tx: number, ty: number, minDist: number): boolean {
-  if (tx < 8 || ty < 8 || tx >= world.w - 8 || ty >= world.h - 8) return false;
+  if (tx < 8 || ty < 8 || tx >= world.w - 8 || ty >= surfaceRows(world) - 8) return false;
   const t = world.terrainAt(tx, ty);
   if (t !== Terrain.Grass && t !== Terrain.Forest && t !== Terrain.Rocky) return false;
   if (Math.hypot(tx + 0.5 - world.spawn.x, ty + 0.5 - world.spawn.y) < minDist) return false;
@@ -60,13 +64,13 @@ export function pickLair(world: World): { x: number; y: number } {
   const rng = mulberry32((world.seed ^ 0x5bd1e995) >>> 0);
   for (let i = 0; i < 5000; i++) {
     const tx = Math.floor(rng() * world.w);
-    const ty = Math.floor(rng() * world.h);
+    const ty = Math.floor(rng() * surfaceRows(world));
     if (lairTileOk(world, tx, ty, LAIR_MIN_SPAWN_DIST)) return { x: tx, y: ty };
   }
   // Tiny or odd maps: the valid tile farthest from spawn.
   let best = { x: Math.floor(world.spawn.x), y: Math.floor(world.spawn.y) };
   let bestD = -1;
-  for (let ty = 0; ty < world.h; ty++) {
+  for (let ty = 0; ty < surfaceRows(world); ty++) {
     for (let tx = 0; tx < world.w; tx++) {
       const d = Math.hypot(tx - world.spawn.x, ty - world.spawn.y);
       if (d > bestD && lairTileOk(world, tx, ty, 0)) {
@@ -211,6 +215,7 @@ export class BossSystem {
       giveEssence(game, p, BOSS_ESSENCE.world);
       giveMastery(game, p, MASTERY_XP.boss);
       trialAdd(game, p, 'boss');
+      game.gods.onBoss(p);
       game.story.onBossShare(p);
       const s = game.sessionOf(key);
       if (s) {

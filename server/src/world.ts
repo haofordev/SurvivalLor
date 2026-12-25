@@ -6,6 +6,10 @@
  * generated from the seed (mapgen.ts) on every load; the save keeps only the tiles changed at runtime
  * (`terrainMods`, e.g. repaired bridges: setTerrain). Nodes are indexed by NODE_CHUNK chunks for streaming
  * (nodesInChunk; chunk index cy * ceil(w / NODE_CHUNK) + cx).
+ *
+ * Layers (2026-12-23, shared/layers.ts): the grid is WORLD_H tall. The tile of every layer link and spot (shrine, altar…) is solid
+ * (Terrain.Building). Nodes are saved as changes against the generated ones (nodesGone / nodesHp / nodesNew, by tile); node ids live
+ * only as long as the process.
  */
 import {
   BIOMES,
@@ -21,6 +25,9 @@ import {
   zoneAt,
   terrainChar,
   HOUSE_LEVELS,
+  LAYERS,
+  layerAt,
+  Terrain,
   houseLevel,
   houseTiles,
   parseRoom,
@@ -46,12 +53,16 @@ import {
   type ProcState,
   type RegionId,
   type Slot,
-  type Terrain,
+  type LayerId,
 } from '../../shared/index';
 import type { Atlas } from './atlasTypes';
 import { log, warn } from './log';
 import { MAPGEN_VERSION, type GeneratedMap } from './mapgen';
 import { hasKey, idNumber, isInt, isNum, parseSlot, sanitizeCost, sanitizeSlots } from './util';
+
+const NODE_KINDS = Object.keys(NODES) as NodeKind[];
+/** Natural ground of the layers below row MAP_H: ordinary kinds (ore veins, mushrooms) grow there too. */
+const LAYER_GROUND: ReadonlySet<Terrain> = new Set([Terrain.Moss, Terrain.CaveFloor, Terrain.Seabed, Terrain.Platform, Terrain.Marble, Terrain.Corrupt]);
 
 export interface ResourceNode {
   id: string;
@@ -127,13 +138,20 @@ export interface WorldSaveData {
   terrainMods?: [number, string][];
   /** MAPGEN_VERSION the world was generated with. */
   genV?: number;
-  spawn: { x: number; y: number };
+  /** Missing: the generated one. */
+  spawn?: { x: number; y: number };
   simTime: number;
   day: number;
   t: number;
-  nextNodeId: number;
   nextBuildingId: number;
-  nodes: { id: string; kind: NodeKind; x: number; y: number; hp: number }[];
+  /** Full node list (formats before v8, tests). When missing, the nodes are the generated ones with the three changes below. */
+  nodes?: { id?: string; kind: NodeKind; x: number; y: number; hp: number }[];
+  /** Tiles (y * w + x) whose generated node is gone. */
+  nodesGone?: number[];
+  /** Generated nodes that were hit: [tile, hp]. */
+  nodesHp?: [number, number][];
+  /** Nodes that were not generated (regrown elsewhere, or another kind): [kind, x, y, hp]. */
+  nodesNew?: [NodeKind, number, number, number][];
   buildings: Partial<BuildingSave>[];
   /** Boss lair tile (v2+; recomputed from the seed when missing). */
   lair?: { x: number; y: number };
@@ -171,7 +189,12 @@ export class World implements CollisionWorld {
   readonly tileRegions: Uint8Array;
   /** Terrain as generated (runtime changes are the difference, saved as terrainMods). */
   private readonly baseTerrain: Uint8Array;
+  /** Tiles that differ from baseTerrain. */
+  private readonly changed = new Set<number>();
   private terrainCache: string | null = null;
+  private readonly layerCache = new Map<LayerId, string>();
+  /** Kind (index in NODE_KINDS) + 1 of the generated node of every tile, 0 = none. */
+  private readonly genNode: Uint8Array;
   /** Chunks per row (NODE_CHUNK). */
   readonly chunksW: number;
   readonly chunksH: number;
@@ -212,8 +235,11 @@ export class World implements CollisionWorld {
     this.seed = seed;
     this.w = map.w;
     this.h = map.h;
-    this.baseTerrain = map.terrain;
-    this.terrain = map.terrain.slice();
+    this.baseTerrain = map.terrain.slice();
+    for (const o of [...(map.atlas.links ?? []), ...(map.atlas.spots ?? [])]) if (this.inBounds(o.x, o.y)) this.baseTerrain[o.y * this.w + o.x] = Terrain.Building;
+    this.terrain = this.baseTerrain.slice();
+    this.genNode = new Uint8Array(this.w * this.h);
+    for (const n of map.nodes) this.genNode[n.y * this.w + n.x] ||= NODE_KINDS.indexOf(n.kind) + 1;
     this.spawn = spawn;
     this.atlas = map.atlas;
     this.tileRegions = map.tileRegions;
@@ -229,6 +255,7 @@ export class World implements CollisionWorld {
     this.zoneBoxes = ZONE_ORDER.map(() => [this.w, this.h, -1, -1] as [number, number, number, number]);
     for (let y = 0; y < this.h; y += 2) {
       for (let x = 0; x < this.w; x += 2) {
+        if (!layerAt(x, y)) continue;
         const b = this.zoneBoxes[this.zoneIndex(x, y)];
         b[0] = Math.min(b[0], x);
         b[1] = Math.min(b[1], y);
@@ -270,25 +297,40 @@ export class World implements CollisionWorld {
     for (const m of Array.isArray(d.terrainMods) ? d.terrainMods : []) {
       if (!Array.isArray(m) || !isInt(m[0]) || m[0] < 0 || m[0] >= w * h || typeof m[1] !== 'string' || m[1].length !== 1) continue;
       world.terrain[m[0]] = charTerrain(m[1]);
+      if (world.terrain[m[0]] !== world.baseTerrain[m[0]]) world.changed.add(m[0]);
       mods++;
     }
     if (mods) log(`World: ${mods} changed terrain tiles restored`);
     world.simTime = isNum(d.simTime) && d.simTime >= 0 ? d.simTime : 0;
     world.day = isInt(d.day) && d.day >= 1 ? d.day : 1;
     world.t = isNum(d.t) && d.t >= 0 && d.t < 1 ? d.t : 0;
-    world.nextNodeId = isInt(d.nextNodeId) && d.nextNodeId > 0 ? d.nextNodeId : 1;
     world.nextBuildingId = isInt(d.nextBuildingId) && d.nextBuildingId > 0 ? d.nextBuildingId : 1;
     if (d.lair && isInt(d.lair.x) && isInt(d.lair.y) && world.inBounds(d.lair.x, d.lair.y)) world.lair = { x: d.lair.x, y: d.lair.y };
+    else if (map.lair && world.inBounds(map.lair.x, map.lair.y)) world.lair = { x: map.lair.x, y: map.lair.y };
     for (const [k, v] of Object.entries(d.nodeTargets ?? {})) if (hasKey(NODES, k) && NODES[k].regrowSec && isInt(v) && v >= 0) world.nodeTargets[k] = v;
     for (const [k, v] of Object.entries(d.nodeRegrowAcc ?? {})) if (hasKey(NODES, k) && isNum(v) && v >= 0) world.nodeRegrowAcc[k] = v;
 
     const validTile = (x: unknown, y: unknown): boolean => isInt(x) && isInt(y) && world.inBounds(x, y);
-    for (const n of Array.isArray(d.nodes) ? d.nodes : []) {
-      if (!n || !hasKey(NODES, n.kind) || !validTile(n.x, n.y) || world.nodeGrid[n.y * w + n.x]) continue;
-      if (!world.nodeTerrainOk(n.x, n.y)) continue; // the generator moved something under it
-      const hp = isNum(n.hp) ? Math.max(1, Math.min(NODES[n.kind].maxHp, n.hp)) : NODES[n.kind].maxHp;
-      world.addNode(n.kind, n.x, n.y, hp, typeof n.id === 'string' ? n.id : undefined);
+    const nodeHp = (kind: NodeKind, hp: unknown) => (isNum(hp) ? Math.max(1, Math.min(NODES[kind].maxHp, hp)) : NODES[kind].maxHp);
+    const put = (kind: unknown, x: unknown, y: unknown, hp: unknown, id?: unknown) => {
+      if (!hasKey(NODES, kind) || !validTile(x, y) || world.nodeGrid[(y as number) * w + (x as number)]) return;
+      if (!world.nodeTerrainOk(kind, x as number, y as number)) return; // the generator moved something under it
+      world.addNode(kind, x as number, y as number, nodeHp(kind, hp), typeof id === 'string' ? id : undefined);
+    };
+    if (Array.isArray(d.nodes)) for (const n of d.nodes) put(n?.kind, n?.x, n?.y, n?.hp, n?.id);
+    else {
+      const gone = new Set(Array.isArray(d.nodesGone) ? d.nodesGone : []);
+      const hp = new Map((Array.isArray(d.nodesHp) ? d.nodesHp : []).filter(Array.isArray) as [number, number][]);
+      for (const n of map.nodes) {
+        const i = n.y * w + n.x;
+        if (!gone.has(i) && !world.nodeGrid[i]) world.addNode(n.kind, n.x, n.y, nodeHp(n.kind, hp.get(i)));
+      }
+      for (const n of Array.isArray(d.nodesNew) ? d.nodesNew : []) if (Array.isArray(n)) put(n[0], n[1], n[2], n[3]);
     }
+    // Kinds without a saved target (a migrated file, a new kind): what the generated map had.
+    const generated: Partial<Record<NodeKind, number>> = {};
+    for (const n of map.nodes) if (NODES[n.kind].regrowSec) generated[n.kind] = (generated[n.kind] ?? 0) + 1;
+    for (const [k, v] of Object.entries(generated) as [NodeKind, number][]) world.nodeTargets[k] ??= v;
     // Houses first: their footprint wins a tile. Whatever cannot stand any more is given back (`lost`), never dropped silently.
     const saved = (Array.isArray(d.buildings) ? d.buildings : []).filter((b) => !!b && hasKey(BUILDINGS, b.type) && typeof b.owner === 'string' && !!b.owner);
     for (const b of [...saved.filter((x) => x.type === 'core'), ...saved.filter((x) => x.type !== 'core')] as BuildingSave[]) {
@@ -325,7 +367,19 @@ export class World implements CollisionWorld {
 
   toSave(): WorldSaveData {
     const terrainMods: [number, string][] = [];
-    for (let i = 0; i < this.terrain.length; i++) if (this.terrain[i] !== this.baseTerrain[i]) terrainMods.push([i, terrainChar(this.terrain[i] as Terrain)]);
+    for (const i of [...this.changed].sort((a, b) => a - b)) terrainMods.push([i, terrainChar(this.terrain[i] as Terrain)]);
+    const nodesGone: number[] = [];
+    const nodesHp: [number, number][] = [];
+    const nodesNew: [NodeKind, number, number, number][] = [];
+    for (let i = 0; i < this.genNode.length; i++) {
+      const g = this.genNode[i];
+      if (g && this.nodeGrid[i]?.kind !== NODE_KINDS[g - 1]) nodesGone.push(i);
+    }
+    for (const n of this.nodes.values()) {
+      const i = n.y * this.w + n.x;
+      if (this.genNode[i] !== NODE_KINDS.indexOf(n.kind) + 1) nodesNew.push([n.kind, n.x, n.y, n.hp]);
+      else if (n.hp !== NODES[n.kind].maxHp) nodesHp.push([i, n.hp]);
+    }
     return {
       seed: this.seed,
       w: this.w,
@@ -336,12 +390,13 @@ export class World implements CollisionWorld {
       simTime: this.simTime,
       day: this.day,
       t: this.t,
-      nextNodeId: this.nextNodeId,
       nextBuildingId: this.nextBuildingId,
       lair: this.lair,
       nodeTargets: { ...this.nodeTargets },
       nodeRegrowAcc: { ...this.nodeRegrowAcc },
-      nodes: [...this.nodes.values()].map((n) => ({ id: n.id, kind: n.kind, x: n.x, y: n.y, hp: n.hp })),
+      nodesGone,
+      nodesHp,
+      nodesNew,
       buildings: [...this.buildings.values()].map((b) => {
         const out: BuildingSave = { id: b.id, type: b.type, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp, owner: b.owner, paid: b.paid };
         if (b.lvl > 1) out.lvl = b.lvl;
@@ -383,6 +438,27 @@ export class World implements CollisionWorld {
   }
 
   /**
+   * welcome.terrain / mapLayer.terrain of one layer: its rows in full width (LAYERS[layer].y .. + h), everything that is not this
+   * layer (the other half of the canopy / sky rows) as Mountain. Cached until a tile of it changes.
+   */
+  layerTerrain(layer: LayerId): string {
+    let s = this.layerCache.get(layer);
+    if (s === undefined) {
+      const L = LAYERS[layer];
+      const solid = terrainChar(Terrain.Mountain);
+      const parts: string[] = [];
+      for (let y = L.y; y < Math.min(this.h, L.y + L.h); y++) {
+        let row = solid.repeat(L.x);
+        for (let x = L.x; x < L.x + L.w; x++) row += terrainChar(this.terrain[y * this.w + x] as Terrain);
+        parts.push(row + solid.repeat(this.w - L.x - L.w));
+      }
+      s = parts.join('');
+      this.layerCache.set(layer, s);
+    }
+    return s;
+  }
+
+  /**
    * Changes one tile at runtime (bridge repair…). Saved (terrainMods). The caller tells clients (S2C terrainPatch).
    * Returns false when out of bounds or unchanged.
    */
@@ -391,7 +467,11 @@ export class World implements CollisionWorld {
     const i = ty * this.w + tx;
     if (this.terrain[i] === t) return false;
     this.terrain[i] = t;
+    if (t === this.baseTerrain[i]) this.changed.delete(i);
+    else this.changed.add(i);
     this.terrainCache = null;
+    const layer = layerAt(tx, ty);
+    if (layer) this.layerCache.delete(layer);
     return true;
   }
 
@@ -406,10 +486,12 @@ export class World implements CollisionWorld {
     return REGION_ORDER[this.tileRegions[ty * this.w + tx]] ?? 'wild';
   }
 
-  /** A node may stand on this tile's terrain at all (not water, walls, roads, floors…). */
-  nodeTerrainOk(tx: number, ty: number): boolean {
+  /** A node of `kind` may stand on this tile's terrain at all (not water, walls, roads, floors…; layer kinds: NodeDef.ground). */
+  nodeTerrainOk(kind: NodeKind, tx: number, ty: number): boolean {
     const t = this.terrainAt(tx, ty);
-    return t === 0 || t === 2 || t === 3 || t === 4; // Grass, Sand, Forest, Rocky
+    const ground = NODES[kind].ground;
+    if (ground?.includes(t)) return true;
+    return t === Terrain.Grass || t === Terrain.Sand || t === Terrain.Forest || t === Terrain.Rocky || (ty >= LAYERS.surface.h && LAYER_GROUND.has(t));
   }
 
   // ---------------------------------------------------------------- Node chunks (streaming)

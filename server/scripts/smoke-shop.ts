@@ -194,7 +194,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     const w = waterOf(v);
     assert(w && w.stock > 2, `water stock ${JSON.stringify(w)}`);
     const base = traderBasePrice('water')!;
-    const cost = traderBuyTotal(base, w.stock, w.max, 2, eff(shopper.me!).shopBuyMult);
+    const cost = traderBuyTotal(base, w.stock, w.max, 2, v.buy);
     const coins0 = count('coin');
     const water0 = count('water');
     const mark = shopper.mark();
@@ -214,7 +214,7 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
   await step('shop: selling pays less than buying and refills the stock; coin / relic / qty 0 / qty 10000 / not held refused', async () => {
     const v = await openTrader();
     const w = waterOf(v);
-    const gain = traderSellTotal(traderBasePrice('water')!, w.stock, w.max, 2, eff(shopper.me!).shopSellMult);
+    const gain = traderSellTotal(traderBasePrice('water')!, w.stock, w.max, 2, v.sell);
     const coins0 = count('coin');
     const water0 = count('water');
     assert(water0 >= 2, `only ${water0} water`);
@@ -559,6 +559,14 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
       // the nests. Lake drinking is covered by test-survival, so note it and stop here.
       if (!path) return `"${refused}"; no lake reachable away from the nests on this map (lake drink covered by test-survival)`;
       tiles = path.length - 1;
+      // Lakes can be hundreds of tiles away on the big map: only the last stretch is walked.
+      if (tiles > 14) {
+        const at = path.splice(0, tiles - 10).pop()!;
+        const mt = shopper.mark();
+        admin.send({ t: 'admin', cmd: 'teleport', x: at.x, y: at.y, name: NAME });
+        await shopper.waitFor('correct', () => true, { since: mt });
+        await sleep(200);
+      }
       try {
         await walkPath(shopper, path);
         break;

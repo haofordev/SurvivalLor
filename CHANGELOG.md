@@ -4,6 +4,20 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-25 · Thế giới của các tộc
+
+- **Chọn tộc cho nhân vật:** 11 tộc, từ Người, Elf, Người lùn, Yêu tinh tới Ma cà rồng, Lamia, Slime và người Atlantis. Mỗi tộc khác hình dáng và có một năng khiếu nhỏ. Nhân vật cũ được chọn một lần khi vào lại.
+- **Bản đồ mới có bảy tầng:** Mặt đất, Tán cây, Tầng trời, Lòng đất, Đáy biển, Vực sâu và Thần giới, thêm 12 vùng đất từ cấp 12 đến 100. Tìm cửa hang, thang cây, chỗ lặn để đi qua lại.
+- **12 thế lực, mỗi nơi một thủ phủ** có tường thành, cung điện, chợ, quán trọ, thư viện… vào được hết. Mỗi tộc có kiểu nhà, đồ đạc và lối sống riêng.
+- **Danh tiếng với từng tộc** (phím `,`): làm nhiệm vụ, giữ làng, buôn bán để được giảm giá, hàng riêng và nhiệm vụ khó. Mất lòng họ thì lính gác không cho vào thành.
+- **Khoảng 200 nhiệm vụ mới**, trong đó mỗi thủ phủ có một câu chuyện do người đứng đầu kể.
+- **Thế cục:** các tộc căng thẳng, đình chiến, giao tranh ở biên giới. Đoàn buôn đi giữa các thành và có thể bị cướp; bạn chọn giúp ai, hoặc giảng hòa.
+- **Dưới nước:** nín thở, dòng nước, đồ lặn. Tới lỗ khí hoặc vào nhà để lấy hơi.
+- **Các vị thần** (phím `.`): chọn một thần để thờ, qua ba thử thách để nhận ba phước lành. Ở Thần Vực Sa Ngã có ba thần sa ngã.
+- **Quái và chúa vùng mới** ở mọi tầng.
+- **Nhân vật được giữ lại:** cấp, lớp, kỹ năng, đồ, nhà và nội thất còn nguyên. Công trình ngoài trời được trả lại toàn bộ nguyên liệu. Bản đồ đã khám phá, cột dịch chuyển, nhiệm vụ phụ đang làm, thưởng ổ chưa nhận và quan hệ với NPC thì phải làm lại.
+- **Sửa lỗi:** nhà gần ranh giới vùng không còn bị cả đàn xác sống kẹt bên ngoài.
+
 ## 2026-12-25 · Màn hình gọn hơn
 
 - Bỏ mũi tên 👹 chỉ hang Hộ vệ cổ đại ở mép màn hình. Hang vẫn có trên bản đồ (M) và bản đồ nhỏ.

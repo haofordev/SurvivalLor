@@ -9,7 +9,9 @@
  * - A map change, death or a new item in the hand drops the swing: nothing lands later.
  * - ACTION_TOLERANCE_SEC early is accepted, but the action then starts when the last one ends: no faster than the weapon allows.
  */
+import { submerged } from './breath';
 import {
+  UNDERWATER_RANGE,
   ACTION_TOLERANCE_SEC,
   AIM,
   AOE_FALLOFF,
@@ -245,7 +247,7 @@ export function handleAttack(game: Game, s: Session, p: Player, m: Msg): void {
   rt.comboUntil = rt.st.end + COMBO_WINDOW_SEC;
   rt.zone = zoneOf(p);
   const aim = rt.aiming && !!weapon.ranged && !weapon.ranged.magic;
-  const reach = weapon.ranged ? (weapon.ranged.range + (weapon.ranged.magic ? 0 : p.power.rangeBonus)) * (aim ? AIM.range : 1) : weapon.range;
+  const reach = weapon.ranged ? (weapon.ranged.range + (weapon.ranged.magic ? 0 : p.power.rangeBonus)) * (aim ? AIM.range : 1) * (!weapon.ranged.magic && submerged(p) ? UNDERWATER_RANGE : 1) : weapon.range;
   rt.swing = { weapon, slot, move: { ...move, shape }, mult, full, reach, a, zone: rt.zone, hit: new Set(), push: heavy?.push ?? 0, pierce, aim, released: false };
 }
 
@@ -497,6 +499,12 @@ function guardCost(p: Player, def: GuardDef, amount: number): number {
   return Math.max(GUARD.minStamina, Math.min(1, amount / p.eff.maxHp) * (def.staminaPerHit ?? 1)) * p.eff.maxStamina;
 }
 
+/** Rolling and untouchable right now (dodge i-frames). */
+export function inDodge(p: Player, now: number): boolean {
+  const { st } = rtOf(p);
+  return st.kind === 'dodge' && now >= st.start && now - st.start < DODGE.iframe;
+}
+
 /**
  * What is left of a monster's hit (`amount`, before armor) after the player's own defense: 0 = nothing (dodged, parried).
  * `heavy`: slams, boss hits, giants.
@@ -505,7 +513,7 @@ function guardCost(p: Player, def: GuardDef, amount: number): number {
 export function defend(game: Game, m: Monster, p: Player, amount: number, heavy: boolean, zone: string | undefined): number {
   const rt = rtOf(p);
   const now = game.world.simTime;
-  if (rt.st.kind === 'dodge' && now >= rt.st.start && now - rt.st.start < DODGE.iframe) {
+  if (inDodge(p, now)) {
     if (!rt.perfect) {
       rt.perfect = true;
       p.stamina = Math.min(p.eff.maxStamina, p.stamina + rt.dodgeCost * DODGE.perfectRefund);

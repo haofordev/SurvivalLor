@@ -12,6 +12,7 @@
  * modes that use their own admin socket, before resetMode).
  * Alone:  SMOKE_PORT=3956 npx tsx scripts/smoke-atlas.ts   (from server/; ports 3956–3960 belong to agent N)
  */
+import { layerAt } from '../../shared/index';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -344,7 +345,9 @@ export async function atlasMode(ctx: AtlasModeContext): Promise<void> {
     const mark = admin.mark();
     admin.send({ t: 'admin', cmd: 'revealMap' });
     const w3 = await admin.waitFor('welcome', () => true, { since: mark });
-    if (atlas) assert(w3.locations!.length === atlas.locations.length, `${w3.locations!.length}/${atlas.locations.length}`);
+    // A welcome holds the places of the layer the player is in.
+    const here = atlas?.locations.filter((l) => layerAt(l.x, l.y) === w3.layer).length;
+    if (atlas) assert(w3.locations!.length === here, `${w3.locations!.length}/${here}`);
     return `${w3.locations!.length} places`;
   });
 }

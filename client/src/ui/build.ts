@@ -18,6 +18,10 @@ import {
   ITEMS,
   RECIPES,
   STARTER_BLUEPRINTS,
+  FACTIONS,
+  FOLK_BLUEPRINTS,
+  REP_RANKS,
+  type FolkBlueprintId,
   STATIONS,
   STORY,
   STRUCTURE_TYPES,
@@ -69,6 +73,11 @@ export function blueprintSources(id: BlueprintId): string[] {
   if (STARTER_BLUEPRINTS.includes(id)) out.push('Biết sẵn từ đầu');
   for (const g of STORY) if (g.reward.blueprints?.includes(id)) out.push(`Nhiệm vụ "${g.title}"`);
   const tier = BLUEPRINTS[id].tier;
+  if (tier === 0) {
+    const f = FOLK_BLUEPRINTS[id as FolkBlueprintId];
+    const rank = REP_RANKS.find((r) => r.id === f.rank)!;
+    return [`${FACTIONS[f.faction].icon} ${FACTIONS[f.faction].name}, từ mức ${rank.name} (${f.price} xu)`];
+  }
   if (BLUEPRINT_DROP.chest.tiers.includes(tier)) out.push('Rương ngẫu nhiên');
   if ([1, 2, 3, 4, 5].some((d) => lairReward(d).blueprintTiers.includes(tier))) out.push('Phần thưởng ổ quái');
   if (BLUEPRINT_DROP.dungeon.tiers.includes(tier)) out.push('Chúa hầm ngục');
@@ -266,8 +275,8 @@ export class BuildPanel extends Panel {
   /** "📘 Bản thiết kế": every blueprint by tier, learned or not, what it unlocks and where to find it. */
   private renderBlueprints(known: readonly BlueprintId[]): void {
     const rows: HTMLElement[] = [];
-    const tierName = { 1: 'Cấp 1 · Sinh tồn cơ bản', 2: 'Cấp 2 · Sinh tồn cải tiến', 3: 'Cấp 3 · Phát triển khu định cư' } as const;
-    for (const tier of [1, 2, 3] as const) {
+    const tierName = { 1: 'Cấp 1 · Sinh tồn cơ bản', 2: 'Cấp 2 · Sinh tồn cải tiến', 3: 'Cấp 3 · Phát triển khu định cư', 0: 'Bí quyết của các tộc' } as const;
+    for (const tier of [1, 2, 3, 0] as const) {
       rows.push(el('div', { class: 'craft-group', text: `📘 ${tierName[tier]}` }));
       for (const id of BLUEPRINT_IDS) {
         const b = BLUEPRINTS[id];

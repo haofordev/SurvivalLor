@@ -81,18 +81,26 @@ export interface SiteBuilding {
   role?: NpcRole;
   /** Look variant 0..3. */
   look: number;
+  /** Architecture (races.ts); missing = human, drawn as before. */
+  style?: import('./races').ArchStyle;
   locked?: ItemId;
 }
 
-export type FloorStyle = 'wood' | 'stone' | 'tile' | 'dirt' | 'carpet' | 'metal';
-export type WallStyle = 'timber' | 'stone' | 'plaster' | 'brick' | 'metal' | 'canvas';
+export type FloorStyle = 'wood' | 'stone' | 'tile' | 'dirt' | 'carpet' | 'metal' | 'livingwood' | 'carved' | 'earth' | 'marble' | 'crystal' | 'bone' | 'coral';
+export type WallStyle = 'timber' | 'stone' | 'plaster' | 'brick' | 'metal' | 'canvas' | 'livingwood' | 'carved' | 'earth' | 'marble' | 'crystal' | 'bone' | 'coral' | 'gothic';
 
 /** Static furniture of site rooms (scenery). Every kind is drawn by the client (art/furniture.ts). */
 export type PropKind =
   | 'bed' | 'table' | 'chair' | 'shelf' | 'bookshelf' | 'wardrobe' | 'rug' | 'lamp' | 'plant' | 'painting' | 'fireplace' | 'crate' | 'barrel' | 'sack'
   | 'counter' | 'shop_shelf' | 'anvil' | 'furnace' | 'workbench' | 'saw_table' | 'loom' | 'alchemy_table' | 'cauldron' | 'stove' | 'enchant_circle' | 'altar'
   | 'weapon_rack' | 'armor_stand' | 'map_table' | 'desk' | 'blackboard' | 'school_desk' | 'medical_bed' | 'medicine_cabinet' | 'locker' | 'machine' | 'console'
-  | 'fridge' | 'hay' | 'trough' | 'cell' | 'bench' | 'keg' | 'ship_wheel' | 'net' | 'training_dummy' | 'candles' | 'banner' | 'rubble';
+  | 'fridge' | 'hay' | 'trough' | 'cell' | 'bench' | 'keg' | 'ship_wheel' | 'net' | 'training_dummy' | 'candles' | 'banner' | 'rubble'
+  // Civilizations 2026-12-23 (default size, * = flat, walkable): throne 1×1, statue 1×1, brazier 1×1, crystal_cluster 1×1, basin 2×2, pod_bed 1×2, coffin 1×2,
+  // sarcophagus 1×2, bone_pile 1×1, chains 1×1 (wall), sigil 2×2 *, gold_pile 1×1, mushrooms 1×1, gear_machine 2×1, pearl_shell 1×1, coral_growth 1×1, snake_idol 1×1,
+  // organ 2×1, mirror 1×1 (wall), long_table 3×1, stage 3×2 *, scales 1×1, star_globe 1×1, scroll_shelf 1×1, vat 1×1, bar 2×1, column 1×1, pool 2×2 * (water in the floor)
+  | 'throne' | 'statue' | 'brazier' | 'crystal_cluster' | 'basin' | 'pod_bed' | 'coffin' | 'sarcophagus' | 'bone_pile' | 'chains' | 'sigil' | 'gold_pile' | 'mushrooms'
+  | 'gear_machine' | 'pearl_shell' | 'coral_growth' | 'snake_idol' | 'organ' | 'mirror' | 'long_table' | 'stage' | 'scales' | 'star_globe' | 'scroll_shelf' | 'vat' | 'bar'
+  | 'column' | 'pool';
 export interface RoomProp {
   k: PropKind;
   /** Top-left tile, size in tiles; solid props block. */
@@ -129,6 +137,9 @@ export interface InteriorView {
   // ---- sites only
   site?: string;
   purpose?: BuildingPurpose;
+  /** Architecture and layer of the building: furniture and shell variants, what is seen through the windows. */
+  style?: import('./races').ArchStyle;
+  layer?: import('./layers').LayerId;
 }
 
 // ---------------------------------------------------------------- Access

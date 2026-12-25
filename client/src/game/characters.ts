@@ -12,15 +12,17 @@
  * Drawing is in device px: the caller passes the projected foot point (ax, ay) and the renderer scale s (device px per
  * view unit) and leaves ctx at the identity transform. Steady state allocates nothing per frame.
  */
-import { ASCENSION, CLASSES, CLASS_IDS, MINIONS, MONSTERS, MONSTER_TIERS, MOVESET, NPC_ROLES, RARITIES, guardOf, milestoneAt, randomLook, weaponStats } from '../../../shared/index';
+import { ASCENSION, CLASSES, CLASS_IDS, MINIONS, MONSTERS, MONSTER_TIERS, MOVESET, NPC_ROLES, RARITIES, guardOf, layerRegionAt, milestoneAt, randomLook, weaponStats } from '../../../shared/index';
 import type { ClassId, ItemId, Look, MinionKind, MoveAnim, MonsterKind, NpcRole, StatusId } from '../../../shared/index';
 import { eqId, eqOf } from '../../../shared/equipment';
 import { hashString, nameHue, rng } from '../util/color';
-import { KeyPacker, SpriteCache } from './art/cache';
+import { CacheGroup, KeyPacker, SpriteCache } from './art/cache';
 import { ICON } from './art/icons';
-import { HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, weaponTier, type HumanAnim, type HumanSpec, type WeaponKind } from './art/human';
+import { npcLook, type NpcLookIn } from './art/npcLook';
+import { RACE_FIT, RACE_HALF_W, RACE_TOP } from './art/raceBody';
+import { HUMAN_ANIMS, HUMAN_FRAMES, WEAPON_KINDS, buildHuman, weaponKind, weaponTier, type HumanAnim, type HumanSpec, type WeaponKind } from './art/human';
 import { MONSTER_FRAMES, buildMonster, hasLegacyArt, monsterScale, type MonsterAnim } from './art/monsters';
-import { FALLBACK_ART, beastArt, beastFly, beastHalfW, beastScale, beastTop, buildBeast, isBossDef } from './art/beasts';
+import { FALLBACK_ART, beastArt, beastFly, beastHalfW, beastLoop, beastScale, beastStride, beastTop, buildBeast, isBossDef } from './art/beasts';
 import { MINION_FRAMES, buildMinion, minionHalfW, minionTop, type MinionAnim } from './art/minions';
 import { PPU, hexRgb, packRgb, tintOf, type PixelSprite } from './art/raster';
 import { SKINS, skinOfSkill, type Skin } from './art/skins';
@@ -53,8 +55,11 @@ const CAST_MS = 550;
 const DEATH_MS = 650;
 const FLASH_MS = 180;
 
-/** Top of each figure above its foot, in tiles (labels, HP bars, pick boxes). */
-export const PLAYER_TOP = 1.12;
+/** Top of a human above the foot, in tiles; every other race by figureTop. */
+export const PLAYER_TOP = RACE_TOP.human;
+/** Top and half width of a player or NPC in tiles, with ears, horns and halo (labels, HP bars, pick boxes). */
+export const figureTop = (look: Look | undefined): number => RACE_TOP[look?.race ?? 'human'] ?? PLAYER_TOP;
+export const figureHalfW = (look: Look | undefined): number => RACE_HALF_W[look?.race ?? 'human'] ?? RACE_HALF_W.human;
 const LEGACY_TOP: Partial<Record<MonsterKind, number>> = {
   zombie: 1.1,
   wolf: 0.78,
@@ -119,13 +124,12 @@ export function monsterTop(kind: MonsterKind, tier?: string): number {
 
 const KIND_IDS = Object.keys(MONSTERS) as MonsterKind[];
 const KIND_INDEX = new Map<MonsterKind, number>(KIND_IDS.map((k, i) => [k, i]));
-const HUMAN_ANIM_INDEX: Record<HumanAnim, number> = { idle: 0, walk: 1, run: 2, attack: 3, cast: 4, hurt: 5, death: 6, reach: 7, sleep: 8, sit: 9, back: 10, sweep: 11, chop: 12, thrust: 13, dodge: 14, guard: 15, seat: 16, eat: 17, talk: 18, tend: 19 };
-/** First number of each animation when all frames of all animations are counted through (one digit of humanKey). */
-const HUMAN_FRAME_BASE = new Map<HumanAnim, number>();
-let humanFramesN = 0;
-for (const an of (Object.keys(HUMAN_ANIM_INDEX) as HumanAnim[]).sort((a, b) => HUMAN_ANIM_INDEX[a] - HUMAN_ANIM_INDEX[b])) {
-  HUMAN_FRAME_BASE.set(an, humanFramesN);
-  humanFramesN += HUMAN_FRAMES[an];
+/** First key index of each animation's frames. */
+const HUMAN_FRAME_BASE = {} as Record<HumanAnim, number>;
+let HUMAN_FRAMES_N = 0;
+for (const a of HUMAN_ANIMS) {
+  HUMAN_FRAME_BASE[a] = HUMAN_FRAMES_N;
+  HUMAN_FRAMES_N += HUMAN_FRAMES[a];
 }
 /** Which body motion plays a move (shared/action.ts MoveAnim) with this weapon in the hand. */
 function swingAnim(m: MoveAnim, w: WeaponKind): HumanAnim {
@@ -166,7 +170,7 @@ const MINION_ATTACK_MS = 360;
 /** Animation length of NPC work swings (hammering, hoeing). */
 const NPC_WORK_MS = 620;
 /** Worn cloak item → HumanSpec.cloak index (survival 2026-12-18). */
-const CLOAK_INDEX: Partial<Record<ItemId, number>> = { warm_cloak: 1, raincoat: 2, winter_coat: 3 };
+const CLOAK_INDEX: Partial<Record<ItemId, number>> = { warm_cloak: 1, raincoat: 2, winter_coat: 3, diving_suit: 4, tide_mantle: 5 };
 /** Fishing bobber: distance in front of the player (tiles). */
 const BOBBER_DIST = 1.7;
 const MONSTER_ANIM_INDEX: Record<MonsterAnim, number> = { idle: 0, move: 1, wind: 2, hurt: 3, death: 4 };
@@ -202,7 +206,7 @@ interface Anim {
 
 const statusHas = (st: StatusId[] | undefined, id: StatusId): boolean => !!st && st.includes(id);
 
-/** Packs everything a human sprite depends on (mixed radix, about 52 bits of the 53 a double holds exactly). */
+/** Packs everything a human sprite depends on except its race, water state and diving clothes (HumanCaches; mixed radix, at most 53 bits: a double holds those exactly). */
 function humanKey(k: KeyPacker, spec: HumanSpec, dir: number, anim: HumanAnim, frame: number): number {
   return k
     .reset()
@@ -217,10 +221,29 @@ function humanKey(k: KeyPacker, spec: HumanSpec, dir: number, anim: HumanAnim, f
     .addSpan(spec.wt ?? 1, 11)
     .addSpan(spec.shield ?? 0, 11)
     .add(dir, 3)
-    .addSpan(HUMAN_FRAME_BASE.get(anim)! + frame, humanFramesN)
-    .add(spec.cloak ?? 0, 2)
+    .addSpan(HUMAN_FRAME_BASE[anim] + frame, HUMAN_FRAMES_N)
+    .add((spec.cloak ?? 0) & 3, 2)
     .addSpan(spec.helm ?? 0, 11)
     .addSpan(spec.bag ?? 0, 11).key;
+}
+
+/** The key has no room for the race: one cache per race and water state, sharing one pixel and build budget. */
+class HumanCaches {
+  private readonly group = new CacheGroup();
+  private readonly byBody = new Map<string, SpriteCache>();
+  private readonly land = new SpriteCache(this.group);
+
+  of(spec: HumanSpec): SpriteCache {
+    const dive = (spec.cloak ?? 0) > 3;
+    if ((!spec.race || spec.race === 'human') && !spec.wet && !dive) return this.land;
+    const id = `${spec.race ?? 'human'}${spec.wet ? '~' : ''}${spec.tail ? '^' : ''}${dive ? 'd' : ''}`;
+    let c = this.byBody.get(id);
+    if (!c) this.byBody.set(id, (c = new SpriteCache(this.group)));
+    return c;
+  }
+  tick(frameId: number): void {
+    this.land.tick(frameId);
+  }
 }
 
 /** Stage of the latest ascension (0 = none). */
@@ -229,7 +252,7 @@ const ascStage = (id: string | null | undefined): number => (id ? (ASCENSION[id]
 // ---------------------------------------------------------------- figures
 
 export class Figures {
-  private readonly humans = new SpriteCache();
+  private readonly humans = new HumanCaches();
   private readonly monsters = new SpriteCache();
   private readonly minions = new SpriteCache();
   private readonly keys = new KeyPacker();
@@ -266,11 +289,12 @@ export class Figures {
 
   private humanSprite(spec: HumanSpec, dir: number, anim: HumanAnim, frame: number, force: boolean): PixelSprite | null {
     const key = humanKey(this.keys, spec, dir, anim, frame);
-    const hit = this.humans.lookup(key);
+    const cache = this.humans.of(spec);
+    const hit = cache.lookup(key);
     if (hit) return hit;
-    if (!this.humans.allowBuild(force)) return null;
+    if (!cache.allowBuild(force)) return null;
     const sp = buildHuman(spec, dir, anim, frame);
-    this.humans.store(key, sp);
+    cache.store(key, sp);
     return sp;
   }
 
@@ -306,6 +330,13 @@ export class Figures {
     spec.skin = look.skin;
     spec.hair = look.hair;
     spec.hairColor = look.hairColor;
+    spec.race = look.race;
+    // Under water everyone swims; the Atlanteans of the reef have a tail there.
+    const region = layerRegionAt(p.x, p.y);
+    const wet = region?.layer === 'underwater';
+    spec.wet = wet;
+    spec.tail = wet && look.race === 'atlantean' && region!.zone === 'reef';
+    const top = figureTop(look);
     spec.tier = eqTier(st.armor);
     spec.shield = eqTier(st.offhand);
     spec.helm = eqTier(st.head);
@@ -389,7 +420,7 @@ export class Figures {
       anim = 'hurt';
       frame = 0;
     } else if (speed > 0.3) {
-      anim = speed > (p.npc ? 2.3 : 2.9) ? 'run' : 'walk';
+      anim = wet ? 'swim' : speed > (p.npc ? 2.3 : 2.9) ? 'run' : 'walk';
       const n = HUMAN_FRAMES[anim];
       frame = (((Math.floor((ph / (Math.PI * 2)) * n) % n) + n) % n);
     } else if (act === 'sit') {
@@ -399,7 +430,7 @@ export class Figures {
       anim = act;
       frame = Math.floor(now / (act === 'tend' ? 260 : 380) + a.ph) % HUMAN_FRAMES[anim];
     } else {
-      anim = 'idle';
+      anim = wet ? 'float' : 'idle';
       frame = Math.floor((now / 420 + a.ph) % HUMAN_FRAMES.idle);
     }
     const sp = this.humanSprite(spec, dir, anim, frame, !a.last) ?? a.last;
@@ -468,8 +499,9 @@ export class Figures {
       if (wr > 0 && sp.pts?.tip && sp.pts.grip) rarityGlow(ctx, x, y, d, sp.pts.grip, sp.pts.tip, RARITY_RGB[wr] ?? '255,255,255', wr, now);
       this.glows(ctx, sp, x, y, d, anim === 'cast' || anim === 'attack' || doing?.k === 'charge' || doing?.k === 'guard' ? 1.5 : 1);
       if (castRgb && sp.pts) castSparks(ctx, sp, x, y, d, castRgb, casting, now);
-      if (sts) overStatus(ctx, sts, ax, ay, s, d, PLAYER_TOP, now, hashString(p.id));
-      if (st.sh) shieldBubble(ctx, ax, ay, s, PLAYER_TOP, st.sh, now);
+      if (sts) overStatus(ctx, sts, ax, ay, s, d, top, now, hashString(p.id));
+      if (st.sh) shieldBubble(ctx, ax, ay, s, top, st.sh, now);
+      if (wet) breathBubbles(ctx, sp, x, y, d, now, a.ph);
       if (sleeping) sleepBubbles(ctx, ax, ay, s, d, now, a.ph);
       if (fishing && anim === 'idle' && sp.pts?.tip) fishLine(ctx, x + sp.pts.tip[0] * d, y + sp.pts.tip[1] * d, ax, ay, s, d, p.a, now, a.ph, bob);
     }
@@ -518,8 +550,9 @@ export class Figures {
     const wind = st.wind !== undefined && st.wind > 0 && dying < 0;
     const speed = dying >= 0 ? 0 : m.speed;
     const art = hasLegacyArt(kind) ? null : beastArt(kind);
-    const perTile = kind === 'wolf' || kind === 'corrupted_wolf' ? 3.2 : kind === 'poison_crawler' ? 4.5 : kind === 'deer' ? 2.6 : art ? strideOf(art.shape) / Math.max(0.6, beastScale(kind)) : 3.0;
+    const perTile = kind === 'wolf' || kind === 'corrupted_wolf' ? 3.2 : kind === 'poison_crawler' ? 4.5 : kind === 'deer' ? 2.6 : art ? (beastStride(kind) ?? strideOf(art.shape)) / Math.max(0.6, beastScale(kind)) : 3.0;
     const ph = this.stride(a, speed, now, perTile);
+    const loop = kind === 'bat' ? 55 : art ? beastLoop(kind) : 0;
     const dir = dir8(m.a);
     const boss = isBossDef(def);
     const phase = boss ? Math.max(1, Math.min(3, st.phase ?? 1)) : 1;
@@ -534,9 +567,9 @@ export class Figures {
     } else if (hurt > 0.4) {
       anim = 'hurt';
       frame = 0;
-    } else if (kind === 'bat' || art?.shape === 'bat' || art?.shape === 'wyvern') {
+    } else if (loop > 0) {
       anim = 'move';
-      frame = Math.floor(now / 55 + a.ph) % MONSTER_FRAMES.move;
+      frame = Math.floor(now / loop + a.ph) % MONSTER_FRAMES.move;
     } else if (speed > 0.25) {
       anim = 'move';
       const n = MONSTER_FRAMES.move;
@@ -715,9 +748,25 @@ export class Figures {
   }
 }
 
+/** Small air bubbles rising from the head under water. */
+function breathBubbles(ctx: CanvasRenderingContext2D, sp: PixelSprite, x: number, y: number, d: number, now: number, seed: number): void {
+  const head = sp.pts?.head;
+  if (!head) return;
+  ctx.fillStyle = 'rgba(214,244,255,0.75)';
+  for (let i = 0; i < 3; i++) {
+    const e = (now / 1900 + seed * 0.37 + i * 0.33) % 1.6;
+    if (e > 1) continue; // pauses between breaths
+    const px = head[0] + 4 + Math.round(Math.sin(e * 9 + i * 2) * 2) + i;
+    const r = Math.max(1, Math.round((1 + (i % 2)) * d));
+    ctx.globalAlpha = 0.75 * (1 - e);
+    ctx.fillRect(Math.round(x + px * d), Math.round(y + (head[1] + 2 - e * 20) * d), r, r);
+  }
+  ctx.globalAlpha = 1;
+}
+
 // ---------------------------------------------------------------- preview (class picker, character panel)
 
-const previewFigures = { cache: new SpriteCache(), keys: new KeyPacker() };
+const previewFigures = { caches: new HumanCaches(), keys: new KeyPacker() };
 
 /**
  * Draws one character centered on `canvas` (transparent background) at a large integer pixel scale, with a soft
@@ -726,7 +775,7 @@ const previewFigures = { cache: new SpriteCache(), keys: new KeyPacker() };
  */
 export function drawPreview(
   canvas: HTMLCanvasElement,
-  opts: { cls: ClassId | null; asc?: string | null; look: Look; armor?: ItemId | null; held?: ItemId | null; shield?: ItemId | null; head?: ItemId | null; bag?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; cloak?: ItemId | null },
+  opts: { cls: ClassId | null; asc?: string | null; look: Look; armor?: ItemId | null; held?: ItemId | null; shield?: ItemId | null; head?: ItemId | null; bag?: ItemId | null; anim?: 'idle' | 'walk' | 'attack' | 'cast'; dir?: number; t: number; /** Sprite scale; missing = as large as fits. */ k?: number; cloak?: ItemId | null },
 ): void {
   const g = canvas.getContext('2d');
   if (!g) return;
@@ -744,6 +793,7 @@ export function drawPreview(
     skin: opts.look.skin,
     hair: opts.look.hair,
     hairColor: opts.look.hairColor,
+    race: opts.look.race,
     tier: eqTier(opts.armor),
     weapon: weaponKind(held),
     wt: weaponTier(held),
@@ -753,17 +803,19 @@ export function drawPreview(
     cloak: opts.cloak ? (CLOAK_INDEX[opts.cloak] ?? 0) : 0,
   };
   const key = humanKey(previewFigures.keys, spec, dir, anim, frame);
-  let sp = previewFigures.cache.lookup(key);
+  const cache = previewFigures.caches.of(spec);
+  let sp = cache.lookup(key);
   if (!sp) {
     sp = buildHuman(spec, dir, anim, frame);
-    previewFigures.cache.store(key, sp);
+    cache.store(key, sp);
   }
   const W = canvas.width;
   const H = canvas.height;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, W, H);
-  // The idle figure is about 34 × 50 px plus its weapon: fit ~44 × 66 px.
-  const k = Math.max(1, Math.floor(Math.min(W / 44, H / 66)));
+  // The idle figure of a human is about 34 × 50 px plus its weapon: fit ~44 × 66 px.
+  const [fw, fh] = RACE_FIT[opts.look.race ?? 'human'] ?? RACE_FIT.human;
+  const k = opts.k ?? Math.max(1, Math.floor(Math.min(W / fw, H / fh)));
   const fx = Math.round(W / 2);
   const fy = Math.round(H - Math.max(4, H * 0.08));
   g.fillStyle = 'rgba(0,0,0,0.28)';
@@ -794,6 +846,21 @@ export function drawPreview(
     g.fill();
     g.globalCompositeOperation = 'source-over';
   }
+}
+
+/**
+ * An NPC from the hat to the knees as the map figure shows them, enlarged: the temporary portrait of the other peoples (ui/portrait.ts).
+ * Races differ a lot in height, so the frame hangs on the head point of the sprite.
+ */
+export function drawBust(g: CanvasRenderingContext2D, W: number, H: number, n: NpcLookIn): void {
+  const look = npcLook(n);
+  const spec: HumanSpec = { cls: null, body: look.body, skin: look.skin, hair: look.hair, hairColor: look.hairColor, race: look.race, tier: 0, weapon: 'none', wt: 1, shield: 0, cloak: 0, npc: n.role };
+  const sp = buildHuman(spec, 1, 'idle', 0);
+  const [hx, hy] = sp.pts?.head ?? [sp.ox, sp.oy - 38];
+  const k = Math.max(1, Math.round(Math.min(W, H) / 56));
+  g.imageSmoothingEnabled = false;
+  g.drawImage(sp.c, Math.round(W / 2 - hx * k), Math.round(H * 0.28 - hy * k), sp.w * k, sp.h * k);
+  g.imageSmoothingEnabled = true;
 }
 
 // ---------------------------------------------------------------- effects around figures

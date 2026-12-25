@@ -10,8 +10,12 @@ import {
   BASIC_CLASSES,
   CLASSES,
   CONFESS_ITEM,
+  FACTIONS,
+  RACES,
+  repRank,
   BREAKUP_LEVEL,
   DATE_PLANS,
+  datePlace,
   DATE_SCENES,
   GIFT_POINTS,
   GIFT_TASTES,
@@ -44,7 +48,8 @@ import { setItemIcon } from './itemCard';
 import { itemTip } from './items';
 import { Panel } from './panel';
 import { npcPortrait } from './portrait';
-import { questGoalText, questProgress, questRewardText } from './quests';
+import { emblem, priceText } from './peoples';
+import { questGoalText, questProgress, questRewardText, turnInIds, turnInName } from './quests';
 import './social.css';
 import { bindTip } from './tooltip';
 
@@ -59,7 +64,7 @@ export interface NpcDeps {
   help(id: string): void;
   accept(id: string): void;
   turnIn(id: string): void;
-  service(npc: string, id: 'heal' | 'reveal' | 'shop' | 'smith' | 'workshop' | 'train'): void;
+  service(npc: string, id: 'heal' | 'reveal' | 'shop' | 'smith' | 'workshop' | 'train' | 'side'): void;
   send(m: C2S): void;
   night(): boolean;
   /** The class tree, on one class or ascension. */
@@ -275,7 +280,7 @@ export class NpcPanel extends Panel {
     if (sig === this.faceSig) return;
     this.faceSig = sig;
     this.face.querySelector('canvas')?.remove();
-    this.face.prepend(npcPortrait({ id: d.npc, name: d.name, role: d.role, look: d.look, mood }, 176));
+    this.face.prepend(npcPortrait({ id: d.npc, name: d.name, role: d.role, look: d.look, mood, race: d.race, g: d.g, ages: d.ages }, 176));
   }
 
   override refresh(force = false): void {
@@ -301,18 +306,44 @@ export class NpcPanel extends Panel {
   }
 
   private renderInfo(d: NpcDialog): void {
-    const p = npcPersona({ id: d.npc, name: d.name, role: d.role });
+    const p = npcPersona({ id: d.npc, name: d.name, role: d.role, race: d.race, g: d.g, ages: d.ages });
     const t = NPC_TRAITS[p.trait];
     const trait = el('span', { class: 'npc-trait', text: `${t.icon} ${t.name}` });
     bindTip(trait, () => ({ title: `${t.icon} ${t.name}`, lines: [t.desc] }));
     const zone = ZONES[d.social.zone];
-    this.info.replaceChildren(
+    this.info.replaceChildren(...[
       el('div', { class: 'npc-name', text: d.name }),
-      el('div', { class: 'npc-where', text: `${NPC_ROLES[d.role]?.name ?? ''} · ${d.social.locName}${zone ? ` · ${zone.icon} ${zone.name}` : ''}` }),
+      el('div', { class: 'npc-where', text: `${d.title ?? NPC_ROLES[d.role]?.name ?? ''} · ${d.social.locName}${zone ? ` · ${zone.icon} ${zone.name}` : ''}` }),
+      this.people(d),
       el('div', { class: 'npc-who' }, [`${p.age} tuổi`, trait, romanceBadge(d.social)]),
       relBar(d.social.points),
       this.vital,
-    );
+    ].filter((n): n is HTMLElement => !!n));
+  }
+
+  /** Their race and the people they belong to, with the player's standing there. */
+  private people(d: NpcDialog): HTMLElement | null {
+    const race = d.race ? RACES[d.race] : null;
+    if (!race && !d.faction) return null;
+    const rank = d.faction ? repRank(d.rep ?? 0) : null;
+    const row = el('div', { class: 'npc-people' }, [
+      race ? el('span', { text: `${race.icon} ${race.name}` }) : null,
+      d.faction ? el('span', { class: 'npc-faction' }, [emblem(d.faction, 'small'), FACTIONS[d.faction].name]) : null,
+      rank ? el('span', { class: `npc-rank r-${rank.id}`, text: `${rank.icon} ${rank.name} · ${priceText(rank)}` }) : null,
+    ]);
+    if (d.faction && rank) bindTip(row, () => ({ title: `${FACTIONS[d.faction!].icon} ${FACTIONS[d.faction!].name}`, lines: [`Danh tiếng của bạn: ${Math.round(d.rep ?? 0)}`, `${rank.icon} ${rank.name}: ${priceText(rank)}`, 'Xem đủ các tộc ở bảng Các tộc ([[peoples]]).'] }));
+    return row;
+  }
+
+  /** An envoy outside the gate: gifts for the people that keep better standing. */
+  private tribute(d: NpcDialog, me: SelfState): HTMLElement | null {
+    const t = d.tribute;
+    if (!t || !d.faction) return null;
+    const it = ITEMS[t.item];
+    const have = countItem(me.inv, t.item);
+    return this.sec('🕊️ Sứ giả', FACTIONS[d.faction].name, [
+      this.btn(it.icon, `Dâng ${t.count} ${it.name}`, { note: `danh tiếng +${t.points}`, why: t.why ?? (have < t.count ? `Cần ${t.count}, bạn có ${have}` : undefined), tag: `+${t.points}`, on: () => this.act({ t: 'npcTribute', npc: d.npc }) }),
+    ]);
   }
 
   /** hp bar, current activity, and the first-aid button while the NPC is hurt. */
@@ -358,19 +389,21 @@ export class NpcPanel extends Panel {
   }
 
   private sections(d: NpcDialog, me: SelfState, pass: number): (HTMLElement | null)[] {
-    const activeN = (me.quests ?? []).length;
+    const activeN = (me.quests ?? []).filter((q) => !q.free).length;
     const off = relDiscount(d.social.points);
     const talk = d.actions.topics.map((t) => this.topicBtn(d.npc, t.id, !!t.fresh));
     const pq = d.role === 'quest' ? this.deps.partyQuests() : null;
     return [
-      d.quests.length ? this.sec('📜 Nhiệm vụ', '', d.quests.map((q) => this.questRow(q, me, activeN))) : null,
+      this.tribute(d, me),
+      d.quests.length ? this.sec('📜 Nhiệm vụ', '', d.quests.map((q) => this.questRow(q, me, activeN, d.npc))) : null,
       pq && (pq.n || pq.running)
         ? this.sec('🚩 Nhiệm vụ nhóm', 'cho cả tổ đội', [this.btn('🚩', pq.running ? 'Xem nhiệm vụ đang làm' : 'Xem việc cho tổ đội', { note: pq.running ?? `${pq.n} việc đang chờ`, on: () => this.deps.openParty() })])
         : null,
       d.services.length ? this.sec('🤝 Dịch vụ', off ? `bớt ${Math.round(off * 100)}% vì là ${REL_LEVELS[relLevel(d.social.points)].name.toLowerCase()}` : '', [el('div', { class: 'npc-grid' }, d.services.map((s) => this.serviceBtn(d, s, me, pass)))]) : null,
       d.ferry?.length ? this.sec('⚓ Đi thuyền', 'tới bến khác ngay', [el('div', { class: 'npc-grid' }, d.ferry.map((f) => this.ferryBtn(d.npc, f, me)))]) : null,
       talk.length ? this.sec('💬 Trò chuyện', '', [el('div', { class: 'npc-chips' }, talk)]) : null,
-      this.closeness(d, me),
+      // People on the way (caravans, border patrols) have no time for gifts.
+      /^(cv|sk)\d/.test(d.npc) ? null : this.closeness(d, me),
     ];
   }
 
@@ -443,7 +476,7 @@ export class NpcPanel extends Panel {
         const p = DATE_PLANS[id];
         const cost = Object.entries(p.cost) as [ItemId, number][];
         const lack = cost.filter(([i, n]) => countItem(me.inv, i) < n);
-        const why = p.night && !this.deps.night() ? 'Chỉ đi được ban đêm' : lack.length ? `Thiếu ${lack.map(([i, n]) => `${n} ${ITEMS[i].name}`).join(', ')}` : undefined;
+        const why = datePlace(id, s.zone) ?? (p.night && !this.deps.night() ? 'Chỉ đi được ban đêm' : lack.length ? `Thiếu ${lack.map(([i, n]) => `${n} ${ITEMS[i].name}`).join(', ')}` : undefined);
         return this.btn(p.icon, p.name, { note: p.desc, why, cls: 'love', tag: cost.map(([i, n]) => `${ITEMS[i].icon} ${n}`).join(' ') || undefined, on: () => this.act({ t: 'npcDate', npc, plan: id }) });
       })));
     }
@@ -532,23 +565,27 @@ export class NpcPanel extends Panel {
     ];
   }
 
-  private questRow(q: QuestView, me: SelfState, activeN: number): HTMLElement {
+  private questRow(q: QuestView, me: SelfState, activeN: number, npc: string): HTMLElement {
     const pr = questProgress(q, me);
-    const ready = q.status === 'ready' || (q.status === 'active' && pr.ready);
+    const done = q.status === 'ready' || (q.status === 'active' && pr.ready);
+    const ready = done && turnInIds(q).includes(npc);
+    const side = q.sides?.find((o) => o.npc === npc);
     let action: HTMLElement | null = null;
     if (q.status === 'offer') {
-      const full = activeN >= QUEST_MAX_ACTIVE;
+      const full = !q.free && !q.story && activeN >= QUEST_MAX_ACTIVE;
       action = el('button', { class: 'btn btn-primary btn-small', text: '✔ Nhận', disabled: full, title: full ? `Đang làm tối đa ${QUEST_MAX_ACTIVE} nhiệm vụ` : '', onclick: () => this.deps.accept(q.id) });
     } else if (ready) {
-      action = el('button', { class: 'btn btn-primary btn-small npc-turnin', text: '🎁 Trả nhiệm vụ', onclick: () => this.deps.turnIn(q.id) });
+      action = el('button', { class: 'btn btn-primary btn-small npc-turnin', text: side ? '⚖️ Trao cho bên này' : '🎁 Trả nhiệm vụ', onclick: () => this.deps.turnIn(q.id) });
     }
     const need = Math.max(1, q.count);
     return el('div', { class: `npc-quest q-${ready ? 'ready' : q.status}` }, [
       el('div', { class: 'npc-quest-main' }, [
         el('div', { class: 'quest-title', text: `${q.status === 'offer' ? '❗' : ready ? '❓' : '⏳'} ${q.title}` }),
+        q.saga ? el('div', { class: 'quest-saga', text: `✨ ${q.saga}` }) : null,
         el('div', { class: 'muted', text: q.text }),
-        el('div', { class: 'quest-goal', text: `${questGoalText(q)}${q.status === 'active' && !ready ? ` · ${Math.min(need, pr.progress)}/${need}` : ''}` }),
-        el('div', { class: 'quest-reward', text: `Thưởng: ${questRewardText(q) || '—'}` }),
+        side ? el('div', { class: 'quest-side', text: `“${side.text}”` }) : null,
+        el('div', { class: 'quest-goal', text: `${questGoalText(q)}${q.status === 'active' && !ready ? ` · ${done ? `gặp ${turnInName(q)}` : `${Math.min(need, pr.progress)}/${need}`}` : ''}` }),
+        el('div', { class: 'quest-reward', text: `Thưởng: ${questRewardText(side ? { ...q, rep: side.rep } : q) || '—'}` }),
       ]),
       action,
     ]);

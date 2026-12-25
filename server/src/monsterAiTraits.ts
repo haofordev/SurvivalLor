@@ -19,6 +19,13 @@
  * - shield: shared/combat.ts shieldFacing (in the one damage formula). thief: steals coins on hit, flees below fleeAt (never
  *   attacks again, gone after THIEF_FLEE_SEC), the killer gets the coins back. nightBuff: × NIGHT_BUFF damage at night.
  * - lifesteal, deathBurst (warned circle where it died), despawnSec (treasure goblin) are data.ts traits of this round.
+ * Layer zones (2026-12-23, LayerTraits in shared/bestiary.ts):
+ * - shock: warned ring around itself (does not stop it); onHurt: also at once when hurt from within r (SHOCK_HURT_GAP apart).
+ * - circle: swims around its target until its charge is ready (reef shark); hurt below half hp it bites instead.
+ * - lob: throws at the target's spot (fx 'rock' + telegraph), may leave a pool and run away for lob.flee s.
+ * - parry: stands on guard for parry.sec s (fx 'shield'): hits from the front × taken; a melee hit is answered with a warned riposte.
+ * - beam: warned straight line, then everyone on it is hit (and dragged `pull` tiles toward it).
+ * - echo: every hit lands once more where the player stood.
  * Every hit still goes through monsterHitsPlayer (60 % per-hit cap), every big hit is telegraphed, walking speeds stay capped.
  */
 import {
@@ -34,9 +41,13 @@ import {
   isNight,
   moveCircle,
   removeItem,
+  type Element,
   type MonsterKind,
+  type StatusId,
 } from '../../shared/index';
+import type { SkillFx } from '../../shared/class/types';
 import { monsterHitsPlayer } from './combat';
+import { isCalm } from './hostility';
 import type { Game } from './game';
 import type { Host } from './monsterai';
 import { WALL_RADIUS_MAX, monsterRadius, type Monster } from './monsters';
@@ -58,6 +69,13 @@ export const BURROW_DIVE_DIST = 3.5;
 export const BURROW_MAX_SEC = 7;
 const BURROW_SPEED = 1.25;
 export const THIEF_FLEE_SEC = 15;
+/** Warning and radius of a parry's riposte. */
+export const RIPOSTE_WARN = 0.45;
+export const RIPOSTE_R = 1.2;
+/** Seconds between two shocks answered to a hit. */
+const SHOCK_HURT_GAP = 2;
+/** A circling shark bites when its target is this close. */
+const CIRCLE_BITE = 1.9;
 /** Children of a splitter appear this far around where it died. */
 const SPLIT_SPREAD = 0.9;
 
@@ -125,8 +143,9 @@ function hittable(host: Host, m: Monster, players: Iterable<Player>, range: numb
  * for NEUTRAL_PROVOKE_SEC provokes it.
  */
 export function neutralCalm(host: Host, m: Monster, players: Iterable<Player>): boolean {
-  if (MONSTERS[m.kind].behavior !== 'neutral') return false;
   const now = host.game.world.simTime;
+  if (m.stance === 'neutral') return isCalm(m, now); // a patrol: only a hit provokes it (hostility.ts)
+  if (MONSTERS[m.kind].behavior !== 'neutral') return false;
   if ((m.provokeUntil ?? 0) > now) return false;
   const near = hittable(host, m, players, NEUTRAL_NEAR);
   if (!near) {
@@ -145,13 +164,21 @@ function provoke(game: Game, m: Monster, key: string): void {
   m.provokeUntil = now + PROVOKE_SEC;
   m.provokeKey = key;
   m.nearSince = undefined;
-  if (fresh && MONSTERS[m.kind].behavior === 'neutral') say(game, m, '💢');
+  if (fresh && (MONSTERS[m.kind].behavior === 'neutral' || m.stance === 'neutral')) say(game, m, '💢');
 }
 
 /** combat.ts damageMonster: a player hit `m`: provokes it (neutral) and alerts its pack. */
 export function onMonsterHurt(game: Game, m: Monster, key: string): void {
   const now = game.world.simTime;
   provoke(game, m, key);
+  const sh = MONSTERS[m.kind].shock;
+  if (sh?.onHurt && m.shockAt === undefined && now >= (m.shockHurtAt ?? 0)) {
+    const p = game.players.get(key);
+    if (p && zoneOf(p) === m.zone && Math.hypot(p.x - m.x, p.y - m.y) <= sh.r + 0.5) {
+      m.shockHurtAt = now + SHOCK_HURT_GAP;
+      startShock(game, m);
+    }
+  }
   if (!m.packId) return;
   for (const o of mapOf(game, m).values()) {
     if (o === m || o.packId !== m.packId || o.hp <= 0 || Math.hypot(o.x - m.x, o.y - m.y) > PACK_ALERT_RANGE) continue;
@@ -199,6 +226,7 @@ export function traitBusy(host: Host, m: Monster, players: Iterable<Player>, dt:
   const game = host.game;
   const now = game.world.simTime;
   if (m.healAt !== undefined && now >= m.healAt) landHeal(host, m);
+  if (m.shockAt !== undefined && now >= m.shockAt) landShock(host, m, players);
   if (m.rush) return tickRush(host, m, players, dt);
   if (m.erupt) {
     if (now < m.erupt.at) return true;
@@ -206,6 +234,27 @@ export function traitBusy(host: Host, m: Monster, players: Iterable<Player>, dt:
     return true;
   }
   if (m.burrowed) return tickUnderground(host, m, players, dt);
+  if (m.beam) {
+    if (now >= m.beam.at) landBeam(host, m, players);
+    return true;
+  }
+  if (m.riposte) {
+    if (now >= m.riposte.at) landRiposte(host, m, players);
+    return true;
+  }
+  if ((m.parryUntil ?? 0) > now) {
+    // On guard: turns toward the nearest player, does nothing else.
+    const near = hittable(host, m, players, 8);
+    if (near) m.a = Math.atan2(near.p.y - m.y, near.p.x - m.x);
+    m.ai = 'skill';
+    return true;
+  }
+  if ((m.dartUntil ?? 0) > now) {
+    const near = hittable(host, m, players, 14);
+    m.ai = 'retreat';
+    if (near) host.moveAway(m, near.p.x, near.p.y, host.speed(m) * dt);
+    return true;
+  }
   if (m.fleeing) {
     const near = hittable(host, m, players, 30);
     if (now >= (m.fleeUntil ?? Infinity)) {
@@ -224,7 +273,7 @@ export function traitBusy(host: Host, m: Monster, players: Iterable<Player>, dt:
  * Trait actions that start against a target (archetypeEngage calls this first): burrow, charge, heal, thief flight.
  * True = it took the tick.
  */
-export function traitEngage(host: Host, m: Monster, target: Player, dist: number): boolean {
+export function traitEngage(host: Host, m: Monster, target: Player, dist: number, dt: number): boolean {
   const game = host.game;
   const now = game.world.simTime;
   const def = MONSTERS[m.kind];
@@ -247,7 +296,207 @@ export function traitEngage(host: Host, m: Monster, target: Player, dist: number
   }
   m.nextCharge ??= now + (def.charge?.every ?? 0) * 0.4;
   if (def.heal) tryHeal(host, m, now);
+  if (def.shock && m.shockAt === undefined && dist <= def.shock.r) {
+    m.nextShock ??= now + def.shock.every * 0.3;
+    if (now >= m.nextShock) startShock(game, m);
+  }
+  if (def.parry && dist <= def.parry.reach + 1.5) {
+    m.nextParry ??= now + def.parry.every * 0.4;
+    if (now >= m.nextParry) {
+      m.nextParry = now + def.parry.every;
+      m.parryUntil = now + def.parry.sec;
+      m.a = Math.atan2(target.y - m.y, target.x - m.x);
+      game.mobs.cancelWindup(m);
+      fx(game, m, { kind: 'shield', x: round2(m.x), y: round2(m.y), r: monsterRadius(m.kind) + 0.4, dur: def.parry.sec });
+      return true;
+    }
+  }
+  if (def.beam && dist <= def.beam.range) {
+    m.nextBeam ??= now + def.beam.every * 0.4;
+    if (now >= m.nextBeam && host.los(m.x, m.y, target.x, target.y)) {
+      startBeam(host, m, target, dist);
+      return true;
+    }
+  }
+  if (def.lob && dist <= def.lob.range) {
+    m.nextLob ??= now + 0.6;
+    if (now >= m.nextLob && host.los(m.x, m.y, target.x, target.y)) {
+      throwLob(host, m, target);
+      return !!def.lob.flee;
+    }
+  }
+  if (def.circle && dist > CIRCLE_BITE && m.hp > m.maxHp * 0.5 && now < (m.nextCharge ?? 0)) {
+    const a = Math.atan2(m.y - target.y, m.x - target.x) + 0.6 * m.steerSide;
+    m.ai = 'chase';
+    host.moveTo(m, target.x + Math.cos(a) * def.circle.r, target.y + Math.sin(a) * def.circle.r, host.speed(m) * dt);
+    return true;
+  }
   return false;
+}
+
+// ---------------------------------------------------------------- layer traits
+
+/** Power of a status a trait puts on a player: damage over time from the hit, the others a fraction. */
+function traitStatus(game: Game, m: Monster, p: Player, id: StatusId | undefined, dur: number | undefined, dmg: number): void {
+  if (!id || p.dead) return;
+  const power = id === 'slow' ? 0.4 : id === 'weaken' ? 0.2 : id === 'stun' || id === 'root' ? 1 : dmg * 0.2;
+  applyStatus(game, { kind: 'player', p }, id, dur ?? 3, power, m.id);
+}
+
+/** Everyone within r of (x, y): one trait hit (plus status). */
+function hitCircle(host: Host, m: Monster, players: Iterable<Player>, x: number, y: number, r: number, dmg: number, by: string, status?: StatusId, statusDur?: number): number {
+  const game = host.game;
+  let n = 0;
+  game.minions.areaHit(m, x, y, r, dmg);
+  for (const p of players) {
+    if (p.dead || zoneOf(p) !== m.zone || Math.hypot(p.x - x, p.y - y) > r + PLAYER_RADIUS * 0.5 || !host.canHit(m, p)) continue;
+    if (monsterHitsPlayer(game, m, p, dmg, by, { noOnHit: true }) > 0) {
+      n++;
+      traitStatus(game, m, p, status, statusDur, dmg);
+    }
+  }
+  return n;
+}
+
+const SKIN: Partial<Record<Element, SkillFx>> = { fire: 'fire', ice: 'ice', lightning: 'lightning', poison: 'poison', shadow: 'shadow', holy: 'holy', nature: 'nature' };
+function skinOf(m: Monster): { skin?: SkillFx } {
+  const skin = SKIN[MONSTERS[m.kind].element ?? 'physical'];
+  return skin ? { skin } : {};
+}
+
+function startShock(game: Game, m: Monster): void {
+  const sh = MONSTERS[m.kind].shock!;
+  const now = game.world.simTime;
+  m.shockAt = now + sh.warn;
+  m.nextShock = now + sh.every;
+  fx(game, m, { kind: 'telegraph', x: round2(m.x), y: round2(m.y), r: sh.r, dur: sh.warn });
+  m.shockX = m.x;
+  m.shockY = m.y;
+}
+
+function landShock(host: Host, m: Monster, players: Iterable<Player>): void {
+  const sh = MONSTERS[m.kind].shock!;
+  const x = m.shockX ?? m.x;
+  const y = m.shockY ?? m.y;
+  m.shockAt = undefined;
+  fx(host.game, m, { kind: 'burst', x: round2(x), y: round2(y), r: sh.r, ...skinOf(m) });
+  hitCircle(host, m, players, x, y, sh.r, MONSTERS[m.kind].damage * m.dmgMult * sh.mult, `${m.kind} shock`, sh.status, sh.statusDur);
+}
+
+function startBeam(host: Host, m: Monster, target: Player, dist: number): void {
+  const game = host.game;
+  const b = MONSTERS[m.kind].beam!;
+  const now = game.world.simTime;
+  const ux = (target.x - m.x) / (dist || 1);
+  const uy = (target.y - m.y) / (dist || 1);
+  m.beam = { x: m.x, y: m.y, ux, uy, at: now + b.warn };
+  m.nextBeam = now + b.every;
+  m.a = Math.atan2(uy, ux);
+  m.ai = 'skill';
+  game.mobs.cancelWindup(m);
+  fx(game, m, { kind: 'line', x: round2(m.x), y: round2(m.y), x2: round2(m.x + ux * b.range), y2: round2(m.y + uy * b.range), r: b.half, dur: b.warn });
+}
+
+function landBeam(host: Host, m: Monster, players: Iterable<Player>): void {
+  const game = host.game;
+  const b = MONSTERS[m.kind].beam!;
+  const l = m.beam!;
+  m.beam = undefined;
+  const dmg = MONSTERS[m.kind].damage * m.dmgMult * b.mult;
+  fx(game, m, { kind: b.pull ? 'pull' : 'bolt', x: round2(l.x), y: round2(l.y), x2: round2(l.x + l.ux * b.range), y2: round2(l.y + l.uy * b.range), dur: 0.2, ...skinOf(m) });
+  for (const p of players) {
+    if (p.dead || zoneOf(p) !== m.zone || !host.canHit(m, p)) continue;
+    const along = (p.x - l.x) * l.ux + (p.y - l.y) * l.uy;
+    const off = Math.abs((p.x - l.x) * l.uy - (p.y - l.y) * l.ux);
+    if (along < 0 || along > b.range + PLAYER_RADIUS || off > b.half + PLAYER_RADIUS || !host.los(l.x, l.y, p.x, p.y)) continue;
+    if (!(monsterHitsPlayer(game, m, p, dmg, `${m.kind} beam`, { noOnHit: true }) > 0)) continue;
+    traitStatus(game, m, p, b.status, b.statusDur, dmg);
+    if (b.pull) pushPlayer(game, host, p, -l.ux, -l.uy, Math.min(b.pull, Math.max(0, along - 1.2)));
+  }
+  for (let d = b.half; d <= b.range; d += b.half * 2 + 0.6) game.minions.areaHit(m, l.x + l.ux * d, l.y + l.uy * d, b.half, dmg);
+  m.nextAttack = Math.max(m.nextAttack, game.world.simTime + 0.3);
+}
+
+function throwLob(host: Host, m: Monster, target: Player): void {
+  const game = host.game;
+  const b = MONSTERS[m.kind].lob!;
+  const now = game.world.simTime;
+  const x = target.x;
+  const y = target.y;
+  const zone = m.zone;
+  const dmg = MONSTERS[m.kind].damage * m.dmgMult * b.mult;
+  m.nextLob = now + b.every;
+  m.a = Math.atan2(y - m.y, x - m.x);
+  if (b.flee) m.dartUntil = now + b.flee;
+  game.mobs.cancelWindup(m);
+  game.sendNear(x, y, { t: 'fx', kind: 'telegraph', x: round2(x), y: round2(y), r: b.r, dur: b.warn }, zone);
+  fx(game, m, { kind: 'rock', x: round2(m.x), y: round2(m.y), x2: round2(x), y2: round2(y), dur: b.warn, ...skinOf(m) });
+  const inside = (): Player[] => [...game.allPlayers()].filter((p) => !p.dead && zoneOf(p) === zone && Math.hypot(p.x - x, p.y - y) <= b.r + PLAYER_RADIUS * 0.5);
+  // It flies even if the thrower dies meanwhile.
+  game.projectiles.add(b.warn, () => {
+    game.sendNear(x, y, { t: 'fx', kind: 'burst', x: round2(x), y: round2(y), r: b.r, ...skinOf(m) }, zone);
+    hitCircle(host, m, inside(), x, y, b.r, dmg, `${m.kind} throw`, b.status, b.statusDur);
+    if (!b.pool) return;
+    game.sendNear(x, y, { t: 'fx', kind: 'zone', x: round2(x), y: round2(y), r: b.r, dur: b.pool, ...skinOf(m) }, zone);
+    for (let k = 1; k <= b.pool; k++) {
+      game.projectiles.add(k, () => {
+        for (const p of inside()) if (host.canHit(m, p)) traitStatus(game, m, p, b.status, 1.5, dmg);
+      });
+    }
+  });
+}
+
+/**
+ * combat.ts damageMonster: a player's hit on a monster on guard. From the front × parry.taken; from melee reach it also answers with
+ * a riposte at the attacker's spot. 1 for everything else.
+ */
+export function parryTaken(game: Game, m: Monster, p: Player): number {
+  const pr = MONSTERS[m.kind].parry;
+  const now = game.world.simTime;
+  if (!pr || (m.parryUntil ?? 0) <= now) return 1;
+  const d = Math.hypot(p.x - m.x, p.y - m.y);
+  if (Math.cos(Math.atan2(p.y - m.y, p.x - m.x) - m.a) < 0) return 1; // from behind
+  fx(game, m, { kind: 'block', x: round2(m.x), y: round2(m.y) });
+  if (d <= pr.reach && !m.riposte) {
+    m.riposte = { x: p.x, y: p.y, at: now + RIPOSTE_WARN };
+    m.parryUntil = undefined;
+    fx(game, m, { kind: 'telegraph', x: round2(p.x), y: round2(p.y), r: RIPOSTE_R, dur: RIPOSTE_WARN });
+    say(game, m, '🗡️ Phản đòn!');
+  }
+  return pr.taken;
+}
+
+function landRiposte(host: Host, m: Monster, players: Iterable<Player>): void {
+  const r = m.riposte!;
+  const def = MONSTERS[m.kind];
+  m.riposte = undefined;
+  const d = Math.hypot(r.x - m.x, r.y - m.y);
+  if (d > 1) slide(host, m, ((r.x - m.x) / d) * (d - 0.9), ((r.y - m.y) / d) * (d - 0.9));
+  m.a = Math.atan2(r.y - m.y, r.x - m.x);
+  fx(host.game, m, { kind: 'slash', x: round2(r.x), y: round2(r.y), a: round2(m.a), r: RIPOSTE_R });
+  hitCircle(host, m, players, r.x, r.y, RIPOSTE_R, def.damage * m.dmgMult * def.parry!.counter, `${m.kind} riposte`);
+  m.nextAttack = Math.max(m.nextAttack, host.game.world.simTime + 0.6);
+}
+
+/** Echo: the hit that just landed on p comes again at that spot (an echo has no echo). */
+function echoHit(game: Game, m: Monster, p: Player): void {
+  const e = MONSTERS[m.kind].echo!;
+  const now = game.world.simTime;
+  if ((m.echoUntil ?? 0) > now) return;
+  m.echoUntil = now + e.after + 0.1;
+  const x = p.x;
+  const y = p.y;
+  fx(game, m, { kind: 'telegraph', x: round2(x), y: round2(y), r: e.r, dur: e.after });
+  game.projectiles.add(e.after, () => {
+    const host = hostOf(game, m);
+    if (!host) return;
+    game.sendNear(x, y, { t: 'fx', kind: 'burst', x: round2(x), y: round2(y), r: e.r, ...skinOf(m) }, m.zone);
+    hitCircle(host, m, game.allPlayers(), x, y, e.r, MONSTERS[m.kind].damage * m.dmgMult * e.mult, `${m.kind} echo`);
+  });
+}
+
+function hostOf(game: Game, m: Monster): Host | undefined {
+  return m.zone ? game.dungeons.hostOf(m.zone) : game.mobs.host;
 }
 
 // ---------------------------------------------------------------- charge
@@ -411,6 +660,7 @@ function landHeal(host: Host, m: Monster): void {
 export function cancelTraits(m: Monster): void {
   m.rush = undefined;
   m.healAt = m.healId = undefined;
+  m.beam = m.riposte = m.shockAt = m.parryUntil = m.dartUntil = undefined;
   // An eruption already marked still comes (it is underground); a stun does not unearth it.
 }
 
@@ -420,6 +670,7 @@ export function cancelTraits(m: Monster): void {
 export function onTraitHit(game: Game, m: Monster, p: Player, dealt: number): void {
   const def = MONSTERS[m.kind];
   if (def.lifesteal && m.hp > 0) m.hp = Math.min(m.maxHp, m.hp + def.lifesteal * dealt);
+  if (def.echo && dealt > 0) echoHit(game, m, p);
   if (def.thief && !m.fleeing && Math.random() < def.thief.chance) {
     const n = Math.min(def.thief.coins, countItem(p.inv, 'coin'));
     if (n > 0) {

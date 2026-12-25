@@ -34,6 +34,7 @@ import {
   RANDOM_CHEST_MAX_TIER,
   SCROLL_DROPS,
   TREASURES,
+  MAP_H,
   TREASURE_FREE_SLOTS,
   TREASURE_OPEN_SEC,
   TREASURE_RESPAWN_SEC,
@@ -401,6 +402,7 @@ export class TreasureSystem {
     log(`${p.name} opened ${def.name} ${c.id} at ${at.x},${at.y}${c.site ? ` (in ${c.site})` : ''}: ${loot.map((sl) => `${sl.qty} ${sl.item}${sl.rar ? `(r${sl.rar})` : ''}`).join(', ')}`);
     giveXp(game, p, xp);
     game.story.onTreasure(p);
+    game.gods.deed(p, 'chest');
   }
 
   // ---------------------------------------------------------------- Tick
@@ -425,9 +427,11 @@ export class TreasureSystem {
     }
   }
 
-  /** Target count of a kind: TreasureDef.count, at most the pool size. */
+  /** Target count of a kind: TreasureDef.count for the surface, as many per spot in the other layers, at most the pool size. */
   target(tier: TreasureTier): number {
-    return Math.min(TREASURES[tier].count, this.pool(tier).length);
+    const pool = this.pool(tier);
+    const top = pool.reduce((n, t) => n + (t.y < MAP_H ? 1 : 0), 0);
+    return Math.min(top ? Math.round((TREASURES[tier].count * pool.length) / top) : TREASURES[tier].count, pool.length);
   }
 
   /** Places chests until each kind has its target (live + waiting to respawn). */

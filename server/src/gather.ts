@@ -22,7 +22,7 @@ import { featAdd } from './feats';
 import type { Game, Session } from './game';
 import { attackCooldownMult, type Player } from './players';
 import { survivalRandom } from './survival';
-import { gatherYieldMult } from './talentHooks';
+import { gatherYieldMult, raceGatherExtra } from './talentHooks';
 import { nodeState } from './world';
 import { giveXp } from './xp';
 
@@ -66,8 +66,10 @@ export function handleGather(game: Game, s: Session, p: Player, m: Msg): void {
   // Round B: lucky_gather talent, a hit may pay twice (talentHooks gatherYieldMult; node hp loses dmg once).
   const yieldMult = gatherYieldMult(p);
   if (yieldMult > 1) parts.push('🍀');
+  let extra = raceGatherExtra(p, def.tool === 'stone_pickaxe'); // on the first drop
   for (const drop of def.drops) {
-    const qty = Math.floor(dmg * drop.perPower) * yieldMult;
+    const qty = Math.floor(dmg * drop.perPower) * yieldMult + extra;
+    extra = 0;
     if (qty <= 0) continue;
     const got = qty - addItem(p.inv, drop.item, qty);
     if (got > 0) parts.push(`+${got} ${ITEMS[drop.item].icon}`);
@@ -90,7 +92,10 @@ export function handleGather(game: Game, s: Session, p: Player, m: Msg): void {
   if (node.hp <= 0) {
     world.removeNode(node);
     if (node.kind === 'tree') featAdd(p, 'trees', 1); // feat counters (feats.ts)
-    else if (NODES[node.kind].tool === 'stone_pickaxe') featAdd(p, 'ores', 1);
+    else if (NODES[node.kind].tool === 'stone_pickaxe') {
+      featAdd(p, 'ores', 1);
+      game.gods.deed(p, 'mine');
+    }
     game.broadcastWorld({ t: 'nodeGone', id: node.id });
   } else {
     game.broadcastWorld({ t: 'node', node: nodeState(node) });

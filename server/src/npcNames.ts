@@ -47,6 +47,9 @@ const AGE_PLAN: Record<NpcRole, NpcAgeGroup[]> = {
   enchanter: MOSTLY_YOUNG, summoner: MOSTLY_YOUNG,
 };
 
+/** Age group of the n-th person of a profession. */
+export const agesOf = (role: NpcRole, nth: number): NpcAgeGroup => AGE_PLAN[role][nth % AGE_PLAN[role].length]!;
+
 function shuffled(list: string[], rng: () => number): string[] {
   const a = list.slice();
   for (let i = a.length - 1; i > 0; i--) {

@@ -1,6 +1,10 @@
 /** Player state, vitals, and handlers for basic player gameplay messages. */
+import { breathView, submerged, tickBreath } from './breath';
 import { sprintCapMult, sprintDrain } from './sprint'; // agent W (2026-12-18)
 import {
+  BREATH_SEC,
+  CURRENT_PUSH,
+  groundMove,
   CHAT_MAX_LEN,
   HOTBAR_SIZE,
   INV_SIZE,
@@ -115,6 +119,8 @@ import {
   ITEM_STATUS_SRC,
 } from '../../shared/index';
 import { sanitizeWaystones } from './waystones';
+import { godsFromSave, godsToSave, newPlayerGods, type PlayerGods } from './gods';
+import { newRep, perkOf, sanitizeRep, type PlayerRep, type RepSave } from './factions';
 import { newSocial, sanitizeSocial, socialToSave, type PlayerSocial, type SocialSave, type Workshop } from './social';
 import { sanitizeWards, useWard, wardView } from './hazards';
 import { deliverOwed, isPlanId, jobView, sanitizeSmith, usePlanItem, type SmithJob } from './smithing';
@@ -335,10 +341,18 @@ export interface Player {
   partyPaid?: { day: number; n: number };
   /** Relationships with NPCs (rework phase 7, social.ts). Saved; a new life starts with none. */
   social: PlayerSocial;
+  /** Reputation with the civilizations (factions.ts). Saved; a new life starts over. */
+  rep: PlayerRep;
+  /** Patron, favour, blessings (gods.ts). */
+  gods: PlayerGods;
   /** Rented NPC workshop (runtime only). */
   workshop?: Workshop;
   /** Hazard wards: hazard → seconds left (counted down while online, hazards.ts). */
   wards: Partial<Record<HazardKind, number>>;
+  /** Corruption of the fallen realm 0..100 (hazards.ts addCorruption), saved. */
+  corruption: number;
+  /** Seconds of air left (breath.ts). */
+  breath: number;
   /** Runtime (hazards.ts): world time of the next bog poison tick. */
   bogNextSim?: number;
 }
@@ -453,8 +467,12 @@ export interface PlayerSave {
   /** Zones (rework phase 5): attuned waystones and ward seconds left. */
   waystones?: string[];
   social?: SocialSave;
+  rep?: RepSave;
+  gods?: PlayerGods;
   partyPaid?: { day: number; n: number };
   wards?: Record<string, number>;
+  corruption?: number;
+  breath?: number;
   /** Lifecycle (agent T, lifecycle.ts): birth day, kills of this life, unread raid reports, the death screen. */
   life?: LifeSave;
 }
@@ -580,7 +598,11 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     owed: [],
     waystones: [],
     social: newSocial(),
+    rep: newRep(),
+    gods: newPlayerGods(),
     wards: {},
+    corruption: 0,
+    breath: BREATH_SEC,
   };
 }
 
@@ -679,9 +701,14 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.plans = new Set((Array.isArray(raw.plans) ? raw.plans : []).filter(isPlanId));
   p.waystones = sanitizeWaystones(raw.waystones);
   p.social = sanitizeSocial(raw.social);
+  p.rep = sanitizeRep(raw.rep);
+  p.gods = godsFromSave(raw.gods);
   const paid = raw.partyPaid;
   if (paid && isInt(paid.day) && isInt(paid.n) && paid.n > 0) p.partyPaid = { day: paid.day, n: Math.min(PARTY_QUEST_PER_DAY, paid.n) };
   p.wards = sanitizeWards(raw.wards);
+  p.corruption = typeof raw.corruption === 'number' && raw.corruption > 0 ? Math.min(100, raw.corruption) : 0;
+  // Never saved empty: whoever left while drowning gets a few breaths to act.
+  if (typeof raw.breath === 'number' && raw.breath >= 0) p.breath = Math.max(BREATH_RETURN_SEC, raw.breath);
   p.talentBase = sanitizeTalentTiers(raw.talentBase);
   p.essence = isNum(raw.essence) ? Math.max(0, Math.floor(raw.essence)) : 0;
   p.wheel = sanitizeWheel(raw.wheel);
@@ -756,8 +783,12 @@ export function playerToSave(p: Player): PlayerSave {
     owed: [...p.owed, ...(p.smithJob?.taken ?? [])],
     waystones: [...p.waystones],
     social: socialToSave(p.social),
+    rep: p.rep,
+    gods: godsToSave(p.gods),
     ...(p.partyPaid ? { partyPaid: p.partyPaid } : {}),
     wards: { ...p.wards },
+    ...(p.corruption > 0 ? { corruption: Math.round(p.corruption) } : {}),
+    ...(submerged(p) ? { breath: Math.round(p.breath) } : {}),
   };
 }
 
@@ -774,6 +805,9 @@ export function usableHeld(p: Player): Slot | null {
 export function heldLevel(p: Player): number {
   return slotLevel(usableHeld(p));
 }
+
+/** Tiles a player with the Sun Lantern lights. */
+const SUN_LANTERN_TILES = 6;
 
 export function publicState(p: Player, townName: string | null, now = 0): PlayerState {
   const st = statusIds(p.status, now);
@@ -810,6 +844,7 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
     ...(p.equip.head ? { head: p.equip.head.item } : {}),
     ...(p.equip.bag ? { bag: p.equip.bag.item } : {}),
     ...(p.guard ? { guard: true as const } : {}),
+    ...(p.gods.blessing === 'sun_lantern' ? { glow: SUN_LANTERN_TILES } : {}),
     ...(act ? { act } : {}),
   };
 }
@@ -877,6 +912,8 @@ export function selfState(
     ...(p.owed.length ? { owed: p.owed } : {}),
     ...(p.waystones.length ? { waystones: [...p.waystones] } : {}),
     ...(wardView(p) ? { wards: wardView(p)! } : {}),
+    ...(p.corruption > 0 ? { corruption: Math.ceil(p.corruption) } : {}),
+    ...breathView(p),
   };
 }
 
@@ -892,7 +929,7 @@ export function spotFree(world: PlayerMap, x: number, y: number, mover?: Mover):
  * (zones.ts gateLevelAt). Without a mover (teleports, respawns, spawn points) no one is put on water, a gate or a door.
  */
 export function moverOf(p: Player): Mover {
-  return { boat: p.inv.some((s) => s?.item === BOAT_ITEM), level: p.level };
+  return { boat: p.gods.blessing === 'water_walk' || p.inv.some((s) => s?.item === BOAT_ITEM), level: p.level };
 }
 
 /** Nearest free tile center to (x, y), searching rings outward. */
@@ -973,11 +1010,12 @@ export function updateVitals(game: Game, dt: number): void {
     if (p.guard && p.guard.kind !== 'grace') continue; // choosing on an overlay: vitals stand still
     // Survival (survival.ts): thirst, rest, temperature, wetness, illness, sleep, fishing; sets p.surv multipliers.
     tickSurvival(game, p, dt);
+    if (!p.dead) tickBreath(game, p, dt);
     if (p.dead) continue;
     const eff = p.eff;
     const sv = p.surv;
     const sickDrain = hasStatus(p.status, 'sick', now) ? SICK_DRAIN : 1;
-    p.hunger = Math.max(0, p.hunger - (eff.maxHunger / HUNGER_EMPTY_SEC) * eff.hungerMult * sickDrain * dt);
+    p.hunger = Math.max(0, p.hunger - (eff.maxHunger / HUNGER_EMPTY_SEC) * eff.hungerMult * (1 - perkOf(p, 'cold_flesh')) * sickDrain * dt);
     if (p.hunger <= 0) {
       damagePlayer(game, p, eff.maxHp * STARVE_FRACTION_PER_SEC * dt, { fx: false, by: 'hunger' });
       if (p.dead) continue;
@@ -1007,6 +1045,9 @@ function pathCrossesSolid(world: PlayerMap, x0: number, y0: number, x1: number, 
   return false;
 }
 
+/** Air of somebody who comes back into the world under water, at least. */
+const BREATH_RETURN_SEC = 20;
+
 /** Speed check: a move may be this much faster than the character, and at most this much unused time is kept for the next one. */
 const MOVE_TOLERANCE = 1.25;
 const MOVE_BANK_MS = 300;
@@ -1025,14 +1066,18 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   const moved = Math.hypot(x - p.x, y - p.y);
   // Boats, door keys and zone gates (rework phase 5): the same Mover as the client, so they work server-side too.
   const mover = moverOf(p);
-  const speed = PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * sprintCapMult(game, p, m);
+  // Under water: swim speed and currents, at the old or the new spot, whichever is faster. Fords and roads on land are not checked.
+  const swim = submerged(p);
+  const [g0, g1] = swim ? [groundMove(world, p.x, p.y, p.equip.cloak?.item), groundMove(world, x, y, p.equip.cloak?.item)] : [null, null];
+  const push = (g0 && (g0.px || g0.py)) || (g1 && (g1.px || g1.py)) ? CURRENT_PUSH * elapsed * MOVE_TOLERANCE : 0;
+  const speed = (g0 && g1 ? Math.max(g0.mult, g1.mult) : 1) * PLAYER_SPEED * p.power.moveMult * p.eff.moveMult * statusMoveMult(p.status, game.world.simTime) * (exhausted(p) ? EXHAUSTED_MOVE : 1) * sprintCapMult(game, p, m);
   const dodge = dodgeAllowance(game, p); // a dodge moves faster than walking (action.ts)
   const ok =
     x > 0 &&
     y > 0 &&
     x < world.w &&
     y < world.h &&
-    moved <= speed * elapsed * MOVE_TOLERANCE + 0.25 + dodge &&
+    moved <= speed * elapsed * MOVE_TOLERANCE + 0.25 + dodge + push &&
     !circleBlocked(world, x, y, PLAYER_RADIUS, false, mover) &&
     !pathCrossesSolid(world, p.x, p.y, x, y, mover);
   if (!ok) {
@@ -1046,9 +1091,9 @@ export function handlePos(game: Game, s: Session, p: Player, m: Msg): void {
   }
   p.x = x;
   p.y = y;
-  useDodge(p, moved - speed * elapsed * MOVE_TOLERANCE);
+  useDodge(p, moved - push - speed * elapsed * MOVE_TOLERANCE);
   // Only the time this move needed is used up: two messages that arrive together (Wi-Fi, phones) are both fine.
-  const used = speed > 0 ? moved / speed : elapsed;
+  const used = speed > 0 ? Math.max(0, moved - push) / speed : elapsed;
   p.lastPosAt = Math.max(now - MOVE_BANK_MS, Math.min(now, p.lastPosAt + (used / MOVE_TOLERANCE) * 1000));
   if (moved > 0.01) p.movedSim = game.world.simTime;
   sprintDrain(game, p, m, Math.min(1, used), moved); // agent W: sprint stamina
@@ -1116,6 +1161,7 @@ export function handleCraft(game: Game, s: Session, p: Player, m: Msg): void {
   const xp = XP_REWARDS.craft * Math.min(qty, CRAFT_XP_MAX_QTY);
   game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y), text: `+${xp} XP` });
   giveXp(game, p, xp);
+  if (recipe.station === 'alchemy_lab') game.gods.deed(p, 'brew', Math.min(qty, 5));
   game.story.onCraft(p, recipe.out);
 }
 
@@ -1200,6 +1246,7 @@ export function handleUse(game: Game, s: Session, p: Player, m: Msg): void {
     return;
   }
   const cleansed = cureIds.length ? cleanseStatus(p, cureIds) : 0;
+  if (cleansed > 0) game.gods.deed(p, 'cure');
   if (cleansed > 0) game.send(s, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.8), text: `${def.icon} ${def.cleanse ? 'Đã giải độc' : 'Đã chữa khỏi'}` });
   p.hunger += Math.max(0, hunger);
   p.hp += Math.max(0, heal);
@@ -1353,6 +1400,7 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   const world = game.world;
   const fromDungeon = game.dungeons.exitForRespawn(s, p);
   const spot = game.houses.respawnSpot(p);
+  const layer = game.layers.of(p);
   p.x = spot.x;
   p.y = spot.y;
   p.dead = false;
@@ -1366,7 +1414,7 @@ export function handleRespawn(game: Game, s: Session, p: Player): void {
   p.surv.temp = BODY_NORMAL;
   p.lastDamageSim = world.simTime;
   p.lastPosAt = performance.now();
-  if (fromDungeon) game.sendWelcome(s, p);
+  if (fromDungeon || game.layers.of(p) !== layer) game.sendWelcome(s, p);
   else game.send(s, { t: 'correct', x: p.x, y: p.y });
   log(`${p.name} respawned${fromDungeon ? ' (died in a dungeon)' : ''}`);
 }

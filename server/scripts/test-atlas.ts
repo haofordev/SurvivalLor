@@ -9,6 +9,7 @@
  *   VERBOSE=1 npx tsx scripts/test-atlas.ts
  */
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
@@ -114,7 +115,7 @@ function synthAtlas(): Atlas {
     locationById: new Map(locations.map((l) => [l.id, l])),
     buildings: [],
     sites: [lab],
-    siteById: new Map([[lab.id, lab]]),
+    siteById: new Map([[lab.id, lab]]), links: [], spots: [],
     lairs: [
       { id: 'lr1', loc: 'L2', name: 'Hang Hang Đá', theme: 'cave', objective: 'eggs', danger: 2, hidden: false, x: 85, y: 42, seed: 1 },
       { id: 'lr2', loc: 'L4', name: 'Tầng hầm Bệnh viện Cũ', theme: 'hospital', objective: 'core', danger: 3, hidden: false, x: 95, y: 98, seed: 2, story: true },

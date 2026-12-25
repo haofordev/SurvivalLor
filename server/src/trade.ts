@@ -4,6 +4,7 @@
  * the swap) and swaps them at once when both sides are ready on the same revision. Runtime only: not saved.
  */
 import {
+  sameLayer,
   ITEMS,
   TRADE_IDLE_SEC,
   TRADE_INVITE_COOLDOWN_SEC,
@@ -161,7 +162,7 @@ export class TradeSystem {
         if (deep) e.dungeon = pl.dungeon!.floor;
         const at = game.rooms.worldPos(pl);
         const me = game.rooms.worldPos(p);
-        const d = pl === p ? 0 : deep || onDungeonFloor(game, p) ? Infinity : Math.round(Math.hypot(at.x - me.x, at.y - me.y));
+        const d = pl === p ? 0 : deep || onDungeonFloor(game, p) || !sameLayer(at.x, at.y, me.x, me.y) ? Infinity : Math.round(Math.hypot(at.x - me.x, at.y - me.y));
         if (Number.isFinite(d)) e.dist = d;
         online.push({ e, d, n });
       } else offline.push({ e, n });
@@ -422,7 +423,7 @@ export class TradeSystem {
     this.end(t);
     const other = t.a === key ? t.b : t.a;
     this.toastKey(key, 'Giao dịch đã bị hủy vì bạn chuyển bản đồ');
-    this.toastKey(other, `${this.displayOf(key)} đã chuyển bản đồ (hầm ngục), giao dịch bị hủy`);
+    this.toastKey(other, `${this.displayOf(key)} đã chuyển bản đồ, giao dịch bị hủy`);
     log(`Trade ${t.id} cancelled: ${this.nameOf(key)} changed maps`);
   }
 

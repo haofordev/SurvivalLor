@@ -11,7 +11,9 @@
  *   containers × their spoil multiplier, inputs / outputs ×1). Changed states go out as `building`.
  * - Blueprint drops (treasure chests, nest and dungeon bosses): rollBlueprintDrop / giveBlueprintDrop.
  */
+import { layerOf } from './monsters';
 import {
+  LAYERS,
   BLUEPRINTS,
   BLUEPRINT_DROP,
   BUILDINGS,
@@ -107,7 +109,7 @@ function inReach(p: Player, b: Building): boolean {
 }
 
 /** Sends the structure's state to whoever sees it now (and remembers it, so the tick does not repeat it). */
-function pushStructure(game: Game, b: Building): void {
+export function pushStructure(game: Game, b: Building): void {
   stateOf(game).sent.set(b.id, b.proc ? JSON.stringify(procWire(b.proc)) : '');
   game.broadcastBuilding(b);
 }
@@ -275,6 +277,7 @@ function plant(game: Game, s: Session, p: Player, b: Building, def: BuildingDef,
   useOne(p, slot as number);
   b.proc.crop = st.item;
   b.proc.grow = 0;
+  game.gods.deed(p, 'plant');
   game.toast(s, `Đã gieo ${crop.name}${(b.proc.water ?? 0) > 0 ? '' : ': nhớ tưới nước'}`);
   pushStructure(game, b);
 }
@@ -330,6 +333,7 @@ function harvest(game: Game, s: Session, p: Player, b: Building, def: BuildingDe
   game.toast(s, `Thu hoạch ${n} ${ITEMS[crop.out].icon} ${ITEMS[crop.out].name}${seed ? ` + 1 ${ITEMS[crop.seed].icon} ${ITEMS[crop.seed].name}` : ''}`);
   pushStructure(game, b);
   game.story.onHarvest(p);
+  game.gods.deed(p, 'harvest');
   game.story.check(p);
 }
 
@@ -404,9 +408,10 @@ export function stepStructures(game: Game, sec: number): void {
         // Round B: the owner's talents run the structure, online or not: cook (processing), green_thumb, irrigator (rain).
         const eff = game.players.get(b.ownerKey ?? '')?.eff;
         if (def.process) stepProcess(def, pr, sec / (eff?.processTimeMult ?? 1));
-        if (def.rain) stepCollector(pr, def.rain, weather.rain ? sec * (weather.heavy ? 2 : 1) : 0);
+        const wet = weather.rain && LAYERS[layerOf(b)].sky;
+        if (def.rain) stepCollector(pr, def.rain, wet ? sec * (weather.heavy ? 2 : 1) : 0);
         if (def.produce) stepCollector(pr, def.produce, sec);
-        if (def.farm) stepFarm(pr, sec, weather.rain, eff?.cropGrowMult ?? 1, eff?.waterDurMult ?? 1);
+        if (def.farm) stepFarm(pr, sec, wet, eff?.cropGrowMult ?? 1, eff?.waterDurMult ?? 1);
         // Freshness of the waiting input and the output (×1); a spoiled stack stays as spoiled food.
         if (pr.in) ageStack(pr.in, sec);
         if (pr.out) ageStack(pr.out, sec);

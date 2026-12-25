@@ -13,7 +13,7 @@ import { ITEMS, RECIPES, type RecipeDef } from './data';
 import { eqOf } from './equipment';
 import { SCROLL_CRAFT_FRAGMENTS, skillScrollItem } from './scrolls';
 import { SKILLS, type SkillId } from './class';
-import { REFINE_MAX_QTY, REFINE_RECIPES, SMITH_RECIPES, refineBlock, refineRecipe, smithBlock, smithRecipe, type SmithBlock, type SmithView } from './smithing';
+import { REFINE_MAX_QTY, REFINE_RECIPES, SMITH_RECIPES, refineBlock, refineRecipe, smithBlock, smithCost, smithRecipe, type SmithBlock, type SmithView } from './smithing';
 import { CRAFT_STATIONS, stationNeedText, stationServes, type CraftStation, type MadeAt } from './stations';
 import { BLUEPRINTS } from './survival';
 import type { Tier } from './tiers';
@@ -106,11 +106,11 @@ export function instantBlock(r: RecipeDef, qty: number, v: CraftView, nameOf: (i
   return out;
 }
 
-/** Cost of `qty` units of an entry. */
-export function entryCost(e: CraftEntry, qty = 1): Record<string, number> {
+/** Cost of `qty` units of an entry; with `count` (the crafter's bag) equipment takes the zone material they really have (smithCost). */
+export function entryCost(e: CraftEntry, qty = 1, count?: (item: string) => number): Record<string, number> {
   const base: Record<string, number> =
     e.kind === 'instant' ? (RECIPES.find((r) => r.id === e.id)!.cost as Record<string, number>)
-    : e.kind === 'smith' ? smithRecipe(e.id)!.cost
+    : e.kind === 'smith' ? (count ? smithCost(smithRecipe(e.id)!, count) : smithRecipe(e.id)!.cost)
     : e.kind === 'refine' ? refineRecipe(e.id)!.cost
     : { skill_fragment: SCROLL_CRAFT_FRAGMENTS[SKILLS[e.id as SkillId].tier]! };
   return Object.fromEntries(Object.entries(base).map(([k, n]) => [k, n * qty]));

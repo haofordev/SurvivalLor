@@ -9,6 +9,8 @@
  *   new affixes rolled for the same rarity, leaning to the player's class.
  */
 import {
+  RACES,
+  raceOf,
   ATTR_ADD_MAX,
   ATTR_IDS,
   ATTR_INFO,
@@ -145,11 +147,14 @@ export function starterToast(game: Game, s: Session, r: { given: ItemId[]; full:
 
 /** C2S look { look }: free, anywhere. The first one ends the first-login look picker. */
 export function handleLook(game: Game, s: Session, p: Player, m: Msg): void {
-  p.look = sanitizeLook(m.look);
+  const raw = m.look && typeof m.look === 'object' ? m.look : {};
+  p.look = sanitizeLook(p.lookSet ? { ...raw, race: p.look.race } : raw); // the race is chosen once per life
   if (!p.lookSet) {
     p.lookSet = true;
     protect(game, p, 'grace', PROTECT.GRACE_NEW_SEC);
-    game.banner(s, 'level', `🧍 ${NO_CLASS_NAME}`, `Bạn chưa có lớp. Lên cấp ${AWAKEN_LEVEL} để Thức tỉnh ✨: chọn lớp và quay vòng quay để biết bậc lớp của mình.`);
+    if (p.cls || p.level > 1) game.banner(s, 'level', `${RACES[raceOf(p.look)].icon} ${RACES[raceOf(p.look)].name}`, 'Cấp, lớp, đồ và nhà của bạn còn nguyên.');
+    else game.banner(s, 'level', `🧍 ${NO_CLASS_NAME}`, `Bạn chưa có lớp. Lên cấp ${AWAKEN_LEVEL} để Thức tỉnh ✨: chọn lớp và quay vòng quay để biết bậc lớp của mình.`);
+    game.factions.sendFull(s, p); // the race sets where everybody starts
     return;
   }
   game.toast(s, 'Đã đổi ngoại hình');

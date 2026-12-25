@@ -32,6 +32,7 @@ import {
   slotQuality,
   slotRarity,
   smithRecipe,
+  altText,
   weaponStats,
   ITEM_LEVEL_DAMAGE,
   INV_SIZE,
@@ -231,5 +232,6 @@ function craftNote(base: EqBase, tier: number): HTMLElement | null {
   return el('div', { class: 'ic-craft' }, [
     el('div', { text: `⚒ Làm ở ${placeText(r)} · thợ rèn cấp ${r.smith}${r.plan ? ` · bản vẽ ${PLAN_FAMILIES[EQ_BASES[base].family].name}` : ''}` }),
     el('div', { class: 'ic-mats' }, (Object.entries(r.cost) as [ItemId, number][]).map(([it, n]) => el('span', {}, [inlineIcon(it), `${n} ${ITEMS[it].name}`]))),
+    r.alts.length ? el('div', { class: 'muted', text: `🔁 ${altText(r, (i) => ITEMS[i as ItemId].name)}` }) : null,
   ]);
 }

@@ -38,6 +38,15 @@ export class TouchControls {
   private readonly offs: (() => void)[] = [];
   private readonly skillBtns: HTMLElement[] = [];
   private skillKey = '';
+  private readonly bless: HTMLElement;
+
+  /** The active blessing's button (null = none to press). */
+  setBless(icon: string | null, cooling: boolean): void {
+    this.bless.classList.toggle('hidden', !icon);
+    this.bless.classList.toggle('cooling', cooling);
+    if (icon && this.bless.textContent !== icon) this.bless.textContent = icon;
+  }
+
 
   constructor(private readonly deps: TouchDeps) {
     const knob = el('div', { class: 'tc-knob' });
@@ -60,7 +69,9 @@ export class TouchControls {
     ]);
     this.skillBtns.push(...(Array.from(actions.querySelectorAll('.tc-skill')) as HTMLElement[]));
     // The HUD has its own ☰ quick menu (every panel, pins); 🗺 = M (the minimap is hidden on touch).
+    this.bless = btn('', 'bless', 'tc-small tc-bless hidden');
     const menu = el('div', { class: 'tc-menu' }, [
+      this.bless,
       btn('🗺', 'map', 'tc-small'),
       btn('🎒', 'inventory', 'tc-small'),
       btn('💬', 'chat', 'tc-small'),

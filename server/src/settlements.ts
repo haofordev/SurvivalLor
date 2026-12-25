@@ -7,7 +7,7 @@
  * target tile) shared by every NPC and raider going to the same place, so path searches stay few. RoomGrid is the same for
  * the inside of a building.
  */
-import { NPC_PURSUIT_MAX, NPC_ROLE_DEFS, Terrain, siteRoom, tileBlocked, type CollisionWorld, type FixtureKind, type MapLocation, type PropKind } from '../../shared/index';
+import { CITIES, NPC_PURSUIT_MAX, NPC_ROLE_DEFS, Terrain, inCity, siteRoom, tileBlocked, type CollisionWorld, type FixtureKind, type MapLocation, type PropKind } from '../../shared/index';
 import type { NpcSite, Tile } from './atlasTypes';
 import { sitePlan } from './roomgen';
 import { zoneOfRoom, type PlanSeat, type SiteRoomPlan } from './roomTypes';
@@ -84,6 +84,8 @@ export interface SettlementPlan {
 export const GRID_MARGIN = NPC_PURSUIT_MAX + 6;
 const MAX_GATES: Partial<Record<MapLocation['kind'], number>> = { town: 4, village: 3, camp: 2 };
 const PATROL_POINTS = 8;
+/** What the civilizations pave with, besides roads. */
+const CITY_STREETS: Terrain[] = [Terrain.Platform, Terrain.Marble, Terrain.Moss, Terrain.Rail, Terrain.CaveFloor];
 /** Side spots of a workplace, and how far outdoor workers wander from their post. */
 const WORK_SPOTS = 3;
 const WANDER = 5;
@@ -173,9 +175,12 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
   const key = (x: number, y: number) => Math.floor(y) * world.w + Math.floor(x);
   const reach = new Set(tiles.map((t) => key(t.x, t.y)));
   const terrain = (t: Tile) => world.terrainAt(t.x, t.y);
-  const isRoad = (t: Tile) => ([Terrain.Road, Terrain.Pavement, Terrain.Bridge] as Terrain[]).includes(terrain(t));
+  const tpl = loc.city ? CITIES[loc.city] : undefined;
+  const streets: Terrain[] = [Terrain.Road, Terrain.Pavement, Terrain.Bridge, ...(tpl ? CITY_STREETS : [])];
+  const isRoad = (t: Tile) => streets.includes(terrain(t));
   const dry = (t: Tile) => terrain(t) !== Terrain.Shallow;
-  const outdoor = tiles.filter(dry);
+  // Life goes on inside the walls; only the envoy stands outside (own post).
+  const outdoor = tiles.filter((t) => dry(t) && (tpl?.kind !== 'capital' || inCity(loc, t.x + 0.5, t.y + 0.5)));
   const dc = (t: Tile) => Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy);
 
   // Spots somebody or something already has: NPCs, chests, notes, doors, lair entrances.
@@ -223,8 +228,17 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
       gateTiles.push(best);
     }
   };
-  addGates(ring.filter(isRoad), 0.7, maxGates);
-  addGates(ring, 1.2, Math.min(2, maxGates));
+  if (tpl?.gates.length) {
+    // Two steps inside the gate, on open ground.
+    for (const g of tpl.gates) {
+      const [dx, dy] = { N: [0, 2], S: [0, -2], E: [-2, 0], W: [2, 0] }[g.side] as [number, number];
+      const t = claim(outdoor, loc.x + g.x + dx + 0.5, loc.y + g.y + dy + 0.5);
+      if (t) gateTiles.push(t);
+    }
+  } else {
+    addGates(ring.filter(isRoad), 0.7, maxGates);
+    addGates(ring, 1.2, Math.min(2, maxGates));
+  }
   if (!gateTiles.length && outdoor.length) gateTiles.push([...outdoor].sort((a, b) => dc(b) - dc(a))[0]!);
   const gates = gateTiles.map(center);
 
@@ -247,10 +261,12 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
 
   // Patrol loop: points around the place at 70% of its radius.
   const patrol: Spot[] = [];
+  const core = tpl?.core ?? { r };
+  const beat = 'r' in core ? { x: core.r * 0.7, y: core.r * 0.7 } : { x: core.w * 0.38, y: core.h * 0.38 };
   for (let k = 0; k < PATROL_POINTS; k++) {
     const a = (k / PATROL_POINTS) * Math.PI * 2;
-    const px = cx + Math.cos(a) * r * 0.7;
-    const py = cy + Math.sin(a) * r * 0.7;
+    const px = cx + Math.cos(a) * beat.x;
+    const py = cy + Math.sin(a) * beat.y;
     let best: Tile | null = null;
     let bd = r * 0.5;
     for (const t of outdoor) {
@@ -325,7 +341,8 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
       }
     }
     const safe = def.fighter || home.room ? home : spot(spare());
-    const square = spare();
+    // An envoy is for those the guards keep out: never inside the walls.
+    const square = site.envoy ? null : spare();
     const g = gates[i % gates.length] ?? { x: site.x, y: site.y };
     const byGate = (): Tile | null => (def.fighter ? claim(outdoor, g.x, g.y) ?? claim(tiles, g.x, g.y) : null);
     const gate = spot(byGate());
@@ -336,7 +353,7 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
       home,
       work,
       square: sq,
-      evening: (inn && !def.fighter && i % 2 ? roomSpot(inn, innSeats) : null) ?? sq,
+      evening: (inn && !def.fighter && !site.envoy && i % 2 ? roomSpot(inn, innSeats) : null) ?? sq,
       safe,
       gate,
       gate2: gate,
@@ -346,7 +363,7 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
   });
   // At noon the chairs of the evening guests go to the others, so everybody is seen outside and the inn is never empty.
   const chairs = npcs.map((n) => n.evening).filter((q) => q.on);
-  for (const n of npcs) if (!NPC_ROLE_DEFS[n.site.role].fighter && !n.evening.on && n.site.work !== inn && chairs.length) n.lunch = chairs.shift();
+  for (const n of npcs) if (!NPC_ROLE_DEFS[n.site.role].fighter && !n.site.envoy && !n.evening.on && n.site.work !== inn && chairs.length) n.lunch = chairs.shift();
   // Guards of one place spread over its entrances in turn (sites order mixes roles).
   let gi = 0;
   for (const n of npcs) {
@@ -362,6 +379,33 @@ function planOne(world: World, loc: MapLocation, sites: NpcSite[], fxId: () => s
   }
   const safe = npcs.map((n) => n.safe).filter((s, i, all) => all.findIndex((o) => o.x === s.x && o.y === s.y && o.room === s.room) === i);
   return { loc, cx, cy, r, guarded, gates, patrol, safe, square: npcs.map((n) => n.square), fixtures, npcs };
+}
+
+/** Where a guest (travellers.ts) lives in a settlement: a free bed (or bedroll) and chair of its inn, the square by day. Null = no room. */
+export function guestPlaces(world: World, host: SettlementPlan, people: NpcPlaces[], site: NpcSite): NpcPlaces | null {
+  const inn = host.npcs.find((n) => n.site.role === 'innkeeper' && n.site.work)?.site.work;
+  const plan = inn ? sitePlan(world.atlas, inn, world.seed) : null;
+  if (!inn || !plan) return null;
+  const room = siteRoom(inn);
+  const used = new Set<number>();
+  const note = (s: Spot | undefined): void => {
+    if (s?.room === room) used.add(Math.floor(s.y) * plan.w + Math.floor(s.x));
+  };
+  for (const n of people) for (const s of [n.home, n.evening, n.lunch, n.safe, ...n.work]) note(s);
+  const take = (list: readonly (Tile & Pick<Spot, 'on' | 'edge'>)[]): Spot | null => {
+    const t = list.find((q) => !used.has(q.y * plan.w + q.x));
+    if (!t) return null;
+    const { x: _x, y: _y, ...rest } = t;
+    const s: Spot = { ...rest, ...center(t), room };
+    note(s);
+    return s;
+  };
+  const home = take([...bedsOf(plan), ...plan.rest]);
+  const chair = home && take([...plan.seats.map((q) => ({ ...q.at, on: { x: q.x, y: q.y, a: q.a, k: 'seat' as const } })), ...[...plan.rest].reverse()]);
+  if (!home || !chair) return null;
+  const busy = (s: Spot) => people.some((n) => n.square.x === s.x && n.square.y === s.y && n.site.work === undefined);
+  const square = host.square.find((s) => !s.room && !busy(s)) ?? host.square[0] ?? host.gates[0]!;
+  return { site, post: square, home, work: [square, chair], square, evening: chair, safe: home, gate: square, gate2: square, patrolFrom: 0, patrolDir: 1 };
 }
 
 // ---------------------------------------------------------------- Walking map

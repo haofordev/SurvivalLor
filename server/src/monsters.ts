@@ -45,8 +45,13 @@ import {
   moveCircle,
   raidBuildingDamage,
   tileBlocked,
+  LAYERS,
+  layerAt,
+  sameLayer,
   type BiomeId,
   type BuildingType,
+  type FactionId,
+  type LayerId,
   type MonsterKind,
   type MonsterState,
   zoneAt,
@@ -56,6 +61,7 @@ import {
   ITEMS,
 } from '../../shared/index';
 import { pickWildKind } from './ecology';
+import { isHostileTo } from './hostility';
 import { buildingDist } from './rooms';
 import { raiderAtHouse } from './playerHouse';
 /** No spawns within an outpost / waystone radius + this many tiles (nearSafePlace). */
@@ -135,6 +141,8 @@ export interface Monster {
    * floor's own map, never in game.monsters, and run the dungeon AI. Missing = an open-world monster.
    */
   zone?: string;
+  /** Moved by a trial of the gods (godTrials.ts): no AI of its own. */
+  scripted?: boolean;
   /** Dungeon AI: account key of the player it is chasing. */
   targetKey?: string;
   /** Dungeon AI: spawn tile centre (the boss keeps close to it). */
@@ -261,6 +269,29 @@ export interface Monster {
   trialKey?: string;
   /** Cannot be hit now (a boss in the air, bossSkills.ts 'fly'). */
   untargetable?: boolean;
+  // ---- peoples (hostility.ts, 2026-12-23)
+  /** The people it serves, and 'neutral' = a patrol that fights only who hits it. */
+  faction?: FactionId;
+  stance?: 'neutral' | 'hostile';
+  // ---- layer traits (monsterAiTraits.ts)
+  /** Shock ring landing at shockAt where it was started; next one; earliest next answer to a hit. */
+  shockAt?: number;
+  shockX?: number;
+  shockY?: number;
+  nextShock?: number;
+  shockHurtAt?: number;
+  /** Beam in its warning: from (x, y) along (ux, uy), lands at `at`. */
+  beam?: { x: number; y: number; ux: number; uy: number; at: number };
+  nextBeam?: number;
+  nextLob?: number;
+  /** Runs away until then (after a throw). */
+  dartUntil?: number;
+  /** On guard until then; the riposte it owes. */
+  parryUntil?: number;
+  nextParry?: number;
+  riposte?: { x: number; y: number; at: number };
+  /** No new echo before then. */
+  echoUntil?: number;
 }
 
 export interface SpawnOptions {
@@ -280,11 +311,22 @@ export interface SpawnOptions {
   minionOf?: string;
   /** Never roll a tier (raiders on days 1–2, scripted spawns). */
   noTier?: boolean;
+  /** The people it serves; stance 'neutral' = a patrol (hostility.ts). */
+  faction?: FactionId;
+  stance?: 'neutral' | 'hostile';
   /** Bestiary: spawn its pack around it (MonsterDef.pack; the ambient spawners). */
   pack?: boolean;
 }
 
 const GLOBAL_CAP = 100;
+/**
+ * Layers other than the surface (shared/layers.ts): own cap each, and their fauna comes from one spawner by day and by night alike:
+ * up to LAYER_WILD_PER_PLAYER per player there, at most LAYER_LOCAL_MAX within ZOMBIE_LOCAL_RANGE of the one it spawns for.
+ */
+export const LAYER_CAP = 70;
+export const LAYER_WILD_PER_PLAYER = 5;
+const LAYER_LOCAL_MAX = 7;
+const LAYER_SPAWN_TRIES = 3;
 /** Treasure goblin loot (bestiary): coins + per level of its place, and a champion-grade equipment piece. */
 const GOBLIN_COINS = 60;
 const GOBLIN_COINS_PER_LV = 4;
@@ -351,6 +393,14 @@ export function raidBreakable(type: BuildingType): boolean {
   return type !== 'core' && def.blocksMonster && (!def.place || BUILD_MENU.includes(type));
 }
 const MAX_LIGHT = Math.max(...Object.values(BUILDINGS).map((b) => b.light ?? 0));
+
+/** Layer of an open-world spot ('surface' on maps without layers and in the gutters between them). */
+export function layerOf(p: { x: number; y: number }): LayerId {
+  return layerAt(p.x, p.y) ?? 'surface';
+}
+export function onSurface(p: { x: number; y: number }): boolean {
+  return layerOf(p) === 'surface';
+}
 
 export function monsterRadius(kind: MonsterKind): number {
   return MONSTERS[kind].radius ?? MONSTER_RADIUS;
@@ -420,8 +470,17 @@ export class MonsterSystem {
     return isBossKind(m.kind) || isPassive(m) ? speed : Math.min(OPEN_WORLD_SPEED_MAX, speed);
   }
 
+  /** Cap of the surface. */
   get cap(): number {
     return this.game.blood.isBloodNight() ? BLOOD_MOON_CAP : GLOBAL_CAP;
+  }
+
+  /** How many more monsters fit in the layer of (x, y): every layer has its own cap, so they never use up each other's. */
+  roomAt(x: number, y: number): number {
+    const layer = layerOf({ x, y });
+    let n = 0;
+    for (const m of this.game.monsters.values()) if (layerOf(m) === layer) n++;
+    return (layer === 'surface' ? this.cap : LAYER_CAP) - n;
   }
 
   update(dt: number): void {
@@ -472,10 +531,10 @@ export class MonsterSystem {
    */
   recruitHunters(p: Player): void {
     for (const m of this.game.monsters.values()) {
-      if (m.huntKey || m.raidCoreId || m.settleId || m.leaving) continue;
+      if (m.huntKey || m.raidCoreId || m.settleId || m.leaving || m.stance === 'neutral') continue;
       const def = MONSTERS[m.kind];
-      if (def.boss || def.nestBoss || def.behavior === 'passive') continue;
-      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) m.huntKey = p.key;
+      if (def.boss || def.nestBoss || def.behavior === 'passive' || !canBeTargeted(p, m, this.game.world.simTime)) continue;
+      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE && this.sameZone(m, p)) m.huntKey = p.key;
     }
   }
 
@@ -485,14 +544,20 @@ export class MonsterSystem {
    */
   recruitStalkers(p: Player): void {
     for (const m of this.game.monsters.values()) {
-      if (m.huntKey || m.raidCoreId || m.settleId || m.leaving) continue;
+      if (m.huntKey || m.raidCoreId || m.settleId || m.leaving || m.stance === 'neutral') continue;
       const def = MONSTERS[m.kind];
-      if (def.boss || def.nestBoss || def.behavior === 'passive') continue;
-      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE) {
+      if (def.boss || def.nestBoss || def.behavior === 'passive' || !canBeTargeted(p, m, this.game.world.simTime)) continue;
+      if (Math.hypot(m.x - p.x, m.y - p.y) <= HUNT_ALERT_RANGE && this.sameZone(m, p)) {
         m.huntKey = p.key;
         m.stalker = true;
       }
     }
+  }
+
+  /** Monsters never pass a zone gate: those over the border do not join a hunt. */
+  private sameZone(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+    const { w, h } = this.game.world;
+    return !zonedMap(w, h) || zoneAt(a.x, a.y, w, h) === zoneAt(b.x, b.y, w, h);
   }
 
   /** The core whose claim (x, y) is inside, if any. */
@@ -551,6 +616,8 @@ export class MonsterSystem {
     if (opts.huntKey) m.huntKey = opts.huntKey;
     if (opts.stalker) m.stalker = true;
     if (opts.minionOf) m.minionOf = opts.minionOf;
+    if (opts.faction) m.faction = opts.faction;
+    if (opts.stance) m.stance = opts.stance;
     // Tiers (elite / champion): never bosses, minions, scripted spawns, or raiders / hunters / stalkers on days 1–2.
     const early = world.day <= EARLY_DAYS && !!(opts.raidCoreId || opts.huntKey || opts.stalker);
     if (!def.boss && !def.nestBoss && !def.dungeonBoss && !opts.minionOf && !opts.noTier && !early) {
@@ -590,11 +657,13 @@ export class MonsterSystem {
     const mates: MonsterKind[] = [];
     if (pk.leader && n > 1) mates.push(pk.leader);
     while (mates.length < n - 1) mates.push(first.kind);
-    const room = Math.max(0, this.cap - this.game.monsters.size);
+    const room = Math.max(0, this.roomAt(first.x, first.y));
     for (const kind of mates.slice(0, room)) {
       this.spawnAround(kind, first.x, first.y, 1, 1, 3, {
         level: first.baseLv,
         noBurn: opts.noBurn,
+        faction: opts.faction,
+        stance: opts.stance,
         onSpawn: (z) => {
           z.packId = first.packId;
         },
@@ -619,10 +688,21 @@ export class MonsterSystem {
     }
   }
 
-  private spawn(dt: number, players: Player[]): void {
+  private spawn(dt: number, everyone: Player[]): void {
     const world = this.game.world;
+    const layers = new Map<LayerId, Player[]>();
+    for (const p of everyone) {
+      const l = layerOf(p);
+      const at = layers.get(l);
+      if (at) at.push(p);
+      else layers.set(l, [p]);
+    }
+    this.spawnLayers(dt, layers);
+    // The surface, as always: only its own players and monsters count.
+    const players = layers.get('surface') ?? [];
     const alive = players.filter((p) => !untouchable(p));
-    const monsters = this.game.monsters;
+    const monsters = new Map<string, Monster>();
+    for (const m of this.game.monsters.values()) if (onSurface(m)) monsters.set(m.id, m);
 
     this.zombieTimer += dt;
     if (this.zombieTimer >= ZOMBIE_SPAWN_INTERVAL) {
@@ -634,9 +714,9 @@ export class MonsterSystem {
         for (const p of alive) {
           if (this.nearHome(p.x, p.y)) continue; // at home only the raiders come (bloodmoon.ts)
           for (let k = 0; k < (blood ? 2 : 1); k++) {
-            if (monsters.size >= this.cap) break;
+            if (this.roomAt(p.x, p.y) <= 0) break;
             let near = 0;
-            for (const m of monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= ZOMBIE_LOCAL_RANGE) near++;
+            for (const m of this.game.monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= ZOMBIE_LOCAL_RANGE) near++;
             if (near < limit) this.trySpawnZombie(p, players);
           }
         }
@@ -663,6 +743,49 @@ export class MonsterSystem {
       for (const m of monsters.values()) if (isPassive(m)) animals++;
       if (alive.length && animals < PASSIVE_ANIMALS_PER_PLAYER * players.length && monsters.size < this.cap) this.trySpawnPassive(alive, players);
     }
+  }
+
+  private layerTimer = 0;
+  /** Fauna of the layers below, above and beyond: by day and night, for the players who are there. */
+  private spawnLayers(dt: number, layers: Map<LayerId, Player[]>): void {
+    this.layerTimer += dt;
+    if (this.layerTimer < WOLF_SPAWN_INTERVAL) return;
+    this.layerTimer = 0;
+    for (const [layer, players] of layers) {
+      if (layer === 'surface') continue;
+      const alive = players.filter((p) => !untouchable(p));
+      let wild = 0;
+      for (const m of this.game.monsters.values()) {
+        if (layerOf(m) === layer && !m.settleId && !m.minionOf && !m.stance && !isBossKind(m.kind) && !isPassive(m)) wild++;
+      }
+      const limit = Math.ceil(players.length * LAYER_WILD_PER_PLAYER);
+      for (let i = 0; i < LAYER_SPAWN_TRIES && alive.length && wild < limit; i++) {
+        const p = alive[Math.floor(Math.random() * alive.length)]!;
+        let near = 0;
+        for (const m of this.game.monsters.values()) if (Math.hypot(m.x - p.x, m.y - p.y) <= ZOMBIE_LOCAL_RANGE) near++;
+        if (near >= LAYER_LOCAL_MAX || this.roomAt(p.x, p.y) <= 0) continue;
+        if (this.trySpawnLayer(p, players)) wild++;
+      }
+    }
+  }
+
+  /** One wild monster of the zone's fauna 15–32 tiles from p, in the same region of the layer. */
+  trySpawnLayer(p: Player, players: Player[]): Monster | null {
+    const world = this.game.world;
+    const night = isNight(world.t, this.game.dayFraction) || !LAYERS[layerOf(p)].sky;
+    for (let i = 0; i < 25; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const d = 15 + Math.random() * 17;
+      const x = Math.floor(p.x + Math.cos(ang) * d) + 0.5;
+      const y = Math.floor(p.y + Math.sin(ang) * d) + 0.5;
+      if (!world.inBounds(Math.floor(x), Math.floor(y)) || !sameLayer(p.x, p.y, x, y)) continue;
+      const kind = pickWildKind(this.game, x, y, night);
+      if (!kind || !this.spawnTileOk(Math.floor(x), Math.floor(y), kind)) continue;
+      if (players.some((q) => Math.hypot(q.x - x, q.y - y) < 14)) continue;
+      // Without a sky there is no sun: night kinds never burn there (updateOne).
+      return this.add(kind, x, y, { pack: true });
+    }
+    return null;
   }
 
   /** Within HOME_CLAIM_RADIUS + NIGHT_QUIET_MARGIN of some core: no ambient night spawns for / at such a spot. */
@@ -695,7 +818,7 @@ export class MonsterSystem {
    */
   nearSafePlace(x: number, y: number): boolean {
     this.safePlaces ??= (this.game.world.atlas?.locations ?? [])
-      .filter((l) => l.kind === 'outpost' || l.kind === 'waystone' || l.kind === 'dock')
+      .filter((l) => l.kind === 'outpost' || l.kind === 'waystone' || l.kind === 'dock' || l.kind === 'capital')
       .map((l) => ({ x: l.x + 0.5, y: l.y + 0.5, r: l.r + SAFE_PLACE_SPAWN_GAP }));
     return this.safePlaces.some((c) => Math.hypot(c.x - x, c.y - y) < c.r);
   }
@@ -831,12 +954,14 @@ export class MonsterSystem {
     let spawned = 0;
     const players = opts.minPlayerDist ? this.game.worldPlayers() : [];
     for (let i = 0; i < count; i++) {
-      if (this.game.monsters.size >= this.cap) break;
+      if (this.roomAt(cx, cy) <= 0) break;
       for (let attempt = 0; attempt < 20; attempt++) {
         const ang = Math.random() * Math.PI * 2;
         const d = minD + Math.random() * (maxD - minD);
         const tx = Math.floor(cx + Math.cos(ang) * d);
         const ty = Math.floor(cy + Math.sin(ang) * d);
+        if (!sameLayer(cx, cy, tx + 0.5, ty + 0.5) && layerOf({ x: cx, y: cy }) !== layerOf({ x: tx + 0.5, y: ty + 0.5 })) continue;
+        if (!this.sameZone({ x: cx, y: cy }, { x: tx + 0.5, y: ty + 0.5 })) continue;
         if (!this.spawnTileOk(tx, ty, kind)) continue;
         if (opts.minPlayerDist && players.some((p) => Math.hypot(p.x - tx - 0.5, p.y - ty - 0.5) < opts.minPlayerDist!)) continue;
         const m = this.add(kind, tx + 0.5, ty + 0.5, opts);
@@ -892,7 +1017,7 @@ export class MonsterSystem {
 
     // Passive damage: sunlight for night-only monsters, spikes underfoot.
     let passive = 0;
-    if (def.nightOnly && !m.noBurn && !night) passive += SUN_DPS * dt;
+    if (def.nightOnly && !m.noBurn && !night && LAYERS[layerOf(m)].sky) passive += SUN_DPS * dt;
     const under = world.buildingObjAt(Math.floor(m.x), Math.floor(m.y));
     const spikeDps = under ? BUILDINGS[under.type].damage : undefined;
     if (spikeDps) passive += spikeDps * dt;
@@ -929,6 +1054,8 @@ export class MonsterSystem {
     if (game.zoneBosses?.monsterTick(m, dt, players)) return;
     // World event monsters (agent W, events.ts): own leash / route / boss AI, never despawn.
     if (game.events?.monsterTick(m, dt, players)) return;
+    // Skirmishes and caravan ambushes between peoples (diplomacy.ts).
+    if ((game as unknown as { diplomacy?: { monsterTick(m: Monster, dt: number, players: Player[]): boolean } }).diplomacy?.monsterTick(m, dt, players)) return;
 
     if (m.leaving) {
       m.ai = 'retreat';
@@ -1015,7 +1142,7 @@ export class MonsterSystem {
     let target: Player | null = null;
     let targetDist = Infinity;
     for (const p of players) {
-      if (!canBeTargeted(p, m, now) || (!core && this.sheltered.has(p))) continue;
+      if (!canBeTargeted(p, m, now) || !isHostileTo(m, p, now) || (!core && this.sheltered.has(p))) continue;
       const d = Math.hypot(p.x - m.x, p.y - m.y);
       if (d <= aggro && d < targetDist) {
         target = p;

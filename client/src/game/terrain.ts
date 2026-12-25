@@ -12,12 +12,15 @@
  * Water glints, lava glow and bog bubbles are drawn live (drawShimmer).
  */
 import { groundArtStamp } from './art/images';
-import { Terrain, ZONE_ORDER, ZONES } from '../../../shared/index';
+import { glowProp, regionStamp } from './art/floraProps';
+import { CURRENT_CELL, Terrain, ZONE_ORDER, ZONES, currentDir } from '../../../shared/index';
 import { tileHash } from '../util/color';
-import { Cls, RES, STAMP_VARIANTS, canvasOf, css, darker, detailOf, groundImage, lighter, mixRgb, stampOf, type StampKind } from './groundArt';
+import { Cls, NC, RANK, RES, STAMP_VARIANTS, canvasOf, css, darker, detailOf, groundImage, lighter, mixRgb, stampOf, type Stamp, type StampKind } from './groundArt';
+import { bridgeMat, isGap, railTile, stoneDeck, ventHole } from './groundFlat';
+import { EDGE_ROWS, LAYER_PALS, edgeOf } from './groundLayers';
 import { isoMatrix } from './iso';
 import { NOISE_CELL, noise } from './noise';
-import { PALETTES, ZONE_TERRAIN_MAP, ZONE_TERRAIN_RGB, zoneGrid, type RGB } from './zonePalette';
+import { LAYER_TERRAIN_RGB, PALETTES, ZONE_TERRAIN_MAP, ZONE_TERRAIN_RGB, zoneGrid, type RGB } from './zonePalette';
 import type { ClientWorld } from './world';
 
 export type { RGB } from './zonePalette';
@@ -52,6 +55,7 @@ const BASE: Record<number, RGB> = {
   [Terrain.Floor]: [140, 110, 76],
   [Terrain.Farmland]: [116, 84, 54],
   ...ZONE_TERRAIN_RGB,
+  ...LAYER_TERRAIN_RGB,
 };
 const LOT: RGB = [142, 118, 86];
 
@@ -78,6 +82,7 @@ export const MAP_COLORS: Record<number, RGB> = {
   [Terrain.RoomWall]: [64, 60, 64],
   [Terrain.RoomVoid]: [16, 14, 20],
   ...ZONE_TERRAIN_MAP,
+  ...LAYER_TERRAIN_RGB,
 };
 export const MAP_DEEP_WATER: RGB = [38, 78, 130];
 
@@ -88,12 +93,14 @@ for (const [t, c] of [
   [Terrain.Pavement, Cls.Pavement], [Terrain.Floor, Cls.Floor], [Terrain.Wall, Cls.Lot], [Terrain.Bridge, Cls.Water], [Terrain.BrokenBridge, Cls.Water],
   [Terrain.Farmland, Cls.Farm], [Terrain.Lava, Cls.Lava], [Terrain.ZoneGate, Cls.Gate], [Terrain.Bog, Cls.Bog],
   [Terrain.Building, Cls.Lot], [Terrain.RoomFloor, Cls.Floor], [Terrain.RoomWall, Cls.Void], [Terrain.RoomVoid, Cls.Void],
+  [Terrain.Chasm, Cls.Chasm], [Terrain.Platform, Cls.Platform], [Terrain.Rail, Cls.Cave], [Terrain.Seabed, Cls.Seabed], [Terrain.AirVent, Cls.Seabed],
+  [Terrain.Current, Cls.Current], [Terrain.Crystal, Cls.Cave], [Terrain.RootWall, Cls.Rock], [Terrain.CarvedWall, Cls.Cave], [Terrain.Moss, Cls.Moss],
+  [Terrain.CaveFloor, Cls.Cave], [Terrain.Marble, Cls.Marble], [Terrain.Corrupt, Cls.Corrupt],
 ] as [number, number][]) CLS_OF[t] = c;
 
 /** How much noise shakes the border of a class, and how soft it is. */
-const EDGE_NOISE = [0.3, 0.3, 0.3, 0.34, 0.42, 0.42, 0.46, 0.08, 0.3, 0.3, 0.06, 0.05, 0.02, 0.3, 0, 0];
-const EDGE_SOFT = [0.03, 0.09, 0.05, 0.12, 0.1, 0.1, 0.16, 0.05, 0.16, 0.13, 0.04, 0.04, 0.02, 0.12, 0.03, 0.03];
-const NC = 16;
+const EDGE_NOISE = [0.3, 0.3, 0.3, 0.34, 0.42, 0.42, 0.46, 0.08, 0.3, 0.3, 0.06, 0.05, 0.02, 0.3, 0, 0, 0.3, 0.05, 0.34, 0.4, 0.44, 0.4, 0.03, 0.6];
+const EDGE_SOFT = [0.03, 0.09, 0.05, 0.12, 0.1, 0.1, 0.16, 0.05, 0.16, 0.13, 0.04, 0.04, 0.02, 0.12, 0.03, 0.03, 0.03, 0.03, 0.12, 0.2, 0.1, 0.12, 0.02, 0.09];
 const PAL_NAMES = Object.keys(PALETTES);
 const ZONE_PAL_IDX = ZONE_ORDER.map((z) => PAL_NAMES.indexOf(ZONES[z].palette));
 
@@ -114,16 +121,30 @@ const CLS_RGB: RGB[][] = PAL_NAMES.map((n) => {
   out[Cls.Lot] = mixRgb(LOT, of(Terrain.Rocky), 0.25);
   // roads take on the ground of their zone: packed snow, grey ash, pale sand
   out[Cls.Road] = n === 'start' ? BASE[Terrain.Road] : mixRgb(BASE[Terrain.Road], n === 'snow' ? [196, 200, 208] : of(Terrain.Sand), n === 'snow' ? 0.55 : 0.4);
-  out[Cls.Pavement] = BASE[Terrain.Pavement];
+  out[Cls.Pavement] = of(Terrain.Pavement);
   out[Cls.Gate] = [150, 138, 118];
   out[Cls.Floor] = BASE[Terrain.Floor];
   out[Cls.Rock] = darker(of(Terrain.Mountain), 0.06);
   out[Cls.Void] = BASE[Terrain.DungeonWall];
   out[Cls.Dungeon] = BASE[Terrain.DungeonFloor];
+  out[Cls.Chasm] = of(Terrain.Mountain);
+  out[Cls.Platform] = of(Terrain.Platform);
+  out[Cls.Seabed] = of(Terrain.Seabed);
+  out[Cls.Current] = mixRgb(of(Terrain.Seabed), [70, 170, 210], 0.42);
+  out[Cls.Moss] = of(Terrain.Moss);
+  out[Cls.Cave] = of(Terrain.CaveFloor);
+  out[Cls.Marble] = of(Terrain.Marble);
+  out[Cls.Corrupt] = of(Terrain.Corrupt);
   return out;
 });
 const SHALLOW_RGB: RGB[] = PAL_NAMES.map((n) => PALETTES[n as keyof typeof PALETTES].ground[Terrain.Shallow] ?? BASE[Terrain.Shallow]);
+/** Earth under the water's edge: brown on the surface, the rock of the region below. */
+const BANK_RGB: RGB[] = PAL_NAMES.map((n) => (LAYER_PALS.has(n) ? PALETTES[n as keyof typeof PALETTES].ground[Terrain.Mountain]! : [116, 88, 58]));
+const IS_LAYER = PAL_NAMES.map((n) => LAYER_PALS.has(n));
+const EDGE_OF = PAL_NAMES.map((n) => edgeOf(n));
 const SKY = PAL_NAMES.indexOf('sky');
+const CANOPY = PAL_NAMES.indexOf('canopy');
+const SOLID_LOOK: ReadonlySet<number> = new Set([Terrain.Building, Terrain.CarvedWall, Terrain.Crystal, Terrain.RootWall, Terrain.Wall, Terrain.Mountain]);
 
 export interface ViewRect {
   s: number; // device px per view unit
@@ -150,6 +171,18 @@ const smooth = (a: number, b: number, x: number): number => {
 
 /** Chunk painting times, for tests (ms). */
 export const terrainStats = { chunks: 0, ms: 0, max: 0 };
+
+/** A stamp waiting to be painted: a kind of groundArt, or a ready one of the region (st). */
+interface Placed {
+  x: number;
+  y: number;
+  k: StampKind | null;
+  st?: Stamp;
+  v: number;
+  pal: number;
+  accent: string;
+  flip: boolean;
+}
 
 export class TerrainLayer {
   private readonly cache = new Map<number, HTMLCanvasElement>();
@@ -204,7 +237,9 @@ export class TerrainLayer {
         if (c) ctx.drawImage(c, x0, y0, x1 - x0, y1 - y0);
         else {
           missing = true;
-          ctx.fillStyle = this.fallback(cx, cy);
+          const col = this.fallback(cx, cy);
+          if (!col) continue; // open void: the backdrop shows
+          ctx.fillStyle = col;
           ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
         }
       }
@@ -242,11 +277,11 @@ export class TerrainLayer {
     return c;
   }
 
-  private fallback(cx: number, cy: number): string {
+  private fallback(cx: number, cy: number): string | null {
     const vx = (cx + 0.5) * CV;
     const vy = (cy + 0.5) * CV;
     const [cls, pal] = this.tile(Math.floor(vx + 2 * vy), Math.floor(2 * vy - vx));
-    return css(CLS_RGB[pal][cls]);
+    return cls === Cls.Chasm ? null : css(CLS_RGB[pal][cls]);
   }
 
   /** Class and palette of a tile; outside the map the nearest edge tile goes on. */
@@ -258,9 +293,34 @@ export class TerrainLayer {
     const zg = zoneGrid(w);
     const i = y * w.w + x;
     const pal = zg ? ZONE_PAL_IDX[zg[i]] : 0;
-    let c = CLS_OF[w.terrain[i]] ?? Cls.Grass;
+    const t = w.terrain[i];
+    let c = CLS_OF[t] ?? Cls.Grass;
+    if (IS_LAYER[pal]) {
+      if (t === Terrain.Bridge || t === Terrain.BrokenBridge) c = this.beside(x, y, true);
+      else if (t === Terrain.Building || t === Terrain.CarvedWall || t === Terrain.Crystal || (t === Terrain.RootWall && pal === CANOPY)) c = this.beside(x, y, false);
+    }
     if (c === Cls.Gate && pal === SKY) c = Cls.Sand; // the beach ring of the sky islands
     return [c, pal];
+  }
+
+  /** Layers: what a bridge crosses (the void, lava or water next to it), or the ground a building or wall block stands on. */
+  private beside(tx: number, ty: number, bridge: boolean): number {
+    const w = this.world;
+    let land = -1;
+    for (let d = 1; d <= 3; d++) {
+      for (const [dx, dy] of [[0, d], [d, 0], [-d, 0], [0, -d], [d, d], [-d, -d]]) {
+        if (!w.inBounds(tx + dx, ty + dy)) continue;
+        const t = w.terrain[(ty + dy) * w.w + tx + dx];
+        if (bridge) {
+          if (t === Terrain.Chasm) return Cls.Chasm;
+          if (t === Terrain.Lava) return Cls.Lava;
+          if (t === Terrain.Water || t === Terrain.Shallow) return Cls.Water;
+        } else if (t === Terrain.Chasm || t === Terrain.Water || t === Terrain.Lava) continue;
+        if (land < 0 && t !== Terrain.Bridge && t !== Terrain.BrokenBridge && !SOLID_LOOK.has(t)) land = CLS_OF[t] ?? -1;
+      }
+      if (!bridge && land >= 0) break;
+    }
+    return land < 0 ? Cls.Cave : land;
   }
 
   private paint(cx: number, cy: number): HTMLCanvasElement {
@@ -280,6 +340,7 @@ export class TerrainLayer {
     const gy0 = Math.floor(2 * vy0 - vx0 - CV) - 6;
     let anySolid = false;
     let anyWater = false;
+    let anyVoid = false;
     for (let y = 0; y < G; y++) {
       for (let x = 0; x < G; x++) {
         const i = y * G + x;
@@ -288,9 +349,10 @@ export class TerrainLayer {
         gPal[i] = pal;
         const t = w.inBounds(gx0 + x, gy0 + y) ? w.terrain[(gy0 + y) * w.w + gx0 + x] : -1;
         gDepth[i] = cls === Cls.Water ? (t === Terrain.Shallow ? 0.9 : 9) : 0;
-        gSolid[i] = t === Terrain.Mountain ? 1 : t === Terrain.Wall || t === Terrain.Building || (this.dungeon && cls === Cls.Void) ? 0.85 : 0;
+        gSolid[i] = t === Terrain.Mountain || t === Terrain.CarvedWall || t === Terrain.RootWall ? 1 : t === Terrain.Crystal ? 0.6 : t === Terrain.Wall || t === Terrain.Building || (this.dungeon && cls === Cls.Void) ? 0.85 : 0;
         if (gSolid[i]) anySolid = true;
         if (cls === Cls.Water) anyWater = true;
+        if (cls === Cls.Chasm) anyVoid = true;
       }
     }
     if (anyWater) {
@@ -305,7 +367,7 @@ export class TerrainLayer {
       }
     }
 
-    this.colours(S.img.data, vx0, vy0, gx0, gy0, anySolid, anyWater);
+    this.colours(S.img.data, vx0, vy0, gx0, gy0, anySolid, anyWater, anyVoid);
     S.g.putImageData(S.img, 0, 0);
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'medium';
@@ -317,7 +379,7 @@ export class TerrainLayer {
       if (!cov) continue;
       const cls = (m % NC) as Cls;
       const pal = (m / NC) | 0;
-      if (cls === Cls.Void) continue;
+      if (cls === Cls.Void || cls === Cls.Chasm) continue;
       let min = 1;
       let max = 0;
       for (let i = 0; i < cov.length; i += 7) {
@@ -361,7 +423,7 @@ export class TerrainLayer {
   }
 
   /** The colour pass: fills `out` (SN × SN RGBA) and `cover` (coverage per class + palette). */
-  private colours(out: Uint8ClampedArray, vx0: number, vy0: number, gx0: number, gy0: number, anySolid: boolean, anyWater: boolean): void {
+  private colours(out: Uint8ClampedArray, vx0: number, vy0: number, gx0: number, gy0: number, anySolid: boolean, anyWater: boolean, anyVoid: boolean): void {
     cover.length = 0;
     const dungeon = this.dungeon;
     const cw = new Float32Array(NC);
@@ -374,7 +436,11 @@ export class TerrainLayer {
     const wasHigh = new Uint8Array(SN);
     const ledge = new Float32Array(SN);
     const present: number[] = [];
-    for (let row = -PRE; row < SN; row++) {
+    // chasm: rows since the rim above, and the look of the land there
+    const voidRows = new Float32Array(SN).fill(99);
+    const rimPal = new Uint8Array(SN);
+    const pre = anyVoid ? EDGE_ROWS : PRE;
+    for (let row = -pre; row < SN; row++) {
       const vy = vy0 + (row + 0.5) / SPV;
       for (let col = 0; col < SN; col++) {
         const vx = vx0 + (col + 0.5) / SPV;
@@ -432,12 +498,20 @@ export class TerrainLayer {
           water = smooth(0.5 - EDGE_SOFT[0], 0.5 + EDGE_SOFT[0], shoreS);
           rem -= water;
         }
-        let cum = 1 - ww;
+        // then the void: nothing is painted there, the backdrop shows through
+        const vw = cw[Cls.Chasm];
+        let open = 0;
+        if (vw > 0) {
+          open = present.length === 1 ? 1 : smooth(0.47, 0.53, vw + edge * 0.3);
+          water *= 1 - open;
+          rem = 1 - open - water;
+        }
+        let cum = 1 - ww - vw;
         let roadLevel = 0;
         if (rem > 0) {
-          present.sort((p, q) => q - p);
+          present.sort((p, q) => RANK[q] - RANK[p]);
           for (const cls of present) {
-            if (cls === Cls.Water) continue;
+            if (cls === Cls.Water || cls === Cls.Chasm) continue;
             const wk = cw[cls];
             if (wk > landW) {
               landW = wk;
@@ -481,8 +555,8 @@ export class TerrainLayer {
         }
         for (const cls of present) cw[cls] = cr[cls] = cg[cls] = cb[cls] = 0;
 
-        const soft = land === Cls.Grass || land === Cls.Forest || land === Cls.Sand || land === Cls.Rocky;
-        const landA = 1 - water;
+        const soft = land === Cls.Grass || land === Cls.Forest || land === Cls.Sand || land === Cls.Rocky || land === Cls.Moss || land === Cls.Cave || land === Cls.Seabed || land === Cls.Corrupt;
+        const landA = 1 - water - open;
         if (!dungeon && landA > 0) {
           // rolling ground: light comes from the upper left of the screen (world −x)
           const h1 = noise((x - 0.5) * (NOISE_CELL / 5) + 40, (y + 0.1) * (NOISE_CELL / 5) + 9);
@@ -562,9 +636,10 @@ export class TerrainLayer {
               const t = bl / bs;
               const k = (0.95 - t * 0.5) * (0.85 + mid * 0.3);
               const a = (1 - smooth(0.75, 1, t)) * 0.96;
-              wr += (116 * k - wr) * a;
-              wg += (88 * k - wg) * a;
-              wb += (58 * k - wb) * a;
+              const bank = BANK_RGB[pal0];
+              wr += (bank[0] * k - wr) * a;
+              wg += (bank[1] * k - wg) * a;
+              wb += (bank[2] * k - wb) * a;
             } else if (bl < bs + 6 && bs > 2) {
               const a = 0.3 * (1 - (bl - bs) / 6);
               wr *= 1 - a;
@@ -577,7 +652,7 @@ export class TerrainLayer {
             if (row >= 0) put(Cls.Water + pal0 * NC, row * SN + col, water * smooth(0.5, 0.8, shoreS));
           }
           bankLeft[col] = water > 0.5 ? bankLeft[col] + 1 : 0;
-          if (row === -PRE && water > 0.5) bankLeft[col] = 99;
+          if (row === -pre && water > 0.5) bankLeft[col] = 99;
         }
 
         if (anySolid) {
@@ -589,12 +664,51 @@ export class TerrainLayer {
           gg *= sh;
           b *= sh + (1 - sh) * 0.12;
         }
+        let alpha = 1;
+        if (anyVoid) {
+          if (open < 0.5) {
+            voidRows[col] = 0;
+            rimPal[col] = pal0;
+          } else voidRows[col]++;
+          if (open > 0) {
+            // the cliff under a rim that lies up-screen
+            const E = EDGE_OF[rimPal[col]];
+            const vr = voidRows[col];
+            // hanging rock: long teeth and gaps; built edges end straight
+            const tooth = noise((x - y) * 9 + 31, 4.5) * 0.6 + noise((x - y) * 26 + 7, 2.2) * 0.4;
+            const len = E.rows * (1 - E.ragged * (0.25 + tooth * 0.75));
+            const fa = vr < 90 ? (1 - smooth(len - (E.ragged > 0.5 ? 2 : 7), len, vr)) * open : 0;
+            const t = Math.min(1, vr / E.rows);
+            const strata = noise((x - y) * 5 + 40, (vr + tooth * 10) * 0.9) - 0.5;
+            const crack = noise((x - y) * 30 + 11, vr * 0.35) - 0.5;
+            const k = Math.max(0, Math.min(1.1, (1 - t * 0.9) * (0.92 + strata * 0.5) - (crack < -0.22 ? 0.22 : 0)));
+            let er = E.b[0] + (E.a[0] - E.b[0]) * k;
+            let eg = E.b[1] + (E.a[1] - E.b[1]) * k;
+            let eb = E.b[2] + (E.a[2] - E.b[2]) * k;
+            if (vr < 2.5) {
+              er *= 0.55;
+              eg *= 0.55;
+              eb *= 0.55;
+            } else if (E.rim && vr < 5) {
+              er += (E.rim[0] - er) * 0.7;
+              eg += (E.rim[1] - eg) * 0.7;
+              eb += (E.rim[2] - eb) * 0.7;
+            }
+            // r, gg, b hold the land × its coverage; back to a straight colour + alpha
+            alpha = 1 - open + fa;
+            if (alpha > 0.002) {
+              r = (r + er * fa) / alpha;
+              gg = (gg + eg * fa) / alpha;
+              b = (b + eb * fa) / alpha;
+            }
+          }
+        }
         if (row < 0) continue;
         const o = (row * SN + col) * 4;
         out[o] = r;
         out[o + 1] = gg;
         out[o + 2] = b;
-        out[o + 3] = 255;
+        out[o + 3] = alpha * 255;
       }
     }
   }
@@ -607,7 +721,9 @@ export class TerrainLayer {
       for (let tx = gx0 + 3; tx < gx0 + G - 3; tx++) {
         const t = at(tx, ty);
         if (t === Terrain.Bridge || t === Terrain.BrokenBridge) this.bridge(g, tx, ty, t === Terrain.BrokenBridge, at);
-        else if (t === Terrain.Pavement) {
+        else if (t === Terrain.Rail) railTile(g, tx, ty, at);
+        else if (t === Terrain.AirVent) ventHole(g, tx, ty);
+        else if (t === Terrain.Pavement && !IS_LAYER[gPal[(ty - gy0) * G + tx - gx0]]) {
           const pav = (dx: number, dy: number): boolean => at(tx + dx, ty + dy) === Terrain.Pavement;
           if (((tx + ty) & 3) < 2 && pav(-1, 0) && pav(1, 0) && pav(0, -1) && pav(0, 1)) {
             g.fillStyle = 'rgba(232,220,160,0.34)';
@@ -620,13 +736,17 @@ export class TerrainLayer {
   }
 
   private bridge(g: CanvasRenderingContext2D, tx: number, ty: number, broken: boolean, at: (x: number, y: number) => number): void {
+    const pal = this.tile(tx, ty)[1];
+    const layer = IS_LAYER[pal];
+    const mat = bridgeMat(PAL_NAMES[pal]);
+    const over = layer && this.beside(tx, ty, true) === Cls.Chasm;
     const deck = (dx: number, dy: number): boolean => {
       const o = at(tx + dx, ty + dy);
       return o === Terrain.Bridge || o === Terrain.BrokenBridge;
     };
     const way = (dx: number, dy: number): boolean => {
       const o = at(tx + dx, ty + dy);
-      return o === Terrain.Road || o === Terrain.Pavement || deck(dx, dy);
+      return deck(dx, dy) || (layer ? !isGap(o) : o === Terrain.Road || o === Terrain.Pavement);
     };
     const alongX = (way(-1, 0) || way(1, 0)) && !(way(0, -1) && way(0, 1) && !(way(-1, 0) && way(1, 0)));
     g.save();
@@ -636,17 +756,20 @@ export class TerrainLayer {
     const side = (d: number): boolean => (alongX ? deck(0, d) : deck(d, 0));
     // shadow on the water and the dark side beam under the near edge
     if (!side(1)) {
-      g.fillStyle = 'rgba(8,20,34,0.42)';
-      g.fillRect(x, y + 1, 1, 0.4);
-      g.fillStyle = '#4a3220';
-      g.fillRect(x, y + 0.98, 1, 0.16);
+      if (!over) {
+        g.fillStyle = 'rgba(8,20,34,0.42)';
+        g.fillRect(x, y + 1, 1, 0.4);
+      }
+      g.fillStyle = layer ? mat.side : '#4a3220';
+      g.fillRect(x, y + 0.98, 1.01, mat.stone ? 0.3 : 0.16);
     }
-    g.fillStyle = '#3c2a1c';
+    g.fillStyle = mat.gap;
     if (!broken) g.fillRect(x, y, 1.01, 1);
-    for (let k = 0; k < 5; k++) {
+    if (mat.stone && !broken) stoneDeck(g, x, y, tx, ty, mat.top);
+    else for (let k = 0; k < 5; k++) {
       if (broken && tileHash(tx * 5 + k, ty * 3 + k) < 0.45) continue;
       const n = tileHash(tx * 3 + k, ty * 7);
-      const col: RGB = broken ? [94, 74, 54] : [158, 118, 76];
+      const col: RGB = broken ? [94, 74, 54] : mat.top;
       g.fillStyle = css(n < 0.5 ? darker(col, n * 0.3) : lighter(col, (n - 0.5) * 0.24));
       const off = broken ? (n - 0.5) * 0.24 : 0;
       g.fillRect(x + k * 0.2 + 0.012, y + off + 0.01, 0.176, 0.98);
@@ -656,9 +779,9 @@ export class TerrainLayer {
     for (const d of [-1, 1]) {
       if (side(d) || broken) continue;
       const yy = d < 0 ? y + 0.02 : y + 0.88;
-      g.fillStyle = '#5c4028';
+      g.fillStyle = mat.side;
       g.fillRect(x, yy, 1.01, 0.1);
-      g.fillStyle = '#b08a5c';
+      g.fillStyle = mat.edge;
       g.fillRect(x, yy, 1.01, 0.035);
     }
     g.restore();
@@ -666,7 +789,7 @@ export class TerrainLayer {
 
   private stamps(g: CanvasRenderingContext2D, gx0: number, gy0: number, vx0: number, vy0: number): void {
     const w = this.world;
-    const list: { x: number; y: number; k: StampKind; v: number; pal: number; accent: string; flip: boolean }[] = [];
+    const list: Placed[] = [];
     for (let j = 2; j < G - 2; j++) {
       for (let i = 2; i < G - 2; i++) {
         const tx = gx0 + i;
@@ -678,6 +801,10 @@ export class TerrainLayer {
         const at = j * G + i;
         const cls = gCls[at];
         const pal = gPal[at];
+        if (IS_LAYER[pal]) {
+          this.regionStamps(list, tx, ty, pal);
+          continue;
+        }
         const near = (c: number): boolean => gCls[at - 1] === c || gCls[at + 1] === c || gCls[at - G] === c || gCls[at + G] === c;
         const lush = noise(tx * (NOISE_CELL / 6) + 11, ty * (NOISE_CELL / 6) + 57);
         const n = cls === Cls.Grass || cls === Cls.Forest ? (lush > 0.55 ? 3 : 2) : 1;
@@ -697,14 +824,33 @@ export class TerrainLayer {
     }
     list.sort((a, b) => a.y - b.y || a.x - b.x);
     for (const s of list) {
-      const st = stampOf(s.k, s.v, `${s.pal}${s.k === 'flower' ? s.accent : ''}`, CLS_RGB[s.pal][Cls.Grass], s.accent);
-      if (s.flip && !(s.k === 'stone' || s.k === 'pebbles' || s.k === 'rubble')) {
+      const st = s.st ?? stampOf(s.k!, s.v, `${s.pal}${s.k === 'flower' ? s.accent : ''}`, CLS_RGB[s.pal][Cls.Grass], s.accent);
+      if (s.flip && !(!s.k || s.k === 'stone' || s.k === 'pebbles' || s.k === 'rubble')) {
         g.save();
         g.translate(Math.round(s.x), Math.round(s.y));
         g.scale(-1, 1);
         g.drawImage(st.c, -st.ax, -st.ay);
         g.restore();
       } else g.drawImage(st.c, Math.round(s.x - st.ax), Math.round(s.y - st.ay));
+    }
+  }
+
+  /** Small things of the layer regions (art/floraProps.ts). */
+  private regionStamps(list: Placed[], tx: number, ty: number, pal: number): void {
+    const w = this.world;
+    const ter = w.terrain[ty * w.w + tx] as Terrain;
+    if (ter === Terrain.Chasm || ter === Terrain.Bridge || ter === Terrain.Rail || ter === Terrain.Lava || ter === Terrain.AirVent || SOLID_LOOK.has(ter)) return;
+    const name = PAL_NAMES[pal];
+    const add = (st: Stamp, x: number, y: number): void => {
+      list.push({ x: ((x - y) / 2) * RES, y: ((x + y) / 4) * RES, k: null, st, v: 0, pal, accent: '', flip: false });
+    };
+    const glow = glowProp(name, ter, w.hash[ty * w.w + tx]);
+    if (glow) return add(glow.stamp, tx + 0.5, ty + 0.5);
+    const lush = noise(tx * (NOISE_CELL / 6) + 11, ty * (NOISE_CELL / 6) + 57);
+    const n = ter === Terrain.Grass || ter === Terrain.Forest || ter === Terrain.Moss ? (lush > 0.55 ? 3 : 2) : 1;
+    for (let q = 0; q < n; q++) {
+      const st = regionStamp(name, ter, tileHash(tx * 3 + q * 101, ty * 5 + q * 37), tileHash(tx * 7 + q * 13, ty * 11 + 5), lush);
+      if (st) add(st, tx + tileHash(tx + q * 31, ty * 17) * 0.7 + 0.15, ty + tileHash(tx * 19, ty + q * 29) * 0.7 + 0.15);
     }
   }
 
@@ -716,12 +862,53 @@ export class TerrainLayer {
     const rings = new Path2D();
     const glow = new Path2D();
     const bubbles = new Path2D();
+    const flow = new Path2D();
+    const pulse = new Path2D();
+    const sea = w.layer === 'underwater';
+    const caustic = new Path2D();
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const i = ty * w.w + tx;
         const ter = w.terrain[i];
         const h = w.hash[i];
-        if (ter === Terrain.Water) {
+        if (sea && ter !== Terrain.Chasm && ter !== Terrain.Mountain && ter !== Terrain.Current) {
+          // the net of light that waves throw on the sea floor
+          const a = Math.sin(tx * 1.7 + t * 0.9) * 0.22;
+          const b = Math.cos(ty * 1.9 - t * 0.75 + tx * 0.6) * 0.22;
+          caustic.moveTo(tx + a, ty);
+          caustic.quadraticCurveTo(tx + 0.5, ty + 0.3 + b, tx + 1 + Math.sin((tx + 1) * 1.7 + t * 0.9) * 0.22, ty);
+          caustic.moveTo(tx, ty + b);
+          caustic.quadraticCurveTo(tx + 0.35 + a, ty + 0.5, tx, ty + 1 + Math.cos((ty + 1) * 1.9 - t * 0.75 + tx * 0.6) * 0.22);
+        }
+        if (ter === Terrain.Current) {
+          // streaks running with the push, and an arrow head now and then
+          const [dx, dy] = currentDir(tx, ty);
+          for (let k = 0; k < 3; k++) {
+            const e = (t * 0.5 + h * 5 + k * 0.37) % 1;
+            const o = (((h * 13.7 + k * 0.31) % 1) - 0.5) * 0.9 + Math.sin(e * 6.28 + k) * 0.07;
+            const px = tx + 0.5 - dy * o + dx * (e * 1.3 - 0.65);
+            const py = ty + 0.5 + dx * o + dy * (e * 1.3 - 0.65);
+            const l = 0.34 * Math.sin(e * Math.PI);
+            flow.moveTo(px - dx * l, py - dy * l);
+            flow.lineTo(px + dx * l, py + dy * l);
+          }
+          if (tx % CURRENT_CELL === 2 && ty % CURRENT_CELL === 2) {
+            const e = (t * 0.4) % 1;
+            const px = tx + 0.5 + dx * (e * 2 - 1);
+            const py = ty + 0.5 + dy * (e * 2 - 1);
+            flow.moveTo(px - dx * 0.28 - dy * 0.24, py - dy * 0.28 + dx * 0.24);
+            flow.lineTo(px, py);
+            flow.lineTo(px - dx * 0.28 + dy * 0.24, py - dy * 0.28 - dx * 0.24);
+          }
+        } else if (ter === Terrain.Corrupt) {
+          if (h > 0.3) continue;
+          const p = 0.5 + 0.5 * Math.sin(t * 1.3 + h * 60);
+          const cx = tx + 0.2 + ((h * 15.7) % 1) * 0.6;
+          const cy = ty + 0.2 + ((h * 29.3) % 1) * 0.6;
+          const r = 0.06 + 0.2 * p;
+          pulse.moveTo(cx + r, cy);
+          pulse.arc(cx, cy, r, 0, Math.PI * 2);
+        } else if (ter === Terrain.Water) {
           const s = Math.sin(t + h * 40);
           if (s < 0.5) continue;
           // a short line that is level on the screen: world direction (1, −1)
@@ -767,6 +954,19 @@ export class TerrainLayer {
     ctx.fill(glow);
     ctx.strokeStyle = 'rgba(170,180,120,0.6)';
     ctx.stroke(bubbles);
+    ctx.fillStyle = 'rgba(206,90,255,0.2)';
+    ctx.fill(pulse);
+    if (sea) {
+      ctx.lineWidth = 0.11;
+      ctx.strokeStyle = 'rgba(190,250,255,0.07)';
+      ctx.stroke(caustic);
+      ctx.lineWidth = 0.035;
+      ctx.strokeStyle = 'rgba(230,255,255,0.16)';
+      ctx.stroke(caustic);
+      ctx.strokeStyle = 'rgba(226,252,255,0.5)';
+      ctx.lineWidth = 0.05;
+      ctx.stroke(flow);
+    }
   }
 }
 

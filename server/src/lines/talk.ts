@@ -1,5 +1,6 @@
 /** Small talk ("Hôm nay thế nào?") and how a rumor is told ("Có tin gì lạ không?"). */
 import type { Line, LineCtx } from '../npcLines';
+import { fearsNight, folkTalk, forFolk, oh, rulerTalk } from './race';
 import { line, pick, type ByTrait } from './voice';
 
 const DAY: ByTrait<string[]> = {
@@ -41,12 +42,19 @@ const RAID_TAIL: ByTrait<string> = {
 };
 const LOVE = ['Đang nghĩ tới {u} thì {u} tới. Hôm nay còn cần gì nữa đâu.', 'Ngày của {i} chia làm hai: trước khi {u} tới và sau khi {u} tới.', 'Hôm nay {i} làm hỏng việc hai lần vì mải nghĩ. Tại {u} cả đấy.'];
 
+/** DAY lines about sun, cloud and birds. */
+const SKY_DAY: Partial<Record<LineCtx['persona']['trait'], number[]>> = { dreamy: [0, 1], cheerful: [2], shy: [1] };
+
 export function moodLine(c: LineCtx): Line {
   const t = c.persona.trait;
+  const king = rulerTalk(c);
+  if (king && (!c.raided || c.n % 2)) return line(c, [king.mood], king.face ?? 'neutral');
   if (c.raided && c.n % 2 === 0) return line(c, [pick(c, 'raid', RAID, c.n >> 1), RAID_TAIL[t]], t === 'cheerful' || t === 'playful' ? 'happy' : 'sad');
   if (c.romance && c.n % 3 === 0) return line(c, [pick(c, 'moodLove', LOVE)], 'blush');
+  const f = folkTalk(c);
+  if (f && !c.romance && c.n % 2 === 0) return line(c, [pick(c, 'folkMood', f.mood, c.n >> 1)]);
   const w = WEATHER[c.weather];
-  return line(c, [w && c.n % 2 === 1 ? pick(c, 'weather', w, c.n >> 1) : null, pick(c, 'talk', (c.night ? NIGHT : DAY)[t])]);
+  return line(c, [oh(c), w && c.n % 2 === 1 ? pick(c, 'weather', w, c.n >> 1) : null, pick(c, 'talk', c.night && fearsNight(c) ? NIGHT[t] : forFolk(c, DAY[t], SKY_DAY[t]))]);
 }
 
 const RUMOR: ByTrait<string[]> = {
@@ -74,5 +82,7 @@ const NO_RUMOR: ByTrait<string[]> = {
 export function rumorLine(c: LineCtx, rumor?: { hint: string; marked: boolean } | null): Line {
   const t = c.persona.trait;
   if (!rumor) return line(c, [pick(c, 'norumor', NO_RUMOR[t])]);
-  return line(c, [pick(c, 'rumor', RUMOR[t]), '{hint}', rumor.marked && pick(c, 'marked', MARKED)], undefined, { hint: rumor.hint });
+  const f = folkTalk(c);
+  const open = rulerTalk(c)?.rumor ?? (f && c.n % 2 === 0 ? pick(c, 'folkRumor', f.rumor, c.n >> 1) : pick(c, 'rumor', RUMOR[t]));
+  return line(c, [open, '{hint}', rumor.marked && pick(c, 'marked', MARKED)], undefined, { hint: rumor.hint });
 }

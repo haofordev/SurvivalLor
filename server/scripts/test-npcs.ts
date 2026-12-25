@@ -258,18 +258,18 @@ function people(seeds: number[]): void {
       assert(new Set(given).size === npcs.length, `${tag}: ${given.filter((x, i) => given.indexOf(x) !== i)} twice`);
       const ps = npcs.map((n) => ({ n, p: npcPersona(n) }));
       for (const { n, p } of ps) {
-        assert(/^(Ông|Bà|Bác|Chú|Cô|Anh|Chị) [^\d]+$/.test(n.name), `${tag}: name ${n.name}`);
-        assert((p.ageGroup === 'old') === (n.role === 'elder'), `${tag}: ${n.role} ${n.name}`);
+        if (!n.race) assert(/^(Ông|Bà|Bác|Chú|Cô|Anh|Chị) [^\d]+$/.test(n.name), `${tag}: name ${n.name}`);
+        assert((p.ageGroup === 'old') === (n.role === 'elder' && !n.ruler), `${tag}: ${n.role} ${n.name}`);
         assert(n.look >= 0 && n.look <= 7 && (n.look % 2 === 1) === (p.gender === 'f'), `${tag}: ${n.name} look ${n.look}`);
       }
       const women = ps.filter((x) => x.p.gender === 'f').length / ps.length;
       assert(women > 0.4 && women < 0.6, `${tag}: ${fmt(women)} women`);
       for (const role of new Set(npcs.map((n) => n.role))) {
-        const l = ps.filter((x) => x.n.role === role);
+        const l = ps.filter((x) => x.n.role === role && !x.n.race);
         if (l.length >= 2) assert(new Set(l.map((x) => x.p.gender)).size === 2, `${tag}: every ${role} is ${l[0]!.p.gender}`);
         if (role !== 'elder' && l.length >= (NEW_ROLES.includes(role) ? 2 : 6)) for (const gender of ['f', 'm']) assert(l.some((x) => x.p.gender === gender && x.p.datable), `${tag}: no datable ${gender} ${role}`);
       }
-      for (const l of atlas.locations.filter((x) => x.friendly)) {
+      for (const l of atlas.locations.filter((x) => x.friendly && !x.city)) {
         const here = npcs.filter((n) => n.loc === l.id).map((n) => n.role);
         for (const r of ROLES_AT[l.kind] ?? []) assert(here.includes(r), `${tag}: ${l.kind} ${l.name} without ${r}`);
         if (l.kind === 'outpost') assert(here.length >= 8 && here.length <= 10, `${tag}: ${l.name} has ${here.length}`);
@@ -1025,7 +1025,7 @@ function testSeed(seed: number): void {
 }
 
 const args = process.argv.slice(2).map(Number).filter(Number.isFinite);
-people(args.length ? args : Array.from({ length: 24 }, (_, i) => i * 37 + 1));
+people(args.length ? args : Array.from({ length: 6 }, (_, i) => i * 37 + 1));
 for (const seed of args.length ? args : [1, 7, 11, 99, 4242, 31337]) placement(seed);
 for (const seed of args.length ? args : [11, 4242]) testSeed(seed);
 

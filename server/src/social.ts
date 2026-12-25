@@ -18,6 +18,7 @@ import {
   DATE_EVERY_DAYS,
   DATE_PERFECT,
   DATE_PLANS,
+  datePlace,
   DATE_POINTS,
   DATE_SCENES,
   GIFT_POINTS,
@@ -53,13 +54,16 @@ import {
   npcHash,
   npcPersona,
   relLevel,
-  relPrice,
   removeCost,
   removeItem,
   trainCost,
   trainXp,
   workshopCost,
   workshopLevel,
+  LAYERS,
+  layerOfZone,
+  raceOf,
+  sameLayer,
   zoneAt,
   type Cost,
   type CraftStation,
@@ -252,7 +256,7 @@ export class SocialSystem {
   // ---------------------------------------------------------------- Reading
 
   persona(n: NpcSite): NpcPersona {
-    return npcPersona({ id: n.id, name: n.name, role: n.role });
+    return npcPersona({ id: n.id, name: n.name, role: n.role, race: n.race, g: n.g, ages: n.ages });
   }
 
   points(p: Player, npc: string): number {
@@ -296,7 +300,7 @@ export class SocialSystem {
     const rec = p.social.npcs.get(n.id) ?? newRec();
     const romance = this.romance(p, n);
     return {
-      npc: n.id, name: n.name, role: n.role, look: n.look,
+      npc: n.id, name: n.name, role: n.role, look: n.look, ...(n.race ? { race: n.race } : {}), ...(n.g ? { g: n.g } : {}), ...(n.ages ? { ages: n.ages } : {}),
       loc: n.loc, locName: this.loc(n)?.name ?? '', zone: this.zone(n),
       points: rec.points, ...(romance ? { romance } : {}), dates: rec.dates, tastes: rec.tastes,
       ...(rec.giftDay === this.day ? { gifted: true as const } : {}),
@@ -389,10 +393,14 @@ export class SocialSystem {
     const night = isNight(game.world.t, game.dayFraction);
     const raids = game.npcs.ai.raids.toSave() as { day?: number; done?: string[] };
     const raided = (raids.day === this.day - 1 || (night && raids.day === this.day)) && !!raids.done?.includes(n.loc);
+    const faction = game.factions.ofNpc(n);
+    const away = game.diplomacy?.away(n.id);
+    const visiting = away && game.npcs.ai.settlementAt(away.loc)?.plan.loc.name;
     return {
+      ...(visiting ? { visiting } : {}), ...(n.race ? { race: n.race } : {}), ...(faction ? { faction, rep: game.factions.rep(p, faction) } : {}), you: raceOf(p.look), ...(n.envoy ? { envoy: true } : {}),
       player: p.display, npc: { id: n.id, name: n.name, role: n.role }, persona: this.persona(n), level: relLevel(rec?.points ?? 0), ...(romance ? { romance } : {}),
       locName: loc?.name ?? '', zone, place: loc?.kind ?? '', night, hour: game.npcs.ai.hour, day: this.day,
-      weather: zone === 'coast' ? game.weather.coastKind : game.weather.kind, ...(raided ? { raided: true } : {}),
+      weather: !LAYERS[layerOfZone(zone)].sky ? 'clear' : zone === 'coast' ? game.weather.coastKind : game.weather.kind, ...(raided ? { raided: true } : {}),
       since: rec?.last ? Math.max(0, this.day - rec.last) : 0, n: k,
     };
   }
@@ -558,6 +566,7 @@ export class SocialSystem {
     rec.giftDay = this.day;
     rec.tastes[item] = taste;
     log(`${p.name} gave ${item} to ${n.name} (${taste})`);
+    if (taste === 'love' || taste === 'like') this.game.factions.repAdd(p, this.game.factions.ofNpc(n), undefined, 'gift');
     this.answer(s, p, n, this.withLevel(p, n, GIFT_POINTS[taste], () => giftLine(this.ctx(p, n), taste, item)));
   }
 
@@ -634,6 +643,8 @@ export class SocialSystem {
     const why = this.dateWhy(p, n);
     if (why) return this.refuse(s, why);
     const def = DATE_PLANS[plan];
+    const here = datePlace(plan, this.zone(n));
+    if (here) return this.refuse(s, `${def.icon} ${def.name}: ${here}`);
     if (def.night && !isNight(this.game.world.t, this.game.dayFraction)) return this.refuse(s, `${def.icon} ${def.name}: chờ tới ban đêm`);
     const cost = def.cost as Cost;
     if (!canAfford(p.inv, cost)) return this.refuse(s, `Cần ${costLabel(cost)}`);
@@ -729,6 +740,11 @@ export class SocialSystem {
     return { npc: w.npc, station: w.station, level: w.level, sec: Math.ceil(w.until - this.game.world.simTime) };
   }
 
+  /** Coins for renting the workshop of `n` (friends: free). */
+  rentPrice(p: Player, n: NpcSite): number {
+    return workshopCost(p.level, this.points(p, n.id)) ? this.game.factions.price(p, n, workshopCost(p.level, 0)) : 0;
+  }
+
   /** npcService 'workshop'. */
   rent(s: Session, p: Player, n: NpcSite): void {
     const def = NPC_WORKSHOPS[n.role];
@@ -736,7 +752,7 @@ export class SocialSystem {
     const pts = this.points(p, n.id);
     const level = workshopLevel(n.role, pts);
     const now = this.game.world.simTime;
-    const cost = workshopCost(p.level, pts);
+    const cost = this.rentPrice(p, n);
     const w = p.workshop;
     if (cost > 0 && w && w.npc === n.id && this.workshopRuns(w) && w.until - now > WORKSHOP_RENEW_SEC) return this.refuse(s, `Bạn còn dùng được ${Math.ceil((w.until - now) / 60)} phút nữa`);
     if (cost > 0 && !this.game.npcs.pay(s, p, cost)) return;
@@ -749,7 +765,7 @@ export class SocialSystem {
   }
 
   trainPrice(p: Player, n: NpcSite): number {
-    return relPrice(trainCost(p.level), this.points(p, n.id));
+    return this.game.factions.price(p, n, trainCost(p.level));
   }
 
   /** Why NPC `n` cannot train `p` today, or null. */
@@ -790,15 +806,14 @@ export class SocialSystem {
   /** Where captain `n` takes `p` (npcDialog.ferry). */
   ferry(p: Player, n: NpcSite): FerryStop[] {
     const { world, explore } = this.game;
-    const pts = this.points(p, n.id);
     return this.landings()
       .map((l) => ({ l, d: Math.hypot(l.x - n.x, l.y - n.y) }))
-      .filter(({ l, d }) => l.id !== n.loc && d > FERRY_HERE && (l.kind === 'dock' || explore.knows(p, l.id)))
+      .filter(({ l, d }) => l.id !== n.loc && d > FERRY_HERE && sameLayer(l.x, l.y, n.x, n.y) && (l.kind === 'dock' || explore.knows(p, l.id)))
       .sort((a, b) => a.d - b.d)
       .map(({ l, d }) => {
         const zone = zoneAt(l.x, l.y, world.w, world.h);
         const { gate } = ZONES[zone];
-        return { loc: l.id, name: l.name, zone, cost: relPrice(ferryCost(d), pts), ...(p.level < gate ? { why: `Cần cấp ${gate}` } : {}) };
+        return { loc: l.id, name: l.name, zone, cost: this.game.factions.price(p, n, ferryCost(d)), ...(p.level < gate ? { why: `Cần cấp ${gate}` } : {}) };
       });
   }
 

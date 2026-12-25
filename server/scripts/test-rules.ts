@@ -1272,7 +1272,7 @@ function testSeed(seed: number): void {
     const home = spotAround(game, ha, 1.5, HOME_CLAIM_RADIUS - 1);
     A.p.x = home.x;
     A.p.y = home.y;
-    sim(game, 0.2 + COMBAT.monsterWindupSec);
+    sim(game, 1.5); // a blow already begun is finished first
     assert(!z.huntKey && !z.stalker && z.raidCoreId === ha.id && !z.leaving, `stalker: huntKey ${z.huntKey}, raid ${z.raidCoreId}, leaving ${!!z.leaving}`);
     game.monsters.clear();
     A.p.x = spot.x;

@@ -98,11 +98,13 @@ export interface MatOpts {
   shiny?: boolean;
   flat?: boolean;
   emissive?: boolean;
+  /** See-through material (slime gel, fins): 0..1, missing = opaque. */
+  alpha?: number;
 }
 
 /** A material (tone ramp) from a base #rrggbb colour; cached. */
 export function mat(hex: string, o: MatOpts = {}): Mat {
-  const key = `${hex}|${o.shiny ? 1 : 0}${o.flat ? 1 : 0}${o.emissive ? 1 : 0}`;
+  const key = `${hex}|${o.shiny ? 1 : 0}${o.flat ? 1 : 0}${o.emissive ? 1 : 0}${o.alpha ? `|${o.alpha}` : ''}`;
   let m = MAT_BY_KEY.get(key);
   if (m) return m;
   const [r, g, b] = hexRgb(hex);
@@ -128,6 +130,7 @@ export function mat(hex: string, o: MatOpts = {}): Mat {
   }
   c[4] = tone(hueToward(h, 255, 20), Math.min(1, s * 0.9 + 0.08), l * 0.38);
   c[5] = tone(hueToward(h, 265, 26), Math.min(0.6, s * 0.7 + 0.1), Math.min(0.13, l * 0.24));
+  if (o.alpha) for (let i = 0; i < 6; i++) c[i] = ((Math.round(255 * (i < 4 ? o.alpha : Math.min(1, o.alpha + 0.18))) << 24) | (c[i] & 0xffffff)) >>> 0;
   m = { id: MATS.length, c, shiny: !!o.shiny, flat: !!o.flat, emissive: !!o.emissive, rgb: `${r},${g},${b}` };
   MATS.push(m);
   MAT_BY_KEY.set(key, m);
@@ -167,6 +170,8 @@ export interface PixelSprite {
   glowRgb: string[];
   /** Approximate pixel area (cache accounting). */
   area: number;
+  /** Last use, on the clock of its cache group (cache.ts). */
+  used?: number;
   /** Lazily made silhouette tints, by colour. */
   tints?: Map<string, HTMLCanvasElement>;
   /** Named anchor points (sprite px in the canvas): 'tip' = weapon tip, 'hand', 'head'. */
@@ -195,6 +200,8 @@ export class Raster {
   offF = 0;
   offR = 0;
   offU = 0;
+  /** Height factor (gel bodies stretch and flatten), 1 = none. */
+  squash = 1;
   readonly glow: number[] = [];
   readonly glowRgb: string[] = [];
   readonly pts: Record<string, [number, number]> = {};
@@ -229,6 +236,7 @@ export class Raster {
     this.fs = Math.sin(fall);
     this.part = 0;
     this.offF = this.offR = this.offU = 0;
+    this.squash = 1;
     this.glow.length = 0;
     this.glowRgb.length = 0;
     for (const key in this.pts) delete this.pts[key];
@@ -248,7 +256,7 @@ export class Raster {
   proj(f: number, r: number, u: number): void {
     f += this.offF;
     r += this.offR;
-    u += this.offU;
+    u = (u + this.offU) * this.squash;
     const ff = f * this.fc - u * this.fs;
     const uu = f * this.fs + u * this.fc;
     const k = this.k * this.ppu;

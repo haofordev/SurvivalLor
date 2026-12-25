@@ -5,7 +5,8 @@
  * persona trait, the expression from `mood`. Everything is stable per NPC id. Parts: portrait/face.ts, hair.ts, outfit.ts.
  */
 import { LOOK_HAIR_COLORS, LOOK_SKINS, npcHash, npcPersona } from '../../../shared/index';
-import type { NpcMood, NpcRole } from '../../../shared/index';
+import type { NpcMood, NpcRole, PersonaSource } from '../../../shared/index';
+import { drawBust } from '../game/characters';
 import { npcLook, npcLooksAge } from '../game/art/npcLook';
 import { npcHatted } from '../game/art/npcOutfits';
 import { drawBrows, drawEars, drawFace, drawNeck, type Beard, type FaceSpec } from './portrait/face';
@@ -14,7 +15,7 @@ import { MEN, WOMEN, drawBackHair, drawFrontFall, drawFrontHair, frontPath, unde
 import { ROLE_BG, drawBehind, drawClothes, drawHat, drawHatBack } from './portrait/outfit';
 import { Pen, alpha, circle, mix, path } from './portrait/pen';
 
-export interface PortraitOpts { id: string; name: string; role: NpcRole; look: number; mood: NpcMood }
+export interface PortraitOpts extends PersonaSource { look: number; mood: NpcMood }
 
 const IRIS = ['#8a4a22', '#6e3d20', '#b8741f', '#8a4a22', '#3f8a52', '#2f8a94', '#3f74c4', '#6f7f96', '#7f5ab8', '#a85a2a'];
 /** The darkest map colours lifted a little, so shadows and strands stay readable. */
@@ -48,7 +49,7 @@ export function drawNpcPortrait(canvas: HTMLCanvasElement, o: PortraitOpts): voi
     }
     return;
   }
-  const key = `${o.id}|${o.name}|${o.role}|${o.look}|${o.mood}|${canvas.width}x${canvas.height}`;
+  const key = `${o.id}|${o.name}|${o.role}|${o.look}|${o.race ?? ''}${o.g ?? ''}${o.ages ?? ''}|${o.mood}|${canvas.width}x${canvas.height}`;
   let pic = cache.get(key);
   if (pic) cache.delete(key);
   else {
@@ -94,6 +95,13 @@ export function npcPortrait(o: PortraitOpts, cssSize: number): HTMLCanvasElement
 }
 
 function render(c: CanvasRenderingContext2D, w: number, h: number, o: PortraitOpts): void {
+  if (o.race && o.race !== 'human') {
+    // Other peoples until their pictures come: the map figure, enlarged, so horns, ears and fins are right.
+    background(new Pen(c, 1), w, h, ROLE_BG[o.role], npcHash(`${o.id}|bg`) % 3);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    drawBust(c, w, h, o);
+    return;
+  }
   const persona = npcPersona(o);
   const look = npcLook(o);
   const age = npcLooksAge(o);

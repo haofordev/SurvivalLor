@@ -408,6 +408,7 @@ export class LairSystem {
       if (!q) continue;
       giveMastery(game, q, MASTERY_XP.boss); // class mastery and trial: lair contribution (awakening.ts)
       trialAdd(game, q, 'lair');
+      game.gods.onBoss(q);
     }
     const theme = LAIR_THEMES[site.theme];
     for (const key of inside) {

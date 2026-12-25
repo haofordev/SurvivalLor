@@ -7,6 +7,7 @@
  */
 import { attacker } from './action-lib';
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';

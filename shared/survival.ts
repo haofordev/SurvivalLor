@@ -67,7 +67,10 @@
  * pickup (pickup gives back the full cost and the contents, refused if they do not fit). Processing (BuildingDef.process):
  * an input stack, an output stack, fuel units, progress; runs while the world is open, whether the owner is online or not.
  */
+import { FOLK_BLUEPRINTS, FOLK_BLUEPRINT_IDS, type FolkBlueprintId } from './folk';
 import type { BuildingType, ItemId } from './types';
+import { MAP_H } from './constants';
+import { layerAt } from './layers';
 import { zoneAt } from './zones';
 
 // ---------------------------------------------------------------- vitals
@@ -80,7 +83,9 @@ export const LAKE_SICK_CHANCE = 0.2;
 export const SEA_EDGE = 8;
 /** Also every water tile of the Celestial Isles (rework phase 5): the open sea the islands float in. */
 export function isSeaWater(tx: number, ty: number, w: number, h: number): boolean {
-  if (tx < SEA_EDGE || ty < SEA_EDGE || tx >= w - SEA_EDGE || ty >= h - SEA_EDGE) return true;
+  const lay = h > MAP_H ? layerAt(tx, ty) : 'surface'; // other layers: caves have fresh water, the sea floor none
+  if (lay !== 'surface') return lay === 'underwater';
+  if (tx < SEA_EDGE || ty < SEA_EDGE || tx >= w - SEA_EDGE || ty >= Math.min(h, MAP_H) - SEA_EDGE) return true;
   return zoneAt(tx + 0.5, ty + 0.5, w, h) === 'celestial';
 }
 
@@ -330,12 +335,15 @@ export type BlueprintId =
   // Electricity (agent S, fix round 2026-12-18; electric.ts): generator tier 2, solar panel and powered fridge tier 3.
   | 'generator'
   | 'solar_panel'
-  | 'fridge';
+  | 'fridge'
+  // Civilizations (2026-12-23, folk.ts): from their traders and reputation only.
+  | FolkBlueprintId;
 
 export interface BlueprintDef {
   id: BlueprintId;
   name: string;
-  tier: 1 | 2 | 3;
+  /** 0 = blueprint of a civilization (folk.ts FOLK_BLUEPRINTS): in no random pool. */
+  tier: 0 | 1 | 2 | 3;
   /** What it unlocks (UI). */
   desc: string;
   /** Shop price in coins of the blueprint item (missing = not sold). */
@@ -366,6 +374,7 @@ export const BLUEPRINTS: Record<BlueprintId, BlueprintDef> = {
   generator: { id: 'generator', name: 'Máy phát điện', tier: 2, desc: 'Công trình: đốt gỗ, than, can xăng để phát điện' },
   solar_panel: { id: 'solar_panel', name: 'Tấm pin mặt trời', tier: 3, desc: 'Công trình: phát điện ban ngày, không cần chất đốt' },
   fridge: { id: 'fridge', name: 'Tủ lạnh', tier: 3, desc: 'Công trình: có điện thì đồ ăn gần như không hỏng' },
+  ...(Object.fromEntries(FOLK_BLUEPRINT_IDS.map((id) => [id, { id, name: FOLK_BLUEPRINTS[id].name, tier: 0, desc: FOLK_BLUEPRINTS[id].desc }])) as Record<FolkBlueprintId, BlueprintDef>),
 };
 
 export const BLUEPRINT_IDS = Object.keys(BLUEPRINTS) as BlueprintId[];
@@ -392,7 +401,7 @@ export const BLUEPRINT_DROP: Record<'chest' | 'dungeon', { tiers: (1 | 2 | 3)[];
 };
 
 export function blueprintsOfTiers(tiers: (1 | 2 | 3)[]): BlueprintId[] {
-  return BLUEPRINT_IDS.filter((id) => tiers.includes(BLUEPRINTS[id].tier));
+  return BLUEPRINT_IDS.filter((id) => (tiers as number[]).includes(BLUEPRINTS[id].tier));
 }
 
 // ---------------------------------------------------------------- structures

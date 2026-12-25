@@ -13,12 +13,15 @@
  * - Joining a town: the next tick sends the union again (S2C explore with every cell, locationFound for each location
  *   the client has not had, S2C lair for each new lair, S2C npcs).
  */
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import {
+  LAYERS,
+  layerAt,
   DISCOVER_MARGIN,
   EXPLORE_CELL,
   EXPLORE_RADIUS,
-  MAP_H,
-  MAP_W,
+  WORLD_H,
+  WORLD_W,
   decodeBits,
   encodeBits,
   getBit,
@@ -31,7 +34,8 @@ import {
 } from '../../shared/index';
 import type { Atlas, LairSite } from './atlasTypes';
 import type { Game, Session } from './game';
-import { log } from './log';
+import type { SpotState } from '../../shared/decor';
+import { log, warn } from './log';
 import type { Player, PlayerSave } from './players';
 
 /** The lair system (L, lairs.ts) as far as N uses it. */
@@ -66,8 +70,25 @@ export function lairsOf(game: Game): LairsLike | null {
 }
 
 /** Bytes of an explored bitset for a w × h tile map. */
-export function exploreBytes(w = MAP_W, h = MAP_H): number {
+export function exploreBytes(w = WORLD_W, h = WORLD_H): number {
   return Math.ceil((Math.ceil(w / EXPLORE_CELL) * Math.ceil(h / EXPLORE_CELL)) / 8);
+}
+
+/** Saved bitset: "z:" + base64 of the deflated bits (a whole grid is mostly empty: 3 KB → a few hundred bytes). */
+export function packBits(bits: Uint8Array): string {
+  return `z:${deflateRawSync(bits).toString('base64')}`;
+}
+
+/** packBits or the older plain encodeBits; anything unreadable = nothing explored. */
+export function unpackBits(s: string, bytes: number): Uint8Array {
+  if (!s.startsWith('z:')) return decodeBits(s, bytes);
+  const out = new Uint8Array(bytes);
+  try {
+    out.set(inflateRawSync(Buffer.from(s.slice(2), 'base64'), { maxOutputLength: 1 << 20 }).subarray(0, bytes));
+  } catch {
+    warn('An explored map could not be read: starting it over');
+  }
+  return out;
 }
 
 /** Cell indices (row-major, cellsW per row) whose center is within `radius` tiles of (x, y). */
@@ -90,6 +111,8 @@ export function cellsAround(x: number, y: number, cellsW: number, cellsH: number
 
 /** 8-way compass word (tile grid: −y is north) and the rounded distance. "phía Đông Bắc, khoảng 40 ô". */
 export function directionText(fromX: number, fromY: number, toX: number, toY: number): string {
+  const [from, to] = [layerAt(fromX, fromY), layerAt(toX, toY)];
+  if (to && from !== to) return `ở tầng ${LAYERS[to].icon} ${LAYERS[to].name}`;
   const dx = toX - fromX;
   const dy = toY - fromY;
   const d = Math.round(Math.hypot(dx, dy));
@@ -110,7 +133,7 @@ export function newAtlasFields(): AtlasFields {
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length < 64) : []);
 
 export function atlasFromSave(p: Player, raw: Partial<PlayerSave>): void {
-  p.explored = typeof raw.explored === 'string' ? decodeBits(raw.explored, exploreBytes()) : new Uint8Array(exploreBytes());
+  p.explored = typeof raw.explored === 'string' ? unpackBits(raw.explored, exploreBytes()) : new Uint8Array(exploreBytes());
   p.known = new Set(strList(raw.known));
   p.found = typeof raw.found === 'number' && Number.isInteger(raw.found) && raw.found >= 0 ? raw.found : 0;
   p.lore = [...new Set(strList(raw.lore))];
@@ -123,7 +146,7 @@ export function atlasFromSave(p: Player, raw: Partial<PlayerSave>): void {
 
 export function atlasToSave(p: Player): Pick<PlayerSave, 'explored' | 'known' | 'found' | 'lore' | 'quests' | 'questsDone'> {
   return {
-    explored: encodeBits(p.explored),
+    explored: packBits(p.explored),
     known: [...p.known],
     found: p.found,
     lore: p.lore,
@@ -246,7 +269,7 @@ export class ExploreSystem {
   }
 
   /** Lairs of the lair system known to p, optionally only those of one location. */
-  private lairViews(p: Player, loc?: string): LairState[] {
+  lairViews(p: Player, loc?: string): LairState[] {
     const all = lairsOf(this.game)?.viewsFor(p) ?? [];
     return loc ? all.filter((l) => l.loc === loc) : all;
   }
@@ -260,23 +283,39 @@ export class ExploreSystem {
     const st: SessAtlas = { locs: new Set(), lairs: new Set(), town: this.game.towns.townIdOf(p.key) };
     this.sess.set(s, st);
     if (!a) return {};
-    const locations = this.knownLocations(p);
+    // Only the receiver's layer (layers.ts); maps without layers: everything.
+    const layers = this.game.layers;
+    const here = (o: { x: number; y: number }) => layers.sees(p, o);
+    const locations = this.knownLocations(p).filter(here);
     for (const l of locations) st.locs.add(l.id);
-    const lairs = this.lairViews(p);
+    const lairs = this.lairViews(p).filter(here);
     for (const l of lairs) st.lairs.add(l.id);
+    const layer = layers.of(p);
     return {
       regions: a.regionStr,
       explored: this.exploredFor(p),
       locations,
       lairs,
       npcs: this.game.npcs.views(p),
-      bridges: this.game.bridges.views(),
-      sites: a.sites,
+      bridges: this.game.bridges.views().filter(here),
+      sites: a.sites.filter(here),
+      ...(layer ? { layer, links: layers.knownLinks(p) } : {}),
+      ...(a.decor?.length ? { decor: a.decor.filter(here) } : {}),
+      ...(a.spots?.length ? { spots: this.spotViews(p) } : {}),
     };
+  }
+
+  /** Shrines, trial grounds, altars and seals of the layer p is on (S2C spots / welcome.spots). */
+  spotViews(p: Player): SpotState[] {
+    return (this.atlas?.spots ?? [])
+      .filter((o) => this.game.layers.sees(p, o))
+      .map(({ id, kind, x, y, god, fallen }) => ({ id, kind, x, y, ...(god ? { god } : {}), ...(fallen ? { fallen } : {}), ...(this.game.gods.sealRestored(id) ? { restored: true } : {}) }));
   }
 
   /** Sends locationFound for `loc` to one session (its lairs and NPCs as that player sees them). */
   private sendFound(s: Session, p: Player, loc: MapLocation, by?: string, guide = false): void {
+    // Another layer (a town mate found it, a scout told): the client gets it with that layer's map or welcome.
+    if (!this.game.layers.sees(p, loc)) return;
     const st = this.state(s);
     st.locs.add(loc.id);
     const lairs = this.lairViews(p, loc.id);
@@ -322,6 +361,7 @@ export class ExploreSystem {
     const before = circle.filter((c) => c.p !== p && !this.knows(c.p, loc.id));
     p.known.add(loc.id);
     p.found++;
+    this.game.gods.deed(p, 'discover');
     const self = circle.find((c) => c.p === p);
     if (self) this.sendFound(self.s, p, loc);
     for (const c of before) this.sendFound(c.s, c.p, loc, p.display);
@@ -336,7 +376,7 @@ export class ExploreSystem {
     const lairs = lairsOf(this.game);
     for (const c of before) {
       const v = lairs?.view?.(site.id, c.p) ?? lairs?.viewsFor(c.p).find((l) => l.id === site.id);
-      if (!v) continue;
+      if (!v || !this.game.layers.sees(c.p, v)) continue;
       this.state(c.s).lairs.add(site.id);
       this.game.send(c.s, { t: 'lair', lair: v });
     }
@@ -377,6 +417,7 @@ export class ExploreSystem {
   checkDiscovery(p: Player): void {
     const a = this.atlas;
     if (!a) return;
+    this.game.layers.discover(p);
     for (const loc of a.locations) {
       if (this.startKnown().has(loc.id) || p.known.has(loc.id)) continue;
       const r = loc.r + DISCOVER_MARGIN;
@@ -403,10 +444,12 @@ export class ExploreSystem {
     const townName = this.game.towns.townOf(p.key)?.name;
     for (const loc of this.knownLocations(p)) if (!st.locs.has(loc.id)) this.sendFound(s, p, loc, townName);
     for (const l of this.lairViews(p)) {
-      if (st.lairs.has(l.id)) continue;
+      if (st.lairs.has(l.id) || !this.game.layers.sees(p, l)) continue;
       st.lairs.add(l.id);
       this.game.send(s, { t: 'lair', lair: l });
     }
+    const links = this.game.layers.knownLinks(p);
+    if (links.length) this.game.send(s, { t: 'links', links });
     this.game.send(s, { t: 'npcs', list: this.game.npcs.views(p) });
   }
 
@@ -438,7 +481,7 @@ export class ExploreSystem {
   /** Item Old map (C2S use): reveals a random undiscovered hidden location; consumed. */
   useOldMap(s: Session, p: Player, slotIndex: number): void {
     const a = this.atlas;
-    const pool = a ? a.locations.filter((l) => l.hidden && !this.knows(p, l.id)) : [];
+    const pool = a ? a.locations.filter((l) => l.hidden && !this.knows(p, l.id) && this.game.layers.sees(p, l)) : [];
     if (!pool.length) {
       this.game.toast(s, 'Bản đồ cũ không còn chỉ ra nơi nào bạn chưa biết', 'error');
       return;
@@ -463,5 +506,6 @@ export class ExploreSystem {
     if (!a) return;
     for (const l of a.locations) p.known.add(l.id);
     for (const l of a.lairs) p.known.add(l.id);
+    for (const l of a.links ?? []) p.known.add(l.id);
   }
 }

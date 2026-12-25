@@ -43,7 +43,8 @@ import type { AttrId, C2S, Look, PassiveDef, PassiveMods, PowerStats, SelfState 
 import { el } from '../util/dom';
 import { evolutionCtx, needList, rankLines, rankTraitRows } from './classPath';
 import { modLines, passiveLines, pct, resourceLines, whenText } from './classText';
-import { LookEditor } from './classPicker';
+import { RACES, raceOf } from '../../../shared/index';
+import { LookEditor, racePerkText } from './classPicker';
 import { itemTip, renderSlot } from './items';
 import { Panel } from './panel';
 import { animatePreview } from './preview';
@@ -104,6 +105,7 @@ export class CharacterPanel extends Panel {
   private readonly masteryBox = el('div', { class: 'ch-mastery' });
   private readonly smithBox = el('div', { class: 'ch-mastery ch-smith' });
   private readonly milestoneBox = el('div', { class: 'ch-miles' });
+  private readonly raceEl = el('div', { class: 'ch-race' });
   private readonly rankH = el('div', { class: 'ch-h', text: 'Bậc lớp' });
   private readonly rankInfo = el('div', { class: 'ch-rank-info' });
   private readonly path = el('div', { class: 'ch-way' });
@@ -140,6 +142,7 @@ export class CharacterPanel extends Panel {
       el('div', { class: 'ch-stage' }, [this.canvas]),
       this.badge,
       el('div', { class: 'ch-id' }, [this.rankBox, this.levelEl]),
+      this.raceEl,
       this.masteryBox,
       this.smithBox,
       this.milestoneBox,
@@ -237,6 +240,8 @@ export class CharacterPanel extends Panel {
     this.rankBox.replaceChildren(rankEmblem(rank, 'big'), el('small', { text: 'Bậc lớp' }));
     const xpFill = el('i');
     xpFill.style.width = `${me.xpNext > 0 ? Math.min(100, (me.xp / me.xpNext) * 100) : 100}%`;
+    const race = raceOf(me.look);
+    this.raceEl.replaceChildren(el('b', { text: `${RACES[race].icon} ${RACES[race].name}` }), el('small', { text: racePerkText(race) }));
     this.levelEl.replaceChildren(
       el('span', { class: 'ch-level-orb', text: String(me.level) }),
       el('small', { text: 'Cấp nhân vật' }),

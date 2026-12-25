@@ -1,6 +1,8 @@
 /** Greetings: one line by personality and relationship, then what is on their mind (quest, raid, absence, weather, night, job). */
 import type { NpcRole, Romance } from '../../../shared/index';
 import type { Line, LineCtx } from '../npcLines';
+import { fearsNight, folkTalk, forFolk, repute, rulerTalk } from './race';
+import { folkOf } from './raceVoice';
 import { face, line, pick, type ByTrait } from './voice';
 
 /** Index = relationship level: người lạ, người quen, bạn bè, bạn thân, tri kỷ. */
@@ -185,11 +187,34 @@ const READY: ByTrait<string[]> = {
   practical: ['Kiểm rồi, đủ và đúng. Công của {u} đây.', 'Xong việc, trả công ngay. {I} không để nợ qua đêm.'],
 };
 
+/** HELLO lines about wind, sun and cloud, per trait and level: not for people who live under rock or water. */
+const SKY_HELLO: Partial<Record<keyof typeof HELLO, number[][]>> = { cheerful: [[0]], practical: [[], [1]], shy: [[], [1]], dreamy: [[], [1], [0]] };
+
+/** The first words of a non-human or a ruler; null = the shared ones (couples, humans, every second talk). */
+function ownHello(c: LineCtx): string | null {
+  if (c.romance) return null;
+  const how = repute(c);
+  const r = rulerTalk(c);
+  if (r) return how === 'low' ? r.low : how === 'high' && c.n % 2 ? r.high : pick(c, 'hello', r.hello);
+  const f = folkTalk(c);
+  if (!f) return null;
+  if (how === 'low') return c.envoy ? f.envoy : pick(c, 'low', f.low);
+  if (c.n % 2) return null;
+  const k = c.n >> 1;
+  if (c.visiting && k % 2 === 0) return pick(c, 'away', f.away, k);
+  if (how === 'high' && k % 2 === 0) return pick(c, 'high', f.high, k >> 1);
+  if (c.you === folkOf(c) && k % 3 === 0) return f.kin;
+  return pick(c, 'folkHello', c.level < 2 ? f.hello : f.again, k);
+}
+
 export function greeting(c: LineCtx, quest: 'ready' | 'offer' | null): Line {
   const t = c.persona.trait;
-  const hello = c.romance ? pick(c, 'love', LOVE[t][c.romance]) : pick(c, 'hello', HELLO[t][Math.max(0, Math.min(4, c.level))]!);
+  const lv = Math.max(0, Math.min(4, c.level));
+  const hello = c.romance ? pick(c, 'love', LOVE[t][c.romance]) : ownHello(c) ?? pick(c, 'hello', forFolk(c, HELLO[t][lv]!, SKY_HELLO[t]?.[lv]));
   const more = { since: String(c.since) };
   if (quest === 'ready') return line(c, [hello, pick(c, 'ready', READY[t])], 'happy', more);
+  // Rulers do not chat about ovens and vegetables.
+  if (rulerTalk(c) && quest !== 'offer') return line(c, [hello], rulerTalk(c)!.face ?? 'neutral', more);
   if (c.raided) return line(c, [hello, RAIDED[t], quest && pick(c, 'offer', OFFER[t])], t === 'shy' ? 'sad' : 'neutral', more);
   if (c.since >= 3 && c.level >= 1) return line(c, [hello, pick(c, 'back', BACK[t]), quest && pick(c, 'offer', OFFER[t])], c.level >= 3 ? 'happy' : 'surprised', more);
   if (quest === 'offer') return line(c, [hello, pick(c, 'offer', OFFER[t])], face(c), more);
@@ -197,6 +222,6 @@ export function greeting(c: LineCtx, quest: 'ready' | 'offer' | null): Line {
   const about: string[] = [pick(c, 'job', JOB[c.npc.role])];
   const sky = WEATHER[c.weather];
   if (sky) about.push(pick(c, 'sky', sky));
-  if (c.night) about.push(pick(c, 'night', NIGHT[t]));
+  if (c.night && fearsNight(c)) about.push(pick(c, 'night', NIGHT[t]));
   return line(c, [hello, about[c.n % about.length]], face(c), more);
 }

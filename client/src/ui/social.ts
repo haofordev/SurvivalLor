@@ -55,7 +55,7 @@ export class SocialPanel extends Panel {
     const mood = e.romance ? 'blush' : relLevel(e.points) >= 2 ? 'happy' : 'neutral';
     const key = `${e.npc}|${mood}`;
     let c = this.faces.get(key);
-    if (!c) this.faces.set(key, (c = npcPortrait({ id: e.npc, name: e.name, role: e.role, look: e.look, mood }, 64)));
+    if (!c) this.faces.set(key, (c = npcPortrait({ id: e.npc, name: e.name, role: e.role, look: e.look, mood, race: e.race, g: e.g, ages: e.ages }, 64)));
     return c;
   }
 

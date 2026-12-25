@@ -9,17 +9,52 @@ const MAX_AREA = 4_000_000;
 /** Sprite builds allowed per frame when the caller has a fallback. */
 const BUILDS_PER_FRAME = 14;
 
+/** Caches that share one pixel and build budget (characters: one cache per race). Eviction is least recently used across all of them. */
+export class CacheGroup {
+  area = 0;
+  builds = 0;
+  frame = -1;
+  clock = 0;
+  readonly maps: Map<number, PixelSprite>[] = [];
+
+  trim(): void {
+    while (this.area > MAX_AREA) {
+      // The first entry of a map is its least recently used one.
+      let from: Map<number, PixelSprite> | null = null;
+      let key = 0;
+      let old = Infinity;
+      let n = 0;
+      for (const m of this.maps) {
+        n += m.size;
+        for (const [k, sp] of m) {
+          if ((sp.used ?? 0) < old) {
+            old = sp.used ?? 0;
+            from = m;
+            key = k;
+          }
+          break;
+        }
+      }
+      if (!from || n <= 1) return;
+      this.area -= from.get(key)!.area;
+      from.delete(key);
+    }
+  }
+}
+
 export class SpriteCache {
   private readonly map = new Map<number, PixelSprite>();
-  private area = 0;
-  private builds = 0;
-  private frame = -1;
+
+  constructor(private readonly group = new CacheGroup()) {
+    group.maps.push(this.map);
+  }
 
   /** Call once per rendered frame (resets the build budget). */
   tick(frameId: number): void {
-    if (frameId !== this.frame) {
-      this.frame = frameId;
-      this.builds = 0;
+    const g = this.group;
+    if (frameId !== g.frame) {
+      g.frame = frameId;
+      g.builds = 0;
     }
   }
 
@@ -30,27 +65,23 @@ export class SpriteCache {
     if (hit) {
       m.delete(key);
       m.set(key, hit);
+      hit.used = ++this.group.clock;
     }
     return hit;
   }
 
   /** May a sprite be built now? (always when forced; else within the frame budget). Counts the build. */
   allowBuild(force: boolean): boolean {
-    if (!force && this.builds >= BUILDS_PER_FRAME) return false;
-    this.builds++;
+    if (!force && this.group.builds >= BUILDS_PER_FRAME) return false;
+    this.group.builds++;
     return true;
   }
 
   store(key: number, sp: PixelSprite): void {
-    const m = this.map;
-    m.set(key, sp);
-    this.area += sp.area;
-    while (this.area > MAX_AREA && m.size > 1) {
-      const oldest = m.keys().next().value as number;
-      const o = m.get(oldest)!;
-      m.delete(oldest);
-      this.area -= o.area;
-    }
+    sp.used = ++this.group.clock;
+    this.map.set(key, sp);
+    this.group.area += sp.area;
+    this.group.trim();
   }
 
   get size(): number {

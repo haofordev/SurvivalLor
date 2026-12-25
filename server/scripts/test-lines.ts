@@ -8,6 +8,10 @@ import {
   CLASSES, DATE_PLANS, DATE_SCENES, NPC_ROLE_DEFS, NPC_TOPICS, NPC_TRAITS, ZONES, ZONE_ORDER,
   type DatePlanId, type DateTone, type GiftTaste, type NpcAgeGroup, type NpcRole, type NpcTopic, type NpcTrait, type Romance,
 } from '../../shared/index';
+import { FACTIONS, FACTION_ORDER, GODS, RACES, factionOfZone, type FactionId } from '../../shared/index';
+import { BY_RACE } from '../src/lines/race';
+import { FOLK, VOICES } from '../src/lines/raceVoice';
+import { RULERS } from '../src/lines/raceRulers';
 import { dateReaction, dateScript, eventLine, giftLine, greeting, topicLine, type LineCtx, type SocialEvent } from '../src/npcLines';
 
 let passed = 0;
@@ -30,7 +34,7 @@ const TRAITS = Object.keys(NPC_TRAITS) as NpcTrait[];
 const ROLES = Object.keys(NPC_ROLE_DEFS) as NpcRole[];
 const TOPICS = Object.keys(NPC_TOPICS) as NpcTopic[];
 const PLANS = Object.keys(DATE_PLANS) as DatePlanId[];
-const PLACES = ['town', 'village', 'camp', 'outpost', 'dock', 'radio_tower'];
+const PLACES = ['capital', 'shrine', 'town', 'village', 'camp', 'outpost', 'dock', 'radio_tower'];
 const WEATHERS = ['clear', 'rain', 'heavy_rain', 'fog', 'storm', 'cold', 'heat'];
 const MOODS = new Set(['neutral', 'happy', 'sad', 'angry', 'blush', 'surprised']);
 const HONORIFIC: Record<NpcAgeGroup, string> = { young: 'Chị', middle: 'Chú', old: 'Bà' };
@@ -149,6 +153,87 @@ check('dates: 3 replies of 3 tones with the liked and the disliked one, determin
   assert(scenes.size >= PLANS.length * DATE_SCENES * 3, `${scenes.size} scenes`);
   for (const t of TRAITS) for (const how of ['liked', 'other', 'disliked'] as const) for (let n = 0; n < 4; n++) goodLine(dateReaction(ctx(t, 'cook', 3, { romance: 'dating', n }), how), `${t} ${how}`);
   return `${scenes.size} scenes (2 zones)`;
+});
+
+// ---------------------------------------------------------------- The peoples
+
+const homeOf = (race: string) => FACTION_ORDER.find((f) => FACTIONS[f].race === race)!;
+const folkCtx = (race: (typeof FOLK)[number], t: NpcTrait, r: NpcRole, level: number, more: Parameters<typeof ctx>[3] = {}) => {
+  const f = homeOf(race);
+  const c = ctx(t, r, level, { race, faction: f, rep: 0, you: 'human', zone: FACTIONS[f].zones[0]!, place: 'capital', locName: FACTIONS[f].capital, ...more });
+  c.npc.name = 'Aelir';
+  return c;
+};
+
+check('peoples: every race × role × level × topic reads well and speaks with its own words', () => {
+  for (const race of FOLK) {
+    const own = new Set<string>();
+    TRAITS.forEach((t, ti) => ROLES.forEach((r, ri) => {
+      for (let level = 0; level <= 4; level++) {
+        const age = (['young', 'middle', 'old'] as const)[(ti + ri) % 3]!;
+        for (let n = 0; n < 12; n++) {
+          const c = folkCtx(race, t, r, level, { id: `np${ti * 40 + ri}`, n, age, night: n % 4 === 3 });
+          for (const topic of TOPICS) {
+            const l = topicLine(c, topic, topic === 'rumor' ? { hint: 'Có một Hang Sâu ở phía bắc, chừng 60 bước.', marked: false } : undefined);
+            goodLine(l, `${race} ${t} ${r} ${level} ${topic} ${n}`);
+            own.add(l.text);
+          }
+          for (const rep of [-1000, -150, 0, 600]) for (const you of ['human', race] as const) goodLine(greeting({ ...c, rep, you, envoy: n % 2 === 0, ...(n % 5 === 2 ? { visiting: 'Làng Mây' } : {}) }, n % 3 === 1 ? 'offer' : null), `${race} hello`);
+        }
+      }
+    }));
+    const f = BY_RACE[race];
+    // The texts themselves (placeholders cut out) must be heard, all of them.
+    const heard = [...own].join('\n');
+    for (const [k, list] of Object.entries({ place: f.place, origin: f.origin, past: f.past, secret: [f.secret], dream: [f.dream], mood: f.mood, work: f.work, rumor: f.rumor })) {
+      for (const text of list) {
+        const piece = text.split(/\{\w+\}/).sort((a, b) => b.length - a.length)[0]!;
+        assert(heard.includes(piece), `${race} ${k} is never said: ${text}`);
+      }
+    }
+  }
+});
+
+check('peoples: nobody but humans tells evacuation stories, nobody under rock talks of sun and cloud', () => {
+  for (const race of FOLK) for (const t of TRAITS) for (let i = 0; i < 40; i++) for (let level = 0; level <= 4; level++) {
+    const c = folkCtx(race, t, 'cook', level, { id: `x${i}`, n: i });
+    const text = [topicLine(c, 'self'), topicLine(c, 'mood'), greeting(c, null)].map((l) => l.text).join(' ');
+    assert(!/sơ tán|rìa thành phố|di tản|nhìn mây|đỡ nắng gió/.test(text.replace(new RegExp(BY_RACE[race].past.join('|').replace(/[.*+?^${}()[\]\\]/g, '\\$&'), 'g'), '')) || race === 'elf', `${race} ${t}: ${text}`);
+  }
+});
+
+check('peoples: reputation, kin, envoy and guests are greeted differently', () => {
+  for (const race of FOLK) {
+    const c = folkCtx(race, 'calm', 'cook', 0);
+    const hello = (more: Partial<LineCtx>, ns = [0, 2, 4, 6, 8, 10]) => new Set(ns.map((n) => greeting({ ...c, n, ...more }, null).text.slice(0, 40)));
+    const base = hello({});
+    for (const [k, more] of Object.entries({ low: { rep: -500 }, high: { rep: 900 }, kin: { you: race }, visiting: { visiting: 'Làng Mây' }, envoy: { rep: -500, envoy: true } })) {
+      const h = hello(more);
+      assert([...h].some((x) => !base.has(x)), `${race}: ${k} changes nothing`);
+    }
+    assert([...hello({ rep: -500 })].every((x) => !base.has(x)), `${race}: a friendly word for an enemy`);
+  }
+});
+
+check('rulers speak their own lines, in love like everybody', () => {
+  for (const f of FACTION_ORDER) {
+    const race = FACTIONS[f].race;
+    const c = { ...ctx('stern', 'elder', 0, { faction: f, rep: 0, zone: FACTIONS[f].zones[0]!, place: 'capital', locName: FACTIONS[f].capital, ...(race === 'human' ? {} : { race }) }) };
+    c.npc = { ...c.npc, name: FACTIONS[f].ruler };
+    for (let n = 0; n < 6; n++) {
+      for (const topic of TOPICS) goodLine(topicLine({ ...c, n }, topic, topic === 'rumor' ? { hint: 'Có một hang.', marked: false } : undefined), `${f} ${topic}`);
+      for (const q of [null, 'offer', 'ready'] as const) for (const rep of [-600, 0, 900]) goodLine(greeting({ ...c, n, rep }, q), `${f} hello`);
+    }
+    assert(new Set([-600, 0, 900].map((rep) => greeting({ ...c, n: 1, rep }, null).text)).size === 3, `${f}: reputation`);
+    assert(RULERS[f as FactionId], f);
+  }
+});
+
+check('data: a voice per people, no text twice', () => {
+  const all = [...Object.values(BY_RACE).flatMap((f) => Object.values(f).flat()), ...Object.values(RULERS).flatMap((r) => [r.low, r.high, r.mood, r.place, r.work, r.rumor, ...r.hello, ...r.self])];
+  assert(new Set(all).size === all.length, 'duplicates');
+  for (const r of FOLK) assert(GODS[VOICES[r].god] && RACES[r] && factionOfZone(FACTIONS[homeOf(r)].zones[0]!) === homeOf(r), r);
+  return `${all.length} texts`;
 });
 
 if (process.env.SAMPLE) {

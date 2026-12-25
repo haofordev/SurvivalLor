@@ -7,7 +7,7 @@
  * and building), relaxed to "as far as possible" when the map is full. Terrain and nodes are not reshaped any more
  * (the region decides the resources); only blocking nodes on the ground of the house (HOUSE_CLEAR: footprint, door step, 1 tile margin) are removed.
  */
-import { BIOMES, BIOME_ORDER, HOME_CLAIM_RADIUS, HOME_EDGE_MARGIN, HOME_LAIR_MIN, HOME_MIN_DISTANCE, LAIR_HOME_MIN, NODES, START_FRAC, zoneAt, type BiomeId, type RegionId } from '../../shared/index';
+import { BIOMES, BIOME_ORDER, HOME_CLAIM_RADIUS, HOME_EDGE_MARGIN, HOME_LAIR_MIN, HOME_MIN_DISTANCE, LAIR_HOME_MIN, MAP_H, NODES, START_FRAC, zoneAt, type BiomeId, type RegionId } from '../../shared/index';
 import { log } from './log';
 import { HOUSE_CLEAR, minTileDist, regionBiome, siteTerrainOk, tileDist, type HomeSite, type Tile } from './mapgen';
 import { hasKey, isInt } from './util';
@@ -201,9 +201,10 @@ export class SiteManager {
     let best: { x: number; y: number; score: number } | null = null;
     // Sample inside the start zone (the middle START_FRAC square), keeping the edge margin inside it.
     const sx0 = Math.ceil((world.w * (1 - START_FRAC)) / 2) + m;
-    const sy0 = Math.ceil((world.h * (1 - START_FRAC)) / 2) + m;
+    const rows = Math.min(world.h, MAP_H); // the surface
+    const sy0 = Math.ceil((rows * (1 - START_FRAC)) / 2) + m;
     const sw = Math.max(1, world.w - 2 * sx0);
-    const sh = Math.max(1, world.h - 2 * sy0);
+    const sh = Math.max(1, rows - 2 * sy0);
     for (let i = 0; i < DYNAMIC_SAMPLES; i++) {
       const x = sx0 + Math.floor(Math.random() * sw);
       const y = sy0 + Math.floor(Math.random() * sh);

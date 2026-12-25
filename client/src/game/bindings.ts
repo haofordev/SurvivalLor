@@ -11,9 +11,9 @@
 
 export const ACTIONS = [
   'up', 'down', 'left', 'right', 'sprint',
-  'attack', 'guard', 'dodge', 'art', 'skill1', 'skill2', 'skill3', 'skill4', 'skill5',
+  'attack', 'guard', 'dodge', 'art', 'skill1', 'skill2', 'skill3', 'skill4', 'skill5', 'bless',
   'interact', 'hot1', 'hot2', 'hot3', 'hot4', 'hot5', 'hot6', 'swap', 'repair',
-  'inventory', 'build', 'character', 'skills', 'talents', 'map', 'quests', 'journal', 'bestiary', 'social', 'players', 'town', 'market', 'shop', 'help',
+  'inventory', 'build', 'character', 'skills', 'talents', 'map', 'quests', 'journal', 'bestiary', 'social', 'peoples', 'faith', 'players', 'town', 'market', 'shop', 'help',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 export type Preset = 'action' | 'classic';
@@ -21,17 +21,17 @@ export type Preset = 'action' | 'classic';
 export const ACTION_LABELS: Record<Action, string> = {
   up: 'Đi lên', down: 'Đi xuống', left: 'Sang trái', right: 'Sang phải', sprint: 'Chạy nhanh (giữ)',
   attack: 'Tấn công · giữ để tụ lực', guard: 'Đỡ đòn / lá chắn phép / ngắm bắn (giữ)', dodge: 'Lộn né',
-  art: 'Kỹ năng vũ khí', skill1: 'Kỹ năng ô 1', skill2: 'Kỹ năng ô 2', skill3: 'Kỹ năng ô 3', skill4: 'Kỹ năng ô 4', skill5: 'Kỹ năng ô 5',
+  art: 'Kỹ năng vũ khí', skill1: 'Kỹ năng ô 1', skill2: 'Kỹ năng ô 2', skill3: 'Kỹ năng ô 3', skill4: 'Kỹ năng ô 4', skill5: 'Kỹ năng ô 5', bless: 'Phước lành của thần',
   interact: 'Tương tác · giữ để thu thập', hot1: 'Túi nhanh 1', hot2: 'Túi nhanh 2', hot3: 'Túi nhanh 3', hot4: 'Túi nhanh 4', hot5: 'Túi nhanh 5', hot6: 'Túi nhanh 6',
   swap: 'Đổi vũ khí', repair: 'Sửa công trình',
   inventory: 'Túi đồ', build: 'Xây dựng', character: 'Nhân vật', skills: 'Bảng kỹ năng', talents: 'Thiên phú', map: 'Bản đồ', quests: 'Sổ nhiệm vụ', journal: 'Nhật ký',
-  bestiary: 'Sổ quái', social: 'Quan hệ', players: 'Người chơi, tổ đội', town: 'Thị trấn', market: 'Chợ', shop: 'Thương nhân', help: 'Trợ giúp',
+  bestiary: 'Sổ quái', social: 'Quan hệ', peoples: 'Các tộc', faith: 'Đức tin', players: 'Người chơi, tổ đội', town: 'Thị trấn', market: 'Chợ', shop: 'Thương nhân', help: 'Trợ giúp',
 };
 export const ACTION_GROUPS: { label: string; list: Action[] }[] = [
   { label: 'Di chuyển', list: ['up', 'down', 'left', 'right', 'sprint'] },
-  { label: 'Chiến đấu', list: ['attack', 'guard', 'dodge', 'art', 'skill1', 'skill2', 'skill3', 'skill4', 'skill5', 'swap'] },
+  { label: 'Chiến đấu', list: ['attack', 'guard', 'dodge', 'art', 'skill1', 'skill2', 'skill3', 'skill4', 'skill5', 'bless', 'swap'] },
   { label: 'Tương tác', list: ['interact', 'repair', 'hot1', 'hot2', 'hot3', 'hot4', 'hot5', 'hot6'] },
-  { label: 'Bảng', list: ['inventory', 'build', 'character', 'skills', 'talents', 'map', 'quests', 'journal', 'bestiary', 'social', 'players', 'town', 'market', 'shop', 'help'] },
+  { label: 'Bảng', list: ['inventory', 'build', 'character', 'skills', 'talents', 'map', 'quests', 'journal', 'bestiary', 'social', 'peoples', 'faith', 'players', 'town', 'market', 'shop', 'help'] },
 ];
 
 type Map1 = Record<Action, readonly string[]>;
@@ -39,7 +39,7 @@ const COMMON = {
   up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], sprint: ['ShiftLeft', 'ShiftRight'],
   attack: ['Mouse0'], guard: ['Mouse2'], dodge: ['Space'], repair: ['KeyR'],
   inventory: ['KeyI', 'Tab'], build: ['KeyC'], character: ['KeyO'], skills: ['KeyJ'], talents: ['KeyT'], map: ['KeyM'], quests: ['KeyL'], journal: ['KeyN'],
-  bestiary: ['KeyY'], social: ['KeyU'], players: ['KeyP'], town: ['KeyG'], market: ['KeyK'], shop: ['KeyB'], help: ['KeyH'],
+  bestiary: ['KeyY'], social: ['KeyU'], peoples: ['Comma'], faith: ['Period'], bless: ['Backquote'], players: ['KeyP'], town: ['KeyG'], market: ['KeyK'], shop: ['KeyB'], help: ['KeyH'],
 } as const;
 export const PRESETS: Record<Preset, { name: string; map: Map1 }> = {
   action: {

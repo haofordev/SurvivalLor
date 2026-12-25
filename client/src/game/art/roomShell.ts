@@ -16,6 +16,7 @@ import { isoMatrix, isoX, isoY } from '../iso';
 import { VIEW_PER_PX } from '../characters';
 import { artImage } from './images';
 import { PROP_K } from './props';
+import { peopleFloor, peopleWall, pointedWindow, roundWindow } from './roomStyles';
 import { PPU, RASTER, mat, type Mat, type PixelSprite, type Shader } from './raster';
 
 /** Heights in model units. */
@@ -211,6 +212,14 @@ export function shellArtKey(v: InteriorView): string {
   return `${artImage(`rooms/floor_${v.floorStyle}`) ? 1 : 0}${artImage(`rooms/wall_${v.wallStyle}`) ? 1 : 0}`;
 }
 
+/** > 0 inside the opening, the distance to its edge. */
+function windowDepth(q: number, u: number, round: boolean, point: boolean): number {
+  if (round) return 0.4 - Math.hypot(q - 0.5, u - (WIN.u0 + WIN.u1) / 2);
+  const k = Math.abs(q - 0.5);
+  const top = point ? WIN.u1 + 0.02 - k * k * 2.4 : WIN.u1;
+  return Math.min(q - WIN.a0, WIN.a1 - q, u - WIN.u0, top - u);
+}
+
 const NONE = 0;
 const TALL = 1;
 const PART = 2;
@@ -219,6 +228,11 @@ const LIP = 3;
 export function buildShell(inp: ShellInput): RoomShell {
   const { w, h, terrain, view } = inp;
   const ws = view.wallStyle;
+  const own = peopleWall(ws, view.style);
+  const wallAt = own ? own.face : (a: number, u: number, hh: number): Mat => wallMat(ws, a, u, hh);
+  const ownFloor = peopleFloor(view.floorStyle, view.style);
+  const capP = own ? own.cap : M.capP;
+  const beam = own ? own.frame : M.beam;
   const at = (x: number, y: number): number => (x >= 0 && y >= 0 && x < w && y < h ? terrain[y * w + x] : Terrain.RoomVoid);
   const floor = (x: number, y: number): boolean => at(x, y) === Terrain.RoomFloor;
   const kind = new Uint8Array(w * h);
@@ -306,7 +320,7 @@ export function buildShell(inp: ShellInput): RoomShell {
       const e = Math.min(mx - 0.08, 0.92 - mx, my - 0.3, 0.94 - my);
       if (e > 0) return e < 0.035 ? M.matD : e > 0.09 && e < 0.135 ? M.matL : M.matR;
     }
-    return floorMat(view.floorStyle, s.f, s.r);
+    return ownFloor ? ownFloor(s.f, s.r) : floorMat(view.floorStyle, s.f, s.r);
   };
   for (let y = by0; y <= by1; y++) {
     for (let x = bx0; x <= bx1; x++) {
@@ -318,17 +332,20 @@ export function buildShell(inp: ShellInput): RoomShell {
   if (door) R.quad([ex.x, ex.y + 1, 0], [ex.x + 1, ex.y + 1, 0], [ex.x + 1, ex.y + 1.32, 0], [ex.x, ex.y + 1.32, 0], M.sill);
 
   // ---- full walls
-  const cap = capMat(ws);
+  const cap = own ? own.cap : capMat(ws);
+  const frame = own ? own.frame : ws === 'metal' ? M.frameM : M.frame;
+  const round = roundWindow(view.style);
+  const point = pointedWindow(view.style);
   const face = (side: 'N' | 'W', tx: number, ty: number): Shader => {
     const win = winKey.has(`${side}${tx},${ty}`);
     return (s) => {
       const a = side === 'N' ? s.f : s.r;
       if (win) {
         const q = a - (side === 'N' ? tx : ty);
-        const e = Math.min(q - WIN.a0, WIN.a1 - q, s.u - WIN.u0, WIN.u1 - s.u);
-        if (e > 0) return e < 0.07 || Math.abs(q - 0.5) < 0.025 || Math.abs(s.u - 1.4) < 0.025 ? (ws === 'metal' ? M.frameM : M.frame) : null;
+        const e = windowDepth(q, s.u, round, point);
+        if (e > 0) return e < 0.07 || Math.abs(q - 0.5) < 0.025 || Math.abs(s.u - 1.35) < 0.025 ? frame : null;
       }
-      return wallMat(ws, a, s.u, WALL_H);
+      return wallAt(a, s.u, WALL_H);
     };
   };
   for (let y = by0; y <= by1; y++) {
@@ -342,13 +359,13 @@ export function buildShell(inp: ShellInput): RoomShell {
         R.quad([X, Y, 0], [x, Y, 0], [x, Y, WALL_H], [X, Y, WALL_H], M.plaster, face('N', x, Y));
         R.quad([x, Y - T, WALL_H], [X, Y - T, WALL_H], [X, Y, WALL_H], [x, Y, WALL_H], cap);
         R.quad([X, Y - T, 0], [X, Y, 0], [X, Y, WALL_H], [X, Y - T, WALL_H], M.top);
-        if (winKey.has(`N${x},${Y}`)) R.quad([x + 0.06, Y, WIN.u0], [x + 0.94, Y, WIN.u0], [x + 0.94, Y + 0.09, WIN.u0], [x + 0.06, Y + 0.09, WIN.u0], M.sill);
+        if (!round && winKey.has(`N${x},${Y}`)) R.quad([x + 0.06, Y, WIN.u0], [x + 0.94, Y, WIN.u0], [x + 0.94, Y + 0.09, WIN.u0], [x + 0.06, Y + 0.09, WIN.u0], M.sill);
       }
       if (fW) {
         R.quad([X, y, 0], [X, Y, 0], [X, Y, WALL_H], [X, y, WALL_H], M.plaster, face('W', X, y));
         R.quad([X - T, y, WALL_H], [X, y, WALL_H], [X, Y, WALL_H], [X - T, Y, WALL_H], cap);
         R.quad([X, Y, 0], [X - T, Y, 0], [X - T, Y, WALL_H], [X, Y, WALL_H], M.top);
-        if (winKey.has(`W${X},${y}`)) R.quad([X, y + 0.06, WIN.u0], [X + 0.09, y + 0.06, WIN.u0], [X + 0.09, y + 0.94, WIN.u0], [X, y + 0.94, WIN.u0], M.sill);
+        if (!round && winKey.has(`W${X},${y}`)) R.quad([X, y + 0.06, WIN.u0], [X + 0.09, y + 0.06, WIN.u0], [X + 0.09, y + 0.94, WIN.u0], [X, y + 0.94, WIN.u0], M.sill);
       }
       if (!fN && !fW) {
         R.quad([X - T, Y - T, WALL_H], [X, Y - T, WALL_H], [X, Y, WALL_H], [X - T, Y, WALL_H], cap);
@@ -363,9 +380,9 @@ export function buildShell(inp: ShellInput): RoomShell {
   // ---- pieces
   const pieces: ShellPiece[] = [];
   const done = new Uint8Array(w * h);
-  const partShade: Shader = (s) => (s.u > PART_H - 0.09 ? M.capP : wallMat(ws, Math.abs(s.nf) > 0.5 ? s.r : s.f, s.u, PART_H));
+  const partShade: Shader = (s) => (s.u > PART_H - 0.09 ? capP : wallAt( Math.abs(s.nf) > 0.5 ? s.r : s.f, s.u, PART_H));
   // door posts where a doorway cuts the wall
-  const post = (lo: boolean, hi: boolean, a0: number, a1: number, along: 'f' | 'r'): Shader => (s) => ((lo && s[along] < a0 + 0.13) || (hi && s[along] > a1 - 0.13) ? M.beam : partShade(s));
+  const post = (lo: boolean, hi: boolean, a0: number, a1: number, along: 'f' | 'r'): Shader => (s) => ((lo && s[along] < a0 + 0.13) || (hi && s[along] > a1 - 0.13) ? beam : partShade(s));
   for (let y = by0; y <= by1; y++) {
     for (let x = bx0; x <= bx1; x++) {
       const free = (tx: number, ty: number): boolean => kd(tx, ty) === PART && !done[ty * w + tx];
@@ -382,7 +399,7 @@ export function buildShell(inp: ShellInput): RoomShell {
       begin(x, y, X, Y, PART_H + 0.1);
       R.quad([X, Y, 0], [x, Y, 0], [x, Y, PART_H], [X, Y, PART_H], M.plaster, post(floor(x - 1, y), floor(X, y), x, X, 'f'));
       R.quad([X, y, 0], [X, Y, 0], [X, Y, PART_H], [X, y, PART_H], M.plaster, post(floor(x, y - 1), floor(x, Y), y, Y, 'r'));
-      R.quad([x, y, PART_H], [X, y, PART_H], [X, Y, PART_H], [x, Y, PART_H], M.capP, (s) => (Math.min(s.f - x, X - s.f, s.r - y, Y - s.r) < 0.09 ? M.logD : fr((nx >= ny ? s.r : s.f) * 3) < 0.1 ? M.logD : undefined));
+      R.quad([x, y, PART_H], [X, y, PART_H], [X, Y, PART_H], [x, Y, PART_H], capP, (s) => (own ? undefined : Math.min(s.f - x, X - s.f, s.r - y, Y - s.r) < 0.09 ? M.logD : fr((nx >= ny ? s.r : s.f) * 3) < 0.1 ? M.logD : undefined));
       pieces.push({ sp: R.finish(0, 3), x0: x, y0: y, x1: X, y1: Y, tall: true });
     }
   }

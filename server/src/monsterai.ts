@@ -32,6 +32,7 @@ import {
 import { MONSTER_ECOLOGY, type CollisionWorld } from '../../shared/index';
 import { isBossKind, monsterHitsPlayer } from './combat';
 import { eliteDashBusy, tryEliteDash } from './eliteDash';
+import { isHostileTo } from './hostility';
 import { alertPackmates, cancelTraits, traitBusy, traitEngage } from './monsterAiTraits';
 import type { Game } from './game';
 import { PHASE_2, PHASE_3 } from './bossPhases';
@@ -316,6 +317,7 @@ export function openWorldHost(game: Game): Host {
     separated: () => false,
     canHit: (m, p) =>
       canBeTargeted(p, m, game.world.simTime) &&
+      isHostileTo(m, p, game.world.simTime) &&
       !p.dungeon &&
       !!game.sessionOf(p.key)?.inWorld &&
       (!!m.raidCoreId || !mobs.isSheltered(p)),
@@ -515,7 +517,7 @@ export function archetypeEngage(host: Host, m: Monster, target: Player, dist: nu
   const beh = behaviorOf(m.kind);
   const separated = host.separated(m, target);
   if (!separated && tryEliteDash(host, m, target, dist)) return true; // agent W: elite / champion dash (eliteDash.ts)
-  if (!separated && traitEngage(host, m, target, dist)) return true; // bestiary: burrow, charge, heal, flee (monsterAiTraits.ts)
+  if (!separated && traitEngage(host, m, target, dist, dt)) return true; // bestiary: burrow, charge, heal, flee (monsterAiTraits.ts)
 
   // A burrower's slam is its eruption (monsterAiTraits.ts), not a slam from where it stands.
   if (def.slam && !separated && !def.burrow) {

@@ -27,6 +27,7 @@ import {
   houseLayout,
   houseRoom,
   houseStairs,
+  layerAt,
   parseRoom,
   siteRoom,
   type HouseRight,
@@ -162,6 +163,25 @@ export class RoomSystem implements RoomSystemLike {
     return { id: roomId, zone: zoneOfRoom(roomId), kind: 'site', map, outside: { x: site.apron.x + 0.5, y: site.apron.y + 0.5 }, exit: { ...plan.exit }, site, plan };
   }
 
+  /** A room that is no building (a trial of the gods, godTrials.ts): made for one occasion, dropped with forget(). */
+  register(id: string, outside: { x: number; y: number }, plan: SiteRoomPlan, site: { name: string; x: number; y: number }): RoomInfo {
+    const map = new RoomMapImpl(plan.w, plan.h, plan.terrain, () => 0, function* () {
+      for (const pr of plan.props) if (pr.solid) for (let y = pr.y; y < pr.y + pr.h; y++) for (let x = pr.x; x < pr.x + pr.w; x++) yield { x, y };
+    });
+    const b = { id, loc: '', purpose: 'training', name: site.name, x: Math.floor(site.x), y: Math.floor(site.y), w: 1, h: 1, side: 'S', door: { x: 0, y: 0 }, apron: { x: 0, y: 0 }, look: 0, style: 'divine' } as unknown as SiteBuilding;
+    const info: RoomInfo = { id, zone: zoneOfRoom(id), kind: 'site', map, outside, exit: { ...plan.exit }, site: b, plan };
+    this.rooms.set(id, info);
+    this.zones.set(info.zone, info);
+    this.game.dungeons.addRoom(info);
+    return info;
+  }
+
+  forget(id: string): void {
+    this.rooms.delete(id);
+    this.zones.delete(zoneOfRoom(id));
+    this.game.dungeons.dropRoom(zoneOfRoom(id));
+  }
+
   roomOf(p: Player): RoomInfo | null {
     return p.dungeon ? this.get(p.dungeon.id) : null;
   }
@@ -238,6 +258,8 @@ export class RoomSystem implements RoomSystemLike {
       light: plan!.light,
       site: site!.id,
       purpose: site!.purpose,
+      style: site!.style,
+      layer: layerAt(site!.x, site!.y) ?? undefined,
     };
   }
 
@@ -252,8 +274,8 @@ export class RoomSystem implements RoomSystemLike {
 
   // ---------------------------------------------------------------- Moving between maps
 
-  /** Everything that ends when a player changes maps. */
-  private leaveMap(p: Player): void {
+  /** Everything that ends when a player changes maps (layers.ts too). */
+  leaveMap(p: Player): void {
     const game = this.game;
     game.trades.cancelForMove(p.key);
     const s = game.sessionOf(p.key);

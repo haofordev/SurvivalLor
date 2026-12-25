@@ -39,6 +39,8 @@ export interface Exterior {
 
 /** Tiles beyond the screen where building pictures are painted ahead of time. */
 const AHEAD = 9;
+/** Tallest picture above its footprint, view units (palaces). */
+const TALL = 7.5;
 const MASK_SCALE = 0.5;
 /** Opacity of a building that hides the own player. */
 const HIDDEN_ALPHA = 0.32;
@@ -74,8 +76,8 @@ export class ExteriorLayer {
       const rx = ((bw + bh) / 4 + 0.8) * s;
       const ry = ((bw + bh) / 8 + 0.6) * s;
       const m = AHEAD * 0.5 * s;
-      if (cx + rx < -m || cx - rx > cw + m || cy + ry < -m || cy - ry - 5 * s > ch + m) return;
-      const seen = cx + rx > 0 && cx - rx < cw && cy + ry > 0 && cy - ry - 5 * s < ch;
+      if (cx + rx < -m || cx - rx > cw + m || cy + ry < -m || cy - ry - TALL * s > ch + m) return;
+      const seen = cx + rx > 0 && cx - rx < cw && cy + ry > 0 && cy - ry - TALL * s < ch;
       let sp: ExteriorSprite | null;
       if (core) sp = houseSprite(houseLevel(core.lvl), core.hp / Math.max(1, core.maxHp), !!core.breached, seen);
       else sp = siteSprite(site!, ZONES[zoneOfTile(w, x, y)].palette, CITY.has(locKind(site!.loc) ?? 'village'), seen);

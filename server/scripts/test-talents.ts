@@ -8,6 +8,7 @@
  *   VERBOSE=1 npx tsx scripts/test-talents.ts
  */
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
@@ -305,7 +306,7 @@ function testSeed(seed: number): void {
     reset(A.p, { scholar: 'SS' });
     hooks.setTalentRandom(() => 0);
     assert(scaledXp(A.p, 100) === 132, `scaled ${scaledXp(A.p, 100)}`);
-    const wand = hooks.xpGainMult({ eff: A.p.eff, power: { ...A.p.power, mods: { xp: CLASSES.wanderer.passive.mods!.xp } } });
+    const wand = hooks.xpGainMult({ look: A.p.look, eff: A.p.eff, power: { ...A.p.power, mods: { xp: CLASSES.wanderer.passive.mods!.xp } } });
     assert(near(wand, 1.32 * (1 + CLASSES.wanderer.passive.mods!.xp!)), `wanderer ${wand}`);
     const lvl = A.p.level;
     const xp0 = A.p.xp;

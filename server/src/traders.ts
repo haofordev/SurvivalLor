@@ -5,7 +5,7 @@
  *   restocks keep fractions); clients see whole units. Saved as WorldExtras.traders ({ [npcId]: { [item]: stock } }).
  * - tick(dt) runs inside Game.step, so restocking only happens in active world time.
  * - C2S traderOpen / shopBuy / shopSell need the player within NPC_TALK_RANGE (+ slack) of the trader.
- * - Buying: shopBuyMult talent × (1 − relDiscount(points with this trader)); the client computes the same (S2C social).
+ * - Prices: factions.ts buyMult / sellMult (talents, friendship, reputation, race), sent with the view.
  * - Sessions with an open trader panel get S2C trader again after any trade there, and after restocks (at most every
  *   TRADER_REFRESH_SEC when the whole-unit stock changed). Out of range = no more updates.
  */
@@ -24,7 +24,10 @@ import {
   traderBuyTotal,
   traderGoods,
   outpostGoods,
-  relDiscount,
+  FACTIONS,
+  REP_RANKS,
+  cityGoods,
+  folkGoods,
   zoneAt,
   traderRestock,
   traderSellTotal,
@@ -45,6 +48,9 @@ import { isInt, isItemId } from './util';
 const RANGE_SLACK = 0.5;
 
 type Msg = Record<string, unknown>;
+
+/** Settlements whose trader sells the specialties of its people. */
+const FOLK_PLACES = new Set<string>(['capital', 'town', 'village']);
 
 interface TraderInfo {
   site: NpcSite;
@@ -93,8 +99,13 @@ export class TraderSystem {
       const loc = a.locationById.get(n.loc);
       const region: RegionId = loc?.region ?? 'wild';
       // Rework phase 5: an outpost's trader sells its zone's ward and supplies and buys the zone material.
+      const faction = this.game.factions.ofNpc(n);
+      const zone = zoneAt(n.x, n.y, this.game.world.w, this.game.world.h);
       const goods =
-        loc?.kind === 'outpost' ? outpostGoods(zoneAt(loc.x, loc.y, this.game.world.w, this.game.world.h)) : traderGoods(region, loc?.kind === 'town');
+        loc?.kind === 'outpost' ? outpostGoods(zone)
+        : faction && faction !== 'kingdom' ? cityGoods(zone, loc?.kind === 'capital')
+        : traderGoods(region, loc?.kind === 'town' || loc?.kind === 'capital');
+      if (faction && loc && FOLK_PLACES.has(loc.kind)) goods.push(...folkGoods(faction).filter((g) => !goods.some((o) => o.item === g.item)));
       out.set(n.id, { site: n, region, locName: loc?.name ?? '', goods });
       const saved = this.saved[n.id] ?? {};
       const m = new Map<ItemId, number>();
@@ -125,6 +136,28 @@ export class TraderSystem {
     this.stock.get(npc)?.set(item, Math.max(0, n));
   }
 
+  /** A caravan arrived (caravans.ts): its goods go on the shelves, up to TRADER_OVERSTOCK × max. */
+  deliver(npc: string, goods: { item: ItemId; qty: number }[]): void {
+    const info = this.info(npc);
+    const m = this.stock.get(npc);
+    if (!info || !m) return;
+    for (const { item, qty } of goods) {
+      const g = this.good(info, item);
+      const cur = m.get(item) ?? 0;
+      if (g && qty > 0) m.set(item, Math.max(cur, Math.min(g.max * TRADER_OVERSTOCK, cur + qty)));
+    }
+    this.pushViewers(npc);
+  }
+
+  /** A caravan to this trader was robbed: `share` of every good is missing. */
+  plunder(npc: string, share: number): void {
+    this.traders();
+    const m = this.stock.get(npc);
+    if (!m) return;
+    for (const [item, n] of m) m.set(item, n * (1 - share));
+    this.pushViewers(npc);
+  }
+
   private good(info: TraderInfo, item: ItemId): TraderGood | undefined {
     return info.goods.find((g) => g.item === item);
   }
@@ -149,20 +182,23 @@ export class TraderSystem {
 
   private entries(info: TraderInfo): TraderStockEntry[] {
     const m = this.stock.get(info.site.id)!;
-    return info.goods.map((g) => ({ item: g.item, stock: Math.floor(m.get(g.item) ?? 0), max: g.max }));
+    return info.goods.map((g) => ({ item: g.item, stock: Math.floor(m.get(g.item) ?? 0), max: g.max, ...(g.rank ? { rank: g.rank } : {}), ...(g.noBuy ? { noBuy: true as const } : {}) }));
   }
 
-  view(info: TraderInfo): Extract<S2C, { t: 'trader' }> {
-    return { t: 'trader', npc: info.site.id, name: info.site.name, region: info.region, locName: info.locName, stock: this.entries(info) };
+  view(info: TraderInfo, p: Player): Extract<S2C, { t: 'trader' }> {
+    const { factions } = this.game;
+    return { t: 'trader', npc: info.site.id, name: info.site.name, region: info.region, locName: info.locName, stock: this.entries(info), buy: factions.buyMult(p, info.site), sell: factions.sellMult(p, info.site) };
   }
 
-  private sig(info: TraderInfo): string {
-    return this.entries(info).map((e) => e.stock).join(',');
+  private sig(info: TraderInfo, p: Player): string {
+    const { factions } = this.game;
+    return `${factions.buyMult(p, info.site)}/${factions.sellMult(p, info.site)}/${this.entries(info).map((e) => e.stock).join(',')}`;
   }
 
   private sendView(s: Session, info: TraderInfo): void {
-    this.viewers.set(s, { npc: info.site.id, sig: this.sig(info) });
-    this.game.send(s, this.view(info));
+    if (!s.player) return;
+    this.viewers.set(s, { npc: info.site.id, sig: this.sig(info, s.player) });
+    this.game.send(s, this.view(info, s.player));
   }
 
   /** Re-send the view of trader `npc` to every session that has it open and is still in range. */
@@ -225,12 +261,18 @@ export class TraderSystem {
     const stock = this.stock.get(info.site.id)!;
     const have = Math.floor(stock.get(t.item) ?? 0);
     const d = ITEMS[t.item];
+    const f = t.good.rank && this.game.factions.ofNpc(info.site);
+    const need = f && REP_RANKS.find((r) => r.id === t.good.rank);
+    if (f && need && this.game.factions.rep(p, f) < need.at) {
+      this.game.toast(s, `${FACTIONS[f].icon} Chỉ bán cho người ${need.icon} ${need.name} với ${FACTIONS[f].name}`, 'error');
+      return;
+    }
     if (have < t.qty) {
       this.game.toast(s, have > 0 ? `${info.site.name} chỉ còn ${have} ${d.icon} ${d.name}` : `${info.site.name} đã hết ${d.icon} ${d.name}, chờ hàng về`, 'error');
       this.sendView(s, info);
       return;
     }
-    const cost = traderBuyTotal(t.base, stock.get(t.item)!, t.good.max, t.qty, (p.eff.shopBuyMult ?? 1) * (1 - relDiscount(this.game.social.points(p, info.site.id))));
+    const cost = traderBuyTotal(t.base, stock.get(t.item)!, t.good.max, t.qty, this.game.factions.buyMult(p, info.site));
     const coins = countItem(p.inv, 'coin');
     if (coins < cost) {
       this.game.toast(s, `Không đủ xu: cần ${cost} 🟡, bạn có ${coins} 🟡`, 'error');
@@ -246,6 +288,7 @@ export class TraderSystem {
     p.inv.splice(0, p.inv.length, ...next);
     stock.set(t.item, stock.get(t.item)! - t.qty);
     this.game.toast(s, `Đã mua ${t.qty} ${d.icon} ${d.name} (−${cost} 🟡)`);
+    this.game.factions.onTrade(p, info.site, cost);
     log(`Trader ${info.site.name}: ${p.name} bought ${t.qty} ${t.item} for ${cost} coins`);
     this.viewers.set(s, { npc: info.site.id, sig: '' });
     this.pushViewers(info.site.id);
@@ -257,6 +300,7 @@ export class TraderSystem {
     const t = this.parse(s, info, m);
     if (!t) return;
     const d = ITEMS[t.item];
+    if (t.good.noBuy) return this.game.toast(s, `${info.site.name} chỉ bán ${d.icon} ${d.name}, không mua lại`, 'error');
     // Only plain copies: an upgraded, rare, well-made or worn piece is never sold for the plain price by accident.
     const have = countPlain(p.inv, t.item);
     if (have < t.qty) {
@@ -274,7 +318,7 @@ export class TraderSystem {
       this.game.toast(s, room > 0 ? `${info.site.name} chỉ mua thêm ${room} ${d.icon} ${d.name}` : `${info.site.name} không cần thêm ${d.icon} ${d.name}`, 'error');
       return;
     }
-    const gain = traderSellTotal(t.base, cur, t.good.max, t.qty, p.eff.shopSellMult ?? 1);
+    const gain = traderSellTotal(t.base, cur, t.good.max, t.qty, this.game.factions.sellMult(p, info.site));
     const next = cloneInventory(p.inv);
     removeItem(next, t.item, t.qty);
     if (addItem(next, 'coin', gain) > 0) {
@@ -284,6 +328,7 @@ export class TraderSystem {
     p.inv.splice(0, p.inv.length, ...next);
     stock.set(t.item, cur + t.qty);
     this.game.toast(s, `Đã bán ${t.qty} ${d.icon} ${d.name} (+${gain} 🟡)`);
+    this.game.factions.onTrade(p, info.site, gain);
     log(`Trader ${info.site.name}: ${p.name} sold ${t.qty} ${t.item} for ${gain} coins`);
     this.viewers.set(s, { npc: info.site.id, sig: '' });
     this.pushViewers(info.site.id);
@@ -311,7 +356,7 @@ export class TraderSystem {
         this.viewers.delete(s);
         continue;
       }
-      if (this.sig(info) !== v.sig) this.sendView(s, info);
+      if (this.sig(info, s.player) !== v.sig) this.sendView(s, info);
     }
   }
 

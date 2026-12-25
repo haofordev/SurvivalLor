@@ -1,0 +1,329 @@
+/* 🙏 Đức tin (ui/faith.ts); shares the list and bars of peoples.css. Also the HUD parts of the gods (ui/hud/realm.ts). */
+.fth-court {
+  padding: 6px 7px 2px;
+  line-height: 1.25;
+}
+.fth-court b {
+  display: block;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+.fth-court small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.fth-detail p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.fth-detail .fth-lore {
+  font-style: italic;
+  color: #d9cba8;
+}
+.fth-detail .fth-lead {
+  font-size: 13px;
+}
+.fth-pledge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 13px;
+}
+.fth-pledge.mine {
+  background: rgba(110, 200, 130, 0.12);
+}
+.fth-pledge.ask {
+  background: rgba(230, 170, 70, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(230, 170, 70, 0.5);
+}
+.fth-pledge.ask p {
+  font-size: 13px;
+}
+.fth-btns {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: none;
+}
+.fth-legend .fth-btns {
+  justify-content: space-between;
+  margin-top: 5px;
+}
+.fth-legend {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(150, 120, 230, 0.12);
+}
+.fth-trial-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 112px;
+  gap: 12px;
+  padding: 8px 10px;
+  margin-bottom: 5px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  align-items: start;
+}
+.fth-trial-row:not(.done) .fth-bico {
+  filter: grayscale(0.9);
+  opacity: 0.6;
+}
+.fth-trial-row.active {
+  background: rgba(240, 200, 90, 0.14);
+}
+.fth-bless {
+  display: flex;
+  gap: 8px;
+}
+.fth-bico {
+  font-family: var(--emoji);
+  font-size: 24px;
+  line-height: 1.1;
+}
+.fth-ask p {
+  color: #d2c8b2;
+}
+.fth-tn {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.fth-needs span {
+  margin-right: 8px;
+}
+.fth-needs .ok { color: var(--ok); }
+.fth-needs .no { color: #f0a090; }
+.fth-act {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: center;
+}
+.fth-why {
+  color: #f0b8a0;
+  font-size: 11.5px;
+}
+.fth-using {
+  color: #ffe08a;
+  font-weight: 700;
+  font-size: 12.5px;
+}
+.fth-deeds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 22px;
+  font-size: 12.5px;
+}
+.fth-detail .fth-taboo {
+  color: #f0b0a0;
+  margin-top: 6px;
+}
+.fth-seal {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(150, 90, 180, 0.12);
+}
+.fth-seal.done {
+  background: rgba(110, 200, 130, 0.1);
+}
+.fth-seal .ppl-track i {
+  background: linear-gradient(#cf9cff, #7a4ab0);
+}
+.fth-give {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 12.5px;
+}
+.fth-need {
+  display: inline-block;
+  margin-right: 10px;
+  white-space: nowrap;
+}
+.fth-need.no { opacity: 0.6; }
+.fth-ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* ---- HUD: breath, corruption, the running trial (above the action dock) */
+.hud .rl {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.hud .rl-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 230px;
+  max-width: 62cqw;
+  padding: 3px 10px 3px 6px;
+  border-radius: 999px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: auto;
+  cursor: help;
+}
+.hud .rl-bar.hidden,
+.hud .rl-trial.hidden {
+  display: none;
+}
+.hud .rl-ico {
+  font-family: var(--emoji);
+  font-size: 14px;
+}
+.hud .rl-track {
+  position: relative;
+  flex: 1;
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.hud .rl-track i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(#8adcff, #2f8fd0);
+  transition: width 0.25s linear;
+}
+.hud .rl-corrupt .rl-track i {
+  background: linear-gradient(#d08aff, #6a2f9a);
+}
+.hud .rl-num {
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.hud .rl-bar.low {
+  border-color: rgba(255, 90, 70, 0.85);
+  color: #ffc4b8;
+  animation: lowpulse 0.9s ease-in-out infinite alternate;
+}
+.hud .rl-breath.low .rl-track i {
+  background: linear-gradient(#ff9a8a, #d0402f);
+}
+.hud .rl-trial {
+  width: min(420px, 92cqw);
+  padding: 7px 12px 8px;
+  text-align: center;
+}
+.hud .rl-trial h5 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 12px;
+  color: var(--gc, #ffe08a);
+}
+.hud .rl-trial p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.hud .rl-clock.low { color: var(--c-bad); }
+.hud .rl-gauge {
+  position: relative;
+  height: 16px;
+  margin-top: 6px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  font-size: 11px;
+}
+.hud .rl-gauge i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--gc, #ffe08a);
+  opacity: 0.75;
+}
+.hud .rl-gauge em {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(120, 230, 140, 0.35);
+  box-shadow: inset 1px 0 #8ff0a0, inset -1px 0 #8ff0a0;
+}
+.hud .rl-gauge b {
+  position: relative;
+  line-height: 16px;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+}
+.hud[data-mode='craft'] .rl-trial,
+.hud[data-mode='dialogue'] .rl-trial {
+  display: none;
+}
+
+/* The blessing beside the skills. */
+.hud .dock-skills {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.hud .skill-slot.bless {
+  border-radius: 14px;
+  border-color: var(--gc, #ffe08a);
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--gc, #ffe08a) 45%, #20202c), rgba(22, 20, 28, 0.94));
+}
+.hud .skill-slot.bless.hidden {
+  display: none;
+}
+.hud .skill-slot.bless.running {
+  box-shadow: 0 0 10px 1px var(--gc, #ffe08a);
+}
+.tc-btn.tc-bless {
+  position: relative;
+  border-color: rgba(255, 224, 138, 0.8);
+}
+.tc-btn.tc-bless.hidden {
+  display: none;
+}
+.trial-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+@media (max-width: 700px) {
+  .fth-court {
+    flex: none;
+    width: 62px;
+    align-self: center;
+    padding: 0 2px;
+  }
+  .fth-court b {
+    font-size: 10.5px;
+  }
+  .fth-court small {
+    display: none;
+  }
+  .fth-trial-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .fth-deeds {
+    grid-template-columns: 1fr;
+  }
+  .fth-pledge,
+  .fth-give {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .fth-pledge .fth-btns {
+    justify-content: flex-end;
+  }
+}

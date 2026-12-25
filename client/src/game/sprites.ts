@@ -70,19 +70,21 @@ function teardrop(g: G, x: number, y: number, w: number, h: number): void {
 }
 
 /** Flickering flame whose base is at (x, y), in tile units. */
-export function drawFlame(g: G, x: number, y: number, size: number, now: number, seed: number): void {
+/** `rgb` = colour of the fire ("r,g,b"); missing = orange. */
+export function drawFlame(g: G, x: number, y: number, size: number, now: number, seed: number, rgb = ''): void {
   const f1 = Math.sin(now * 0.017 + seed);
   const f2 = Math.sin(now * 0.029 + seed * 2.3);
   const h = size * (1 + 0.13 * f1 + 0.07 * f2);
   const w = size * 0.42 * (1 + 0.08 * f2);
   const sway = size * 0.06 * Math.sin(now * 0.011 + seed * 0.7);
-  g.fillStyle = 'rgba(255,100,25,0.9)';
+  const own = rgb ? rgb.split(',').map(Number) : null;
+  g.fillStyle = own ? `rgba(${own.map((v) => Math.round(v * 0.72)).join(',')},0.9)` : 'rgba(255,100,25,0.9)';
   teardrop(g, x + sway, y, w, h);
   g.fill();
-  g.fillStyle = 'rgba(255,180,50,0.95)';
+  g.fillStyle = own ? `rgba(${rgb},0.95)` : 'rgba(255,180,50,0.95)';
   teardrop(g, x + sway * 0.6, y + h * 0.04, w * 0.66, h * 0.7);
   g.fill();
-  g.fillStyle = 'rgba(255,245,200,0.95)';
+  g.fillStyle = own ? `rgba(${own.map((v) => Math.round(v + (255 - v) * 0.75)).join(',')},0.95)` : 'rgba(255,245,200,0.95)';
   teardrop(g, x + sway * 0.3, y + h * 0.06, w * 0.33, h * 0.38);
   g.fill();
 }

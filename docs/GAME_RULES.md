@@ -1195,6 +1195,9 @@ Cầm vũ khí nào là có kỹ năng của loại đó, không cần cuộn, k
 | Con lăn chuột | Zoom 8–18 ô ngang |
 | Y | Sổ quái |
 | U | Quan hệ với NPC |
+| , | Các tộc: danh tiếng, giá, quan hệ giữa các thế lực |
+| . | Đức tin: các vị thần, ân sủng, phước lành |
+| ` | Dùng phước lành |
 | ☰ (góc trên phải) | Menu mọi bảng theo nhóm; 📌 ghim tối đa 6 bảng; 🖥️ Giao diện HUD |
 | Esc | Đóng menu, rồi đóng bảng |
 
@@ -1272,7 +1275,7 @@ Luật ở đầu `shared/npcSocial.ts`; phần xử lý ở `server/src/social.
 - Không tặng được xu, dụng cụ, trang bị, đồ gắn nhân vật, nhẫn ước hẹn.
 - **Hẹn hò:** chỉ với NPC trẻ và một số người trung niên; mỗi người chơi một người yêu một lúc.
   - Thổ lộ: Bạn thân + 1 💐 Bó hoa (5 thảo dược, 3 sợi, 1 vải; Bàn chế tạo).
-  - Buổi hẹn, 2 ngày một lần: đi dạo (miễn phí), ăn tối (40 xu), ngắm sao (1 trà thảo dược, chỉ ban đêm), câu cá (1 nước quả). Có 3 cảnh, mỗi cảnh chọn 1 trong 3 câu: hợp tính 12 điểm, thường 6, trái tính 1; cả ba hợp tính thêm 10. Đi xa, đánh nhau, có báo động hoặc 3 phút không trả lời thì buổi hẹn dở dang.
+  - Buổi hẹn, 2 ngày một lần: đi dạo (miễn phí), ăn tối (40 xu), ngắm sao (1 trà thảo dược, chỉ ban đêm, nơi thấy trời sao), câu cá (1 nước quả, chỉ trên mặt đất). Có 3 cảnh, mỗi cảnh chọn 1 trong 3 câu: hợp tính 12 điểm, thường 6, trái tính 1; cả ba hợp tính thêm 10. Đi xa, đánh nhau, có báo động hoặc 3 phút không trả lời thì buổi hẹn dở dang.
   - Ngỏ lời ước hẹn: Tri kỷ + 3 buổi hẹn + 1 💞 Nhẫn ước hẹn (4 thỏi đồng, 1 di vật, 200 xu; Bàn kim hoàn).
   - Người yêu mỗi ngày quan tâm một lần: đầy máu, No đủ chất 10 phút.
   - Quay về làm bạn: điểm còn 100, số buổi hẹn về 0.
@@ -1288,6 +1291,201 @@ Luật ở đầu `shared/npcSocial.ts`; phần xử lý ở `server/src/social.
 
 - Bảng 💞 Quan hệ (phím U): mọi người đã gặp, mức thân, món họ thích đã biết.
 - **Chân dung:** ảnh trong `client/src/portraits/` (yêu cầu ở `docs/PORTRAITS.md`); nghề chưa có ảnh thì vẽ bằng code.
+
+## 34. Nhiệm vụ của các thế lực
+
+Luật ở đầu `server/src/raceQuests.ts`; nội dung ở `raceQuestData.ts`; điểm danh tiếng ở `shared/factions.ts`.
+
+- Khoảng 200 nhiệm vụ của 12 thế lực, gắn với nơi thật trên bản đồ. Cần cấp nhân vật bằng cổng của vùng.
+
+| Loại | Ai giao | Danh tiếng | Ghi chú |
+|---|---|---|---|
+| Theo vùng (9 mỗi thế lực, 3 mức) | dân thành và làng | 25 / 30 / 40 | mức 1 cần Trung lập, mức 2 Thân thiện, mức 3 Được kính trọng |
+| ✨ Câu chuyện thủ đô (5 bước) | người đứng đầu, trong cung | 40 mỗi bước, bước cuối 80 | không tính vào giới hạn 5 nhiệm vụ; bước 3 và bước cuối cho bản thiết kế của tộc, bước cuối thêm 2 di vật |
+| 🕊️ Chuộc lỗi | sứ giả, ngoài cổng thành | 60 | ai cũng nhận được; danh tiếng dưới 0 thì nhận lại được, từ lần hai chỉ trả danh tiếng |
+| Đồng minh | dân của một tộc, trả cho sứ giả tộc kia | 25 cho cả hai | |
+| ⚖️ Tranh chấp (mỗi cặp đối địch một cái) | sứ giả của cả hai bên | bên được trao +40, bên kia −30 | làm xong mới chọn trao cho ai, một lần duy nhất |
+
+- Nhiệm vụ đưa thư trả cho người nhận. Nhiệm vụ sửa chữa: mang đủ vật liệu tới nơi thì tự dùng.
+- Nhiệm vụ phụ thường cho 10 danh tiếng với tộc của người giao, nhiệm vụ tiền đồn 25.
+- Giúp một tộc thì tộc đối địch bớt thiện cảm, nhưng không bao giờ tụt dưới Trung lập vì chuyện đó: chỉ chọn phe trong tranh chấp mới có thể làm một thành đóng cửa với mình.
+- Sứ giả luôn ở ngoài cổng thành, ngày cũng như đêm.
+
+## 35. Ngoại giao, đoàn buôn, giao tranh
+
+Luật ở `server/src/diplomacy.ts`, `caravans.ts`, `skirmish.ts`, `travellers.ts`.
+
+### Căng thẳng
+
+- Mỗi cặp tộc đối địch (12 cặp) có mức căng thẳng 0–100, xem ở bảng Các tộc, mục "Thế cục". Thế giới mới bắt đầu ở 30–60, mỗi ngày tự đổi từ −2 đến +10. Lưu cùng thế giới.
+
+| Việc | Căng thẳng |
+|---|---|
+| Đoàn buôn bị cướp | +8 đến +10 |
+| Người chơi giúp đoàn buôn thắng cướp | −6 |
+| Đoàn buôn tới nơi yên ổn | −1 |
+| Hạ một tên phản loạn | −0,5 với mọi cặp của tộc nó |
+| Nhiệm vụ của các thế lực | theo nhiệm vụ |
+
+- Từ 70 là "căng thẳng", báo trong tin thế giới.
+- **Về 0: đình chiến** 3 ngày. Thương nhân của hai tộc bán rẻ hơn 8%, đoàn buôn và khách của hai bên qua lại được. Hết hạn thì về 25.
+- **Lên 100: giao tranh biên giới.** Mỗi lúc chỉ một trận. Cần có người online đủ cấp cổng của vùng đó; quá một ngày không có ai thì hai bên rút quân, về 60.
+
+### Đoàn buôn 🐪
+
+- Tối đa 2 đoàn một lúc, cứ 4–7 phút một đoàn, đi bộ giữa thương nhân của hai tộc không đối địch (hoặc đang đình chiến). Gồm trưởng đoàn, phu khuân vác, 2 hộ vệ. Hiện trên bản đồ kèm thời gian tới nơi; đi qua gần ai thì báo cho người đó, trừ khi tộc ấy không tin họ. Bấm F để hỏi họ đi đâu, chở gì.
+- Tới nơi: hàng lên kệ của thương nhân ở đó, tới gấp đôi mức kho.
+- **Bị chặn đường** (75% số chuyến, ở khoảng 35–75% quãng đường, không gần nhà hay khu dân cư): 3–6 tên phản loạn của một tộc đối địch, cấp theo nơi đó. Không ai hạ hết thì chúng bỏ đi sau 3 phút. Không có người chơi trong 45 ô thì 30% mất hàng; bỏ đi giữa trận thì 50%.
+- **Mất hàng:** kho của thương nhân nơi đến hụt 25%.
+- **Thưởng** một lần mỗi chuyến, xu và XP theo cấp nơi đó:
+  - góp ít nhất 10% máu bọn cướp: nhận ngay khi thắng, +15 danh tiếng với tộc của đoàn;
+  - đi cùng trong 14 ô ít nhất 90 giây (đường ngắn: 35% thời gian đi): nhận khi tới nơi, 60% số thưởng, +8 danh tiếng. Băng bó cho người trong đoàn tính như đi cùng thêm 30 giây.
+- Người trong đoàn hết máu thì gục, cứu được bằng băng gạc hay thuốc. Khởi động lại server thì đoàn đang đi mất.
+
+### Giao tranh biên giới ⚔️
+
+- Nơi đất của tộc này giáp tộc kia, bãi trống, cách nhà và khu dân cư. Mỗi bên 4 lính tuần, thêm 2–3 tên phản loạn của mỗi tộc đánh cả hai bên. Kéo dài tối đa 8 phút; không có ai ở gần thì trận đứng yên, chỉ đồng hồ chạy. Người chơi không đánh được lính.
+- **Đứng về một phía:** bấm F vào lính của bên đó. Cần danh tiếng Trung lập trở lên, chọn rồi không đổi. Mỗi người ở trong 22 ô làm lính bên mình đánh mạnh và chịu đòn tốt hơn 50% (tối đa 2 người).
+
+| Kết thúc | Khi nào | Căng thẳng | Ai được thưởng |
+|---|---|---|---|
+| Giảng hòa | hạ hết phản loạn, không ai chọn phe | 25 | góp ít nhất 10%: xu, XP, +15 danh tiếng cả hai tộc |
+| Một bên thắng | bên kia gục hết | 50 | người đứng về bên thắng ít nhất 40 giây: xu, XP, +20 bên mình, −12 bên kia. Bên thua: 40% số thưởng, +5 và −12 |
+| Hòa | hết giờ, hoặc hai bên cùng gục | 60 | như bên thua |
+
+- Ai không chọn phe mà góp ít nhất 10% vào việc hạ phản loạn thì khi không giảng hòa được 60% số thưởng, +5 danh tiếng mỗi tộc.
+
+### Khách ở thành phố khác
+
+- Tối đa 8 NPC sang ở nhờ quán trọ của thủ phủ hoặc thị trấn tộc khác 2–4 ngày, mỗi nơi 2 người. Họ kể chuyện nơi đang ở; dịch vụ của họ nghỉ tới khi về. Họ chỉ đi và về khi không có người chơi ở gần hai nơi.
+- Không bao giờ đi: lính gác, thương nhân, thầy thuốc, thợ rèn, người giao nhiệm vụ, chủ quán, già làng, thuyền trưởng, sứ giả, người đứng đầu, người yêu của người chơi, người đang cho mượn xưởng.
+
+## 36. Các vị thần
+
+Luật ở đầu `shared/gods.ts`, `shared/trials.ts`; server `gods.ts`, `blessings.ts`, `godTrials.ts`, `godTrialList.ts`.
+
+- **Theo một vị thần:** từ cấp 12, ở miếu của vị thần đó hoặc bàn thờ trong đền (đứng trong 3 ô). Mỗi lúc một vị. Rời đi thì giữ một phần ba ơn thần, còn các thử thách đã qua thì giữ nguyên. Mất hết khi chết (permadeath).
+- **Ơn thần** 0–1000, từ việc vị thần ấy quý, tối đa 80 mỗi ngày (vị thần không theo: 20). Làm điều cấm kỵ thì mất ơn.
+- **Thử thách:** mỗi vị ba thử thách, ở 150 / 450 / 900 ơn thần và cấp 15 / 40 / 75, bắt đầu ở đền, cần 10 giây không đánh nhau. Chơi một mình trong phòng riêng, không chết được: thua thì ra ngoài, máu, trạng thái, độ bền, mũi tên trở lại như trước, 60 giây sau thử lại. Sát thương trong đó tính theo phần máu của mình nên trang bị không quyết định. Thắng: 600 / 2.500 / 8.000 XP, 4 / 10 / 20 tinh hoa và một phước lành.
+- **Phước lành:** mỗi lúc dùng một cái, đổi ở đền thờ, dùng bằng phím phước lành.
+
+| Thần | Triều | Quý (ơn mỗi lần) | Kỵ |
+|---|---|---|---|
+| ☀️ Solara, Nữ thần Bình Minh | Bình Minh | hạ xác sống 2, sống qua đêm 25, giữ khu dân cư 30, chữa người khác 3 | bỏ mặc NPC gục (−20) |
+| 🌊 Thalor, Thần Thủy Triều | Bình Minh | câu cá 4, lặn 10, hạ quái biển 2, tìm nơi mới 8 | không |
+| 🌿 Sylvara, Mẹ Rừng | Bình Minh | gieo hạt 2, thu hoạch 4, chữa bệnh 6, cứu NPC gục 15 | giết thú hiền (−5) |
+| ⚒️ Durgrim, Thần Lò Rèn | Bình Minh | rèn đồ 5, đào hết mạch đá 1, sửa 3, hạ tinh anh 4 | bỏ nhiệm vụ (−25) |
+| 🌙 Nyxara, Nữ thần Đêm | Hoàng Hôn | hạ quái ban đêm 2, mở rương 6, tìm nơi mới 8, sống qua đêm 10 | không |
+| ⚡ Vaelor, Thần Bão Tố | Hoàng Hôn | hạ tinh anh 6, hạ boss 30, đi 100 ô 1 | chết trước boss (−40) |
+| 🕯️ Morrigan, Người Đưa Lối | Hoàng Hôn | hạ xác sống 2, hạ quỷ 2, cứu NPC gục 15, giữ khu dân cư 15 | bỏ mặc NPC gục (−20) |
+| 🐍 Ssethis, Mẹ Rắn | Hoàng Hôn | pha thuốc 5, chữa bệnh 4, hạ tinh anh 4, thu hoạch 1 | bỏ nhiệm vụ (−25) |
+
+| Thần | Thử thách → phước lành (hồi) |
+|---|---|
+| Solara | 1. Giữ Lửa → 🏮 **Đèn Mặt Trời** (tự có): Mình tỏa sáng 6 ô, xua cả vùng tối; quái bóng tối không ẩn thân được trong vùng sáng.<br>2. Đoàn Hành Hương → 🔆 **Vòng Bình Minh** (3 phút): Dựng một vòng sáng 5 giây: quái thường không bước vào được.<br>3. Tia Sáng Đầu Tiên → 🌅 **Bình Minh Thứ Hai** (60 phút): Một đòn đáng lẽ giết mình thì còn 1 máu và quái quanh mình bị đẩy lùi. |
+| Thalor | 1. Cuộc Đua Dòng Chảy → 💧 **Hơi Thở Thủy Triều** (tự có): Hạ quái dưới nước trả lại 15 giây không khí.<br>2. Nhịp Triều → 👣 **Đi Trên Nước** (tự có): Đi bộ trên nước sâu không cần thuyền (không qua được vùng khóa).<br>3. Trái Tim Vực Thẳm → 🌀 **Sóng Kéo** (60 giây): Gọi một dòng nước kéo mọi quái thường trong 6 ô về một điểm. |
+| Sylvara | 1. Khu Vườn Khát → 🦌 **Hòa Ước Muông Thú** (tự có): Thú trung lập và thú rừng không tự tấn công mình.<br>2. Lùa Nai Về Rừng → 🌱 **Bước Chân Xanh** (10 phút): Cây trong luống đất quanh mình chín ngay.<br>3. Cơn Điên Của Muông Thú → 🌳 **Đường Rễ** (15 phút): Bước vào một cây lớn và ra ở cây lớn khác đã đánh dấu. |
+| Durgrim | 1. Nhịp Búa → 🧰 **Đe Lưu Động** (10 phút): Sửa đồ của mình ở bất cứ đâu, tốn nguyên liệu như ở công trình.<br>2. Tiếng Vọng Trong Đá → ⛏️ **Nghe Quặng** (60 giây): Thấy mọi mạch quặng trong 30 ô trong 20 giây.<br>3. Chống Trời → 🧱 **Tường Đá Thánh** (90 giây): Dựng một bức tường 5 ô trong 10 giây. |
+| Nyxara | 1. Lối Đi Không Tiếng → 👤 **Màn Đêm** (tự có): Ban đêm và trong bóng tối, quái chỉ nhận ra mình khi còn cách nửa tầm.<br>2. Ký Ức Của Nến → 👁️ **Mắt Bí Mật** (2 phút): Hiện rương, ghi chép và lối ẩn trong 25 ô.<br>3. Ba Pho Tượng → 🌑 **Bước Bóng** (20 giây): Dịch chuyển tới bóng của một mục tiêu trong 7 ô. |
+| Vaelor | 1. Đấu Trong Bão → 💨 **Lướt Bão** (12 giây): Lao 4 ô, xuyên qua quái.<br>2. Mắt Bão → 🎯 **Thách Đấu** (45 giây): Thách một quái: trong 15 giây nó chỉ đánh mình và mọi quái khác lờ mình đi.<br>3. Dẫn Sét → 🌩️ **Cơn Giận Trời** (2 phút): Đánh dấu một vùng, 2 giây sau sét đánh xuống. |
+| Morrigan | 1. Hồn Bước Theo Sau → 📜 **Lời Cuối** (tự có): Quái tinh anh hạ được để lại lời trăng trối: chỉ một nơi ẩn hoặc điểm yếu của boss gần nhất.<br>2. Ba Cánh Cổng → 🕊️ **Hồn Dẫn Đường** (5 phút): Gọi một hồn dẫn đường tới mục tiêu nhiệm vụ đang theo dõi.<br>3. Ngọn Nến Đời Mình → ⚰️ **Đổi Một Đoạn Đường** (30 phút): Về ngay cột dịch chuyển đã kết nối gần nhất, kể cả đang đánh nhau. |
+| Ssethis | 1. Đúng Liều → 🐍 **Lột Da** (90 giây): Xóa mọi hiệu ứng xấu, để lại một lớp da làm mồi nhử 4 giây.<br>2. Dưới Mắt Mẹ Rắn → ⚗️ **Vạc Bỏ Túi** (5 phút): Pha thuốc ở bất cứ đâu như đứng cạnh Phòng giả kim cấp cao nhất mình có.<br>3. Nọc Và Thuốc → 👁️ **Ánh Nhìn Hóa Đá** (60 giây): Quái thường đang nhìn mình trong 5 ô hóa đá 3 giây. |
+
+- **Ấn phong:** ba vị thần sa ngã (Morvath, Ishkara, Belthas) mỗi vị một ấn đã vỡ ở Thần Vực Sa Ngã. Cả server góp 120 vầng quang vỡ, 40 quả ambrosia, 20 di vật mỗi ấn (8 XP mỗi món). Dựng xong thì đất mục trong 24 ô quanh nó lành hẳn, mãi mãi.
+- **🏮 Đèn Đầu Tiên:** từ cấp 60 và đã qua một thử thách của vị thần mình theo. Nhận lời ở đền → hỏi dấu vết ở miếu của 3 vị thần triều kia → góp sức hạ một vị thần sa ngã → mang 10 quả ambrosia về đền. Triều giữ đèn: phước lành của người theo triều đó hồi nhanh hơn 25%, tới khi triều kia lấy lại. Thưởng 2.500 XP, 12 tinh hoa, 60 ơn thần.
+- Admin: đặt thần và ơn thần, cho chơi thử một thử thách, đặt phần trăm ấn phong.
+
+## 37. Chủng tộc
+
+Luật ở `shared/races.ts`. Chọn lúc tạo nhân vật (`Look.race`), không đổi được trong đời đó. Tộc nào cũng chọn được mọi lớp, mọi đồ; mỗi tộc chỉ có một năng khiếu nhỏ và danh tiếng lúc bắt đầu.
+
+| Tộc | Năng khiếu | Tác dụng |
+|---|---|---|
+| 🧑 Người | Ham học | +5% XP |
+| 🧝 Elf | Con của rừng | Hái lượm và đốn cây: 8% được thêm một đơn vị |
+| ⚒️ Người lùn | Tay búa | Đập đá và quặng: 8% được thêm một đơn vị |
+| 👺 Yêu tinh | Mặc cả | Mua của NPC rẻ hơn 5% |
+| 💧 Slime | Thân mềm | Khát chậm hơn 15% |
+| 🐲 Long nhân | Máu rồng | Ấm hơn 4 °C khi lạnh |
+| 💀 Vong nhân | Xác lạnh | Đói chậm hơn 15% |
+| 🧛 Ma cà rồng | Mắt đêm | Nhìn xa hơn 2 ô trong bóng tối |
+| 😈 Quỷ | Hồn lửa | Dung nham và bỏng đau ít hơn 20% |
+| 🐍 Lamia | Máu độc | Độc đau ít hơn 30% |
+| 🔱 Người Atlantis | Mang cá | Nín thở dưới nước lâu hơn 50% |
+
+- Thiên sứ là tộc của NPC, người chơi không chọn được.
+- Nhân vật từ thế giới bản 7 (trước khi có chủng tộc) được chọn tộc và ngoại hình lại một lần khi vào; cấp, lớp, đồ, nhà còn nguyên.
+- NPC mỗi tộc có tuổi, giờ giấc (huyết tộc và vong nhân thức ban đêm), lời nói, nhà cửa và nội thất riêng.
+
+## 38. Các tầng thế giới
+
+Luật ở đầu `shared/layers.ts`, `underwater.ts`; server `layers.ts`, `mapgenLayers.ts`. Một lưới 768 × 2048: mặt đất là 768 hàng đầu, các tầng khác nằm bên dưới. Client chỉ nhận địa hình của tầng đang đứng.
+
+| Vùng | Tầng | Cấp | Nguy hiểm | Chúa vùng |
+|---|---|---|---|---|
+| 🍄 Hang Rễ Sắt | ⛏️ Lòng đất | 15–26 |  | Đại Vương Gặm Rễ |
+| ⚒️ Đại Sảnh Lò Đá | ⛏️ Lòng đất | 24–36 |  | Rồng Đá Mù |
+| 💎 Động Pha Lê | ⛏️ Lòng đất | 28–42 | khí độc | Slime Hoàng Đế |
+| 🐍 Cung Điện Rắn | ⛏️ Lòng đất | 44–58 | khí độc | Nữ Hoàng Medusa |
+| ⚰️ Vương Quốc Hầm Mộ | 🕳️ Vực sâu | 72–86 | luôn tối | Vua Xương Vĩnh Hằng |
+| 😈 Vực Quỷ | 🕳️ Vực sâu | 78–92 | dung nham | Quỷ Vương Asmodai |
+| 🐠 Rạn San Hô | 🌊 Đáy biển | 50–60 | cần nín thở | Cua Vương Rạn |
+| 🔱 Atlantis | 🌊 Đáy biển | 58–74 | cần nín thở | Leviathan |
+| 🍃 Tán Cây Cổ | 🌳 Tán cây | 12–22 |  | Nữ Hoàng Bướm Đêm |
+| 🐉 Đỉnh Long Tích | ☁️ Tầng trời | 62–78 | không khí loãng | Long Mẫu Bão Tố |
+| ✨ Thần Giới | ✨ Thần giới | 88–100 |  | Người Gác Cổng Trời |
+| 💔 Thần Vực Sa Ngã | ✨ Thần giới | 92–100 | tha hóa | Thần Sa Ngã Morvath |
+
+- **Lối đi giữa các tầng** (cửa hang, cầu thang, thang cây, đường hầm núi, chỗ lặn, cổng phép, Cổng trời): đứng cạnh bấm F, cần đủ cấp cổng của vùng cao hơn và 5 giây không đánh nhau. Có vài lối ẩn. Cột dịch chuyển cũng đi được giữa các tầng.
+- Tầng không có trời thì không mưa, không nắng, nhiệt độ cố định, pin mặt trời không chạy, xác sống không cháy nắng. Sự kiện thế giới và xác sống săn đêm chỉ có trên mặt đất. Nhà luôn ở vùng khởi đầu.
+- Không tự xây được ở đáy biển và Thần giới.
+- **Dưới nước:** nín thở 100 giây (Đồ lặn +140, Áo choàng thủy triều +260 và bơi nhanh hơn; người Atlantis ×1,5). Đầy lại trong 4 giây ở lỗ khí, trong nhà hoặc cạnh lối đi. Hết hơi thì mất 5% máu mỗi giây. Bơi ×0,85, dòng nước đẩy đi, chạy nhanh tốn hơi ×1,6. Cung nỏ chỉ còn 60% tầm, bỏng còn một nửa, sét ×1,25.
+- **Tha hóa** (Thần Vực Sa Ngã): đứng trên đất ô uế thì tăng 1,5 mỗi giây, gần bàn tế giảm 12 mỗi giây; đầy 100 thì một Tiếng vọng rỗng cùng cấp tới săn. Nước thánh chặn được.
+
+## 39. Các tộc, thành phố và danh tiếng
+
+Luật ở đầu `shared/factions.ts`; server `factions.ts`, `cities.ts`. Bảng Các tộc: phím `,`.
+
+| Thế lực | Tộc | Thủ phủ | Đất | Đồng minh | Đối địch |
+|---|---|---|---|---|---|
+| 🏰 Vương Quốc Loài Người | Người | Vọng Thành | Rừng khởi đầu | Vương Quốc Lò Đá, Hội Đồng Tán Cây | Lãnh Địa Huyết Sắc, Triều Đình Vực Thẳm |
+| 🌳 Hội Đồng Tán Cây | Elf | Lunaril | Tán Cây Cổ, Rừng Xanh Thẳm | Vương Quốc Loài Người, Cộng Đồng Pha Lê | Liên Minh Rễ Sắt, Long Tích Hội |
+| 🍄 Liên Minh Rễ Sắt | Yêu tinh | Chợ Rễ Sắt | Hang Rễ Sắt | Triều Đình Vực Thẳm, Cộng Đồng Pha Lê | Hội Đồng Tán Cây, Vương Quốc Lò Đá |
+| ⚒️ Vương Quốc Lò Đá | Người lùn | Khazgrim | Đại Sảnh Lò Đá, Núi Đá Lở | Vương Quốc Loài Người, Long Tích Hội | Liên Minh Rễ Sắt, Triều Đình Vực Thẳm |
+| 💎 Cộng Đồng Pha Lê | Slime | Hồ Ngân | Động Pha Lê, Đầm Lầy Thì Thầm | Hội Đồng Tán Cây, Đế Chế Atlantis | Vương Quốc Lãng Quên |
+| 🦇 Lãnh Địa Huyết Sắc | Ma cà rồng | Lâu đài Valmora | Cao Nguyên Băng Giá | Vương Quốc Lãng Quên, Triều Đình Vực Thẳm | Vương Quốc Loài Người, Điện Chư Thần |
+| 🐍 Triều Đình Rắn | Lamia | Nagarath | Cung Điện Rắn, Sa Mạc Thiêu Đốt | Đế Chế Atlantis | Long Tích Hội, Điện Chư Thần |
+| 🐉 Long Tích Hội | Long nhân | Drakmar | Đỉnh Long Tích, Núi Lửa Tro Tàn | Vương Quốc Lò Đá | Hội Đồng Tán Cây, Triều Đình Rắn |
+| 💀 Vương Quốc Lãng Quên | Vong nhân | Mortwyn | Vương Quốc Hầm Mộ, Vùng Đất Bóng Tối | Lãnh Địa Huyết Sắc | Cộng Đồng Pha Lê, Điện Chư Thần |
+| 😈 Triều Đình Vực Thẳm | Quỷ | Pandemora | Vực Quỷ | Liên Minh Rễ Sắt, Lãnh Địa Huyết Sắc | Vương Quốc Loài Người, Vương Quốc Lò Đá |
+| 🔱 Đế Chế Atlantis | Người Atlantis | Atlantis | Atlantis, Rạn San Hô, Bờ Biển Vực Thẳm | Cộng Đồng Pha Lê, Triều Đình Rắn | Triều Đình Vực Thẳm |
+| ✨ Điện Chư Thần | Thiên sứ | Elysar | Thần Giới, Quần Đảo Thiên Không |  | Vương Quốc Lãng Quên, Lãnh Địa Huyết Sắc |
+
+- Mỗi thủ phủ có tường, cổng, cung điện, chợ, quán trọ, xưởng, trạm xá, thư viện, đền… đều vào được, và người đứng đầu có câu chuyện riêng (mục 34).
+- **Danh tiếng** −1000 đến 1000, riêng từng người, mất khi chết. Lúc đầu: tộc mình +150, tộc đối địch với tộc mình −50, không bao giờ dưới Trung lập.
+
+| Mức | Từ | Giá | Vào thành | Lính gác |
+|---|---|---|---|---|
+| ⚔️ Thù địch | −1000 | ×2 | không | tấn công |
+| 👁️ Dè chừng | −400 | ×1,25 | không | nhắc 8 giây rồi đưa ra cổng |
+| ⚪ Trung lập | −100 | ×1 | được | để yên |
+| 🟢 Thân thiện | 200 | ×0,95 | được | đánh giúp |
+| 🔵 Được kính trọng | 500 | ×0,9 | được | đánh giúp |
+| 🟣 Người bạn của tộc | 850 | ×0,85 | được | đánh giúp |
+
+| Việc | Điểm | Tối đa mỗi ngày |
+|---|---|---|
+| Nhiệm vụ / chuyện lớn của tộc | 25 / 80 | |
+| Hạ một tên phản loạn của tộc đó | 1 | 30 |
+| Hạ chúa vùng của họ | 40 | 80 |
+| Dọn ổ quái trên đất họ | 30 | 60 |
+| Giữ khu dân cư khi bị tấn công | 40 | 80 |
+| Buôn bán / tặng quà / sửa công trình | 1 / 2 / 3 | 10 / 6 / 15 |
+| Cống phẩm cho sứ giả | 15 | 45 |
+
+- Đồng minh của họ được thêm 25% số điểm, đối địch bị trừ 20%.
+- Mức cao mở hàng riêng và bản thiết kế của tộc ở thương nhân, nhiệm vụ khó hơn. Giá không bao giờ dưới 70% giá gốc.
+- Mỗi tộc có một **bọn phản loạn** không theo triều đình nào, luôn đánh người.
 
 ## Đã bỏ
 

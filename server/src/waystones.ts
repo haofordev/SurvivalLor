@@ -6,7 +6,7 @@
  *   (saved; a new life after permadeath starts with none). The start zone's waystone (gate 0) is free to attune.
  * - C2S waystoneTravel { to }: standing within WAYSTONE_RANGE of an attuned waystone, `to` attuned and different, out of
  *   combat WAYSTONE_COMBAT_SEC, not in a dungeon / lair, alive → pay waystoneCost(to) coins, appear next to the target
- *   waystone (findFreeSpot without a mover: never on water, a gate or a door), S2C correct + toast.
+ *   waystone (findFreeSpot without a mover: never on water, a gate or a door; layers.ts moveTo) + toast. Attuning also shows the open layer links of the zone.
  * - Interacting (E) near a waystone does not travel by itself: the client opens a picker; attune and travel are two messages.
  */
 import { ITEMS, WAYSTONE_COMBAT_SEC, WAYSTONE_RANGE, ZONES, ZONE_ORDER, countItem, removeItem, waystoneCost, zoneAt, type MapLocation, type ZoneId } from '../../shared/index';
@@ -14,7 +14,7 @@ import { sinceCombat } from './classes';
 import { atlasOf } from './explore';
 import type { Game, Session } from './game';
 import { log } from './log';
-import { findFreeSpot, type Player } from './players';
+import type { Player } from './players';
 
 export function sanitizeWaystones(raw: unknown): ZoneId[] {
   if (!Array.isArray(raw)) return [];
@@ -62,6 +62,7 @@ export function handleWaystoneAttune(game: Game, s: Session, p: Player): void {
     return;
   }
   p.waystones.push(w.zone);
+  game.layers.reveal(p, game.layers.linksOfZone(w.zone).filter((l) => !l.hidden).map((l) => l.id));
   game.toast(s, `🗿 Đã kết nối cột dịch chuyển: ${z.icon} ${z.name}`);
   log(`${p.name} attuned the ${w.zone} waystone`);
 }
@@ -103,16 +104,13 @@ export function handleWaystoneTravel(game: Game, s: Session, p: Player, m: Recor
     game.toast(s, `Cần ${cost} ${ITEMS.coin.icon} xu để dịch chuyển`, 'error');
     return;
   }
-  const spot = findFreeSpot(game.world, target.loc.x + 0.5, target.loc.y + 1.5, 8);
+  const spot = game.layers.spotNear(target.loc.x + 0.5, target.loc.y + 1.5, 8);
   if (!spot) {
     game.toast(s, 'Cột đích bị chắn, thử lại sau', 'error');
     return;
   }
   removeItem(p.inv, 'coin', cost);
-  p.x = spot.x;
-  p.y = spot.y;
-  p.lastPosAt = performance.now();
-  game.send(s, { t: 'correct', x: p.x, y: p.y });
+  game.layers.moveTo(p, spot.x, spot.y); // a fresh welcome when it stands on another layer
   game.send(s, { t: 'fx', kind: 'summon', x: p.x, y: p.y, r: 1 });
   game.toast(s, `🗿 Đã dịch chuyển tới ${ZONES[dest].icon} ${ZONES[dest].name} (−${cost} xu)`);
   log(`${p.name} travelled ${here.zone} → ${dest} (${cost} coins)`);

@@ -11,7 +11,7 @@ import { createRequestHandler } from './http';
 import { log, logError, warn } from './log';
 import { attachWebSocket } from './net';
 import { notifyPendingAccount } from './lifecycle';
-import { WORLD_FILE_VERSION, loadWorld, type LoadedWorld } from './persist';
+import { MigrationError, WORLD_FILE_VERSION, loadWorld, type LoadedWorld } from './persist';
 import { fileStamp, flushWrites } from './store';
 
 function lanAddresses(): string[] {
@@ -76,7 +76,22 @@ async function main(): Promise<void> {
     warn('Admin password was reset from the ADMIN_PASSWORD environment variable.');
   }
 
-  const loaded = loadWorld(cfg.seed);
+  let loaded: LoadedWorld;
+  try {
+    loaded = loadWorld(cfg.seed);
+  } catch (err) {
+    if (err instanceof MigrationError) logError('The old world could not be carried over. Nothing was changed: world.json is as it was. Start the previous version of the server to keep playing.', err.cause);
+    throw err;
+  }
+  const migrated = loaded.source !== 'new' && loaded.version < WORLD_FILE_VERSION;
+  if (migrated) {
+    // Outside the rotating backups, and before anything can save. Without this copy the server does not start (the error ends main).
+    fs.mkdirSync(PATHS.backups, { recursive: true });
+    const copy = path.join(PATHS.backups, `pre-v${WORLD_FILE_VERSION}-${fileStamp()}.json`);
+    fs.copyFileSync(loaded.file!, copy, fs.constants.COPYFILE_EXCL);
+    if (!fs.readFileSync(copy).equals(fs.readFileSync(loaded.file!))) throw new Error(`the backup ${copy} is not the same as ${loaded.file}`);
+    log(`Old world (save format v${loaded.version}) backed up as ${copy}`);
+  }
   if (loaded.replacedVersion !== undefined) {
     // Old save format: keep an untouched copy (outside the rotating backups) before the new world overwrites it.
     try {
@@ -160,8 +175,8 @@ async function main(): Promise<void> {
       `${loaded.world.buildings.size} buildings, ${loaded.players.size} players, day ${loaded.world.day}` +
       (loaded.replacedVersion !== undefined ? ` (replaces an old v${loaded.replacedVersion} world; accounts kept)` : ''),
   );
-  if (loaded.source !== 'file') {
-    await game.save(false, loaded.replacedVersion !== undefined ? `new world (replaced v${loaded.replacedVersion})` : loaded.source === 'new' ? 'new world' : 'restored from backup');
+  if (loaded.source !== 'file' || migrated) {
+    await game.save(false, migrated ? `migrated from v${loaded.version}` : loaded.replacedVersion !== undefined ? `new world (replaced v${loaded.replacedVersion})` : loaded.source === 'new' ? 'new world' : 'restored from backup');
   }
 
   // Registration mode from config.json, and a toast to the admins when an account waits for approval (agent T).

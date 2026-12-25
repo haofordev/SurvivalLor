@@ -9,7 +9,7 @@
  * - wild: a mix of everything
  * Returns null when no kind of the table is allowed yet (e.g. city by day before necromancers appear): no spawn.
  */
-import { MONSTERS, START_FAUNA, ZONE_FAUNA, zoneAt, zonedMap, type MonsterKind, type RegionId, type ZoneId } from '../../shared/index';
+import { LAYERS, layerOfZone, MONSTERS, START_FAUNA, ZONE_FAUNA, zoneAt, zonedMap, type MonsterKind, type RegionId, type ZoneId } from '../../shared/index';
 import type { Game } from './game';
 
 type Table = Partial<Record<MonsterKind, number>>;
@@ -52,6 +52,8 @@ export function pickWildKind(game: Game, x: number, y: number, night: boolean, r
   const world = game.world;
   const zone = zonedMap(world.w, world.h) ? zoneAt(x, y, world.w, world.h) : 'start';
   const zoned = zone !== 'start';
+  // A layer without a sky knows no day: night kinds are always about.
+  if (zoned && !LAYERS[layerOfZone(zone)].sky) night = true;
   const table = zone !== 'start' ? zoneTable(zone, night) : REGION_ECOLOGY[world.tileRegion(Math.floor(x), Math.floor(y))][night ? 'night' : 'day'];
   const day = world.day;
   const kinds = (Object.keys(table) as MonsterKind[]).filter((k) => {

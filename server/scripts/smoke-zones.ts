@@ -70,7 +70,7 @@ export async function zonesMode(ctx: ZonesModeContext): Promise<void> {
     await admin.waitFor('status');
     admin.send({ t: 'admin', cmd: 'open' });
     wel = await admin.waitFor('welcome', (m) => !m.dungeon, { timeout: 30_000 });
-    assert(wel.w === 768 && wel.h === 768, `map ${wel.w}×${wel.h}`);
+    assert(wel.w === 768 && wel.h === 2048 && wel.layer === 'surface', `map ${wel.w}×${wel.h}`);
     const cfg = JSON.parse(fs.readFileSync(path.join(ctx.dataDir, 'config.json'), 'utf8')) as { seed: number };
     const { generateMap } = await import('../src/mapgen');
     const { World } = await import('../src/world');

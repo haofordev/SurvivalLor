@@ -6,6 +6,7 @@
  * Build mode 2026-12-18: the "⚠ VÙNG Ổ QUÁI" and "🧟 Xác sống đánh hơi thấy bạn" banners became HUD alerts
  * (alerts.ts reads p.danger / p.stalkOut); no fog, no fence wording.
  */
+import { onSurface } from './monsters';
 import {
   EARLY_DAYS,
   HUNTERS_PER_TRIP_BASE,
@@ -98,7 +99,7 @@ export class DayBeats {
       if (!s.inWorld || !p) continue;
       const home = game.world.coreOf(p.key);
       // A player on a dungeon floor is not in the open world: no danger zone, no hunters.
-      const outside = !untouchable(p) && !p.dungeon && w.day <= EARLY_DAYS && !!home && inDangerZone(w.day, home, p.x, p.y);
+      const outside = !untouchable(p) && !p.dungeon && onSurface(p) && w.day <= EARLY_DAYS && !!home && inDangerZone(w.day, home, p.x, p.y);
       if (!outside) {
         if (p.danger) p.safeSince = now;
         p.danger = false;
@@ -137,7 +138,7 @@ export class DayBeats {
     for (const s of game.sessions.values()) {
       const p = s.player;
       if (!s.inWorld || !p) continue;
-      const outside = night && !untouchable(p) && !p.dungeon && !p.danger && !insideAnyClaim(houses, p.x, p.y);
+      const outside = night && !untouchable(p) && !p.dungeon && onSurface(p) && !p.danger && !insideAnyClaim(houses, p.x, p.y);
       if (!outside) {
         if (p.stalkOut) p.stalkSafeSince = now;
         p.stalkOut = false;

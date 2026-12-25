@@ -30,6 +30,8 @@
  * zoneMatsForTier(t) (see smithing.ts), so moving up in gear means going out into the world.
  */
 import type { ItemId, NodeKind } from './types';
+import { MAP_H } from './constants';
+import { LAYER_REGIONS, layerRegionAt } from './layers';
 
 export type ZoneId =
   | 'start'
@@ -41,9 +43,12 @@ export type ZoneId =
   | 'coast'
   | 'volcano'
   | 'shadow'
-  | 'celestial';
+  | 'celestial'
+  // Regions of the other layers (layers.ts, 2026-12-23).
+  | LayerZoneId;
+export type LayerZoneId = 'canopy' | 'dragonsky' | 'ironroot' | 'stonehalls' | 'grotto' | 'serpent' | 'crypts' | 'abyss' | 'reef' | 'atlantis' | 'divine' | 'fallen';
 
-export type HazardKind = 'none' | 'rockfall' | 'poison' | 'cold' | 'heat' | 'storm' | 'lava' | 'dark' | 'thin_air';
+export type HazardKind = 'none' | 'rockfall' | 'poison' | 'cold' | 'heat' | 'storm' | 'lava' | 'dark' | 'thin_air' | 'water' | 'corrupt';
 
 export interface ZoneDef {
   id: ZoneId;
@@ -60,7 +65,8 @@ export interface ZoneDef {
   temp: number;
   hazard: HazardKind;
   /** Client ground palette for Grass / Forest / Sand / Rocky / Shallow here (terrain.ts picks the colors). */
-  palette: 'start' | 'greenwood' | 'stone' | 'swamp' | 'snow' | 'sand' | 'coast' | 'ash' | 'shadow' | 'sky';
+  palette: 'start' | 'greenwood' | 'stone' | 'swamp' | 'snow' | 'sand' | 'coast' | 'ash' | 'shadow' | 'sky'
+    | 'canopy' | 'dragonsky' | 'ironroot' | 'stonehalls' | 'grotto' | 'serpent' | 'crypts' | 'abyss' | 'reef' | 'atlantis' | 'divine' | 'fallen';
   /** The zone's own resource node and the material it gives (null for start). */
   node: NodeKind | null;
   material: ItemId | null;
@@ -71,7 +77,10 @@ export interface ZoneDef {
 
 /** Ring zones clockwise from west (sector k covers angle 180° + 45°·k ± 22.5°, screen angle, y down). */
 export const RING_ORDER: ZoneId[] = ['greenwood', 'stonefall', 'frozen', 'desert', 'volcano', 'shadow', 'coast', 'swamp'];
-export const ZONE_ORDER: ZoneId[] = ['start', ...RING_ORDER, 'celestial'];
+/** Append only: mapgen seeds use the index. */
+export const LAYER_ZONES: LayerZoneId[] = ['canopy', 'ironroot', 'stonehalls', 'grotto', 'serpent', 'reef', 'atlantis', 'dragonsky', 'crypts', 'abyss', 'divine', 'fallen'];
+export const SURFACE_ZONES: ZoneId[] = ['start', ...RING_ORDER, 'celestial'];
+export const ZONE_ORDER: ZoneId[] = [...SURFACE_ZONES, ...LAYER_ZONES];
 
 export const ZONES: Record<ZoneId, ZoneDef> = {
   start: { id: 'start', name: 'Rừng khởi đầu', icon: '🌲', color: '#4c7a36', min: 1, max: 10, gate: 0, temp: 0, hazard: 'none', palette: 'start', node: null, material: null, boss: null, desc: 'Nơi mọi người bắt đầu: rừng, sông, thành phố hoang, làng.' },
@@ -84,6 +93,18 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
   volcano: { id: 'volcano', name: 'Núi Lửa Tro Tàn', icon: '🌋', color: '#8a3a2a', min: 60, max: 75, gate: 60, temp: 10, hazard: 'lava', palette: 'ash', node: 'obsidian_vein', material: 'obsidian', boss: 'Khổng Lồ Dung Nham', desc: 'Dung nham, tro bụi, đá vỏ chai.' },
   shadow: { id: 'shadow', name: 'Vùng Đất Bóng Tối', icon: '🌑', color: '#3b2f4f', min: 70, max: 85, gate: 70, temp: -4, hazard: 'dark', palette: 'shadow', node: 'shadow_bloom', material: 'void_shard', boss: 'Chúa Tể Bóng Đêm', desc: 'Trời luôn tối, chỉ có đuốc và đèn. Hoa bóng tối, mảnh hư không.' },
   celestial: { id: 'celestial', name: 'Quần Đảo Thiên Không', icon: '☁️', color: '#bcd3f2', min: 85, max: 100, gate: 85, temp: -6, hazard: 'thin_air', palette: 'sky', node: 'star_crystal', material: 'starshard', boss: 'Thần Hộ Đảo', desc: 'Đảo giữa biển xa, không khí loãng, pha lê sao.' },
+  canopy: { id: 'canopy', name: 'Tán Cây Cổ', icon: '🍃', color: '#5fa84f', min: 12, max: 22, gate: 12, temp: -1, hazard: 'none', palette: 'canopy', node: 'moonleaf_vine', material: 'moonleaf', boss: 'Nữ Hoàng Bướm Đêm', desc: 'Thành phố của tộc Elf trên những thân cây khổng lồ, nối nhau bằng cầu treo.' },
+  ironroot: { id: 'ironroot', name: 'Hang Rễ Sắt', icon: '🍄', color: '#8a6a3a', min: 15, max: 26, gate: 15, temp: 0, hazard: 'none', palette: 'ironroot', node: 'glowcap_cluster', material: 'glowcap', boss: 'Đại Vương Gặm Rễ', desc: 'Thành ngầm của yêu tinh: chợ trời, đường ray, rừng nấm phát sáng.' },
+  stonehalls: { id: 'stonehalls', name: 'Đại Sảnh Lò Đá', icon: '⚒️', color: '#9a8468', min: 24, max: 36, gate: 24, temp: 6, hazard: 'none', palette: 'stonehalls', node: 'mithril_vein', material: 'mithril_ore', boss: 'Rồng Đá Mù', desc: 'Vương quốc người lùn tạc trong lòng núi, lò rèn không bao giờ tắt.' },
+  grotto: { id: 'grotto', name: 'Động Pha Lê', icon: '💎', color: '#5fb8c8', min: 28, max: 42, gate: 28, temp: 0, hazard: 'poison', palette: 'grotto', node: 'prism_cluster', material: 'prism_shard', boss: 'Slime Hoàng Đế', desc: 'Động pha lê phát sáng, quê hương của tộc Slime.' },
+  serpent: { id: 'serpent', name: 'Cung Điện Rắn', icon: '🐍', color: '#6f8f3f', min: 44, max: 58, gate: 44, temp: 8, hazard: 'poison', palette: 'serpent', node: 'venom_orchid', material: 'serpent_scale', boss: 'Nữ Hoàng Medusa', desc: 'Cung điện ngầm của tộc Lamia dưới sa mạc: đền cổ, vườn độc dược.' },
+  reef: { id: 'reef', name: 'Rạn San Hô', icon: '🐠', color: '#3fa0a8', min: 50, max: 60, gate: 50, temp: 0, hazard: 'water', palette: 'reef', node: 'kelp_forest', material: 'sea_silk', boss: 'Cua Vương Rạn', desc: 'Rạn san hô, rừng tảo và làng người cá.' },
+  atlantis: { id: 'atlantis', name: 'Atlantis', icon: '🔱', color: '#2f6fb0', min: 58, max: 74, gate: 58, temp: 0, hazard: 'water', palette: 'atlantis', node: 'orichalcum_vein', material: 'orichalcum', boss: 'Leviathan', desc: 'Kinh thành dưới đáy biển của người Atlantis.' },
+  dragonsky: { id: 'dragonsky', name: 'Đỉnh Long Tích', icon: '🐉', color: '#c07a4a', min: 62, max: 78, gate: 62, temp: 0, hazard: 'thin_air', palette: 'dragonsky', node: 'sky_ore_vein', material: 'dragon_ore', boss: 'Long Mẫu Bão Tố', desc: 'Tổ rồng và thành đá của Long tộc trên những đỉnh núi giữa mây.' },
+  crypts: { id: 'crypts', name: 'Vương Quốc Hầm Mộ', icon: '⚰️', color: '#6a6f8a', min: 72, max: 86, gate: 72, temp: -4, hazard: 'dark', palette: 'crypts', node: 'soul_bloom', material: 'soul_ash', boss: 'Vua Xương Vĩnh Hằng', desc: 'Vương quốc của người chết còn nhớ mình là ai: đại lộ hài cốt, hầm mộ cổ.' },
+  abyss: { id: 'abyss', name: 'Vực Quỷ', icon: '😈', color: '#7a2f5a', min: 78, max: 92, gate: 78, temp: 14, hazard: 'lava', palette: 'abyss', node: 'brimstone_vein', material: 'hellstone', boss: 'Quỷ Vương Asmodai', desc: 'Triều đình của quỷ tộc: quảng trường ấn chú, cầu bắc qua vực lửa.' },
+  divine: { id: 'divine', name: 'Thần Giới', icon: '✨', color: '#e8d48a', min: 88, max: 100, gate: 88, temp: 0, hazard: 'none', palette: 'divine', node: 'ambrosia_tree', material: 'ambrosia', boss: 'Người Gác Cổng Trời', desc: 'Đền thờ của các vị thần, nơi thử thách người được chọn.' },
+  fallen: { id: 'fallen', name: 'Thần Vực Sa Ngã', icon: '💔', color: '#5a3f6a', min: 92, max: 100, gate: 92, temp: 0, hazard: 'corrupt', palette: 'fallen', node: 'ruin_crystal', material: 'fallen_halo', boss: 'Thần Sa Ngã Morvath', desc: 'Phần Thần giới đã mục ruỗng, nơi các vị thần sa ngã bị giam.' },
 };
 
 // ---------------------------------------------------------------- Layout
@@ -97,7 +118,25 @@ export const GATES_PER_BORDER = 2;
 /** Start zone monster level never above this (old city / mountain bonus clamped). */
 export const START_LEVEL_CAP = 12;
 
+/** Maps taller than MAP_H carry the other layers below row MAP_H (layers.ts); solid space between them counts as the nearest region. */
+const surfaceH = (h: number): number => (h > MAP_H ? MAP_H : h);
+function layerRegion(x: number, y: number, h: number) {
+  if (h <= MAP_H || y < MAP_H) return null;
+  const r = layerRegionAt(x, y);
+  if (r) return r;
+  let best = LAYER_REGIONS[0]!;
+  let bd = Infinity;
+  for (const q of LAYER_REGIONS) {
+    const d = Math.max(q.x - x, 0, x - q.x - q.w) + Math.max(q.y - y, 0, y - q.y - q.h);
+    if (d < bd) { bd = d; best = q; }
+  }
+  return best;
+}
+
 export function zoneAt(x: number, y: number, w: number, h: number): ZoneId {
+  const lr = layerRegion(x, y, h);
+  if (lr) return lr.zone;
+  h = surfaceH(h);
   const cx = w / 2;
   const cy = h / 2;
   const dx = x - cx;
@@ -118,6 +157,10 @@ export function ringSector(dx: number, dy: number): number {
 
 /** 0 at the zone's inner edge, 1 at its outer edge (start: distance from center to the start square's edge). */
 export function zoneDepth(x: number, y: number, w: number, h: number): number {
+  const lr = layerRegion(x, y, h);
+  // Layer regions get harder from the west edge to the east edge (mapgen puts links and towns in the west half).
+  if (lr) return Math.min(1, Math.max(0, (x - lr.x) / lr.w));
+  h = surfaceH(h);
   const z = zoneAt(x, y, w, h);
   const dx = Math.abs(x - w / 2) / w;
   const dy = Math.abs(y - h / 2) / h;
@@ -185,6 +228,8 @@ export const HAZARDS: Record<HazardKind, HazardDef> = {
   storm: { kind: 'storm', name: 'Bão biển', icon: '⛈️', ward: null, desc: 'Bão và mưa to thường xuyên hơn. Áo mưa, mái che.' },
   lava: { kind: 'lava', name: 'Dung nham', icon: '🔥', ward: 'ward_ember', desc: 'Đứng trên dung nham bị bỏng nặng. Thuốc kháng lửa giảm 80%.' },
   dark: { kind: 'dark', name: 'Bóng tối', icon: '🌑', ward: 'ward_light', desc: 'Luôn tối, chỉ thấy quanh mình. Đuốc, đèn hoặc Thuốc soi sáng.' },
+  water: { kind: 'water', name: 'Dưới nước', icon: '💧', ward: 'ward_tide', desc: 'Hết không khí thì mất máu. Đồ lặn, bọt khí, Thuốc thở dưới nước.' },
+  corrupt: { kind: 'corrupt', name: 'Tha hóa', icon: '💔', ward: 'ward_grace', desc: 'Khí tha hóa ngấm dần; đứng gần đàn thanh tẩy hoặc dùng Nước thánh để xua.' },
   thin_air: { kind: 'thin_air', name: 'Không khí loãng', icon: '💨', ward: 'ward_air', desc: 'Thể lực hồi chậm. Thuốc thở sâu.' },
 };
 
@@ -194,6 +239,13 @@ export const HAZARDS: Record<HazardKind, HazardDef> = {
 export function zoneMatsForTier(tier: number): ItemId[] {
   const byTier: Record<number, ZoneId[]> = {
     3: ['greenwood'], 4: ['stonefall'], 5: ['swamp'], 6: ['frozen', 'desert'], 7: ['coast'], 8: ['volcano'], 9: ['shadow'], 10: ['celestial'],
+  };
+  return (byTier[tier] ?? []).map((z) => ZONES[z].material).filter((m): m is ItemId => !!m);
+}
+/** Layer materials that may replace a surface material of the tier (same quantity, never both needed): smithing.ts smithCost. */
+export function layerMatsForTier(tier: number): ItemId[] {
+  const byTier: Record<number, ZoneId[]> = {
+    3: ['canopy', 'ironroot'], 4: ['stonehalls'], 5: ['grotto'], 6: ['serpent'], 7: ['reef'], 8: ['atlantis', 'dragonsky'], 9: ['crypts', 'abyss'], 10: ['divine', 'fallen'],
   };
   return (byTier[tier] ?? []).map((z) => ZONES[z].material).filter((m): m is ItemId => !!m);
 }

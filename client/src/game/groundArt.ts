@@ -6,18 +6,25 @@
 import { rng } from '../util/color';
 import { noise } from './noise';
 import { artImage } from './art/images';
+import { layerDetail } from './groundLayers';
 import type { RGB } from './zonePalette';
 
 export const RES = 96;
 type G = CanvasRenderingContext2D;
 
-/** Ground classes in painting order: a later one lies over the earlier ones at their border. */
+/** Ground classes. */
 export const Cls = {
   Water: 0, Bog: 1, Lava: 2, Sand: 3, Rocky: 4, Grass: 5, Forest: 6, Farm: 7, Lot: 8, Road: 9, Pavement: 10, Gate: 11, Floor: 12, Rock: 13, Void: 14, Dungeon: 15,
+  // layers (groundLayers.ts); painting order is RANK
+  Chasm: 16, Platform: 17, Seabed: 18, Current: 19, Moss: 20, Cave: 21, Marble: 22, Corrupt: 23,
 } as const;
+/** Number of class slots (coverage maps are cls + palette * NC). */
+export const NC = 24;
+/** Painting order: the higher one lies over the lower one at their border. */
+export const RANK = [0, 1, 2, 3, 4, 7, 8, 10, 11, 12, 14, 16, 17, 18, 20, 19, -1, 15, 2.5, 2.6, 6, 3.5, 13, 9];
 export type Cls = (typeof Cls)[keyof typeof Cls];
 /** File names of ground images (docs/ART.md). */
-export const CLS_NAME = ['water', 'bog', 'lava', 'sand', 'rocky', 'grass', 'forest', 'farmland', 'dirt', 'road', 'pavement', 'gate', 'floor', 'rock', 'void', 'dungeon'];
+export const CLS_NAME = ['water', 'bog', 'lava', 'sand', 'rocky', 'grass', 'forest', 'farmland', 'dirt', 'road', 'pavement', 'gate', 'floor', 'rock', 'void', 'dungeon', 'chasm', 'platform', 'seabed', 'current', 'moss', 'cave', 'marble', 'corrupt'];
 
 export const css = (c: RGB, a = 1): string => `rgba(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])},${a})`;
 /** Mixes toward another colour. */
@@ -79,6 +86,8 @@ export function groundImage(cls: Cls, pal: string): HTMLImageElement | null {
 }
 
 function paintDetail(cls: Cls, base: RGB, pal: string): Detail | null {
+  const own = layerDetail(cls, base, pal);
+  if (own) return own;
   const r = rng(cls * 977 + pal.length * 131 + 5);
   const S = PAT;
   const [c, g] = canvasOf(S, S);

@@ -3,8 +3,8 @@
  * S2C quests) by state: ready to turn in, active, offers seen at NPCs, done. Each shows the giver, the target, progress,
  * rewards, a 📍 button (big map centered on the target or, when ready, on the giver) and Bỏ (abandon, two clicks).
  */
-import { BLUEPRINTS, ITEMS, QUEST_MAX_ACTIVE, STORY } from '../../../shared/index';
-import type { ItemId, QuestView, SelfState } from '../../../shared/index';
+import { BLUEPRINTS, FACTIONS, ITEMS, QUEST_MAX_ACTIVE, STORY } from '../../../shared/index';
+import type { FactionId, ItemId, QuestView, SelfState } from '../../../shared/index';
 import { el } from '../util/dom';
 import { Panel } from './panel';
 
@@ -18,7 +18,7 @@ export interface QuestLogDeps {
 }
 
 /** "⭐ 120 XP · 🟡 40 xu · 🌳 Gỗ ×10 · 📘 Cần câu · 🗺️ 1 địa điểm". */
-export function questRewardText(q: Pick<QuestView, 'reward'>): string {
+export function questRewardText(q: Pick<QuestView, 'reward' | 'rep' | 'faction'>): string {
   const r = q.reward;
   const parts: string[] = [];
   if (r.xp) parts.push(`⭐ ${r.xp} XP`);
@@ -29,8 +29,19 @@ export function questRewardText(q: Pick<QuestView, 'reward'>): string {
   }
   for (const b of r.blueprints ?? []) parts.push(`📘 ${BLUEPRINTS[b]?.name ?? b}`);
   if (r.reveal?.length) parts.push(`🗺️ ${r.reveal.length} địa điểm trên bản đồ`);
+  const rep = repText(q.rep ?? (q.faction ? { [q.faction]: 25 } : {}));
+  if (rep) parts.push(`danh tiếng ${rep}`);
   return parts.join(' · ');
 }
+
+/** "👑 Vương Quốc +25, 🩸 Lãnh Địa −30". */
+export function repText(rep: Partial<Record<FactionId, number>>): string {
+  return (Object.entries(rep) as [FactionId, number][]).map(([f, n]) => `${FACTIONS[f].icon} ${FACTIONS[f].name} ${n > 0 ? '+' : '−'}${Math.abs(n)}`).join(', ');
+}
+
+/** NPC ids it is turned in to, and their names. */
+export const turnInIds = (q: QuestView): string[] => q.turnIn?.map((t) => t.npc) ?? [q.giver];
+export const turnInName = (q: QuestView): string => q.turnIn?.map((t) => t.name).join(' hoặc ') ?? q.giverName;
 
 /** Live progress: SelfState.quests is fresher than the QuestView list. */
 export function questProgress(q: QuestView, me: SelfState): { progress: number; ready: boolean } {
@@ -44,7 +55,7 @@ export function questGoalText(q: QuestView): string {
     case 'clear_lair':
       return `☠️ Phá ổ quái${t}`;
     case 'kill':
-      return `⚔ Hạ ${q.count} quái${q.targetName ? ` quanh ${q.targetName}` : ''}`;
+      return `⚔ Hạ ${q.count} ${q.mob ?? 'quái'}${q.targetName ? ` quanh ${q.targetName}` : ''}`;
     case 'bring':
       return `📦 Mang ${q.count} ${q.item ? `${ITEMS[q.item]?.icon ?? ''} ${ITEMS[q.item]?.name ?? q.item}` : 'vật phẩm'} về`;
     case 'visit':
@@ -53,6 +64,10 @@ export function questGoalText(q: QuestView): string {
       return `🌉 Sửa${t || ' cây cầu'}`;
     case 'read_note':
       return `📜 Đọc ghi chép${t}`;
+    case 'deliver':
+      return `✉️ Trao tận tay${q.turnIn?.[0] ? ` ${q.turnIn[0].name}` : ''}`;
+    case 'repair':
+      return `🔨 Mang ${q.count} ${q.item ? `${ITEMS[q.item]?.icon ?? ''} ${ITEMS[q.item]?.name ?? q.item}` : 'vật liệu'} tới sửa${t}`;
   }
   return q.text;
 }
@@ -99,7 +114,7 @@ export class QuestLogPanel extends Panel {
     const active = byState('active');
     const offers = byState('offer');
     const done = byState('done');
-    out.push(el('div', { class: 'quest-count muted', text: `Đang làm ${ready.length + active.length}/${QUEST_MAX_ACTIVE} nhiệm vụ phụ` }));
+    out.push(el('div', { class: 'quest-count muted', text: `Đang làm ${(me.quests ?? []).filter((q) => !q.free).length}/${QUEST_MAX_ACTIVE} nhiệm vụ phụ` }));
     if (!ready.length && !active.length && !offers.length) {
       out.push(el('div', { class: 'quest-empty muted', text: 'Chưa có nhiệm vụ phụ. Tìm người có dấu ❗ trên đầu ở làng, trại, thị trấn và bấm [[interact]] để nói chuyện.' }));
     }
@@ -121,7 +136,7 @@ export class QuestLogPanel extends Panel {
     fill.style.width = `${(state === 'ready' ? 1 : have / need) * 100}%`;
     const pos = this.deps.markPos({ ...q, status: state === 'ready' ? 'ready' : q.status });
     const btns: HTMLElement[] = [];
-    if (pos) btns.push(el('button', { class: 'btn btn-small', text: '📍 Bản đồ', title: state === 'ready' ? 'Chỗ người giao nhiệm vụ' : 'Chỗ mục tiêu', onclick: () => this.deps.showOnMap(pos.x, pos.y) }));
+    if (pos) btns.push(el('button', { class: 'btn btn-small', text: '📍 Bản đồ', title: state === 'ready' ? 'Chỗ người nhận' : 'Chỗ mục tiêu', onclick: () => this.deps.showOnMap(pos.x, pos.y) }));
     if (state !== 'offer') {
       const confirming = this.confirmId === q.id;
       btns.push(
@@ -134,10 +149,11 @@ export class QuestLogPanel extends Panel {
       );
     }
     return el('div', { class: `quest-card q-${state}${q.story ? ' story' : ''}` }, [
-      el('div', { class: 'quest-head' }, [el('span', { class: 'quest-title', text: `${q.story ? '📻 ' : ''}${q.title}` }), el('span', { class: 'quest-giver muted', text: `· ${q.giverName}` })]),
+      el('div', { class: 'quest-head' }, [el('span', { class: 'quest-title', text: `${q.story ? '📻 ' : q.saga ? '✨ ' : q.sides ? '⚖️ ' : ''}${q.title}` }), el('span', { class: 'quest-giver muted', text: `· ${q.saga ? `${q.saga} · ` : ''}${q.sides ? turnInName(q) : q.giverName}` })]),
       el('div', { class: 'quest-goal', text: questGoalText(q) }),
       q.text ? el('div', { class: 'quest-text muted', text: q.text }) : null,
-      state === 'offer' ? null : el('div', { class: 'quest-prog' }, [fill, el('span', { text: state === 'ready' ? `✔ Xong · về gặp ${q.giverName}` : `${have}/${need}` })]),
+      ...(q.sides ?? []).map((o) => el('div', { class: 'quest-side muted', text: `${FACTIONS[o.faction].icon} ${q.turnIn?.find((t) => t.npc === o.npc)?.name ?? FACTIONS[o.faction].name}: “${o.text}” (${repText(o.rep)})` })),
+      state === 'offer' ? null : el('div', { class: 'quest-prog' }, [fill, el('span', { text: state === 'ready' ? `✔ Xong · gặp ${turnInName(q)}` : `${have}/${need}` })]),
       el('div', { class: 'quest-reward', text: `Thưởng: ${questRewardText(q) || '—'}` }),
       btns.length ? el('div', { class: 'quest-btns' }, btns) : null,
     ]);

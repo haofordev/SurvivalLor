@@ -7,6 +7,7 @@
  * Each kind plays differently; the one-line comment above it says how.
  */
 import type { MonsterDef } from './data';
+import { LAYER_MONSTERS } from './bestiaryLayers';
 import type { MonsterKind } from './types';
 
 type NewKind = Exclude<
@@ -18,6 +19,7 @@ type NewKind = Exclude<
 const coin = (qty: number, chance?: number) => ({ item: 'coin' as const, qty, ...(chance !== undefined ? { chance } : {}) });
 
 export const BESTIARY_MONSTERS: Record<NewKind, MonsterDef> = {
+  ...LAYER_MONSTERS,
   // ================================================================ Rừng Xanh Thẳm (greenwood)
   // Neutral grazer: ignores you until hit or crowded, then charges in a telegraphed line (knockback).
   boar: {

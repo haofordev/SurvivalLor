@@ -5,10 +5,23 @@
  * a bridge repair patches terrain at runtime (setTerrain).
  * Interiors (2026-12-23, shared/interiors.ts): outdoors a house core covers its whole HOUSE_FOOT and `sites` / siteAt know the
  * buildings one can enter; in a room (`room`) furniture covers furnitureTiles and solidAt decides, like on the server.
+ * Layers (2026-12-23, shared/layers.ts): the grid holds every layer, but a world only knows the rows of `layer`; `win` is its
+ * rectangle and everything outside is solid (rock, or open void in the layers that hang in the air). Coordinates stay grid coordinates.
  */
-import { FLAT_FURNITURE, NODE_CHUNK, WALL_FURNITURE, charTerrain, furnitureBlocks, furnitureTiles, houseTiles } from '../../../shared/index';
-import type { BuildingState, BuildingType, ClaimCore, CollisionWorld, InteriorView, ItemId, NodeKind, NodeState, SiteBuilding, Terrain } from '../../../shared/index';
+import { FLAT_FURNITURE, NODE_CHUNK, WALL_FURNITURE, charTerrain, furnitureBlocks, furnitureTiles, houseTiles, LAYERS, MAP_H, Terrain } from '../../../shared/index';
+import type { BuildingState, BuildingType, ClaimCore, CollisionWorld, InteriorView, LayerId, NodeKind, NodeState, SiteBuilding } from '../../../shared/index';
 import { tileHash } from '../util/color';
+
+/** Tile rectangle, x1 / y1 exclusive. */
+export interface TileWindow {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** Layers that hang in the air: beyond their edge is open void instead of rock. */
+export const openLayer = (l: LayerId): boolean => l === 'canopy' || l === 'sky' || l === 'divine';
 
 export class ClientWorld implements CollisionWorld {
   readonly w: number;
@@ -44,19 +57,36 @@ export class ClientWorld implements CollisionWorld {
   /** Rooms only (tileBlocked): furniture and props decide. */
   solidAt?: (tx: number, ty: number) => boolean;
 
-  constructor(w: number, h: number, terrain: string) {
+  /** The layer shown; null on dungeon, lair and room maps. */
+  readonly layer: LayerId | null;
+  /** The part of the grid that is known and drawn. */
+  readonly win: TileWindow;
+
+  constructor(w: number, h: number, terrain: string, layer?: LayerId) {
     this.w = w;
     this.h = h;
     this.chunksW = Math.ceil(w / NODE_CHUNK);
     const n = w * h;
+    const tall = h > MAP_H;
+    this.layer = layer ?? (tall ? 'surface' : null);
+    const L = this.layer && tall ? LAYERS[this.layer] : null;
+    const win = (this.win = L ? { x0: L.x, y0: L.y, x1: Math.min(w, L.x + L.w), y1: Math.min(h, L.y + L.h) } : { x0: 0, y0: 0, x1: w, y1: h });
     this.terrain = new Uint8Array(n);
     this.hash = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      this.terrain[i] = charTerrain(terrain[i] ?? '0');
-      this.hash[i] = tileHash(i % w, Math.floor(i / w));
+    if (L) this.terrain.fill(openLayer(this.layer!) ? Terrain.Chasm : Terrain.Mountain);
+    // `terrain` starts at the first row of the layer and holds full rows
+    for (let y = win.y0; y < win.y1; y++) {
+      const row = (y - win.y0) * w;
+      for (let x = win.x0; x < win.x1; x++) {
+        const c = terrain[row + x];
+        this.terrain[y * w + x] = c === undefined ? (L ? Terrain.Mountain : Terrain.Grass) : charTerrain(c);
+      }
     }
-    this.nodeGrid = new Array<NodeState | undefined>(n);
-    this.buildingGrid = new Array<BuildingState | undefined>(n);
+    for (let y = Math.max(0, win.y0 - 40); y < Math.min(h, win.y1 + 40); y++) for (let x = 0; x < w; x++) this.hash[y * w + x] = tileHash(x, y);
+    // indexed by tile like the terrain; far down the grid a plain array would be megabytes of holes, so those stay sparse
+    const cells = win.y0 > 0 ? 0 : win.y1 * w;
+    this.nodeGrid = new Array<NodeState | undefined>(cells);
+    this.buildingGrid = new Array<BuildingState | undefined>(cells);
   }
 
   /** Turns this world into a room (or updates the view of the same room: rights, light, level). */

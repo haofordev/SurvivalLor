@@ -51,6 +51,22 @@ export const Terrain = {
   RoomFloor: 21,
   RoomWall: 22,
   RoomVoid: 23,
+  // Layers (2026-12-23, layers.ts). Chasm (canopy void, sky, lava rift: blocks), Platform (living wood / carved floor over a chasm), Rail
+  // (goblin track, fast like Road), Seabed (swim speed), AirVent (refills breath), Current (pushes; direction = (tx + ty * 3) of its
+  // region's current field, layers server), Crystal, RootWall, CarvedWall (blocking region walls), Moss, CaveFloor, Marble, Corrupt.
+  Chasm: 24,
+  Platform: 25,
+  Rail: 26,
+  Seabed: 27,
+  AirVent: 28,
+  Current: 29,
+  Crystal: 30,
+  RootWall: 31,
+  CarvedWall: 32,
+  Moss: 33,
+  CaveFloor: 34,
+  Marble: 35,
+  Corrupt: 36,
 } as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
@@ -59,7 +75,9 @@ export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 export type NodeKind =
   | 'tree' | 'rock' | 'bush' | 'herb' | 'mushroom' | 'clay' | 'sand' | 'iron_vein' | 'copper_vein'
   // Zone nodes (rework phase 5, zones.ts ZONES[].node).
-  | 'elder_tree' | 'silver_vein' | 'bog_lotus' | 'frost_crystal' | 'sun_cactus' | 'coral' | 'obsidian_vein' | 'shadow_bloom' | 'star_crystal';
+  | 'elder_tree' | 'silver_vein' | 'bog_lotus' | 'frost_crystal' | 'sun_cactus' | 'coral' | 'obsidian_vein' | 'shadow_bloom' | 'star_crystal'
+  // Layer zone nodes (2026-12-23).
+  | 'moonleaf_vine' | 'glowcap_cluster' | 'mithril_vein' | 'prism_cluster' | 'venom_orchid' | 'kelp_forest' | 'orichalcum_vein' | 'sky_ore_vein' | 'soul_bloom' | 'brimstone_vein' | 'ambrosia_tree' | 'ruin_crystal';
 /**
  * nest_lord = Chúa ổ: a monster nest's boss, out once the nest's guards are all dead (see NestSystem).
  * skeleton, bat, dungeon_lord (2026-12-17): dungeon monsters (dungeon.ts); dungeon_lord is the boss of every dungeon floor.
@@ -95,7 +113,21 @@ export type MonsterKind =
   | 'fire_elemental' | 'lava_slime' | 'magma_golem' | 'infernal_hound' | 'fire_drake' | 'volcano_titan'
   | 'shadow_creature' | 'skeleton_warrior' | 'skeleton_archer' | 'dark_mage' | 'death_knight' | 'lich_king'
   | 'celestial_guardian' | 'astral_spirit' | 'divine_sentinel' | 'celestial_titan' | 'crystal_dragon'
-  | 'treasure_goblin' | 'trial_wraith';
+  | 'treasure_goblin' | 'trial_wraith'
+  // Layer zones and outlaws (2026-12-23, bestiaryLayers.ts). Last of each line = the zone boss.
+  | 'elf_renegade' | 'canopy_stalker' | 'sap_elemental' | 'moth_queen'
+  | 'goblin_bomber' | 'cave_crawler' | 'spore_brute' | 'rootgnawer'
+  | 'dwarf_oathbreaker' | 'forge_construct' | 'deep_mole' | 'blind_drake'
+  | 'prism_slime' | 'crystal_bat' | 'shard_golem' | 'slime_emperor'
+  | 'lamia_zealot' | 'temple_cobra' | 'stone_sentinel' | 'medusa_queen'
+  | 'reef_shark' | 'jelly_drifter' | 'spine_puffer' | 'reef_king_crab'
+  | 'deep_raider' | 'trident_automaton' | 'abyss_eel' | 'leviathan'
+  | 'drake_rider' | 'storm_harpy' | 'cloud_wyrmling' | 'storm_matriarch'
+  | 'bone_colossus' | 'wailing_shade' | 'grave_hound' | 'bone_king'
+  | 'blood_thrall' | 'vampire_duelist' | 'blood_bat'
+  | 'imp' | 'pit_fiend' | 'hell_knight' | 'demon_king'
+  | 'trial_construct' | 'light_lion' | 'gate_warden'
+  | 'fallen_seraph' | 'corrupted_acolyte' | 'hollow_echo' | 'fallen_ishkara' | 'fallen_belthas' | 'fallen_morvath';
 
 /** Resource region around a home site (v3): each house sits in one, so players lack different things and trade. */
 export type BiomeId = 'forest' | 'rocky' | 'meadow';
@@ -142,6 +174,11 @@ export type BuildingType =
 export type ItemId =
   // Zone materials and hazard wards (rework phase 5, zones.ts).
   | 'heartwood' | 'silver_ore' | 'bog_resin' | 'frost_shard' | 'sunstone' | 'pearl' | 'obsidian' | 'void_shard' | 'starshard'
+  // Layer materials, wards, diving gear (2026-12-23).
+  | 'moonleaf' | 'glowcap' | 'mithril_ore' | 'prism_shard' | 'serpent_scale' | 'sea_silk' | 'orichalcum' | 'dragon_ore' | 'soul_ash' | 'hellstone' | 'ambrosia' | 'fallen_halo'
+  | 'ward_tide' | 'ward_grace' | 'diving_suit' | 'tide_mantle'
+  // Specialties of the civilizations (folk.ts).
+  | import('./folk').FolkItemId
   | 'ward_bog' | 'ward_frost' | 'ward_sun' | 'ward_ember' | 'ward_light' | 'ward_air'
   | 'egg'
   | 'omelet'
@@ -371,6 +408,8 @@ export interface Look {
   skin: number;
   hair: number;
   hairColor: number;
+  /** Missing = human (races.ts). */
+  race?: import('./races').RaceId;
 }
 
 /** Status effects (status.ts) on players and monsters. */

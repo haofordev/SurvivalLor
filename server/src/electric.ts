@@ -8,7 +8,8 @@
  * Every power building also gets proc.net = [production, use, stored, capacity] of its network (structure panel).
  * C2S struct put on a generator with a fuel item adds fuel (putPowerFuel).
  */
-import { BUILDINGS, ITEMS, STRUCTURE_TYPES, darkness, solarFactor, solvePower, type BuildingDef, type BuildingType, type PowerNode } from '../../shared/index';
+import { layerOf } from './monsters';
+import { LAYERS, BUILDINGS, ITEMS, STRUCTURE_TYPES, darkness, solarFactor, solvePower, type BuildingDef, type BuildingType, type PowerNode } from '../../shared/index';
 import type { Game, Session } from './game';
 import { parseRoomCore } from './playerHouse';
 import type { Player } from './players';
@@ -50,7 +51,7 @@ export function stepPower(game: Game, sec: number): void {
         x: at.x + 0.5,
         y: at.y + 0.5,
         team,
-        produce: available(b, def, light),
+        produce: available(b, def, LAYERS[layerOf(at)].sky ? light : 0),
         use: def.power!.use ?? 0,
         cap: def.power!.store ?? 0,
         charge: b.proc.chg ?? 0,

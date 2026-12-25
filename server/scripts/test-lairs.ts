@@ -264,6 +264,7 @@ async function testGame(seed: number): Promise<void> {
     locations: [],
     locationById: new Map(),
     buildings: [],
+    sites: [], siteById: new Map(), links: [], spots: [],
     lairs: sites,
     npcs: [],
     notes: [],

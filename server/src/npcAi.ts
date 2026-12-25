@@ -35,7 +35,6 @@ import {
   NPC_RECOVER_SEC,
   NPC_REGEN,
   NPC_REJOIN_HP,
-  NPC_ROLE_DEFS,
   NPC_SERVICE_MIN_HP,
   NPC_TALK_RANGE,
   NPC_TRADE_HOLD_SEC,
@@ -49,10 +48,13 @@ import {
   guardShift,
   moveCircle,
   npcPower,
+  npcRoleDef,
   parseRoom,
+  raceHour,
   raidBuildingDamage,
   removeCost,
   removeItem,
+  sameLayer,
   scheduleAt,
   type FixtureKind,
   type FixtureState,
@@ -67,8 +69,10 @@ import {
   type ScheduleEntry,
   type SettlementAlert,
 } from '../../shared/index';
-import { damageMonster, isBossKind, type Attacker } from './combat';
+import { damageMonster, damagePlayer, isBossKind, type Attacker } from './combat';
 import { openPos } from './explore';
+import { isCalm, isHostileTo } from './hostility';
+import { GUARD_HIT_CAP, GUARD_MERCY_HP } from './factions';
 import { featAdd } from './feats';
 import type { Game, Session } from './game';
 import { attackRate } from './monsterai';
@@ -165,6 +169,8 @@ export interface Npc {
   nextAttack: number;
   nextHeal: number;
   lastHurt: number;
+  /** COMBAT of a guard against a hostile player (factions.ts foeOf). */
+  foe?: Player;
   /** COMBAT target; HEAL patient; REPAIR fixture. */
   target?: Monster;
   patient?: { npc?: Npc; player?: Player };
@@ -256,7 +262,7 @@ export class NpcAiSystem {
       let guards = 0;
       plan.npcs.forEach((places, i) => {
         const { site } = places;
-        const def = NPC_ROLE_DEFS[site.role];
+        const def = npcRoleDef(site.role, site.race);
         const n: Npc = {
           id: site.id, role: site.role, ...(site.role === 'guard' ? { shift: guardShift(guards++, roles) } : {}), def, places, set, x: site.x, y: site.y, a: site.a,
           hp: def.hp * power, maxHp: def.hp * power, state: 'IDLE', actUntil: 0, downUntil: 0,
@@ -369,7 +375,7 @@ export class NpcAiSystem {
   }
 
   entry(n: Npc): ScheduleEntry {
-    return scheduleAt(n.role, this.hour, n.shift);
+    return scheduleAt(n.role, this.hour, n.shift, n.places.site.race);
   }
 
   settlementAt(loc: string): Settlement | undefined {
@@ -397,13 +403,18 @@ export class NpcAiSystem {
     if (n.state === 'COMBAT') return `${name} đang chiến đấu, chờ dẹp xong quái`;
     if (n.state === 'FLEE') return `${name} đang chạy trốn quái, chờ yên ổn đã`;
     if (!service) return null;
+    const away = this.game.diplomacy?.away(id);
+    if (away) return `${name} đang làm khách ở ${n.set.plan.loc.name}, khoảng ${Math.max(1, Math.ceil(away.until - this.game.diplomacy.when))} ngày nữa mới về`;
     if (n.hp < n.maxHp * NPC_SERVICE_MIN_HP) return `${name} bị thương nặng, cần được chữa trước`;
     const kind: FixtureKind | null = n.role === 'smith' ? 'forge' : n.role === 'medic' ? 'infirmary' : n.role === 'trader' ? 'storehouse' : null;
     const fx = kind && this.fixtureOf(n.set, kind);
     if (fx && fx.hp <= 0) return `${FIXTURES[fx.kind].icon} ${FIXTURES[fx.kind].name} đã bị phá: sửa lại thì ${name} mới làm việc được`;
     if (n.role === 'medic') return null;
     if (this.alerted(n.set)) return `Có quái quanh đây, ${name} tạm nghỉ tới khi yên ổn`;
-    if ((n.role === 'trader' || n.role === 'smith') && this.entry(n).state === 'REST') return `${name} nghỉ đêm, mở cửa lại lúc 06:00`;
+    if ((n.role === 'trader' || n.role === 'smith') && this.entry(n).state === 'REST') {
+      const late = raceHour(6, n.places.site.race) !== 6; // nocturnal peoples keep shop at night
+      return late ? `${name} nghỉ ban ngày, mở cửa lại lúc 18:00` : `${name} nghỉ đêm, mở cửa lại lúc 06:00`;
+    }
     return null;
   }
 
@@ -421,10 +432,11 @@ export class NpcAiSystem {
     const out: NpcLive[] = [];
     if (p.dungeon) return this.inRoom(p.dungeon.id).map((n) => this.live(n));
     for (const s of this.settlements) {
-      if (s.hidden || Math.hypot(s.plan.cx - p.x, s.plan.cy - p.y) > s.plan.r + NPC_PURSUIT_MAX + VIEW_RANGE) continue;
+      if (s.hidden || Math.hypot(s.plan.cx - p.x, s.plan.cy - p.y) > s.plan.r + NPC_PURSUIT_MAX + VIEW_RANGE || !this.game.layers.sees(p, { x: s.plan.cx, y: s.plan.cy })) continue;
       if (!this.game.explore.knows(p, s.id)) continue;
       for (const n of s.npcs) if (!n.room && Math.hypot(n.x - p.x, n.y - p.y) <= VIEW_RANGE) out.push(this.live(n));
     }
+    if (this.game.diplomacy) out.push(...this.game.diplomacy.liveFor(p));
     return out;
   }
 
@@ -456,9 +468,9 @@ export class NpcAiSystem {
 
   // ---------------------------------------------------------------- Clients
 
-  /** The fixtures `p` knows (one location, or all): right after a welcome / locationFound. */
+  /** The fixtures `p` knows on their layer (one location, or all): right after a welcome / locationFound. */
   sendFixtures(s: Session, p: Player, loc?: string): void {
-    const list = [...this.fixtures.values()].filter((f) => (!loc || f.loc === loc) && this.game.explore.knows(p, f.loc)).map((f) => this.fixtureState(f));
+    const list = [...this.fixtures.values()].filter((f) => (!loc || f.loc === loc) && this.game.layers.sees(p, f) && this.game.explore.knows(p, f.loc)).map((f) => this.fixtureState(f));
     if (list.length) this.game.send(s, { t: 'fixtures', list });
     if (!loc) this.sentAlerts.delete(s); // a new welcome: the client starts without alerts
   }
@@ -480,13 +492,13 @@ export class NpcAiSystem {
       const p = ses.player;
       if (!ses.inWorld || !p || p.dungeon) continue;
       if (this.dirty.size) {
-        const list = [...this.dirty].filter((f) => game.explore.knows(p, f.loc)).map((f) => this.fixtureState(f));
+        const list = [...this.dirty].filter((f) => game.layers.sees(p, f) && game.explore.knows(p, f.loc)).map((f) => this.fixtureState(f));
         if (list.length) game.send(ses, { t: 'fixtures', list });
       }
       let sent = this.sentAlerts.get(ses);
       if (!sent) this.sentAlerts.set(ses, (sent = new Map()));
       for (const { s, a } of alerts) {
-        const alert = a && Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy) <= s.plan.r + NPC_FULL_RANGE ? a : null;
+        const alert = a && Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy) <= s.plan.r + NPC_FULL_RANGE && game.layers.sees(p, { x: s.plan.cx, y: s.plan.cy }) ? a : null;
         const sig = alert ? `${alert.kind}${alert.left}/${alert.total}` : '';
         if ((sent.get(s.id) ?? '') === sig) continue;
         sent.set(s.id, sig);
@@ -516,7 +528,7 @@ export class NpcAiSystem {
       if (hidden) continue;
       if (now >= s.nextScan) {
         s.nextScan = now + NPC_AI.threatInterval;
-        s.full = !!this.raids.at(s.id) || players.some((p) => Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy) <= s.plan.r + NPC_FULL_RANGE);
+        s.full = !!this.raids.at(s.id) || players.some((p) => Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy) <= s.plan.r + NPC_FULL_RANGE && sameLayer(p.x, p.y, s.plan.cx, s.plan.cy));
         if (s.full) {
           s.grid.refresh(now);
           this.scan(s);
@@ -565,8 +577,8 @@ export class NpcAiSystem {
     const list: Monster[] = [];
     const { post } = s.plan.npcs[0]!;
     for (const m of this.game.monsters.values()) {
-      if (m.leaving || m.hidden || isPassive(m)) continue;
-      if (Math.hypot(m.x - cx, m.y - cy) > r + NPC_AI.threatRange) continue;
+      if (m.leaving || m.hidden || isPassive(m) || isCalm(m, this.now)) continue;
+      if (Math.hypot(m.x - cx, m.y - cy) > r + NPC_AI.threatRange || !sameLayer(m.x, m.y, cx, cy)) continue;
       // A melee monster shut off by water or rock is no danger (it would keep the place alarmed for ever).
       if (!MONSTERS[m.kind].ranged && s.grid.free(m.x, m.y) && (s.grid.field(post.x, post.y)?.[s.grid.index(m.x, m.y)] ?? 0) < 0) continue;
       list.push(m);
@@ -600,7 +612,7 @@ export class NpcAiSystem {
 
   /** Puts an NPC at its scheduled spot at once (nobody watches). */
   private place(n: Npc, e: ScheduleEntry): void {
-    n.target = n.patient = n.fixture = undefined;
+    n.target = n.patient = n.fixture = n.foe = undefined;
     n.retreating = n.returning = n.run = false;
     n.talkUntil = 0;
     const at = this.spotOf(n, e);
@@ -619,12 +631,13 @@ export class NpcAiSystem {
   private poseAt(n: Npc, e: ScheduleEntry): Pose | undefined {
     const at = n.goal;
     if (!at?.on || (at.on.k === 'bed' && e.state !== 'REST')) return undefined;
-    return e.state === 'REST' && this.sitsUp() && at.edge ? at.edge : at.on;
+    return e.state === 'REST' && this.sitsUp(n) && at.edge ? at.edge : at.on;
   }
 
   /** The hour before sleep. */
-  private sitsUp(): boolean {
-    return this.hour >= 19 && this.hour < 21;
+  private sitsUp(n: Npc): boolean {
+    const hour = raceHour(this.hour, n.places.site.race);
+    return hour >= 19 && hour < 21;
   }
 
   /** Slides onto / off the furniture; true = busy with it, or staying there. */
@@ -646,6 +659,17 @@ export class NpcAiSystem {
     return false;
   }
 
+  /** The NPC belongs to settlement `set` from now on, at its scheduled spot there (travellers.ts; nobody watches). */
+  resettle(n: Npc, set: Settlement, places: NpcPlaces): void {
+    n.set.npcs = n.set.npcs.filter((o) => o !== n);
+    set.npcs.push(n);
+    n.set = set;
+    n.places = places;
+    n.nextAi = this.now;
+    if (n.state === 'DEAD') this.put(n, places.home);
+    else this.place(n, this.entry(n));
+  }
+
   /** The spot of a schedule entry. */
   spotOf(n: Npc, e: ScheduleEntry): Spot {
     if (e.at === 'square' && n.places.lunch) return n.places.lunch;
@@ -665,7 +689,11 @@ export class NpcAiSystem {
   private tickNpc(n: Npc, dt: number): void {
     const now = this.now;
     if (n.state === 'DEAD') {
-      if (now >= n.downUntil) this.recover(n, NPC_RECOVER_HP);
+      if (now >= n.downUntil) {
+        // Left lying the whole time by whoever was there (gods.ts taboo).
+        for (const p of this.game.worldPlayers()) if (!p.dead && Math.hypot(p.x - n.x, p.y - n.y) <= 20) this.game.gods.taboo(p, 'leave_npc_down');
+        this.recover(n, NPC_RECOVER_HP);
+      }
       return;
     }
     const danger = this.alerted(n.set);
@@ -690,7 +718,7 @@ export class NpcAiSystem {
     }
     switch (n.state) {
       case 'COMBAT':
-        return this.fight(n, dt);
+        return n.foe ? this.arrest(n, n.foe, dt) : this.fight(n, dt);
       case 'HEAL':
         return this.heal(n, dt);
       case 'REPAIR':
@@ -734,7 +762,7 @@ export class NpcAiSystem {
   private decide(n: Npc, danger: boolean): void {
     const { def } = n;
     const frac = n.hp / n.maxHp;
-    n.patient = n.fixture = undefined;
+    n.patient = n.fixture = n.foe = undefined;
     if (danger) {
       const at = this.out(n);
       const near = this.nearestThreat(n.set, at.x, at.y);
@@ -767,6 +795,11 @@ export class NpcAiSystem {
     // Calm.
     n.target = undefined;
     n.run = n.retreating = false;
+    n.foe = this.game.factions?.foeOf(n);
+    if (n.foe) {
+      n.returning = true;
+      return this.set(n, 'COMBAT');
+    }
     if (def.heal) {
       n.patient = this.pickPatient(n, false, false);
       if (n.patient) {
@@ -819,7 +852,7 @@ export class NpcAiSystem {
   /** What an NPC at its scheduled spot is seen doing. */
   private idleAct(n: Npc, e: ScheduleEntry): void {
     let act: NpcAct | undefined;
-    if (e.state === 'REST') act = !this.sitsUp() ? 'sleep' : n.seat ? 'sit' : undefined;
+    if (e.state === 'REST') act = !this.sitsUp(n) ? 'sleep' : n.seat ? 'sit' : undefined;
     else if (n.seat) act = Math.floor(this.now / 9 + n.places.patrolFrom) % 3 ? 'eat' : 'sit';
     else if (e.state === 'WORK') act = n.goal?.prop ? PROP_ACT[n.goal.prop] : n.room ? undefined : FIELD_ACT[n.role];
     else if (e.state === 'IDLE') act = this.chat(n);
@@ -1045,6 +1078,33 @@ export class NpcAiSystem {
     const [bx, by] = [n.x, n.y];
     this.walk(n, { x: m.x, y: m.y }, n.def.run * dt);
     if (this.distCentre(n, s) > limit) [n.x, n.y] = [bx, by];
+  }
+
+  /** A guard against an enemy of its people: runs them down and strikes, never past GUARD_MERCY_HP (factions.ts then leads them out). */
+  private arrest(n: Npc, p: Player, dt: number): void {
+    const game = this.game;
+    const floor = p.eff.maxHp * GUARD_MERCY_HP;
+    if (p.dead || p.dungeon || p.hp <= floor || !game.sessionOf(p.key)?.inWorld) {
+      n.foe = undefined;
+      n.nextAi = this.now;
+      return;
+    }
+    const w = n.def.weapon;
+    const d = Math.hypot(p.x - n.x, p.y - n.y);
+    if (d > w.range + PLAYER_RADIUS) {
+      const [bx, by] = [n.x, n.y];
+      this.walk(n, { x: p.x, y: p.y }, n.def.run * dt);
+      if (this.distCentre(n, n.set) > n.set.plan.r + NPC_PURSUIT_MAX) [n.x, n.y] = [bx, by];
+      return;
+    }
+    n.a = Math.atan2(p.y - n.y, p.x - n.x);
+    if (this.now < n.nextAttack) return;
+    n.nextAttack = this.now + w.cooldown;
+    n.act = 'attack';
+    n.actUntil = this.now + ACT_SEC;
+    game.sendNear(n.x, n.y, { t: 'fx', kind: 'slash', x: round2(n.x), y: round2(n.y), a: round2(n.a), r: round2(w.range) });
+    p.lastCombatSim = this.now;
+    damagePlayer(game, p, Math.min(w.damage * npcPower(this.day), p.eff.maxHp * GUARD_HIT_CAP, p.hp - floor + 0.01), { by: 'guard' });
   }
 
   private strike(n: Npc, m: Monster, d: number, reach: number, ranged: boolean): void {
@@ -1279,7 +1339,7 @@ export class NpcAiSystem {
     let best: Npc | null = null;
     let bd = range;
     for (const n of s.npcs) {
-      if (n.state === 'DEAD' || n.room) continue;
+      if (n.state === 'DEAD' || n.room || !isHostileTo(m, { npc: true, faction: n.places.site.faction }, this.now)) continue;
       const d = Math.hypot(n.x - m.x, n.y - m.y);
       if (d < bd) {
         bd = d;
@@ -1375,6 +1435,7 @@ export class NpcAiSystem {
   windupLands(m: Monster, key: string, reach: number, dmg: number): boolean {
     if (key.startsWith('npc:')) {
       const n = this.byId.get(key.slice(4));
+      if (!n) this.game.diplomacy?.windupLands(m, key.slice(4), reach, dmg);
       if (n && !n.set.hidden && !n.room && Math.hypot(n.x - m.x, n.y - m.y) <= reach && this.hurt(n, dmg) > 0) m.settleAt = this.now;
       return true;
     }
@@ -1441,6 +1502,7 @@ export class NpcAiSystem {
     else n.hp = Math.min(n.maxHp, n.hp + n.maxHp * use.heal);
     const got = n.hp - before;
     this.raids.addPoints(n.set.id, p.key, got * RAID_POINTS.perHealHp + (down ? RAID_POINTS.revive : 0));
+    if (down) this.game.gods.deed(p, 'revive_npc');
     this.game.sendNear(n.x, n.y, { t: 'fx', kind: 'heal', x: round2(n.x), y: round2(n.y), amount: Math.round(got) }, this.zoneOf(n));
     this.game.toast(s, `💚 ${down ? 'Đã cứu' : 'Đã băng bó cho'} ${name} (−1 ${ITEMS[use.item].icon})`);
   }
@@ -1473,6 +1535,7 @@ export class NpcAiSystem {
     const got = this.mend(f, full);
     featAdd(p, 'repairs', 1);
     this.raids.addPoints(f.loc, p.key, (RAID_POINTS.perRepair * got) / full);
+    this.game.factions.repAdd(p, this.game.factions.at(f.x, f.y, f.loc), undefined, 'repair');
     this.game.sendNear(f.x + 0.5, f.y + 0.5, { t: 'fx', kind: 'text', x: f.x + 0.5, y: f.y, text: `🔨 +${Math.round(got)}` });
   }
 }

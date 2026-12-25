@@ -130,11 +130,13 @@ export class SettlementRaids {
     if (s) this.start(s);
   }
 
-  /** Guarded settlements not attacked tonight with a living player around, nearest first. */
+  /** Guarded settlements of the surface (the night means nothing below) not attacked tonight with a living player around, nearest first. */
   candidates(): Settlement[] {
-    const players = playersOutside(this.game);
+    const { layers } = this.game;
+    const outside = (o: { x: number; y: number }) => (layers.at(o.x, o.y) ?? 'surface') === 'surface';
+    const players = playersOutside(this.game).filter(outside);
     return this.ai.settlements
-      .filter((s) => s.plan.guarded && !s.hidden && !this.night?.done.has(s.id) && !this.active.has(s.id))
+      .filter((s) => s.plan.guarded && !s.hidden && outside({ x: s.plan.cx, y: s.plan.cy }) && !this.night?.done.has(s.id) && !this.active.has(s.id))
       .map((s) => ({ s, d: Math.min(Infinity, ...players.map((p) => Math.hypot(p.x - s.plan.cx, p.y - s.plan.cy))) }))
       .filter((c) => c.d <= SETTLEMENT_RAID.playerRange)
       .sort((a, b) => a.d - b.d)
@@ -225,6 +227,9 @@ export class SettlementRaids {
       const lost = addItem(p.inv, 'coin', coins);
       giveXp(game, p, xp);
       game.story.onDefend(p);
+      game.gods.deed(p, 'defend');
+      const plan = this.ai.settlementAt(r.loc)?.plan;
+      if (plan) game.factions.repAdd(p, game.factions.at(plan.cx, plan.cy, r.loc), undefined, 'defence');
       names.push(p.display);
       const ses = game.sessionOf(key);
       if (!ses) continue;

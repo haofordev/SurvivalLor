@@ -172,11 +172,11 @@ export async function partyMode(ctx: { clients: Client[] }): Promise<void> {
       await sleep(200);
     }
     assert(id, 'no wolf appeared');
-    const got: number[] = [];
+    const got: number[] = []; // equal shares; the human +5% is rounded at random, so they may differ by 1
     for (const [i, c] of [A, B, D].entries()) got.push((await c.waitMe((me) => me.xp > xp[i]!, { since: marks[i] })).xp - xp[i]!);
     const q = state(D)!.quest!;
     if (q.def.kind === 'hunt' && q.def.zone === 'start') await D.waitFor('party', (m) => (m.party?.quest?.progress ?? 0) >= 1, { since: marks[2] });
-    assert(got[0] === got[1] && got[1] === got[2], `XP ${got.join(', ')}`);
+    assert(Math.max(...got) - Math.min(...got) <= 1, `XP ${got.join(', ')}`);
     return `+${got.join(', ')} XP`;
   });
 

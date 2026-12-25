@@ -122,6 +122,7 @@ export const DEATH_CAUSES: Record<string, string> = {
   poison: 'Trúng độc',
   bleed: 'Chảy máu',
   burn: 'Bỏng',
+  drown: 'Đuối nước',
   status: 'Vết thương',
   admin: 'Quản trị viên',
 };

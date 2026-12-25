@@ -52,6 +52,7 @@ import {
   slotRarity,
   slotWear,
   smithBlock,
+  smithCost,
   smithCraftXp,
   smithNext,
   smithRecipe,
@@ -182,7 +183,7 @@ export function handleSmithCraft(game: Game, s: Session, p: Player, m: Msg): voi
   const station = servingStation(game, p, (eq ?? rf)!);
   if (!station) return;
   const cost: Cost = {};
-  for (const [item, n] of Object.entries((eq ?? rf!).cost)) cost[item as ItemId] = n * qty;
+  for (const [item, n] of Object.entries(eq ? smithCost(eq, view.count) : rf!.cost)) cost[item as ItemId] = n * qty;
   if (!canAfford(p.inv, cost)) return;
   const sec = eq ? eq.sec : refineSec(rf!, qty);
   p.smithJob = { recipe: m.recipe, qty, left: sec, sec, x: p.x, y: p.y, station, taken: takeCost(p, cost) };
@@ -242,6 +243,7 @@ function finishJob(game: Game, p: Player, j: SmithJob): void {
   }
   game.sendNear(p.x, p.y, { t: 'fx', kind: 'text', x: round2(p.x), y: round2(p.y - 0.6), text: `⚒ ${ITEMS[slot.item].icon}` }, zoneOf(p));
   game.story.onCraft(p, slot.item);
+  game.gods.deed(p, 'forge');
 }
 
 /** What the levels after `from` up to `to` unlocked. */
@@ -323,7 +325,7 @@ export function handleRepairItem(game: Game, s: Session, p: Player, m: Msg): voi
   const need = e ? repairSmithLevel(e.tier) : 1;
   const why: string[] = [];
   if (p.smith.level < need) why.push(`Cần cấp thợ rèn ${need}`);
-  if (!atItemStation(game, p, slot.item)) why.push(stationNeedText(itemStation(slot.item)));
+  if (!atItemStation(game, p, slot.item) && !game.gods.bless.works(p, 'field_anvil')) why.push(stationNeedText(itemStation(slot.item)));
   if (why.length) {
     game.toast(s, `${why.join(' · ')} để tự sửa (thợ rèn trong làng sửa được mọi món)`, 'error');
     return;
@@ -336,6 +338,7 @@ export function handleRepairItem(game: Game, s: Session, p: Player, m: Msg): voi
   removeCost(p.inv, cost); // never the item itself: the cost is raw materials
   setSlotDur(slot, max);
   refreshPower(p);
+  game.gods.deed(p, 'repair');
   const xp = smithRepairXp((e?.tier ?? 1) as EqTier, restored);
   const levels = addSmithXp(p, xp);
   game.toast(s, `🔧 Đã sửa ${d.icon} ${d.name} (−${costLabel(cost)}${xp > 0 ? `, +${xp} XP thợ rèn` : ''})`);
@@ -378,7 +381,7 @@ export function handleNpcForge(game: Game, s: Session, p: Player, m: Msg): void 
     game.toast(s, `${n.name} chỉ rèn được đồ tới bậc ${EQ_TIERS[NPC_SMITH_MAX_TIER as EqTier].name}`, 'error');
     return;
   }
-  const cost = { ...r.cost } as Cost;
+  const cost = smithCost(r, (i) => countItem(p.inv, i as ItemId)) as Cost;
   const fee = game.npcs.price(p, n, r.npcFee);
   cost.coin = (cost.coin ?? 0) + fee;
   if (!canAfford(p.inv, cost)) {

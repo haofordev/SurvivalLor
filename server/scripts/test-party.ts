@@ -6,6 +6,7 @@
  *   npx tsx scripts/test-party.ts 7 99       (only these seeds)
  */
 import fs from 'node:fs';
+import './neutral';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';

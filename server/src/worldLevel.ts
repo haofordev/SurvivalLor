@@ -2,6 +2,7 @@
  * World level on the server (shared/worldLevel.ts has the rules and the curves): the level of a place, and the loot that follows
  * the level of the content and of the player who gets it (rolled equipment, plans, rare smithing materials, kill XP).
  */
+import { layerOf } from './monsters';
 import {
   CLASSES,
   DROP_RARITY_WEIGHTS,
@@ -35,10 +36,11 @@ import { putSlot } from './util';
 
 /** Tiles to the nearest home site, home core or edge of a friendly settlement. */
 export function homeDistance(game: Game, x: number, y: number): number {
+  const layer = layerOf({ x, y });
   let best = Infinity;
   for (const s of game.sites.list()) best = Math.min(best, Math.hypot(s.x + 0.5 - x, s.y + 0.5 - y));
   for (const c of game.world.byType('core')) best = Math.min(best, Math.hypot(c.x + 0.5 - x, c.y + 0.5 - y));
-  for (const l of game.world.atlas?.locations ?? []) if (l.friendly) best = Math.min(best, Math.hypot(l.x + 0.5 - x, l.y + 0.5 - y));
+  for (const l of game.world.atlas?.locations ?? []) if (l.friendly && layerOf(l) === layer) best = Math.min(best, Math.hypot(l.x + 0.5 - x, l.y + 0.5 - y));
   return best;
 }
 

@@ -159,7 +159,7 @@ export function parseRoomCore(b: Building): string | undefined {
 
 /**
  * After loading: furniture that does not fit its floor any more, and every saved building that could not be put back
- * (World.lost), goes to the owner: contents and what was paid into the home chest, then the bag, the rest is logged.
+ * (World.lost), goes to the owner: contents and what was paid into the home chest, then the bag, the rest is held (Player.owed).
  */
 export function recoverLost(world: World, players: Map<string, Player>): number {
   const lost: Partial<BuildingSave>[] = world.lost.splice(0);
@@ -194,7 +194,10 @@ export function recoverLost(world: World, players: Map<string, Player>): number 
     for (const it of items) {
       const rest = addSlot(world.coreOf(key)?.slots ?? [], it);
       const over = rest > 0 ? addSlot(players.get(key)?.inv ?? [], { ...it, qty: rest }) : 0;
-      if (over > 0) left.push(`${over} ${it.item}`);
+      if (over <= 0) continue;
+      const owner = players.get(key);
+      owner?.owed.push({ ...it, qty: over });
+      left.push(`${over} ${it.item}${owner ? ' (held)' : ''}`);
     }
     warn(`${b.type} ${b.id} of ${b.owner} could not stand at ${b.room ?? 'outdoors'} ${b.x},${b.y}: ${items.length} stack(s) given back${left.length ? `, NO ROOM for ${left.join(', ')}` : ''}`);
   }
@@ -276,6 +279,7 @@ export function handleHouseRepair(game: Game, s: Session, p: Player): void {
   const xp = Math.floor(lo / REPAIR_HP_PER_XP);
   if (xp > 0) giveXp(game, p, xp);
   game.story.onRepair(p);
+  game.gods.deed(p, 'repair');
 }
 
 const RIGHTS: HouseRight[] = ['visit', 'use', 'build'];

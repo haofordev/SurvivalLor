@@ -2,7 +2,8 @@
  * NPC personas, relationships, dating and new services (rework phase 7, 2026-12-22). Contract for server and client.
  *
  * Persona: npcPersona(site) is pure (from id, name, role, look): same on server and client, never saved. Every NPC is an adult
- * (age 22+). The honorific of the name decides gender and age group: Bà / Cô / Chị = f, Ông / Chú / Anh / Bác = m.
+ * (age 22+). Humans: the honorific of the name decides gender and age group: Bà / Cô / Chị = f, Ông / Chú / Anh / Bác = m. Other races
+ * carry them (NpcSite / NpcState g and ages); their years come from RACES[race].ages, and romance also needs RACES[race].romance.
  *
  * Relationship (per player and NPC, saved in PlayerSave.social, lost with the character on permadeath): points 0..REL_MAX.
  * - relLevel(points): Người lạ, Người quen, Bạn bè, Bạn thân, Tri kỷ. Points never decay.
@@ -22,6 +23,8 @@
  * KEEPSAKE_DAYS days (NPC role items); the partner's "Quan tâm" once a day: status 'well_fed' for CARE_SEC and hp full.
  */
 import type { NpcRole } from './atlas';
+import { LAYERS, layerOfZone } from './layers';
+import { RACES, type RaceId } from './races';
 import type { CraftStation } from './stations';
 import type { ItemId } from './types';
 import type { ZoneId } from './zones';
@@ -93,12 +96,17 @@ export const ROLE_LIKES: Record<NpcRole, ItemId[]> = {
 const OLD_NAME = /^(Ông|Bà)\s/;
 const MIDDLE_NAME = /^(Bác|Chú|Cô)\s/;
 
-export function npcPersona(n: { id: string; name: string; role: NpcRole }): NpcPersona {
+/** What npcPersona reads: an NpcSite, an NpcState, or the same fields of S2C npcDialog / SocialEntry. */
+export interface PersonaSource { id: string; name: string; role: NpcRole; race?: RaceId; g?: 'm' | 'f'; ages?: NpcAgeGroup }
+
+export function npcPersona(n: PersonaSource): NpcPersona {
   const h = npcHash(`${n.id}|${n.name}`);
   const at = (salt: number, len: number) => npcHash(`${n.name}|${n.id}|${salt}`) % len;
-  const gender = /^(Bà|Cô|Chị)\s/.test(n.name) ? 'f' : 'm';
-  const ageGroup: NpcAgeGroup = OLD_NAME.test(n.name) ? 'old' : MIDDLE_NAME.test(n.name) ? 'middle' : 'young';
-  const age = ageGroup === 'old' ? 62 + at(1, 17) : ageGroup === 'middle' ? 35 + at(1, 15) : 22 + at(1, 13);
+  const race = RACES[n.race ?? 'human'];
+  const gender = n.g ?? (/^(Bà|Cô|Chị)\s/.test(n.name) ? 'f' : 'm');
+  const ageGroup: NpcAgeGroup = n.ages ?? (OLD_NAME.test(n.name) ? 'old' : MIDDLE_NAME.test(n.name) ? 'middle' : 'young');
+  const [from, span] = race.ages[ageGroup]; // humans: 22 + 13, 35 + 15, 62 + 17
+  const age = from + at(1, span);
   const useful = ROLE_LIKES[n.role];
   const pick = (pool: ItemId[], salt: number, not: ItemId[]): ItemId[] => {
     const rest = pool.filter((i) => !not.includes(i));
@@ -109,7 +117,7 @@ export function npcPersona(n: { id: string; name: string; role: NpcRole }): NpcP
   const loves = pick(LOVE_POOL, 3, useful);
   return {
     gender, age, ageGroup, trait: TRAIT_IDS[h % TRAIT_IDS.length]!, loves, dislikes: pick(DISLIKE_POOL, 5, [...useful, ...loves]),
-    datable: n.role !== 'elder' && (ageGroup === 'young' || (ageGroup === 'middle' && at(7, 3) === 0)),
+    datable: race.romance && n.role !== 'elder' && (ageGroup === 'young' || (ageGroup === 'middle' && at(7, 3) === 0)),
   };
 }
 
@@ -202,6 +210,13 @@ export const DATE_PLANS: Record<DatePlanId, DatePlan> = {
   stars: { name: 'Ngắm sao', icon: '🌠', desc: 'Ngồi nhìn trời đêm (chỉ ban đêm).', cost: { herb_tea: 1 }, night: true },
   fishing: { name: 'Câu cá', icon: '🎣', desc: 'Ngồi bên nhau, chờ cá cắn câu.', cost: { berry_juice: 1 } },
 };
+/** Why this date cannot happen in that zone: no stars without a sky, no lake to fish outside the surface. */
+export function datePlace(plan: DatePlanId, zone: ZoneId): string | undefined {
+  const layer = layerOfZone(zone);
+  if (plan === 'stars' && !LAYERS[layer].sky) return 'Nơi này không thấy trời sao';
+  if (plan === 'fishing' && layer !== 'surface') return 'Nơi này không có hồ để câu';
+  return undefined;
+}
 export const DATE_SCENES = 3;
 export const DATE_EVERY_DAYS = 2;
 export const PROMISE_DATES = 3;
@@ -229,6 +244,10 @@ export interface SocialEntry {
   name: string;
   role: NpcRole;
   look: number;
+  /** Persona of a non-human (npcPersona) and their people. */
+  race?: RaceId;
+  g?: 'm' | 'f';
+  ages?: NpcAgeGroup;
   /** Location id and name, and its zone. */
   loc: string;
   locName: string;
