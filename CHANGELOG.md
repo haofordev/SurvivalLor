@@ -6,7 +6,7 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 ## 2026-12-25 · Màn hình gọn hơn
 
-- Bỏ mũi tên 👹 chỉ hang Hộ vệ cổ đại ở mép màn hình. Hang vẫn có trên bản đồ (M) và bản đồ nhỏ; muốn được dẫn đường tới đâu thì bấm địa điểm đó trên bản đồ M.
+- Bỏ mũi tên 👹 chỉ hang Hộ vệ cổ đại ở mép màn hình. Hang vẫn có trên bản đồ (M) và bản đồ nhỏ.
 
 ## 2026-12-23 · Chỉ đường tới nơi bí mật
 
