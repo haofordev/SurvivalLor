@@ -17,14 +17,16 @@
  * zone (lasting area; sent again = refreshed / moved), trap (armed ring, gone when a burst lands on it), chain (beam or
  * lightning x,y → x2,y2), pull (ring closing on x,y), shield (bubble pop), gain (class resource full), block, minion_die.
  *
- * Everything is pooled (free lists per kind) and capped, so a busy fight does not allocate every frame.
+ * Everything is pooled (free lists per kind) and capped, so a busy fight does not allocate every frame. What repeats on the ground is a
+ * prebuilt picture (vfxPics.ts), whatever is off the screen is not drawn, and the quality setting (hudPrefs.vfx) thins out particles only.
  */
 import { COMBAT, ELEMENT_INFO, STATUSES } from '../../../shared/index';
 import type { AttackMove, S2C, SkillFx, StatusId } from '../../../shared/index';
 import { ICON } from './art/icons';
 import { SKINS, type Skin } from './art/skins';
 import { play } from './sound';
-import { SpellLayer } from './vfx';
+import { QUALITY, SpellLayer } from './vfx';
+import { groundPic, lay, lookFrom, ring, seen, spot, starPath, type RingLook } from './vfxPics';
 import { drawEmoji } from './sprites';
 import { hudPrefs } from '../ui/hud/prefs';
 
@@ -162,8 +164,9 @@ class Pool<T> {
     private readonly cap: number,
   ) {}
 
-  get(): T {
-    if (this.live.length >= this.cap) {
+  /** `cap`: a lower limit than the pool's own. */
+  get(cap = this.cap): T {
+    if (this.live.length >= cap) {
       // Recycle the oldest.
       const old = this.live.shift()!;
       this.live.push(old);
@@ -189,71 +192,82 @@ class Pool<T> {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** Ground texture of a skin inside radius r (world tile units): rune star, stains, cracks, scorched ring or spirals. */
+/** Ground texture of a skin inside radius r (world tile units): rune star, stains, cracks, scorched ring or spirals. Decoration. */
 function groundMark(ctx: CanvasRenderingContext2D, k: Skin, x: number, y: number, r: number, alpha: number, seed: number, now: number): void {
   const TAU = Math.PI * 2;
-  ctx.strokeStyle = `rgba(${k.mid},${alpha.toFixed(3)})`;
-  ctx.lineWidth = 0.05;
-  ctx.beginPath();
-  if (k.ground === 'rune') {
-    const spin = now * 0.0003;
-    ctx.arc(x, y, r * 0.8, 0, TAU);
-    if (k.points) {
-      const jump = k.points === 6 ? 2 : k.points === 4 ? 1 : 2;
-      for (let i = 0; i < k.points; i++) {
-        for (const [j, first] of [[i, true], [i + jump, false]] as const) {
-          const a = spin + (j / k.points) * TAU;
-          if (first) ctx.moveTo(x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8);
-          else ctx.lineTo(x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8);
-        }
-      }
-    } else {
-      // cross with short bars
-      for (let i = 0; i < 4; i++) {
-        const c = Math.cos(spin + i * (TAU / 4));
-        const s = Math.sin(spin + i * (TAU / 4));
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + c * r * 0.8, y + s * r * 0.8);
-        ctx.moveTo(x + c * r * 0.55 - s * r * 0.14, y + s * r * 0.55 + c * r * 0.14);
-        ctx.lineTo(x + c * r * 0.55 + s * r * 0.14, y + s * r * 0.55 - c * r * 0.14);
-      }
-    }
-    ctx.stroke();
-  } else if (k.ground === 'crack') {
-    for (let i = 0; i < 7; i++) {
-      const a = seed + (i * TAU) / 7;
-      ctx.moveTo(x + Math.cos(a) * r * 0.12, y + Math.sin(a) * r * 0.12);
-      for (let j = 1; j <= 4; j++) {
-        const b = a + Math.sin(seed * 3 + i * 5 + j * 2.7) * 0.28;
-        const d = (r * (0.12 + 0.2 * j)) * (i % 2 && j === 4 ? 0.8 : 1);
-        ctx.lineTo(x + Math.cos(b) * d, y + Math.sin(b) * d);
-      }
-    }
-    ctx.stroke();
-  } else if (k.ground === 'swirl') {
-    for (let i = 0; i < 3; i++) {
-      const a = now * 0.003 + (i * TAU) / 3;
-      for (let j = 0; j <= 8; j++) {
-        const b = a + j * 0.28;
-        const d = r * (0.95 - j * 0.095);
-        if (j) ctx.lineTo(x + Math.cos(b) * d, y + Math.sin(b) * d);
-        else ctx.moveTo(x + Math.cos(b) * d, y + Math.sin(b) * d);
-      }
-    }
-    ctx.stroke();
-  } else {
+  if (k.ground === 'blot' || k.ground === 'flame') {
     // stains (blot) or embers in a ring (flame)
     const flame = k.ground === 'flame';
-    ctx.fillStyle = `rgba(${flame ? k.mid : k.dark},${(alpha * 0.7).toFixed(3)})`;
+    const pic = spot(flame ? k.mid : k.dark);
+    ctx.globalAlpha = Math.min(1, Math.max(0, alpha * 0.7));
     for (let i = 0; i < 9; i++) {
       const a = seed + i * (flame ? TAU / 9 : 2.4);
       const d = r * (flame ? 0.72 + 0.1 * Math.sin(now * 0.004 + i * 2) : 0.8 * Math.sqrt((i + 0.3) / 9));
       const q = r * (flame ? 0.1 : 0.1 + 0.07 * (i % 3)) * (0.9 + 0.1 * Math.sin(now * 0.003 + i));
-      ctx.moveTo(x + Math.cos(a) * d + q, y + Math.sin(a) * d);
-      ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, q, 0, TAU);
+      lay(ctx, pic, x + Math.cos(a) * d, y + Math.sin(a) * d, q);
     }
-    ctx.fill();
+    ctx.globalAlpha = 1;
+    return;
   }
+  const v = Math.floor(seed) % 3;
+  const pic = groundPic(`${k.ground}:${k.id}:${k.ground === 'crack' ? v : 0}`, r, 0.05, (c) => {
+    c.strokeStyle = `rgb(${k.mid})`;
+    c.beginPath();
+    if (k.ground === 'rune') {
+      c.arc(0, 0, 0.8, 0, TAU);
+      starPath(c, k.points, 0.8);
+    } else if (k.ground === 'crack') {
+      for (let i = 0; i < 7; i++) {
+        const a = (i * TAU) / 7;
+        c.moveTo(Math.cos(a) * 0.12, Math.sin(a) * 0.12);
+        for (let j = 1; j <= 4; j++) {
+          const b = a + Math.sin(v * 3 + i * 5 + j * 2.7) * 0.28;
+          const d = (0.12 + 0.2 * j) * (i % 2 && j === 4 ? 0.8 : 1);
+          c.lineTo(Math.cos(b) * d, Math.sin(b) * d);
+        }
+      }
+    } else {
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j <= 8; j++) {
+          const b = (i * TAU) / 3 + j * 0.28;
+          const d = 0.95 - j * 0.095;
+          if (j) c.lineTo(Math.cos(b) * d, Math.sin(b) * d);
+          else c.moveTo(Math.cos(b) * d, Math.sin(b) * d);
+        }
+      }
+    }
+    c.stroke();
+  });
+  if (!pic) return;
+  ctx.globalAlpha = Math.min(1, Math.max(0, alpha));
+  lay(ctx, pic, x, y, r, k.ground === 'rune' ? now * 0.0003 : k.ground === 'swirl' ? now * 0.003 : seed);
+  ctx.globalAlpha = 1;
+}
+
+/** Rings of a colour set, built once: the shock of a burst, the edge of a zone. */
+const LOOKS = new Map<string, RingLook>();
+function look(id: string, make: () => Omit<RingLook, 'id'>): RingLook {
+  let l = LOOKS.get(id);
+  if (!l) LOOKS.set(id, (l = { id, ...make() }));
+  return l;
+}
+
+/** Ground of a zone: its dark colour with its main one over it. */
+const ZONE_FILL = new Map<string, string>();
+function zoneFill(k: Skin): string {
+  let c = ZONE_FILL.get(k.id);
+  if (!c) {
+    const [rgb, a] = over(k.dark, 0.28, k.mid, 0.14);
+    ZONE_FILL.set(k.id, (c = `rgba(${rgb},${a.toFixed(3)})`));
+  }
+  return c;
+}
+
+/** Two see-through colours laid over each other, as one: "r,g,b" and its alpha. */
+function over(low: string, la: number, high: string, ha: number): [string, number] {
+  const a = 1 - (1 - la) * (1 - ha);
+  const h = high.split(',').map(Number);
+  return [low.split(',').map((v, i) => Math.round((h[i] * ha + Number(v) * la * (1 - ha)) / a)).join(','), a];
 }
 
 /** Trail of a weapon move, world tile units: `t` ms after the blow began, `active` ms long. Heavier moves (poise) draw thicker and warmer. */
@@ -363,6 +377,16 @@ export class FxLayer {
   /** Last number position: numbers landing on the same spot within a moment stack upward. */
   private lastNum = { x: 0, y: 0, t: -1e9, n: 0 };
 
+  /** Decoration particles left at this quality; at least one, none where nobody sees them. */
+  private few(n: number, x: number, y: number): number {
+    return seen(x, y, 3) ? Math.max(1, Math.round(n * QUALITY[hudPrefs.vfx])) : 0;
+  }
+
+  /** Next particle; fewer may live at a lower quality. */
+  private part(): Part {
+    return this.parts.get(Math.round(MAX_PARTS * QUALITY[hudPrefs.vfx]));
+  }
+
   add(m: FxMsg, hint: FxHint = {}): void {
     const now = performance.now();
     if (this.spells.add(m, now)) {
@@ -420,7 +444,7 @@ export class FxLayer {
         g.t0 = now;
         g.dur = m.dur ? m.dur * 1000 : SLASH_MS;
         g.skin = k;
-        if (k) this.bits(k, m.x + Math.cos(g.a) * g.r * 0.7, m.y + Math.sin(g.a) * g.r * 0.7, g.r * 0.4, 4, now);
+        if (k) this.sprinkle(k, m.x + Math.cos(g.a) * g.r * 0.7, m.y + Math.sin(g.a) * g.r * 0.7, g.r * 0.4, 4, now);
         return;
       }
       case 'burst': {
@@ -433,7 +457,7 @@ export class FxLayer {
         g.t0 = now;
         g.dur = BURST_MS;
         g.skin = k;
-        if (k) this.bits(k, m.x, m.y, g.r * 0.7, Math.min(16, 6 + Math.round(g.r * 3)), now);
+        if (k) this.sprinkle(k, m.x, m.y, g.r * 0.7, Math.min(16, 6 + Math.round(g.r * 3)), now);
         else this.sparks(m.x, m.y, 0.3, 14, '#ffd27a', 3.2, now);
         this.springTrap(m.x, m.y);
         return;
@@ -468,7 +492,7 @@ export class FxLayer {
       case 'dash':
         this.addArea('dash', m, now, 0, 380);
         this.dust(m.x, m.y, now);
-        if (k) for (let i = 1; i <= 4; i++) this.bits(k, lerp(m.x, m.x2 ?? m.x, i / 4), lerp(m.y, m.y2 ?? m.y, i / 4), 0.25, 2, now);
+        if (k) for (let i = 1; i <= 4; i++) this.sprinkle(k, lerp(m.x, m.x2 ?? m.x, i / 4), lerp(m.y, m.y2 ?? m.y, i / 4), 0.25, 2, now);
         return;
       case 'roots':
         this.addArea('roots', m, now, 1.6, 2500);
@@ -482,7 +506,7 @@ export class FxLayer {
         return;
       case 'aura':
         this.addArea('aura', m, now, 3, 900);
-        if (k) this.bits(k, m.x, m.y, 0.6, 8, now);
+        if (k) this.sprinkle(k, m.x, m.y, 0.6, 8, now);
         return;
       case 'status':
         this.addArea('status', m, now, 0, 900);
@@ -507,14 +531,14 @@ export class FxLayer {
         return;
       case 'chain':
         this.addArea('chain', m, now, 0, 320);
-        this.bits(k ?? SKINS.lightning, m.x2 ?? m.x, m.y2 ?? m.y, 0.25, 3, now);
+        this.sprinkle(k ?? SKINS.lightning, m.x2 ?? m.x, m.y2 ?? m.y, 0.25, 3, now);
         return;
       case 'pull':
         this.addArea('pull', m, now, 3, 480);
         return;
       case 'shield':
         this.addArea('shield', m, now, 0, 520);
-        this.bits(k ?? SKINS.steel, m.x, m.y, 0.4, 5, now);
+        this.sprinkle(k ?? SKINS.steel, m.x, m.y, 0.4, 5, now);
         return;
       case 'gain':
         this.addArea('gain', m, now, 0.8, 750);
@@ -626,11 +650,17 @@ export class FxLayer {
     a.skin = m.skin ? SKINS[m.skin] : null;
   }
 
+  /** bits() thinned out by quality: for effects of this layer (spells thin out their own). */
+  private sprinkle(k: Skin, x: number, y: number, r: number, n: number, now: number): void {
+    this.bits(k, x, y, r, this.few(n, x, y), now);
+  }
+
   /** n particles of a skin around x,y within r, moving the way that family moves. */
   private bits(k: Skin, x: number, y: number, r: number, n: number, now: number): void {
+    if (!seen(x, y, 3)) return;
     const ic = k.bit();
     for (let i = 0; i < n; i++) {
-      const p = this.parts.get();
+      const p = this.part();
       const a = Math.random() * Math.PI * 2;
       const d = r * Math.sqrt(Math.random());
       const c = Math.cos(a);
@@ -666,8 +696,8 @@ export class FxLayer {
   }
 
   private dust(x: number, y: number, now: number): void {
-    for (let i = 0; i < 6; i++) {
-      const p = this.parts.get();
+    for (let i = this.few(6, x, y); i > 0; i--) {
+      const p = this.part();
       const a = Math.random() * Math.PI * 2;
       p.x = x;
       p.y = y;
@@ -761,7 +791,7 @@ export class FxLayer {
       if (crit) life = CRIT_LIFE_MS;
       // Impact: a few sparks where it landed (crit: more, gold).
       const hs = m.skin ?? (m.elem && !hint.self ? HIT_SKIN[m.elem] : undefined);
-      if (hs) this.bits(SKINS[hs], m.x, m.y, 0.25, crit ? 5 : 3, now);
+      if (hs) this.sprinkle(SKINS[hs], m.x, m.y, 0.25, crit ? 5 : 3, now);
       else if (!hint.self) this.sparks(m.x, m.y, 0.5, crit ? 9 : 4, crit ? '#ffd23a' : '#ffffff', crit ? 3 : 2.2, now);
     } else if (m.kind === 'heal') {
       s = amt !== undefined ? `+${Math.round(amt)}` : (m.text ?? '');
@@ -805,8 +835,8 @@ export class FxLayer {
   /** Motes floating up around a person or structure being healed / repaired. */
   rise(x: number, y: number, n: number, color: string): void {
     const now = performance.now();
-    for (let i = 0; i < n; i++) {
-      const p = this.parts.get();
+    for (let i = this.few(n, x, y); i > 0; i--) {
+      const p = this.part();
       const a = Math.random() * Math.PI * 2;
       const r = 0.1 + Math.random() * 0.3;
       p.x = x + Math.cos(a) * r;
@@ -826,8 +856,8 @@ export class FxLayer {
   }
 
   private sparks(x: number, y: number, h: number, n: number, color: string, speed: number, now: number): void {
-    for (let i = 0; i < n; i++) {
-      const p = this.parts.get();
+    for (let i = this.few(n, x, y); i > 0; i--) {
+      const p = this.part();
       const a = Math.random() * Math.PI * 2;
       const v = speed * (0.4 + Math.random() * 0.6);
       p.x = x;
@@ -856,8 +886,8 @@ export class FxLayer {
     g.skin = k ?? SKINS.arcane;
     g.t0 = now;
     g.dur = 500;
-    for (let i = 0; i < 12; i++) {
-      const p = this.parts.get();
+    for (let i = this.few(12, x, y); i > 0; i--) {
+      const p = this.part();
       const a = Math.random() * Math.PI * 2;
       const v = 0.4 + Math.random() * 0.7;
       p.x = x + Math.cos(a) * 0.15;
@@ -879,8 +909,19 @@ export class FxLayer {
   // ---------------------------------------------------------------- ground pass (world tile units, iso matrix)
 
   drawWorld(ctx: CanvasRenderingContext2D, now: number): void {
+    lookFrom(ctx);
+    // 'medium' (left on by the figures) makes the graphics card build smaller copies of a picture for every single draw: up to 30 ms
+    // a frame in a busy fight. Effects do not need it; the caller's setting comes back afterwards.
+    const quality = ctx.imageSmoothingQuality;
+    ctx.imageSmoothingQuality = 'low';
+    this.groundPass(ctx, now);
+    ctx.imageSmoothingQuality = quality;
+  }
+
+  private groundPass(ctx: CanvasRenderingContext2D, now: number): void {
     this.telegraphs.sweep((t) => now - t.t0 < t.dur + FLASH_MS);
     for (const t of this.telegraphs.live) {
+      if (t.line ? !seen((t.x + t.x2) / 2, (t.y + t.y2) / 2, Math.hypot(t.x2 - t.x, t.y2 - t.y) / 2 + t.r + 0.5) : !seen(t.x, t.y, t.r * 1.2 + 0.5)) continue;
       const e = Math.max(0, (now - t.t0) / t.dur);
       if (t.line) {
         const len = Math.hypot(t.x2 - t.x, t.y2 - t.y);
@@ -942,6 +983,7 @@ export class FxLayer {
     this.ground.sweep((g) => now - g.t0 < g.dur);
     ctx.lineCap = 'round';
     for (const g of this.ground.live) {
+      if (!seen(g.x, g.y, g.r + 1.5)) continue;
       const e = Math.min(1, Math.max(0, (now - g.t0) / g.dur));
       if (g.kind === 'swing') drawSwing(ctx, g.x, g.y, g.a, g.r, g.move!, now - g.t0, g.dur - 150);
       else if (g.kind === 'ring') {
@@ -970,19 +1012,21 @@ export class FxLayer {
       } else {
         const r = g.r * (0.25 + 0.75 * (1 - (1 - e) * (1 - e)));
         const alpha = 1 - e;
-        ctx.fillStyle = `rgba(${g.skin?.mid ?? '255,170,70'},${(0.3 * alpha).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(g.x, g.y, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(${g.skin?.core ?? '255,236,190'},${(0.95 * alpha).toFixed(3)})`;
-        ctx.lineWidth = 0.14 * alpha + 0.02;
-        ctx.stroke();
+        const k = g.skin;
+        ring(ctx, look(`b:${k?.id ?? ''}`, () => ({ fill: [k?.mid ?? '255,170,70', 0.3], lines: [[k?.core ?? '255,236,190', 0.95, 1]] })), g.x, g.y, r, 0.14 * alpha + 0.02, alpha);
         if (g.skin && g.r >= 0.8) groundMark(ctx, g.skin, g.x, g.y, r, 0.8 * alpha, g.t0 * 0.01, now);
       }
     }
 
     this.areas.sweep((a) => now - a.t0 < a.dur);
-    for (const a of this.areas.live) this.drawAreaGround(ctx, a, now);
+    for (const a of this.areas.live) {
+      if (a.kind === 'zone') {
+        // Glides to where it was last sent (zones that follow their caster).
+        a.x = lerp(a.x, a.x2, 0.12);
+        a.y = lerp(a.y, a.y2, 0.12);
+      }
+      if (this.areaSeen(a)) this.drawAreaGround(ctx, a, now);
+    }
     this.spells.drawWorld(ctx, now);
 
     // Shadows of thrown rocks (bigger and darker as the rock comes down).
@@ -1007,14 +1051,22 @@ export class FxLayer {
     const [ux, uy] = project(1, 1);
     const tilePx = Math.max(8, Math.hypot(ux - ox, uy - oy));
 
+    const quality = ctx.imageSmoothingQuality;
+    ctx.imageSmoothingQuality = 'low';
     this.drawAreasScreen(ctx, project, now, tilePx);
     this.drawProjs(ctx, project, now, tilePx);
     this.spells.draw(ctx, project, now, tilePx);
     this.drawParts(ctx, project, now, tilePx);
+    ctx.imageSmoothingQuality = quality;
     this.drawTexts(ctx, project, now);
   }
 
   // ---------------------------------------------------------------- RPG overhaul areas
+
+  private areaSeen(a: Area): boolean {
+    if (a.kind === 'dash' || a.kind === 'chain') return seen((a.x + a.x2) / 2, (a.y + a.y2) / 2, Math.hypot(a.x2 - a.x, a.y2 - a.y) / 2 + 1);
+    return seen(a.x, a.y, a.r + 1.5);
+  }
 
   /** Ground part of an area effect (world tile units under the iso matrix). */
   private drawAreaGround(ctx: CanvasRenderingContext2D, a: Area, now: number): void {
@@ -1122,19 +1174,13 @@ export class FxLayer {
       }
       case 'zone': {
         const k = a.skin ?? SKINS.arcane;
-        // Glides to where it was last sent (zones that follow their caster).
-        a.x = lerp(a.x, a.x2, 0.12);
-        a.y = lerp(a.y, a.y2, 0.12);
         const r = a.r * (0.6 + 0.4 * fadeIn);
-        ctx.fillStyle = `rgba(${k.dark},${(0.28 * f).toFixed(3)})`;
+        ctx.globalAlpha = Math.max(0, f);
+        ctx.fillStyle = zoneFill(k);
         ctx.beginPath();
         ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(${k.mid},${(0.14 * f).toFixed(3)})`;
-        ctx.fill();
-        ctx.strokeStyle = `rgba(${k.mid},${((0.7 + 0.2 * Math.sin(now * 0.005)) * f).toFixed(3)})`;
-        ctx.lineWidth = 0.07;
-        ctx.stroke();
+        ring(ctx, look(`z:${k.id}`, () => ({ fill: null, lines: [[k.mid, 1, 1]] })), a.x, a.y, r, 0.07, (0.7 + 0.2 * Math.sin(now * 0.005)) * f);
         groundMark(ctx, k, a.x, a.y, r, 0.55 * f, a.seed, now);
         return;
       }
@@ -1199,6 +1245,7 @@ export class FxLayer {
     const k = Math.max(1, Math.round(tilePx * 0.04));
     ctx.imageSmoothingEnabled = false;
     for (const a of this.areas.live) {
+      if (!this.areaSeen(a)) continue;
       const age = now - a.t0;
       const e = Math.min(1, Math.max(0, age / a.dur));
       const fade = Math.min(1, Math.min(age / 250, ((1 - e) * a.dur) / 350));
@@ -1280,7 +1327,7 @@ export class FxLayer {
         case 'zone': {
           const kk = a.skin ?? SKINS.arcane;
           const ic = kk.bit();
-          const n = Math.min(14, 4 + Math.round(a.r * 2.5));
+          const n = Math.max(4, Math.round(Math.min(14, 4 + Math.round(a.r * 2.5)) * QUALITY[hudPrefs.vfx]));
           for (let i = 0; i < n; i++) {
             const speed = kk.move === 'strike' ? 0.0016 : kk.move === 'fall' ? 0.0011 : 0.0007;
             const run = now * speed + i * 0.618 + a.seed;
@@ -1382,6 +1429,7 @@ export class FxLayer {
       const e = (now - p.t0) / p.dur;
       if (e > 1) {
         // Landed: a short flash at the target (arrows and bolts).
+        if (!seen(p.x2, p.y2, 1)) continue;
         const f = (now - p.t0 - p.dur) / 140;
         const [sx, sy] = project(p.x2, p.y2, p.h1);
         ctx.fillStyle = p.skin
@@ -1403,6 +1451,7 @@ export class FxLayer {
       const ec = Math.max(0, e);
       const hx = lerp(p.x, p.x2, ec);
       const hy = lerp(p.y, p.y2, ec);
+      if (!seen(hx, hy, 2, 5)) continue;
       const [sx, sy] = project(hx, hy, this.projHeight(p, ec));
       if (p.kind === 'rock') {
         const r = 0.2 * tilePx;
@@ -1540,6 +1589,7 @@ export class FxLayer {
     const k = tilePx / 40; // particle sizes are tuned for a 40 px tile
     const px = Math.max(1, Math.round(tilePx * 0.035));
     for (const p of this.parts.live) {
+      if (!seen(p.x, p.y, 2, 4)) continue;
       const t = (now - p.t0) / 1000;
       const e = (now - p.t0) / p.life;
       const h = Math.max(0, p.h + p.vh * t - 0.5 * p.g * t * t);
@@ -1569,6 +1619,7 @@ export class FxLayer {
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     for (const f of this.texts.live) {
+      if (!seen(f.x, f.y, 2, 3)) continue;
       const e = Math.max(0, (now - f.t0) / f.life);
       const rise = 1 - (1 - e) * (1 - e); // ease out
       const alpha = e < 0.6 ? 1 : 1 - (e - 0.6) / 0.4;

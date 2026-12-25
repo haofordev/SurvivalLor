@@ -15,6 +15,7 @@ import type { S2C, SkillFx, VfxShape } from '../../../shared/index';
 import { SKINS, type Skin } from './art/skins';
 import type { Project } from './fx';
 import { hudPrefs } from '../ui/hud/prefs';
+import { groundPic, lay, paint, ring, seen, starPath, type RingLook } from './vfxPics';
 
 type FxMsg = Extract<S2C, { t: 'fx' }>;
 type Ctx = CanvasRenderingContext2D;
@@ -63,18 +64,6 @@ const FAMILY: Record<SkillFx, Family> = {
 
 /** Pixels per tile of the painted pictures. */
 const PX = 96;
-const cache = new Map<string, HTMLCanvasElement>();
-function paint(key: string, w: number, h: number, draw: (c: Ctx) => void): HTMLCanvasElement {
-  let cv = cache.get(key);
-  if (cv) return cv;
-  cv = document.createElement('canvas');
-  cv.width = w;
-  cv.height = h;
-  draw(cv.getContext('2d')!);
-  cache.set(key, cv);
-  return cv;
-}
-
 function glow(c: Ctx, x: number, y: number, r: number, stops: [number, string][]): void {
   const g = c.createRadialGradient(x, y, 0, x, y, r);
   for (const [o, s] of stops) g.addColorStop(o, s);
@@ -288,6 +277,42 @@ function spikePic(k: Skin, kind: Family['spike'], v: number): HTMLCanvasElement 
   });
 }
 
+/** Straight trail behind a flying spell, tail at the left: dark edge, colour, bright middle. */
+function trailPic(k: Skin): HTMLCanvasElement {
+  return paint(`t:${k.id}`, 160, 48, (c) => {
+    for (const [w, rgb, a] of [[1, k.dark, 0.35], [0.8, k.mid, 0.6], [0.336, k.core, 0.9]] as const) {
+      c.fillStyle = `rgba(${rgb},${a})`;
+      c.beginPath();
+      c.moveTo(0, 24);
+      c.lineTo(160, 24 - 24 * w);
+      c.lineTo(160, 24 + 24 * w);
+      c.fill();
+    }
+  });
+}
+
+/** Rings of a family: the shock of a blow, the edge of a warned area, the ring closing on it, the stain of light spells. */
+interface Rings {
+  shock: RingLook;
+  edge: RingLook;
+  close: RingLook;
+  stain: RingLook;
+}
+const rings = new Map<string, Rings>();
+function ringsOf(k: Skin): Rings {
+  let r = rings.get(k.id);
+  if (!r) {
+    r = {
+      shock: { id: `s:${k.id}`, fill: [k.mid, 0.34], lines: [[k.dark, 0.7, 1], [k.core, 1, 0.5]] },
+      edge: { id: `e:${k.id}`, fill: null, lines: [[k.mid, 0.9, 1]] },
+      close: { id: `c:${k.id}`, fill: null, lines: [[k.core, 0.9, 1]] },
+      stain: { id: `t:${k.id}`, fill: null, lines: [[k.mid, 0.5, 1]] },
+    };
+    rings.set(k.id, r);
+  }
+  return r;
+}
+
 // ---------------------------------------------------------------- items
 
 type Kind = 'bolt' | 'sky' | 'strike' | 'erupt' | 'beam' | 'spikes' | 'boom' | 'hit' | 'mark';
@@ -328,7 +353,8 @@ export interface VfxHost {
   sound(name: 'boomFire' | 'boomIce' | 'zap' | 'boomEarth' | 'boomMagic' | 'pop', x: number, y: number): void;
 }
 
-const QUALITY = { low: 0.35, medium: 0.7, high: 1 } as const;
+/** Share of the particles, puffs and marks kept. */
+export const QUALITY = { low: 0.35, medium: 0.7, high: 1 } as const;
 /** Beyond this many tiles from the player effects lose particles. */
 const FAR = 13;
 
@@ -497,6 +523,7 @@ export class SpellLayer {
     this.sweep(now);
     ctx.lineCap = 'round';
     for (const it of this.live) {
+      if (!this.shows(it, now)) continue;
       const age = now - it.t0;
       const e = clamp(age / it.dur);
       const { k } = it;
@@ -531,14 +558,8 @@ export class SpellLayer {
             ctx.beginPath();
             ctx.arc(it.x, it.y, it.r, 0, TAU);
             ctx.fill();
-            ctx.strokeStyle = `rgba(${k.mid},0.9)`;
-            ctx.lineWidth = 0.06;
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(${k.core},0.9)`;
-            ctx.lineWidth = 0.05;
-            ctx.beginPath();
-            ctx.arc(it.x, it.y, it.r * (1 - e * 0.85), 0, TAU);
-            ctx.stroke();
+            ring(ctx, ringsOf(k).edge, it.x, it.y, it.r, 0.06, 1);
+            ring(ctx, ringsOf(k).close, it.x, it.y, it.r * (1 - e * 0.85), 0.05, 1);
           } else this.shock(ctx, k, it.x, it.y, it.r, clamp((age - it.dur) / 380));
           break;
         }
@@ -564,73 +585,73 @@ export class SpellLayer {
     }
   }
 
+  /** Is any of it on the screen? A flying spell is asked about where it is now. */
+  private shows(it: Item, now: number): boolean {
+    if (it.kind === 'bolt') {
+      const e = clamp((now - it.t0) / it.dur);
+      return seen(lerp(it.x, it.x2, e), lerp(it.y, it.y2, e), 2.5);
+    }
+    if (it.kind === 'beam' || it.kind === 'spikes') return seen((it.x + it.x2) / 2, (it.y + it.y2) / 2, Math.hypot(it.x2 - it.x, it.y2 - it.y) / 2 + 1);
+    if (it.kind === 'sky' && !it.done) return seen(it.x, it.y, it.r + 1) || seen(it.x + FALL_SIDE, it.y - FALL_SIDE, it.r + 2, FALL_H + 1);
+    return seen(it.x, it.y, it.r * 1.3 + 1, it.kind === 'strike' ? 8 : 4);
+  }
+
   private shock(ctx: Ctx, k: Skin, x: number, y: number, r: number, e: number): void {
     if (e >= 1) return;
-    const rr = r * (0.25 + 0.75 * (1 - (1 - e) ** 3));
-    ctx.fillStyle = `rgba(${k.mid},${(0.34 * (1 - e)).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, rr, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = `rgba(${k.dark},${(0.7 * (1 - e)).toFixed(3)})`;
-    ctx.lineWidth = 0.26 * (1 - e) + 0.03;
-    ctx.stroke();
-    ctx.strokeStyle = `rgba(${k.core},${(1 - e).toFixed(3)})`;
-    ctx.lineWidth = 0.13 * (1 - e) + 0.02;
-    ctx.stroke();
+    ring(ctx, ringsOf(k).shock, x, y, r * (0.25 + 0.75 * (1 - (1 - e) ** 3)), 0.26 * (1 - e) + 0.03, 1 - e);
   }
 
   private glyph(ctx: Ctx, it: Item, now: number, a: number): void {
-    const { x, y, k } = it;
+    const { k } = it;
     const r = it.r * 0.86;
-    const spin = now * 0.0012 + it.seed;
-    ctx.strokeStyle = `rgba(${k.core},${(0.95 * a).toFixed(3)})`;
-    ctx.lineWidth = 0.06;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, TAU);
-    ctx.moveTo(x + r * 0.62, y);
-    ctx.arc(x, y, r * 0.62, 0, TAU);
-    const n = k.points || 4;
-    const jump = n === 6 ? 2 : n === 4 ? 1 : 2;
-    for (let i = 0; i < n; i++) {
-      const a0 = spin + (i / n) * TAU;
-      const a1 = spin + ((i + jump) / n) * TAU;
-      ctx.moveTo(x + Math.cos(a0) * r, y + Math.sin(a0) * r);
-      ctx.lineTo(x + Math.cos(a1) * r, y + Math.sin(a1) * r);
-    }
-    ctx.stroke();
+    const pic = groundPic(`g:${k.id}`, r, 0.06, (c) => {
+      c.strokeStyle = `rgba(${k.core},0.95)`;
+      c.beginPath();
+      c.arc(0, 0, 0.96, 0, TAU);
+      c.moveTo(0.6, 0);
+      c.arc(0, 0, 0.6, 0, TAU);
+      starPath(c, k.points || 4, 0.96);
+      c.stroke();
+    });
+    if (!pic) return;
+    ctx.globalAlpha = clamp(a);
+    lay(ctx, pic, it.x, it.y, r / 0.96, now * 0.0012 + it.seed);
+    ctx.globalAlpha = 1;
   }
 
   /** Scorch, frost, cracks or a stain that stays for a moment. */
   private mark(ctx: Ctx, it: Item, a: number): void {
-    const { x, y, r, k, seed } = it;
+    const { k } = it;
     const boom = it.f.boom;
     if (boom === 'arcs' || boom === 'glyph' || boom === 'pillar') {
-      ctx.strokeStyle = `rgba(${k.mid},${(0.5 * a).toFixed(3)})`;
-      ctx.lineWidth = 0.05;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, TAU);
-      ctx.stroke();
+      ring(ctx, ringsOf(k).stain, it.x, it.y, it.r, 0.05, a);
       return;
     }
-    const rgb = boom === 'fireball' ? '26,14,10' : k.dark;
-    ctx.fillStyle = `rgba(${boom === 'crystals' ? k.mid : rgb},${((boom === 'fireball' ? 0.5 : 0.3) * a).toFixed(3)})`;
-    ctx.beginPath();
-    for (let i = 0; i <= 18; i++) {
-      const w = (i / 18) * TAU;
-      const q = r * (0.8 + 0.18 * Math.sin(seed + i * 2.4));
-      ctx.lineTo(x + Math.cos(w) * q, y + Math.sin(w) * q);
-    }
-    ctx.fill();
-    ctx.strokeStyle = `rgba(${boom === 'crystals' ? k.core : boom === 'fireball' ? k.mid : k.dark},${((boom === 'fireball' ? 0.75 * a : 0.8) * a).toFixed(3)})`;
-    ctx.lineWidth = 0.05;
-    ctx.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const w = seed + (i / 6) * TAU;
-      ctx.moveTo(x + Math.cos(w) * r * 0.15, y + Math.sin(w) * r * 0.15);
-      ctx.lineTo(x + Math.cos(w + 0.2) * r * 0.45, y + Math.sin(w + 0.2) * r * 0.45);
-      ctx.lineTo(x + Math.cos(w - 0.05) * r * 0.8, y + Math.sin(w - 0.05) * r * 0.8);
-    }
-    ctx.stroke();
+    const v = Math.floor(it.seed) % 3;
+    const pic = groundPic(`m:${k.id}:${v}`, it.r, 0.05, (c) => {
+      const seed = v * 2.1 + 0.7;
+      c.fillStyle = `rgba(${boom === 'crystals' ? k.mid : boom === 'fireball' ? '26,14,10' : k.dark},${boom === 'fireball' ? 0.5 : 0.3})`;
+      c.beginPath();
+      for (let i = 0; i <= 18; i++) {
+        const w = (i / 18) * TAU;
+        const q = 0.8 + 0.18 * Math.sin(seed + i * 2.4);
+        c.lineTo(Math.cos(w) * q, Math.sin(w) * q);
+      }
+      c.fill();
+      c.strokeStyle = `rgba(${boom === 'crystals' ? k.core : boom === 'fireball' ? k.mid : k.dark},${boom === 'fireball' ? 0.65 : 0.8})`;
+      c.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const w = seed + (i / 6) * TAU;
+        c.moveTo(Math.cos(w) * 0.15, Math.sin(w) * 0.15);
+        c.lineTo(Math.cos(w + 0.2) * 0.45, Math.sin(w + 0.2) * 0.45);
+        c.lineTo(Math.cos(w - 0.05) * 0.8, Math.sin(w - 0.05) * 0.8);
+      }
+      c.stroke();
+    });
+    if (!pic) return;
+    ctx.globalAlpha = clamp(a);
+    lay(ctx, pic, it.x, it.y, it.r, it.seed);
+    ctx.globalAlpha = 1;
   }
 
   // ---------------------------------------------------------------- above the ground (CSS px)
@@ -640,8 +661,11 @@ export class SpellLayer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const it of this.live) {
+      if (it.kind === 'mark') continue;
       const age = now - it.t0;
       const e = clamp(age / it.dur);
+      if (it.kind === 'bolt') this.follow(it);
+      if (!this.shows(it, now)) continue;
       switch (it.kind) {
         case 'bolt':
           this.bolt(ctx, project, it, e, now, tilePx);
@@ -667,7 +691,7 @@ export class SpellLayer {
         case 'hit': {
           const [sx, sy] = project(it.x, it.y, 0.55);
           this.flash(ctx, it.k, sx, sy, (it.done ? 0.34 : 0.62) * it.size * tilePx * (0.6 + 0.6 * e), 1 - e);
-          if (!it.done) this.star(ctx, it, sx, sy, e, tilePx);
+          if (!it.done && hudPrefs.vfx !== 'low') this.star(ctx, it, sx, sy, e, tilePx);
           break;
         }
         default:
@@ -708,15 +732,15 @@ export class SpellLayer {
     return lerp(0.72, it.f.boom && it.to ? 0.5 : it.arc > 0.2 ? 0.1 : 0.55, e) + it.arc * 4 * e * (1 - e);
   }
 
+  /** Glides the end point with the target, never jumps. */
+  private follow(it: Item): void {
+    const m = it.to ? this.track(it.to) : null;
+    if (!m) return;
+    it.x2 = lerp(it.x2, m.x, 0.35);
+    it.y2 = lerp(it.y2, m.y, 0.35);
+  }
+
   private bolt(ctx: Ctx, project: Project, it: Item, e: number, now: number, tilePx: number): void {
-    if (it.to) {
-      const m = this.track(it.to);
-      if (m) {
-        // Glide the end point with the target, never jump.
-        it.x2 = lerp(it.x2, m.x, 0.35);
-        it.y2 = lerp(it.y2, m.y, 0.35);
-      }
-    }
     const far = Math.max(0.01, Math.hypot(it.x2 - it.x, it.y2 - it.y));
     const at = (q: number): [number, number] => project(lerp(it.x, it.x2, q), lerp(it.y, it.y2, q), this.height(it, q));
     const [sx, sy] = at(e);
@@ -737,7 +761,7 @@ export class SpellLayer {
       ctx.globalAlpha = 1;
       return;
     }
-    this.trail(ctx, it.k, at, e, it.f.trail[0] / far, it.f.trail[1] * it.size * tilePx);
+    this.trail(ctx, it.k, at, e, it.f.trail[0] / far, it.f.trail[1] * it.size * tilePx, it.arc < 0.2);
     // particles left behind, by distance flown, so the frame rate does not matter
     const gone = e * far;
     const every = 1 / Math.max(0.5, this.thin(it.f.trail[2] * 10, it.x, it.y) / 10);
@@ -760,9 +784,21 @@ export class SpellLayer {
   }
 
   /** A ribbon that narrows toward its tail: dark edge, colour, bright middle. */
-  private trail(ctx: Ctx, k: Skin, at: (q: number) => [number, number], e: number, len: number, width: number): void {
+  private trail(ctx: Ctx, k: Skin, at: (q: number) => [number, number], e: number, len: number, width: number, straight: boolean): void {
     const from = Math.max(0, e - len);
     if (e - from < 1e-3) return;
+    if (straight) {
+      const [x0, y0] = at(from);
+      const [x1, y1] = at(e);
+      const h = width * 1.25;
+      ctx.save();
+      ctx.translate(x1, y1);
+      ctx.rotate(Math.atan2(y1 - y0, x1 - x0));
+      const L = Math.hypot(x1 - x0, y1 - y0);
+      ctx.drawImage(trailPic(k), -L, -h / 2, L, h);
+      ctx.restore();
+      return;
+    }
     const n = 7;
     const pts: [number, number][] = [];
     for (let i = 0; i <= n; i++) pts.push(at(lerp(from, e, i / n)));
@@ -799,7 +835,7 @@ export class SpellLayer {
       const g = q * q * 0.6 + q * 0.4;
       const [sx, sy] = at(g);
       const [bx, by] = at(Math.max(0, g - 0.05));
-      this.trail(ctx, it.k, at, g, 0.45, it.f.trail[1] * 1.5 * it.size * tilePx);
+      this.trail(ctx, it.k, at, g, 0.45, it.f.trail[1] * 1.5 * it.size * tilePx, true);
       this.pic(ctx, it, sx, sy, Math.atan2(sy - by, sx - bx), it.size, now, tilePx);
     }
   }
@@ -818,6 +854,7 @@ export class SpellLayer {
   /** Strokes the current path as a glowing bolt. */
   private bright(ctx: Ctx, k: Skin, w: number, a: number): void {
     for (const [q, c, o] of [[3.4, k.dark, 0.5], [2, k.mid, 0.85], [0.8, '255,255,255', 1]] as const) {
+      if (q > 3 && hudPrefs.vfx === 'low') continue;
       ctx.strokeStyle = `rgba(${c},${(o * a).toFixed(3)})`;
       ctx.lineWidth = Math.max(1, w * q);
       ctx.stroke();
@@ -887,7 +924,7 @@ export class SpellLayer {
 
   /** Crystals, stones, thorns or flames all over the area; `t` ms since they broke out. */
   private spikes(ctx: Ctx, project: Project, it: Item, t: number, tilePx: number): void {
-    const n = Math.min(26, Math.max(5, Math.round(it.r * it.r * 3.2)));
+    const n = Math.min(26, Math.max(5, Math.round(it.r * it.r * 3.2 * Math.max(0.5, QUALITY[hudPrefs.vfx]))));
     const list: [number, number, number][] = [];
     for (let i = 0; i < n; i++) {
       const w = it.seed + i * 2.39996;
@@ -950,7 +987,7 @@ export class SpellLayer {
     if (boom === 'glyph') {
       // shards of light rising from the circle
       const pic = spikePic(k, 'light', 0);
-      const n = Math.max(6, Math.round(r * 5));
+      const n = Math.max(6, Math.round(r * 5 * Math.max(0.5, QUALITY[hudPrefs.vfx])));
       for (let i = 0; i < n; i++) {
         const w = it.seed + (i / n) * TAU + now * 0.0012;
         const [sx, sy] = project(it.x + Math.cos(w) * r * 0.86, it.y + Math.sin(w) * r * 0.86, e * 0.5);
@@ -966,16 +1003,20 @@ export class SpellLayer {
     const pic = puffPic(k, hot);
     const smoke = puffPic(boom === 'rubble' ? SKINS.earth : hot ? SOOT : k, false);
     const n = Math.max(4, Math.round((5 + r * 4) * Math.max(0.5, QUALITY[hudPrefs.vfx])));
-    for (let i = 0; i < n; i++) {
-      const w = it.seed + i * 2.39996;
-      const d = r * (0.25 + 0.62 * Math.sqrt((i + 0.5) / n)) * (1 - (1 - e) ** 3);
-      const [sx, sy] = project(it.x + Math.cos(w) * d, it.y + Math.sin(w) * d, 0.15 + e * (hot ? 0.9 : 0.5) * (i % 3 ? 1 : 1.5));
-      const z = tilePx * (0.34 + 0.12 * (i % 3)) * (0.55 + 0.6 * Math.sqrt(e)) * Math.min(1.5, 0.7 + r * 0.25);
-      const burn = clamp(1 - e / 0.55);
-      ctx.globalAlpha = (1 - e) * (1 - burn) * 0.6;
-      if (ctx.globalAlpha > 0.02) ctx.drawImage(smoke, sx - z * 1.15, sy - z * 1.15, z * 2.3, z * 2.3);
-      ctx.globalAlpha = hot ? burn : (1 - e) * 0.8;
-      if (ctx.globalAlpha > 0.02) ctx.drawImage(pic, sx - z, sy - z, z * 2, z * 2);
+    const burn = clamp(1 - e / 0.55);
+    const haze = hudPrefs.vfx === 'low' ? 0 : (1 - e) * (1 - burn) * 0.6;
+    const blaze = hot ? burn : (1 - e) * 0.8;
+    // One picture after the other: switching between two for every puff costs the graphics card a batch each time.
+    for (const [p, a, big] of [[smoke, haze, 1.15], [pic, blaze, 1]] as const) {
+      if (a <= 0.02) continue;
+      ctx.globalAlpha = a;
+      for (let i = 0; i < n; i++) {
+        const w = it.seed + i * 2.39996;
+        const d = r * (0.25 + 0.62 * Math.sqrt((i + 0.5) / n)) * (1 - (1 - e) ** 3);
+        const [sx, sy] = project(it.x + Math.cos(w) * d, it.y + Math.sin(w) * d, 0.15 + e * (hot ? 0.9 : 0.5) * (i % 3 ? 1 : 1.5));
+        const z = tilePx * (0.34 + 0.12 * (i % 3)) * (0.55 + 0.6 * Math.sqrt(e)) * Math.min(1.5, 0.7 + r * 0.25) * big;
+        ctx.drawImage(p, sx - z, sy - z, z * 2, z * 2);
+      }
     }
     ctx.globalAlpha = 1;
   }

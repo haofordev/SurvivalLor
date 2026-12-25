@@ -76,7 +76,7 @@ import {
   type SiteBuilding,
   type TreasureTier,
   type ZoneId,
-  npcPersona,
+  numberNpcs,
   zoneAt,
   zonedMap,
 } from '../../shared/index';
@@ -2784,7 +2784,6 @@ export class Gen {
     const names = npcNames(this.npcs.map((n) => n.role), this.rng(18));
     this.npcs.forEach((n, i) => {
       n.name = names[i]!;
-      n.look = (n.look & ~1) | (npcPersona(n).gender === 'f' ? 1 : 0); // odd looks are the client's female bodies
     });
   }
 
@@ -3352,7 +3351,7 @@ export class Gen {
       sites: enterable,
       siteById: new Map(enterable.map((s) => [s.id, s])),
       lairs: this.lairs,
-      npcs: this.npcs,
+      npcs: numberNpcs(this.npcs),
       notes: this.notes,
       bridges: this.bridges,
       links: this.links,

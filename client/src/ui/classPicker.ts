@@ -3,119 +3,17 @@
  * (see ClassPicker): the first-login look, and the choice of a basic class at level 5.
  * Game shows / hides it and moves the chat into it so players can still talk while choosing.
  *
- * LookEditor is shared with the character panel (O, "Đổi ngoại hình"); what a class is comes from classDetail.ts.
+ * The editors come from looks.ts (shared with the panel "Ngoại hình"); what a class is comes from classDetail.ts.
  */
 import { withKeys } from '../game/bindings';
-import { AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, FACTIONS, FACTION_ORDER, LOOK_HAIRS, NEXT_CLASSES, NO_CLASS_NAME, PLAYABLE_RACES, RACES, RACE_PERKS, STAGE_LEVEL, raceOf, randomLook, repRank, startRep } from '../../../shared/index';
-import type { ClassId, Look, RaceId } from '../../../shared/index';
-import { raceHairColors, raceSkins } from '../game/art/raceBody';
+import { AWAKEN_LEVEL, BASIC_CLASSES, CLASSES, FACTIONS, FACTION_ORDER, NEXT_CLASSES, NO_CLASS_NAME, PLAYABLE_RACES, RACES, RACE_PERKS, STAGE_LEVEL, homeFaction, newWardrobe, raceOf, repRank, startRep } from '../../../shared/index';
+import type { ClassId, Look, RaceId, Wardrobe } from '../../../shared/index';
 import { drawPreview } from '../game/characters';
 import { el } from '../util/dom';
 import { classDetail, previewWeapon } from './classDetail';
-import { animatePreview } from './preview';
+import { LookEditor, WardrobeEditor } from './looks';
+import { animatePreview, turntable } from './preview';
 import './rpg.css';
-
-// ---------------------------------------------------------------- look editor
-
-export class LookEditor {
-  readonly root: HTMLElement;
-  private look: Look;
-  private readonly bodyBtns: HTMLButtonElement[] = [];
-  private skinBtns: HTMLButtonElement[] = [];
-  private readonly hairBtns: HTMLButtonElement[] = [];
-  private colorBtns: HTMLButtonElement[] = [];
-  private readonly skins = el('div', { class: 'look-row look-swatches' });
-  private readonly colors = el('div', { class: 'look-row look-swatches' });
-  /** The race the swatches are for. */
-  private race: RaceId | null = null;
-
-  constructor(
-    initial: Look,
-    private readonly onChange: (look: Look) => void,
-  ) {
-    this.look = { ...initial };
-    const body = el('div', { class: 'look-row look-body' });
-    for (const [v, label] of [
-      ['m', '♂ Nam'],
-      ['f', '♀ Nữ'],
-    ] as const) {
-      const b = el('button', { class: 'look-pill', type: 'button', text: label, onclick: () => this.set({ body: v }) });
-      b.dataset.v = v;
-      this.bodyBtns.push(b);
-      body.append(b);
-    }
-    const hairs = el('div', { class: 'look-row look-hairs' });
-    LOOK_HAIRS.forEach((name, i) => {
-      const b = el('button', { class: 'look-pill small', type: 'button', text: name, onclick: () => this.set({ hair: i }) });
-      this.hairBtns.push(b);
-      hairs.append(b);
-    });
-    this.root = el('div', { class: 'look-editor' }, [
-      el('div', { class: 'look-label', text: 'Giới tính' }),
-      body,
-      el('div', { class: 'look-label', text: 'Màu da' }),
-      this.skins,
-      el('div', { class: 'look-label', text: 'Kiểu tóc' }),
-      hairs,
-      el('div', { class: 'look-label', text: 'Màu tóc' }),
-      this.colors,
-      el('button', {
-        class: 'btn btn-small btn-ghost look-random',
-        type: 'button',
-        text: '🎲 Ngẫu nhiên',
-        onclick: () => this.set(randomLook(Math.random, raceOf(this.look))),
-      }),
-    ]);
-    this.paint();
-  }
-
-  get value(): Look {
-    return { ...this.look };
-  }
-
-  setValue(look: Look): void {
-    this.look = { ...look };
-    this.paint();
-  }
-
-  /** Another people: the colours are theirs, so the choices start again. */
-  setRace(race: RaceId): void {
-    const { body, hair, hairColor } = this.look;
-    this.look = { ...(race === 'human' ? null : { race }), body, skin: 0, hair, hairColor };
-    this.paint();
-    this.onChange(this.value);
-  }
-
-  private swatches(): void {
-    const race = raceOf(this.look);
-    if (race === this.race) return;
-    this.race = race;
-    const make = (cls: string, title: string, list: readonly string[], pick: (i: number) => Partial<Look>): HTMLButtonElement[] =>
-      list.map((c, i) => {
-        const b = el('button', { class: `look-swatch${cls}`, type: 'button', title: `${title} ${i + 1}`, onclick: () => this.set(pick(i)) });
-        b.style.background = c;
-        return b;
-      });
-    this.skinBtns = make('', 'Màu da', raceSkins(race), (skin) => ({ skin }));
-    this.colorBtns = make(' hair', 'Màu tóc', raceHairColors(race), (hairColor) => ({ hairColor }));
-    this.skins.replaceChildren(...this.skinBtns);
-    this.colors.replaceChildren(...this.colorBtns);
-  }
-
-  private set(p: Partial<Look>): void {
-    this.look = { ...this.look, ...p };
-    this.paint();
-    this.onChange(this.value);
-  }
-
-  private paint(): void {
-    this.swatches();
-    this.bodyBtns.forEach((b) => b.classList.toggle('on', b.dataset.v === this.look.body));
-    this.skinBtns.forEach((b, i) => b.classList.toggle('on', i === this.look.skin));
-    this.hairBtns.forEach((b, i) => b.classList.toggle('on', i === this.look.hair));
-    this.colorBtns.forEach((b, i) => b.classList.toggle('on', i === this.look.hairColor));
-  }
-}
 
 // ---------------------------------------------------------------- races
 
@@ -125,7 +23,7 @@ export function racePerkText(r: RaceId): string {
   return p.name ? `${p.name}: ${p.desc}` : '';
 }
 
-/** Eleven peoples to choose from, and what the chosen one is like. */
+/** The peoples to choose from, and what the chosen one is like. */
 class RaceChooser {
   readonly root = el('div', { class: 'cp-races' });
   private readonly list = el('div', { class: 'rc-list' });
@@ -149,11 +47,11 @@ class RaceChooser {
     const cur = raceOf(look);
     for (const [id, { card, pic }] of this.cards) {
       card.classList.toggle('on', id === cur);
-      const own = id === cur ? look : { ...(id === 'human' ? null : { race: id }), body: look.body, skin: 0, hair: look.hair, hairColor: look.hairColor };
-      drawPreview(pic, { cls: null, look: own, held: null, dir: 1, t: 0, k: 2 });
+      const own = id === cur ? look : { ...(id === 'human' ? null : { race: id }), body: look.body, skin: 0, hair: look.hair, hairColor: look.hairColor, face: look.face };
+      drawPreview(pic, { cls: null, look: own, held: null, dir: 1, t: 0 });
     }
     const d = RACES[cur];
-    const home = FACTION_ORDER.find((f) => FACTIONS[f].race === cur);
+    const home = homeFaction(cur);
     const rel = FACTION_ORDER.map((f) => ({ f, v: startRep(f, cur) })).filter((x) => x.v !== 0).sort((a, b) => b.v - a.v);
     this.about.replaceChildren(
       el('h4', { text: `${d.icon} ${d.name}` }),
@@ -174,7 +72,7 @@ export type PickerMode = 'look' | 'awaken';
 
 export interface ClassPickerDeps {
   /** First-login look (C2S look; SelfState.lookSet false). */
-  setLook(look: Look): void;
+  setLook(look: Look, ward: Wardrobe): void;
   /** Awaken into a basic class (C2S awaken; SelfState.awakenReady). */
   awaken(cls: ClassId): void;
   /** The player closed the awakening ("Để sau"). */
@@ -200,6 +98,11 @@ export class ClassPicker {
   /** The class `about` shows. */
   private shown: ClassId | null = null;
   private readonly canvas = el('canvas', { class: 'cp-canvas' });
+  private readonly turn = turntable(this.canvas);
+  private readonly clothes: WardrobeEditor;
+  private readonly editBox = el('div', { class: 'cp-edit' });
+  private readonly editTabs: HTMLButtonElement[] = [];
+  private level = 1;
   private readonly badge = el('div', { class: 'cp-badge' });
   private readonly role = el('div', { class: 'cp-role' });
   private readonly title = el('div', { class: 'cp-title' });
@@ -222,7 +125,16 @@ export class ClassPicker {
     this.editor = new LookEditor(this.look, (l) => {
       this.look = l;
       this.races.paint(l);
+      if (this.editTab) this.clothes.paint();
     });
+    this.clothes = new WardrobeEditor(() => ({ look: this.look, level: this.level, cls: null }), (w) => (this.editor.ward = w), ['outfit']);
+    const row = el('div', { class: 'lk-tabs' });
+    ['🎨 Con người', '👗 Trang phục'].forEach((t, i) => {
+      const b = el('button', { class: 'lk-tab big', type: 'button', text: t, onclick: () => this.showEdit(i) });
+      this.editTabs.push(b);
+      row.append(b);
+    });
+    this.editBox.append(row, el('div', { class: 'cp-edit-page' }));
     const tabs = el('div', { class: 'cp-cards' });
     for (const id of BASIC_CLASSES) {
       const c = CLASSES[id];
@@ -238,10 +150,9 @@ export class ClassPicker {
     this.startBtn = el('button', { class: 'btn btn-primary btn-big cp-start', text: 'Bắt đầu', onclick: () => this.start() });
     this.laterBtn = el('button', { class: 'btn btn-ghost btn-small cp-later', text: 'Để sau (mở lại ở bảng Nhân vật, O)', onclick: () => this.deps.closed() });
     const side = el('div', { class: 'cp-side' }, [
-      el('div', { class: 'cp-stage' }, [this.canvas, this.badge]),
+      el('div', { class: 'cp-stage' }, [this.canvas, this.turn.buttons, this.badge]),
       this.role,
-      el('div', { class: 'cp-look-title', text: '🎨 Ngoại hình' }),
-      this.editor.root,
+      this.editBox,
       this.keepNote,
       this.startBtn,
       this.laterBtn,
@@ -252,6 +163,15 @@ export class ClassPicker {
     ]);
     // Clicks must not reach the game canvas behind.
     this.root.addEventListener('mousedown', (e) => e.stopPropagation());
+  }
+
+  private editTab = 0;
+  private showEdit(i: number): void {
+    this.editTab = i;
+    this.editTabs.forEach((b, k) => b.classList.toggle('on', k === i));
+    if (i) this.clothes.paint();
+    else this.editor.setValue(this.look);
+    this.editBox.lastElementChild!.replaceChildren(i ? this.clothes.root : this.editor.root);
   }
 
   get isOpen(): boolean {
@@ -269,7 +189,10 @@ export class ClassPicker {
     this.cls = mode === 'awaken' ? BASIC_CLASSES[0] : cls;
     this.confirming = false;
     this.sentAt = -1e9;
-    this.editor.setValue(this.look);
+    this.level = level;
+    this.clothes.setValue(newWardrobe());
+    this.editor.ward = null;
+    this.showEdit(0);
     this.root.classList.toggle('mode-look', mode === 'look');
     this.root.classList.toggle('mode-awaken', mode === 'awaken');
     if (mode === 'look') {
@@ -285,7 +208,7 @@ export class ClassPicker {
     }
     this.root.classList.remove('hidden');
     this.stopAnim?.();
-    this.stopAnim = animatePreview(this.canvas, () => ({ cls: this.cls, look: this.look, held: this.cls ? previewWeapon(CLASSES[this.cls]) : null, dir: 1 }));
+    this.stopAnim = animatePreview(this.canvas, () => ({ cls: this.cls, look: this.look, held: this.cls && this.mode === 'awaken' ? previewWeapon(CLASSES[this.cls]) : null, ward: this.mode === 'look' ? this.clothes.value : null, dir: this.mode === 'look' ? this.turn.dir : 1 }), mode === 'awaken');
     this.paint();
   }
 
@@ -350,7 +273,7 @@ export class ClassPicker {
 
   private start(): void {
     if (performance.now() - this.sentAt < 3000) return;
-    if (this.mode === 'look') this.deps.setLook(this.editor.value);
+    if (this.mode === 'look') this.deps.setLook(this.look, this.clothes.value);
     else if (!this.cls) return;
     else if (!this.confirming) {
       // Permanent choice: a second click within 5 seconds confirms.

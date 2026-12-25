@@ -228,3 +228,60 @@ export const SLIME: FolkTalk = {
   ],
   envoy: 'Mẫu Thể bảo {i} ngồi ngoài cổng đợi {u}. {I} đợi giỏi lắm, đã thành vũng rồi. {U} đưa cống phẩm thì {i} mang vào, nước sẽ bớt đục.',
 };
+
+/** Fairies: tiny, quick, curious; everything is measured in petals and dares. They live among the elves of the canopy. */
+export const FAIRY: FolkTalk = {
+  hello: [
+    'Oa, {u} to thế! À không, tại {i} nhỏ. Chào {u}, {i} là {given}.',
+    'Đứng yên nào, phấn của {i} dính lên mũi {u} rồi. Hắt hơi là ba ngày gặp may đấy.',
+    '{U} có mang gì ngọt không? Không à? Thôi, {i} vẫn chào.',
+  ],
+  again: [
+    '{p}! {I} đang đếm xem mất mấy cánh hoa thì {u} quay lại. Mười bảy!',
+    'Lại là {u}! {I} đã kể cho cả bụi hoa nghe về {u} rồi, giờ tụi nó đòi gặp.',
+    'Vai của {u} trống kìa. {I} đậu nhờ một lát nhé.',
+  ],
+  kin: 'Ơ, cánh của {u} cũng rung khi vui kìa! Người mình đây rồi. Tối nay ra đua với đom đóm không?',
+  place: [
+    'Nhà {i} ở trong một cái nụ. Sáng nó nở thì phải dậy, muốn ngủ nướng cũng chịu.',
+    'Elf cho bọn {i} ở nhờ các tầng lá cao nhất. Đổi lại, bọn {i} gọi hoa dậy đúng mùa.',
+    'Ở {home}, đèn lá nào nhấp nháy tức là có người của {i} đang ngủ quên trong đó.',
+    'Gió ở Tán Cây có đường hẳn hoi. Bay nhầm làn là bị chim mắng.',
+    'Dưới gốc Cây Mẹ có một vòng nấm. Đừng bước vào lúc trăng tròn, bọn {i} đang họp.',
+  ],
+  origin: [
+    '{I} sinh ra từ tiếng cười đầu tiên của một mùa xuân. Nghe điêu nhỉ? Mẹ {i} bảo thế mà.',
+    'Hồi nhỏ {i} rơi khỏi tổ, được một con ong chở về. Từ đó {i} không bao giờ ăn trộm mật nữa. Ít khi thôi.',
+  ],
+  past: [
+    '{I} từng có một vườn hoa ngoài bìa rừng. Đêm trời đỏ, hoa héo cả. {I} còn giữ một hạt, chưa dám gieo.',
+    'Có lần {i} đậu nhầm vào mũ một tên xác sống. Bay đi được, nhưng cánh trái giờ vẫn hơi lệch.',
+  ],
+  secret: 'Bọn {i} cười nhiều vì cười thì cánh mới sáng. Hôm nào {u} thấy {i} không sáng, đừng hỏi gì cả, cứ ngồi cạnh là được.',
+  dream: '{I} muốn bay tới Quần Đảo Thiên Không, hái một ngôi sao bé thôi, về treo trong nụ nhà mình.',
+  mood: [
+    'Hôm nay {i} thắng một con chuồn chuồn. Nó bảo nó nhường. Còn lâu!',
+    'Trời ẩm thì cánh nặng. {I} phơi cả buổi mới bay nổi một đoạn.',
+    'Có đứa giấu mất chiếc giày của {i}. {I} đang giả vờ không biết, để nó sốt ruột.',
+  ],
+  work: [
+    'Nấm và thảo dược mọc lại sau chừng hai mươi phút. Hái một vòng rồi quay lại là có tiếp.',
+    'Ban đêm đừng ra xa nhà nhé. Từ trên cao {i} thấy xác sống kéo theo người đi lạc, đông lắm.',
+    'Bọn Gai Máu hay chặn đường trong rừng. Dẹp bớt chúng thì Hội Đồng Tán Cây quý {u} hơn đấy.',
+    'Gieo hạt xong nhớ tưới. Cây khát thì đứng im, chờ cả ngày cũng không lớn.',
+  ],
+  rumor: ['Hoa mách nhau, {i} nghe lỏm được:', 'Bí mật nhé, mà thật ra ai cũng biết rồi:', 'Một con bướm thề với {i} rằng:'],
+  low: [
+    'Hoa khép lại khi {u} đi qua. {I} cũng đứng xa một chút vậy.',
+    'Người ta dặn {i} đừng nói chuyện với {u}. {I} đang không nói đấy nhé, chỉ nghĩ to thôi.',
+  ],
+  high: [
+    'Bọn {i} đặt tên {u} cho một loài hoa rồi! Nó hơi có gai, nhưng thơm lắm.',
+    '{p}! Tối nay vòng nấm có một chỗ dành cho {u}. Người ngoài chưa ai được mời đâu.',
+  ],
+  away: [
+    '{I} sang {visiting} chơi. Ở đây cửa sổ nhiều kính quá, {i} đâm vào ba lần rồi.',
+    '{visiting} vui, mà ít hoa. {I} ngủ tạm trong một chiếc mũ, mong chủ nó không đội.',
+  ],
+  envoy: '{I} được cử ra đây vì bay nhanh, lỡ {u} nổi giận còn chạy kịp. Để lại chút cống phẩm đi, Hội Đồng mềm lòng lắm.',
+};

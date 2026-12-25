@@ -4,3 +4,9 @@ data/
 data-local/
 *.log
 .env
+
+# 3D models stay local (docs/FIGURES.md); tools/figures has its own install
+tools/figures/node_modules
+tools/figures/models/*.vrm
+tools/figures/models/*.vroid
+tools/figures/models/*.glb

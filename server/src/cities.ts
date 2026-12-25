@@ -15,12 +15,14 @@ import {
   capitalOf,
   cityLayout,
   lotRole,
+  npcHash,
   villageOf,
   type CityLayout,
   type FactionId,
   type Mat,
   type NpcAgeGroup,
   type NpcRole,
+  type RaceId,
   type SiteBuilding,
   type ZoneId,
 } from '../../shared/index';
@@ -200,11 +202,15 @@ function settle(g: Gen, s: CityPlan & { x: number; y: number }, lay: CityLayout,
     if (!best) throw new Error(`${s.name}: no spot for ${p.slot}`);
     taken.add(g.idx(best.x, best.y));
     g.keep(best.x, best.y);
+    rng(); // once drew the sprite number; kept so that everything after it stays where it is
+    // Fairies live among the elves of the canopy; the voices of the city stay elven.
+    const fay = s.zone === 'canopy' && race === 'elf' && !p.ruler && !p.envoy && p.role !== 'guard' && npcHash(`fairy|${key}|${p.slot}`) % 3 === 0;
+    const folk: RaceId = fay ? 'fairy' : race;
     const npc: NpcSite = {
-      id: `np_${key}_${p.slot}`, loc: L.loc.id, name: ruler ? ruler.name : givenName(race, gender, used, rng), role: p.role,
+      id: `np_${key}_${p.slot}`, loc: L.loc.id, name: ruler ? ruler.name : givenName(folk, gender, used, rng), role: p.role,
       x: best.x + 0.5, y: best.y + 0.5, a: Math.atan2(s.y - best.y, s.x - best.x),
-      look: Math.floor(rng() * 4) * 2 + (gender === 'f' ? 1 : 0),
-      race, faction: s.faction, g: gender, ages, home: p.home!,
+      look: 0, // numberNpcs, at the end of the generation
+      race: folk, faction: s.faction, g: gender, ages, home: p.home!,
     };
     if (p.work) npc.work = p.work;
     if (p.title) npc.title = p.title;

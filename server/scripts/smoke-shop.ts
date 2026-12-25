@@ -314,7 +314,9 @@ export async function shopMode(ctx: ShopModeContext): Promise<void> {
     for (const item of ['wood', 'stone', 'coin'] as const) {
       assert(countItem(me.inv, item) === before[item] - cost[item]!, `${item} ${before[item]} -> ${countItem(me.inv, item)}, cost ${cost[item]}`);
     }
-    assert(me.level > before.level || me.xp === before.xp + ITEM_UPGRADE_XP, `xp ${before.xp} -> ${me.xp}`);
+    // the bot is human: +5% XP (races.ts), rounded
+    const gain = me.xp - before.xp;
+    assert(me.level > before.level || gain === ITEM_UPGRADE_XP || gain === Math.round(ITEM_UPGRADE_XP * 1.05), `xp ${before.xp} -> ${me.xp}`);
     const dmg = `${hitDamage(tool, eff(me), 0)} → ${hitDamage(tool, eff(me), 1)}`;
     assert(text.includes('+1') && text.includes(dmg), `toast "${text}" lacks +1 / ${dmg}`);
     return text;

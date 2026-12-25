@@ -209,6 +209,12 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 - Ngoại hình nhân vật, thời trang, NPC đa dạng, hiệu ứng phép, người dùng yêu cầu ngày 2026-12-25 (bản "Character Visual Rework, Modular Fashion System, NPC Diversity and Mage Skill VFX", nguyên văn `docs/CHARACTER_SPEC.md`, 7 giai đoạn, làm trên nhánh `ether`). Người dùng quy định: tìm nguyên nhân trong code trước khi sửa; không xóa save; đồ mặc, ngoại hình, đồ thời trang tách riêng; không gọi hình vẽ bằng code là tranh hoàn chỉnh.
   - Giai đoạn 1, hiệu ứng phép (`shared/vfx.ts`, `client/src/game/vfx.ts`). Hai nguyên nhân phép không hiện: client đọc nhầm số quái xuyên qua thành số giây đã bay (từ đợt chiến đấu hành động), và phép nhắm vào một chỗ gây sát thương ngay mà không có đạn. Do tôi (Claude) tự chọn, người dùng chưa duyệt: tốc độ bay, thời gian rơi, quái chạy khỏi vùng trước khi phép tới thì không trúng, ba mức hiệu ứng.
 
+- Diện mạo nhân vật, tủ đồ, hiệu ứng phép, người dùng yêu cầu ngày 2026-12-25 (nguyên văn `docs/CHARACTER_SPEC.md`), rồi chốt cách làm hình: **VRoid Studio → Blender → chụp 8 hướng → sprite trong cảnh isometric hiện có**; hình do code vẽ chỉ là tạm; làm một người thật đẹp trước, rồi Elf, Long nhân, Ma cà rồng; Lamia, Slime cần mô hình riêng. Hướng dẫn: `docs/FIGURES.md`.
+  - Người dùng muốn mô hình hở hơn và có trẻ em: Claude từ chối. Mọi nhân vật là người lớn (22+), mặc kín đáo bình thường, không khêu gợi.
+  - Xác sống dùng mô hình 3D người dùng đưa ngày 2026-12-25 (`BloodthirstyZombie.glb`, khối tĩnh không xương, chưa rõ giấy phép; file gốc chỉ ở máy người dùng): `tools/figures/monster.ts` tự gắn xương rồi chụp 8 hướng, bật mặc định. Do tôi (Claude) tự chọn, người dùng chưa duyệt: cao 1,22 ô, các tư thế, nhịp bước.
+  - Mẫu AvatarSample_A, B, C của VRoid không đưa vào game (điều kiện của pixiv cấm dùng cho màn tạo nhân vật).
+  - Do tôi (Claude) tự chọn, người dùng chưa duyệt: tộc Tiên, khoảng 60 món trang trí và cấp mở, nét riêng từng tộc, tỉ lệ đầu ×1,2, 110 điểm ảnh mỗi ô, công tắc bản thử mặc định tắt.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.
@@ -497,6 +503,12 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Quy tắc khi sửa: thêm trường vào `PlayerState`, `MonsterState`, `NpcLive`, `SelfState` thì tự được gửi khi thay đổi; ảnh vẽ sẵn mới phải đi qua `paintClock` và `bake()`; công trình của người khác ở xa thì client không biết.
 - Kiểm tra: typecheck, 42 bộ test-* (mới: test-streaming), check-emoji, smoke đủ 15 phần, thử tải 25 người, Chrome headless (ra vào nhà 25 lần, 24 lần dịch chuyển, bản đồ lớn, nối lại, khởi động lại server, cỡ điện thoại).
 - Hạn chế: CPU và bộ nhớ server không giảm; chưa thử điện thoại thật. Smoke đôi khi hỏng vì bot bị quái giết; test-gods thỉnh thoảng hỏng một bước, có từ trước.
+
+**Diện mạo nhân vật, tủ đồ, NPC đa dạng, hiệu ứng phép nhẹ, xác sống 3D: xong, đã kiểm tra ngày 2026-12-25; đã push lên `ether`; CHƯA lên server thật.**
+- Contract: `shared/appearance.ts`, `npcLooks.ts`. Client: `game/art/{face,hair,fashion,figure,monsterFigure}.ts`, `game/vfxPics.ts`, `ui/looks.ts`. Công cụ dựng hình 3D: `tools/figures/` (có `npm install` riêng). File thế giới không đổi bản. NPC đang có đổi diện mạo sau khi cập nhật.
+- Hình xác sống (`client/src/figures/monsters/zombie.webp`, `.json`) CHƯA vào git vì repo công khai và chưa rõ giấy phép mô hình; thiếu file thì game vẽ xác sống bằng code.
+- Kiểm tra: typecheck, 44 bộ test-*, check-emoji, smoke đủ 15 phần, Chrome headless (tạo nhân vật, tủ đồ, xác sống ngày đêm). Khoảng 30 quái cùng lúc: 98 hình/giây; thủ phủ 74–86 hình/giây trong lúc máy còn chạy việc khác (trước 96–100).
+- Hạn chế: nhân vật và NPC vẫn vẽ bằng code (tạm); nhân vật 3D mới có mẫu thử nữ, tộc Người; chưa thử điện thoại thật.
 
 **ĐÃ LÊN SERVER THẬT lúc 14:12 ngày 2026-12-25 (commit `ad8bf89`), người dùng đồng ý:** mọi giai đoạn 1–11. Thế giới bản 7 (ngày 17, 4 nhân vật, 3 nhà) chuyển sang bản 8 không lỗi. Bản sao: `data/backups/manual-pre-v8-{world,config,accounts}-*.json` và `pre-v8-20261225-141213-887.json`. Các dòng "CHƯA lên server thật" ở trên là trạng thái lúc viết.
 

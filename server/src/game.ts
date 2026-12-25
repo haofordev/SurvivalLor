@@ -37,7 +37,7 @@ import { builtCount, handleBuild, handleBuildRepair, handleDemolish, sharedWith 
 import { alertsFor } from './alerts';
 import { checkChestViewers, handleChestClose, handleChestOpen, handleChestPut, handleChestTake } from './chests';
 import { handleStationUpgrade } from './stations';
-import { handleAttrAdd, handleAttrReset, handleLook, handleReforge } from './classes';
+import { handleAttrAdd, handleAttrReset, handleLook, handleReforge, handleWardrobe } from './classes';
 import { handleAttack, handleCharge, handleDodge, handleGuard, updateActions } from './action';
 import { handleGather } from './gather';
 import { handleAwaken, handleEvolve } from './awaken';
@@ -1009,6 +1009,8 @@ export class Game {
       // Classes, look, attributes, reforge (RPG overhaul 2026-12-18)
       case 'look':
         return handleLook(this, s, p, m);
+      case 'wardrobe':
+        return handleWardrobe(this, s, p, m);
       case 'attrAdd':
         return handleAttrAdd(this, s, p, m);
       case 'attrReset':

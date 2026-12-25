@@ -4,7 +4,7 @@
  */
 import { CELESTIAL, ATLANTEAN, LAMIA } from './raceTide';
 import { DEMON, DRAGONKIN, UNDEAD, VAMPIRE } from './raceDusk';
-import { DWARF, ELF, GOBLIN, SLIME } from './raceWood';
+import { DWARF, ELF, FAIRY, GOBLIN, SLIME } from './raceWood';
 import { LAYERS, factionOfZone, layerOfZone, raceHour, repRank } from '../../../shared/index';
 import type { LineCtx } from '../npcLines';
 import { RULERS, type RulerTalk } from './raceRulers';
@@ -35,7 +35,7 @@ export interface FolkTalk {
   envoy: string;
 }
 export const BY_RACE: Record<FolkId, FolkTalk> = {
-  elf: ELF, dwarf: DWARF, goblin: GOBLIN, slime: SLIME, dragonkin: DRAGONKIN, undead: UNDEAD, vampire: VAMPIRE, demon: DEMON,
+  elf: ELF, fairy: FAIRY, dwarf: DWARF, goblin: GOBLIN, slime: SLIME, dragonkin: DRAGONKIN, undead: UNDEAD, vampire: VAMPIRE, demon: DEMON,
   lamia: LAMIA, atlantean: ATLANTEAN, celestial: CELESTIAL,
 };
 

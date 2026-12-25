@@ -7,7 +7,7 @@
 import { LOOK_HAIR_COLORS, LOOK_SKINS, npcHash, npcPersona } from '../../../shared/index';
 import type { NpcMood, NpcRole, PersonaSource } from '../../../shared/index';
 import { drawBust } from '../game/characters';
-import { npcLook, npcLooksAge } from '../game/art/npcLook';
+import { HAIR_KIN, npcLook, npcLooksAge } from '../game/art/npcLook';
 import { npcHatted } from '../game/art/npcOutfits';
 import { drawBrows, drawEars, drawFace, drawNeck, type Beard, type FaceSpec } from './portrait/face';
 import { portraitImage } from './portrait/images';
@@ -112,7 +112,7 @@ function render(c: CanvasRenderingContext2D, w: number, h: number, o: PortraitOp
   const hatted = npcHatted(o.role);
   const hood = o.role === 'scout' || o.role === 'summoner';
 
-  const styles = (fem ? WOMEN : MEN)[look.hair] ?? (fem ? WOMEN : MEN)[0]!;
+  const styles = (fem ? WOMEN : MEN)[HAIR_KIN[look.hair]!] ?? (fem ? WOMEN : MEN)[0]!;
   const base = styles[at(11, styles.length)]!;
   let style = hatted ? underHat(base) : base;
   if (hood && !style.bald) style = { ...style, back: 'none' };

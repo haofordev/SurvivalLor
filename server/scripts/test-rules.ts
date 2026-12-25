@@ -2011,7 +2011,7 @@ function testSeed(seed: number): void {
     refreshPower(A.p);
     // Look: the first one sets lookSet.
     A.p.lookSet = false;
-    game.handleMessage(A.s, { t: 'look', look: { body: 'f', skin: 2, hair: 9, hairColor: 3 } });
+    game.handleMessage(A.s, { t: 'look', look: { body: 'f', skin: 2, hair: 99, hairColor: 3 } });
     assert(A.p.lookSet && A.p.look.body === 'f' && A.p.look.skin === 2 && A.p.look.hair === 0, `look ${A.p.lookSet} ${JSON.stringify(A.p.look)}`);
     // Save / load keeps class, look, points; an old save has no class.
     A.p.alloc = { str: 0, agi: 0, vit: 3, int: 0, end: 1 };

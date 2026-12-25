@@ -157,7 +157,8 @@ check('dates: 3 replies of 3 tones with the liked and the disliked one, determin
 
 // ---------------------------------------------------------------- The peoples
 
-const homeOf = (race: string) => FACTION_ORDER.find((f) => FACTIONS[f].race === race)!;
+/** Fairies have no country of their own: they live among the elves. */
+const homeOf = (race: string) => FACTION_ORDER.find((f) => FACTIONS[f].race === (race === 'fairy' ? 'elf' : race))!;
 const folkCtx = (race: (typeof FOLK)[number], t: NpcTrait, r: NpcRole, level: number, more: Parameters<typeof ctx>[3] = {}) => {
   const f = homeOf(race);
   const c = ctx(t, r, level, { race, faction: f, rep: 0, you: 'human', zone: FACTIONS[f].zones[0]!, place: 'capital', locName: FACTIONS[f].capital, ...more });

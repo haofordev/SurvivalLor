@@ -85,11 +85,14 @@ export function repRank(v: number): RepRank {
   for (const q of REP_RANKS) if (v >= q.at) r = q;
   return r;
 }
+/** The faction a people belongs to. Fairies have no country of their own: they live among the elves. */
+export const homeFaction = (race: RaceId): FactionId | undefined => FACTION_ORDER.find((f) => FACTIONS[f].race === (race === 'fairy' ? 'elf' : race));
 export function startRep(f: FactionId, race: RaceId): number {
   const d = FACTIONS[f];
-  if (d.race === race) return d.start + 150;
+  const home = homeFaction(race);
+  if (f === home) return d.start + 150;
   // Never below neutral at the start: every city can be visited by a newcomer.
-  const hostile = d.rival.some((r) => FACTIONS[r].race === race);
+  const hostile = !!home && d.rival.includes(home);
   return Math.max(-100, d.start - (hostile ? 50 : 0));
 }
 /** One price rule for client and server: relationship discount (0..0.15) and reputation; services never below 70%. */

@@ -8,6 +8,7 @@
 import { ITEMS, MONSTERS, START_FAUNA, WORLD_BOSS_KINDS, ZONE_BOSS_KIND, ZONE_FAUNA, ZONES, ZONE_ORDER, TRIAL_KIND } from '../../../shared/index';
 import type { MonsterKind, ZoneId } from '../../../shared/index';
 import { beastArt, buildBeast } from '../game/art/beasts';
+import { buildMonsterFigure, monsterFigure } from '../game/art/monsterFigure';
 import { buildMonster, hasLegacyArt } from '../game/art/monsters';
 import { el } from '../util/dom';
 import { behaviorHints, chipRow, familyLine, rankTags } from './monsterInfo';
@@ -81,25 +82,28 @@ export function hasSeen(user: string, kind: MonsterKind): boolean {
 
 // ---------------------------------------------------------------- preview
 
-const previews = new Map<MonsterKind, HTMLCanvasElement>();
+const previews = new Map<string, HTMLCanvasElement>();
 const PREVIEW = 76;
 
 function preview(kind: MonsterKind): HTMLCanvasElement {
-  const hit = previews.get(kind);
+  const key = kind + (monsterFigure(kind) ? '3' : '');
+  const hit = previews.get(key);
   if (hit) return hit;
   const c = el('canvas', { class: 'bst-art', width: PREVIEW, height: PREVIEW });
   try {
-    const sp = !hasLegacyArt(kind) && beastArt(kind) ? buildBeast(kind, 1, 'idle', 0, 1, 0) : buildMonster(kind, 1, 'idle', 0, 1, 0);
+    const figure = monsterFigure(kind);
+    const sp = figure ? buildMonsterFigure(kind, 1, 'idle', 0, '') : !hasLegacyArt(kind) && beastArt(kind) ? buildBeast(kind, 1, 'idle', 0, 1, 0) : buildMonster(kind, 1, 'idle', 0, 1, 0);
     const g = c.getContext('2d')!;
     const k = Math.min((PREVIEW - 4) / sp.w, (PREVIEW - 4) / sp.h, 2);
     const w = sp.w * k;
     const h = sp.h * k;
-    g.imageSmoothingEnabled = false;
+    g.imageSmoothingEnabled = figure;
+    g.imageSmoothingQuality = 'high';
     g.drawImage(sp.c, (PREVIEW - w) / 2, PREVIEW - 2 - h, w, h);
   } catch {
     /* no art: empty canvas */
   }
-  previews.set(kind, c);
+  previews.set(key, c);
   return c;
 }
 

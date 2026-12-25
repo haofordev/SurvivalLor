@@ -23,6 +23,7 @@ const t = (i: string, u: string): Terms => ({ i, u });
 
 export const VOICES: Record<FolkId, Voice> = {
   elf: { first: t('tôi', 'lữ khách'), friend: t('mình', 'bạn'), old: t('ta', 'bạn trẻ'), kin: 'bạn', god: 'sylvara', oh: ['Lá rơi còn chậm hơn.', 'Nghe gió này.', 'Theo nhịp của cây thì thế này.'] },
+  fairy: { first: t('tớ', 'cậu'), friend: t('tớ', 'cậu'), old: t('bà tiên này', 'nụ non'), god: 'sylvara', oh: ['Phấn bay đầy mũi rồi!', 'Đừng thở mạnh nhé.', 'Suỵt, hoa đang nghe đấy.'] },
   dwarf: { first: t('ta', 'khách'), friend: t('ta', 'bạn hiền'), old: t('lão', 'nhóc'), god: 'durgrim', oh: ['Búa và đe!', 'Râu của {god} ơi!', 'Thề trên đá!'] },
   goblin: { first: t('tui', 'bồ'), friend: t('tui', 'bồ'), old: t('già này', 'bồ tèo'), god: 'nyxara', oh: ['Ối nấm ơi!', 'Nè nè!', 'Hàng thật giá thật nghen:'] },
   slime: { first: t('bọt này', 'bạn'), friend: t('mình', 'bạn'), old: t('giọt già này', 'giọt nhỏ'), god: 'thalor', oh: ['Blúp!', 'Long tong...', 'Ngân lên một tiếng đã.'] },
@@ -52,6 +53,7 @@ export function folkTerms(c: LineCtx, folk: FolkId, age: NpcAgeGroup): Terms {
 }
 /** {home} and {god} of a people. */
 export function folkNames(race: RaceId): { home: string; god: string } {
-  const f = FACTION_ORDER.find((x) => FACTIONS[x].race === race)!;
+  // fairies have no country of their own: they live among the elves
+  const f = FACTION_ORDER.find((x) => FACTIONS[x].race === (race === 'fairy' ? 'elf' : race))!;
   return { home: FACTIONS[f].capital, god: GODS[race === 'human' ? 'solara' : VOICES[race].god].name };
 }

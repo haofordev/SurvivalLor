@@ -1,0 +1,7 @@
+{
+  "name": "figures",
+  "private": true,
+  "type": "module",
+  "description": "Renders 3D characters (.vrm / .glb) into the game's sprite sheets. Not a workspace: run npm install in this folder.",
+  "dependencies": { "@pixiv/three-vrm": "^3.7.0", "esbuild": "^0.25.0", "sharp": "^0.34.0", "three": "^0.180.0" }
+}

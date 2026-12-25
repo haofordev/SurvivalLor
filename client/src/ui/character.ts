@@ -2,7 +2,7 @@
  * Character panel (Nhân vật, key O, HUD menu "🧙 Nhân vật"; RPG overhaul 2026-12-18, awakening round 2026-12-18).
  * Four separate things, each with its own look: class + STAGE (class color, diamonds), class RANK (crest in the rank
  * color, tier.ts rankEmblem), character LEVEL (round gold badge, XP bar), class MASTERY (blue-violet bar).
- * - left: animated preview, the identity card (above), combat rating, "Đổi ngoại hình" (C2S look);
+ * - left: animated preview, the identity card (above), combat rating, the button to looks.ts;
  * - middle: the five attributes (class + allocated + rank + item affixes) with + buttons (C2S attrAdd, shift-click
  *   +5), unspent points and a free reset (C2S attrReset, two-step confirm); class passive; rank effects and traits;
  * - right: the power overview from PowerStats (computePower on the client, same numbers as the server), worn equipment;
@@ -39,18 +39,18 @@ import {
   rankAttrBonus,
   weaponStats,
 } from '../../../shared/index';
-import type { AttrId, C2S, Look, PassiveDef, PassiveMods, PowerStats, SelfState } from '../../../shared/index';
+import type { AttrId, C2S, PassiveDef, PassiveMods, PowerStats, SelfState } from '../../../shared/index';
 import { el } from '../util/dom';
 import { evolutionCtx, needList, rankLines, rankTraitRows } from './classPath';
 import { modLines, passiveLines, pct, resourceLines, whenText } from './classText';
 import { RACES, raceOf } from '../../../shared/index';
-import { LookEditor, racePerkText } from './classPicker';
+import { racePerkText } from './classPicker';
+import { wornPreview } from './looks';
 import { itemTip, renderSlot } from './items';
 import { Panel } from './panel';
-import { animatePreview } from './preview';
+import { animatePreview, turntable } from './preview';
 import './rpg.css';
 import { rankEmblem, stageMark } from './tier';
-import { toast } from './toast';
 import { bindTip } from './tooltip';
 
 export interface CharacterDeps {
@@ -59,6 +59,8 @@ export interface CharacterDeps {
   send(msg: C2S): void;
   /** Opens the Class Awakening (SelfState.awakenReady; classPicker.ts mode 'awaken'). */
   openAwaken(): void;
+  /** Opens the panel "Ngoại hình" (looks.ts). */
+  openLooks(): void;
   /** Opens the class tree. */
   openTree(): void;
   /** Seconds since the own player last dealt or took damage (client estimate). */
@@ -88,13 +90,11 @@ interface AttrRow {
 
 export class CharacterPanel extends Panel {
   private readonly canvas = el('canvas', { class: 'ch-canvas' });
+  private readonly turn = turntable(this.canvas);
   private readonly badge = el('div', { class: 'ch-badge' });
   private readonly levelEl = el('div', { class: 'ch-level' });
   private readonly rating = el('div', { class: 'ch-rating' });
-  private readonly lookBox = el('div', { class: 'ch-look hidden' });
   private readonly lookBtn: HTMLButtonElement;
-  private readonly editor: LookEditor;
-  private previewLook: Look | null = null;
   private readonly attrRows = new Map<AttrId, AttrRow>();
   private readonly points = el('div', { class: 'ch-points' });
   private readonly resetBtn: HTMLButtonElement;
@@ -129,15 +129,7 @@ export class CharacterPanel extends Panel {
         lines: ['Tăng khi hạ quái, góp sức hạ boss và dùng kỹ năng. Giữ nguyên khi tiến hóa.', `Đang cho +${masteryBonus(lv).attrPoints} điểm chỉ số (cứ 2 cấp thêm 1)`, 'Các lần tiến hóa cần đủ cấp thông thạo'],
       };
     });
-    this.editor = new LookEditor(deps.getMe().look, (l) => (this.previewLook = l));
-    this.lookBtn = el('button', { class: 'btn btn-small', text: '🎨 Đổi ngoại hình', onclick: () => this.toggleLook() });
-    this.lookBox.append(
-      this.editor.root,
-      el('div', { class: 'ch-look-actions' }, [
-        el('button', { class: 'btn btn-primary btn-small', text: 'Lưu', onclick: () => this.saveLook() }),
-        el('button', { class: 'btn btn-small btn-ghost', text: 'Hủy', onclick: () => this.toggleLook(false) }),
-      ]),
-    );
+    this.lookBtn = el('button', { class: 'btn btn-small', text: '👗 Ngoại hình và tủ đồ', onclick: () => deps.openLooks() });
     const left = el('div', { class: 'ch-col ch-left' }, [
       el('div', { class: 'ch-stage' }, [this.canvas]),
       this.badge,
@@ -148,7 +140,6 @@ export class CharacterPanel extends Panel {
       this.milestoneBox,
       this.rating,
       this.lookBtn,
-      this.lookBox,
     ]);
 
     const attrList = el('div', { class: 'ch-attrs' });
@@ -196,28 +187,13 @@ export class CharacterPanel extends Panel {
   show(): void {
     super.show();
     this.stopAnim?.();
-    this.stopAnim = animatePreview(this.canvas, () => {
-      const me = this.deps.getMe();
-      return {
-        cls: me.cls,
-        asc: me.asc?.[me.asc.length - 1] ?? null,
-        look: this.previewLook ?? me.look,
-        armor: me.equip?.armor?.item ?? null,
-        shield: me.equip?.offhand?.item ?? null,
-        head: me.equip?.head?.item ?? null,
-        bag: me.equip?.bag?.item ?? null,
-        cloak: me.equip?.cloak?.item ?? null,
-        held: me.inv[me.sel]?.item ?? null,
-        dir: 1,
-      };
-    });
+    this.stopAnim = animatePreview(this.canvas, () => ({ ...wornPreview(this.deps.getMe()), dir: this.turn.dir }));
   }
 
   hide(): void {
     super.hide();
     this.stopAnim?.();
     this.stopAnim = null;
-    this.toggleLook(false);
     this.resetConfirm();
   }
 
@@ -437,21 +413,5 @@ export class CharacterPanel extends Panel {
     window.clearTimeout(this.resetTimer);
     this.resetBtn.classList.remove('confirm');
     this.resetBtn.textContent = '♻ Đặt lại điểm';
-  }
-
-  private toggleLook(open?: boolean): void {
-    const show = open ?? this.lookBox.classList.contains('hidden');
-    this.lookBox.classList.toggle('hidden', !show);
-    this.lookBtn.classList.toggle('hidden', show);
-    if (show) {
-      this.editor.setValue(this.deps.getMe().look);
-      this.previewLook = this.deps.getMe().look;
-    } else this.previewLook = null;
-  }
-
-  private saveLook(): void {
-    this.deps.send({ t: 'look', look: this.editor.value });
-    toast('🎨 Đã lưu ngoại hình', 'info', 1500);
-    this.toggleLook(false);
   }
 }

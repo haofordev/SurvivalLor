@@ -7,15 +7,17 @@
  * put back at its NpcState place. NpcView is what the renderer draws: interpolated ~100 ms behind like other players.
  */
 import { FIXTURES, NPC_HELP_ITEMS, NPC_HELP_RANGE, NPC_ROLE_DEFS, FIXTURE_REPAIR_RANGE, countItem, weaponStats } from '../../../shared/index';
-import type { FixtureState, Inventory, ItemId, NpcAct, NpcLive, NpcRole, NpcState, PlayerState, SettlementAlert } from '../../../shared/index';
+import type { FixtureState, Inventory, ItemId, NpcAct, NpcLive, NpcRole, NpcState, OutfitArt, PlayerState, SettlementAlert } from '../../../shared/index';
 import { Interp, type PlayerView } from './entities';
 import type { FxLayer } from './fx';
-import { npcLook } from './art/npcLook';
+import { npcDress, npcLook } from './art/npcLook';
 
 /** The profession and current action of a drawn NPC (PlayerView.npc). */
 export interface NpcFigure {
   role: NpcRole;
   act: NpcAct | null;
+  /** Own clothes instead of the profession's outfit (art/npcLook.ts npcDress). */
+  dress?: OutfitArt | null;
 }
 
 export interface NpcView extends PlayerView {
@@ -41,7 +43,7 @@ function newView(n: NpcState): NpcView {
   const state: PlayerState = { id: n.id, name: n.name, x: n.x, y: n.y, a: n.a, hp: 1, maxHp: 1, dead: false, held: null, swing: 0, admin: false, level: 1, town: null, look: npcLook(n) };
   return {
     id: n.id, x: n.x, y: n.y, a: n.a, state, swingAt: -1e9, flashAt: -1e9, castAt: -1e9, castSkill: null, speed: 0, deadAt: -1e9, act: null,
-    npc: { role: n.role, act: null }, interp: new Interp(), live: null, lx: n.x, ly: n.y, healAt: -1e9, sparkAt: -1e9,
+    npc: { role: n.role, act: null, dress: npcDress(n) }, interp: new Interp(), live: null, lx: n.x, ly: n.y, healAt: -1e9, sparkAt: -1e9,
   };
 }
 

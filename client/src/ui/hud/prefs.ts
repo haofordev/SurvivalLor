@@ -46,6 +46,8 @@ export interface HudPrefs {
   pins: string[];
   /** Particles and marks of spells; warnings, flights and impacts are drawn at every level. */
   vfx: VfxQuality;
+  /** Characters rendered from 3D models where there is one (art/figure.ts); off: all drawn by code. */
+  figures: boolean;
   /** Combat and gathering sounds, 0 (off) … 1. */
   volume: number;
   /** Clean mode: only health, the action bar and critical warnings. */
@@ -70,6 +72,7 @@ export const HUD_DEFAULTS: Readonly<HudPrefs> = Object.freeze({
   pins: ['inventory', 'character', 'skills'],
   volume: 0.5,
   vfx: 'high',
+  figures: false,
   minimal: false,
 }) as HudPrefs;
 
@@ -106,6 +109,7 @@ function sanitize(raw: Partial<HudPrefs>): HudPrefs {
     pins: Array.isArray(raw.pins) ? raw.pins.filter((p): p is string => typeof p === 'string').slice(0, 6) : [...d.pins],
     volume: clamp(raw.volume, 0, 1, d.volume),
     minimal: bool('minimal'),
+    figures: bool('figures'),
   };
 }
 

@@ -510,7 +510,7 @@ export interface NpcState {
   /** Explicit persona for races without Vietnamese honorifics. */
   g?: 'm' | 'f';
   ages?: 'young' | 'middle' | 'old';
-  /** Sprite variant 0..7 (client picks skin / hair / outfit from it). */
+  /** Number of this person in their settlement: everything that must differ between neighbours takes turns by it (npcLooks.ts). */
   look: number;
   /** Has a quest to offer or turn in for the receiving player (❗ / ❓ over the head). */
   mark?: 'offer' | 'turnin';

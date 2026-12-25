@@ -46,6 +46,22 @@ export const TIER_LOOK: Record<EqTier, TierLook> = {
   10: T('#f2dfe8', '#ffffff', '#a01c46', '#ff4d6d', '#4a0c24', '#ff7ab0', 4),
 };
 
+/** Weapon skin (cosmetic) of the figure being drawn: other metal and light, same shape. */
+let skin: { main: string; trim: string } | null = null;
+const skinned = new Map<string, TierLook>();
+export const useWeaponSkin = (s: { main: string; trim: string } | null): void => void (skin = s);
+export function weaponLook(tier: EqTier): TierLook {
+  if (!skin) return TIER_LOOK[tier];
+  const key = `${skin.main}${skin.trim}${tier}`;
+  let l = skinned.get(key);
+  if (!l) {
+    const t = TIER_LOOK[tier];
+    skinned.set(key, (l = { ...T(skin.main, skin.trim, blendHex(skin.main, '#120c18', 0.45), skin.trim, t.hex.g, skin.trim, t.stage), gem: mat(skin.trim, { emissive: true }) }));
+  }
+  return l;
+}
+const blendHex = (a: string, b: string, k: number): string => `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
+
 /** Weapon categories that fill both hands (pose, no shield in front). */
 export const TWO_HANDED = new Set<string>(['greatsword', 'spear', 'hammer', 'bow', 'crossbow', 'staff', 'holystaff', 'dual']);
 
@@ -72,7 +88,7 @@ export const KIND_OF_BASE: Partial<Record<EqBase, EqWeaponKind>> = {
  * magic heads. Returns the tip.
  */
 export function drawEqWeapon(R: Raster, w: EqWeaponKind, tier: EqTier, g: V3, d: V3, side: V3, charge: number): V3 | null {
-  const L = TIER_LOOK[tier];
+  const L = weaponLook(tier);
   const st = L.stage;
   const at = (k: number, s = 0): V3 => [g[0] + d[0] * k + side[0] * s, g[1] + d[1] * k + side[1] * s, g[2] + d[2] * k + side[2] * s];
   const cap = (a: V3, b: V3, ra: number, rb: number, m: Mat, same = false) => R.capsule(a[0], a[1], a[2], b[0], b[1], b[2], ra, rb, m, undefined, same);
@@ -320,7 +336,7 @@ const vadd = (a: V3, b: V3, k: number): V3 => [a[0] + b[0] * k, a[1] + b[1] * k,
 
 /** The bow at `hand`, aim and up unit vectors; stringTo = where the string is pulled to (null = at rest). */
 export function drawEqBow(R: Raster, tier: EqTier, hand: V3, aim: V3, up: V3, stringTo: V3 | null): void {
-  const L = TIER_LOOK[tier];
+  const L = weaponLook(tier);
   const st = L.stage;
   const N = 8;
   const pts: V3[] = [];

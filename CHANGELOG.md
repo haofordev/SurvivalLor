@@ -4,6 +4,16 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-25 · Diện mạo mới
+
+- **Tạo nhân vật kiểu mới:** chọn bằng hình cho khuôn mặt, tóc, mắt, dấu vết, nét riêng của từng tộc; nhân vật lớn ở giữa, kéo để xoay.
+- **👗 Ngoại hình và tủ đồ** (menu ☰): khoảng 60 món trang phục, mũ, áo choàng, cánh, hào quang… chỉ để đẹp, không đổi chỉ số, mở theo cấp. Ẩn được mũ, khiên, túi đang mặc.
+- **Tộc mới: 🧚 Tiên.** Các tộc giờ khác nhau rõ về dáng, mặt và quần áo.
+- **Dân làng đa dạng hơn:** mỗi người một kiểu tóc, mặt và quần áo.
+- **🧟 Xác sống mới:** hình dựng từ mô hình 3D, có dáng lết, vung vuốt, trúng đòn và ngã.
+- **Hiệu ứng phép nhẹ hơn:** nhiều phép cùng lúc không còn làm giật.
+- **Bản thử nhân vật 3D:** ☰ → Giao diện HUD → "Nhân vật dựng từ mô hình 3D". Hiện mới có mẫu thử cho nữ, tộc Người.
+
 ## 2026-12-25 · Phép thuật nhìn thấy được
 
 - **Sửa lỗi:** tên và phép đánh thường bay ra là biến mất ngay trước mặt. Giờ thấy trọn đường bay và dừng ở con quái trúng đòn.

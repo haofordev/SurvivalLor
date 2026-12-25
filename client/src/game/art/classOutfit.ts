@@ -212,7 +212,7 @@ function make(a: ClassArt, asc: number): Outfit {
 }
 
 /** Worn armor on the torso: a bandolier, then a small breast plate in the tier's metal, over the class outfit. */
-function tierTorso(s: Sample, c: TorsoCtx): Mat | undefined {
+export function tierTorso(s: Sample, c: TorsoCtx): Mat | undefined {
   if (!c.tier) return undefined;
   const L = TIER_LOOK[c.tier as EqTier];
   if (c.tier >= 8 && (s.u > c.chestU + 0.035 || Math.abs(s.u - c.beltU) < 0.024)) return L.metal; // collar, waist

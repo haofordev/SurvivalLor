@@ -10,6 +10,7 @@
 import { ASCENSION, CLASSES, currentClass, type ClassId, type ClassPath, type FeatId } from './class';
 import type { AttrId, Attrs, Look } from './types';
 import { milestoneAttrPoints } from './milestones';
+import { lookSizes } from './appearance';
 import { PLAYABLE_RACES, RACES, type RaceId } from './races';
 
 export const ATTR_IDS: AttrId[] = ['str', 'agi', 'vit', 'int', 'end'];
@@ -124,9 +125,12 @@ export const NO_CLASS_NAME = 'Người sống sót';
 /** Skin tones (index Look.skin). */
 export const LOOK_SKINS = ['#f6d7b8', '#eac096', '#d29e6e', '#a8744a', '#7a4e2e', '#4e3020'];
 /** Hair styles (index Look.hair): names for the picker; the client draws them (characters.ts). */
-export const LOOK_HAIRS = ['Ngắn', 'Đầu đinh', 'Rối', 'Buộc đuôi', 'Dài', 'Búi', 'Tết', 'Trọc'];
+export const LOOK_HAIRS = [
+  'Ngắn', 'Đầu đinh', 'Rối', 'Buộc đuôi', 'Dài', 'Búi', 'Tết', 'Trọc',
+  'Hai bím', 'Mái ngang', 'Xoăn bồng', 'Vuốt ngược', 'Cạo hai bên', 'Hai búi', 'Rẽ lệch', 'Gợn sóng', 'Buộc thấp', 'Dựng đứng', 'Nửa buộc', 'Bob cụp',
+];
 /** Hair colors (index Look.hairColor). */
-export const LOOK_HAIR_COLORS = ['#2a1d15', '#5a3820', '#8a5a2b', '#c8963e', '#e8d090', '#b23a2a', '#d8d8d8', '#3a4a8a'];
+export const LOOK_HAIR_COLORS = ['#2a1d15', '#5a3820', '#8a5a2b', '#c8963e', '#e8d090', '#b23a2a', '#d8d8d8', '#3a4a8a', '#17151c', '#e08aa8', '#7a4ab0', '#3a9a8a', '#f4f0e4', '#e07030'];
 
 export function sanitizeLook(v: unknown): Look {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
@@ -135,23 +139,36 @@ export function sanitizeLook(v: unknown): Look {
     return Number.isFinite(i) && i >= 0 && i < n ? i : 0;
   };
   const race = PLAYABLE_RACES.find((r) => r === o.race && r !== 'human');
+  const more: Partial<Look> = {};
+  const sizes = lookSizes(race ?? 'human');
+  for (const k of LOOK_EXTRA) {
+    const i = idx(o[k], sizes[k]);
+    if (i && (k !== 'beard' || o.body !== 'f')) more[k] = i; // 0 is what a missing field means
+  }
   return {
     ...(race ? { race } : null),
     body: o.body === 'f' ? 'f' : 'm',
     skin: idx(o.skin, race ? RACES[race].skins.length : LOOK_SKINS.length),
     hair: idx(o.hair, LOOK_HAIRS.length),
     hairColor: idx(o.hairColor, LOOK_HAIR_COLORS.length),
+    ...more,
   };
 }
+const LOOK_EXTRA = ['eyes', 'face', 'mark', 'beard', 'feat', 'pat'] as const;
 
 /** A random look (new characters before they pick, NPC-like defaults). */
 export function randomLook(rand: () => number = Math.random, race?: RaceId): Look {
   const skins = race && race !== 'human' ? RACES[race].skins.length : LOOK_SKINS.length;
-  return {
-    ...(race && race !== 'human' ? { race } : null),
-    body: rand() < 0.5 ? 'm' : 'f',
-    skin: Math.floor(rand() * skins),
-    hair: Math.floor(rand() * LOOK_HAIRS.length),
-    hairColor: Math.floor(rand() * LOOK_HAIR_COLORS.length),
-  };
+  const body = rand() < 0.5 ? 'm' : 'f';
+  const skin = Math.floor(rand() * skins);
+  const hair = Math.floor(rand() * LOOK_HAIRS.length);
+  // The unusual colours are one choice in five.
+  const hairColor = rand() < 0.8 ? Math.floor(rand() * 8) : 8 + Math.floor(rand() * (LOOK_HAIR_COLORS.length - 8));
+  const more: Partial<Look> = {};
+  const sizes = lookSizes(race ?? 'human');
+  for (const k of LOOK_EXTRA) {
+    const i = Math.floor(rand() * sizes[k]);
+    if (i && (k !== 'beard' || body === 'm') && (k !== 'mark' || rand() < 0.4)) more[k] = i;
+  }
+  return { ...(race && race !== 'human' ? { race } : null), body, skin, hair, hairColor, ...more };
 }

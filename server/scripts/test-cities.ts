@@ -45,7 +45,7 @@ for (const seed of seeds) {
     ok(cityDecor(loc).length > 5 && cityDecor(loc).every((d) => d.x >= loc.x - tpl.r && d.x <= loc.x + tpl.r), `${at}: street furniture`);
     const big = tpl.kind === 'capital';
     ok(big ? people.length >= 20 && people.length <= 32 : people.length >= 8 && people.length <= 14, `${at}: ${people.length} people`);
-    ok(people.every((n) => n.race === tpl.race && n.faction === tpl.faction && n.home && npcPersona(n).age >= 22 && npcPersona(n).gender === n.g), `${at}: people of their race, adults, housed`);
+    ok(people.every((n) => (n.race === tpl.race || (n.race === 'fairy' && zoneAt(loc.x, loc.y, world.w, world.h) === 'canopy')) && n.faction === tpl.faction && n.home && npcPersona(n).age >= 22 && npcPersona(n).gender === n.g), `${at}: people of their race, adults, housed`);
     ok(people.every((n) => stands(n.x, n.y)), `${at}: everybody stands on open ground`);
     for (const role of big ? ['trader', 'medic', 'smith', 'guard', 'quest', 'innkeeper', 'instructor'] : ['trader', 'medic', 'smith', 'guard', 'innkeeper']) ok(people.some((n) => n.role === role), `${at}: has a ${role}`);
     const ruler = people.filter((n) => n.ruler);

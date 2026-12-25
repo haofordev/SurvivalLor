@@ -1,6 +1,7 @@
 /** Animated character preview for the class screens and the character panel (O): the real sprite of characters.ts. */
-import type { ClassId, ItemId, Look } from '../../../shared/index';
+import type { ClassId, ItemId, Look, Wardrobe } from '../../../shared/index';
 import { drawPreview } from '../game/characters';
+import { el } from '../util/dom';
 
 export type PreviewAnim = 'idle' | 'walk' | 'attack' | 'cast';
 
@@ -15,9 +16,35 @@ export interface PreviewOpts {
   head?: ItemId | null;
   bag?: ItemId | null;
   cloak?: ItemId | null;
+  /** Cosmetics and hidden gear laid over it. */
+  ward?: Wardrobe | null;
   anim?: PreviewAnim;
   dir?: number;
   t: number;
+}
+
+/** Lets the player turn the figure on `canvas`: drag sideways, or the two buttons. */
+export function turntable(canvas: HTMLCanvasElement): { readonly dir: number; buttons: HTMLElement } {
+  let dir = 1;
+  let from: number | null = null;
+  let start = 1;
+  canvas.classList.add('turnable');
+  canvas.addEventListener('pointerdown', (e) => {
+    from = e.clientX;
+    start = dir;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (from !== null) dir = (((start + Math.round((from - e.clientX) / 34)) % 8) + 8) % 8;
+  });
+  for (const t of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(t, () => (from = null));
+  const by = (n: number, text: string, title: string) => el('button', { class: 'look-pill small', type: 'button', text, title, 'aria-label': title, onclick: () => (dir = (dir + n + 8) % 8) });
+  return {
+    get dir() {
+      return dir;
+    },
+    buttons: el('div', { class: 'turn-btns' }, [by(1, '⟲', 'Xoay trái'), by(-1, '⟳', 'Xoay phải')]),
+  };
 }
 
 /**

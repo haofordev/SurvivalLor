@@ -10,13 +10,14 @@
  * - Portrait files: "<race>_<role>_<m|f>[n][_<mood>]", then "<race>_any_<m|f>…"; no race prefix = human (client ui/portrait).
  * - Building looks: RaceDef.arch → SiteBuilding.style.
  */
-export type RaceId = 'human' | 'elf' | 'dwarf' | 'goblin' | 'slime' | 'dragonkin' | 'undead' | 'vampire' | 'demon' | 'lamia' | 'atlantean' | 'celestial';
+export type RaceId = 'human' | 'elf' | 'dwarf' | 'goblin' | 'fairy' | 'slime' | 'dragonkin' | 'undead' | 'vampire' | 'demon' | 'lamia' | 'atlantean' | 'celestial';
 /** One painter each on the client (art/exteriors.ts), rooms use the matching floor / wall styles. */
 export type ArchStyle = 'human' | 'treehouse' | 'dwarfhall' | 'burrow' | 'crystal' | 'dragonstone' | 'crypt' | 'gothic' | 'infernal' | 'serpent' | 'coral' | 'divine';
 
 export type RacePerkId =
-  | 'learner' | 'forager' | 'miner' | 'haggler' | 'soft_body' | 'heat_blood' | 'cold_flesh' | 'night_eyes' | 'ember_soul' | 'venom_blood' | 'gills' | 'none';
+  | 'learner' | 'forager' | 'miner' | 'haggler' | 'soft_body' | 'heat_blood' | 'cold_flesh' | 'night_eyes' | 'ember_soul' | 'venom_blood' | 'gills' | 'fairy_dust' | 'none';
 export const RACE_PERKS: Record<RacePerkId, { name: string; desc: string; v: number }> = {
+  fairy_dust: { name: 'Bụi tiên', desc: 'Hồi thể lực nhanh hơn 8%.', v: 0.08 },
   none: { name: '', desc: '', v: 0 },
   learner: { name: 'Ham học', desc: '+5% XP.', v: 0.05 },
   forager: { name: 'Con của rừng', desc: 'Hái lượm và đốn cây: 8% được thêm một đơn vị.', v: 0.08 },
@@ -61,6 +62,7 @@ export const RACES: Record<RaceId, RaceDef> = {
   elf: { id: 'elf', name: 'Elf', people: 'tộc Elf', icon: '🧝', lore: 'Canh giữ Cây Mẹ từ trước khi có con người.', culture: 'Nhạc, cung tên, nhà trên thân cây sống.', arch: 'treehouse', playable: true, perk: 'forager', ages: { young: [90, 80], middle: [220, 200], old: [600, 300] }, romance: true, stats: { hp: 0.9, dmg: 1.1, speed: 1.08 }, height: 1.04, skins: ['#f6e3cf', '#ead0b4', '#cfae8a', '#a7c08e'] },
   dwarf: { id: 'dwarf', name: 'Người lùn', people: 'tộc người lùn', icon: '⚒️', lore: 'Tạc cả một vương quốc trong lòng núi.', culture: 'Rèn, bia, lời thề khắc lên đá.', arch: 'dwarfhall', playable: true, perk: 'miner', ages: { young: [40, 30], middle: [90, 60], old: [200, 80] }, romance: true, stats: { hp: 1.25, dmg: 1.05, speed: 0.9 }, height: 0.8, skins: ['#eabf98', '#d39d72', '#a8734d', '#8a8078'] },
   goblin: { id: 'goblin', name: 'Yêu tinh', people: 'tộc yêu tinh', icon: '👺', lore: 'Đào hang, buôn bán và không vứt đi thứ gì.', culture: 'Chợ trời, máy móc chắp vá, nấm.', arch: 'burrow', playable: true, perk: 'haggler', ages: { young: [22, 10], middle: [32, 14], old: [50, 15] }, romance: true, stats: { hp: 0.8, dmg: 1, speed: 1.12 }, height: 0.78, skins: ['#8fae55', '#6f9446', '#a9a457', '#5f8a6a'] },
+  fairy: { id: 'fairy', name: 'Tiên', people: 'tộc Tiên', icon: '🧚', lore: 'Nở ra cùng hoa đêm trên Cây Mẹ, sống chung với tộc Elf từ thuở đầu.', culture: 'Vườn treo, đèn đom đóm, những món quà nhỏ.', arch: 'treehouse', playable: true, perk: 'fairy_dust', ages: { young: [40, 50], middle: [110, 90], old: [320, 150] }, romance: true, stats: { hp: 0.8, dmg: 1, speed: 1.1 }, height: 0.9, skins: ['#f8dcc8', '#e8c0a0', '#d8c8f0', '#c0e0c0'] },
   slime: { id: 'slime', name: 'Slime', people: 'tộc Slime', icon: '💧', lore: 'Sinh ra từ pha lê và nước, học lấy hình người để trò chuyện.', culture: 'Vườn pha lê, hồ chung, tiếng ngân.', arch: 'crystal', playable: true, perk: 'soft_body', ages: { young: [30, 40], middle: [80, 60], old: [180, 90] }, romance: true, stats: { hp: 1.3, dmg: 0.8, speed: 0.9 }, height: 0.92, skins: ['#6fd0e0', '#8fe0a0', '#c79af0', '#f0a0c0'] },
   dragonkin: { id: 'dragonkin', name: 'Long nhân', people: 'Long tộc', icon: '🐲', lore: 'Dòng máu của Long Mẫu, giữ những đỉnh núi lửa.', culture: 'Danh dự, đấu trường, kho báu gia tộc.', arch: 'dragonstone', playable: true, perk: 'heat_blood', ages: { young: [50, 60], middle: [140, 100], old: [400, 200] }, romance: true, stats: { hp: 1.3, dmg: 1.2, speed: 0.95 }, height: 1.1, skins: ['#c0583a', '#4a7a9a', '#5a8a4a', '#d8c9a8'] },
   undead: { id: 'undead', name: 'Vong nhân', people: 'người chết tỉnh thức', icon: '💀', lore: 'Những người chết còn nhớ mình là ai.', culture: 'Nghi lễ, thư viện mộ, hoa linh hồn.', arch: 'crypt', playable: true, perk: 'cold_flesh', ages: { young: [120, 100], middle: [300, 200], old: [700, 300] }, romance: false, nocturnal: true, stats: { hp: 1, dmg: 1, speed: 0.92 }, height: 1, skins: ['#e6e0cc', '#c9c4ae', '#9fb0a0', '#8f8aa0'] },

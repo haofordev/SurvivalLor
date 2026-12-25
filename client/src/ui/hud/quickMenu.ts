@@ -38,6 +38,7 @@ const CATS: { id: MenuCat; label: string }[] = [
 
 export const MENU_ENTRIES: MenuEntry[] = [
   { id: 'character', icon: '🧙', label: 'Nhân vật', key: 'character', cat: 'char' },
+  { id: 'looks', icon: '👗', label: 'Ngoại hình', key: '', cat: 'char' },
   { id: 'tree', icon: '🌳', label: 'Cây lớp', key: '', cat: 'char' },
   { id: 'talents', icon: '⭐', label: 'Thiên phú', key: 'talents', cat: 'char' },
   { id: 'inventory', icon: '🎒', label: 'Túi đồ & trang bị', key: 'inventory', cat: 'items' },

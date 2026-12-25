@@ -19,6 +19,10 @@ const PARTS: Record<RaceId, [Parts, Parts]> = {
     ['Bru Dag Gret Hil Ing Kat Mar Sig Thor Run', 'da hild na rika'],
     ['Bal Dur Gim Thra Kaz Mor Nor Thor Bru Dag', 'in grim dok rik'],
   ],
+  fairy: [
+    ['Pip Lil Fay Wis Tin Pel Bri Mir Nix Flo', 'elle abel ina ette'],
+    ['Pip Rob Fay Wis Tam Per Bri Puck Nix Flor', 'in ello ian et'],
+  ],
   goblin: [
     ['Zi Nik Pip Tik Mig Vix Riz Kik Snee Fiz', 'ka zi la xa'],
     ['Gru Zog Nak Skri Bog Riz Krag Tok Snik Grik', 'k bo zit nak'],

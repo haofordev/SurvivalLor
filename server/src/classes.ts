@@ -33,6 +33,10 @@ import {
   removeItem,
   rollAffixes,
   sanitizeLook,
+  sanitizeWardrobe,
+  COS_SLOTS,
+  COSMETIC,
+  cosOpen,
   sanitizeSkillBar,
   sanitizeSkillRanks,
   slotRarity,
@@ -158,6 +162,21 @@ export function handleLook(game: Game, s: Session, p: Player, m: Msg): void {
     return;
   }
   game.toast(s, 'Đã đổi ngoại hình');
+}
+
+/** C2S wardrobe { ward }: cosmetics over the gear, free, anywhere. What is not open to this level or race is left out. */
+export function handleWardrobe(game: Game, s: Session, p: Player, m: Msg): void {
+  const w = sanitizeWardrobe(m.ward);
+  const race = raceOf(p.look);
+  let locked = 0;
+  for (const slot of COS_SLOTS) {
+    const id = w.wear[slot];
+    if (!id || cosOpen(COSMETIC[id]!, p.level, race)) continue;
+    delete w.wear[slot];
+    locked++;
+  }
+  p.ward = w;
+  if (locked) game.toast(s, 'Món này chưa mở', 'error');
 }
 
 /** C2S attrAdd { attr, n }. */

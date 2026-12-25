@@ -85,7 +85,7 @@ export interface Band {
 export function makeBody(id: string, loc: string, side: FactionId, role: NpcRole, name: string, fighter: boolean, look: number, i: number): Body {
   const race = FACTIONS[side].race;
   const site: NpcSite = {
-    id, loc, name, role, x: 0, y: 0, a: 0, look: (look + i * 3) % 8, faction: side,
+    id, loc, name, role, x: 0, y: 0, a: 0, look: look + i, faction: side,
     g: (look + i) % 2 ? 'f' : 'm', ages: 'young', ...(race === 'human' ? {} : { race }),
   };
   return { id, site, fighter, side, x: 0, y: 0, a: 0, hp: BODY_HP, actUntil: 0, nextAttack: 0, state: 'PATROL' };

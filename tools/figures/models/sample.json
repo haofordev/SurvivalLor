@@ -1,0 +1,12 @@
+{
+  "name": "human_f",
+  "race": "human",
+  "body": "f",
+  "placeholder": true,
+  "source": "pixiv/three-vrm, VRM1_Constraint_Twist_Sample.vrm, (c) 2022 pixiv Inc., VRM licence 1.0: use, change and redistribution allowed",
+  "model": "pixiv_sample.vrm",
+  "ppu": 110,
+  "rig": { "height": 1.25, "head": 1.2, "hands": 1.2 },
+  "layers": { "body": ["Body", "Face", "Eye"], "hair": ["Hair"], "outfit": ["CLOTH"] },
+  "mask": { "HAIR": 2, "SKIN": 1, "EyeIris": 3, "Tops": 4, "Bottoms": 5 }
+}

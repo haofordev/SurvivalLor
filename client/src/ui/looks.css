@@ -1,0 +1,313 @@
+/* Look editor, wardrobe and the panel "Ngoại hình" (ui/looks.ts). */
+.lk-tabs,
+.wd-slots,
+.lp-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.lk-tab {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 10px;
+  cursor: pointer;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(232, 192, 96, 0.22);
+  border-radius: 8px;
+}
+.lk-tab.big {
+  font-size: 15px;
+  padding: 7px 14px;
+}
+.lk-tab:hover {
+  border-color: var(--gold-dim);
+}
+.lk-tab.on {
+  background: linear-gradient(#7a5a24, #4e3814);
+  border-color: var(--gold);
+  color: #fff4d8;
+}
+.lk-tab.worn::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #7ac88a;
+}
+.lk-page {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
+}
+.lk-tiles {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+}
+.lk-tiles.body {
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+.lk-tile {
+  position: relative;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 3px 5px;
+  cursor: pointer;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(232, 192, 96, 0.16);
+}
+.lk-tile:hover {
+  border-color: var(--gold-dim);
+}
+.lk-tile.on {
+  background: linear-gradient(#6a4e20, #3c2b12);
+  border-color: var(--gold);
+}
+.lk-tile.locked {
+  cursor: default;
+  color: #a89c84;
+}
+.lk-tile.locked .lk-pic {
+  opacity: 0.45;
+}
+.lk-pic {
+  width: 100%;
+  max-width: 104px;
+  height: auto;
+}
+.wd-lock,
+.wd-season {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  max-width: calc(100% - 8px);
+  font-style: normal;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.75);
+}
+.wd {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.wd-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.panel-looks {
+  width: min(980px, calc(100vw - 24px));
+}
+.lp-grid {
+  display: grid;
+  grid-template-columns: 330px minmax(0, 1fr);
+  gap: 14px;
+}
+.lp-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.lp-canvas,
+.mode-look .cp-stage {
+  background:
+    radial-gradient(50% 12% at 50% 90%, rgba(0, 0, 0, 0.5), transparent 70%),
+    radial-gradient(80% 60% at 50% 45%, rgba(232, 200, 130, 0.2), transparent 75%),
+    linear-gradient(180deg, #332b1e, #1a160f);
+}
+.lp-canvas {
+  width: 100%;
+  height: 400px;
+  border-radius: 10px;
+  border: 1px solid rgba(232, 192, 96, 0.25);
+}
+.turnable {
+  cursor: grab;
+  touch-action: none;
+}
+.turn-btns {
+  display: flex;
+  gap: 8px;
+}
+.lp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.lp-side .lk-page {
+  height: min(330px, 46vh);
+}
+.lp-side .look-editor .lk-page {
+  height: min(440px, 58vh);
+}
+
+/* Character creation: peoples, the figure, its choices. */
+.class-picker.mode-look .cp-frame {
+  width: min(1400px, 100%);
+}
+.class-picker.mode-look .cp-body {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+}
+.class-picker.mode-look .cp-races {
+  grid-template-columns: 1fr;
+}
+.class-picker.mode-look .rc-list {
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+}
+.class-picker.mode-look .cp-side {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.2fr);
+  grid-template-rows: auto auto 1fr auto auto;
+  column-gap: 14px;
+  align-items: start;
+}
+.class-picker.mode-look .cp-stage {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  height: 380px;
+}
+.class-picker.mode-look .turn-btns {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.class-picker.mode-look .cp-role {
+  display: none;
+}
+.class-picker.mode-look .cp-look-title {
+  display: none;
+}
+.class-picker.mode-look .cp-edit {
+  grid-column: 2;
+  grid-row: 1 / span 5;
+}
+.class-picker.mode-look .cp-edit .lk-page {
+  height: min(440px, 54vh);
+}
+.class-picker.mode-look .cp-keep,
+.class-picker.mode-look .cp-start {
+  grid-column: 1;
+}
+.class-picker.mode-awaken .cp-edit,
+.class-picker.mode-awaken .turn-btns {
+  display: none;
+}
+@media (max-width: 1000px) {
+  .class-picker.mode-look .cp-body {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 720px) {
+  .lp-grid,
+  .class-picker.mode-look .cp-side {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+  }
+  .class-picker.mode-look .cp-side > * {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .lp-canvas,
+  .class-picker.mode-look .cp-stage {
+    height: 230px;
+  }
+  .lp-side .lk-page,
+  .lp-side .look-editor .lk-page,
+  .class-picker.mode-look .cp-edit .lk-page {
+    height: auto;
+    max-height: none;
+  }
+}
+
+/* The name plate must not cover the feet of the figure, rows of tabs keep apart, rings of swatches are not cut. */
+.class-picker.mode-look .cp-badge {
+  top: 8px;
+  bottom: auto;
+  left: 8px;
+  transform: none;
+  font-size: 13px;
+}
+.cp-edit,
+.look-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.look-random {
+  align-self: flex-start;
+}
+.lk-page {
+  padding: 2px 4px 2px 3px;
+}
+/* The panel is at most 100vh - 200px high: only the choices scroll, not the panel around them. */
+@media (min-width: 721px) {
+  .lp-canvas {
+    height: clamp(180px, calc(100vh - 370px), 400px);
+  }
+  .lp-side .lk-page {
+    height: clamp(120px, calc(100vh - 535px), 380px);
+  }
+  .lp-side .look-editor .lk-page {
+    height: clamp(150px, calc(100vh - 450px), 480px);
+  }
+}
+/* Phone: the figure stays in sight while the choices scroll under it. */
+@media (max-width: 720px) {
+  .class-picker.mode-look .rc-list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .class-picker.mode-look .rc-card {
+    font-size: 12px;
+    padding: 3px 2px 5px;
+  }
+  .lk-tab:not(.big) {
+    font-size: 12px;
+    padding: 6px 7px;
+  }
+  .lp-stage,
+  .class-picker.mode-look .cp-stage {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .class-picker.mode-look .cp-stage {
+    height: 200px;
+  }
+  .lp-canvas {
+    height: 190px;
+  }
+  .panel-looks .panel-body {
+    padding-top: 0;
+  }
+  .lp-stage .turn-btns {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+  }
+  .lp-stage > .look-pill {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+  }
+}

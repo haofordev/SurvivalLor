@@ -189,6 +189,7 @@ import type {
   WeaponTrait,
   ClassId,
   Look,
+  Wardrobe,
   PowerStats,
   StatusInst,
   Mover,
@@ -215,6 +216,7 @@ import { MonsterCard } from '../ui/monsterInfo';
 import { StructurePanel } from '../ui/structure';
 import { PlacementGhost } from './placement';
 import { CharacterPanel } from '../ui/character';
+import { LooksPanel } from '../ui/looks';
 import { ClassTreePanel, evolutionCtx, evolutionsReady, trialProgress } from '../ui/classPath';
 import { skillCooldown, spendNeed, statusEffect } from '../ui/classText';
 import { ClassPicker } from '../ui/classPicker';
@@ -363,6 +365,7 @@ type PanelName =
   | 'inventory'
   | 'character'
   | 'tree'
+  | 'looks'
   | 'build'
   | 'station'
   | 'talents'
@@ -848,7 +851,10 @@ export class Game implements Scene {
     }
     this.picker = new ClassPicker(
       {
-        setLook: (look: Look) => this.deps.send({ t: 'look', look }),
+        setLook: (look: Look, ward: Wardrobe) => {
+          if (ward.wear.outfit) this.deps.send({ t: 'wardrobe', ward });
+          this.deps.send({ t: 'look', look });
+        },
         awaken: (cls: ClassId) => {
           this.awakenOpen = false;
           this.wheelSeenSent = false;
@@ -942,10 +948,12 @@ export class Game implements Scene {
           send,
           openAwaken: () => this.openAwaken(),
           openTree: () => this.openTree(),
+          openLooks: () => this.togglePanel('looks'),
           sinceCombat: () => (performance.now() - this.lastCombatAt) / 1000,
         },
         close,
       ),
+      looks: new LooksPanel({ getMe, send }, close),
       tree: this.classTree,
       inventory: new InventoryPanel(
         {

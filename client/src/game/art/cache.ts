@@ -4,8 +4,8 @@
  */
 import type { PixelSprite } from './raster';
 
-/** Total cached pixels (≈ 4 bytes each): 6 M px ≈ 24 MB. */
-const MAX_AREA = 4_000_000;
+/** Total cached pixels (4 bytes each): 10 M px = 40 MB. People are drawn at twice the detail (HUMAN_RES), 4 times the area. */
+const MAX_AREA = 10_000_000;
 /** Sprite builds allowed per frame when the caller has a fallback. */
 const BUILDS_PER_FRAME = 14;
 
@@ -75,6 +75,11 @@ export class SpriteCache {
     if (!force && this.group.builds >= BUILDS_PER_FRAME) return false;
     this.group.builds++;
     return true;
+  }
+
+  clear(): void {
+    for (const sp of this.map.values()) this.group.area -= sp.area;
+    this.map.clear();
   }
 
   store(key: number, sp: PixelSprite): void {

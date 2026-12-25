@@ -410,6 +410,14 @@ export interface Look {
   hairColor: number;
   /** Missing = human (races.ts). */
   race?: import('./races').RaceId;
+  /** Since 2026-12-25, all optional (missing = 0): indices into LOOK_EYES, LOOK_FACES, LOOK_MARKS, LOOK_BEARDS (appearance.ts). */
+  eyes?: number;
+  face?: number;
+  mark?: number;
+  beard?: number;
+  /** Indices into the options of the race's own features (RACE_FEATURES). */
+  feat?: number;
+  pat?: number;
 }
 
 /** Status effects (status.ts) on players and monsters. */

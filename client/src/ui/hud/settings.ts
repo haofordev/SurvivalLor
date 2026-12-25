@@ -17,6 +17,7 @@ const TOGGLES: { k: BoolKey; label: string }[] = [
   { k: 'enemyBars', label: 'Thanh máu quái' },
   { k: 'quickPins', label: 'Biểu tượng ghim cạnh menu' },
   { k: 'minimapCollapsed', label: 'Thu gọn bản đồ nhỏ' },
+  { k: 'figures', label: 'Nhân vật dựng từ mô hình 3D (bản thử)' },
   { k: 'minimal', label: 'Chế độ gọn (chỉ máu, thanh hành động, cảnh báo)' },
 ];
 

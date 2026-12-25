@@ -1413,10 +1413,13 @@ Luật ở `shared/races.ts`. Chọn lúc tạo nhân vật (`Look.race`), khôn
 | 💀 Vong nhân | Xác lạnh | Đói chậm hơn 15% |
 | 🧛 Ma cà rồng | Mắt đêm | Nhìn xa hơn 2 ô trong bóng tối |
 | 😈 Quỷ | Hồn lửa | Dung nham và bỏng đau ít hơn 20% |
+| 🧚 Tiên | Bụi tiên | Hồi thể lực nhanh hơn 8% |
 | 🐍 Lamia | Máu độc | Độc đau ít hơn 30% |
 | 🔱 Người Atlantis | Mang cá | Nín thở dưới nước lâu hơn 50% |
 
 - Thiên sứ là tộc của NPC, người chơi không chọn được.
+- **Ngoại hình:** dáng nam / nữ, da, tóc, màu tóc, mắt, khuôn mặt, dấu vết, râu và hai nét riêng của tộc (tai, sừng, cánh, vảy…). Đổi lại lúc nào cũng được ở ☰ → 👗 Ngoại hình (trừ tộc).
+- **Tủ đồ:** 10 ô đồ trang trí (trang phục, mũ nón, trên mặt, găng, giày, áo choàng, sau lưng, trang sức, vỏ vũ khí, hào quang). Không có chỉ số, không mua bán, mở theo cấp; một số món chỉ hợp vài tộc. Ẩn được đồ đang mặc. Mọi người chơi khác đều thấy. Dữ liệu ở `shared/appearance.ts`.
 - Nhân vật từ thế giới bản 7 (trước khi có chủng tộc) được chọn tộc và ngoại hình lại một lần khi vào; cấp, lớp, đồ, nhà còn nguyên.
 - NPC mỗi tộc có tuổi, giờ giấc (huyết tộc và vong nhân thức ban đêm), lời nói, nhà cửa và nội thất riêng.
 

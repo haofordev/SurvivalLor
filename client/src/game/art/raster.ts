@@ -100,11 +100,13 @@ export interface MatOpts {
   emissive?: boolean;
   /** See-through material (slime gel, fins): 0..1, missing = opaque. */
   alpha?: number;
+  /** Skin: warm, light shadows and thin contour, as in painted figures. */
+  soft?: boolean;
 }
 
 /** A material (tone ramp) from a base #rrggbb colour; cached. */
 export function mat(hex: string, o: MatOpts = {}): Mat {
-  const key = `${hex}|${o.shiny ? 1 : 0}${o.flat ? 1 : 0}${o.emissive ? 1 : 0}${o.alpha ? `|${o.alpha}` : ''}`;
+  const key = `${hex}|${o.shiny ? 1 : 0}${o.flat ? 1 : 0}${o.emissive ? 1 : 0}${o.soft ? 's' : ''}${o.alpha ? `|${o.alpha}` : ''}`;
   let m = MAT_BY_KEY.get(key);
   if (m) return m;
   const [r, g, b] = hexRgb(hex);
@@ -122,6 +124,10 @@ export function mat(hex: string, o: MatOpts = {}): Mat {
     c[3] = tone(h, s * 0.5, l + (1 - l) * 0.75);
   } else if (o.flat) {
     c[0] = c[1] = c[2] = c[3] = base;
+  } else if (o.soft) {
+    c[0] = tone(hueToward(h, 0, 7), s * 0.82, l * 0.86);
+    c[1] = base;
+    c[2] = c[3] = tone(hueToward(h, 45, 6), s, l + (1 - l) * 0.3);
   } else {
     c[0] = tone(hueToward(h, 250, 9), Math.min(1, s * 0.92 + 0.04), l * 0.68);
     c[1] = base;
@@ -129,6 +135,7 @@ export function mat(hex: string, o: MatOpts = {}): Mat {
     c[3] = tone(hueToward(h, 55, 10), s * 0.55, l + (1 - l) * 0.7);
   }
   c[4] = tone(hueToward(h, 255, 20), Math.min(1, s * 0.9 + 0.08), l * 0.38);
+  if (o.soft) c[4] = tone(hueToward(h, 355, 12), s * 0.6, l * 0.55);
   c[5] = tone(hueToward(h, 265, 26), Math.min(0.6, s * 0.7 + 0.1), Math.min(0.13, l * 0.24));
   if (o.alpha) for (let i = 0; i < 6; i++) c[i] = ((Math.round(255 * (i < 4 ? o.alpha : Math.min(1, o.alpha + 0.18))) << 24) | (c[i] & 0xffffff)) >>> 0;
   m = { id: MATS.length, c, shiny: !!o.shiny, flat: !!o.flat, emissive: !!o.emissive, rgb: `${r},${g},${b}` };
@@ -168,6 +175,8 @@ export interface PixelSprite {
   /** Emissive glow points (x, y, r in sprite px, relative to the canvas) and their rgb. */
   glow: number[];
   glowRgb: string[];
+  /** Pixels per PPU pixel (people are drawn finer than props and beasts); missing = 1. */
+  res?: number;
   /** Approximate pixel area (cache accounting). */
   area: number;
   /** Last use, on the clock of its cache group (cache.ts). */
@@ -187,6 +196,8 @@ export class Raster {
   dep = new Float32Array(0);
   mid = new Uint16Array(0);
   pid = new Uint16Array(0);
+  /** Material that already brings its own outline (rendered figures), −1 = none. Reset by begin. */
+  noInk = -1;
   private ax = 0;
   private ay = 0;
   private cs = 1;
@@ -195,11 +206,14 @@ export class Raster {
   private fc = 1;
   private fs = 0;
   private ppu = PPU;
+  private res = 1;
   private part = 0;
   /** Pose offsets added to every point (model units). */
   offF = 0;
   offR = 0;
   offU = 0;
+  /** Flat two-tone shading (people) instead of the rounder one of beasts and things. Reset by begin. */
+  cel = false;
   /** Height factor (gel bodies stretch and flatten), 1 = none. */
   squash = 1;
   readonly glow: number[] = [];
@@ -215,7 +229,15 @@ export class Raster {
    * Starts a sprite: buffer W × H, foot at (ax, ay), facing screen angle `facing`, model scale k, fall angle (0
    * standing, π/2 lying on its back).
    */
-  begin(W: number, H: number, ax: number, ay: number, facing: number, k = 1, fall = 0): void {
+  begin(W: number, H: number, ax: number, ay: number, facing: number, k = 1, fall = 0, res = 1): void {
+    this.res = res;
+    this.ppu = PPU * res;
+    if (res !== 1) {
+      W = Math.ceil(W * res);
+      H = Math.ceil(H * res);
+      ax = Math.round(ax * res);
+      ay = Math.round(ay * res);
+    }
     if (this.col.length < W * H) {
       this.col = new Uint32Array(W * H);
       this.dep = new Float32Array(W * H);
@@ -237,9 +259,19 @@ export class Raster {
     this.part = 0;
     this.offF = this.offR = this.offU = 0;
     this.squash = 1;
+    this.cel = false;
+    this.noInk = -1;
     this.glow.length = 0;
     this.glowRgb.length = 0;
     for (const key in this.pts) delete this.pts[key];
+  }
+
+  /** Foot point in the buffer. */
+  get footX(): number {
+    return this.ax;
+  }
+  get footY(): number {
+    return this.ay;
   }
 
   /** Facing toward the viewer: +1 front, −1 back. */
@@ -305,6 +337,11 @@ export class Raster {
     if (m.flat) return 1;
     if (m.emissive) return lum > 0.55 ? 3 : lum > 0.1 ? 2 : 1;
     let t: number;
+    if (this.cel) {
+      // painted people: large flat areas, one shadow, a small light
+      t = lum < 0.02 ? 0 : lum < (m.shiny ? 0.66 : 0.8) ? 1 : lum < 0.93 || !m.shiny ? 2 : 3;
+      return nz < 0.16 && t > 0 ? t - 1 : t;
+    }
     if (lum < -0.12) t = 0;
     else if (lum < 0.36) t = 1;
     else if (lum < 0.8 || !m.shiny) t = 2;
@@ -522,10 +559,13 @@ export class Raster {
       this.dirCam(nf, nr!, nu!);
       if (this.pz < 0.05) return;
     }
+    w = Math.round(w * this.res);
+    h = Math.round(h * this.res);
     this.proj(f, r, u);
     const x0 = Math.floor(this.px - w / 2 + 0.5);
     const y0 = Math.floor(this.py - h / 2 + 0.5);
     const z = this.pz;
+    tol *= this.res;
     let drawn = false;
     for (let y = y0; y < y0 + h; y++) {
       if (y < 0 || y >= this.H) continue;
@@ -540,7 +580,7 @@ export class Raster {
       }
     }
     if (drawn && glowR > 0) {
-      this.glow.push(this.px, this.py, glowR);
+      this.glow.push(this.px, this.py, glowR * this.res);
       this.glowRgb.push(m.rgb);
     }
   }
@@ -548,7 +588,7 @@ export class Raster {
   /** Registers a glow point (emissive orb / eye) at a model point. */
   glowAt(f: number, r: number, u: number, rad: number, m: Mat): void {
     this.proj(f, r, u);
-    this.glow.push(this.px, this.py, rad);
+    this.glow.push(this.px, this.py, rad * this.res);
     this.glowRgb.push(m.rgb);
   }
 
@@ -558,6 +598,7 @@ export class Raster {
    * instead of dark ink, for things that stand among the painted trees and houses.
    */
   finish(ink = 0, contourDepth = 2.2, soft = false): PixelSprite {
+    contourDepth *= this.res;
     const W = this.W;
     const H = this.H;
     const col = this.col;
@@ -604,7 +645,7 @@ export class Raster {
         else if (x < W - 1 && col[i + 1]) j = i + 1;
         else if (y > 0 && col[i - W]) j = i - W;
         else if (y < H - 1 && col[i + W]) j = i + W;
-        if (j < 0) continue;
+        if (j < 0 || mid[j] === this.noInk) continue;
         out[i] = ink || MATS[mid[j]].c[soft ? 4 : 5];
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -643,6 +684,7 @@ export class Raster {
       h: ch,
       ox: this.ax - minX,
       oy: this.ay - minY,
+      ...(this.res === 1 ? null : { res: this.res }),
       glow,
       glowRgb: this.glowRgb.slice(),
       area: cw * ch,

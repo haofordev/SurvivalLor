@@ -21,6 +21,7 @@ import {
   NPC_ROLE_DEFS,
   ITEMS,
   ZONES,
+  npcLook,
   npcPersona,
   relLevel,
   REL_MAX,
@@ -260,7 +261,7 @@ function people(seeds: number[]): void {
       for (const { n, p } of ps) {
         if (!n.race) assert(/^(Ông|Bà|Bác|Chú|Cô|Anh|Chị) [^\d]+$/.test(n.name), `${tag}: name ${n.name}`);
         assert((p.ageGroup === 'old') === (n.role === 'elder' && !n.ruler), `${tag}: ${n.role} ${n.name}`);
-        assert(n.look >= 0 && n.look <= 7 && (n.look % 2 === 1) === (p.gender === 'f'), `${tag}: ${n.name} look ${n.look}`);
+        assert(Number.isInteger(n.look) && n.look >= 0 && npcLook(n).body === p.gender, `${tag}: ${n.name} look ${n.look}`);
       }
       const women = ps.filter((x) => x.p.gender === 'f').length / ps.length;
       assert(women > 0.4 && women < 0.6, `${tag}: ${fmt(women)} women`);

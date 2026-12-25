@@ -2,13 +2,18 @@
  * Pixel-art people (players): outfits from the class data (classOutfit.ts), body m/f, skin, 8 hair styles, worn armor tier, held weapon, and the
  * animation poses (idle, walk, run, attack per weapon, cast, hurt, death, reach). Built into PixelSprites by Raster.
  */
-import { CLASSES, LOOK_HAIR_COLORS, LOOK_SKINS } from '../../../../shared/index';
+import { CLASSES, LOOK_EYES, LOOK_HAIR_COLORS, LOOK_SKINS } from '../../../../shared/index';
 import { eqOf, type EqTier } from '../../../../shared/equipment';
-import { KIND_OF_BASE, TIER_LOOK, TWO_HANDED, drawEqBow, drawEqShield, drawEqWeapon } from './equip';
+import { figurePose, type FigurePose } from './figure';
+import { KIND_OF_BASE, TIER_LOOK, TWO_HANDED, drawEqBow, drawEqShield, drawEqWeapon, useWeaponSkin, weaponLook } from './equip';
 import type { ClassId, ItemId, NpcRole, RaceId } from '../../../../shared/index';
-import { classOutfit, drawClassGear, headCover, type ClassGear } from './classOutfit';
+import { RACE_OUTFITS, type CosmeticDef, type OutfitArt } from '../../../../shared/index';
+import { classOutfit, drawClassGear, headCover, tierTorso, type ClassGear } from './classOutfit';
+import { cosHat, drawCosmetics, dressCos, fashionOutfit } from './fashion';
 import { drawNpcExtras, npcHatted, npcOutfit } from './npcOutfits';
-import { RACE_BODY, VAMPIRE_CAPE, drawArmParts, drawBlob, drawFishTail, drawHipWrap, drawRaceParts, drawSerpent, faceShader, raceHair, raceMats, ribShader, skinShader, type LowerCtx } from './raceBody';
+import { RACE_BODY, VAMPIRE_CAPE, drawArmParts, drawBlob, drawFishTail, drawHipWrap, drawRaceParts, drawSerpent, faceSign, raceHair, raceMats, raceSkin, ribShader, skinShader, type LowerCtx, type RaceMats } from './raceBody';
+import { EYE_A, EYE_E, blend, eyeGlow, facePaint, headShader, raceEyes } from './face';
+import { drawHairStyle } from './hair';
 import { RASTER, mat, type Mat, type PixelSprite, type Raster, type Sample } from './raster';
 
 export type V3 = [number, number, number];
@@ -57,6 +62,13 @@ export interface HumanSpec {
   skin: number;
   hair: number;
   hairColor: number;
+  /** Look extras (shared/appearance.ts): eye colour, face type, mark, beard, the two race features. Missing = 0. */
+  eyes?: number;
+  face?: number;
+  mark?: number;
+  beard?: number;
+  feat?: number;
+  pat?: number;
   /** Worn armor tier 0 (none) .. 10 (equipment.ts): shoulder caps, chest piece and trim in the tier's metal. */
   tier: number;
   weapon: WeaponKind;
@@ -70,6 +82,10 @@ export interface HumanSpec {
   helm?: number;
   /** Worn bag tier 0 (none) .. 10 (phase 4), drawn on the back. Missing = 0. */
   bag?: number;
+  /** Clothes that are not the class outfit (cosmetic, or the people's own); missing without a class = RACE_OUTFITS. */
+  dress?: OutfitArt | null;
+  /** Cosmetics over it (Appearance.cos). */
+  cos?: Partial<Record<string, CosmeticDef>>;
   /** Settlement NPC: the profession's outfit (art/npcOutfits.ts) instead of a class outfit. */
   npc?: NpcRole | null;
   /** Missing = human (raceBody.ts). */
@@ -133,7 +149,6 @@ export function track<T extends V3 | number>(keys: [number, T][], e: number): T 
 
 // ---------------------------------------------------------------- palettes
 
-const DARK = mat('#1c1418', { flat: true });
 const STEEL_DARK = mat('#6f7986', { shiny: true });
 const GOLD = mat('#e0b040', { shiny: true });
 const LEATHER = mat('#6b4426');
@@ -142,7 +157,6 @@ const WOOD = mat('#8a5a32');
 const WOOD_DARK = mat('#5e3a20');
 const FLETCH = mat('#f0ece0');
 const FLETCH_RED = mat('#c83a2a');
-const MOUTH = mat('#9a4a44', { flat: true });
 
 export interface Outfit {
   shirt: Mat;
@@ -184,6 +198,25 @@ export interface Outfit {
   collar?: Mat;
   /** Class head, back and shoulder pieces (classOutfit.ts). */
   gear?: ClassGear;
+  /** Skirt or coat tails: length below the hips, radius at the hem, all the way round, pattern (k = 0 top .. 1 hem; null = cut away). */
+  skirtLen?: number;
+  skirtFlare?: number;
+  skirtFull?: boolean;
+  skirtFx?: (s: Sample, k: number) => Mat | null | undefined;
+  /** Long gown: radius at the hem and its pattern. */
+  robeR?: number;
+  robeFx?: (s: Sample, k: number) => Mat | null | undefined;
+  forearmFx?: (s: Sample) => Mat | undefined;
+  /** Closed skirts: nothing of the legs shows further than this above the hem line (tiles under the hips). */
+  legsFrom?: number;
+  /** Upper arms show skin, with a band. */
+  bareArm?: boolean;
+  armband?: Mat;
+  /** Top of the boots (tiles) and the band on them. */
+  bootTop?: number;
+  bootTrim?: Mat;
+  /** Geometry over the finished body. */
+  extra?: (R: Raster, x: ExtraCtx) => void;
 }
 
 export interface TorsoCtx {
@@ -192,31 +225,24 @@ export interface TorsoCtx {
   tier: number;
 }
 
-const LINEN = mat('#bfa47a');
-const LINEN_DARK = mat('#8f7656');
-const BROWN = mat('#5b4634');
-const VEST = mat('#8a5a32');
-
-/** Survivor clothes (no class yet); worn armor changes the vest. */
-function survivorOutfit(tier: number): Outfit {
-  const look = tier >= 2 ? TIER_LOOK[tier as EqTier] : null;
-  const vest = look?.metal ?? (tier === 1 ? VEST : null);
-  return {
-    shirt: LINEN, sleeve: LINEN, forearm: null, glove: null, pants: BROWN, shin: BROWN, boots: LEATHER_DARK, belt: LEATHER_DARK, buckle: mat('#c8b070'),
-    pauldron: look?.metal ?? null, pauldronR: 0.055, cape: null, capeTrim: null, capeLen: 0, hood: null, robe: null, skirt: null, quiver: false, sleeveWide: 0,
-    torso: (s, c) => {
-      if (look && tier >= 8 && (s.u > c.chestU + 0.035 || Math.abs(s.u - c.beltU) < 0.024)) return look.metal; // collar, waist trim
-      if (Math.abs(s.u - c.beltU) < 0.018) return s.nf > 0.8 && Math.abs(s.r) < 0.022 ? GOLD : LEATHER_DARK;
-      if (vest && Math.abs(s.r) > 0.028 - (s.nf < 0 ? 1 : 0)) return look && Math.abs(Math.abs(s.r) - 0.034) < 0.009 && s.nf > 0.2 ? look.trim : vest;
-      if (s.nf > 0.6 && Math.abs(s.r) < 0.01 && s.u > c.chestU - 0.04) return LINEN_DARK; // collar slit
-      return undefined;
-    },
-  };
+const NO_COS: Partial<Record<string, CosmeticDef>> = {};
+/** Worn armor over clothes without a class: shoulder caps and a breast plate in the tier's metal. */
+const armoredCache = new WeakMap<Outfit, Outfit[]>();
+function armored(o: Outfit, tier: number): Outfit {
+  if (!tier) return o;
+  let l = armoredCache.get(o);
+  if (!l) armoredCache.set(o, (l = []));
+  const look = TIER_LOOK[tier as EqTier];
+  return (l[tier] ??= {
+    ...o,
+    pauldron: tier === 1 ? LEATHER : look.metal, pauldronR: Math.max(0.058, o.pauldronR), pauldronTrim: look.trim,
+    torso: (s, c) => tierTorso(s, c) ?? o.torso(s, c),
+  });
 }
 
 // ---------------------------------------------------------------- pose
 
-interface HumanPose {
+export interface HumanPose {
   lean: number;
   bob: number;
   twist: number;
@@ -246,6 +272,8 @@ interface HumanPose {
   swim: boolean;
   /** Height factor of gel bodies. */
   squash: number;
+  closed: boolean;
+  squint: boolean;
 }
 
 const IDLE_WD: Record<WeaponKind, V3> = {
@@ -305,11 +333,12 @@ function attackKind(w: WeaponKind): 'slash' | 'thrust' | 'bow' | 'shoot' | 'staf
   }
 }
 
-function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): HumanPose {
+export function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): HumanPose {
   const p: HumanPose = {
     lean: 0, bob: 0, twist: 0, fall: 0,
     hr: [0.03, 0.2, 0.44], hl: [0.03, -0.2, 0.44], fl: [0, -0.075, 0], fr: [0, 0.075, 0],
     wd: IDLE_WD[w], wdL: [0.72, -0.4, 0.35], draw: false, nock: w === 'bow', sway: 0, nod: 0, charge: 0, ph: e * Math.PI * 2, move: anim === 'walk' || anim === 'run', swim: false, squash: 1,
+    closed: anim === 'sleep' || (anim === 'death' && e > 0.3), squint: anim === 'hurt' || (anim === 'death' && e <= 0.3),
   };
   // a shield arm: a worn shield with a one-handed weapon
   const guard = shieldInHand(spec);
@@ -651,7 +680,7 @@ function poseOf(anim: HumanAnim, e: number, w: WeaponKind, spec: HumanSpec): Hum
 /** Draws a weapon held at grip g along direction d; returns the tip. side = blade-flat axis (faces the camera). */
 function drawWeapon(R: Raster, w: WeaponKind, g: V3, d: V3, side: V3, pose: HumanPose, tier: EqTier): V3 | null {
   d = norm(d);
-  const look = TIER_LOOK[tier];
+  const look = weaponLook(tier);
   const at = (k: number, s = 0): V3 => [g[0] + d[0] * k + side[0] * s, g[1] + d[1] * k + side[1] * s, g[2] + d[2] * k + side[2] * s];
   const cap = (a: V3, b: V3, ra: number, rb: number, m: Mat, same = false) => R.capsule(a[0], a[1], a[2], b[0], b[1], b[2], ra, rb, m, undefined, same);
   switch (w) {
@@ -754,70 +783,6 @@ function shieldInHand(spec: HumanSpec): boolean {
   return !spec.npc && !!spec.shield && !TWO_HANDED.has(spec.weapon) && spec.weapon !== 'grimoire' && spec.weapon !== 'sack' && spec.weapon !== 'rod';
 }
 
-// ---------------------------------------------------------------- hair
-
-function drawHair(R: Raster, spec: HumanSpec, hc: V3, hr: number, covered: 'none' | 'hood' | 'helmet', sway: number): void {
-  const race = spec.race ?? 'human';
-  const hm = race === 'human' ? mat(LOOK_HAIR_COLORS[spec.hair === 7 ? 0 : spec.hairColor] ?? '#3a2416', { shiny: true }) : mat(raceHair(race, spec.hairColor, spec.skin), { shiny: true, alpha: race === 'slime' ? 0.92 : undefined });
-  const style = spec.hair;
-  const f = spec.body === 'f';
-  const [cf, cr, cu] = hc;
-  const capFx = (front: number, sides: number, back: number) => (s: Sample): Mat | null | undefined => {
-    const thr = s.nf >= 0 ? sides + (front - sides) * s.nf : sides + (sides - back) * s.nf;
-    return s.nu > thr ? undefined : null;
-  };
-  const cap = covered === 'none';
-  switch (style) {
-    case 0: // short (women: bob)
-      if (cap) R.sphere(cf - 0.012, cr, cu + 0.018, hr + 0.016, hm, capFx(0.42, f ? -0.45 : -0.08, f ? -0.85 : -0.68));
-      break;
-    case 1: // buzz
-      if (cap) R.sphere(cf - 0.008, cr, cu + 0.012, hr + 0.008, hm, capFx(0.5, 0.12, -0.45));
-      break;
-    case 2: // messy
-      if (cap) {
-        R.sphere(cf - 0.012, cr, cu + 0.02, hr + 0.018, hm, capFx(0.32, -0.1, -0.7));
-        const tufts: V3[] = [[0.05, -0.06, 0.12], [0.02, 0.07, 0.12], [-0.06, 0.0, 0.13], [-0.09, -0.07, 0.06], [-0.09, 0.08, 0.05], [0.1, 0.02, 0.09], [0.0, -0.11, 0.05], [0.0, 0.11, 0.06]];
-        for (const t of tufts) R.sphere(cf + t[0], cr + t[1], cu + t[2], 0.04, hm, undefined, true);
-      }
-      break;
-    case 3: {
-      // ponytail
-      if (cap) R.sphere(cf - 0.012, cr, cu + 0.018, hr + 0.014, hm, capFx(0.4, -0.05, -0.55));
-      const base: V3 = [cf - hr * 0.95, cr, cu + 0.02];
-      const tip: V3 = [cf - hr - 0.08 - 0.12 * sway, cr, cu - 0.24 + 0.08 * sway];
-      R.sphere(...base, 0.032, LEATHER_DARK);
-      R.capsule(...base, ...tip, 0.04, 0.02, hm);
-      break;
-    }
-    case 4: {
-      // long
-      if (cap) R.sphere(cf - 0.012, cr, cu + 0.018, hr + 0.018, hm, capFx(0.38, -0.7, -0.75));
-      const back = 0.07 + 0.06 * sway;
-      R.capsule(cf - hr * 0.6, cr, cu + 0.02, cf - hr * 0.6 - back, cr, cu - 0.34, 0.075, 0.055, hm);
-      for (const s of [-1, 1]) R.capsule(cf - hr * 0.2, cr + s * hr * 0.75, cu - 0.02, cf - hr * 0.3 - back * 0.5, cr + s * hr * 0.8, cu - 0.26, 0.04, 0.03, hm, undefined, true);
-      break;
-    }
-    case 5: // bun
-      if (cap) R.sphere(cf - 0.012, cr, cu + 0.018, hr + 0.014, hm, capFx(0.42, -0.08, -0.5));
-      if (covered !== 'helmet') R.sphere(cf - hr * 0.55, cr, cu + hr * 0.9 + (covered === 'hood' ? 0.04 : 0), 0.056, hm);
-      break;
-    case 6: {
-      // braid
-      if (cap) R.sphere(cf - 0.012, cr, cu + 0.018, hr + 0.014, hm, capFx(0.4, -0.12, -0.6));
-      R.newPart();
-      for (let i = 0; i < 5; i++) {
-        const k = i / 4;
-        R.sphere(cf - hr * 0.98 - 0.02 - sway * 0.08 * k, cr + (i % 2 ? 0.006 : -0.006), cu - 0.05 - i * 0.055, 0.034 - i * 0.003, hm, undefined, true);
-      }
-      R.sphere(cf - hr - 0.03 - sway * 0.08, cr, cu - 0.3, 0.02, LEATHER_DARK);
-      break;
-    }
-    default: // bald
-      break;
-  }
-}
-
 // ---------------------------------------------------------------- the build
 
 /** Screen facing angle of sprite direction d (0 = right, clockwise, 2 = toward the viewer). */
@@ -825,6 +790,8 @@ export function dirAngle(d: number): number {
   return (d * Math.PI) / 4;
 }
 
+/** People are rasterized this much finer than PPU, so that faces, hair and cloth have room for detail. */
+export const HUMAN_RES = 2;
 export const HUMAN_W = 104;
 export const HUMAN_H = 92;
 export const HUMAN_AX = 52;
@@ -840,22 +807,53 @@ export function buildHuman(spec: HumanSpec, dir: number, anim: HumanAnim, frame:
   const pose = poseOf(anim, SWINGS.has(anim) || anim === 'reach' || anim === 'dodge' ? frame / (n - 1) : e, spec.weapon, spec);
   const R = RASTER;
   const race = spec.race ?? 'human';
+  const fig = figurePose(spec, shieldInHand(spec), dir, anim, frame, n, { skin: LOOK_SKINS[spec.skin] ?? LOOK_SKINS[0]!, hair: raceHair(race, spec.hairColor, spec.skin), eyes: LOOK_EYES[spec.eyes ?? 0] ?? LOOK_EYES[0]!, main: spec.dress?.main, trim: spec.dress?.trim });
+  if (fig) return buildFigure(R, spec, pose, fig, dir);
   if (race === 'human' && !spec.wet) {
     // who lies with the head toward the viewer needs room below the foot point
-    R.begin(HUMAN_W, HUMAN_H + (pose.fall ? 22 : 0), HUMAN_AX, HUMAN_AY, dirAngle(dir), 1, pose.fall);
+    R.begin(HUMAN_W, HUMAN_H + (pose.fall ? 22 : 0), HUMAN_AX, HUMAN_AY, dirAngle(dir), 1, pose.fall, HUMAN_RES);
+    R.cel = true;
     drawHumanInto(R, spec, pose);
     return R.finish();
   }
   // Tails, wings and swimmers need more room; under water the body hangs above its foot point.
   const lift = !spec.wet || anim === 'sleep' || anim === 'sit' || anim === 'death' ? 0 : pose.swim ? 18 : 7;
-  R.begin(RACE_W, RACE_H + (pose.fall && !pose.swim ? 22 : 0), RACE_AX, RACE_AY - lift, dirAngle(dir), RACE_BODY[race].k, pose.fall);
+  R.begin(RACE_W, RACE_H + (pose.fall && !pose.swim ? 22 : 0), RACE_AX, RACE_AY - lift, dirAngle(dir), RACE_BODY[race].k, pose.fall, HUMAN_RES);
+  R.cel = true;
   R.squash = pose.squash;
   if (pose.swim) R.offU = -0.52; // turns around the hips
   drawHumanInto(R, spec, pose);
   const sp = R.finish();
-  sp.oy += lift;
+  sp.oy += Math.round(lift * HUMAN_RES);
   return sp;
 }
+
+/** A figure rendered from a 3D model, with the drawn weapon, shield, helmet, bag and cosmetics on it. */
+function buildFigure(R: Raster, spec: HumanSpec, pose: HumanPose, fig: FigurePose, dir: number): PixelSprite {
+  R.begin(150, 152, 75, 100, dirAngle(dir), 1, pose.fall, fig.res);
+  R.cel = true;
+  if (pose.swim) R.offU = -0.52;
+  fig.paint(R);
+  const m = fig.marks;
+  const head: V3 = [m.head[0], m.head[1], m.head[2] - 0.025];
+  const cos = spec.cos ?? NO_COS;
+  const helm = spec.helm ? (spec.helm as EqTier) : 0;
+  const headR = FIGURE_HEAD;
+  const ctx: ExtraCtx = {
+    head, headR, shL: m.shL, shR: m.shR, chest: m.chest, pelvis: m.pelvis, chestU: m.chest[2], hipU: m.pelvis[2], hipW: 0.07, handL: m.handL, handR: m.hand,
+    sway: pose.sway, cloak: false, helm: !!helm, hat: !!helm || cosHat(cos.head),
+  };
+  if (helm) drawWornHelmet(R, helm, head, headR, pose.sway);
+  drawCosmetics(R, cos, ctx);
+  if (spec.bag) drawWornBag(R, ctx, spec.bag);
+  drawHeld(R, spec, pose, m.handL, m.hand, m.chest, m.chest[2]);
+  R.mark('hand', ...m.hand);
+  R.mark('lhand', ...m.handL);
+  R.mark('head', m.head[0], m.head[1], m.head[2] + headR + 0.05);
+  return R.finish();
+}
+/** Head radius of the rendered figures, hair included. */
+const FIGURE_HEAD = 0.138;
 
 export function rotZ(v: V3, a: number): V3 {
   const c = Math.cos(a);
@@ -863,27 +861,93 @@ export function rotZ(v: V3, a: number): V3 {
   return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
 }
 
+/** The skull, a chin under it and the face on both; ears for people without their own kind. */
+function drawFace(R: Raster, spec: HumanSpec, race: RaceId, rm: RaceMats | null, head: V3, q: number, skin: Mat, hairHex: string, fem: boolean, pose: HumanPose): void {
+  const skinHex = raceSkin(race, spec.skin);
+  const paint = facePaint({
+    race, fem, skin: skinHex, hair: hairHex, eyes: spec.eyes ?? 0, face: spec.face ?? 0, mark: spec.mark ?? 0, beard: race === 'dwarf' ? 0 : (spec.beard ?? 0),
+    closed: pose.closed, squint: pose.squint, scale: rm && (race === 'dragonkin' || race === 'lamia') ? rm.dark : undefined, sign: rm ? faceSign(race, rm, spec) : undefined,
+  });
+  const fx = headShader(head, paint);
+  const [hf, hr, hu] = head;
+  R.newPart();
+  R.sphere(hf, hr, hu, q, skin, fx, true);
+  // jaw and chin: the face is a little longer than a ball
+  R.sphere(hf + q * 0.16, hr, hu - q * 0.3, q * (fem ? 0.8 : 0.84), skin, fx, true);
+  if (race === 'human' || race === 'dwarf') for (const s of [-1, 1]) R.sphere(hf - 0.008, hr + s * q * 0.97, hu - q * 0.12, 0.03, skin, (p) => (p.nf > 0.35 && p.nu < 0.5 ? (rm?.dark ?? earShade(skinHex)) : undefined));
+  const glow = eyeGlow(race);
+  if (glow && !pose.closed) {
+    const m = mat(raceEyes(race)[spec.eyes ?? 0] ?? '#ffffff', { emissive: true });
+    for (const s of [-1, 1]) {
+      const a = s * EYE_A;
+      if (R.toward * Math.cos(a) + R.side * Math.sin(a) * s * s > 0.12) R.glowAt(hf + Math.cos(a) * q, hr + Math.sin(a) * q, hu + q * EYE_E, glow, m);
+    }
+  }
+}
+const earShade = (hex: string): Mat => mat(blend(hex, '#7a2a2a', 0.35));
+
+/** Shield and weapon, in the hands or on the back. */
+function drawHeld(R: Raster, spec: HumanSpec, pose: HumanPose, handL: V3, handR: V3, chest: V3, chestU: number): void {
+  const tw = pose.twist;
+  const cos = spec.cos ?? NO_COS;
+  // worn shield: on the left forearm, or on the back with a two-handed weapon
+  const eqShield = spec.shield && !spec.npc ? (spec.shield as EqTier) : 0;
+  if (eqShield) {
+    if (shieldInHand(spec)) {
+      const fwd = rotZ([1, 0, 0], tw);
+      const n = norm(rotZ([0.85, -0.5, 0], tw));
+      drawEqShield(R, eqShield, add(add(handL, mul(fwd, 0.05)), [0, -0.02, 0.05]), n, norm(cross(n, [0, 0, 1])));
+    } else drawEqShield(R, eqShield, [chest[0] - 0.15, 0, chestU - 0.03], [-1, 0, 0], [0, 1, 0]);
+  }
+
+  // held weapon
+  const w = spec.weapon;
+  if (w === 'bow') {
+    const fwd = rotZ([1, 0, 0], tw);
+    const up = norm(add([0, 0, 1], mul(fwd, pose.draw ? 0.05 : 0.25)));
+    drawEqBow(R, (spec.wt ?? 1) as EqTier, handL, fwd, up, pose.draw ? handR : null);
+    R.mark('tip', ...add(handL, mul(fwd, 0.08)));
+    R.mark('grip', ...handL);
+  } else if (w !== 'none') {
+    const view = viewDir(R);
+    let side = cross(norm(pose.wd), view);
+    if (len(side) < 0.1) side = [0, 1, 0];
+    side = norm(side);
+    useWeaponSkin(cos.weapon ? { main: cos.weapon.main!, trim: cos.weapon.trim! } : null);
+    const tip = drawWeapon(R, w, handR, pose.wd, side, pose, (spec.wt ?? 1) as EqTier);
+    if (tip) R.mark('tip', ...tip);
+    if (w === 'dual') {
+      let sideL = cross(norm(pose.wdL), view);
+      if (len(sideL) < 0.1) sideL = [0, 1, 0];
+      drawWeapon(R, w, handL, pose.wdL, norm(sideL), pose, (spec.wt ?? 1) as EqTier);
+    }
+    R.mark('grip', ...handR);
+  }
+}
+
 function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   const fem = spec.body === 'f';
-  const art = spec.cls && !spec.npc ? CLASSES[spec.cls]?.art : undefined;
+  const art = spec.cls && !spec.npc && !spec.dress ? CLASSES[spec.cls]?.art : undefined;
+  const cos = spec.cos ?? NO_COS;
   const race = spec.race ?? 'human';
   const alien = race !== 'human';
   const body = RACE_BODY[race];
   const lower = spec.tail && race === 'atlantean' ? 'fish' : body.lower;
   const rm = alien ? raceMats(race, spec.skin) : null;
   const armFx = rm ? skinShader(race, rm) : undefined;
-  let out = spec.npc ? npcOutfit(spec.npc) : art ? classOutfit(art, spec.asc ?? 0) : survivorOutfit(spec.tier);
-  if (race === 'vampire' && !out.cape) out = { ...out, ...VAMPIRE_CAPE };
-  const skin = rm ? rm.skin : mat(LOOK_SKINS[spec.skin] ?? LOOK_SKINS[0]);
+  let out = spec.npc ? npcOutfit(spec.npc, spec.dress, fem) : art ? classOutfit(art, spec.asc ?? 0) : armored(fashionOutfit(spec.dress ?? RACE_OUTFITS[race][spec.body], fem), spec.tier);
+  if (race === 'vampire' && !out.cape && !cos.cloak && (spec.feat ?? 0) !== 2) out = { ...out, ...VAMPIRE_CAPE };
+  out = dressCos(out, cos);
+  const skin = rm ? rm.skin : mat(LOOK_SKINS[spec.skin] ?? LOOK_SKINS[0], { soft: true });
   const hipU = 0.41 + pose.bob + body.dz;
   const chestU = 0.68 + pose.bob + body.dz;
   const legK = alien ? hipU / 0.41 : 1;
   const lean = pose.lean;
   const tw = pose.twist;
-  const lk = body.limb;
-  const shW = (fem ? 0.125 : 0.145) * body.sh;
+  const lk = body.limb * (fem ? 0.86 : 0.93);
+  const shW = (fem ? 0.116 : 0.14) * body.sh;
   const hipW = (fem ? 0.08 : 0.07) * Math.min(1.2, body.tr);
-  const headR = (fem ? 0.126 : 0.13) * body.head;
+  const headR = (fem ? 0.147 : 0.148) * body.head;
 
   const pelvis: V3 = [lean * 0.25, 0, hipU + 0.04];
   const chest: V3 = [lean, 0, chestU];
@@ -899,16 +963,18 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   const drawLeg = (s: number, foot: V3) => {
     const hip = legHip(s);
     const ankle: V3 = [foot[0], foot[1], foot[2] + 0.05];
-    const bone = 0.205 + body.dz * 0.5;
-    const footR = alien ? Math.max(0.85, lk) : 1;
-    const bootU = alien ? foot[2] + 0.17 * legK : 0.17;
+    const bone = 0.19 + body.dz * 0.5;
+    const footR = alien ? Math.max(0.85, lk) : fem ? 0.9 : 1;
+    const top = out.bootTop ?? 0.17;
+    const bootU = alien ? foot[2] + top * legK : top;
     const [knee, ank] = ik(hip, ankle, bone, bone, [1, s * 0.1, 0]);
-    R.capsule(...hip, ...knee, 0.058 * lk, 0.046 * lk, out.pants);
-    R.capsule(...knee, ...ank, 0.046 * lk, 0.04 * lk, out.shin, (smp) => (smp.u < bootU ? out.boots : undefined));
+    const seen = out.legsFrom !== undefined ? hipU - out.legsFrom * legK : 9;
+    R.capsule(...hip, ...knee, 0.058 * lk, 0.046 * lk, out.pants, seen < 9 ? (smp) => (smp.u > seen ? null : undefined) : undefined);
+    R.capsule(...knee, ...ank, 0.046 * lk, 0.04 * lk, out.shin, (smp) => (smp.u > seen ? null : smp.u < bootU ? (out.bootTrim && smp.u > bootU - 0.03 ? out.bootTrim : out.boots) : undefined));
     R.capsule(...ank, ank[0] + 0.075, ank[1], ank[2] - 0.025, 0.042 * footR, 0.036 * footR, out.boots);
-    if (out.knee) R.sphere(...add(knee, [0.012, 0, 0]), 0.043, out.knee);
+    if (out.knee && knee[2] < seen) R.sphere(...add(knee, [0.012, 0, 0]), 0.043, out.knee);
   };
-  const low: LowerCtx = { hipU, pelvis, ph: pose.ph, move: pose.move, fall: Math.max(0, pose.fall) / (Math.PI / 2), wet: !!spec.wet, swim: pose.swim };
+  const low: LowerCtx = { hipU, pelvis, ph: pose.ph, move: pose.move, fall: Math.max(0, pose.fall) / (Math.PI / 2), wet: !!spec.wet, swim: pose.swim, feat: spec.feat ?? 0, pat: spec.pat ?? 0, eyes: spec.eyes ?? 0 };
   if (lower === 'legs') {
     drawLeg(-1, pose.fl);
     drawLeg(1, pose.fr);
@@ -921,12 +987,17 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   const ribs = race === 'undead' && !out.robe ? ribShader(chestU) : null;
   const tfx = ribs ? (s: Sample) => ribs(s) ?? out.torso(s, tctx) : (s: Sample) => out.torso(s, tctx);
   const tk = body.tr;
-  const tr = (fem ? 0.082 : 0.092) * tk;
-  R.capsule(...pelvis, ...chest, tr * 0.95, tr, out.shirt, tfx);
+  const tr = (fem ? 0.076 : 0.088) * tk;
+  // hips, a narrower waist, chest
+  const waist = lerpV(pelvis, chest, 0.42);
+  R.capsule(...pelvis, ...waist, tr, tr * (fem ? 0.82 : 0.92), out.shirt, tfx);
+  R.capsule(...waist, ...chest, tr * (fem ? 0.82 : 0.92), tr, out.shirt, tfx, true);
   for (const s of [-1, 1]) {
     const hp: V3 = [pelvis[0], s * (fem ? 0.05 : 0.042) * tk, pelvis[2]];
-    const cp: V3 = add(chest, rotZ([0, s * (fem ? 0.055 : 0.068) * tk, 0.01], tw));
-    R.capsule(...hp, ...cp, (fem ? 0.072 : 0.07) * tk, (fem ? 0.07 : 0.08) * tk, out.shirt, tfx, true);
+    const cp: V3 = add(chest, rotZ([0, s * (fem ? 0.05 : 0.064) * tk, 0.01], tw));
+    const wp: V3 = add(lerpV(hp, cp, 0.45), [0, -s * (fem ? 0.017 : 0.008) * tk, 0]);
+    R.capsule(...hp, ...wp, (fem ? 0.072 : 0.07) * tk, (fem ? 0.058 : 0.066) * tk, out.shirt, tfx, true);
+    R.capsule(...wp, ...cp, (fem ? 0.058 : 0.066) * tk, (fem ? 0.066 : 0.076) * tk, out.shirt, tfx, true);
   }
   const cloakKind = spec.cloak ?? 0;
   if (cloakKind > 0) drawCloak(R, cloakKind, pelvis, chest, shL, shR, tr, chestU, hipU, shW, tw, pose.sway, fem, body);
@@ -935,13 +1006,27 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   if (lower === 'legs') R.capsule(pelvis[0], -hipW, hipU, pelvis[0], hipW, hipU, 0.07 * tk, 0.07 * tk, out.pants);
   else drawHipWrap(R, pelvis, hipU, out.skirt ?? out.pants, out.skirtTrim ?? out.belt);
   if (out.skirt && lower === 'legs') {
-    R.capsule(pelvis[0], 0, hipU + 0.06, pelvis[0] - 0.01, 0, hipU - 0.14, 0.095 * tk, 0.12 * tk, out.skirt, (s) => (s.nf < -0.35 || s.u < hipU - 0.16 ? null : Math.abs(s.u - (hipU - 0.12)) < 0.018 ? (out.skirtTrim ?? GOLD) : undefined));
+    const L = out.skirtLen ?? 0.14;
+    const swing = (pose.fl[0] + pose.fr[0]) * 0.12 - (pose.move ? 0.02 : 0);
+    const flare = (out.skirtFlare ?? 0.12) * Math.max(1, tk) + (pose.move ? 0.012 : 0);
+    const u0 = hipU + 0.06;
+    R.capsule(pelvis[0], 0, u0, pelvis[0] - 0.01 + swing, 0, hipU - L, 0.095 * tk, flare, out.skirt, (s) => {
+      if (out.skirtFx) {
+        if (s.u < hipU - L) return null;
+        return out.skirtFx(s, Math.max(0, Math.min(1, (u0 - s.u) / (L + 0.06))));
+      }
+      return s.nf < -0.35 || s.u < hipU - 0.16 ? null : Math.abs(s.u - (hipU - 0.12)) < 0.018 ? (out.skirtTrim ?? GOLD) : undefined;
+    });
   }
   if (out.robe) {
     const sw = (pose.fl[0] - pose.fr[0]) * 0.2;
     // Races without legs wear it down to the knees.
     const cut = lower === 'legs' ? 0 : hipU * 0.52;
-    R.capsule(pelvis[0], 0, hipU + 0.1, pelvis[0] - 0.03 + sw, 0, 0.07 + cut * 0.6, 0.1 * tk, 0.165 * Math.max(1, tk), out.robe, (s) => {
+    R.capsule(pelvis[0], 0, hipU + 0.1, pelvis[0] - 0.03 + sw, 0, 0.07 + cut * 0.6, 0.1 * tk, (out.robeR ?? 0.165) * Math.max(1, tk), out.robe, (s) => {
+      if (out.robeFx) {
+        const u1 = 0.035 + cut;
+        return s.u < u1 ? null : out.robeFx(s, Math.max(0, Math.min(1, (hipU + 0.1 - s.u) / (hipU + 0.1 - u1))));
+      }
       if (s.u < 0.035 + cut) return null;
       if (s.u < 0.085 + cut) return out.robeHem;
       if (s.nf > 0.5 && Math.abs(s.r) < 0.014) return out.robeSeam;
@@ -951,25 +1036,13 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
 
   // neck, head, face
   R.capsule(...neck, ...head, 0.045 * lk, 0.045 * lk, skin, armFx);
-  R.sphere(...head, headR, skin, rm ? faceShader(race, rm) : undefined);
   const helm = spec.helm && !spec.npc ? (spec.helm as EqTier) : 0;
-  const covered0 = art ? headCover(art) : out.hood || (!!spec.npc && npcHatted(spec.npc)) ? 'hood' : 'none';
+  const covered0 = art ? headCover(art) : out.hood || (!!spec.npc && npcHatted(spec.npc, spec.dress)) ? 'hood' : 'none';
   // A worn helmet hides the hair cap but keeps the face (the class full helm is replaced by it).
-  const covered = helm ? 'hood' : covered0;
-  // eyes / mouth (only on the side facing the viewer: dot() tests the normal)
-  for (const s of [-1, 1]) {
-    const a = s * 0.42;
-    const nf = Math.cos(a);
-    const nr = Math.sin(a);
-    const ef = head[0] + headR * 0.9 * nf;
-    const er = head[1] + headR * 0.92 * nr;
-    if (covered !== 'helmet') {
-      R.dot(ef, er, head[2] - 0.012, rm ? rm.eye : DARK, 1, race === 'undead' ? 1 : 2, 2.5, nf, nr, 0, rm?.eyeGlow ?? 0);
-      if (fem && race !== 'undead') R.dot(ef, er + s * 0.02, head[2] + 0.02, DARK, 1, 1, 2.5, nf, nr, 0.1);
-    }
-  }
-  if (covered !== 'helmet' && race !== 'undead') R.dot(head[0] + headR * 0.97, head[1], head[2] - 0.07, fem ? mat('#b4484a', { flat: true }) : MOUTH, fem ? 2 : 1, 1, 2.5, 1, 0, -0.3);
-  drawHair(R, spec, head, headR, covered, pose.sway);
+  const covered = helm || (cosHat(cos.head) && covered0 !== 'helmet') ? 'hood' : covered0;
+  const hairHex = raceHair(race, spec.hairColor, spec.skin);
+  drawFace(R, spec, race, rm, head, headR, skin, hairHex, fem, pose);
+  if (!(race === 'slime')) drawHairStyle(R, spec.hair, hairHex, head, headR, fem, pose.sway, covered === 'helmet' ? 2 : covered === 'hood' ? 1 : 0, LEATHER_DARK);
   if (helm) drawWornHelmet(R, helm, head, headR, pose.sway);
   if (out.hood && !helm) {
     R.sphere(head[0] - 0.018, head[1], head[2] + 0.012, headR + 0.032, out.hood, (s) => {
@@ -987,9 +1060,9 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   const arm = (s: number, hand: V3): V3 => {
     const shp = s < 0 ? shL : shR;
     const [elbow, hd] = ik(shp, hand, 0.165, 0.165, hint(s));
-    R.capsule(...shp, ...elbow, 0.045 * lk, 0.04 * lk, out.sleeve);
+    R.capsule(...shp, ...elbow, 0.045 * lk, 0.04 * lk, out.bareArm ? skin : out.sleeve, (smp) => (out.armband && Math.abs(smp.t - 0.55) < 0.1 ? out.armband : out.bareArm && armFx ? armFx(smp) : undefined));
     R.capsule(...elbow, ...hd, 0.038 * lk + out.sleeveWide * 0.4, 0.034 * lk + out.sleeveWide, out.forearm ?? skin, (smp) =>
-      out.sleeveWide > 0.02 && smp.t > 0.82 ? out.cuff : armFx && !out.forearm ? armFx(smp) : undefined,
+      out.sleeveWide > 0.011 && smp.t > 0.82 ? out.cuff : out.forearm && out.forearmFx ? out.forearmFx(smp) : armFx && !out.forearm ? armFx(smp) : undefined,
     );
     R.sphere(...hd, 0.036 * (alien ? Math.max(0.9, lk) : 1), out.glove ?? skin);
     if (rm) drawArmParts(R, race, rm, elbow, hd, s);
@@ -1010,18 +1083,20 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
   }
   if (out.collar)
     R.capsule(...add(shL, [-0.015, 0.025, 0.03]), ...add(shR, [-0.015, -0.025, 0.03]), 0.062, 0.062, out.collar, (s) => (Math.abs(Math.sin(s.f * 97 + s.u * 131 + s.r * 71)) > 0.85 ? LEATHER : undefined));
-  const ctx: ExtraCtx = { head, headR, shL, shR, chest, pelvis, chestU, hipU, hipW, handL, handR, sway: pose.sway, cloak: cloakKind > 0, helm: !!helm };
+  const ctx: ExtraCtx = { head, headR, shL, shR, chest, pelvis, chestU, hipU, hipW, handL, handR, sway: pose.sway, cloak: cloakKind > 0 || !!out.cape, helm: !!helm, hat: covered !== 'none' };
+  out.extra?.(R, ctx);
   if (out.gear) drawClassGear(R, out.gear, ctx);
-  if (spec.npc) drawNpcExtras(R, spec.npc, ctx, fem, mat(alien ? raceHair(race, spec.hairColor, spec.skin) : (LOOK_HAIR_COLORS[spec.hairColor] ?? '#3a2416')));
+  if (spec.npc) drawNpcExtras(R, spec.npc, ctx, fem, mat(alien ? raceHair(race, spec.hairColor, spec.skin) : (LOOK_HAIR_COLORS[spec.hairColor] ?? '#3a2416')), spec.dress);
+  if (!spec.npc || spec.cos) drawCosmetics(R, cos, ctx);
   if (spec.bag && !spec.npc) drawWornBag(R, ctx, spec.bag);
-  if (rm)
+  if (rm || (spec.feat && !spec.npc))
     drawRaceParts(R, {
-      ...ctx, race, m: rm, fem, hairStyle: spec.hair, low,
+      ...ctx, race, m: rm ?? raceMats(race, spec.skin), fem, hairStyle: spec.hair, low, feat: spec.feat ?? 0, pat: spec.pat ?? 0, eyes: spec.eyes ?? 0, skin: spec.skin,
       hair: mat(raceHair(race, spec.hairColor, spec.skin), { shiny: true }),
       cover: covered === 'helmet' ? 2 : covered === 'hood' ? 1 : 0,
       hasWings: !!art && art.back === 'wings',
       hasHorns: !helm && ((!!art && (art.head === 'horns' || art.head === 'antlers')) || spec.npc === 'summoner'),
-      bearded: spec.npc === 'elder',
+      bearded: spec.npc === 'elder' && !spec.dress,
     });
 
   // cape (two panels folding toward a center line)
@@ -1050,38 +1125,7 @@ function drawHumanInto(R: Raster, spec: HumanSpec, pose: HumanPose): void {
     for (let i = 0; i < 3; i++) R.sphere(a[0] + 0.01 * i, a[1] - 0.02 + i * 0.02, a[2] + 0.05, 0.016, i === 1 ? FLETCH_RED : FLETCH, undefined, true);
   }
 
-  // worn shield: on the left forearm, or on the back with a two-handed weapon
-  const eqShield = spec.shield && !spec.npc ? (spec.shield as EqTier) : 0;
-  if (eqShield) {
-    if (shieldInHand(spec)) {
-      const fwd = rotZ([1, 0, 0], tw);
-      const n = norm(rotZ([0.85, -0.5, 0], tw));
-      drawEqShield(R, eqShield, add(add(handL, mul(fwd, 0.05)), [0, -0.02, 0.05]), n, norm(cross(n, [0, 0, 1])));
-    } else drawEqShield(R, eqShield, [chest[0] - 0.15, 0, chestU - 0.03], [-1, 0, 0], [0, 1, 0]);
-  }
-
-  // held weapon
-  const w = spec.weapon;
-  if (w === 'bow') {
-    const fwd = rotZ([1, 0, 0], tw);
-    const up = norm(add([0, 0, 1], mul(fwd, pose.draw ? 0.05 : 0.25)));
-    drawEqBow(R, (spec.wt ?? 1) as EqTier, handL, fwd, up, pose.draw ? handR : null);
-    R.mark('tip', ...add(handL, mul(fwd, 0.08)));
-    R.mark('grip', ...handL);
-  } else if (w !== 'none') {
-    const view = viewDir(R);
-    let side = cross(norm(pose.wd), view);
-    if (len(side) < 0.1) side = [0, 1, 0];
-    side = norm(side);
-    const tip = drawWeapon(R, w, handR, pose.wd, side, pose, (spec.wt ?? 1) as EqTier);
-    if (tip) R.mark('tip', ...tip);
-    if (w === 'dual') {
-      let sideL = cross(norm(pose.wdL), view);
-      if (len(sideL) < 0.1) sideL = [0, 1, 0];
-      drawWeapon(R, w, handL, pose.wdL, norm(sideL), pose, (spec.wt ?? 1) as EqTier);
-    }
-    R.mark('grip', ...handR);
-  }
+  drawHeld(R, spec, pose, handL, handR, chest, chestU);
   R.mark('hand', ...handR);
   R.mark('lhand', ...handL);
   R.mark('head', head[0], head[1], head[2] + headR + 0.05);
@@ -1107,6 +1151,8 @@ export interface ExtraCtx {
   cloak: boolean;
   /** A worn helmet (phase 4): the class head piece is not drawn. */
   helm?: boolean;
+  /** Something covers the head. */
+  hat?: boolean;
 }
 
 // ---------------------------------------------------------------- cloaks (survival 2026-12-18)

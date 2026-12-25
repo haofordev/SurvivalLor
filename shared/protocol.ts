@@ -95,6 +95,7 @@ import type {
   TalentTiers,
   TreasureTier,
 } from './types';
+import type { Wardrobe } from './appearance';
 import type { SkillRanks } from './skills';
 import type { Tier } from './tiers';
 import type { SpinStage } from './wheel';
@@ -302,6 +303,8 @@ export interface PlayerState {
   /** Absorb shield left, fraction of max hp (missing = none). */
   sh?: number;
   look?: Look;
+  /** Cosmetics and hidden gear (appearance.ts appearanceOf); missing = the gear shows as it is. */
+  ward?: Wardrobe;
   /** Active statuses (status.ts). */
   st?: StatusId[];
   /** Rarity of the held weapon (weapon glow); missing = common. */
@@ -412,6 +415,8 @@ export interface SelfState {
   look: Look;
   /** False until the first look is chosen: the client shows the look picker (C2S look). */
   lookSet: boolean;
+  /** Cosmetics worn over the gear and gear that is hidden (C2S wardrobe). Never changes a number. */
+  ward: Wardrobe;
   /** Protected time (protection.ts); missing = none. */
   protect?: ProtectView;
   // ---- Survival 2026-12-18 (survival.ts)
@@ -941,6 +946,8 @@ export type C2S =
   | { t: 'perf'; on: boolean }
   /** Change the look (free, anywhere). The first one also sets SelfState.lookSet (first-login look picker). */
   | { t: 'look'; look: Look }
+  /** Replace the whole wardrobe (appearance.ts). Unknown or locked cosmetics are dropped by the server. */
+  | { t: 'wardrobe'; ward: Wardrobe }
   /** Spend n (1..ATTR_ADD_MAX) free attribute points on `attr`. */
   | { t: 'attrAdd'; attr: keyof Attrs; n: number }
   /** Refund all attribute points (free, out of combat). */

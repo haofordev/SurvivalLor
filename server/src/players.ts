@@ -101,6 +101,10 @@ import {
   randomLook,
   sanitizeAttrAlloc,
   sanitizeLook,
+  newWardrobe,
+  sanitizeWardrobe,
+  wardrobeEmpty,
+  type Wardrobe,
   slotRarity,
   statusCooldownMult,
   statusIds,
@@ -299,6 +303,8 @@ export interface Player {
   look: Look;
   /** The first look was chosen (first-login look picker). Saved. */
   lookSet: boolean;
+  /** Cosmetics and hidden gear (shared/appearance.ts). Saved. */
+  ward: Wardrobe;
   /** Runtime: protected time (protection.ts), and when opening the awakening protects again (simTime). */
   guard?: Guard | null;
   guardAgainAt?: number;
@@ -448,6 +454,7 @@ export interface PlayerSave {
   look?: Look;
   alloc?: Attrs;
   lookSet?: boolean;
+  ward?: Wardrobe;
   potionReadyAt?: number;
   surv?: SurvSave;
   /** Round B 2026-12-18 (feats.ts; missing = none). */
@@ -584,6 +591,7 @@ export function createPlayer(key: string, name: string, x: number, y: number): P
     mastery: { level: 0, xp: 0 },
     look: randomLook(),
     lookSet: false,
+    ward: newWardrobe(),
     alloc: emptyAttrs(),
     power,
     status: [],
@@ -685,6 +693,7 @@ export function playerFromSave(key: string, raw: Partial<PlayerSave>, world: Wor
   p.xp = isNum(raw.xp) ? Math.max(0, Math.min(Math.floor(raw.xp), Math.max(0, xpToNext(p.level) - 1))) : 0;
   p.look = raw.look && typeof raw.look === 'object' ? sanitizeLook(raw.look) : randomLook();
   p.lookSet = raw.lookSet === true;
+  p.ward = sanitizeWardrobe(raw.ward);
   p.equip = sanitizeEquip(raw.equip);
   // Inventory as long as the worn bag allows (fitInventory); a longer save keeps its items up to INV_MAX, the rest waits in owed.
   const savedInv = Array.isArray(raw.inv) ? raw.inv : [];
@@ -771,6 +780,7 @@ export function playerToSave(p: Player): PlayerSave {
     look: p.look,
     alloc: p.alloc,
     lookSet: p.lookSet,
+    ...(wardrobeEmpty(p.ward) ? {} : { ward: p.ward }),
     potionReadyAt: round2(p.potionReadyAt),
     goalId: STORY[p.goal]?.id ?? STORY_DONE,
     surv: survToSave(p.surv),
@@ -835,6 +845,7 @@ export function publicState(p: Player, townName: string | null, now = 0): Player
     ...(p.shield ? { sh: round2(p.shield.hp / p.eff.maxHp) } : {}),
     ...(p.asc.length ? { asc: p.asc[p.asc.length - 1] } : {}),
     look: p.look,
+    ...(wardrobeEmpty(p.ward) ? {} : { ward: p.ward }),
     ...(st ? { st } : {}),
     ...(wr > 0 ? { wr } : {}),
     ...(p.surv.sleeping ? { sleep: true } : {}),
@@ -898,6 +909,7 @@ export function selfState(
     feats: p.feats,
     look: p.look,
     lookSet: p.lookSet,
+    ward: p.ward,
     ...(p.guard ? { protect: protectView(p, now) } : {}),
     alloc: p.alloc,
     ...survSelfState(p, now),
@@ -1025,7 +1037,7 @@ export function updateVitals(game: Game, dt: number): void {
       p.hp = Math.min(eff.maxHp, p.hp + eff.maxHp * REGEN_FRACTION_PER_SEC * eff.regenMult * sv.regenMult * dt);
     }
     // Slow on purpose (empty to full in STAMINA_FULL_REGEN_SEC): eating or drinking is the quick way back.
-    if (now - p.lastHitSim >= STAMINA_REGEN_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + staminaRegenPerSec(eff) * sv.staminaMult * dt);
+    if (now - p.lastHitSim >= STAMINA_REGEN_DELAY_SEC) p.stamina = Math.min(eff.maxStamina, p.stamina + staminaRegenPerSec(eff) * sv.staminaMult * (1 + perkOf(p, 'fairy_dust')) * dt);
   }
   updateSpoilage(game, dt);
 }
