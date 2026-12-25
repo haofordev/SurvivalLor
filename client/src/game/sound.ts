@@ -6,7 +6,8 @@ import { hudPrefs } from '../ui/hud/prefs';
 
 export type Sfx =
   | 'swingLight' | 'swing' | 'swingHeavy' | 'shoot' | 'cast' | 'hit' | 'hitHeavy' | 'crit' | 'weak' | 'resist'
-  | 'block' | 'parry' | 'guardbreak' | 'dodge' | 'perfect' | 'stagger' | 'hurt' | 'charged' | 'chop' | 'mine' | 'pluck' | 'warn';
+  | 'block' | 'parry' | 'guardbreak' | 'dodge' | 'perfect' | 'stagger' | 'hurt' | 'charged' | 'chop' | 'mine' | 'pluck' | 'warn'
+  | 'boomFire' | 'boomIce' | 'zap' | 'boomEarth' | 'boomMagic' | 'pop';
 
 /** One layer: noise through a band filter, or a tone; f0 → f1 Hz over `t` seconds. */
 interface Layer { n?: 1; w?: OscillatorType; f0: number; f1: number; t: number; g: number; d?: number; q?: number }
@@ -32,6 +33,13 @@ const S: Record<Sfx, Layer[]> = {
   chop: [{ n: 1, f0: 800, f1: 300, t: 0.07, g: 0.45, q: 2 }, { w: 'triangle', f0: 260, f1: 120, t: 0.08, g: 0.3 }],
   mine: [{ w: 'square', f0: 1250, f1: 900, t: 0.05, g: 0.1 }, { n: 1, f0: 3000, f1: 1500, t: 0.06, g: 0.3, q: 2.5 }],
   pluck: [{ n: 1, f0: 2400, f1: 1500, t: 0.08, g: 0.14 }],
+  // spells arriving (vfx.ts)
+  boomFire: [{ n: 1, f0: 900, f1: 90, t: 0.42, g: 0.55, q: 0.6 }, { w: 'sine', f0: 120, f1: 38, t: 0.34, g: 0.5 }],
+  boomIce: [{ w: 'triangle', f0: 2700, f1: 1500, t: 0.22, g: 0.12 }, { w: 'triangle', f0: 3600, f1: 2300, t: 0.16, g: 0.08, d: 0.05 }, { n: 1, f0: 5200, f1: 2400, t: 0.2, g: 0.26, q: 2 }],
+  zap: [{ n: 1, f0: 6200, f1: 700, t: 0.16, g: 0.5, q: 0.7 }, { w: 'sawtooth', f0: 900, f1: 90, t: 0.14, g: 0.14 }, { w: 'sine', f0: 95, f1: 40, t: 0.4, g: 0.34, d: 0.05 }],
+  boomEarth: [{ w: 'sine', f0: 95, f1: 34, t: 0.45, g: 0.62 }, { n: 1, f0: 420, f1: 90, t: 0.32, g: 0.5 }],
+  boomMagic: [{ w: 'sine', f0: 260, f1: 720, t: 0.2, g: 0.2 }, { w: 'triangle', f0: 1040, f1: 520, t: 0.26, g: 0.1, d: 0.03 }, { n: 1, f0: 1500, f1: 400, t: 0.2, g: 0.2 }],
+  pop: [{ n: 1, f0: 1900, f1: 500, t: 0.08, g: 0.2 }],
   warn: [{ w: 'triangle', f0: 330, f1: 290, t: 0.12, g: 0.12 }],
 };
 /** Heard up to this many tiles away. */

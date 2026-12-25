@@ -1483,12 +1483,14 @@ function testSeed(seed: number): void {
     const fx = fxSince(A, mark, 'arrow');
     const speed = ITEMS.eq_bow_t1.ranged!.speed!;
     const dur = (7 - monsterRadius('brute')) / speed;
-    // The arrow is drawn to the end of its range; `free` tells the client that it ends at the first monster it meets.
-    assert(fx.length === 1 && Math.abs((fx[0].dur ?? 0) - ((fx[0].x2 ?? 0) - spot.x) / speed) < 0.02 && (fx[0].x2 ?? 0) > w.x && fx[0].free === 0, `arrow fx ${JSON.stringify(fx)}`);
+    // The arrow is drawn to the end of its range; a shotEnd with its number ends it at the monster it meets.
+    assert(fx.length === 1 && Math.abs((fx[0].dur ?? 0) - ((fx[0].x2 ?? 0) - spot.x) / speed) < 0.02 && (fx[0].x2 ?? 0) > w.x && fx[0].id !== undefined, `arrow fx ${JSON.stringify(fx)}`);
     assert(countItem(A.p.inv, 'arrow') === 9, 'no arrow used');
     attacker(act).run(game, dur - 0.15);
     assert(w.hp === w.maxHp, 'damage before arrival');
     attacker(act).run(game, 0.25);
+    const stop = fxSince(A, mark, 'shotEnd');
+    assert(stop.length === 1 && stop[0].id === fx[0].id && Math.hypot(stop[0].x - w.x, stop[0].y - w.y) < 0.1, `shotEnd ${JSON.stringify(stop)}`);
     assert(w.maxHp - w.hp === want(BOW, 1, { type: 'ranged', trait: 0.8 }), `arrival: −${w.maxHp - w.hp}, want ${want(BOW, 1, { type: 'ranged', trait: 0.8 })}`);
     attacker(act).run(game, 2);
     assert(w.maxHp - w.hp === want(BOW, 1, { type: 'ranged', trait: 0.8 }) && game.projectiles.size === 0, 'damage twice');
@@ -2138,9 +2140,15 @@ function testSeed(seed: number): void {
     for (const m of [b1, b2]) m.hp = m.maxHp = 1e4;
     let mark = A.msgs.length;
     skillCast(A, 0, spot.x + 4.3, spot.y);
+    assert(b1.hp === 1e4 && fxSince(A, mark, 'bolt').length === 1, 'the burst hurts before it gets there');
+    const cdUntil = A.p.skillReady.nature_burst! - world.simTime;
+    for (let i = 0; i < 10; i++) {
+      world.simTime += 0.05;
+      game.projectiles.update();
+    }
     const nb = want(MAGIC_BASE_DAMAGE, SKILLS.nature_burst.mult[0] * points, { type: 'magic' });
     assert(1e4 - b1.hp === nb && 1e4 - b2.hp === nb && fxSince(A, mark, 'burst').length === 1, `nature burst −${1e4 - b1.hp}/−${1e4 - b2.hp}, want ${nb}`);
-    assert(Math.abs(A.p.skillReady.nature_burst! - world.simTime - SKILLS.nature_burst.cooldown[0] * A.p.power.magicCdMult) < 1e-6, 'INT cooldown');
+    assert(Math.abs(cdUntil - SKILLS.nature_burst.cooldown[0] * A.p.power.magicCdMult) < 1e-6, 'INT cooldown');
     ready();
     mark = A.msgs.length;
     A.p.lastSkillToastAt = -1e9;

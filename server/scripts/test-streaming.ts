@@ -252,7 +252,12 @@ check('a lean session and a full one at the same place see the same world for 20
     const near = <T extends { x: number; y: number; id: string }>(l: T[] | undefined): T[] => (l ?? []).filter((e) => Math.hypot(e.x - A.p.x, e.y - A.p.y) < 20);
     for (const k of ['monsters', 'npcs', 'minions'] as const) assert(sorted(near<{ x: number; y: number; id: string }>(a[k])) === sorted(near<{ x: number; y: number; id: string }>(b[k])), `${k} differ at step ${i}`);
     assert(sorted(near(a.players)) === sorted(near(b.players)), `players differ at step ${i}`);
-    assert(a.players.length === b.players.length && a.monsters.length === b.monsters.length, 'a list has another length');
+    for (const k of ['players', 'monsters'] as const) {
+      const [ia, ib] = [new Set(a[k].map((e) => e.id)), new Set(b[k].map((e) => e.id))];
+      const odd = [...a[k].filter((e) => !ib.has(e.id)), ...b[k].filter((e) => !ia.has(e.id))].map((e) => Math.hypot(e.x - A.p.x, e.y - A.p.y));
+      // Far things are sent less often, so one crossing the edge of the view may come a moment later.
+      assert(odd.every((d) => d > VIEW_RANGE - 1), `${k}: only one session has something ${odd.map((d) => d.toFixed(3)).join(', ')} tiles away`);
+    }
     assert(JSON.stringify(a.time) === JSON.stringify(b.time), 'time differs');
     const want = JSON.parse(JSON.stringify(game.selfStateFor(A.p))) as Record<string, unknown>;
     const me = a.me as unknown as Record<string, unknown>;

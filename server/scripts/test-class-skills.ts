@@ -30,6 +30,7 @@ import {
   emptyInventory,
   isNight,
   pathTo,
+  vfxOf,
   type ClassId,
   type ItemId,
   type OwnSkill,
@@ -98,6 +99,8 @@ interface Client {
   s: Session;
   p: Player;
   msgs: S2C[];
+  /** World time of each message. */
+  times: number[];
 }
 const seed = 5151;
 const gen = generateMap(seed);
@@ -112,9 +115,10 @@ const game: Game = new GameClass({
 });
 const connect = (name: string): Client => {
   const msgs: S2C[] = [];
-  const ws = { readyState: 1, send: (d: string) => void msgs.push(JSON.parse(d) as S2C), close: () => {}, terminate: () => {} } as unknown as WebSocket;
+  const times: number[] = [];
+  const ws = { readyState: 1, send: (d: string) => void (msgs.push(JSON.parse(d) as S2C), times.push(game.world.simTime)), close: () => {}, terminate: () => {} } as unknown as WebSocket;
   const account: Account = { username: name, salt: '', hash: '', isAdmin: false, createdAt: new Date(0).toISOString() };
-  return { s: game.connect(ws, account), msgs, p: undefined as unknown as Player };
+  return { s: game.connect(ws, account), msgs, times, p: undefined as unknown as Player };
 };
 // "mia": a name starting with "m" must not be taken for a monster id.
 const A = connect('mia');
@@ -398,6 +402,85 @@ check('common skills without a class', () => {
 });
 clearMonsters();
 run(12);
+
+// ---------------------------------------------------------------- effects (shared/vfx.ts)
+
+/** DUMP=file.json: the fx messages of every cast below, for looking at them in the browser. */
+const dump: Record<string, { t: number; m: S2C }[]> = {};
+check('every harming skill shows itself, and nothing is hurt before its effect arrives', () => {
+  const bad: string[] = [];
+  let n = 0;
+  let flying = 0;
+  for (const id of SKILL_IDS) {
+    const base = SKILLS[id];
+    if (base.enabled === false || !base.mult.length || base.target === 'self' || base.target === 'minions' || (base.minion && base.minion !== 'mark')) continue;
+    const cls = base.tree === 'common' ? null : base.tree;
+    become(p, cls, null);
+    const d = own(id);
+    become(p, cls, weaponItem(weaponFor(cls, d)));
+    setPoints(p, 1e9);
+    clearMonsters();
+    const v = vfxOf(d);
+    const far = d.arrows ? 1.2 : d.target === 'enemy' || d.target === 'point' || d.target === 'direction' ? (d.range > 0 ? Math.min(5.5, d.range * 0.85) : 1.2) : Math.min(1.4, atRank(d.radius, 1) || 1.4);
+    const m = dummy(far);
+    dummy(far + 0.8, 0.9);
+    dummy(far + 0.6, -1);
+    if (d.versus) applyStatus(game, { kind: 'monster', m }, d.versus.status, 60, 0.01, p.key);
+    run(0.2, false);
+    const mark = A.msgs.length;
+    const t0 = world.simTime;
+    const refused = cast(id, m.x, m.y, m);
+    if (refused) {
+      bad.push(`${id}: ${refused}`);
+      continue;
+    }
+    run(2.2, false);
+    const fx = A.msgs.slice(mark).flatMap((x, i) => (x.t === 'fx' ? [{ m: x, t: A.times[mark + i] - t0 }] : []));
+    if (process.env.DUMP) dump[id] = fx.map((x) => ({ t: Math.round(x.t * 1000), m: { ...x.m, x: x.m.x - SPOT.x, y: x.m.y - SPOT.y, ...(x.m.x2 === undefined ? {} : { x2: x.m.x2 - SPOT.x, y2: (x.m.y2 ?? 0) - SPOT.y }) } as S2C }));
+    const isNum = (k: string): boolean => k === 'dmg' || k === 'crit' || k === 'text' || k === 'status' || k === 'heal' || k === 'stagger' || k === 'reaction' || k === 'gain';
+    const show = fx.filter((x) => !isNum(x.m.kind));
+    const hurt = fx.find((x) => (x.m.kind === 'dmg' || x.m.kind === 'crit') && x.m.elem);
+    n++;
+    if (d.trap) {
+      if (!show.some((x) => x.m.kind === 'trap')) bad.push(`${id}: no trap shown`);
+      continue;
+    }
+    if (!show.length || show[0].t > 0.06) bad.push(`${id}: nothing to see at the cast`);
+    if (d.fx && !show.some((x) => x.m.skin === d.fx)) bad.push(`${id}: no effect in the colours of ${d.fx}`);
+    if (!hurt) {
+      if (!d.summon) bad.push(`${id}: no damage`);
+      continue;
+    }
+    const first = show.find((x) => ['arrow', 'bolt', 'sky', 'strike', 'erupt', 'spikes', 'beam', 'chain'].includes(x.m.kind))?.m;
+    if (v.motion === 'instant' || !first) continue;
+    flying++;
+    // A strike or a sky spell says when it lands; a flying one crosses the way to the monster first.
+    const due = first.kind === 'arrow' || first.kind === 'bolt' || first.kind === 'spikes' ? (first.dur ?? 0) * Math.min(1, (Math.hypot(far, 0) - 1) / Math.max(1e-6, Math.hypot((first.x2 ?? 0) - first.x, (first.y2 ?? 0) - first.y))) : (first.dur ?? 0);
+    if (hurt.t < due - 0.06) bad.push(`${id}: hurt after ${hurt.t.toFixed(2)} s, the effect arrives after ${due.toFixed(2)}`);
+    if (hurt.t > due + 0.35) bad.push(`${id}: hurt ${(hurt.t - due).toFixed(2)} s after the effect arrived`);
+  }
+  if (process.env.DUMP) fs.writeFileSync(process.env.DUMP, JSON.stringify(dump));
+  assert(!bad.length, `${bad.length} problems:\n    ${bad.slice(0, 40).join('\n    ')}`);
+  return `${n} skills, ${flying} travel`;
+});
+check('a straight shot of a staff wears its element and ends where it meets a monster', () => {
+  become(p, 'mage', 'eq_staff_t1');
+  clearMonsters();
+  run(1);
+  const m = dummy(4);
+  const seen: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const mark = A.msgs.length;
+    hitNow(m);
+    run(0.6, false);
+    const fx = A.msgs.slice(mark).flatMap((x) => (x.t === 'fx' ? [x] : []));
+    const b = fx.find((x) => x.kind === 'bolt');
+    const e = fx.find((x) => x.kind === 'shotEnd');
+    assert(b?.skin && b.id !== undefined && e?.id === b.id && Math.hypot(e.x - m.x, e.y - m.y) < 0.1, JSON.stringify([b, e]));
+    seen.push(b.skin);
+  }
+  assert(seen.join() === 'fire,ice,lightning', seen.join());
+});
 
 // ---------------------------------------------------------------- costs and refusals
 

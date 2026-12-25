@@ -10,7 +10,7 @@
  * ICE_SLOW; one mend heals at most MEND_CAP of the target's max hp; stuns and slows go through applyStatus (diminishing
  * returns, bosses are only slowed).
  */
-import { weaponStats, type Element, type ItemId, type WeaponTrait } from '../../shared/index';
+import { STAFF_ELEMENTS, WEAPON_SHOT_FX, weaponStats, type Element, type ItemId, type SkillFx, type WeaponStats, type WeaponTrait } from '../../shared/index';
 import { damageMonster, monstersOfPlayer, playerHit } from './combat';
 import type { Game } from './game';
 import { type Monster } from './monsters';
@@ -45,6 +45,11 @@ export function traitState(p: Player): TraitState {
   let st = states.get(p);
   if (!st) states.set(p, (st = { element: 0, hits: 0, focusAt: -1e9, sel: p.sel, item: p.inv[p.sel]?.item ?? null }));
   return st;
+}
+
+/** Colours of a magic weapon's next normal shot: everybody sees the element that will hit. */
+export function shotSkin(p: Player, w: WeaponStats): SkillFx {
+  return w.trait?.kind === 'elements' ? STAFF_ELEMENTS[traitState(p).element] : (WEAPON_SHOT_FX[w.cat ?? ''] ?? 'arcane');
 }
 
 /** True once after the held item changed (every tick and before every attack): action.ts drops the running swing, combo and charge. */
@@ -98,7 +103,7 @@ export function afterHit(game: Game, p: Player, t: WeaponTrait | null, m: Monste
           .slice(0, t.chain);
         // The jump is a share of the hit that landed (all its multipliers are in it already): no second roll.
         for (const { o } of near) {
-          game.sendNear(m.x, m.y, { t: 'fx', kind: 'bolt', x: round2(m.x), y: round2(m.y), x2: round2(o.x), y2: round2(o.y), dur: 0.12 }, zone);
+          game.sendNear(m.x, m.y, { t: 'fx', kind: 'chain', x: round2(m.x), y: round2(m.y), x2: round2(o.x), y2: round2(o.y), skin: 'lightning' }, zone);
           damageMonster(game, o, Math.max(1, Math.round(amount * CHAIN_FRAC)), { player: p, session: game.sessionOf(p.key) ?? null }, true, false, { elem: 'lightning', raw: true });
         }
       }

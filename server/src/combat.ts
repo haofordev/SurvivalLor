@@ -43,6 +43,7 @@ import {
   typeMult,
   weaponDamageType,
   weaponForbidden,
+  type SkillFx,
   weaponStats,
   whenMult,
   wornActive,
@@ -306,9 +307,9 @@ export function knockbackHit(game: Game, m: Monster, x: number, y: number, dist:
 }
 
 /** ResourceDef.onFull.burst: a skill-like hit of the player's best damage type on every monster around. */
-export function resourceBurst(game: Game, p: Player, b: { mult: number; radius: number; status?: { id: StatusId; dur: number; power: number } }): void {
+export function resourceBurst(game: Game, p: Player, b: { mult: number; radius: number; fx?: SkillFx; status?: { id: StatusId; dur: number; power: number } }): void {
   const type = (['melee', 'ranged', 'magic'] as const).reduce((x, y) => (typeMult(p.power, y) > typeMult(p.power, x) ? y : x));
-  game.sendNear(p.x, p.y, { t: 'fx', kind: 'burst', x: round2(p.x), y: round2(p.y), r: b.radius }, zoneOf(p));
+  game.sendNear(p.x, p.y, { t: 'fx', kind: 'burst', x: round2(p.x), y: round2(p.y), r: b.radius, ...(b.fx ? { skin: b.fx } : {}) }, zoneOf(p));
   for (const m of monstersOfPlayer(game, p).within(p.x, p.y, b.radius + MAX_RADIUS)) {
     if (m.hp <= 0 || Math.hypot(m.x - p.x, m.y - p.y) > b.radius + monsterRadius(m.kind)) continue;
     const hit = playerHit(game, p, b.mult, undefined, { type, target: m, magicBase: type === 'magic', skill: true });

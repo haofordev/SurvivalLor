@@ -17,6 +17,7 @@
  *
  * No code may test a class id. If a class needs behaviour, it is a field here that the engine reads.
  */
+import type { VfxSpec } from '../vfx';
 import type { Tier } from '../tiers';
 import type { AttrId, Attrs, ItemId, StatusId } from '../types';
 import type { WeaponCat } from '../equipment';
@@ -172,7 +173,7 @@ export interface ResourceDef {
   /** Bonuses per point held right now. */
   per?: PassiveMods;
   /** At max: a status on the owner and / or every point is spent for a burst around the owner (× weapon hit). */
-  onFull?: { status?: { id: StatusId; dur: number; power: number }; burst?: { mult: number; radius: number; status?: { id: StatusId; dur: number; power: number } }; keep?: boolean };
+  onFull?: { status?: { id: StatusId; dur: number; power: number }; burst?: { mult: number; radius: number; fx?: SkillFx; status?: { id: StatusId; dur: number; power: number } }; keep?: boolean };
   /** Loses every point when hit (combo). */
   lostWhenHit?: boolean;
 }
@@ -270,6 +271,8 @@ export interface SkillSpec {
    * sacrifice: the nearest minion explodes (mult, radius) or heals the caster (heal); mark: they all attack the target.
    */
   minion?: 'recall' | 'command' | 'empower' | 'sacrifice' | 'mark';
+  /** How the effect travels and looks, where it differs from what vfxOf (shared/vfx.ts) works out. */
+  vfx?: Partial<VfxSpec>;
   /** Visual effect family (client): colour and shape of the cast. Missing = from dmgType. */
   fx?: SkillFx;
 }

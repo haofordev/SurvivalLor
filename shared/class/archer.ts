@@ -65,7 +65,7 @@ const classes: ClassSpec[] = [
     passive: { name: 'Ba viên đá', icon: '🌈', desc: 'Sát thương kỹ năng +8%, hiệu ứng gây lên quái lâu hơn 15%.', mods: { skillDmg: 0.08, statusDur: 0.15 } },
     resource: {
       name: 'Nguyên tố', icon: '🌈', color: '#e0a0ff', max: 5, decay: 0.2, hold: 15, gain: { skill: 1 }, per: { skillDmg: 0.02 },
-      onFull: { burst: { mult: 1.5, radius: 2.8, status: { id: 'slow', dur: 2, power: 0.4 } } },
+      onFull: { burst: { mult: 1.5, radius: 2.8, fx: 'star', status: { id: 'slow', dur: 2, power: 0.4 } } },
       desc: 'Mỗi kỹ năng +1, mỗi điểm +2% sát thương kỹ năng. Đủ 5 thì nổ quanh mình 2,8 ô: ×1,5 và làm chậm 40% trong 2 giây.',
     },
     starts: ['elem_fire'], skills: ['elem_fire', 'elem_ice', 'elem_bolt', 'elem_shift', 'elem_trinity'],

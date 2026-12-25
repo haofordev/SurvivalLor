@@ -4,6 +4,13 @@ Mỗi lần cập nhật thêm một mục ở đầu file. Trong game, bảng "
 
 Định dạng: mỗi bản là một dòng `## <ngày> · <tên bản>`, rồi các dòng gạch đầu dòng `- `. Dòng `### ` là nhóm con.
 
+## 2026-12-25 · Phép thuật nhìn thấy được
+
+- **Sửa lỗi:** tên và phép đánh thường bay ra là biến mất ngay trước mặt. Giờ thấy trọn đường bay và dừng ở con quái trúng đòn.
+- **Mỗi hệ một kiểu:** cầu lửa nổ thành đám cháy, băng mọc gai, sét đánh từ trên trời, bí thuật vẽ vòng phép, đất trồi cọc đá.
+- **Phép bay thật:** cầu lửa, thiên thạch, mưa băng tới nơi rồi mới gây sát thương, quái chạy khỏi vùng thì không trúng. Chỗ sắp nổ có vòng báo trước.
+- **Chỉnh được độ đẹp:** ☰ → Giao diện HUD → Hiệu ứng phép (Thấp, Vừa, Cao).
+
 ## 2026-12-25 · Chạy mượt hơn
 
 - **Dưới nước hết giật:** trước khoảng 33 hình mỗi giây, giờ khoảng 100 (đo trên máy có card tích hợp).

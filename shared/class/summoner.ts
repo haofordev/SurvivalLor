@@ -77,7 +77,7 @@ const classes: ClassSpec[] = [
       name: 'Cộng hưởng', icon: '🌀', color: '#ff9f4a', max: 100, decay: 4, hold: 8,
       desc: 'Tinh linh đánh trúng +3, dùng kỹ năng +8. Đầy 100 thì nổ nguyên tố quanh mình: ×2 sát thương trong 3,5 ô và làm bỏng, rồi tích lại từ đầu. Mỗi điểm: vật triệu hồi +0,1% sát thương.',
       gain: { minionHit: 3, skill: 8 }, per: { minionDmg: 0.001 },
-      onFull: { burst: { mult: 2, radius: 3.5, status: { id: 'burn', dur: 4, power: 0.2 } } },
+      onFull: { burst: { mult: 2, radius: 3.5, fx: 'fire', status: { id: 'burn', dur: 4, power: 0.2 } } },
     },
     skills: ['su_call_elements', 'su_element_bolt', 'su_element_field', 'su_element_burst', 'su_grand_resonance'],
     needs: { trial: { kind: 'minionKill', n: 25 } },

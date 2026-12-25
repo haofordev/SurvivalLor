@@ -34,7 +34,9 @@ import {
   type OwnSkill,
   type Slot,
   type WeaponStats,
+  type VfxSpec,
   elementOfFx,
+  vfxOf,
 } from '../../shared/index';
 import { poiseHit } from './action';
 import { isBossKind, knockbackHit, landHit, monstersOfPlayer, playerHit } from './combat';
@@ -52,8 +54,6 @@ import { round2 } from './util';
 const ARROW_HALF_WIDTH = 0.25;
 /** Half width of what a damaging dash hits. */
 const DASH_HALF_WIDTH = 0.6;
-/** Flight speed of spells. */
-const SPELL_SPEED = 14;
 const TRAP_POLL_SEC = 0.1;
 /** Seconds between two jumps of a chain. */
 const CHAIN_STEP_SEC = 0.08;
@@ -77,6 +77,8 @@ interface Cast {
   cc: CastCc;
   worn: boolean;
   healed: boolean;
+  /** How it travels (shared/vfx.ts). */
+  v: VfxSpec;
   /** Aim direction. */
   ux: number;
   uy: number;
@@ -115,6 +117,7 @@ export function runCast(game: Game, s: Session, p: Player, d: OwnSkill, rank: nu
     cc: new Map(),
     worn: false,
     healed: false,
+    v: vfxOf(d),
     ux: Math.cos(a),
     uy: Math.sin(a),
   };
@@ -154,10 +157,10 @@ export function runCast(game: Game, s: Session, p: Player, d: OwnSkill, rank: nu
     case 'point':
       if (d.trap) setTrap(c, x, y);
       else if (d.needs === 'bow') {
-        game.projectiles.add(arrowFx(game, p, x, y, arrowSpeed(c), 'arrow', d.fx), () => {
+        game.projectiles.add(arrowFx(game, p, x, y, arrowSpeed(c), 'arrow', { skin: d.fx }), () => {
           if (running(c)) areaCast(c, x, y);
         });
-      } else if (d.radius) areaCast(c, x, y);
+      } else if (d.radius) deliver(c, x, y);
       break;
     case 'dash':
       dash(c);
@@ -174,14 +177,17 @@ export function runCast(game: Game, s: Session, p: Player, d: OwnSkill, rank: nu
 
 // ---------------------------------------------------------------- helpers
 
-type FxData = { x: number; y: number; r?: number; dur?: number; x2?: number; y2?: number; a?: number; text?: string };
+/** fx kinds that carry the picture and size of the skill's effect. */
+const TRAVELS = new Set<FxKind>(['sky', 'strike', 'erupt', 'spikes', 'beam']);
+type FxData = { x: number; y: number; r?: number; dur?: number; x2?: number; y2?: number; a?: number; k?: number; to?: string; text?: string };
 function fx(c: Cast, kind: FxKind, o: FxData): void {
   const data: FxData = { ...o };
+  if (TRAVELS.has(kind) && c.v.size !== 1) data.k = c.v.size;
   for (const k of ['x', 'y', 'r', 'dur', 'x2', 'y2', 'a'] as const) {
     const v = data[k];
     if (v !== undefined) data[k] = round2(v);
   }
-  c.game.sendNear(o.x, o.y, { t: 'fx', kind, ...data, ...(c.d.fx ? { skin: c.d.fx } : {}) }, c.zone);
+  c.game.sendNear(o.x, o.y, { t: 'fx', kind, ...data, ...(TRAVELS.has(kind) ? { v: c.v.shape } : {}), ...(c.d.fx ? { skin: c.d.fx } : {}) }, c.zone);
 }
 
 /** The caster is still there: alive, connected, on the same map. */
@@ -214,7 +220,9 @@ function playersIn(c: Cast, x: number, y: number, r: number): Player[] {
 }
 
 const rangeOf = (c: Cast): number => c.d.range + (c.type === 'ranged' ? c.p.power.rangeBonus : 0);
-const arrowSpeed = (c: Cast): number => (c.type !== 'ranged' ? SPELL_SPEED : c.weapon.ranged && !c.weapon.ranged.magic ? c.weapon.ranged.speed : COMBAT.arrowSpeed);
+const arrowSpeed = (c: Cast): number => (c.type !== 'ranged' ? c.v.speed : c.weapon.ranged && !c.weapon.ranged.magic ? c.weapon.ranged.speed : COMBAT.arrowSpeed);
+/** The look of a flying spell (arrows have none). */
+const spellOf = (c: Cast): VfxSpec | undefined => (c.type === 'magic' ? c.v : undefined);
 const shotKind = (c: Cast): 'arrow' | 'bolt' => (c.type === 'magic' ? 'bolt' : 'arrow');
 
 // ---------------------------------------------------------------- harming monsters
@@ -288,7 +296,16 @@ function shootAt(c: Cast, m: Monster): boolean {
     strikeChain(c, m);
     return true;
   }
-  fireArrow(game, p, m, { speed: arrowSpeed(c), range: rangeOf(c), kind: shotKind(c), skin: d.fx }, () => strikeChain(c, m));
+  if (c.v.motion === 'arc' || c.v.motion === 'strike') {
+    // From above, or a jump straight from the hand: on the monster itself, a moment later.
+    if (c.v.motion === 'arc') fx(c, 'chain', { x: p.x, y: p.y, x2: m.x, y2: m.y });
+    else fx(c, 'strike', { x: m.x, y: m.y, r: 0.9, dur: c.v.delay, to: m.id });
+    game.projectiles.add(c.v.delay, () => {
+      if (running(c) && alive(c, m)) strikeChain(c, m);
+    });
+    return true;
+  }
+  fireArrow(game, p, m, { speed: arrowSpeed(c), range: rangeOf(c), kind: shotKind(c), skin: d.fx, vfx: spellOf(c) }, () => strikeChain(c, m));
   return true;
 }
 
@@ -311,12 +328,19 @@ function alongRay(c: Cast, x: number, y: number, ux: number, uy: number, range: 
 function shootLine(c: Cast): void {
   const { game, p, d } = c;
   const range = rangeOf(c);
-  const shot = { speed: arrowSpeed(c), range, kind: shotKind(c), skin: d.fx };
+  const shot = { speed: arrowSpeed(c), range, kind: shotKind(c), skin: d.fx, vfx: spellOf(c) };
   if (d.pierce) {
     const max = atRank(d.pierce, c.rank);
     const hits = alongRay(c, p.x, p.y, c.ux, c.uy, range, ARROW_HALF_WIDTH).slice(0, max);
     const end = hits.length >= max ? hits[hits.length - 1].t : range;
-    arrowFx(game, p, p.x + c.ux * end, p.y + c.uy * end, shot.speed, shot.kind, d.fx);
+    const to = { x: p.x, y: p.y, x2: p.x + c.ux * end, y2: p.y + c.uy * end };
+    if (c.v.motion === 'beam') {
+      fx(c, 'beam', { ...to, r: ARROW_HALF_WIDTH });
+      hits.forEach((h, i) => strike(c, h.m, (d.pierceFalloff ?? 1) ** i, p.x, p.y));
+      return;
+    }
+    if (c.v.motion === 'spikes') fx(c, 'spikes', { ...to, r: 0.4, dur: end / shot.speed });
+    else arrowFx(game, p, to.x2, to.y2, shot.speed, shot.kind, shot);
     hits.forEach((h, i) => fireArrow(game, p, h.m, { ...shot, fx: false }, () => strike(c, h.m, (d.pierceFalloff ?? 1) ** i, p.x, p.y)));
     return;
   }
@@ -326,11 +350,34 @@ function shootLine(c: Cast): void {
     const a = aim + (n === 1 ? 0 : ((i / (n - 1) - 0.5) * (d.spreadDeg ?? 0) * Math.PI) / 180);
     const first = alongRay(c, p.x, p.y, Math.cos(a), Math.sin(a), range, ARROW_HALF_WIDTH)[0]?.m;
     if (first) fireArrow(game, p, first, shot, () => strikeChain(c, first));
-    else arrowFx(game, p, p.x + Math.cos(a) * range, p.y + Math.sin(a) * range, shot.speed, shot.kind, d.fx);
+    else arrowFx(game, p, p.x + Math.cos(a) * range, p.y + Math.sin(a) * range, shot.speed, shot.kind, shot);
   }
 }
 
 // ---------------------------------------------------------------- areas
+
+/** A spell on the ground at (x, y) gets there the way its effect does (shared/vfx.ts); nothing is hurt before that. */
+function deliver(c: Cast, x: number, y: number): void {
+  const { game, p, d } = c;
+  const { motion, delay } = c.v;
+  if (motion === 'bolt' || motion === 'lob') {
+    game.projectiles.add(arrowFx(game, p, x, y, c.v.speed, 'bolt', { skin: d.fx, vfx: c.v }), () => {
+      if (running(c)) areaCast(c, x, y);
+    });
+    return;
+  }
+  if (motion !== 'sky' && motion !== 'strike' && motion !== 'erupt') return areaCast(c, x, y);
+  const r = atRank(d.radius, c.rank);
+  const after: FxKind | null = d.push && d.push < 0 ? 'pull' : d.status?.id === 'root' ? 'roots' : null;
+  flurry(c, (i) => {
+    fx(c, motion, { x, y, r, dur: delay });
+    game.projectiles.add(delay, () => {
+      if (!running(c)) return;
+      if (after) fx(c, after, { x, y, r, ...(after === 'roots' ? { dur: atRank(d.status!.dur, c.rank) } : {}) });
+      pulse(c, x, y, r, i === 0);
+    });
+  });
+}
 
 /** An area skill at (x, y): once, `hits` times, or as a lasting zone. */
 function areaCast(c: Cast, x: number, y: number): void {

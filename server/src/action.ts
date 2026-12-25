@@ -60,10 +60,10 @@ import { wearWeapon } from './durability';
 import type { Game, Session } from './game';
 import { MAX_RADIUS, monsterRadius, type Monster } from './monsters';
 import { attackCooldownMult, usableHeld, zoneOf, type Player } from './players';
-import { arrowFx } from './projectiles';
+import { arrowFx, endShot, nextShotId } from './projectiles';
 import { resourceEvent } from './resource';
 import { dropMonsterStatus, hasStatusOf, healPlayer, statusOnMonster, takeOpener, type Opener } from './status';
-import { afterAttack, afterHit, isBackstab, noteHeld } from './weaponTraits';
+import { afterAttack, afterHit, isBackstab, noteHeld, shotSkin } from './weaponTraits';
 import { trialAdd } from './trial';
 import { isNum, round2 as r2 } from './util';
 
@@ -347,6 +347,7 @@ interface Shot {
   left: number;
   /** Monsters it may still hit. */
   hits: number;
+  id: number;
 }
 const shots = new WeakMap<Game, Shot[]>();
 
@@ -364,10 +365,11 @@ function release(game: Game, p: Player, sw: Swing): void {
   const ux = Math.cos(sw.a);
   const uy = Math.sin(sw.a);
   const left = clearRay(game, p, p.x, p.y, ux, uy, sw.reach);
-  arrowFx(game, p, p.x + ux * left, p.y + uy * left, r.speed, r.magic ? 'bolt' : 'arrow', undefined, sw.pierce);
+  const id = nextShotId();
+  arrowFx(game, p, p.x + ux * left, p.y + uy * left, r.speed, r.magic ? 'bolt' : 'arrow', { skin: r.magic ? shotSkin(p, sw.weapon) : undefined, id });
   let list = shots.get(game);
   if (!list) shots.set(game, (list = []));
-  list.push({ p, sw, x: p.x, y: p.y, ux, uy, speed: r.speed, left, hits: 1 + sw.pierce });
+  list.push({ p, sw, x: p.x, y: p.y, ux, uy, speed: r.speed, left, hits: 1 + sw.pierce, id });
 }
 
 function flyShots(game: Game, dt: number): void {
@@ -396,7 +398,10 @@ function fly(game: Game, o: Shot, dt: number): boolean {
     const first = !sw.hit.size;
     sw.hit.add(m);
     strike(game, p, sw, m, 1, first, false, perp, sw.aim && Math.random() < AIM.crit ? true : undefined);
-    if (--o.hits <= 0) return false;
+    if (--o.hits <= 0) {
+      endShot(game, p, o.id, m.x, m.y);
+      return false;
+    }
   }
   o.x += o.ux * step;
   o.y += o.uy * step;

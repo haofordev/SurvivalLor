@@ -206,6 +206,9 @@ Toàn bộ luật chơi (chỉ số, nhà, quái, rương báu, nhiệm vụ, ch
 
 - Chỉ đường mất xu mà không thấy gì, người dùng báo ngày 2026-12-23: người chỉ đường đứng trong nhà, mà server chỉ báo cho người ở ngoài trời. Đã sửa; thêm mũi tên 📍 và nút "Dẫn đường tới đây" trên bản đồ M (`client/src/game/guide.ts`, lưu trong trình duyệt). Do tôi (Claude) tự chọn, người dùng chưa duyệt: mỗi lúc một nơi, tự tắt khi tới.
 
+- Ngoại hình nhân vật, thời trang, NPC đa dạng, hiệu ứng phép, người dùng yêu cầu ngày 2026-12-25 (bản "Character Visual Rework, Modular Fashion System, NPC Diversity and Mage Skill VFX", nguyên văn `docs/CHARACTER_SPEC.md`, 7 giai đoạn, làm trên nhánh `ether`). Người dùng quy định: tìm nguyên nhân trong code trước khi sửa; không xóa save; đồ mặc, ngoại hình, đồ thời trang tách riêng; không gọi hình vẽ bằng code là tranh hoàn chỉnh.
+  - Giai đoạn 1, hiệu ứng phép (`shared/vfx.ts`, `client/src/game/vfx.ts`). Hai nguyên nhân phép không hiện: client đọc nhầm số quái xuyên qua thành số giây đã bay (từ đợt chiến đấu hành động), và phép nhắm vào một chỗ gây sát thương ngay mà không có đạn. Do tôi (Claude) tự chọn, người dùng chưa duyệt: tốc độ bay, thời gian rơi, quái chạy khỏi vùng trước khi phép tới thì không trúng, ba mức hiệu ứng.
+
 ## Trạng thái
 
 - Phase 1 xong và đã chạy thật: thu thập, chế tạo, xây dựng, ngày/đêm, đói/thể lực, chat, admin.

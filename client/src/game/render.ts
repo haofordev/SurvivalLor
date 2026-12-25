@@ -822,6 +822,7 @@ export class Renderer implements EyeSink {
 
     if (dark > 0.01) {
       this.collectLights(sc, now);
+      this.spellLights(sc, now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.lights.length = this.nLights;
       this.lighting.render(ctx, dg || shadow || env.dark !== null ? dark : dark * NIGHT_DEPTH, this.lights, this.dpr, !dg && !shadow && env.dark === null && sc.time.bloodMoon, !!dg || shadow, LIGHT_SQUASH, night > 0.03 ? ext.windows : null, shadow || env.dark === null ? null : env.tone);
@@ -2047,6 +2048,13 @@ export class Renderer implements EyeSink {
     l.warm = warm;
     l.glow = glow;
     this.nLights++;
+  }
+
+  /** Flying and bursting spells light up the night. */
+  protected spellLights(sc: Scene, now: number): void {
+    sc.fx.spells.lights(now, (x, y, r, rgb) => {
+      if (this.visible(x, y, r)) this.light(x, y, r, false, rgb.split(',').map(Number) as [number, number, number]);
+    });
   }
 
   protected collectLights(sc: Scene, now: number): void {

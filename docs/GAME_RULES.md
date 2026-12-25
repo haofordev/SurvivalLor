@@ -212,6 +212,7 @@ Luật ở đầu `shared/action.ts`; server `action.ts`, `gather.ts`; client `g
 - Nhát kế tiếp trong 0,7 giây nối thành chuỗi đòn. Bấm sớm tối đa 0,25 giây thì đòn chờ rồi tự ra.
 - Con đầu tiên trong nhát chém nhận đủ sát thương, các con khác ×0,6 (đâm xuyên, đòn kết và đòn tụ lực: đủ).
 - Tên, đạn phép bay thẳng, trúng con đầu tiên trên đường; bị núi và tường của bản đồ chặn, bay qua cây và công trình người chơi xây. Cận chiến không bị tường chặn.
+- **Phép nhắm vào một chỗ** không gây sát thương ngay: hoặc bay tới nơi (cầu lửa, 14 ô mỗi giây), hoặc rơi xuống sau 0,35–0,75 giây (thiên thạch, mưa băng), hoặc nổ lên sau 0,15–0,25 giây. Lúc trúng mới xét ai còn đứng trong vùng. Số liệu từng phép ở `shared/vfx.ts` và trường `vfx` của kỹ năng.
 
 | Vũ khí | Chuỗi đòn | Vung (giây) | Tụ lực | Lộn né khi đang đánh |
 |---|---|---|---|---|
@@ -1207,6 +1208,7 @@ Cầm vũ khí nào là có kỹ năng của loại đó, không cần cuộn, k
 - **Hình vẽ:** cảnh vật, nhà, nội thất vẽ bằng code; đặt ảnh vào `client/src/art-images/` thì ảnh thay hình vẽ (yêu cầu ở `docs/ART.md`).
 - **Chế độ HUD tự đổi:** khám phá, đánh nhau (5 giây sau đòn cuối), xây, chế tạo, nói chuyện; các chế độ sau gọn bớt phần không cần.
 - **🖥️ Giao diện HUD:** cỡ HUD 0,8–1,3, độ trong (mặc định 0,78), bản đồ nhỏ, ẩn / hiện từng phần, chế độ gọn. Lưu trong trình duyệt theo tài khoản (`localStorage` `wso_hud_<tên>`).
+- **✨ Hiệu ứng phép:** Thấp / Vừa / Cao (mặc định Cao). Mức thấp bớt hạt và ánh sáng; đường bay, vụ nổ và vòng báo trước luôn hiện.
 - **Cảnh báo bằng biểu tượng** dưới đồng hồ (rê chuột hoặc chạm để xem): bị săn, xác sống săn đêm, nhà bị tấn công, tường bị phá, boss gần, thiếu trạm chế tạo; viền đỏ khi nguy hiểm. Cảnh báo sinh tồn nguy hiểm (khát, đói, rét, kiệt sức, nhiễm trùng) ở lại tới khi hết.
 - **Thông báo** gom dưới ☰, trùng thì gộp (×N). Lỗi ngắn hiện trên thanh công cụ, 2 giây, tối đa 3 cái.
 - **Điện thoại và iPad** (`pointer: coarse`, ép bằng `localStorage.wso_touch` = `1` / `0`): khung phủ cả màn hình; joystick bên trái; nút ⚔️ đánh, 🛡️ đỡ, 💨 lộn né, ✋ tương tác (giữ: thu thập), 🔧 sửa, kỹ năng vũ khí và các ô kỹ năng đã gắn bên phải; 🗺 🎒 💬 🏃 hàng trên; không có chuột nên đòn đánh nhắm quái gần nhất trong tầm; chạm = chuột trái, hai ngón = zoom, giữ lâu trong bảng = chuột phải. Minimap và menu phải ẩn.

@@ -20,9 +20,11 @@
  * Everything is pooled (free lists per kind) and capped, so a busy fight does not allocate every frame.
  */
 import { COMBAT, ELEMENT_INFO, STATUSES } from '../../../shared/index';
-import type { AttackMove, S2C, StatusId } from '../../../shared/index';
+import type { AttackMove, S2C, SkillFx, StatusId } from '../../../shared/index';
 import { ICON } from './art/icons';
 import { SKINS, type Skin } from './art/skins';
+import { play } from './sound';
+import { SpellLayer } from './vfx';
 import { drawEmoji } from './sprites';
 import { hudPrefs } from '../ui/hud/prefs';
 
@@ -36,17 +38,10 @@ export interface FxHint {
   boss?: boolean;
   /** The number is damage the own player took (red) rather than damage dealt (warm white). */
   self?: boolean;
-  /** Element of a staff bolt (color). */
-  bolt?: BoltTint;
 }
 
-export type BoltTint = 'fire' | 'ice' | 'spark';
-/** core, middle, trail (r,g,b). */
-const BOLT_RGB: Record<BoltTint, [string, string, string]> = {
-  fire: ['255,236,170', '255,130,40', '200,50,20'],
-  ice: ['240,252,255', '110,205,255', '60,110,230'],
-  spark: ['255,255,220', '255,232,80', '170,130,255'],
-};
+/** Element of a hit that sprinkles its own particles (lightning strokes bring their own impact). */
+const HIT_SKIN: Record<string, SkillFx | undefined> = { fire: 'fire', ice: 'ice', holy: 'holy', shadow: 'shadow', poison: 'poison', nature: 'nature' };
 
 const FONT = '"Segoe UI", system-ui, sans-serif';
 const TEXT_LIFE_MS = 1000;
@@ -116,7 +111,8 @@ interface Proj {
   h0: number;
   h1: number;
   spin: number;
-  tint: BoltTint | null;
+  /** Number a shotEnd stops (0 = none). */
+  id: number;
   skin: Skin | null;
 }
 
@@ -356,14 +352,23 @@ export class FxLayer {
   private readonly texts = new Pool<FloatText>(() => ({ x: 0, y: 0, text: '', color: '', size: 15, crit: false, drift: 0, t0: 0, life: 0 }), MAX_TEXT);
   private readonly telegraphs = new Pool<Telegraph>(() => ({ x: 0, y: 0, r: 0, line: false, x2: 0, y2: 0, t0: 0, dur: 0 }), 24);
   private readonly ground = new Pool<Ground>(() => ({ kind: 'burst', move: null, rgb: '', x: 0, y: 0, r: 0, a: 0, t0: 0, dur: 0, skin: null }), MAX_GROUND);
-  private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0, tint: null, skin: null }), MAX_PROJ);
+  private readonly projs = new Pool<Proj>(() => ({ kind: 'arrow', x: 0, y: 0, x2: 0, y2: 0, t0: 0, dur: 0, arc: 0, h0: 0, h1: 0, spin: 0, id: -1, skin: null }), MAX_PROJ);
   private readonly areas = new Pool<Area>(() => ({ kind: 'aura', x: 0, y: 0, x2: 0, y2: 0, r: 0, t0: 0, dur: 0, seed: 0, text: '', skin: null }), 64);
   private readonly parts = new Pool<Part>(() => ({ x: 0, y: 0, h: 0, vx: 0, vy: 0, vh: 0, g: 0, t0: 0, life: 0, size: 0, grow: 0, color: '', ic: null }), MAX_PARTS);
+  /** Spells: flight, impact, ground marks (vfx.ts). */
+  readonly spells = new SpellLayer({
+    bits: (k, x, y, r, n, now) => this.bits(k, x, y, r, n, now),
+    sound: (name, x, y) => play(name, Math.hypot(x - this.spells.px, y - this.spells.py)),
+  });
   /** Last number position: numbers landing on the same spot within a moment stack upward. */
   private lastNum = { x: 0, y: 0, t: -1e9, n: 0 };
 
   add(m: FxMsg, hint: FxHint = {}): void {
     const now = performance.now();
+    if (this.spells.add(m, now)) {
+      if (m.kind === 'burst') this.springTrap(m.x, m.y);
+      return;
+    }
     const k = m.skin ? SKINS[m.skin] : null;
     switch (m.kind) {
       case 'telegraph': {
@@ -430,7 +435,7 @@ export class FxLayer {
         g.skin = k;
         if (k) this.bits(k, m.x, m.y, g.r * 0.7, Math.min(16, 6 + Math.round(g.r * 3)), now);
         else this.sparks(m.x, m.y, 0.3, 14, '#ffd27a', 3.2, now);
-        for (const a of this.areas.live) if (a.kind === 'trap' && Math.hypot(a.x - m.x, a.y - m.y) < 0.6) a.dur = 0;
+        this.springTrap(m.x, m.y);
         return;
       }
       case 'summon':
@@ -443,8 +448,23 @@ export class FxLayer {
       case 'bolt':
       case 'bone':
       case 'spirit':
-        this.addProj(m, now, hint.bolt);
+        this.addProj(m, now);
         return;
+      case 'shotEnd':
+        for (const p of this.projs.live) {
+          if (p.id !== m.id || p.kind !== 'arrow') continue;
+          // It met something: the rest of its way is gone.
+          p.x2 = m.x;
+          p.y2 = m.y;
+          p.dur = Math.max(1, now - p.t0);
+        }
+        return;
+      case 'sky':
+      case 'strike':
+      case 'erupt':
+      case 'beam':
+      case 'spikes':
+        return; // always with a skin: vfx.ts
       case 'dash':
         this.addArea('dash', m, now, 0, 380);
         this.dust(m.x, m.y, now);
@@ -556,6 +576,11 @@ export class FxLayer {
     }
   }
 
+  /** The trap a burst came from is gone. */
+  private springTrap(x: number, y: number): void {
+    for (const a of this.areas.live) if (a.kind === 'trap' && Math.hypot(a.x - x, a.y - y) < 0.6) a.dur = 0;
+  }
+
   private ring(x: number, y: number, r: number, dur: number, rgb: string, now: number): void {
     const g = this.ground.get();
     g.kind = 'ring';
@@ -660,16 +685,13 @@ export class FxLayer {
     }
   }
 
-  private addProj(m: FxMsg, now: number, tint: BoltTint | null = null): void {
-    // A straight shot ends at the monster it met (free = seconds it flew).
-    const k = m.free !== undefined && m.dur ? Math.max(0.02, Math.min(1, m.free / m.dur)) : 1;
-    if (k < 1) m = { ...m, x2: lerp(m.x, m.x2 ?? m.x, k), y2: lerp(m.y, m.y2 ?? m.y, k), dur: m.free };
+  private addProj(m: FxMsg, now: number): void {
     const x2 = m.x2 ?? m.x;
     const y2 = m.y2 ?? m.y;
     const dist = Math.hypot(x2 - m.x, y2 - m.y);
     const p = this.projs.get();
     p.kind = m.kind === 'bone' && m.text === 'dark' ? 'dark' : (m.kind as ProjKind);
-    p.tint = tint;
+    p.id = m.id ?? -1;
     p.skin = m.skin ? SKINS[m.skin] : null;
     p.x = m.x;
     p.y = m.y;
@@ -738,7 +760,8 @@ export class FxLayer {
       size = (crit ? 21 + grow : 15 + grow) + bump;
       if (crit) life = CRIT_LIFE_MS;
       // Impact: a few sparks where it landed (crit: more, gold).
-      if (m.skin) this.bits(SKINS[m.skin], m.x, m.y, 0.25, crit ? 5 : 3, now);
+      const hs = m.skin ?? (m.elem && !hint.self ? HIT_SKIN[m.elem] : undefined);
+      if (hs) this.bits(SKINS[hs], m.x, m.y, 0.25, crit ? 5 : 3, now);
       else if (!hint.self) this.sparks(m.x, m.y, 0.5, crit ? 9 : 4, crit ? '#ffd23a' : '#ffffff', crit ? 3 : 2.2, now);
     } else if (m.kind === 'heal') {
       s = amt !== undefined ? `+${Math.round(amt)}` : (m.text ?? '');
@@ -960,6 +983,7 @@ export class FxLayer {
 
     this.areas.sweep((a) => now - a.t0 < a.dur);
     for (const a of this.areas.live) this.drawAreaGround(ctx, a, now);
+    this.spells.drawWorld(ctx, now);
 
     // Shadows of thrown rocks (bigger and darker as the rock comes down).
     for (const p of this.projs.live) {
@@ -985,6 +1009,7 @@ export class FxLayer {
 
     this.drawAreasScreen(ctx, project, now, tilePx);
     this.drawProjs(ctx, project, now, tilePx);
+    this.spells.draw(ctx, project, now, tilePx);
     this.drawParts(ctx, project, now, tilePx);
     this.drawTexts(ctx, project, now);
   }
@@ -1429,7 +1454,7 @@ export class FxLayer {
         continue;
       }
       if (p.kind === 'bolt' || p.kind === 'dark' || p.kind === 'spirit') {
-        this.drawBolt(ctx, project, p, ec, sx, sy, Math.atan2(dy, dx), tilePx, now);
+        this.drawBolt(ctx, project, p, ec, sx, sy, tilePx, now);
         continue;
       }
       // Arrow: shaft, head, fletching (bone arrows: pale shaft, dark head).
@@ -1471,9 +1496,9 @@ export class FxLayer {
     }
   }
 
-  /** Magic bolt (green core, purple trail), dark bolt (necromancer) or spirit dart, with a pixel trail; a skin gives colours and the flying picture. */
-  private drawBolt(ctx: CanvasRenderingContext2D, project: Project, p: Proj, e: number, sx: number, sy: number, dir: number, tilePx: number, now: number): void {
-    const t = p.skin ? [p.skin.core, p.skin.mid, p.skin.dark] : p.tint ? BOLT_RGB[p.tint] : null;
+  /** Bolts without a skin: magic bolt (green core, purple trail), dark bolt (necromancer) or spirit dart, with a pixel trail. */
+  private drawBolt(ctx: CanvasRenderingContext2D, project: Project, p: Proj, e: number, sx: number, sy: number, tilePx: number, now: number): void {
+    const t = p.skin ? [p.skin.core, p.skin.mid, p.skin.dark] : null;
     const core = t ? t[0] : p.kind === 'bolt' ? '200,255,170' : p.kind === 'dark' ? '230,180,255' : '230,255,250';
     const mid = t ? t[1] : p.kind === 'bolt' ? '110,230,90' : p.kind === 'dark' ? '150,60,230' : '140,240,220';
     const trail = t ? t[2] : p.kind === 'bolt' ? '170,90,255' : p.kind === 'dark' ? '70,20,120' : '120,200,255';
@@ -1498,20 +1523,6 @@ export class FxLayer {
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
-    if (p.skin) {
-      // Long pictures point where they fly, thrown ones tumble, the others stay upright.
-      const ic = p.skin.bit();
-      const k = Math.max(1, Math.round(tilePx * 0.06));
-      ctx.imageSmoothingEnabled = false;
-      ctx.save();
-      ctx.translate(sx, sy);
-      if (p.skin.move === 'fall') ctx.rotate(dir - Math.PI / 2);
-      else if (p.skin.move === 'fly') ctx.rotate(p.spin + e * 12);
-      ctx.drawImage(ic, (-ic.width * k) / 2, (-ic.height * k) / 2, ic.width * k, ic.height * k);
-      ctx.restore();
-      ctx.imageSmoothingEnabled = true;
-      return;
-    }
     ctx.fillStyle = `rgb(${core})`;
     ctx.fillRect(Math.round(sx - px), Math.round(sy - px), px * 2, px * 2);
     if (p.kind === 'spirit') {

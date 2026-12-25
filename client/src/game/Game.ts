@@ -1129,6 +1129,7 @@ export class Game implements Scene {
     if (readPref('wso_debug') === '1') Object.assign(window, { __game: this, __paint: exteriorStats });
     this.lastFrame = performance.now();
     this.raf = requestAnimationFrame(this.frame);
+    this.fx.spells.track = (id) => this.monsters.get(id) ?? null;
   }
 
   destroy(): void {
@@ -1254,9 +1255,7 @@ export class Game implements Scene {
           if (!hint.self) this.traitLand(m.x, m.y);
         } else {
           this.fxSound(m);
-          // The staff's own bolt wears the color of its element.
-          const mine = m.kind === 'bolt' && this.weapon.trait?.kind === 'elements' && Math.hypot(m.x - this.px, m.y - this.py) < 0.9;
-          this.fx.add(m, mine ? { bolt: (['fire', 'ice', 'spark'] as const)[this.element] } : undefined);
+          this.fx.add(m);
         }
         break;
       case 'correct':
@@ -1998,6 +1997,8 @@ export class Game implements Scene {
       const t0 = performance.now();
       this.update(dt, now);
       const t1 = performance.now();
+      this.fx.spells.px = this.px;
+      this.fx.spells.py = this.py;
       this.renderer.draw(this, now);
       this.trials.draw(this.projectTile, now, dt, this.px, this.py);
       if (perfOverlay.open) perfOverlay.frame(t1 - t0, performance.now() - t1);
@@ -3190,8 +3191,6 @@ export class Game implements Scene {
 
   // ---------------------------------------------------------------- weapon traits: what the own attack shows
 
-  /** The staff's next element (0 fire, 1 ice, 2 lightning). */
-  private element = 0;
   /** The attack in flight, until its first damage number shows. */
   private pending: { at: number; trait: WeaponTrait | null; charge: number; heavy: boolean } | null = null;
 
@@ -3229,10 +3228,6 @@ export class Game implements Scene {
         break;
       case 'reload':
         this.fx.sparkle(x, y, 0.5, 10, '#ffe9b0', 4);
-        break;
-      case 'elements':
-        this.fx.sparkle(x, y, 0.5, 9, ['#ff8a3a', '#9fe4ff', '#fff27a'][this.element], 2.8);
-        this.element = (this.element + 1) % 3;
         break;
       case 'mend':
         this.fx.sparkle(x, y, 0.6, 6, '#fff0a8', 2);

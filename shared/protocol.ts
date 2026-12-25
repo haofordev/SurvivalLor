@@ -72,6 +72,7 @@ import type { ActView, SelfAct } from './action';
 import type { ProtectView } from './protection';
 import type { Feats } from './classes';
 import type { MinionKind, PassiveMods, SkillFx, SkillId } from './class/types';
+import type { VfxShape } from './vfx';
 import type { TrialCounts } from './awakening';
 import type {
   Attrs,
@@ -642,6 +643,9 @@ export type FxKind =
   | 'bolt' | 'bone' | 'spirit' | 'dash' | 'roots' | 'poison' | 'aura' | 'heal_area' | 'status' | 'phase'
   | 'zone' | 'trap' | 'chain' | 'pull' | 'shield' | 'gain' | 'block' | 'minion_die'
   | 'line' | 'burrow' | 'split'
+  // skill effects (shared/vfx.ts); the damage lands when they arrive. sky / strike / erupt: on x,y radius r after dur (`to`: on that
+  // monster). beam: the line x,y → x2,y2 at once. spikes: the line over dur. shotEnd: the shot `id` met its last monster at x,y.
+  | 'sky' | 'strike' | 'erupt' | 'beam' | 'spikes' | 'shotEnd'
   // action combat: perfect dodge, parry (x, y = between the two), guard broken, monster staggered, weak point hit, reaction (text = its name)
   | 'perfect' | 'parry' | 'guardbreak' | 'stagger' | 'weak' | 'reaction';
 /*
@@ -1205,7 +1209,7 @@ export type S2C =
    * telegraph: warning circle of radius r at x,y for dur seconds (boss slam), then the hit lands.
    * shot: projectile from x,y to x2,y2 (house turret or a player's bow).
    */
-  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number; /** Colours / shape family of a skill (class data SkillFx), on any kind. */ skin?: SkillFx; /** arrow / bolt: a straight shot that ends at the monster after this many (the client clips it at what it sees). */ free?: number; /** dmg / crit: element of the hit and how the target took it (bestiary). */ elem?: Element; eff?: 'weak' | 'resist' | 'immune' }
+  | { t: 'fx'; kind: FxKind; x: number; y: number; amount?: number; text?: string; r?: number; dur?: number; x2?: number; y2?: number; a?: number; /** Colours / shape family of a skill (class data SkillFx), on any kind. */ skin?: SkillFx; /** arrow / bolt: picture (default by skin), size (1 = normal), thrown in an arc, the monster it follows, number of a straight shot that a shotEnd may stop. */ v?: VfxShape; k?: number; arc?: 1; to?: string; id?: number; /** dmg / crit: element of the hit and how the target took it (bestiary). */ elem?: Element; eff?: 'weak' | 'resist' | 'immune' }
   /** Server moved the player (rejected move, respawn, admin): client must snap its local position here. */
   | { t: 'correct'; x: number; y: number }
   | { t: 'toast'; text: string; level?: 'info' | 'error' }

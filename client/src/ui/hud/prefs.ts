@@ -13,6 +13,13 @@ export const NEWS_MODES: { v: NewsMode; label: string }[] = [
   { v: 'full', label: 'Hiện hết' },
 ];
 
+export type VfxQuality = 'low' | 'medium' | 'high';
+export const VFX_QUALITIES: { v: VfxQuality; label: string }[] = [
+  { v: 'low', label: 'Thấp' },
+  { v: 'medium', label: 'Vừa' },
+  { v: 'high', label: 'Cao' },
+];
+
 export interface HudPrefs {
   /** HUD scale, 0.8 … 1.3. */
   scale: number;
@@ -37,6 +44,8 @@ export interface HudPrefs {
   quickPins: boolean;
   /** Menu entries pinned next to the menu button (QuickMenu ids). */
   pins: string[];
+  /** Particles and marks of spells; warnings, flights and impacts are drawn at every level. */
+  vfx: VfxQuality;
   /** Combat and gathering sounds, 0 (off) … 1. */
   volume: number;
   /** Clean mode: only health, the action bar and critical warnings. */
@@ -60,6 +69,7 @@ export const HUD_DEFAULTS: Readonly<HudPrefs> = Object.freeze({
   quickPins: true,
   pins: ['inventory', 'character', 'skills'],
   volume: 0.5,
+  vfx: 'high',
   minimal: false,
 }) as HudPrefs;
 
@@ -81,6 +91,7 @@ function sanitize(raw: Partial<HudPrefs>): HudPrefs {
     scale: clamp(raw.scale, 0.8, 1.3, d.scale),
     opacity: clamp(raw.opacity, 0.4, 1, d.opacity),
     minimap: raw.minimap === 'small' || raw.minimap === 'large' || raw.minimap === 'medium' ? raw.minimap : d.minimap,
+    vfx: raw.vfx === 'low' || raw.vfx === 'medium' ? raw.vfx : d.vfx,
     minimapCollapsed: bool('minimapCollapsed'),
     questTracker: bool('questTracker'),
     questExpanded: bool('questExpanded'),

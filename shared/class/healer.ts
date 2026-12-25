@@ -129,7 +129,7 @@ const classes: ClassSpec[] = [
     passive: { name: 'Vườn thuốc', icon: '🏡', desc: 'Sức hồi máu +6%, sát thương phép +3%, hồi thể lực nhanh hơn 10%.', mods: { heal: 0.06, magic: 0.03, staminaRegen: 0.1 } },
     resource: {
       name: 'Mầm sống', icon: '🌱', color: '#9be07a', max: 10, decay: 0, gain: { heal: 1, hit: 0.4, statusTick: 0.2 }, per: { heal: 0.012 },
-      onFull: { status: { id: 'regen', dur: 5, power: 0.02 }, burst: { mult: 1, radius: 3.5, status: { id: 'weaken', dur: 4, power: 0.15 } } },
+      onFull: { status: { id: 'regen', dur: 5, power: 0.02 }, burst: { mult: 1, radius: 3.5, fx: 'nature', status: { id: 'weaken', dur: 4, power: 0.15 } } },
       desc: 'Hồi máu +1, đòn trúng +0,4, vết độc hay chảy máu gặm quái +0,2. Mỗi mầm: sức hồi máu +1,2%. Đủ mầm thì nở hoa: hồi 2% máu mỗi giây trong 5 giây, quái trong 3,5 ô chịu ×1 sát thương và yếu đi 15% trong 4 giây.',
     },
     starts: ['nhealer_vine_whip'], skills: ['nhealer_vine_whip', 'nhealer_rejuvenation', 'nhealer_pollen', 'nhealer_petal_coat', 'nhealer_full_bloom'],

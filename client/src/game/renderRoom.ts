@@ -365,6 +365,7 @@ export class RoomRenderer extends Renderer {
     const lit = Math.max(0, Math.min(1, view.light));
     const dark = under ? 0.62 - 0.2 * lit : lerp(0.16, 0.8 - 0.3 * lit, night);
     this.roomLights(sc, shell, night, now);
+    this.spellLights(sc, now);
     this.lights.length = this.nLights;
     ctx.save();
     ctx.setTransform(this.s, 0, 0, this.s, this.ox, this.oy);
