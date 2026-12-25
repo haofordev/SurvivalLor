@@ -11,7 +11,7 @@
  * - `node` / `nodeGone` (Game.broadcastWorld) go only to sessions that have the node's chunk. nodeGone carries only an
  *   id, so the chunk of every node ever sent is remembered here (idChunk).
  */
-import { EXPLORE_CELL, GROUND_CHUNK, GROUND_RADIUS, LAYERS, NODE_CHUNK, NODE_KEEP_RADIUS, NODE_STREAM_RADIUS, getBit, groundCols, layerAt, type BuildingState, type GroundChunk, type LayerId, type NodeState, type S2C } from '../../shared/index';
+import { EXPLORE_CELL, GROUND_CHUNK, GROUND_RADIUS, LAYERS, NODE_CHUNK, NODE_KEEP_RADIUS, NODE_STREAM_RADIUS, getBit, groundCols, type BuildingState, type GroundChunk, type LayerId, type NodeState, type S2C } from '../../shared/index';
 import type { Game, Session } from './game';
 import type { Player } from './players';
 import { nodeState, type Building, type ResourceNode } from './world';

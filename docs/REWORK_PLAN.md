@@ -35,7 +35,7 @@ Bản yêu cầu "Major Game System Rework" (19 mục) của người dùng, chi
 | 7b | Môi trường, nhà có vỏ và bên trong, nhà người chơi nâng cấp, NPC sống trong nhà (yêu cầu 2026-12-23) | xong 2026-12-23 |
 | 8 | Chơi nhóm (tổ đội, nhiệm vụ nhóm, chia sẻ từng công trình, góp nguyên liệu), cân bằng | xong 2026-12-23 |
 | 8b | Chiến đấu hành động, tách khỏi thu thập (yêu cầu 2026-12-23, nguyên văn `docs/COMBAT_SPEC.md`) | xong 2026-12-23 |
-| 9 | Kiểm tra cuối | chưa |
+| 9 | Kiểm tra cuối | xong 2026-12-25 (`docs/REWORK_REPORT.md`) |
 | 10a | Chủng tộc và tầng: 7 tầng, 12 vùng tầng, 12 phe, thành phố, dưới nước, chuyển save bản 7 (yêu cầu 2026-12-23) | xong 2026-12-25 |
 | 10b | Thần giới, thần bảo hộ, bảng danh tiếng, bản đồ phân cấp, hình quái tầng, vẽ lại mặt đất từng vương quốc | xong 2026-12-25 |
 | 10c | Cốt truyện giữa các tộc, xung đột phe, boss vùng, nhánh truyện quan hệ | xong 2026-12-25 |

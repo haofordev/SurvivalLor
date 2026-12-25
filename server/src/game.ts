@@ -61,7 +61,7 @@ import { log, logError } from './log';
 import type { GeneratedMap } from './mapgen';
 import { Market } from './market';
 import { MinionSystem } from './minions';
-import { MonsterSystem, monsterState, type Monster } from './monsters';
+import { MonsterSystem, type Monster } from './monsters';
 import { LairSystem } from './lairs';
 import { PartySystem } from './party';
 import { ProjectileSystem } from './projectiles';
@@ -83,7 +83,6 @@ import {
   handleUse,
   loadSkills,
   cleanAlloc,
-  publicState,
   refreshEffects,
   selfState,
   updateVitals,
