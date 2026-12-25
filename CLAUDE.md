@@ -504,7 +504,7 @@ npm run test-dungeon -w server` 36/36, chạy thêm 8 lượt × 40 seed không 
 - Kiểm tra: typecheck, 42 bộ test-* (mới: test-streaming), check-emoji, smoke đủ 15 phần, thử tải 25 người, Chrome headless (ra vào nhà 25 lần, 24 lần dịch chuyển, bản đồ lớn, nối lại, khởi động lại server, cỡ điện thoại).
 - Hạn chế: CPU và bộ nhớ server không giảm; chưa thử điện thoại thật. Smoke đôi khi hỏng vì bot bị quái giết; test-gods thỉnh thoảng hỏng một bước, có từ trước.
 
-**Diện mạo nhân vật, tủ đồ, NPC đa dạng, hiệu ứng phép nhẹ, xác sống 3D: xong, đã kiểm tra ngày 2026-12-25; đã push lên `ether`; CHƯA lên server thật.**
+**Diện mạo nhân vật, tủ đồ, NPC đa dạng, hiệu ứng phép nhẹ, xác sống 3D: xong, đã kiểm tra ngày 2026-12-25; đã push lên `ether`; ĐÃ LÊN SERVER THẬT lúc 16:42 cùng ngày (bản sao `data/backups/manual-pre-looks-*`).**
 - Contract: `shared/appearance.ts`, `npcLooks.ts`. Client: `game/art/{face,hair,fashion,figure,monsterFigure}.ts`, `game/vfxPics.ts`, `ui/looks.ts`. Công cụ dựng hình 3D: `tools/figures/` (có `npm install` riêng). File thế giới không đổi bản. NPC đang có đổi diện mạo sau khi cập nhật.
 - Hình xác sống (`client/src/figures/monsters/zombie.webp`, `.json`): người dùng đồng ý đưa vào repo công khai dù chưa rõ giấy phép mô hình; thiếu file thì game vẽ bằng code.
 - Kiểm tra: typecheck, 44 bộ test-*, check-emoji, smoke đủ 15 phần, Chrome headless (tạo nhân vật, tủ đồ, xác sống ngày đêm). Khoảng 30 quái cùng lúc: 98 hình/giây; thủ phủ 74–86 hình/giây trong lúc máy còn chạy việc khác (trước 96–100).
